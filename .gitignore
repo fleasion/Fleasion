@@ -251,3 +251,8 @@ desktop.ini
 
 # Dev folder
 _dev/
+
+# libfleasion's compiled module, written here by editable builds. A leftover
+# one can shadow a newer build; `just clean` in rust/ removes it
+rust/python/libfleasion/_native*.so
+rust/python/libfleasion/_native*.pyd

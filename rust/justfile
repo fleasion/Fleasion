@@ -1,0 +1,28 @@
+# The crate links against Python, so Cargo needs the project's interpreter
+export PYO3_PYTHON := `uv python find`
+
+[private]
+default:
+    @just --list
+
+# Format the Rust and Python sources
+fmt:
+    cargo fmt
+    uv run ruff format python
+
+# Check formatting, lints and types
+check:
+    cargo fmt --check
+    cargo clippy --locked --all-targets -- -D warnings
+    uv run ruff format --check python
+    uv run ruff check python
+    uv run pyright python
+
+# Run the Rust tests, then the Python tests for libfleasion
+test:
+    cargo test --locked
+    uv run pytest -q ../tests/test_libfleasion_spring.py
+
+# Remove the compiled module, so the next uv sync or uv run builds a fresh one
+clean:
+    rm -f python/libfleasion/_native*.so python/libfleasion/_native*.pyd
