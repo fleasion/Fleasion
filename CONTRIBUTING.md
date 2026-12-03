@@ -4,10 +4,11 @@ Thanks for contributing to Fleasion. This document covers the development enviro
 
 ## Development Requirements
 
-- **Windows 10+, macOS 14.4+, or Linux with the Sober Flatpak**
+- **Windows 10+, macOS 14.4+, or Linux**
+- [**git**](https://git-scm.com/)
 - [**uv**](https://docs.astral.sh/uv/) package manager
-- A Rust toolchain from [**rustup**](https://rustup.rs/), to build `libfleasion`, Fleasion's Rust core
-- Linux desktop installs need `pkexec`/Polkit available (installed by default on Mint and most desktop distributions)
+- [**rustup**](https://rustup.rs/) to build `libfleasion`, Fleasion's Rust core
+- Linux needs `pkexec`/Polkit available (installed by default most desktop distributions)
 
 ## Running from Source
 
@@ -17,7 +18,8 @@ cd Fleasion
 uv run fleasion
 ```
 
-`uv` resolves and installs the project dependencies into its managed environment. It also builds `libfleasion` from `libfleasion/` with maturin and Cargo, and rebuilds it whenever its Rust sources change. See [libfleasion/AGENTS.md](libfleasion/AGENTS.md) for how that code is laid out and checked.
+`uv` resolves and installs the project dependencies into its managed environment. It also builds `libfleasion` with maturin and Cargo.
+No global python install is needed.
 
 ## Validation
 
