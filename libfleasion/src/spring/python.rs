@@ -1,5 +1,6 @@
 //! The Python side of the spring: Python-only methods, conversions from
-//! Python values, and the Python exception for each error
+//! Python values, the Python exception for each error, and the
+//! `libfleasion.spring` module
 
 use pyo3::exceptions::{PyOverflowError, PyValueError, PyZeroDivisionError};
 use pyo3::prelude::*;
@@ -131,4 +132,18 @@ impl Spring {
     fn __setstate__(&mut self, start: SpringState) {
         self.start = start;
     }
+}
+
+/// A damped spring solved in closed form, so it can be read or retargeted at
+/// any time
+#[pymodule(submodule, module = "libfleasion")]
+pub mod spring {
+    #[pymodule_export]
+    use crate::spring::{Spring, SpringState, SpringTuning};
+
+    #[pymodule_export]
+    const DEFAULT_PRECISION: f64 = crate::spring::Precision::DEFAULT.get();
+
+    #[pymodule_export]
+    const UNIT_PRECISION: f64 = crate::spring::Precision::UNIT.get();
 }

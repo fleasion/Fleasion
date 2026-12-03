@@ -22,7 +22,7 @@
 //! [`SpringState`] is expected, and a float wherever a [`Precision`] is.
 
 mod math_helper;
-mod python;
+pub(crate) mod python;
 #[cfg(test)]
 mod tests;
 

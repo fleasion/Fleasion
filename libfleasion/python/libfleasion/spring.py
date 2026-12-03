@@ -1,5 +1,5 @@
-"""A damped spring solved in closed form, so it can be read or retargeted at any time."""
+"""Swapped on import for the spring module built in Rust, typed in `spring.pyi`."""
 
-from ._native import DEFAULT_PRECISION, UNIT_PRECISION, Spring, SpringState, SpringTuning
+from ._native import adopt
 
-__all__ = ['DEFAULT_PRECISION', 'UNIT_PRECISION', 'Spring', 'SpringState', 'SpringTuning']
+adopt(__name__)
