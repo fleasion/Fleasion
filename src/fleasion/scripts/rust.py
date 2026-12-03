@@ -17,8 +17,8 @@ log = logging.getLogger(__name__)
 
 
 REPO_DIR = Path(__file__).resolve().parents[3]
-RUST_DIR = REPO_DIR / 'rust'
-PACKAGE_DIR = RUST_DIR / 'python' / 'libfleasion'
+CRATE_DIR = REPO_DIR / 'libfleasion'
+PACKAGE_DIR = CRATE_DIR / 'python' / 'libfleasion'
 
 
 class _RustArgumentParser(argparse.ArgumentParser):
@@ -60,7 +60,7 @@ def _python_tool(*arguments: str) -> tuple[str, ...]:
 
 def test() -> None:
     """Run the Rust tests, then the Python tests for libfleasion."""
-    _run(_cargo(), 'test', '--locked', cwd=RUST_DIR)
+    _run(_cargo(), 'test', '--locked', cwd=CRATE_DIR)
     tests = sorted(
         path.relative_to(REPO_DIR).as_posix()
         for path in REPO_DIR.glob('tests/test_libfleasion_*.py')
@@ -71,23 +71,23 @@ def test() -> None:
 def check() -> None:
     """Check the Rust and Python sources' formatting, lints and types."""
     cargo = _cargo()
-    _run(cargo, 'fmt', '--check', cwd=RUST_DIR)
-    _run(cargo, 'clippy', '--locked', '--all-targets', '--', '-D', 'warnings', cwd=RUST_DIR)
-    _run(*_python_tool('ruff', 'format', '--check', 'rust'), cwd=REPO_DIR)
-    _run(*_python_tool('ruff', 'check', 'rust'), cwd=REPO_DIR)
-    _run(*_python_tool('pyright', 'rust/python'), cwd=REPO_DIR)
+    _run(cargo, 'fmt', '--check', cwd=CRATE_DIR)
+    _run(cargo, 'clippy', '--locked', '--all-targets', '--', '-D', 'warnings', cwd=CRATE_DIR)
+    _run(*_python_tool('ruff', 'format', '--check', 'libfleasion'), cwd=REPO_DIR)
+    _run(*_python_tool('ruff', 'check', 'libfleasion'), cwd=REPO_DIR)
+    _run(*_python_tool('pyright', 'libfleasion/python'), cwd=REPO_DIR)
 
 
 def fmt() -> None:
     """Format the Rust and Python sources."""
-    _run(_cargo(), 'fmt', cwd=RUST_DIR)
-    _run(*_python_tool('ruff', 'format', 'rust'), cwd=REPO_DIR)
+    _run(_cargo(), 'fmt', cwd=CRATE_DIR)
+    _run(*_python_tool('ruff', 'format', 'libfleasion'), cwd=REPO_DIR)
 
 
 def clean() -> None:
     """Remove the compiled module, then build and install a fresh one.
 
-    A leftover module in rust/python/libfleasion/ can shadow a newer build. uv
+    A leftover module in libfleasion/python/libfleasion/ can shadow a newer build. uv
     does not notice one is gone, because no file in its cache-keys changed, so
     libfleasion is reinstalled explicitly.
     """
@@ -109,8 +109,8 @@ def main(arguments: list[str] | None = None) -> int:
     options = _RustArgumentParser().parse_args(arguments)
     setup_script_logging()
 
-    if not (RUST_DIR / 'Cargo.toml').is_file():
-        log.error(f'libfleasion was not found at {RUST_DIR}; run this from a Fleasion checkout')
+    if not (CRATE_DIR / 'Cargo.toml').is_file():
+        log.error(f'libfleasion was not found at {CRATE_DIR}; run this from a Fleasion checkout')
         return 1
 
     # A failing tool has already printed why, so pass on only its exit code

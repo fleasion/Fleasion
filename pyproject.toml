@@ -56,7 +56,7 @@ dev = [
 ]
 
 [tool.uv.workspace]
-members = ['rust']
+members = ['libfleasion']
 
 [tool.uv.sources]
 libfleasion = { workspace = true }
@@ -70,8 +70,8 @@ override-dependencies = ['lz4; sys_platform == "never"']
 [tool.pyright]
 typeCheckingMode = "strict"
 pythonVersion = "3.15"
-include = ["src", "tests", "conftest.py", "rust/python"]
-exclude = ["**/node_modules", "**/__pycache__", "**/.*", ".venv", "build", "dist", ".agents", "rust/target"]
+include = ["src", "tests", "conftest.py", "libfleasion/python"]
+exclude = ["**/node_modules", "**/__pycache__", "**/.*", ".venv", "build", "dist", ".agents", "libfleasion/target"]
 
 [tool.ruff]
 line-length = 100
@@ -164,7 +164,7 @@ unfixable = [
 # through launchd, so it keeps importlib instead of lazy imports
 'src/fleasion/macos_proxy_helper_daemon.py' = ['banned-api']
 # The stubs stand in for the compiled module, so editors only find docs here
-'rust/python/libfleasion/*.pyi' = ['docstring-in-stub']
+'libfleasion/python/libfleasion/*.pyi' = ['docstring-in-stub']
 
 [tool.ruff.format]
 quote-style = "single"

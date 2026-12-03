@@ -17,7 +17,7 @@ cd Fleasion
 uv run fleasion
 ```
 
-`uv` resolves and installs the project dependencies into its managed environment. It also builds `libfleasion` from `rust/` with maturin and Cargo, and rebuilds it whenever its Rust sources change. See [rust/AGENTS.md](rust/AGENTS.md) for how that code is laid out and checked.
+`uv` resolves and installs the project dependencies into its managed environment. It also builds `libfleasion` from `libfleasion/` with maturin and Cargo, and rebuilds it whenever its Rust sources change. See [libfleasion/AGENTS.md](libfleasion/AGENTS.md) for how that code is laid out and checked.
 
 ## Validation
 
@@ -97,7 +97,7 @@ The draft-release workflow accepts stable and prerelease project versions. Prere
 │       ├── proxy/                        # Proxy server, routing, interception, and addons
 │       ├── scripts/                      # Build orchestration
 │       └── utils/                        # Shared platform and application utilities
-├── rust/                                 # libfleasion, Fleasion's Rust core, built by maturin
+├── libfleasion/                          # Fleasion's Rust core, built by maturin
 ├── tests/                                # Automated test suite
 └── build/                                # Generated PyInstaller output (not source)
 ```

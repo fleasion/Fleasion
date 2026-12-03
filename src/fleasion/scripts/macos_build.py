@@ -440,7 +440,7 @@ class MacOSBuilder:
         shutil.rmtree(self.x86_environment_path, ignore_errors=True)
         # Intel uv resolves the same Python pin for the configured macOS target.
         # An editable libfleasion would write its Intel module over the arm64
-        # one in rust/python, leaving the native venv unable to import it
+        # one in libfleasion/python, leaving the native venv unable to import it
         self._x86_uv(
             'sync',
             '--locked',
