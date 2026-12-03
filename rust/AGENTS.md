@@ -5,7 +5,8 @@ Fleasion's Rust code: one crate, built by maturin into the Python package `libfl
 ## Layout
 
 - One crate. Each area is a module under `src/<area>/`: `mod.rs` holds the logic, `python.rs` holds Python-only methods and wrappers, and `tests.rs` holds Rust tests.
-- Each area has a `python/libfleasion/<area>.py` that re-exports its classes from `_native` and lists them in `__all__`.
+- Each area has a `python/libfleasion/<area>.py` that re-exports its classes from `_native` and lists them in `__all__`, and a `python/libfleasion/<area>.pyi` stub that types them.
+- Code imports each area by its module, such as `libfleasion.spring`. The package root exports nothing, and `_native` is private: Ruff's `import-private-name` flags imports from it outside the package.
 - Every class is registered in `lib.rs` with `#[pymodule_export]`. Class names are unique across the module.
 - Fleasion imports an area through a wrapper in `src/fleasion/utils/`, such as `utils/spring.py`, never from `libfleasion` directly.
 
@@ -30,7 +31,7 @@ Fleasion's Rust code: one crate, built by maturin into the Python package `libfl
 
 ## Stubs, docs and checks
 
-- `python/libfleasion/_native.pyi` is hand-written, with NumPy docstrings, and changes in the same commit as the bindings. Each area's entries sit under a `# libfleasion.<area>` comment.
+- Stubs are hand-written, with NumPy docstrings, and change in the same commit as the bindings. Each area's classes are typed in `python/libfleasion/<area>.pyi`, matching their `module = "libfleasion.<area>"`. `_native.pyi` only re-exports them, one import per area, so `<area>.py` type-checks against the compiled module.
 - `///` comments describe the Rust API and also become the runtime `__doc__`.
 - Before merging: `cargo test` with `PYO3_PYTHON` set, Clippy with `-D warnings`, rustfmt, Ruff, strict Pyright and the Python tests. `just check` and `just test` run them.
 

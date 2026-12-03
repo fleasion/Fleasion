@@ -162,8 +162,8 @@ unfixable = [
 # The macOS helper daemon can run from source under an older system Python
 # through launchd, so it keeps importlib instead of lazy imports
 'src/fleasion/macos_proxy_helper_daemon.py' = ['banned-api']
-# The stub stands in for a compiled module, so editors only find docs here
-'rust/python/libfleasion/_native.pyi' = ['docstring-in-stub']
+# The stubs stand in for the compiled module, so editors only find docs here
+'rust/python/libfleasion/*.pyi' = ['docstring-in-stub']
 
 [tool.ruff.format]
 quote-style = "single"
