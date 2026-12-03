@@ -45,6 +45,7 @@ Releases = 'https://github.com/fleasion/Fleasion/releases'
 fleasion = 'fleasion.__main__:main'
 app = 'fleasion.__main__:main'
 build = 'fleasion.scripts.build:main'
+rust = 'fleasion.scripts.rust:main'
 
 [dependency-groups]
 dev = [

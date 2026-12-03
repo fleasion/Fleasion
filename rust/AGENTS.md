@@ -33,21 +33,21 @@ Fleasion's Rust code: one crate, built by maturin into the Python package `libfl
 
 - Stubs are hand-written, with NumPy docstrings, and change in the same commit as the bindings. Each area's classes are typed in `python/libfleasion/<area>.pyi`, matching their `module = "libfleasion.<area>"`. `_native.pyi` only re-exports them, one import per area, so `<area>.py` type-checks against the compiled module.
 - `///` comments describe the Rust API and also become the runtime `__doc__`.
-- Before merging: `cargo test` with `PYO3_PYTHON` set, Clippy with `-D warnings`, rustfmt, Ruff, strict Pyright and the Python tests. `just check` and `just test` run them.
+- Before merging: `cargo test` with `PYO3_PYTHON` set, Clippy with `-D warnings`, rustfmt, Ruff, strict Pyright and the Python tests. `uv run rust check` and `uv run rust test` run them.
 
 ## Commands
 
-Run these from `rust/`:
+`uv run rust <command>` runs the same way on every platform, from anywhere in the repo. It lives in `src/fleasion/scripts/rust.py`, next to `uv run build`:
 
-- `just test`: the Rust tests, then the Python tests for libfleasion.
-- `just check`: rustfmt, Clippy, Ruff and Pyright.
-- `just fmt`: format the Rust and Python sources.
-- `just clean`: remove the compiled module from `python/libfleasion/`. The next `uv sync` or `uv run` builds a fresh one.
+- `uv run rust test`: the Rust tests, then the Python tests in `tests/test_libfleasion_*.py`.
+- `uv run rust check`: rustfmt, Clippy, Ruff and Pyright.
+- `uv run rust fmt`: format the Rust and Python sources.
+- `uv run rust clean`: remove the compiled module from `python/libfleasion/`, then build and install a fresh one.
 
 ## Gotchas
 
-- `cargo test` and `cargo clippy` need `PYO3_PYTHON="$(uv python find)"`, because the crate links against Python 3.15. `build.rs` lets the test binaries find libpython at run time.
-- An editable build writes the compiled module into `python/libfleasion/`. A leftover one there can shadow a newer build; `just clean` removes it.
+- `cargo test` and `cargo clippy` need `PYO3_PYTHON` set to the project's Python 3.15, such as `PYO3_PYTHON="$(uv python find)"`, because the crate links against it. `uv run rust` sets it. `build.rs` lets the test binaries find libpython at run time.
+- An editable build writes the compiled module into `python/libfleasion/`. A leftover one there can shadow a newer build. Deleting it by hand leaves libfleasion unimportable, because uv sees no changed `cache-keys` file and skips the rebuild; `uv run rust clean` reinstalls it.
 - maturin adds `cdylib` itself, so `Cargo.toml` sets no `crate-type`.
 - uv only rebuilds when a file in `cache-keys` changes. A new kind of build input, such as a file read by `build.rs`, belongs there too.
 - Don't add attributes behind `cfg_attr` inside `#[pyclass]` or `#[pymethods]`: PyO3 doesn't see them on stable Rust.

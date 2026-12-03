@@ -253,6 +253,6 @@ desktop.ini
 _dev/
 
 # libfleasion's compiled module, written here by editable builds. A leftover
-# one can shadow a newer build; `just clean` in rust/ removes it
+# one can shadow a newer build; `uv run rust clean` replaces it
 rust/python/libfleasion/_native*.so
 rust/python/libfleasion/_native*.pyd
