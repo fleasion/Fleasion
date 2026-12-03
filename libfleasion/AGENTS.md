@@ -8,8 +8,7 @@ Fleasion's Rust code: one crate, built by maturin into the Python package `libfl
 - Each area's Python module is an inline `#[pymodule(submodule, module = "libfleasion")] pub mod <area>` at the end of its `python.rs`. It lists the area's classes and constants with `#[pymodule_export]`, and its `///` comment becomes the module's `__doc__`.
 - `lib.rs` adds each area's module to `_native` with one `#[pymodule_export] use crate::<area>::python::<area>;`.
 - Each area has a `python/libfleasion/<area>.py`, the same three lines for every area: a docstring, `from ._native import adopt` and `adopt(__name__)`. On import, `adopt` puts the compiled module in `sys.modules` in its place, and importlib returns that instead. The file only exists so the import machinery and type checkers have a source to find; it names nothing.
-- Code imports each area by its module, such as `libfleasion.spring`. The package root exports nothing, and `_native` is private: Ruff's `import-private-name` flags imports from it outside the package.
-- Fleasion imports an area through a wrapper in `src/fleasion/utils/`, such as `utils/spring.py`, never from `libfleasion` directly.
+- Code, Fleasion included, imports each area by its module, such as `libfleasion.spring`. The package root exports nothing, and `_native` is private: Ruff's `import-private-name` flags imports from it outside the package.
 
 ## Choosing a style
 
