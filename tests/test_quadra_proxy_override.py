@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import json
+import shutil
 import tomllib
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import cast
+
+import pytest
 
 from fleasion.utils import platform_linux, quadra_proxy_override
 from fleasion.utils.linux_clients import (
@@ -14,9 +17,6 @@ from fleasion.utils.linux_clients import (
     detect_installed_clients,
     rosemary_guest_home,
 )
-
-if TYPE_CHECKING:
-    import pytest
 
 PROXY_A = 'http://127.0.0.1:58443'
 PROXY_B = 'http://127.0.0.1:58444'
@@ -61,8 +61,10 @@ enabled = true
     )
 
 
-def _make_quadra_home(home: Path) -> tuple[Path, Path]:
-    bundle = home / '.local/share/quadra/roblox/Roblox.app'
+def _make_quadra_home(
+    home: Path, bundle_name: str = 'RobloxPlayer.app',
+) -> tuple[Path, Path]:
+    bundle = home / '.local/share/quadra/roblox' / bundle_name
     binary = bundle / 'Contents/MacOS/RobloxPlayer'
     binary.parent.mkdir(parents=True)
     binary.write_bytes(b'Mach-O')
@@ -169,8 +171,22 @@ def test_quadras_invalid_state_and_symlinks_fail_closed(tmp_path: Path) -> None:
     assert not quadra_proxy_override.arm(PROXY_A, config, state)
 
 
-def test_quadra_auto_detection_and_handler(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    bundle, rosemary = _make_quadra_home(tmp_path)
+@pytest.mark.parametrize(('bundle_name', 'other_bundle_valid'), [
+    ('RobloxPlayer.app', None),
+    ('Roblox.app', None),
+    ('RobloxPlayer.app', True),
+    ('Roblox.app', False),
+])
+def test_quadra_auto_detection_and_handler(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    bundle_name: str, other_bundle_valid: bool | None,
+) -> None:
+    bundle, rosemary = _make_quadra_home(tmp_path, bundle_name)
+    if other_bundle_valid is True:
+        shutil.copytree(bundle, bundle.with_name('Roblox.app'))
+    elif other_bundle_valid is False:
+        bundle.with_name('RobloxPlayer.app').mkdir()
+
     def find_launcher(name: str) -> str | None:
         return '/usr/bin/gtk-launch' if name == 'gtk-launch' else None
 

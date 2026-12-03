@@ -909,13 +909,21 @@ def _nutmeg_app_bundle(home: Path) -> Path | None:
     return None
 
 
+_QUADRA_BUNDLE_NAMES = ('RobloxPlayer.app', 'Roblox.app')
+
+
 def _quadra_app_bundle(home: Path) -> Path | None:
-    return _rosemary_bundle(str(home / '.local/share/quadra/roblox/Roblox.app'))
+    root = home / '.local/share/quadra/roblox'
+    for name in _QUADRA_BUNDLE_NAMES:
+        if (bundle := _rosemary_bundle(str(root / name))) is not None:
+            return bundle
+    return None
 
 
 def _quadra_is_bundle(bundle: Path | None, home: Path) -> bool:
-    return bundle is not None and _resolved(bundle) == _resolved(
-        home / '.local/share/quadra/roblox/Roblox.app'
+    root = home / '.local/share/quadra/roblox'
+    return bundle is not None and any(
+        _resolved(bundle) == _resolved(root / name) for name in _QUADRA_BUNDLE_NAMES
     )
 
 
