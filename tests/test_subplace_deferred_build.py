@@ -16,9 +16,8 @@ from PySide6.QtWidgets import QApplication, QLabel, QVBoxLayout, QWidget
 
 from fleasion.gui.subplace_joiner_tab import SubplaceJoinerTab
 
-if TYPE_CHECKING:
-    from collections.abc import Iterator
-    from types import TracebackType
+lazy from collections.abc import Iterator
+lazy from types import TracebackType
 
 
 @pytest.fixture

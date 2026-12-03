@@ -6,7 +6,6 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtWidgets import QApplication, QDialog, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
@@ -70,16 +69,14 @@ if sys.platform == 'win32':
 else:
     _platform_windows = None
 
-if TYPE_CHECKING:
-    from fleasion.config import ConfigManager
-    from fleasion.modifications import ModificationManager
-    from fleasion.proxy.env_lifecycle import EnvProxyLifecycleController
-    from fleasion.proxy.master import ProxyMaster
-    from fleasion.utils.platform_macos import (
-        MacOSRobloxPlayerLaunch,
-        MacOSRobloxUriInterceptor,
-    )
-
+lazy from fleasion.config import ConfigManager
+lazy from fleasion.modifications import ModificationManager
+lazy from fleasion.proxy.env_lifecycle import EnvProxyLifecycleController
+lazy from fleasion.proxy.master import ProxyMaster
+lazy from fleasion.utils.platform_macos import (
+    MacOSRobloxPlayerLaunch,
+    MacOSRobloxUriInterceptor,
+)
 
 _MACOS_PLAIN_LAUNCH_CLASSIFICATION_SECONDS = 2.0
 

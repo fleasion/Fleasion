@@ -3,7 +3,7 @@
 import contextlib
 import os
 from pathlib import Path
-from typing import TYPE_CHECKING
+lazy from collections.abc import Callable
 
 from PySide6.QtCore import QFileSystemWatcher, QObject, QTimer, Signal
 from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
@@ -12,9 +12,6 @@ from fleasion.localization import tr
 from fleasion.utils import log_buffer
 
 from .manager import MAX_CONFIG_ASSET_FOLDER_DEPTH, ConfigManager
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
 
 _WATCH_RETRY_INTERVAL_MS = 2000
 

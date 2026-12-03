@@ -19,8 +19,9 @@ import uuid
 import winreg  # pyright: ignore[reportMissingModuleSource]
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol, TypedDict, cast
+from typing import Protocol, TypedDict, cast
 from urllib.parse import parse_qs, unquote, urlparse
+lazy import threading
 
 from defusedxml import ElementTree as DefusedElementTree
 from defusedxml.common import DefusedXmlException
@@ -38,12 +39,12 @@ from .paths import (
     STORAGE_DB_GDK,
 )
 from .roblox_dirs import load_saved_roblox_dirs
-lazy from .bloxstrap_watcher import BloxstrapProcess, capture_handoff, schedule_handoff
-
-if TYPE_CHECKING:
-    import threading
-
-    from .bloxstrap_watcher import WatcherHandoff
+lazy from .bloxstrap_watcher import (
+    BloxstrapProcess,
+    WatcherHandoff,
+    capture_handoff,
+    schedule_handoff,
+)
 
 _ENV_PROXY_RELAUNCH_TTL_SECONDS = 45.0
 _env_proxy_relaunches: dict[str, float] = {}

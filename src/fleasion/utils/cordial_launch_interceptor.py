@@ -13,13 +13,10 @@ import subprocess
 import threading
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+lazy from collections.abc import Callable
 
 from .linux_clients import MocktailSession, running_cordial_players
 from .logging import log_buffer
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
 
 _POLL_SECONDS = 0.12
 _INACTIVE_POLL_SECONDS = 0.5

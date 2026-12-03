@@ -17,11 +17,10 @@ from fleasion.proxy.server import FleasionProxy
 from fleasion.proxy.upstream import UpstreamEndpoint
 from fleasion.utils.certs import generate_ca, generate_host_cert
 
-if TYPE_CHECKING:
-    from pathlib import Path
+lazy from pathlib import Path
 
-    from fleasion.proxy.addons.cache_scraper import CacheScraper
-    from fleasion.proxy.addons.texture_stripper import TextureStripper
+lazy from fleasion.proxy.addons.cache_scraper import CacheScraper
+lazy from fleasion.proxy.addons.texture_stripper import TextureStripper
 
 
 @pytest.mark.parametrize('goaway', [True, False])

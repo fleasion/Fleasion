@@ -26,8 +26,7 @@ from fleasion.gui.modifications_tab import FFlagBrowserDialog, FFlagSection
 from fleasion.gui.theme import ThemeManager
 from fleasion.modifications.fflag_static import ClientBinary
 
-if TYPE_CHECKING:
-    from fleasion.config.manager import ConfigManager
+lazy from fleasion.config.manager import ConfigManager
 
 
 @pytest.fixture

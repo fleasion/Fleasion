@@ -14,9 +14,8 @@ from PySide6.QtWidgets import QApplication, QDialog, QPushButton, QTextBrowser, 
 
 from fleasion.app.dialogs import common as dialogs_common_module
 
-if TYPE_CHECKING:
-    from fleasion.app.tray import SystemTray
-    from fleasion.config import ConfigManager
+lazy from fleasion.app.tray import SystemTray
+lazy from fleasion.config import ConfigManager
 
 
 class _FirstTimeDialogLike(Protocol):

@@ -20,13 +20,11 @@ import time
 import traceback
 from ctypes import wintypes
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Protocol, TypedDict, cast
+from typing import Any, Protocol, TypedDict, cast
+lazy from collections.abc import Callable, Mapping
+lazy from types import FrameType
 
-if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
-    from types import FrameType
-
-    from .json_types import JsonObject, JsonValue
+lazy from .json_types import JsonObject, JsonValue
 
 _SAMPLE_INTERVAL_SECONDS = 1.0
 _INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value

@@ -3,14 +3,11 @@
 from __future__ import annotations
 
 from time import perf_counter
-from typing import TYPE_CHECKING
+lazy from collections.abc import Generator
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
 from fleasion.utils.logging import log_buffer
-
-if TYPE_CHECKING:
-    from collections.abc import Generator
 
 
 class GuiWork(QObject):

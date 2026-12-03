@@ -16,8 +16,7 @@ from PySide6.QtWidgets import QApplication
 from fleasion.gui.subplace_joiner_tab import SubplaceGameCard, SubplaceJoinerTab
 from fleasion.gui.theme import ThemeManager
 
-if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+lazy from collections.abc import Callable, Iterator
 
 
 @pytest.fixture

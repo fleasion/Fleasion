@@ -18,8 +18,7 @@ from fleasion.app.dialogs.startup import prompt_reset_unreadable_settings
 from fleasion.config import manager as config_module
 from fleasion.config.manager import ConfigManager, SettingsLoadError
 
-if TYPE_CHECKING:
-    from collections.abc import Iterator
+lazy from collections.abc import Iterator
 
 
 @pytest.fixture

@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, override
+from typing import override
 
 from PySide6.QtWidgets import QComboBox, QSlider, QSpinBox
-
-if TYPE_CHECKING:
-    from PySide6.QtGui import QWheelEvent
+lazy from PySide6.QtGui import QWheelEvent
 
 
 class NoWheelSpinBox(QSpinBox):

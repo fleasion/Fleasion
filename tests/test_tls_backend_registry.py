@@ -20,8 +20,7 @@ from fleasion.proxy.tls_backends import (
 )
 from fleasion.proxy.upstream import UpstreamConnectResult
 
-if TYPE_CHECKING:
-    from fleasion.proxy.server import FleasionProxy
+lazy from fleasion.proxy.server import FleasionProxy
 
 
 def _mock_no_android(_client: str | None = None) -> None:

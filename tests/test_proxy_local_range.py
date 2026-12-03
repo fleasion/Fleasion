@@ -9,8 +9,7 @@ import pytest
 
 from fleasion.proxy import server
 
-if TYPE_CHECKING:
-    from pathlib import Path
+lazy from pathlib import Path
 
 
 def test_large_local_asset_range_does_not_buffer_the_whole_file(tmp_path: Path) -> None:

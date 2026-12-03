@@ -17,8 +17,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING or sys.platform.startswith('linux'):
     from fleasion.utils import platform_linux
 
-if TYPE_CHECKING:
-    from collections.abc import Mapping
+lazy from collections.abc import Mapping
 
 from fleasion.utils import format_count, log_buffer
 from fleasion.utils.json_types import JsonObject, as_json_object

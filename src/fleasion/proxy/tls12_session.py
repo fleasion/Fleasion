@@ -4,10 +4,7 @@ from __future__ import annotations
 
 import struct
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
+lazy from collections.abc import Callable
 
 TLS12_VERSION = 0x303
 TLS12_MASTER_LENGTH = 48

@@ -11,10 +11,9 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 
 from fleasion.config import ConfigFolderWatcher, manager as manager_module
 
-if TYPE_CHECKING:
-    from pathlib import Path
+lazy from pathlib import Path
 
-    import pytest
+lazy import pytest
 
 
 class _TestConfigManager(manager_module.ConfigManager):

@@ -21,7 +21,6 @@ import base64
 import gzip
 import hashlib
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 from defusedxml.ElementTree import parse as _xml_parse
 
@@ -32,8 +31,7 @@ from fleasion.utils.zstd import ZSTD_MAGIC, zstd_decompress_frame
 lazy from fleasion.cache import mesh_processing
 lazy from fleasion.cache.tools.solidmodel_converter import converter, csg_mesh
 
-if TYPE_CHECKING:
-    from .csg_mesh import CSGVertex
+lazy from .csg_mesh import CSGVertex
 
 # Compression detection
 _GZIP_MAGIC = b'\x1f\x8b'

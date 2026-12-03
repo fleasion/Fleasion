@@ -19,8 +19,7 @@ from fleasion.utils import macos_rosemary_gate
 from fleasion.gui.replacer_config import ReplacerConfigWindow
 from fleasion.localization import tr
 
-if TYPE_CHECKING:
-    from pathlib import Path
+lazy from pathlib import Path
 
 
 def test_production_macos_rosemary_gate_enabled() -> None:

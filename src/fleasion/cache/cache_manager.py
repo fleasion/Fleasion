@@ -9,7 +9,9 @@ import threading
 import zlib
 from contextlib import suppress
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, ClassVar, Protocol, cast
+from typing import ClassVar, Protocol, cast
+lazy from collections.abc import Callable, Mapping
+lazy from pathlib import Path
 
 from defusedxml import ElementTree as DefusedElementTree
 lazy import requests
@@ -35,12 +37,7 @@ lazy from .tools.solidmodel_converter.converter import (
     try_extract_child_data,
 )
 lazy from .tools.solidmodel_converter.rbxm.xml_writer import write_rbxmx
-
-if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
-    from pathlib import Path
-
-    from .types import AssetEntry, CacheIndex, CacheStats
+lazy from .types import AssetEntry, CacheIndex, CacheStats
 
 
 def _export_boundary[T](action: Callable[[], T], *, category: str, message: str, fallback: T) -> T:

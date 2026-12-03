@@ -8,7 +8,6 @@ import os
 import platform
 import sys
 import time
-from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QSharedMemory, Qt, QTimer
 from PySide6.QtGui import QIcon
@@ -20,6 +19,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QVBoxLayout,
 )
+lazy from PySide6.QtGui import QSessionManager
 
 from fleasion import __version__
 from fleasion.app.cli import parse_application_args
@@ -118,9 +118,6 @@ lazy from fleasion.utils import (
     platform_windows,
 )
 lazy from fleasion.utils.macos_rosemary_memory import shutdown_active_session
-
-if TYPE_CHECKING:
-    from PySide6.QtGui import QSessionManager
 
 
 def _load_config_manager_with_reset_prompt(*, suppress_dashboard: bool) -> ConfigManager:

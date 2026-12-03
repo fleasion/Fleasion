@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Final, override
+from typing import Final, override
 
 from PySide6.QtCore import QMargins, QRect, QSize, Qt
 from PySide6.QtGui import QIcon, QPainter, QPalette
@@ -12,12 +12,10 @@ from PySide6.QtWidgets import (
     QStyledItemDelegate,
     QStyleOptionMenuItem,
 )
+lazy from PySide6.QtCore import QModelIndex, QPersistentModelIndex
+lazy from PySide6.QtWidgets import QMenu, QStyleOptionViewItem, QWidget
 
 from .spacing import CONTROL_HEIGHT
-
-if TYPE_CHECKING:
-    from PySide6.QtCore import QModelIndex, QPersistentModelIndex
-    from PySide6.QtWidgets import QMenu, QStyleOptionViewItem, QWidget
 
 # Qt's own combo delegates, which the menu rows replace
 _NATIVE_DELEGATES: Final = frozenset({'QComboBoxDelegate', 'QComboMenuDelegate'})

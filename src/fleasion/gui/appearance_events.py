@@ -2,15 +2,13 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, override
+from typing import override
 
 from PySide6.QtCore import QEvent, QObject, QTimer, Signal
+lazy from PySide6.QtGui import QPalette
+lazy from PySide6.QtWidgets import QApplication
 
 lazy from .theme import ThemeManager
-
-if TYPE_CHECKING:
-    from PySide6.QtGui import QPalette
-    from PySide6.QtWidgets import QApplication
 
 
 class AppearanceEvents(QObject):

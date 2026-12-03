@@ -12,8 +12,9 @@ import statistics
 import tempfile
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import cast
 from unittest.mock import patch
+lazy from collections.abc import Callable
 
 from fleasion.proxy.addons.cache_scraper import CacheScraper
 from fleasion.proxy.addons.texture_stripper import TextureStripper
@@ -28,13 +29,9 @@ from fleasion.proxy.server import (
 )
 from fleasion.proxy.tls_records import TrafficKeys
 from fleasion.utils import log_buffer
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
-
-    from fleasion.cache.cache_manager import CacheManager
-    from fleasion.config.manager import ConfigManager
-    from fleasion.config.types import ReplacementMaps
+lazy from fleasion.cache.cache_manager import CacheManager
+lazy from fleasion.config.manager import ConfigManager
+lazy from fleasion.config.types import ReplacementMaps
 
 log = logging.getLogger(__name__)
 

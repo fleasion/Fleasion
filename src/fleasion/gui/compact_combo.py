@@ -2,16 +2,14 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, override
+from typing import override
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QPainter
+lazy from PySide6.QtGui import QPaintEvent
+lazy from PySide6.QtWidgets import QWidget
 
 from fleasion.widgets.no_wheel import DropdownComboBox
-
-if TYPE_CHECKING:
-    from PySide6.QtGui import QPaintEvent
-    from PySide6.QtWidgets import QWidget
 
 
 class CompactCellComboBox(DropdownComboBox):

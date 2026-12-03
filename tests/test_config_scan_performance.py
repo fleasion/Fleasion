@@ -5,10 +5,9 @@ from typing import TYPE_CHECKING
 
 from fleasion.config import manager
 
-if TYPE_CHECKING:
-    from pathlib import Path
+lazy from pathlib import Path
 
-    import pytest
+lazy import pytest
 
 
 def test_config_scan_matches_pathlib_glob_and_observes_external_changes(

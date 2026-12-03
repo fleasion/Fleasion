@@ -1,6 +1,6 @@
 import hashlib
 import io
-from typing import TYPE_CHECKING
+lazy from pathlib import Path
 
 lazy from PIL import Image
 
@@ -11,9 +11,6 @@ from fleasion.cache.tools.rgba_ktx2 import (
 )
 from fleasion.utils import log_buffer
 from fleasion.utils.paths import APP_CACHE_DIR
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 
 def _convert_image_bytes(

@@ -21,8 +21,7 @@ from fleasion.gui.theme import ThemeManager
 from fleasion.proxy.addons.texture_stripper import TextureStripper
 from fleasion.utils.json_types import JsonValue
 
-if TYPE_CHECKING:
-    from fleasion.config.types import ReplacementMaps
+lazy from fleasion.config.types import ReplacementMaps
 
 
 @pytest.fixture

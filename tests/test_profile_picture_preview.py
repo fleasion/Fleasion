@@ -14,11 +14,10 @@ import requests
 from fleasion.gui.modifications_tab import ModificationsTab
 from fleasion.gui.rando_stuff_tab import RandoStuffTab
 
-if TYPE_CHECKING:
-    from collections.abc import Iterator
+lazy from collections.abc import Iterator
 
-    from fleasion.modifications.manager import ModificationManager
-    from fleasion.proxy.master import ProxyMaster
+lazy from fleasion.modifications.manager import ModificationManager
+lazy from fleasion.proxy.master import ProxyMaster
 
 
 class _ImageResponse:

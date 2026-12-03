@@ -6,15 +6,13 @@ import base64
 import contextlib
 import os
 import sys
-from typing import TYPE_CHECKING, Protocol, cast
+from typing import Protocol, cast
+lazy from collections.abc import Callable
+lazy from pathlib import Path
 
 from cryptography.fernet import Fernet
 
 from .logging import log_buffer
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
-    from pathlib import Path
 
 
 class _Win32Crypt(Protocol):

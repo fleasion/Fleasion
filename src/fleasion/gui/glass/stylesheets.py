@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QAbstractButton,
@@ -16,10 +14,7 @@ from PySide6.QtWidgets import (
     QProgressBar,
 )
 from shiboken6 import isValid
-
-if TYPE_CHECKING:
-    from PySide6.QtWidgets import QWidget
-
+lazy from PySide6.QtWidgets import QWidget
 
 # Qt creates combo popups and tooltips itself, so their Python wrappers can be
 # collected while the widget lives on. The original stylesheet stays on the widget

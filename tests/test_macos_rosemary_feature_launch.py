@@ -16,10 +16,9 @@ from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
 from fleasion.gui import macos_rosemary_launch, rando_stuff_tab, subplace_joiner_tab
 from fleasion.utils import macos_rosemary_gate
 
-if TYPE_CHECKING:
-    from collections.abc import Callable
+lazy from collections.abc import Callable
 
-    from fleasion.config.manager import ConfigManager
+lazy from fleasion.config.manager import ConfigManager
 
 
 @pytest.fixture(scope='module')

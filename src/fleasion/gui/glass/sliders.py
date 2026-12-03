@@ -2,17 +2,14 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Final
+from typing import Final
 
 from PySide6.QtCore import QPointF, QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen
 from PySide6.QtWidgets import QSlider, QStyle, QStyleOptionSlider
+lazy from PySide6.QtWidgets import QStyleOptionComplex, QWidget
 
 from .style import glass_colors
-
-if TYPE_CHECKING:
-    from PySide6.QtWidgets import QStyleOptionComplex, QWidget
-
 
 _SC = QStyle.SubControl
 

@@ -2,18 +2,14 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtWidgets import QApplication
 
 from fleasion.utils import log_buffer, run_in_thread
 from fleasion.utils.linux_clients import LINUX_CLIENTS_BY_KEY
 from fleasion.utils.platform_linux import detect_running_linux_client_mismatch
-
-if TYPE_CHECKING:
-    from fleasion.config.manager import ConfigManager
-    from fleasion.proxy.master import ProxyMaster
+lazy from fleasion.config.manager import ConfigManager
+lazy from fleasion.proxy.master import ProxyMaster
 
 
 class LinuxClientMismatchWatcher(QObject):

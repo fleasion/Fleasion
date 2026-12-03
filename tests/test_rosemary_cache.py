@@ -14,8 +14,7 @@ from fleasion.utils.linux_clients import (
     running_rosemary_studios,
 )
 
-if TYPE_CHECKING:
-    import pytest
+lazy import pytest
 
 
 def _installation(home: Path) -> LinuxClientInstallation:

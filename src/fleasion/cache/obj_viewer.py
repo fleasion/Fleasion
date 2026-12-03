@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import time
-from typing import TYPE_CHECKING, Literal, TypedDict, override
+from typing import Literal, TypedDict, override
 
 import numpy as np
 import numpy.typing as npt
@@ -34,6 +34,7 @@ from PySide6.QtWidgets import (
 from fleasion.config.values import bool_value
 from fleasion.localization import tr
 from fleasion.utils.logging import log_buffer
+lazy from fleasion.config.types import SettingsSource
 
 from .fps_controls import (
     KEY_BACKWARD,
@@ -51,10 +52,6 @@ from .fps_controls import (
 )
 from .gl_format import legacy_gl_format, multisampled_readback_skip_reason, set_perspective
 from .offscreen_gl_widget import OffscreenOpenGLWidget
-
-if TYPE_CHECKING:
-    from fleasion.config.types import SettingsSource
-
 
 type Vec3 = list[float]
 type CameraMode = Literal['orbit', 'fps']

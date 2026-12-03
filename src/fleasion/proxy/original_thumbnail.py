@@ -11,18 +11,15 @@ import ipaddress
 import json
 import ssl
 from contextlib import closing
-from typing import TYPE_CHECKING, cast
+from typing import cast
 from urllib.parse import urlencode, urlsplit
+lazy from collections.abc import Sequence
 
 import certifi
 import urllib3
 
 from fleasion.utils.json_types import as_json_object
-
-if TYPE_CHECKING:
-    from collections.abc import Sequence
-
-    from fleasion.proxy.upstream import UpstreamEndpoint
+lazy from fleasion.proxy.upstream import UpstreamEndpoint
 
 THUMBNAIL_ORIGIN = 'thumbnails.roblox.com'
 _MAX_METADATA_BYTES = 128 * 1024

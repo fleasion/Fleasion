@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import sys
-from typing import TYPE_CHECKING
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
@@ -32,11 +31,9 @@ from fleasion.utils import (
     CONFIG_DIR,
     log_buffer,
 )
+lazy from fleasion.app.tray import SystemTray
+lazy from fleasion.config import ConfigManager
 lazy from fleasion.utils import autostart, desktop_integration, platform_linux
-
-if TYPE_CHECKING:
-    from fleasion.app.tray import SystemTray
-    from fleasion.config import ConfigManager
 
 
 def prompt_reset_unreadable_settings(error_path: str) -> bool:

@@ -20,8 +20,7 @@ from fleasion.proxy.addons.custom_fflags import (
 from fleasion.utils import platform_linux
 from fleasion.utils.linux_clients import SOBER_CLIENT
 
-if TYPE_CHECKING:
-    from pathlib import Path
+lazy from pathlib import Path
 
 
 EMBEDDED_CA_FLAG = 'DFFlagHttpUseEmbeddedCaCerts'

@@ -11,7 +11,7 @@ import zlib
 from collections.abc import Callable, Iterator
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol, override
+from typing import Protocol, override
 from urllib.parse import urlparse
 
 from defusedxml import ElementTree as DefusedElementTree, minidom as defused_minidom
@@ -56,16 +56,13 @@ lazy from fleasion.cache.audio_player import AudioPlayerWidget
 lazy from fleasion.cache.cache_json_viewer import CacheJsonViewer
 lazy from fleasion.cache.font_viewer import FontViewerWidget
 lazy from fleasion.cache.obj_viewer import ObjViewerPanel
+lazy from fleasion.config.manager import ConfigManager
 lazy from fleasion.proxy.addons.cache_scraper import (
     CREATOR_GAME_MAX_SCAN,
     CREATOR_GAME_PAGE_LIMITS,
     creator_game_base_paths,
 )
 lazy from fleasion.utils import roblox_auth
-
-if TYPE_CHECKING:
-    from fleasion.config.manager import ConfigManager
-
 
 type ImportValue = int | str
 type ImportIdsCallback = Callable[[list[ImportValue]], object]

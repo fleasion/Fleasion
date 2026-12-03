@@ -14,7 +14,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol, cast
+from typing import Protocol, cast
 
 from fleasion.version import macos_bundle_version
 
@@ -39,8 +39,7 @@ MACOS_APPLICATION_PATH = USER_HOME / 'Applications' / f'{APP_NAME}.app'
 _MACOS_MARKER_NAME = '.fleasion-managed-launcher'
 _DESCRIPTION = 'Roblox asset interceptor and replacer'
 
-if TYPE_CHECKING:
-    from collections.abc import Callable
+lazy from collections.abc import Callable
 
 
 class _WindowsShortcut(Protocol):

@@ -6,7 +6,7 @@ import sys
 import time
 import webbrowser
 from pathlib import Path
-from typing import TYPE_CHECKING
+lazy from collections.abc import Iterable
 
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import (
@@ -31,14 +31,9 @@ from fleasion.utils import (
     log_buffer,
     run_in_thread,
 )
+lazy from fleasion.app.compatibility import VoidCallback
+lazy from fleasion.modifications import ModificationManager
 lazy from fleasion.utils import windows_firewall, windows_permissions
-
-if TYPE_CHECKING:
-    from collections.abc import Iterable
-
-    from fleasion.app.compatibility import VoidCallback
-    from fleasion.modifications import ModificationManager
-
 
 WINDOWS_REPAIR_RESULT_TIMEOUT_SECONDS = 120.0
 

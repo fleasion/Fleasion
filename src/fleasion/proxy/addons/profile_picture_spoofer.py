@@ -27,18 +27,15 @@ import threading
 import time
 from collections import OrderedDict
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol, TypedDict, cast
+from typing import Protocol, TypedDict, cast
 from urllib.parse import unquote, urlparse
+lazy from collections.abc import Callable, Iterable
 
 lazy import requests
 
 from fleasion.utils import log_buffer
 from fleasion.utils.json_types import JsonObject, JsonValue, as_json_object
-
-if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable
-
-    from fleasion.proxy.server import ProxyFlow
+lazy from fleasion.proxy.server import ProxyFlow
 
 THUMBNAILS_HOST = 'thumbnails.roblox.com'
 SELF_TARGET = '__self__'

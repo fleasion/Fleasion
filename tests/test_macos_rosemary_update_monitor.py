@@ -9,8 +9,7 @@ import pytest
 
 from fleasion.utils import macos_rosemary_update_monitor as monitor
 
-if TYPE_CHECKING:
-    from pathlib import Path
+lazy from pathlib import Path
 
 
 def test_probe_ignores_prior_logs_and_recognizes_new_update_markers(tmp_path: Path) -> None:

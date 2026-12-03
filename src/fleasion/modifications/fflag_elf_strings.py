@@ -11,12 +11,9 @@ from __future__ import annotations
 import bisect
 import re
 import struct
-from typing import TYPE_CHECKING
+lazy from collections.abc import Mapping, Set as AbstractSet
 
 from fleasion.modifications.fflag_x86_initializers import safe_x86_preserving_step
-
-if TYPE_CHECKING:
-    from collections.abc import Mapping, Set as AbstractSet
 
 _Section = tuple[int, int, int]
 _DIRECT_CALL = re.compile(rb'\x48\x8d\x3d(.{4})\x48\x8d\x35(.{4})\xe8(.{4})', re.DOTALL)

@@ -14,8 +14,7 @@ from PySide6.QtWidgets import QApplication
 from fleasion.gui.glass import controller
 from fleasion.gui.theme import ThemeManager
 
-if TYPE_CHECKING:
-    from collections.abc import Iterator
+lazy from collections.abc import Iterator
 
 
 _BASE_QSS = 'QDialogButtonBox, QMessageBox { button-layout: 0; }'

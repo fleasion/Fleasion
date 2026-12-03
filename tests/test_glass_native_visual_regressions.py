@@ -26,8 +26,7 @@ from fleasion.config import manager
 from fleasion.gui import glass, replacer_config
 from fleasion.gui.theme import ThemeManager
 
-if TYPE_CHECKING:
-    from collections.abc import Iterator
+lazy from collections.abc import Iterator
 
 
 @pytest.fixture

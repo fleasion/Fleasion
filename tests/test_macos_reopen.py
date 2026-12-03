@@ -14,8 +14,7 @@ from PySide6.QtWidgets import QApplication, QMenu, QWidget
 from fleasion.app.macos_reopen import install_macos_reopen_handler
 from fleasion.gui.replacer_config import ReplacerConfigWindow
 
-if TYPE_CHECKING:
-    from collections.abc import Iterable
+lazy from collections.abc import Iterable
 
 
 def _qapp() -> QApplication:

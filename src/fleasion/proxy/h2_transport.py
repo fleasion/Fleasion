@@ -14,7 +14,7 @@ import os
 import re
 import time
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+lazy from collections.abc import Awaitable, Callable
 
 from h2.config import H2Configuration
 from h2.connection import H2Connection
@@ -36,12 +36,7 @@ from h2.settings import SettingCodes
 from fleasion.utils.logging import log_buffer
 
 from .upstream import UpstreamConnectResult
-
-if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
-
-    from .server import FleasionProxy
-
+lazy from .server import FleasionProxy
 
 type H2Headers = list[tuple[bytes, bytes]]
 

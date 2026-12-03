@@ -19,8 +19,7 @@ from fleasion.utils.linux_clients import (
     running_mocktail_players,
 )
 
-if TYPE_CHECKING:
-    from collections.abc import Callable
+lazy from collections.abc import Callable
 
 
 def _fixture(

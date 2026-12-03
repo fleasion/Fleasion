@@ -15,9 +15,8 @@ from fleasion.proxy.master import ProxyMaster
 from fleasion.proxy.server import FleasionProxy
 from fleasion.proxy.upstream import UpstreamEndpoint
 
-if TYPE_CHECKING:
-    from fleasion.proxy.addons.cache_scraper import CacheScraper
-    from fleasion.proxy.addons.texture_stripper import TextureStripper
+lazy from fleasion.proxy.addons.cache_scraper import CacheScraper
+lazy from fleasion.proxy.addons.texture_stripper import TextureStripper
 
 
 def test_direct_hosts_splice_probe_requires_upstream_tls_handshake(tmp_path: Path) -> None:

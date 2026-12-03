@@ -9,8 +9,7 @@ from typing import TYPE_CHECKING
 
 from fleasion.utils import yama_ptrace
 
-if TYPE_CHECKING:
-    import pytest
+lazy import pytest
 
 
 def _stat_file(proc: Path, pid: int, start: int) -> Path:

@@ -17,7 +17,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType, ModuleType
-from typing import TYPE_CHECKING, Protocol, cast
+from typing import Protocol, cast
 lazy import fcntl
 
 import cramjam
@@ -48,14 +48,12 @@ class _Win32CryptLike(Protocol):
     CryptProtectData: Callable[[bytes, object, object, object, object, int], bytes]
 
 
-if TYPE_CHECKING:
-    from collections.abc import (
-        Callable,
-        Iterable,
-        Mapping,
-    )
-    from http.cookiejar import Cookie
-
+lazy from collections.abc import (
+    Callable,
+    Iterable,
+    Mapping,
+)
+lazy from http.cookiejar import Cookie
 
 win32crypt: _Win32CryptLike | None = None
 if sys.platform == 'win32':

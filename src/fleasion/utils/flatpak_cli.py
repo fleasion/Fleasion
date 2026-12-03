@@ -24,11 +24,8 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Final
-
-if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
-
+from typing import Final
+lazy from collections.abc import Mapping, Sequence
 
 # Info results are re-validated after this long even if no watched folder changed
 INFO_CACHE_TTL_SECONDS: Final = 30.0

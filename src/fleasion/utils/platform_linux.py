@@ -12,6 +12,7 @@ try:
     import pwd
 except ModuleNotFoundError:  # pragma: no cover - exercised by Windows collection
     pwd = None
+import contextlib
 import select
 import shlex
 import shutil
@@ -22,10 +23,14 @@ import tempfile
 import time
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, TypedDict, Unpack, overload
+from typing import Literal, TypedDict, Unpack, overload
+lazy from collections.abc import Iterator
 
 from fleasion.localization import tr
 
+from . import nutmeg_proxy_override, quadra_proxy_override, sober_bootstrap_keys
+from .flatpak_cli import is_flatpak_command
+from .json_types import as_json_object
 from .linux_clients import (
     CORDIAL_CLIENT,
     LINUX_CLIENTS_BY_KEY,
@@ -49,16 +54,6 @@ from .linux_clients import (
     select_linux_client,
     sober_flatpak_session_identity,
 )
-
-if TYPE_CHECKING:
-    from collections.abc import Iterator
-
-
-import contextlib
-
-from . import nutmeg_proxy_override, quadra_proxy_override, sober_bootstrap_keys
-from .flatpak_cli import is_flatpak_command
-from .json_types import as_json_object
 from .logging import log_buffer
 from .metadata import APP_NAME
 from .paths import (

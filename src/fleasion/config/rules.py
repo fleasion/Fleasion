@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, TypeGuard
+from typing import TypeGuard
 
 from fleasion.utils.json_types import as_object_dict, as_object_list
 
-if TYPE_CHECKING:
-    from .types import GroupRule, ProfileRule, RuleEntry
+lazy from .types import GroupRule, ProfileRule, RuleEntry
 
 
 def is_rule_entry(value: object) -> TypeGuard[RuleEntry]:

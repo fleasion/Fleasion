@@ -12,10 +12,7 @@ import re
 import struct
 from collections import defaultdict
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from collections.abc import Sequence
+lazy from collections.abc import Sequence
 
 _Section = tuple[str, str, int, int, int]
 _MAX_RECORDS = 60_000

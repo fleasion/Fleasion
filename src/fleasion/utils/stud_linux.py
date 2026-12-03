@@ -6,13 +6,10 @@ import os
 import shlex
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+lazy from collections.abc import Callable, Mapping
 
 lazy from . import stud_relaunch
 lazy from .linux_clients import read_rosemary_session
-
-if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
 
 STUD_APP_ID = 'io.github.catpieleaf.Stud'
 _STUD_DESKTOP_ID = f'{STUD_APP_ID}.desktop'

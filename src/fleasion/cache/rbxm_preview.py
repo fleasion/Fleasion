@@ -8,7 +8,9 @@ import gzip
 import html
 import re
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, override
+from typing import Any, override
+lazy import xml.etree.ElementTree as ET
+lazy from collections.abc import Callable
 
 from defusedxml import ElementTree as DefusedElementTree
 from PySide6.QtCore import QEvent, QObject, QPoint, Qt, QTimer
@@ -56,11 +58,6 @@ from .tools.solidmodel_converter.rbxm.types import (
 lazy from .tools.solidmodel_converter.rbxm.deserializer import RbxmDeserializer
 lazy from .tools.solidmodel_converter.rbxm.serializer import write_rbxm
 lazy from .tools.solidmodel_converter.rbxm.xml_writer import write_rbxmx
-
-if TYPE_CHECKING:
-    import xml.etree.ElementTree as ET
-    from collections.abc import Callable
-
 
 type NumberCaster = type[int | float]
 

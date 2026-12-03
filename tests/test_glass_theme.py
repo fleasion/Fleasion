@@ -12,10 +12,9 @@ from fleasion.gui import command_palette
 from fleasion.gui.glass import desktop_blur as blur_module
 from fleasion.gui.glass.state import MAX_OPACITY, MIN_OPACITY, GlassState
 
-if TYPE_CHECKING:
-    from pathlib import Path
+lazy from pathlib import Path
 
-    from fleasion.utils.json_types import JsonObject
+lazy from fleasion.utils.json_types import JsonObject
 
 
 class _FakeConfig:

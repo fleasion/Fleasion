@@ -11,13 +11,12 @@ from fleasion.proxy.addons import texture_stripper as texture_stripper_module
 from fleasion.proxy.addons import cache_scraper as cache_scraper_module
 from fleasion.proxy.addons.texture_stripper import TextureStripper
 
-if TYPE_CHECKING:
-    from collections.abc import Callable
-    from pathlib import Path
-    from typing import Never
+lazy from collections.abc import Callable
+lazy from pathlib import Path
+lazy from typing import Never
 
-    from fleasion.config.manager import ConfigManager
-    from fleasion.config.types import ReplacementMaps
+lazy from fleasion.config.manager import ConfigManager
+lazy from fleasion.config.types import ReplacementMaps
 
 
 type _JsonScalar = str | int | float | bool | None

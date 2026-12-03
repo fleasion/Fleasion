@@ -13,9 +13,8 @@ import pytest
 from fleasion.proxy.server import FleasionProxy, _read_headers_raw  # pyright: ignore[reportPrivateUsage]
 from fleasion.proxy.upstream import UpstreamConnectResult
 
-if TYPE_CHECKING:
-    from fleasion.proxy.addons.cache_scraper import CacheScraper
-    from fleasion.proxy.addons.texture_stripper import TextureStripper
+lazy from fleasion.proxy.addons.cache_scraper import CacheScraper
+lazy from fleasion.proxy.addons.texture_stripper import TextureStripper
 
 _HOST = 'apis.roblox.com'
 _REQUEST = b'GET / HTTP/1.1\r\nHost: apis.roblox.com\r\nConnection: keep-alive\r\n\r\n'

@@ -2,10 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from PySide6.QtGui import QPainter
+lazy from PySide6.QtGui import QPainter
 
 
 def pixel_aligned(painter: QPainter) -> bool:

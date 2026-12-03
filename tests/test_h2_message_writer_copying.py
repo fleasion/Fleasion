@@ -8,8 +8,7 @@ from typing import TYPE_CHECKING
 
 from fleasion.proxy import h2_transport
 
-if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+lazy from collections.abc import Awaitable, Callable
 
 
 def _writer(

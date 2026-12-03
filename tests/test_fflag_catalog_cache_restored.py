@@ -23,9 +23,8 @@ from fleasion.gui.modifications_tab import (
 )
 from fleasion.utils import platform_linux, platform_macos
 
-if TYPE_CHECKING:
-    from fleasion.config.manager import ConfigManager
-    from fleasion.proxy.master import ProxyMaster
+lazy from fleasion.config.manager import ConfigManager
+lazy from fleasion.proxy.master import ProxyMaster
 
 
 @pytest.fixture

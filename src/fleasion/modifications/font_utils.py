@@ -12,14 +12,12 @@ import json
 import shutil
 import stat
 from pathlib import Path
-from typing import TYPE_CHECKING, TypeIs
+from typing import TypeIs
+lazy from collections.abc import Callable
 
 from fleasion.utils import log_buffer
 
 from .stash_paths import resource_stash_dir
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
 
 # Recognised font magic bytes (first 4 bytes of the file).
 FONT_HEADERS: dict[str, bytes] = {

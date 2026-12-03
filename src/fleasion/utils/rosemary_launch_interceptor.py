@@ -12,14 +12,11 @@ import subprocess
 import threading
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+lazy from collections.abc import Callable
 
 from .linux_clients import RosemarySession, read_rosemary_session, running_rosemary_players
 from .logging import log_buffer
 from .stud_linux import stud_data_root_for_bundle
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
 
 _MAX_CMDLINE_BYTES = 128 * 1024
 _MAX_ENV_BYTES = 512 * 1024

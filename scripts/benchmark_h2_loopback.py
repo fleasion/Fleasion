@@ -7,7 +7,7 @@ import asyncio
 import logging
 import statistics
 import time
-from typing import TYPE_CHECKING, cast
+from typing import cast
 
 from h2.config import H2Configuration
 from h2.connection import H2Connection
@@ -15,9 +15,7 @@ from h2.events import DataReceived, RequestReceived, ResponseReceived, StreamEnd
 
 from fleasion.proxy.h2_transport import H2FeatureBridge
 from fleasion.proxy.upstream import UpstreamConnectResult
-
-if TYPE_CHECKING:
-    from fleasion.proxy.server import FleasionProxy
+lazy from fleasion.proxy.server import FleasionProxy
 
 log = logging.getLogger(__name__)
 _HOST = 'fts.rbxcdn.com'

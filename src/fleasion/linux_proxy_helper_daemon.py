@@ -25,10 +25,8 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, Protocol, cast, overload
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
-    from types import FrameType
+lazy from collections.abc import Callable
+lazy from types import FrameType
 
 type JsonScalar = str | int | float | bool | None
 type JsonValue = JsonScalar | list[JsonValue] | dict[str, JsonValue]

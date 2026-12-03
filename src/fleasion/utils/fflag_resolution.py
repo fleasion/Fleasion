@@ -8,14 +8,11 @@ import time
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 from fleasion.utils.json_types import as_object_dict
 from fleasion.utils.paths import APP_CACHE_DIR, CONFIG_DIR, FFLAG_CATALOG_CACHE_FILENAME
 lazy from fleasion.modifications import fflag_static
-
-if TYPE_CHECKING:
-    from fleasion.modifications.fflag_static import ClientBinary
+lazy from fleasion.modifications.fflag_static import ClientBinary
 
 CLIENT_FFLAG_PREFIXES: tuple[str, ...] = (
     'DFFlag',

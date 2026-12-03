@@ -8,10 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    import asyncio
+lazy import asyncio
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives import hashes

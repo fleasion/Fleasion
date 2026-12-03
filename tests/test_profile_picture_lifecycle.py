@@ -19,10 +19,9 @@ from fleasion.proxy.addons.profile_picture_spoofer import (
 )
 from fleasion.proxy.server import ProxyFlow, _FlowResponse  # pyright: ignore[reportPrivateUsage]
 
-if TYPE_CHECKING:
-    from collections.abc import Iterator
+lazy from collections.abc import Iterator
 
-    from fleasion.utils.json_types import JsonObject
+lazy from fleasion.utils.json_types import JsonObject
 
 
 @pytest.fixture(autouse=True)

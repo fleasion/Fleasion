@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, ClassVar, Final, Protocol, overload, override
+from typing import ClassVar, Final, Protocol, overload, override
+lazy from collections.abc import Callable
 
 from PySide6.QtCore import QRect, Qt
 from PySide6.QtGui import QPainter, QPalette, QPixmap, QPixmapCache
@@ -20,6 +21,14 @@ from PySide6.QtWidgets import (
     QTreeView,
 )
 from shiboken6 import isValid
+lazy from PySide6.QtCore import QSize
+lazy from PySide6.QtGui import QColor, QIcon
+lazy from PySide6.QtWidgets import (
+    QStyleHintReturn,
+    QStyleOption,
+    QStyleOptionComplex,
+    QWidget,
+)
 
 from .dialog_icons import dialog_icon, tinted
 from .menu_items import use_menu_items
@@ -33,18 +42,6 @@ from .spacing import (
     TOOLTIP_PADDING_H,
     TOOLTIP_PADDING_V,
 )
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
-
-    from PySide6.QtCore import QSize
-    from PySide6.QtGui import QColor, QIcon
-    from PySide6.QtWidgets import (
-        QStyleHintReturn,
-        QStyleOption,
-        QStyleOptionComplex,
-        QWidget,
-    )
 
 
 class Presentation(Protocol):

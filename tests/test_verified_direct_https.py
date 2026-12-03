@@ -16,8 +16,7 @@ from fleasion.proxy.upstream import UpstreamEndpoint
 from fleasion.utils.certs import generate_ca, generate_host_cert
 from fleasion.utils.verified_direct_https import VerifiedDirectHTTPSAdapter
 
-if TYPE_CHECKING:
-    from collections.abc import Iterator
+lazy from collections.abc import Iterator
 
 
 class _Handler(BaseHTTPRequestHandler):

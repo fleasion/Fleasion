@@ -13,8 +13,7 @@ from PySide6.QtWidgets import QApplication
 from fleasion.gui.proxy_tab import ProxyTrafficTab
 from fleasion.proxy.master import ProxyMaster
 
-if TYPE_CHECKING:
-    from fleasion.proxy.server import FleasionProxy
+lazy from fleasion.proxy.server import FleasionProxy
 
 
 class _Backend:

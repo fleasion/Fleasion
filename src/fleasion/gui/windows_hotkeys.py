@@ -12,22 +12,18 @@ import queue
 import sys
 import threading
 from ctypes import wintypes
-from typing import TYPE_CHECKING, Protocol, cast
+from typing import Protocol, cast
+lazy from collections.abc import Mapping
 
 from PySide6.QtCore import QObject, Signal
 
 from fleasion.gui.hotkey_matching import most_specific_names
 from fleasion.utils import log_buffer
+lazy from fleasion.config.types import HotkeyBinding
 
 from .hotkey_config import binding_mapping as _binding_mapping
 from .hotkey_names import SMU_MOUSE_WHEEL_DOWN, SMU_MOUSE_WHEEL_UP, format_smu_virtual_key
-
-if TYPE_CHECKING:
-    from collections.abc import Mapping
-
-    from fleasion.config.types import HotkeyBinding
-
-    from .hotkey_config import HotkeyConfig, HotkeyProxy
+lazy from .hotkey_config import HotkeyConfig, HotkeyProxy
 
 
 class _WinFunction(Protocol):

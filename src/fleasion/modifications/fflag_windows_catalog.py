@@ -10,16 +10,14 @@ from __future__ import annotations
 import hashlib
 import re
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal
+from typing import Literal
+lazy from collections.abc import Collection
+lazy from pathlib import Path
 
 from fleasion.modifications.fflag_windows_values import (
     WindowsValueSlot,
     extract_windows_value_slots,
 )
-
-if TYPE_CHECKING:
-    from collections.abc import Collection
-    from pathlib import Path
 
 _MAX_PLAYER_SIZE = 320 * 1024 * 1024
 _MAX_INVENTORY_SIZE = 16 * 1024 * 1024

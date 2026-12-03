@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import cast
 
 from .json_types import as_object_dict
 from .paths import CONFIG_DIR, ROBLOX_PROCESS, ROBLOX_STUDIO_PROCESS
@@ -20,8 +20,7 @@ else:
 ROBLOX_DIRS_FILE = CONFIG_DIR / 'roblox_dirs.json'
 
 
-if TYPE_CHECKING:
-    from collections.abc import Iterable
+lazy from collections.abc import Iterable
 
 
 def _normalise_macos_roblox_dir(path: Path) -> Path | None:

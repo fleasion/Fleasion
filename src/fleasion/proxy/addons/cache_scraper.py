@@ -23,7 +23,6 @@ from contextlib import suppress
 from dataclasses import dataclass
 from threading import Lock
 from typing import (
-    TYPE_CHECKING,
     ClassVar,
     Literal,
     NotRequired,
@@ -181,11 +180,10 @@ _TEXPACK_CHANNEL_BY_TAG: dict[str, str | None] = {
 }
 
 
-if TYPE_CHECKING:
-    from fleasion.cache.cache_manager import (
-        CacheManager,
-    )
-    from fleasion.proxy.upstream import HttpProxyConfig
+lazy from fleasion.cache.cache_manager import (
+    CacheManager,
+)
+lazy from fleasion.proxy.upstream import HttpProxyConfig
 
 
 def _int_value(value: object) -> int:

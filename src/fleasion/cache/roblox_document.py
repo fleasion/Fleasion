@@ -9,16 +9,14 @@ import re
 import struct
 import zlib
 from compression.zstd import ZstdError
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import Any, Literal, cast
+lazy import xml.etree.ElementTree as ET
+lazy from collections.abc import Callable
 
 from cramjam import DecompressionError
 from defusedxml import ElementTree as DefusedElementTree
 from defusedxml.common import DefusedXmlException
 from defusedxml.ElementTree import ParseError
-
-if TYPE_CHECKING:
-    import xml.etree.ElementTree as ET
-    from collections.abc import Callable
 
 from .tools.solidmodel_converter.rbxm.binary_reader import read_string
 from .tools.solidmodel_converter.rbxm.deserializer import RbxmDeserializer, decompress_chunk

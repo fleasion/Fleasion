@@ -18,11 +18,10 @@ from fleasion.gui import modifications_tab
 from fleasion.gui.modifications_tab import CustomFFlagEditor, CustomFFlagNameDelegate
 from fleasion.modifications.fflag_static import ClientBinary
 
-if TYPE_CHECKING:
-    from collections.abc import Callable
+lazy from collections.abc import Callable
 
-    from fleasion.config.manager import ConfigManager
-    from fleasion.proxy.master import ProxyMaster
+lazy from fleasion.config.manager import ConfigManager
+lazy from fleasion.proxy.master import ProxyMaster
 
 
 _app: QApplication | None = None

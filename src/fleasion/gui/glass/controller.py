@@ -2,15 +2,15 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QRegion
 from PySide6.QtWidgets import QApplication, QComboBox, QPushButton, QWidget
+lazy from PySide6.QtGui import QPalette
 
 from fleasion.localization import tr
 from fleasion.widgets.style import LayoutStyle
 lazy from fleasion.appearance import accent_name
+lazy from fleasion.config.manager import ConfigManager
 lazy from fleasion.gui.theme import ThemeManager
 
 from .chrome import apply_chrome, prepare_frameless, register, registered_windows
@@ -20,12 +20,6 @@ from .state import Backdrop, state
 from .style import palette, stylesheet
 from .stylesheets import WindowStyles
 from .surface import GlassWindows
-
-if TYPE_CHECKING:
-    from PySide6.QtGui import QPalette
-
-    from fleasion.config.manager import ConfigManager
-
 
 # Object names of the settings controls kept in step from outside the settings tab
 ACCENT_COMBO = 'GlassAccentCombo'

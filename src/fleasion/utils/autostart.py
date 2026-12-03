@@ -21,7 +21,7 @@ import tempfile
 import textwrap
 import threading
 from pathlib import Path
-from typing import TYPE_CHECKING, NotRequired, Protocol, TypedDict, cast
+from typing import NotRequired, Protocol, TypedDict, cast
 
 from fleasion.localization import tr
 
@@ -66,9 +66,7 @@ class _Winreg(Protocol):
     DeleteValue: Callable[[object, str], None]
 
 
-if TYPE_CHECKING:
-    from collections.abc import Callable
-
+lazy from collections.abc import Callable
 
 winreg: _Winreg | None = None
 if sys.platform == 'win32':

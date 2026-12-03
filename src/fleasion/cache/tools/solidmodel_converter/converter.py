@@ -9,7 +9,8 @@ from __future__ import annotations
 import logging
 import shutil
 from contextlib import suppress
-from typing import TYPE_CHECKING, cast
+from typing import cast
+lazy from pathlib import Path
 
 lazy from fleasion.utils.logging import log_buffer
 
@@ -28,9 +29,6 @@ from .rbxm.types import (
     RbxProperty,
 )
 from .rbxm.xml_writer import write_rbxmx
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 log = logging.getLogger(__name__)
 

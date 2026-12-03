@@ -6,17 +6,12 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING
+lazy from collections.abc import Callable
 
 from fleasion.utils.logging import log_buffer
+lazy from fleasion.config.manager import ConfigManager
+lazy from fleasion.proxy.master import ProxyMaster
 lazy from fleasion.utils import platform_linux, platform_windows
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
-
-    from fleasion.config.manager import ConfigManager
-    from fleasion.proxy.master import ProxyMaster
-
 
 type _PlayerIdentity = tuple[int, str] | tuple[str, int] | tuple[str, int, float] | tuple[str, str]
 

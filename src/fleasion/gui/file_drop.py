@@ -3,13 +3,11 @@
 from __future__ import annotations
 
 import sys
-from typing import TYPE_CHECKING, override
+from typing import override
 
 from PySide6.QtCore import QDir, QMimeData, Signal
 from PySide6.QtWidgets import QLineEdit, QWidget
-
-if TYPE_CHECKING:
-    from PySide6.QtGui import QDragEnterEvent, QDragMoveEvent, QDropEvent
+lazy from PySide6.QtGui import QDragEnterEvent, QDragMoveEvent, QDropEvent
 
 
 def local_file_path_example() -> str:

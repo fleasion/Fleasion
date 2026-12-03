@@ -13,16 +13,13 @@ import pathlib
 import struct
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING
+lazy import io
+lazy import threading
 
 from fleasion.utils.linux_clients import native_nightcap_desktop
 
 from .rosemary_keys import STRUCT_SIZE, validate_openssl_struct
 from .tls12_session import LP64_OPENSSL_350, TLS12_VERSION, validate_tls12_session
-
-if TYPE_CHECKING:
-    import io
-    import threading
 
 log = logging.getLogger(__name__)
 

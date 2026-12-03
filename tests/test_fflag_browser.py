@@ -34,9 +34,8 @@ from fleasion.gui.modifications_tab import (
     FFlagBrowserDialog,
 )
 
-if TYPE_CHECKING:
-    from fleasion.config.manager import ConfigManager
-    from fleasion.proxy.master import ProxyMaster
+lazy from fleasion.config.manager import ConfigManager
+lazy from fleasion.proxy.master import ProxyMaster
 
 
 type BrowserFlags = dict[str, str | None]

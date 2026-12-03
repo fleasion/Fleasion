@@ -30,10 +30,9 @@ from fleasion.gui.settings_tab import SettingsTab
 from fleasion.gui.theme import ThemeManager
 from fleasion.appearance.colors import contrast
 
-if TYPE_CHECKING:
-    from collections.abc import Iterator
+lazy from collections.abc import Iterator
 
-    from fleasion.utils.json_types import JsonObject
+lazy from fleasion.utils.json_types import JsonObject
 
 
 @pytest.fixture

@@ -4,16 +4,14 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from functools import cached_property
-from typing import TYPE_CHECKING, NamedTuple, TypeIs
+from typing import NamedTuple, TypeIs
 from urllib.parse import urlsplit
+lazy from collections.abc import Sequence
+lazy from typing import ClassVar
+lazy from urllib.parse import SplitResult
 
 from packaging.version import InvalidVersion, Version
 lazy import requests
-
-if TYPE_CHECKING:
-    from collections.abc import Sequence
-    from typing import ClassVar
-    from urllib.parse import SplitResult
 
 
 def _is_object_mapping(value: object) -> TypeIs[Mapping[object, object]]:

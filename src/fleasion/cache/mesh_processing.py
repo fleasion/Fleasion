@@ -9,14 +9,11 @@ import json
 import struct
 import zlib
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol, SupportsInt, TypeIs, cast
+from typing import Protocol, SupportsInt, TypeIs, cast
+lazy from collections.abc import Iterable
 
 lazy import numpy as np
-
-if TYPE_CHECKING:
-    from collections.abc import Iterable
-
-    from numpy.typing import NDArray
+lazy from numpy.typing import NDArray
 
 from fleasion.utils import log_buffer
 

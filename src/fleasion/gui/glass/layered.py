@@ -16,15 +16,13 @@ the rest of the window flashes out on every such step.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Final
+from typing import Final
 from weakref import WeakKeyDictionary
 
 from PySide6.QtCore import QCoreApplication, QEvent, Qt, QTimer
 from PySide6.QtWidgets import QApplication, QWidget
 from shiboken6 import isValid
-
-if TYPE_CHECKING:
-    from PySide6.QtCore import QObject
+lazy from PySide6.QtCore import QObject
 
 # How long a held back update waits before asking again, about one frame. The
 # resize normally repaints the window first, which makes the retry a no-op

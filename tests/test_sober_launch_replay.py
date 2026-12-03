@@ -9,8 +9,7 @@ from typing import TYPE_CHECKING
 from fleasion.utils import sober_launch_replay as replay
 from fleasion.utils.linux_clients import SOBER_CLIENT
 
-if TYPE_CHECKING:
-    import pytest
+lazy import pytest
 
 
 _SCOPE = 'app-flatpak-org.vinegarhq.Sober-3320972443.scope'

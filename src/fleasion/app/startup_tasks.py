@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from threading import Thread
-from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QObject, Signal, Slot
 
@@ -14,9 +13,7 @@ from fleasion.utils.desktop_integration import sync_desktop_integration
 from fleasion.utils.fflag_resolution import warm_known_names
 from fleasion.utils.logging import log_buffer
 from fleasion.utils.paths import CONFIG_DIR
-
-if TYPE_CHECKING:
-    from fleasion.config.manager import ConfigManager
+lazy from fleasion.config.manager import ConfigManager
 
 
 class StartupTasks(QObject):

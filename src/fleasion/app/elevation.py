@@ -22,11 +22,8 @@ from fleasion.utils import (
     CONFIG_DIR,
     log_buffer,
 )
+lazy from fleasion.app.compatibility import RelaunchCompletion
 lazy from fleasion.utils import windows_permissions
-
-if TYPE_CHECKING:
-    from fleasion.app.compatibility import RelaunchCompletion
-
 
 WINDOWS_WAIT_TIMEOUT = 0x102
 

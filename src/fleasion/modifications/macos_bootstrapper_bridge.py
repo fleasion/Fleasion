@@ -5,7 +5,7 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Callable
-from typing import TYPE_CHECKING
+lazy from pathlib import Path
 
 from PySide6.QtCore import QFileSystemWatcher, QObject, QTimer
 
@@ -20,12 +20,7 @@ from fleasion.utils.platform_macos import (
 from fleasion.utils.threading import run_in_thread
 
 from .fflag_manager import CLIENT_SETTINGS_REL
-
-if TYPE_CHECKING:
-    from pathlib import Path
-
-    from .manager import ModificationManager
-
+lazy from .manager import ModificationManager
 
 type VoidCallback = Callable[[], object]
 

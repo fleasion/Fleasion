@@ -6,7 +6,6 @@ import html
 import ipaddress
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QObject, Qt, Signal, Slot
 from PySide6.QtWidgets import (
@@ -38,12 +37,9 @@ from fleasion.utils import (
     log_buffer,
     open_folder,
 )
+lazy from fleasion.app.tray import SystemTray
+lazy from fleasion.config import ConfigManager
 lazy from fleasion.utils import macos_proxy_helper
-
-if TYPE_CHECKING:
-    from fleasion.app.tray import SystemTray
-    from fleasion.config import ConfigManager
-
 
 UNSPECIFIED_LOCAL_ADDRESS = str(ipaddress.IPv4Address(0))
 

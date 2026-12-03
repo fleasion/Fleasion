@@ -8,8 +8,7 @@ from typing import TYPE_CHECKING
 
 from fleasion.app import elevation, restart
 
-if TYPE_CHECKING:
-    import pytest
+lazy import pytest
 
 
 def test_windows_development_restart_uses_repository_project(

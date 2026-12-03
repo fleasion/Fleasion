@@ -16,7 +16,9 @@ import zipfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, cast, override
+from typing import cast, override
+lazy from collections.abc import Callable, Generator, Mapping, Sequence
+lazy from typing import ClassVar, TypeIs
 
 from PySide6.QtCore import (
     QAbstractItemModel,
@@ -143,12 +145,24 @@ from fleasion.widgets.no_wheel import DropdownComboBox, NoWheelSlider, NoWheelSp
 from fleasion.widgets.spacing import GAP, PANEL_MARGINS, PANEL_PADDING
 from fleasion.widgets.tab_footer import TabFooter
 from fleasion.widgets.text import style_text
+lazy from fleasion.app.roblox_monitor import RobloxExitMonitor
 lazy from fleasion.cache.audio_player import AudioPlayerWidget
 lazy from fleasion.cache.font_viewer import FontViewerWidget
 lazy from fleasion.cache.mesh_processing import convert as convert_mesh
 lazy from fleasion.cache.obj_viewer import ObjViewerPanel
+lazy from fleasion.config.manager import ConfigManager
+lazy from fleasion.config.types import (
+    FastFlagAction as _FastFlagAction,
+    FastFlagActions as _FastFlagActions,
+    HotkeyBinding as _HotkeyBinding,
+    HotkeyBindings as _HotkeyBindings,
+)
 lazy from fleasion.gui import linux_hotkeys, windows_hotkeys
 lazy from fleasion.gui.delete_cache import ClearCacheButton
+lazy from fleasion.gui.hotkeys.types import (
+    CustomFFlagHotkeyController,
+    HotkeyService as _HotkeyService,
+)
 lazy from fleasion.gui.linux_hotkeys import (
     LinuxCustomFFlagHotkeyController,
     LinuxHotkeyService,
@@ -164,41 +178,23 @@ lazy from fleasion.gui.windows_hotkeys import (
     modifier_mask_for_virtual_key,
 )
 lazy from fleasion.modifications.dds_to_png import tex_to_png_bytes
+lazy from fleasion.modifications.fflag_windows_values import WindowsValueSlot
+lazy from fleasion.modifications.manager import ModificationManager
+lazy from fleasion.modifications.types import (
+    FastFlagSettings as _FastFlagSettings,
+    NewModificationEntry as _NewModificationEntry,
+)
 lazy from fleasion.proxy.addons.custom_fflags import normalize_custom_fflags
 lazy from fleasion.proxy.addons.profile_picture_spoofer import clean_local_path, is_remote_image_url
+lazy from fleasion.proxy.master import ProxyMaster
 lazy from fleasion.proxy.original_thumbnail import fetch_original_avatar_url
+lazy from fleasion.utils.json_types import JsonObject, JsonValue
 
 from .collapsible_section import CollapsibleSection
 from .compact_combo import CompactCellComboBox
 from .fflag_virtual_model import VirtualFastFlagModel
 from .file_drop import FileDropLineEdit, local_file_path_example
 from .theme import ThemeManager
-
-if TYPE_CHECKING:
-    from collections.abc import Callable, Generator, Mapping, Sequence
-    from typing import ClassVar, TypeIs
-
-    from fleasion.app.roblox_monitor import RobloxExitMonitor
-    from fleasion.config.manager import ConfigManager
-    from fleasion.config.types import (
-        FastFlagAction as _FastFlagAction,
-        FastFlagActions as _FastFlagActions,
-        HotkeyBinding as _HotkeyBinding,
-        HotkeyBindings as _HotkeyBindings,
-    )
-    from fleasion.gui.hotkeys.types import (
-        CustomFFlagHotkeyController,
-        HotkeyService as _HotkeyService,
-    )
-    from fleasion.modifications.fflag_windows_values import WindowsValueSlot
-    from fleasion.modifications.manager import ModificationManager
-    from fleasion.modifications.types import (
-        FastFlagSettings as _FastFlagSettings,
-        NewModificationEntry as _NewModificationEntry,
-    )
-    from fleasion.proxy.master import ProxyMaster
-    from fleasion.utils.json_types import JsonObject, JsonValue
-
 
 type _HotkeyCapture = Callable[[str], tuple[bool, _HotkeyBinding | None]]
 

@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+
+lazy from PySide6.QtGui import QColor, QPalette
 
 from fleasion.appearance import (
     ACCENTS as ACCENTS,
@@ -17,11 +18,7 @@ from fleasion.appearance import (
     Backdrop as Backdrop,
     clamp_opacity,
 )
-
-if TYPE_CHECKING:
-    from PySide6.QtGui import QColor, QPalette
-
-    from fleasion.config.manager import ConfigManager
+lazy from fleasion.config.manager import ConfigManager
 
 
 @dataclass

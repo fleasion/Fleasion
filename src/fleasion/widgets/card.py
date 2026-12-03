@@ -2,15 +2,12 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Final, override
+from typing import Final, override
 
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QWidget
-
-if TYPE_CHECKING:
-    from PySide6.QtGui import QPaintEvent
-
+lazy from PySide6.QtGui import QPaintEvent
 
 # Tints of the text color, so the card reads on light, dark and Glass surfaces alike
 _FILL: Final = 0.04

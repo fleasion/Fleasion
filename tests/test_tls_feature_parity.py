@@ -26,10 +26,9 @@ from fleasion.proxy.upstream import UpstreamConnectResult
 from fleasion.utils.certs import generate_ca, generate_multi_host_cert
 from fleasion.utils.logging import log_buffer
 
-if TYPE_CHECKING:
-    from fleasion.proxy.addons.cache_scraper import CacheScraper
-    from fleasion.proxy.addons.custom_fflags import CustomFFlagModifier
-    from fleasion.proxy.addons.texture_stripper import TextureStripper
+lazy from fleasion.proxy.addons.cache_scraper import CacheScraper
+lazy from fleasion.proxy.addons.custom_fflags import CustomFFlagModifier
+lazy from fleasion.proxy.addons.texture_stripper import TextureStripper
 
 
 class AddonCalls:

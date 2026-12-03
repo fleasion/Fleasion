@@ -2,15 +2,11 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen, QPixmap, QPixmapCache
+lazy from PySide6.QtCore import QRect
 
 from fleasion.widgets.painting import pixel_aligned
-
-if TYPE_CHECKING:
-    from PySide6.QtCore import QRect
 
 
 def _rgba(color: QColor | None) -> int:

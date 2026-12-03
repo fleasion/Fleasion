@@ -9,6 +9,8 @@ import os
 import sys
 import time
 from typing import TYPE_CHECKING
+lazy from collections.abc import Callable
+lazy from pathlib import Path
 
 from PySide6.QtCore import QSharedMemory
 from PySide6.QtNetwork import QLocalServer
@@ -26,11 +28,6 @@ from fleasion.utils import (
     CONFIG_DIR,
     log_buffer,
 )
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
-    from pathlib import Path
-
 
 RESTART_HANDOFF_TIMEOUT_SECONDS = 45.0
 

@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Protocol
+from typing import Protocol
 
 from PySide6.QtCore import Qt
-
-if TYPE_CHECKING:
-    from PySide6.QtWidgets import QApplication
+lazy from PySide6.QtWidgets import QApplication
 
 REOPEN_ARM_DELAY_MS = 2000
 """Wait out the activation that comes with launching before handling reopens."""

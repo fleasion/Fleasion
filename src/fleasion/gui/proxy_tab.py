@@ -8,7 +8,7 @@ import json
 import pathlib
 from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Literal, Protocol, cast, override
+from typing import Literal, Protocol, cast, override
 
 from PySide6.QtCore import QEvent, QItemSelectionModel, QObject, QPoint, QSignalBlocker, Qt, QTimer
 from PySide6.QtGui import (
@@ -39,18 +39,16 @@ from fleasion.utils.paths import PROXY_TRAFFIC_FILE
 from fleasion.widgets.spacing import GAP, PANEL_MARGINS
 from fleasion.widgets.tab_footer import TabFooter
 from fleasion.widgets.text import style_text
+lazy from fleasion.proxy.types import (
+    AutoReplaceRule as _AutoReplaceRule,
+    ProxyRequestLogEntry as _TrafficEntry,
+)
+lazy from fleasion.utils.json_types import JsonValue
 
 from .compact_combo import CompactCellComboBox
 from .proxy_tab_ui import Ui_Form as Ui_ProxyTab
 from .rules_dialog_ui import UiDialog as UiRulesDialog
 lazy from . import delete_cache
-
-if TYPE_CHECKING:
-    from fleasion.proxy.types import (
-        AutoReplaceRule as _AutoReplaceRule,
-        ProxyRequestLogEntry as _TrafficEntry,
-    )
-    from fleasion.utils.json_types import JsonValue
 
 type _ShortcutHandler = Callable[[], object]
 type _PendingIntercept = tuple[int, str]

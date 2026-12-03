@@ -18,9 +18,8 @@ from fleasion.proxy.addons.texture_stripper import TextureStripper
 from fleasion.proxy.server import FleasionProxy
 from fleasion.proxy.upstream import UpstreamConnectResult
 
-if TYPE_CHECKING:
-    from fleasion.config.manager import ConfigManager
-    from fleasion.proxy.addons.cache_scraper import CacheScraper
+lazy from fleasion.config.manager import ConfigManager
+lazy from fleasion.proxy.addons.cache_scraper import CacheScraper
 
 _HOST = 'contentdelivery.roblox.com'
 _UpstreamHandler = Callable[[asyncio.StreamReader, asyncio.StreamWriter], Awaitable[None]]

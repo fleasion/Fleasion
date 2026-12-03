@@ -9,8 +9,10 @@ import time
 import traceback
 import uuid
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, NotRequired, Protocol, TypedDict, cast, override
+from typing import NotRequired, Protocol, TypedDict, cast, override
 from urllib.parse import urlparse
+lazy from collections.abc import Callable, Generator
+lazy from pathlib import Path
 
 from dateutil import parser as _dateutil_parser
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer, QUrl, Signal
@@ -35,6 +37,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 lazy import requests
+lazy from PySide6.QtCore import QPoint
+lazy from PySide6.QtGui import QAction, QMouseEvent, QResizeEvent, QShowEvent
+lazy from PySide6.QtWidgets import QLayoutItem
 
 from fleasion.localization import tr, tr_count
 from fleasion.utils.json_types import require_object_dict
@@ -50,6 +55,7 @@ from fleasion.widgets.spacing import CONTROL_HEIGHT, GAP, PANEL_MARGINS
 from fleasion.widgets.tab_footer import TabFooter
 from fleasion.widgets.text import style_text
 lazy from fleasion.gui.delete_cache import ClearCacheButton
+lazy from fleasion.proxy.server import ProxyFlow
 lazy from fleasion.utils.verified_direct_https import VerifiedDirectHTTPSAdapter
 
 lazy from . import macos_rosemary_launch, rando_stuff_tab
@@ -59,17 +65,6 @@ lazy from .prejsons_dialog import (
     make_rounded_pixmap,
     preprocess_thumb_bytes,
 )
-
-if TYPE_CHECKING:
-    from collections.abc import Callable, Generator
-    from pathlib import Path
-
-    from PySide6.QtCore import QPoint
-    from PySide6.QtGui import QAction, QMouseEvent, QResizeEvent, QShowEvent
-    from PySide6.QtWidgets import QLayoutItem
-
-    from fleasion.proxy.server import ProxyFlow
-
 
 type _MainCallback = Callable[[], object]
 type _PlaceNameCallback = Callable[[str], object]

@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from typing import TYPE_CHECKING
+lazy from collections.abc import Sequence
 
 from cryptography.exceptions import InvalidTag
 
@@ -14,12 +14,8 @@ from fleasion.utils.logging import log_buffer
 from .tls12_records import TLS12_SUITES, TLS12RecordCipher, derive_tls12_keys
 from .tls_records import CIPHERS, MAX_PLAINTEXT, TrafficKeys, read_record
 from .upstream import UpstreamConnectResult
-
-if TYPE_CHECKING:
-    from collections.abc import Sequence
-
-    from .server import FleasionProxy
-    from .splice_keys import KeyProvider
+lazy from .server import FleasionProxy
+lazy from .splice_keys import KeyProvider
 
 log = logging.getLogger(__name__)
 

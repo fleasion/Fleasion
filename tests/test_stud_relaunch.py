@@ -11,8 +11,7 @@ from typing import TYPE_CHECKING
 from fleasion.utils import platform_linux, stud_relaunch
 from fleasion.utils.linux_clients import ROSEMARY_CLIENT, LinuxClientInstallation, RosemarySession
 
-if TYPE_CHECKING:
-    import pytest
+lazy import pytest
 
 PROXY = 'http://127.0.0.1:58443'
 

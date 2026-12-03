@@ -17,8 +17,7 @@ from PySide6.QtWidgets import QApplication, QDialog, QLabel
 from fleasion.app.dialogs import macos_rosemary_notice as notice
 from fleasion.localization import tr
 
-if TYPE_CHECKING:
-    from fleasion.config.manager import ConfigManager
+lazy from fleasion.config.manager import ConfigManager
 
 
 @pytest.fixture(scope='module')

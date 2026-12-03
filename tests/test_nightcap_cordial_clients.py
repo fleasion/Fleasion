@@ -24,8 +24,7 @@ from fleasion.utils.linux_clients import (
     select_linux_client,
 )
 
-if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+lazy from collections.abc import Mapping, Sequence
 
 
 def _installed(client: object, home: Path, *, executable: Path | None = None) -> LinuxClientInstallation:

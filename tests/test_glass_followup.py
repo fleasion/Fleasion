@@ -11,8 +11,7 @@ import pytest
 from fleasion.gui.glass import desktop_blur, style, wallpaper
 from fleasion.gui.glass.state import GlassSettings
 
-if TYPE_CHECKING:
-    from pathlib import Path
+lazy from pathlib import Path
 
 
 @pytest.mark.parametrize(

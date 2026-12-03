@@ -8,8 +8,11 @@ import time
 from copy import deepcopy
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, NotRequired, TypedDict, cast, override
+from typing import Literal, NotRequired, TypedDict, cast, override
 from urllib.error import URLError
+lazy from collections.abc import Generator, Iterator
+lazy from types import TracebackType
+lazy from typing import TypeGuard
 
 from PySide6.QtCore import (
     QByteArray,
@@ -95,7 +98,19 @@ from fleasion.widgets.spacing import GAP, page_content_margins
 from fleasion.widgets.style import LayoutStyle
 from fleasion.widgets.tab_footer import TabFooter
 from fleasion.widgets.text import style_text
+lazy from fleasion.app.roblox_monitor import RobloxExitMonitor
+lazy from fleasion.app.tray import SystemTray
 lazy from fleasion.cache import asset_type_filter, cache_manager as cache_manager_module
+lazy from fleasion.config.manager import ConfigManager
+lazy from fleasion.config.types import (
+    GroupRule as _GroupRule,
+    ProfileRule as _ProfileRule,
+    RuleEntry as _RuleEntry,
+    RuleList as _RuleList,
+)
+lazy from fleasion.gui.hotkeys.types import CustomFFlagHotkeyController
+lazy from fleasion.modifications.manager import ModificationManager
+lazy from fleasion.proxy.master import ProxyMaster
 
 from . import command_palette, glass
 from .command_palette import Command
@@ -110,24 +125,6 @@ from .subplace_joiner_tab import SubplaceJoinerTab
 from .theme import ThemeManager
 lazy from . import delete_cache, prejsons_dialog
 lazy from .macos_rosemary_launch import ManagedRobloxLaunch
-
-if TYPE_CHECKING:
-    from collections.abc import Generator, Iterator
-    from types import TracebackType
-    from typing import TypeGuard
-
-    from fleasion.app.roblox_monitor import RobloxExitMonitor
-    from fleasion.app.tray import SystemTray
-    from fleasion.config.manager import ConfigManager
-    from fleasion.config.types import (
-        GroupRule as _GroupRule,
-        ProfileRule as _ProfileRule,
-        RuleEntry as _RuleEntry,
-        RuleList as _RuleList,
-    )
-    from fleasion.gui.hotkeys.types import CustomFFlagHotkeyController
-    from fleasion.modifications.manager import ModificationManager
-    from fleasion.proxy.master import ProxyMaster
 
 
 def _qt_optional[T](value: T) -> T | None:

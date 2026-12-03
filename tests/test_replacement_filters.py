@@ -22,11 +22,10 @@ from fleasion.utils.replacement_filters import (
     describe,
 )
 
-if TYPE_CHECKING:
-    from collections.abc import Callable
-    from pathlib import Path
+lazy from collections.abc import Callable
+lazy from pathlib import Path
 
-    from fleasion.config.types import ReplacementMaps
+lazy from fleasion.config.types import ReplacementMaps
 
 
 def _ogg(seconds: float) -> bytes:

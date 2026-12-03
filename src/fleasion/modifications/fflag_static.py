@@ -19,7 +19,8 @@ import time
 import zipfile
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, cast
+from typing import Literal, cast
+lazy from collections.abc import Mapping
 
 from fleasion.modifications.fflag_elf_strings import extract_elf_cstring_initializers
 from fleasion.modifications.fflag_elf_thunks import extract_x86_registration_thunks
@@ -37,10 +38,6 @@ from fleasion.modifications.fflag_x86_initializers import extract_x86_compiled_i
 from fleasion.utils.json_types import as_object_dict, as_object_list
 from fleasion.utils.paths import CONFIG_DIR, LOCAL_APPDATA
 lazy from fleasion.utils import platform_linux
-
-if TYPE_CHECKING:
-    from collections.abc import Mapping
-
 
 _KIND = Literal[
     'bool',

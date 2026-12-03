@@ -13,8 +13,7 @@ from fleasion.utils.flatpak_cli import (
     is_flatpak_command,
 )
 
-if TYPE_CHECKING:
-    from collections.abc import Iterator, Sequence
+lazy from collections.abc import Iterator, Sequence
 
 
 type _Call = tuple[list[str], dict[str, object]]

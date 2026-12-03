@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Final
+from typing import Final
+lazy from collections.abc import Callable
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPalette, QPen
@@ -18,6 +19,8 @@ from PySide6.QtWidgets import (
     QToolButton,
     QTreeView,
 )
+lazy from PySide6.QtCore import QRect, QSize
+lazy from PySide6.QtWidgets import QStyleOption, QStyleOptionComplex, QWidget
 
 from .groups import frame_kind, group_box_rect, paint_frame, paint_group_box, paint_splitter
 from .inputs import (
@@ -53,15 +56,7 @@ from .views import (
     paint_item_panel,
     paint_item_row,
 )
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
-
-    from PySide6.QtCore import QRect, QSize
-    from PySide6.QtWidgets import QStyleOption, QStyleOptionComplex, QWidget
-
-    from .style import GlassColors
-
+lazy from .style import GlassColors
 
 _PE = QStyle.PrimitiveElement
 _CE = QStyle.ControlElement

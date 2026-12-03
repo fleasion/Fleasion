@@ -2,10 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from collections.abc import Sized
+lazy from collections.abc import Sized
 
 
 def _count(value: int | Sized) -> int:

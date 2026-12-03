@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Final, Literal, override
+from typing import Final, Literal, override
 from weakref import WeakKeyDictionary, ref
+lazy from collections.abc import Callable
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRectF, QSignalBlocker, QSize, Qt
 from PySide6.QtGui import (
@@ -29,15 +30,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 from shiboken6 import isValid
+lazy from PySide6.QtGui import QPaintEvent, QWindow
 
 from .style import glass_colors
 from .transparency import enable_transparency
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
-
-    from PySide6.QtGui import QPaintEvent, QWindow
-
 
 type WindowButton = Literal['min', 'max', 'close']
 

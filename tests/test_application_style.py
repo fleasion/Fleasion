@@ -14,8 +14,7 @@ from PySide6.QtWidgets import QApplication, QDialogButtonBox, QStyle
 from fleasion.gui.theme import ThemeManager
 from fleasion.widgets.style import ButtonOrderStyle, LayoutStyle
 
-if TYPE_CHECKING:
-    from collections.abc import Iterator
+lazy from collections.abc import Iterator
 
 
 @pytest.fixture

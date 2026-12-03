@@ -19,7 +19,7 @@ import contextlib
 import hashlib
 import io
 import struct
-from typing import TYPE_CHECKING
+lazy from pathlib import Path
 
 import numpy as np
 lazy from PIL import Image
@@ -31,9 +31,6 @@ from fleasion.utils.zstd import ZstdError, zstd_decompress_frame
 from .ktx_to_png import convert
 from .ktx_to_png.ktx_to_png import KTX2_MAGIC, strip_prefixed_ktx
 from .rgba_ktx2 import write_rgba8_ktx2_levels
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 _CHANNEL_MAP: dict[str, int] = {
     'metalness': 0,

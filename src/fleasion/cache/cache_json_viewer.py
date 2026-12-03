@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, TypedDict, cast, override
+from typing import TypedDict, cast, override
 
 from PySide6.QtCore import QModelIndex, QPersistentModelIndex, QSignalBlocker, QSize, Qt, QTimer
 from PySide6.QtWidgets import (
@@ -22,9 +22,7 @@ from PySide6.QtWidgets import (
 
 from fleasion.localization import tr, tr_count
 from fleasion.widgets.text import style_text
-
-if TYPE_CHECKING:
-    from fleasion.utils.json_types import JsonValue
+lazy from fleasion.utils.json_types import JsonValue
 
 type ItemPath = tuple[str, ...]
 

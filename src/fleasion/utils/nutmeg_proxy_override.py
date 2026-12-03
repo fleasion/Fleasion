@@ -7,12 +7,10 @@ import os
 import stat
 import tempfile
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import cast
+lazy from collections.abc import Mapping
 
 from .logging import log_buffer
-
-if TYPE_CHECKING:
-    from collections.abc import Mapping
 
 _PROXY_NAMES = (
     'HTTP_PROXY',

@@ -12,7 +12,7 @@ import argparse
 import json
 import logging
 from pathlib import Path
-from typing import TYPE_CHECKING
+lazy from collections.abc import Sequence
 
 from fleasion.modifications.fflag_windows_catalog import (
     WindowsStaticFlagCatalog,
@@ -21,9 +21,6 @@ from fleasion.modifications.fflag_windows_catalog import (
     scan_windows_player,
     selectable_qualified_name,
 )
-
-if TYPE_CHECKING:
-    from collections.abc import Sequence
 
 log = logging.getLogger(__name__)
 

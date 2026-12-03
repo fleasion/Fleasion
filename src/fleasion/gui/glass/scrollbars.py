@@ -2,17 +2,14 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Final
+from typing import Final
 
 from PySide6.QtCore import QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QAbstractItemView, QAbstractScrollArea, QStyle, QStyleOptionSlider
+lazy from PySide6.QtWidgets import QStyleOptionComplex, QWidget
 
 from .style import SCROLLBAR_CORNER_INSET, glass_colors
-
-if TYPE_CHECKING:
-    from PySide6.QtWidgets import QStyleOptionComplex, QWidget
-
 
 _SC = QStyle.SubControl
 _State = QStyle.StateFlag

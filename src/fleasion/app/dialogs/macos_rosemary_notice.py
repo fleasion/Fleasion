@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from typing import TYPE_CHECKING, cast, override
+from typing import cast, override
 
 from PySide6.QtCore import QElapsedTimer, Qt, QTimer
 from PySide6.QtWidgets import (
@@ -15,14 +15,10 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+lazy from PySide6.QtGui import QCloseEvent, QScreen, QShowEvent
 
 from fleasion.localization import tr
-
-if TYPE_CHECKING:
-    from PySide6.QtGui import QCloseEvent, QScreen, QShowEvent
-
-    from fleasion.config.manager import ConfigManager
-
+lazy from fleasion.config.manager import ConfigManager
 
 READ_SECONDS = 20
 

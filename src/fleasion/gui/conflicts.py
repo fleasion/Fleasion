@@ -10,7 +10,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from itertools import chain, combinations
-from typing import TYPE_CHECKING, Final, Literal, Protocol, override
+from typing import Final, Literal, Protocol, override
+lazy from collections.abc import Iterator
 
 from PySide6.QtCore import QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QPen
@@ -25,6 +26,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+lazy from PySide6.QtGui import QPaintEvent
 
 from fleasion.config.manager import (
     ANIMATION_TYPE_KEYS,
@@ -36,14 +38,8 @@ from fleasion.config.manager import (
 )
 from fleasion.localization import tr
 from fleasion.widgets.text import tone_color
-
-if TYPE_CHECKING:
-    from collections.abc import Iterator
-
-    from PySide6.QtGui import QPaintEvent
-
-    from fleasion.config.types import ReplacementMode as Mode, ReplacementsSignature as Signature
-    from fleasion.utils.json_types import JsonObject as Rule
+lazy from fleasion.config.types import ReplacementMode as Mode, ReplacementsSignature as Signature
+lazy from fleasion.utils.json_types import JsonObject as Rule
 
 type AnimationRig = Literal['R6', 'R15', 'unknown']
 

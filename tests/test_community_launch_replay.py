@@ -23,8 +23,7 @@ from fleasion.utils.linux_clients import (
     running_cordial_players,
 )
 
-if TYPE_CHECKING:
-    from fleasion.config import ConfigManager
+lazy from fleasion.config import ConfigManager
 
 
 _PROXY = 'http://127.0.0.1:58443'

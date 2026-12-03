@@ -5,7 +5,8 @@ from __future__ import annotations
 import sys
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, cast, override
+from typing import Literal, cast, override
+lazy from collections.abc import Callable, Generator
 
 from PySide6.QtCore import QEvent, QObject, QSignalBlocker, Qt, QTimer
 from PySide6.QtWidgets import (
@@ -56,16 +57,12 @@ from fleasion.widgets.no_wheel import DropdownComboBox, NoWheelSpinBox
 from fleasion.widgets.spacing import PANEL_MARGINS, PANEL_PADDING
 from fleasion.widgets.tab_footer import TabFooter
 from fleasion.widgets.text import style_text
+lazy from fleasion.app.tray import SystemTray
+lazy from fleasion.config.manager import ConfigManager
 lazy from fleasion.utils import linux_clients, platform_linux
 
 from .collapsible_section import CollapsibleSection
 lazy from . import delete_cache, rando_stuff_tab
-
-if TYPE_CHECKING:
-    from collections.abc import Callable, Generator
-
-    from fleasion.app.tray import SystemTray
-    from fleasion.config.manager import ConfigManager
 
 
 def _set_signals_blocked(obj: QObject, *, blocked: bool) -> None:

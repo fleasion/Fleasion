@@ -9,7 +9,7 @@ import os
 import sys
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, cast, override
+from typing import Literal, cast, override
 
 lazy from fleasion.gui import linux_hotkeys, windows_hotkeys
 lazy from fleasion.utils import (
@@ -77,15 +77,13 @@ from fleasion.utils import (
     run_in_thread,
 )
 from fleasion.utils.linux_clients import LINUX_CLIENTS_BY_KEY
-
-if TYPE_CHECKING:
-    from fleasion.app.roblox_monitor import RobloxExitMonitor
-    from fleasion.config.manager import ConfigManager
-    from fleasion.gui.hotkeys.types import CustomFFlagHotkeyController
-    from fleasion.modifications.manager import ModificationManager
-    from fleasion.proxy.addons.cache_scraper import CacheScraper
-    from fleasion.proxy.env_lifecycle import EnvProxyLifecycleController
-    from fleasion.proxy.master import ProxyMaster
+lazy from fleasion.app.roblox_monitor import RobloxExitMonitor
+lazy from fleasion.config.manager import ConfigManager
+lazy from fleasion.gui.hotkeys.types import CustomFFlagHotkeyController
+lazy from fleasion.modifications.manager import ModificationManager
+lazy from fleasion.proxy.addons.cache_scraper import CacheScraper
+lazy from fleasion.proxy.env_lifecycle import EnvProxyLifecycleController
+lazy from fleasion.proxy.master import ProxyMaster
 
 
 def _register_notification_app_id(app_id: str, icon_path: Path | None) -> bool:

@@ -24,6 +24,7 @@ from threading import Lock, Thread
 from typing import TYPE_CHECKING, ClassVar, Literal, Protocol, cast, overload
 from urllib.parse import parse_qsl, urlparse, urlsplit
 lazy import xml.etree.ElementTree as ET  # ruff: ignore[suspicious-xml-etree-import] - Writer only
+lazy from types import TracebackType
 
 lazy from defusedxml.ElementTree import fromstring as defused_fromstring
 
@@ -53,17 +54,16 @@ lazy from fleasion.cache.tools.solidmodel_converter import (
     obj_to_csg,
 )
 lazy from fleasion.cache.tools.solidmodel_converter.rbxm import serializer
-lazy from fleasion.cache.tools.solidmodel_converter.rbxm.types import PropertyFormat, RbxProperty
+lazy from fleasion.cache.tools.solidmodel_converter.rbxm.types import (
+    PropertyFormat,
+    RbxDocument,
+    RbxProperty,
+)
+lazy from fleasion.config.manager import ConfigManager
+lazy from fleasion.config.types import ReplacementMaps
 lazy from fleasion.utils import anim_converter, r15_to_r6, rig_data
+lazy from fleasion.utils.r15_to_r6 import JointMap, PartMap
 lazy from fleasion.utils.zstd import zstd_decompress_frame
-
-if TYPE_CHECKING:
-    from types import TracebackType
-
-    from fleasion.cache.tools.solidmodel_converter.rbxm.types import RbxDocument
-    from fleasion.config.manager import ConfigManager
-    from fleasion.config.types import ReplacementMaps
-    from fleasion.utils.r15_to_r6 import JointMap, PartMap
 
 type _BuildType = int | str | None
 type _ReplacementKey = int | str

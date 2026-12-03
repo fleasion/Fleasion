@@ -32,11 +32,10 @@ from fleasion.gui.theme import ThemeManager
 from fleasion.widgets.menu_items import MenuItemDelegate
 from fleasion.widgets.spacing import CONTROL_HEIGHT
 
-if TYPE_CHECKING:
-    from collections.abc import Iterator
+lazy from collections.abc import Iterator
 
-    from fleasion.appearance import AppearanceStyle, ColorMode
-    from fleasion.utils.json_types import JsonObject
+lazy from fleasion.appearance import AppearanceStyle, ColorMode
+lazy from fleasion.utils.json_types import JsonObject
 
 
 @pytest.fixture

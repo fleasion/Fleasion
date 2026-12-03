@@ -10,12 +10,9 @@ import struct
 import subprocess
 import threading
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+lazy from collections.abc import Sequence
 
 from fleasion.utils.logging import log_buffer
-
-if TYPE_CHECKING:
-    from collections.abc import Sequence
 
 _HEADER = struct.Struct('<cQI')
 _REPLY = struct.Struct('<BI')

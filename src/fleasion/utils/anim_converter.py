@@ -13,15 +13,13 @@ import io
 import math
 import struct
 import uuid
-from typing import TYPE_CHECKING, Literal, TypedDict, cast
+from typing import Literal, TypedDict, cast
+lazy import xml.etree.ElementTree as ET
 
 from defusedxml import ElementTree
 
 lazy from fleasion.cache import animation_viewer
 lazy from fleasion.cache.tools.solidmodel_converter.rbxm import deserializer, xml_writer
-
-if TYPE_CHECKING:
-    import xml.etree.ElementTree as ET
 
 type CFrameProperties = dict[str, float | int]
 type PropertyValue = str | bool | int | float | bytes | CFrameProperties | None

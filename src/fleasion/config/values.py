@@ -2,10 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from fleasion.utils.json_types import JsonValue
+lazy from fleasion.utils.json_types import JsonValue
 
 
 def bool_value(value: object, *, default: bool = False) -> bool:

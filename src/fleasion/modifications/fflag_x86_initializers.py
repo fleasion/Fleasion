@@ -14,12 +14,9 @@ from __future__ import annotations
 import re
 import struct
 from collections import defaultdict
-from typing import TYPE_CHECKING
+lazy from collections.abc import Mapping, Sequence
 
-if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
-
-    from fleasion.modifications.fflag_elf_thunks import X86Registration
+lazy from fleasion.modifications.fflag_elf_thunks import X86Registration
 
 _Section = tuple[int, int, int]
 _RIP_LEA = re.compile(rb'[\x48\x4c]\x8d[\x05\x0d\x15\x1d\x25\x2d\x35\x3d](.{4})', re.DOTALL)

@@ -16,8 +16,7 @@ from PySide6.QtWidgets import QApplication, QStyle
 from fleasion.gui.theme import ThemeManager
 from fleasion.widgets.dialog_icons import dialog_icon, tinted
 
-if TYPE_CHECKING:
-    from collections.abc import Iterator
+lazy from collections.abc import Iterator
 
 _SP = QStyle.StandardPixmap
 

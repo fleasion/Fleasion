@@ -11,8 +11,7 @@ import pytest
 from fleasion.cache import cache_manager as cache_manager_module
 from fleasion.proxy.addons.cache_scraper import CacheScraper
 
-if TYPE_CHECKING:
-    from typing import IO
+lazy from typing import IO
 
 
 def _fake_ktx2(width: int, marker: bytes) -> bytes:

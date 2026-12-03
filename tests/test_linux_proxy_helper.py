@@ -7,9 +7,8 @@ import pytest
 
 from fleasion.utils import linux_proxy_helper
 
-if TYPE_CHECKING:
-    from collections.abc import Callable
-    from pathlib import Path
+lazy from collections.abc import Callable
+lazy from pathlib import Path
 
 pytestmark = pytest.mark.skipif(sys.platform == 'win32', reason='Linux-only proxy helper tests')
 

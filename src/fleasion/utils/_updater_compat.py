@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, cast
+from typing import cast
+lazy from collections.abc import Callable
 
 lazy from fleasion.utils import updater
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
 
 
 def start_update_check(*args: object, **kwargs: object) -> None:

@@ -30,11 +30,10 @@ from fleasion.gui.glass import chrome
 from fleasion.gui.collapsible_section import CollapsibleSection
 from fleasion.gui.theme import ThemeManager
 
-if TYPE_CHECKING:
-    from collections.abc import Iterator
-    from pathlib import Path
+lazy from collections.abc import Iterator
+lazy from pathlib import Path
 
-    from fleasion.config.manager import ConfigManager
+lazy from fleasion.config.manager import ConfigManager
 
 
 @pytest.fixture

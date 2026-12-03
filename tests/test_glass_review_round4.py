@@ -22,8 +22,7 @@ from fleasion.config import manager
 from fleasion.gui.glass import chrome
 from fleasion.gui.settings_tab import SettingsTab
 
-if TYPE_CHECKING:
-    from collections.abc import Iterator
+lazy from collections.abc import Iterator
 
 
 @pytest.fixture

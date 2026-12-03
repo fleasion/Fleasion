@@ -14,12 +14,9 @@ import bisect
 import re
 import struct
 from collections import defaultdict
-from typing import TYPE_CHECKING
+lazy from collections.abc import Mapping, Sequence, Set as AbstractSet
 
 from fleasion.modifications.fflag_x86_initializers import verified_x86_preserving_trace
-
-if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence, Set as AbstractSet
 
 _Section = tuple[str, str, int, int, int]
 _RIP_LEA = re.compile(

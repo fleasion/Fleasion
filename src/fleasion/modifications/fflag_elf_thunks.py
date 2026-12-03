@@ -11,10 +11,7 @@ from __future__ import annotations
 import re
 import struct
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from collections.abc import Mapping
+lazy from collections.abc import Mapping
 
 _Section = tuple[int, int, int]
 _REGISTRATION_NAME = re.compile(rb'[A-Za-z_][A-Za-z0-9_]{1,111}\Z')

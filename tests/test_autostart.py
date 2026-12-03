@@ -12,8 +12,7 @@ import pytest
 
 from fleasion.utils import autostart
 
-if TYPE_CHECKING:
-    from collections.abc import Callable
+lazy from collections.abc import Callable
 
 
 class _CreateTaskInfo(TypedDict):

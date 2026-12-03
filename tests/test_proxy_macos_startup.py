@@ -7,8 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Never, Protocol, Self, cast
 
-if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Iterator
+lazy from collections.abc import Callable, Iterable, Iterator
 
 import certifi
 import pytest

@@ -28,11 +28,10 @@ from fleasion.gui.replacer_config import ReplacerConfigWindow
 from fleasion.gui.appearance_controls import AccentSwatch, choice_label
 from fleasion.localization import tr
 
-if TYPE_CHECKING:
-    from collections.abc import Iterator
-    from pathlib import Path
+lazy from collections.abc import Iterator
+lazy from pathlib import Path
 
-    from fleasion.appearance import AppearanceStyle, ColorMode
+lazy from fleasion.appearance import AppearanceStyle, ColorMode
 
 
 @pytest.fixture

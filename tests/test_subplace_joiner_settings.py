@@ -13,11 +13,10 @@ from typing import TYPE_CHECKING, cast
 from fleasion.gui import subplace_joiner_tab
 from fleasion.utils.verified_direct_https import VerifiedDirectHTTPSAdapter
 
-if TYPE_CHECKING:
-    from collections.abc import Callable
-    from pathlib import Path
+lazy from collections.abc import Callable
+lazy from pathlib import Path
 
-    import pytest
+lazy import pytest
 
 _HTTP_ERROR_STATUS = 400
 

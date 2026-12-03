@@ -10,8 +10,7 @@ import pytest
 from fleasion.proxy.splice import SpliceConnection
 from fleasion.proxy.splice_keys import KeyProvider
 
-if TYPE_CHECKING:
-    from fleasion.proxy.server import FleasionProxy
+lazy from fleasion.proxy.server import FleasionProxy
 
 
 class _MemoryWire:

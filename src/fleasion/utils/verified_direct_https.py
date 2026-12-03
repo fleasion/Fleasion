@@ -7,14 +7,12 @@ hostname. Only the TCP destination uses Fleasion's pre-redirect DNS result.
 from __future__ import annotations
 
 import ipaddress
-from typing import TYPE_CHECKING, Any, override
+from typing import Any, override
 from urllib.parse import urlsplit
 
 import requests
 from requests.adapters import HTTPAdapter
-
-if TYPE_CHECKING:
-    from urllib3.connectionpool import HTTPConnectionPool
+lazy from urllib3.connectionpool import HTTPConnectionPool
 
 
 class VerifiedDirectHTTPSAdapter(HTTPAdapter):

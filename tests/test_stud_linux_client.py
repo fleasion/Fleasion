@@ -21,8 +21,7 @@ from fleasion.utils.rosemary_launch_interceptor import (
 )
 from fleasion.utils.stud_linux import STUD_APP_ID, StudSource, stud_data_root_for_bundle
 
-if TYPE_CHECKING:
-    import pytest
+lazy import pytest
 
 PROXY = 'http://127.0.0.1:58443'
 

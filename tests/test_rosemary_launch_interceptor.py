@@ -10,8 +10,7 @@ from typing import TYPE_CHECKING
 from fleasion.utils import rosemary_launch_interceptor as interceptor
 from fleasion.utils.linux_clients import RosemarySession
 
-if TYPE_CHECKING:
-    import pytest
+lazy import pytest
 
 
 def _fixture(tmp_path: Path, *, pid: int = 4321, suffix: str = 'test') -> tuple[Path, RosemarySession]:

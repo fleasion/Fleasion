@@ -12,11 +12,9 @@ import itertools
 import logging
 import struct
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, TypedDict
-
-if TYPE_CHECKING:
-    from collections.abc import Sequence
-    from pathlib import Path
+from typing import TypedDict
+lazy from collections.abc import Sequence
+lazy from pathlib import Path
 
 log = logging.getLogger(__name__)
 

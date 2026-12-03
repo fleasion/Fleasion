@@ -19,8 +19,7 @@ from fleasion.gui.rando_stuff_tab import CollapsibleSection as MiscSection
 from fleasion.gui.settings_tab import CollapsibleSection as SettingsSection
 from fleasion.gui.theme import ThemeManager
 
-if TYPE_CHECKING:
-    from collections.abc import Iterator
+lazy from collections.abc import Iterator
 
 
 @pytest.fixture

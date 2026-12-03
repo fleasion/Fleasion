@@ -5,16 +5,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 from math import ceil, sqrt
 from string import Template
-from typing import TYPE_CHECKING, Final
+from typing import Final
 
 from PySide6.QtGui import QColor, QPalette
 
 from fleasion.appearance.colors import accent_color, apply_accent, on_accent
 
 from .state import state
-
-if TYPE_CHECKING:
-    from .state import GlassSettings
+lazy from .state import GlassSettings
 
 # Text on Glass's own dark surface
 TEXT: Final = '#f5f7fb'

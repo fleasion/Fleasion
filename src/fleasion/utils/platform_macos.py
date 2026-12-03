@@ -18,7 +18,7 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Protocol, cast
+from typing import Any, Protocol, cast
 from urllib.parse import urlsplit
 
 from .json_types import as_json_object
@@ -105,9 +105,7 @@ class _MacOSSelect(Protocol):
     kevent: Callable[..., object]
 
 
-if TYPE_CHECKING:
-    from collections.abc import Callable
-
+lazy from collections.abc import Callable
 
 _macos_select = cast('_MacOSSelect', select)
 

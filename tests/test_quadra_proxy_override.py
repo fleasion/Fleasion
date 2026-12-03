@@ -15,8 +15,7 @@ from fleasion.utils.linux_clients import (
     rosemary_guest_home,
 )
 
-if TYPE_CHECKING:
-    import pytest
+lazy import pytest
 
 PROXY_A = 'http://127.0.0.1:58443'
 PROXY_B = 'http://127.0.0.1:58444'

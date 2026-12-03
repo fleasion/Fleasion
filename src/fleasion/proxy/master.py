@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import csv
 import ctypes
 import hashlib
@@ -49,26 +50,12 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol, TypedDict, TypeIs, cast
+from typing import Protocol, TypedDict, TypeIs, cast
 lazy import winreg  # pyright: ignore[reportMissingModuleSource]
-
-if TYPE_CHECKING:
-    from cryptography.x509 import Certificate
-
-    from fleasion.config.manager import ConfigManager
-    from fleasion.utils.linux_clients import LinuxClientDescriptor, LinuxClientInstallation
-
-    from .types import (
-        AutoReplaceRule as AutoReplaceRule,
-        ModuleInterceptor as _ModuleInterceptor,
-        ProxyRequestLogEntry as ProxyRequestLogEntry,
-    )
-
-import contextlib
 
 lazy import certifi
 lazy from cryptography.utils import CryptographyDeprecationWarning
-lazy from cryptography.x509 import load_pem_x509_certificate
+lazy from cryptography.x509 import Certificate, load_pem_x509_certificate
 lazy from cryptography.x509.oid import NameOID
 
 from fleasion.cache.cache_manager import CacheManager
@@ -105,8 +92,10 @@ from fleasion.utils.roblox_dirs import (
     load_saved_roblox_dirs,
     save_saved_roblox_dirs,
 )
+lazy from fleasion.config.manager import ConfigManager
 lazy from fleasion.gui import json_viewer
 lazy from fleasion.utils import linux_clients, linux_proxy_helper, platform_linux, platform_macos
+lazy from fleasion.utils.linux_clients import LinuxClientDescriptor, LinuxClientInstallation
 
 from .addons import (
     CacheScraper,
@@ -133,6 +122,11 @@ from .server import (
 from .upstream import HttpProxyConfig, Socks5ProxyConfig, UpstreamEndpoint, UpstreamMode
 from .windows_proxy import WindowsProxyInfo, detect_windows_proxy, detected_http_proxy
 lazy from . import android_community_keys, rosemary_keys, sober_keys
+lazy from .types import (
+    AutoReplaceRule as AutoReplaceRule,
+    ModuleInterceptor as _ModuleInterceptor,
+    ProxyRequestLogEntry as ProxyRequestLogEntry,
+)
 
 logger = logging.getLogger(__name__)
 

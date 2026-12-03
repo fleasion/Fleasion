@@ -11,9 +11,8 @@ import pytest
 
 from fleasion.proxy.server import FleasionProxy
 
-if TYPE_CHECKING:
-    from fleasion.proxy.addons.cache_scraper import CacheScraper
-    from fleasion.proxy.addons.texture_stripper import TextureStripper
+lazy from fleasion.proxy.addons.cache_scraper import CacheScraper
+lazy from fleasion.proxy.addons.texture_stripper import TextureStripper
 
 
 class _Writer:

@@ -27,11 +27,10 @@ from fleasion.proxy.server import (
 )
 from fleasion.proxy.upstream import UpstreamConnectResult
 
-if TYPE_CHECKING:
-    from collections.abc import Callable
-    from pathlib import Path
+lazy from collections.abc import Callable
+lazy from pathlib import Path
 
-    import pytest
+lazy import pytest
 
 
 EMBEDDED_CA_FLAG = 'DFFlagHttpUseEmbeddedCaCerts'

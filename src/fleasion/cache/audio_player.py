@@ -8,7 +8,7 @@ import threading
 import time
 from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol, override
+from typing import Protocol, override
 
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
@@ -22,15 +22,12 @@ from PySide6.QtWidgets import (
 lazy import numpy as np
 lazy import soundfile as sf  # pyright: ignore[reportMissingTypeStubs]
 lazy from numpy.typing import NDArray
+lazy from PySide6.QtGui import QCloseEvent
 
 from fleasion.localization import tr
+from fleasion.utils import log_buffer
 from fleasion.widgets.spacing import GAP, PANEL_MARGINS
 from fleasion.widgets.text import style_text
-
-if TYPE_CHECKING:
-    from PySide6.QtGui import QCloseEvent
-
-from fleasion.utils import log_buffer
 
 type AudioArray = NDArray[np.float32]
 type AudioCallback = Callable[[AudioArray, int, object, object], None]

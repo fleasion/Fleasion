@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Final
+from typing import Final
 
 from PySide6.QtCore import QPointF, QRect, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPalette, QPen
@@ -15,13 +15,10 @@ from PySide6.QtWidgets import (
     QStyleOptionFrame,
     QStyleOptionSpinBox,
 )
+lazy from PySide6.QtWidgets import QStyleOption, QStyleOptionComplex, QWidget
 
 from .panes import paint_pane
 from .style import glass_colors
-
-if TYPE_CHECKING:
-    from PySide6.QtWidgets import QStyleOption, QStyleOptionComplex, QWidget
-
 
 _SC = QStyle.SubControl
 _State = QStyle.StateFlag

@@ -16,9 +16,8 @@ from fleasion.proxy.tls12_records import TLS12RecordCipher, TLS12_SUITES, derive
 from fleasion.proxy.upstream import UpstreamEndpoint
 from fleasion.utils.certs import generate_ca, generate_host_cert
 
-if TYPE_CHECKING:
-    from fleasion.proxy.addons.cache_scraper import CacheScraper
-    from fleasion.proxy.addons.texture_stripper import TextureStripper
+lazy from fleasion.proxy.addons.cache_scraper import CacheScraper
+lazy from fleasion.proxy.addons.texture_stripper import TextureStripper
 
 
 @pytest.mark.parametrize('cipher_name', ['ECDHE-RSA-AES128-GCM-SHA256', 'ECDHE-RSA-AES256-GCM-SHA384'])

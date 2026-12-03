@@ -5,7 +5,6 @@ from __future__ import annotations
 import html
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
@@ -27,10 +26,8 @@ from fleasion.utils import (
     log_buffer,
     open_folder,
 )
+lazy from fleasion.app.compatibility import VoidCallback
 lazy from fleasion.proxy import master as proxy_master
-
-if TYPE_CHECKING:
-    from fleasion.app.compatibility import VoidCallback
 
 
 def show_oversized_hosts_file_dialog(

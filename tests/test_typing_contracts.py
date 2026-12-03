@@ -9,10 +9,9 @@ from fleasion.config import manager as config_module
 from fleasion.config.rules import is_rule_entry
 from fleasion.config.values import bool_value, int_value, parse_int, str_value, string_list
 
-if TYPE_CHECKING:
-    from pathlib import Path
+lazy from pathlib import Path
 
-    from fleasion.utils.json_types import JsonValue
+lazy from fleasion.utils.json_types import JsonValue
 
 
 @pytest.mark.parametrize('value', ['false', 1, [], {}])

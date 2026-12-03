@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import atexit
 import sys
-from typing import TYPE_CHECKING, cast, override
+from typing import cast, override
+lazy import threading
+lazy from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, Signal
+lazy from PySide6.QtGui import QFileOpenEvent
 
 from fleasion.app.process_control import (
     send_running_instance_command as _send_running_instance_command,
@@ -21,17 +24,10 @@ from fleasion.utils import (
     terminate_roblox,
     wait_for_roblox_exit,
 )
+lazy from fleasion.app.tray import SystemTray
+lazy from fleasion.config import ConfigManager
+lazy from fleasion.proxy.master import ProxyMaster
 lazy from fleasion.utils import platform_linux, platform_macos, platform_windows
-
-if TYPE_CHECKING:
-    import threading
-    from pathlib import Path
-
-    from PySide6.QtGui import QFileOpenEvent
-
-    from fleasion.app.tray import SystemTray
-    from fleasion.config import ConfigManager
-    from fleasion.proxy.master import ProxyMaster
 
 
 class RobloxUrlEventFilter(QObject):

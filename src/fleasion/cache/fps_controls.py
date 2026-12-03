@@ -1,11 +1,9 @@
 """Keyboard helpers for OpenGL FPS camera controls."""
 
-from typing import TYPE_CHECKING, Literal
+from typing import Literal
 
 from PySide6.QtCore import Qt
-
-if TYPE_CHECKING:
-    from PySide6.QtGui import QKeyEvent
+lazy from PySide6.QtGui import QKeyEvent
 
 MovementKey = Literal[
     'forward',

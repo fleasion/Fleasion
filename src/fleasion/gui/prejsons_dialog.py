@@ -10,7 +10,8 @@ import threading
 import urllib.error
 import uuid
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, TypedDict, cast, override
+from typing import Literal, TypedDict, cast, override
+lazy from collections.abc import Callable
 
 from PIL import Image, ImageDraw
 from PySide6.QtCore import QObject, QPoint, Qt, QThread, QTimer, Signal
@@ -55,15 +56,10 @@ from fleasion.utils.json_types import (
 from fleasion.widgets.card import Card
 from fleasion.widgets.spacing import GAP, PANEL_MARGINS, PANEL_PADDING
 from fleasion.widgets.text import style_text
+lazy from fleasion.config.manager import ConfigManager
 
 from .file_drop import FileDropLineEdit
 lazy from . import json_viewer
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
-
-    from fleasion.config.manager import ConfigManager
-
 
 type ImportValue = int | str
 

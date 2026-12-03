@@ -9,11 +9,8 @@ import socket
 import time
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    import ssl
-    from collections.abc import Mapping, Sequence
+lazy import ssl
+lazy from collections.abc import Mapping, Sequence
 
 
 class UpstreamMode(StrEnum):

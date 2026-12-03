@@ -26,9 +26,8 @@ from fleasion.gui.collapsible_section import CollapsibleSection
 from fleasion.widgets.spring_animation import SpringAnimation
 from fleasion.gui.modifications_tab import CustomFFlagEditor
 
-if TYPE_CHECKING:
-    from fleasion.config.manager import ConfigManager
-    from fleasion.proxy.master import ProxyMaster
+lazy from fleasion.config.manager import ConfigManager
+lazy from fleasion.proxy.master import ProxyMaster
 
 
 def _app() -> QApplication:

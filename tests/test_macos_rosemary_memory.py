@@ -13,8 +13,7 @@ import pytest
 
 from fleasion.utils import macos_rosemary_memory as memory
 
-if TYPE_CHECKING:
-    from collections.abc import Callable
+lazy from collections.abc import Callable
 
 
 def _serve(

@@ -7,13 +7,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import TYPE_CHECKING, Protocol
+from typing import Protocol
+lazy import asyncio
 
-if TYPE_CHECKING:
-    import asyncio
-
-    from fleasion.proxy.server import FleasionProxy
-    from fleasion.proxy.upstream import UpstreamConnectResult
+lazy from fleasion.proxy.server import FleasionProxy
+lazy from fleasion.proxy.upstream import UpstreamConnectResult
 
 
 class BackendId(StrEnum):

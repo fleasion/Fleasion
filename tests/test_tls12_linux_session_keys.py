@@ -13,8 +13,7 @@ from fleasion.proxy.tls12_session import (
     LP64_OPENSSL_350, SESSION_READ_SIZE, validate_tls12_session,
 )
 
-if TYPE_CHECKING:
-    from fleasion.proxy.sober_keys import _MemoryReader  # pyright: ignore[reportPrivateUsage]
+lazy from fleasion.proxy.sober_keys import _MemoryReader  # pyright: ignore[reportPrivateUsage]
 
 
 class _RemoteMemory:

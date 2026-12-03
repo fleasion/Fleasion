@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from typing import TYPE_CHECKING
+
+lazy from fleasion.proxy.server import FleasionProxy
 
 from .contracts import (
     AuthenticatedSession,
@@ -13,9 +14,6 @@ from .contracts import (
     dispatch_authenticated_session,
     validate_session,
 )
-
-if TYPE_CHECKING:
-    from fleasion.proxy.server import FleasionProxy
 
 
 async def _close_session_streams(session: AuthenticatedSession) -> None:

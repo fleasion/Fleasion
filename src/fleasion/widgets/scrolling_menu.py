@@ -2,16 +2,13 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Final, cast, override
+from typing import Final, cast, override
 
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import QApplication, QFrame, QMenu, QScrollArea, QStyle, QWidgetAction
-
-if TYPE_CHECKING:
-    from PySide6.QtCore import QRect
-    from PySide6.QtGui import QMouseEvent, QScreen
-    from PySide6.QtWidgets import QWidget
-
+lazy from PySide6.QtCore import QRect
+lazy from PySide6.QtGui import QMouseEvent, QScreen
+lazy from PySide6.QtWidgets import QWidget
 
 # Room kept between the menu and the screen edge
 _SCREEN_MARGIN: Final = 12

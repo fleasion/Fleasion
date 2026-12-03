@@ -5,12 +5,9 @@ from __future__ import annotations
 import sys
 import threading
 from pathlib import Path
-from typing import TYPE_CHECKING
+lazy from collections.abc import Callable
 
 from fleasion.utils.logging import log_buffer
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
 
 _YAMA_SCOPE = Path('/proc/sys/kernel/yama/ptrace_scope')
 _lock = threading.Lock()

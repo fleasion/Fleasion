@@ -2,17 +2,15 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, override
+from typing import override
 
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtWidgets import QLabel, QMenu, QSizePolicy
+lazy from PySide6.QtGui import QContextMenuEvent, QPixmap, QResizeEvent
+lazy from PySide6.QtWidgets import QWidget
 
 from fleasion.localization import tr
 from fleasion.utils.clipboard import copy_pixmap_to_clipboard
-
-if TYPE_CHECKING:
-    from PySide6.QtGui import QContextMenuEvent, QPixmap, QResizeEvent
-    from PySide6.QtWidgets import QWidget
 
 
 class ImagePreviewLabel(QLabel):

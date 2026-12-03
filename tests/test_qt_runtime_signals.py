@@ -14,9 +14,8 @@ from PySide6.QtWidgets import QApplication
 
 from fleasion.app import qt_runtime
 
-if TYPE_CHECKING:
-    from collections.abc import Callable
-    from types import FrameType
+lazy from collections.abc import Callable
+lazy from types import FrameType
 
 _app: QApplication | None = None
 

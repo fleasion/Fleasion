@@ -16,10 +16,7 @@ from __future__ import annotations
 
 import concurrent.futures
 import types
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from types import ModuleType
+lazy from types import ModuleType
 
 __all__: list[str] = []
 

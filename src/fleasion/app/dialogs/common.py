@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sys
-from typing import TYPE_CHECKING, cast, override
+from typing import cast, override
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
@@ -18,16 +18,13 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+lazy from PySide6.QtGui import QCloseEvent, QScreen, QShowEvent
 
 from fleasion.localization import tr
 from fleasion.utils import (
     log_buffer,
 )
-
-if TYPE_CHECKING:
-    from PySide6.QtGui import QCloseEvent, QScreen, QShowEvent
-
-    from fleasion.app.tray import SystemTray
+lazy from fleasion.app.tray import SystemTray
 
 
 class FirstTimeSetupDialog(QDialog):

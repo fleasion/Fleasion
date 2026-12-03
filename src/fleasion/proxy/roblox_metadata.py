@@ -1,9 +1,6 @@
 """Helpers for CDN response wrappers around raw Roblox document bytes."""
 
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from pathlib import Path
+lazy from pathlib import Path
 
 
 def strip_roblox_metadata(path: Path, content: bytes) -> bytes:

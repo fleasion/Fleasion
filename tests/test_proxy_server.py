@@ -26,10 +26,9 @@ from fleasion.proxy.upstream import (
 )
 from fleasion.utils.certs import generate_ca, generate_host_cert, generate_multi_host_cert
 
-if TYPE_CHECKING:
-    from fleasion.config.manager import ConfigManager
-    from fleasion.proxy.addons.cache_scraper import CacheScraper
-    from fleasion.proxy.addons.texture_stripper import TextureStripper
+lazy from fleasion.config.manager import ConfigManager
+lazy from fleasion.proxy.addons.cache_scraper import CacheScraper
+lazy from fleasion.proxy.addons.texture_stripper import TextureStripper
 
 
 def _texture_stub(**values: object) -> TextureStripper:

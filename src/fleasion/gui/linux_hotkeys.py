@@ -17,26 +17,20 @@ import subprocess
 import sys
 import threading
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import cast
+lazy from collections.abc import Mapping
 
 from PySide6.QtCore import QObject, Signal
+lazy from PySide6.QtCore import SignalInstance
 
 from fleasion.gui.hotkey_matching import most_specific_names
 from fleasion.utils import log_buffer
+lazy from fleasion.config.types import HotkeyBinding
 
 from .hotkey_config import binding_mapping as _binding_mapping
 from .hotkey_names import SMU_MOUSE_WHEEL_DOWN, SMU_MOUSE_WHEEL_UP, format_smu_virtual_key
 from .windows_hotkeys import MOD_ALT, MOD_CTRL, MOD_SHIFT, MOD_WIN, MODIFIER_MASK
-
-if TYPE_CHECKING:
-    from collections.abc import Mapping
-
-    from PySide6.QtCore import SignalInstance
-
-    from fleasion.config.types import HotkeyBinding
-
-    from .hotkey_config import HotkeyConfig, HotkeyProxy
-
+lazy from .hotkey_config import HotkeyConfig, HotkeyProxy
 
 # ``struct input_event`` on Linux.  Native alignment keeps this correct for
 # both 32-bit and 64-bit Python builds.

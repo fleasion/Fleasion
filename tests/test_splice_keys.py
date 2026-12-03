@@ -10,8 +10,7 @@ import pytest
 
 from fleasion.proxy.splice_keys import KeyProvider
 
-if TYPE_CHECKING:
-    from pathlib import Path
+lazy from pathlib import Path
 
 
 def test_key_provider_retries_missing_or_partial_keylog(tmp_path: Path) -> None:

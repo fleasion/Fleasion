@@ -18,7 +18,13 @@ import tomllib
 from dataclasses import dataclass, replace
 from pathlib import Path
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Literal, Protocol, TypedDict, Unpack, cast
+from typing import Literal, Protocol, TypedDict, Unpack, cast
+lazy from collections.abc import (
+    Callable,
+    Iterable,
+    Mapping,
+    Sequence,
+)
 
 from .flatpak_cli import flatpak_app_installed
 from .proc_table import ProcEntry, proc_entries
@@ -29,14 +35,6 @@ from .stud_linux import (
     discover_stud_sources,
     stud_data_root_for_bundle,
 )
-
-if TYPE_CHECKING:
-    from collections.abc import (
-        Callable,
-        Iterable,
-        Mapping,
-        Sequence,
-    )
 
 
 class CommandRunner(Protocol):

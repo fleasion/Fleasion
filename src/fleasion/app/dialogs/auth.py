@@ -6,7 +6,6 @@ import html
 import sys
 import webbrowser
 from pathlib import PureWindowsPath
-from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
@@ -38,13 +37,10 @@ from fleasion.utils import (
     run_in_thread,
 )
 from fleasion.widgets.text import style_text
+lazy from fleasion.app.tray import SystemTray
+lazy from fleasion.config import ConfigManager
 lazy from fleasion.gui.rando_stuff_tab import AddAccountDialog
 lazy from fleasion.utils import roblox_auth
-
-if TYPE_CHECKING:
-    from fleasion.app.tray import SystemTray
-    from fleasion.config import ConfigManager
-
 
 AUTH_SKIP_SELECTION_KEY = 'continue_without_token'
 

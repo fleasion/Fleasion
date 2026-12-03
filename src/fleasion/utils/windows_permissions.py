@@ -8,7 +8,11 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol, cast
+from typing import Protocol, cast
+lazy from collections.abc import (
+    Callable,
+    Iterable,
+)
 
 from .json_types import as_object_dict
 from .paths import CONFIG_DIR
@@ -16,12 +20,6 @@ from .roblox_dirs import (
     _normalise_roblox_dir,  # pyright: ignore[reportPrivateUsage]
     is_roblox_studio_resource_dir,
 )
-
-if TYPE_CHECKING:
-    from collections.abc import (
-        Callable,
-        Iterable,
-    )
 
 PENDING_REPAIR_FILENAME = 'roblox_permission_repair.json'
 RESULT_REPAIR_FILENAME = 'roblox_permission_repair_result.json'

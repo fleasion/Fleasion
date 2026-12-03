@@ -9,12 +9,10 @@ import re
 import threading
 import time
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, cast
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
-    from pathlib import Path
-    from threading import Event
+from typing import cast
+lazy from collections.abc import Callable
+lazy from pathlib import Path
+lazy from threading import Event
 
 _WATCHER_ARG = re.compile(
     r'(?:^|\s)-watcher\s+(?:"([A-Za-z0-9+/=]+)"|([A-Za-z0-9+/=]+))', re.IGNORECASE

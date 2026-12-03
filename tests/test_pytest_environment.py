@@ -4,8 +4,7 @@ from typing import TYPE_CHECKING, Never, Protocol, cast
 
 import conftest as pytest_config
 
-if TYPE_CHECKING:
-    from collections.abc import Callable
+lazy from collections.abc import Callable
 
 _EXPECTED_JOIN_TIMEOUT = 0.25
 

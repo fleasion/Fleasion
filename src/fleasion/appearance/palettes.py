@@ -4,14 +4,12 @@ from __future__ import annotations
 
 import sys
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Final
+from typing import Final
 
 from PySide6.QtGui import QColor, QPalette
 
 from .catalog import ACCENTS, FALLBACK_ACCENT, THEMES_BY_NAME
-
-if TYPE_CHECKING:
-    from .catalog import ColorMode, Palette, Roles
+lazy from .catalog import ColorMode, Palette, Roles
 
 # Qt's built-in accent, which a platform leaves in place when it reports none
 _QT_DEFAULT_ACCENT: Final = QColor('#308cc6')

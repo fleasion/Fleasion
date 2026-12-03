@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Final, override
+from typing import Final, override
+lazy from collections.abc import Callable
 
 from PySide6.QtCore import (
     Property,
@@ -46,9 +47,6 @@ from fleasion.widgets.text import style_text
 from . import glass
 from .glass.style import glass_colors
 from .theme import ThemeManager
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
 
 _SHORTCUTS: Final = ('Ctrl+K', 'Ctrl+P')
 _MAX_RESULTS: Final = 60

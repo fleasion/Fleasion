@@ -17,7 +17,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import cast
 
 from .json_types import as_object_dict
 from .logging import log_buffer
@@ -49,8 +49,7 @@ HELPER_READY_POLL_SECONDS = 0.25
 type HelperObject = dict[str, object]
 
 
-if TYPE_CHECKING:
-    from collections.abc import Mapping
+lazy from collections.abc import Mapping
 
 
 def _int_value(value: object) -> int:

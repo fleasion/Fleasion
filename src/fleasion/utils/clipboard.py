@@ -5,14 +5,12 @@ from __future__ import annotations
 import struct
 import sys
 import time
-from typing import TYPE_CHECKING, Protocol, cast
+from typing import Protocol, cast
+lazy from collections.abc import Callable
 
 from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QMimeData
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import QApplication
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
 
 _BI_BITFIELDS = 3
 _LCS_sRGB = 0x73524742

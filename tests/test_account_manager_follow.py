@@ -10,8 +10,7 @@ import requests
 
 from fleasion.gui import rando_stuff_tab as tab
 
-if TYPE_CHECKING:
-    from collections.abc import Callable
+lazy from collections.abc import Callable
 
 
 def _resolve_user_id(target: str) -> tuple[int, str] | None:

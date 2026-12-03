@@ -13,13 +13,11 @@ import hmac
 import struct
 import sys
 import threading
-from typing import TYPE_CHECKING, Any, cast
+from typing import Any, cast
+lazy from collections.abc import Callable, Iterator
 
 from .tls12_session import WINDOWS_OPENSSL_350, validate_tls12_session
 from .tls_records import expand_label
-
-if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
 
 type ConnectionSecrets = dict[str, bytes]
 type SecretMap = dict[str, ConnectionSecrets]

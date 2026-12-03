@@ -5,10 +5,9 @@ from typing import TYPE_CHECKING
 
 from fleasion.utils import proc_table
 
-if TYPE_CHECKING:
-    from pathlib import Path
+lazy from pathlib import Path
 
-    import pytest
+lazy import pytest
 
 
 def _process(proc: Path, pid: int, *, comm: str | None, cmdline: bytes = b'') -> None:

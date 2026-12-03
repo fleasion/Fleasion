@@ -7,8 +7,7 @@ from fleasion import utils
 from fleasion.proxy.server import PendingIntercept
 from fleasion.utils import anim_converter, updater
 
-if TYPE_CHECKING:
-    import pytest
+lazy import pytest
 
 _EXPECTED_UTILS_ALL = (
     'APP_AUTHOR',

@@ -3,16 +3,13 @@
 from __future__ import annotations
 
 import importlib
-from typing import TYPE_CHECKING, Any, cast
+from typing import Any, cast
+lazy from collections.abc import Mapping
 
 from PySide6.QtCore import Qt
+lazy from PySide6.QtWidgets import QApplication
 
 from .translations.en import ENGLISH
-
-if TYPE_CHECKING:
-    from collections.abc import Mapping
-
-    from PySide6.QtWidgets import QApplication
 
 DEFAULT_LANGUAGE = 'en'
 

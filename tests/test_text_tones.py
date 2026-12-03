@@ -15,8 +15,7 @@ from PySide6.QtWidgets import QApplication, QLabel, QVBoxLayout, QWidget
 from fleasion.gui.theme import ThemeManager
 from fleasion.widgets.text import style_text, tone_color
 
-if TYPE_CHECKING:
-    from collections.abc import Iterator
+lazy from collections.abc import Iterator
 
 
 @pytest.fixture

@@ -7,7 +7,7 @@ import logging
 import sys
 import threading
 import time
-from typing import TYPE_CHECKING
+lazy from pathlib import Path
 
 from fleasion.utils import macos_rosemary_gate
 from fleasion.utils.logging import log_buffer
@@ -17,9 +17,6 @@ from .android_community_keys import find_android_community_pid, scan as scan_and
 from .live_keys import find_roblox_pid, scan
 from .rosemary_keys import find_rosemary_pid, scan as scan_rosemary
 from .sober_keys import find_sober_pid, scan as scan_sober
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 log = logging.getLogger(__name__)
 

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sys
-from typing import TYPE_CHECKING, Final, override
+from typing import Final, override
 from weakref import WeakKeyDictionary
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRectF, Qt, QTimer, Signal
@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 from shiboken6 import isValid
+lazy from PySide6.QtGui import QScreen
 
 from .desktop_blur import blur
 from .itemview import ItemViewChrome, RoundedItemViewEffect
@@ -45,12 +46,7 @@ from .transparency import (
 )
 from .views import ViewSurface
 from .wallpaper import wallpapers
-
-if TYPE_CHECKING:
-    from PySide6.QtGui import QScreen
-
-    from .stylesheets import WindowStyles
-
+lazy from .stylesheets import WindowStyles
 
 # Painted under the tint when there is no alpha channel or wallpaper to show
 _FALLBACK_BACKDROP: Final = (20, 22, 34)

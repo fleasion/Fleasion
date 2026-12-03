@@ -8,10 +8,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from collections.abc import Mapping
+lazy from collections.abc import Mapping
 
 from .json_types import as_object_dict
 from .paths import CONFIG_DIR

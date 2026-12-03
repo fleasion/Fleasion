@@ -11,8 +11,7 @@ import pytest
 
 from fleasion.proxy import live_keys
 
-if TYPE_CHECKING:
-    from collections.abc import Callable
+lazy from collections.abc import Callable
 
 
 @pytest.mark.parametrize('target_is_nearby', [True, False])

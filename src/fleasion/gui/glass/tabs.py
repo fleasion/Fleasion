@@ -2,17 +2,14 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Final
+from typing import Final
 
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPalette, QPen
 from PySide6.QtWidgets import QStyle, QStyleOptionTab
+lazy from PySide6.QtWidgets import QStyleOption, QWidget
 
 from .style import glass_colors
-
-if TYPE_CHECKING:
-    from PySide6.QtWidgets import QStyleOption, QWidget
-
 
 _State = QStyle.StateFlag
 _PM = QStyle.PixelMetric

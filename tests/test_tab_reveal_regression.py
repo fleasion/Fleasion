@@ -17,10 +17,9 @@ from PySide6.QtWidgets import QApplication, QGraphicsOpacityEffect, QTabWidget, 
 
 from fleasion.gui import command_palette
 
-if TYPE_CHECKING:
-    from collections.abc import Iterator
+lazy from collections.abc import Iterator
 
-    from PySide6.QtGui import QPaintEvent
+lazy from PySide6.QtGui import QPaintEvent
 
 
 @pytest.fixture

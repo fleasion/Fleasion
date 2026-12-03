@@ -8,12 +8,10 @@ from __future__ import annotations
 import base64
 import hashlib
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import Any
+lazy import xml.etree.ElementTree as ET
 
 from defusedxml import ElementTree as DefusedElementTree
-
-if TYPE_CHECKING:
-    import xml.etree.ElementTree as ET
 
 from .types import (
     PROPERTY_FORMAT_TO_XML_TAG,

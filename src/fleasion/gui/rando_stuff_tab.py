@@ -12,8 +12,9 @@ import time
 import uuid
 from ctypes import wintypes
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol, TypedDict, cast, override
+from typing import Protocol, TypedDict, cast, override
 from urllib.parse import parse_qs, quote, urlencode, urlparse
+lazy from collections.abc import Callable, Generator
 
 from defusedxml import ElementTree as DefusedElementTree
 from defusedxml.common import DefusedXmlException
@@ -57,7 +58,10 @@ from fleasion.utils.secure_tokens import decrypt_token, encrypt_token
 from fleasion.widgets.spacing import PANEL_MARGINS, PANEL_PADDING
 from fleasion.widgets.tab_footer import TabFooter
 from fleasion.widgets.text import style_text
+lazy from fleasion.config.manager import ConfigManager
 lazy from fleasion.gui.delete_cache import ClearCacheButton
+lazy from fleasion.proxy.master import ProxyMaster
+lazy from fleasion.proxy.server import ProxyFlow
 lazy from fleasion.utils import anim_converter, platform_linux
 lazy from fleasion.utils.r15_to_r6 import (
     convert_keyframe_r6_to_r15,
@@ -70,13 +74,6 @@ from .collapsible_section import CollapsibleSection
 from .proxy_gate import ProxyGate
 from .theme import ThemeManager
 lazy from . import macos_rosemary_launch
-
-if TYPE_CHECKING:
-    from collections.abc import Callable, Generator
-
-    from fleasion.config.manager import ConfigManager
-    from fleasion.proxy.master import ProxyMaster
-    from fleasion.proxy.server import ProxyFlow
 
 
 class Account(TypedDict):

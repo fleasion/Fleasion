@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, override
+from typing import override
 
 from PySide6.QtCore import QAbstractAnimation, QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPolygonF
@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+lazy from PySide6.QtGui import QPaintEvent
 
 from fleasion.localization import tr
 from fleasion.utils.spring import SpringTuning
@@ -23,10 +24,6 @@ from fleasion.widgets.spring_animation import SpringAnimation
 
 from . import glass
 from .theme import ThemeManager
-
-if TYPE_CHECKING:
-    from PySide6.QtGui import QPaintEvent
-
 
 # Springs for the content height
 # OPEN_SPRING = SpringTuning(damping=0.05, speed=5.0)  # Funny bounce

@@ -4,16 +4,14 @@ from __future__ import annotations
 
 import json
 import threading
-from typing import TYPE_CHECKING, Protocol, TypedDict
+from typing import Protocol, TypedDict
 
 lazy import requests
 
 from fleasion.utils import log_buffer
 from fleasion.utils.json_types import JsonObject, JsonValue, as_json_object
+lazy from fleasion.proxy.server import ProxyFlow
 lazy from fleasion.utils import roblox_auth
-
-if TYPE_CHECKING:
-    from fleasion.proxy.server import ProxyFlow
 
 PROFILE_ENDPOINT_FRAGMENT = '/v1/user/profiles/get-profiles'
 GAMEJOIN_ENDPOINT_FRAGMENTS = (

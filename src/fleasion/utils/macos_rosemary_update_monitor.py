@@ -10,10 +10,7 @@ import time
 from dataclasses import dataclass
 from itertools import starmap
 from pathlib import Path
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from collections.abc import Iterable
+lazy from collections.abc import Iterable
 
 _PLAYER_LOG_PATTERN = '*_Player_*_last.log'
 _UPDATE_MARKERS = (

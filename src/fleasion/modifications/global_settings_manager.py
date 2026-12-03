@@ -7,7 +7,7 @@ import shutil
 import stat
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING
+lazy import xml.etree.ElementTree as ET
 
 from defusedxml import ElementTree as DefusedElementTree
 from defusedxml.common import DefusedXmlException
@@ -15,9 +15,6 @@ from defusedxml.ElementTree import ParseError
 
 from fleasion.utils import USER_HOME, format_count, log_buffer
 lazy from fleasion.utils import platform_linux
-
-if TYPE_CHECKING:
-    import xml.etree.ElementTree as ET
 
 from .stash_paths import resource_stash_dir
 

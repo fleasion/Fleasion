@@ -10,10 +10,9 @@ from PySide6.QtWidgets import QApplication
 from fleasion.gui import logs
 from fleasion.utils import logging as fleasion_logging
 
-if TYPE_CHECKING:
-    from pathlib import Path
+lazy from pathlib import Path
 
-    import pytest
+lazy import pytest
 
 _app: QApplication | None = None
 

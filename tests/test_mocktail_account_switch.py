@@ -9,8 +9,7 @@ from typing import TYPE_CHECKING, cast
 
 import pytest
 
-if TYPE_CHECKING:
-    from collections.abc import Callable
+lazy from collections.abc import Callable
 
 from fleasion.utils import roblox_auth
 from fleasion.utils.roblox_auth import LinuxAuthWriteError, MOCKTAIL_LOCAL_AUTH_PROVIDER

@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import sys
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QSharedMemory
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
+lazy from PySide6.QtWidgets import (
+    QApplication,
+)
 
 from fleasion.app.process_control import (
     SINGLE_INSTANCE_CONTROL_SERVER as _SINGLE_INSTANCE_CONTROL_SERVER,
@@ -18,14 +20,7 @@ from fleasion.utils import (
     log_buffer,
     run_in_thread,
 )
-
-if TYPE_CHECKING:
-    from PySide6.QtWidgets import (
-        QApplication,
-    )
-
-    from fleasion.app.tray import SystemTray
-
+lazy from fleasion.app.tray import SystemTray
 
 SINGLE_INSTANCE_KEY = 'FleasionSingleInstance'
 

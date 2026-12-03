@@ -8,14 +8,11 @@ import signal
 import subprocess
 from contextlib import ExitStack
 from pathlib import Path
-from typing import TYPE_CHECKING
+lazy import threading
 
 from .linux_clients import RosemarySession, read_rosemary_session
 from .logging import log_buffer
 from .stud_linux import STUD_APP_ID
-
-if TYPE_CHECKING:
-    import threading
 
 _STUD_NAMES = frozenset({'stud', 'stud-ui'})
 _MAX_ANCESTORS = 8

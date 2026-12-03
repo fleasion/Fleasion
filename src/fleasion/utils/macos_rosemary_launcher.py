@@ -8,7 +8,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING
+lazy from collections.abc import Callable
 
 from fleasion.utils import (
     macos_rosemary_gate,
@@ -19,12 +19,8 @@ from fleasion.utils import (
 )
 from fleasion.utils.logging import log_buffer
 from fleasion.utils.paths import CONFIG_DIR
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
-
-    from fleasion.config.manager import ConfigManager
-    from fleasion.proxy.master import ProxyMaster
+lazy from fleasion.config.manager import ConfigManager
+lazy from fleasion.proxy.master import ProxyMaster
 
 _ROBLOX_APP = Path('/Applications/Roblox.app')
 _UPDATE_TIMEOUT = 180.0

@@ -14,13 +14,11 @@ from __future__ import annotations
 
 import struct
 from itertools import starmap
-from typing import TYPE_CHECKING, Literal
+from typing import Literal
+lazy from pathlib import Path
 
 lazy import numpy as np
 lazy from PIL import Image
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 KTX2_MAGIC = b'\xabKTX 20\xbb\r\n\x1a\n'
 VK_FORMAT_R8G8B8A8_UNORM = 37

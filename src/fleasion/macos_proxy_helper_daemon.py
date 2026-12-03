@@ -28,10 +28,8 @@ import time
 from collections.abc import Iterable
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
-
-if TYPE_CHECKING:
-    from types import FrameType
+from typing import cast
+lazy from types import FrameType
 
 HELPER_VERSION = 8
 HELPER_CAPABILITIES = ('hosts', 'relay', 'patch_ca', 'probe_backend')

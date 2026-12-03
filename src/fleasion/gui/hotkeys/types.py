@@ -2,15 +2,11 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from fleasion.gui.linux_hotkeys import LinuxCustomFFlagHotkeyController, LinuxHotkeyService
-    from fleasion.gui.windows_hotkeys import (
-        WindowsCustomFFlagHotkeyController,
-        WindowsHotkeyService,
-    )
-
+lazy from fleasion.gui.linux_hotkeys import LinuxCustomFFlagHotkeyController, LinuxHotkeyService
+lazy from fleasion.gui.windows_hotkeys import (
+    WindowsCustomFFlagHotkeyController,
+    WindowsHotkeyService,
+)
 
 type HotkeyService = WindowsHotkeyService | LinuxHotkeyService
 type CustomFFlagHotkeyController = (

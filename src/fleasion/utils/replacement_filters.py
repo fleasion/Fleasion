@@ -13,10 +13,8 @@ from __future__ import annotations
 import io
 import math
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal, cast
-
-if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping
+from typing import Literal, cast
+lazy from collections.abc import Iterable, Mapping
 
 type FilteredMode = Literal['local', 'cdn']
 

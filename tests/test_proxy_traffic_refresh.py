@@ -12,9 +12,8 @@ from PySide6.QtWidgets import QApplication
 
 from fleasion.gui.proxy_tab import ProxyTrafficTab
 
-if TYPE_CHECKING:
-    from fleasion.gui.proxy_tab import ProxyTrafficSource
-    from fleasion.proxy.types import ProxyRequestLogEntry
+lazy from fleasion.gui.proxy_tab import ProxyTrafficSource
+lazy from fleasion.proxy.types import ProxyRequestLogEntry
 
 _app: QApplication | None = None
 

@@ -15,9 +15,8 @@ from fleasion.proxy.types import AutoReplaceRule
 from fleasion.proxy.upstream import UpstreamConnectResult
 from fleasion.utils.certs import generate_ca, generate_multi_host_cert
 
-if TYPE_CHECKING:
-    from fleasion.proxy.addons.cache_scraper import CacheScraper
-    from fleasion.proxy.addons.texture_stripper import TextureStripper
+lazy from fleasion.proxy.addons.cache_scraper import CacheScraper
+lazy from fleasion.proxy.addons.texture_stripper import TextureStripper
 
 _CLIENT_TEST_SECRET_256 = b'c' * 32
 _SERVER_TEST_SECRET_256 = b's' * 32

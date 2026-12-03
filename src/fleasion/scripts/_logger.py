@@ -4,12 +4,10 @@ from __future__ import annotations
 
 import logging
 import traceback
-from typing import TYPE_CHECKING, ClassVar
+from typing import ClassVar
+lazy from types import TracebackType
 
 from colorama import Back, Fore, Style, just_fix_windows_console
-
-if TYPE_CHECKING:
-    from types import TracebackType
 
 
 class ColorFormatter(logging.Formatter):

@@ -43,34 +43,22 @@ import zlib
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Protocol, cast
+from typing import Any, Protocol, cast
 from urllib.parse import parse_qsl, urlencode, urlparse, urlsplit, urlunsplit
+lazy from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 lazy from compression.zstd import ZstdDict, compress as zstd_compress
 
 from fleasion.utils import is_roblox_running, log_buffer, macos_rosemary_gate
 from fleasion.utils.json_types import JsonValue
 from fleasion.utils.sober_bootstrap_keys import native_keylog_path
 lazy from fleasion.cache.tools.solidmodel_converter import obj_to_mesh
+lazy from fleasion.config.types import (
+    ReplacementMaps as _ReplacementMaps,
+)
 lazy from fleasion.utils import anim_converter, certs, linux_clients
+lazy from fleasion.utils.logging import LogBuffer
+lazy from fleasion.utils.replacement_filters import FilteredRoute
 lazy from fleasion.utils.zstd import ZSTD_MAGIC, ZstdError, zstd_decompress_frame
-
-if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
-
-    from fleasion.config.types import (
-        ReplacementMaps as _ReplacementMaps,
-    )
-    from fleasion.utils.logging import LogBuffer
-    from fleasion.utils.replacement_filters import FilteredRoute
-
-    from .addons.cache_scraper import CacheScraper
-    from .addons.custom_fflags import CustomFFlagModifier
-    from .addons.texture_stripper import TextureStripper
-    from .types import (
-        AutoReplaceRule as AutoReplaceRule,
-        ModuleInterceptor as _ModuleInterceptor,
-        ProxyRequestLogEntry as ProxyRequestLogEntry,
-    )
 
 from .addons.profile_picture_spoofer import PFP_MAX_IMAGE_BYTES, is_pfp_route
 from .addons.texture_stripper import is_synthetic_cdn_request
@@ -110,6 +98,14 @@ from .upstream import (
     UpstreamMode,
     normalize_endpoints,
     normalize_upstream_mode,
+)
+lazy from .addons.cache_scraper import CacheScraper
+lazy from .addons.custom_fflags import CustomFFlagModifier
+lazy from .addons.texture_stripper import TextureStripper
+lazy from .types import (
+    AutoReplaceRule as AutoReplaceRule,
+    ModuleInterceptor as _ModuleInterceptor,
+    ProxyRequestLogEntry as ProxyRequestLogEntry,
 )
 
 logger = logging.getLogger(__name__)

@@ -13,8 +13,7 @@ from fleasion.gui.glass import desktop_blur
 from fleasion.localization import get_language, set_language, tr
 from fleasion.translations.en import ENGLISH
 
-if TYPE_CHECKING:
-    from pathlib import Path
+lazy from pathlib import Path
 
 
 @pytest.fixture

@@ -11,12 +11,10 @@ from __future__ import annotations
 
 import struct
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal
+from typing import Literal
+lazy from collections.abc import Collection, Iterator
 
 from fleasion.modifications.fflag_pe import PeImage, inspect_pe
-
-if TYPE_CHECKING:
-    from collections.abc import Collection, Iterator
 
 ScalarKind = Literal['bool', 'int', 'untyped']
 _PREFIXES = (

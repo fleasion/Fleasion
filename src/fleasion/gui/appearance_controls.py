@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, override
+from typing import override
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import (
@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QSizePolicy,
     QWidget,
 )
+lazy from PySide6.QtGui import QPaintEvent
 
 from fleasion.appearance import (
     ACCENT_KEYS,
@@ -41,15 +42,10 @@ from fleasion.appearance.palettes import mix
 from fleasion.localization import tr
 from fleasion.widgets.card_grid_layout import CardGridLayout
 from fleasion.widgets.flow_layout import FlowLayout
+lazy from fleasion.appearance import ColorMode
+lazy from fleasion.appearance.palettes import ThemeColors
 
 from .theme import ThemeManager
-
-if TYPE_CHECKING:
-    from PySide6.QtGui import QPaintEvent
-
-    from fleasion.appearance import ColorMode
-    from fleasion.appearance.palettes import ThemeColors
-
 
 # Sized to sit beside ordinary controls rather than to dominate the section
 _SWATCH_SIZE = 33

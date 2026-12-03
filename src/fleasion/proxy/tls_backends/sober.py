@@ -3,14 +3,11 @@
 from __future__ import annotations
 
 import sys
-from typing import TYPE_CHECKING
 
 from fleasion.proxy.sober_keys import find_sober_pid
 
 from .contracts import BackendId, BackendProbe, BackendStatus, BackendUnavailableError
-
-if TYPE_CHECKING:
-    from .contracts import AuthenticatedSession
+lazy from .contracts import AuthenticatedSession
 
 
 class SoberBackend:

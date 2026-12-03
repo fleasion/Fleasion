@@ -17,8 +17,7 @@ from fleasion.utils.linux_clients import (
     select_linux_client,
 )
 
-if TYPE_CHECKING:
-    import pytest
+lazy import pytest
 
 
 def _make_bundle(home: Path, location: str = 'Games/Roblox.app') -> Path:

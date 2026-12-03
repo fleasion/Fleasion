@@ -7,16 +7,14 @@ import os
 import stat
 import tempfile
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import cast
+lazy from collections.abc import Mapping, MutableMapping
 
 lazy import tomlkit
 lazy from tomlkit.exceptions import TOMLKitError
 lazy from tomlkit.items import AoT, Array, Table
 
 from .logging import log_buffer
-
-if TYPE_CHECKING:
-    from collections.abc import Mapping, MutableMapping
 
 _PROXY_NAMES = (
     'HTTP_PROXY',

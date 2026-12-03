@@ -11,14 +11,11 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from functools import lru_cache
-from typing import TYPE_CHECKING
+lazy from pathlib import Path
 
 import certifi
 
 from fleasion.utils.logging import log_buffer
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 _USER_AGENT = 'FleasionNT/1.2.0'
 

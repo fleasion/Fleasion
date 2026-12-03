@@ -23,10 +23,11 @@ import threading
 import uuid
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Protocol, Self, TypedDict, cast
+from typing import Any, Protocol, Self, TypedDict, cast
 from urllib.error import URLError
 from urllib.parse import urlparse
 lazy import winreg  # pyright: ignore[reportMissingModuleSource]
+lazy from collections.abc import Callable, Iterable
 
 from PySide6.QtCore import QObject, Signal
 lazy from PIL import Image
@@ -50,6 +51,11 @@ from fleasion.utils.roblox_dirs import (
 from fleasion.utils.threading import run_in_thread
 lazy from fleasion.cache.tools import rgba_ktx2
 lazy from fleasion.cache.tools.solidmodel_converter import obj_to_mesh
+lazy from fleasion.modifications.types import (
+    FastFlagSettings as _FastFlagSettings,
+    ModificationEntry as _ModificationEntry,
+    NewModificationEntry as _NewModificationEntry,
+)
 lazy from fleasion.utils import platform_linux, platform_macos
 lazy from fleasion.utils.http import http_get
 
@@ -75,15 +81,6 @@ from .platform_targets import (
     target_path_for_resource_dir,
 )
 from .stash_paths import resource_stash_dir
-
-if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable
-
-    from fleasion.modifications.types import (
-        FastFlagSettings as _FastFlagSettings,
-        ModificationEntry as _ModificationEntry,
-        NewModificationEntry as _NewModificationEntry,
-    )
 
 
 class _ExceptionBoundary:

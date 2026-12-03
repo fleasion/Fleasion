@@ -15,8 +15,7 @@ from PySide6.QtWidgets import QApplication, QWidget
 
 from fleasion.gui.glass import layered
 
-if TYPE_CHECKING:
-    from collections.abc import Iterator
+lazy from collections.abc import Iterator
 
 
 class _UpdateRequests(QObject):

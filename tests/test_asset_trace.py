@@ -8,10 +8,9 @@ from typing import TYPE_CHECKING
 from fleasion.proxy import asset_trace
 from fleasion.proxy.asset_trace import AssetTrace
 
-if TYPE_CHECKING:
-    import pytest
+lazy import pytest
 
-    from fleasion.config.types import ReplacementMaps
+lazy from fleasion.config.types import ReplacementMaps
 
 
 def _capture(monkeypatch: pytest.MonkeyPatch) -> tuple[AssetTrace, list[str]]:

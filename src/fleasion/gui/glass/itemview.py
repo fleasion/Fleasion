@@ -4,22 +4,19 @@ from __future__ import annotations
 
 from contextlib import suppress
 from math import ceil
-from typing import TYPE_CHECKING, cast, override
+from typing import cast, override
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QAbstractItemView, QGraphicsEffect, QTableView, QTreeView, QWidget
 from shiboken6 import isValid
+lazy from PySide6.QtCore import QAbstractItemModel, SignalInstance
+lazy from PySide6.QtGui import QPaintEvent
+lazy from PySide6.QtWidgets import QHeaderView, QStyleOption
 
 from .scrollbars import BELOW_HEADER
 from .style import RADIUS, glass_colors
 from .views import header_rule_color, header_strip_color, stripe_color, well_color
-
-if TYPE_CHECKING:
-    from PySide6.QtCore import QAbstractItemModel, SignalInstance
-    from PySide6.QtGui import QPaintEvent
-    from PySide6.QtWidgets import QHeaderView, QStyleOption
-
 
 # View property holding how far the rounded frame stops above the view's bottom
 FRAME_TRIM = 'glassFrameTrim'

@@ -22,8 +22,7 @@ from fleasion.gui.conflicts import ConflictBadge
 from fleasion.gui.glass import chrome, controller, desktop_blur, state
 from fleasion.localization import tr
 
-if TYPE_CHECKING:
-    from collections.abc import Iterator
+lazy from collections.abc import Iterator
 
 
 @pytest.fixture

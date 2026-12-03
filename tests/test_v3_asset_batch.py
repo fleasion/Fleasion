@@ -16,8 +16,7 @@ from fleasion.proxy.asset_batch import (
     encode_v3_response,
 )
 
-if TYPE_CHECKING:
-    from fleasion.cache.cache_manager import CacheManager
+lazy from fleasion.cache.cache_manager import CacheManager
 
 
 def _request() -> dict[str, object]:

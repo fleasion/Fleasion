@@ -3,11 +3,8 @@
 from __future__ import annotations
 
 import argparse
-from typing import TYPE_CHECKING, Literal
-
-if TYPE_CHECKING:
-    from collections.abc import Sequence
-
+from typing import Literal
+lazy from collections.abc import Sequence
 
 type ProxyDebugMode = Literal['a', 'b', 'c', 'd', 'e', 'full']
 

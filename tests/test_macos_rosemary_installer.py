@@ -12,8 +12,7 @@ import pytest
 
 from fleasion.utils import macos_rosemary_installer as installer
 
-if TYPE_CHECKING:
-    from pathlib import Path
+lazy from pathlib import Path
 
 
 @pytest.fixture

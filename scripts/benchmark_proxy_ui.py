@@ -7,16 +7,14 @@ from __future__ import annotations
 import argparse
 import logging
 import time
-from typing import TYPE_CHECKING, cast
+from typing import cast
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication
 
 from fleasion.gui.proxy_tab import ProxyTrafficTab
-
-if TYPE_CHECKING:
-    from fleasion.gui.proxy_tab import ProxyTrafficSource
-    from fleasion.proxy.types import ProxyRequestLogEntry
+lazy from fleasion.gui.proxy_tab import ProxyTrafficSource
+lazy from fleasion.proxy.types import ProxyRequestLogEntry
 
 log = logging.getLogger(__name__)
 

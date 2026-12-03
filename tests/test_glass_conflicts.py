@@ -6,8 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 from fleasion.gui.conflicts import find_conflicts, rule_mode
 
-if TYPE_CHECKING:
-    from collections.abc import Iterator
+lazy from collections.abc import Iterator
 
 
 class _FakeConfigs:

@@ -16,8 +16,7 @@ from PySide6.QtWidgets import QApplication, QScrollArea, QVBoxLayout, QWidget
 from fleasion.widgets.image_preview import ImagePreviewLabel
 from fleasion.widgets.spacing import PANEL_MARGINS
 
-if TYPE_CHECKING:
-    from collections.abc import Iterator
+lazy from collections.abc import Iterator
 
 
 @pytest.fixture

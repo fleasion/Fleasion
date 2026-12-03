@@ -23,8 +23,7 @@ from fleasion.proxy import splice_keys
 from fleasion.utils import macos_rosemary_gate
 from fleasion.utils import macos_rosemary_launcher as managed_launcher
 
-if TYPE_CHECKING:
-    from pathlib import Path
+lazy from pathlib import Path
 
 
 @pytest.fixture(autouse=True)

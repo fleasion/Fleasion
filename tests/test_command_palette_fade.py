@@ -15,10 +15,9 @@ from PySide6.QtWidgets import QApplication, QWidget
 
 from fleasion.gui import command_palette
 
-if TYPE_CHECKING:
-    from collections.abc import Iterator
+lazy from collections.abc import Iterator
 
-    from PySide6.QtCore import QMessageLogContext
+lazy from PySide6.QtCore import QMessageLogContext
 
 
 @pytest.fixture

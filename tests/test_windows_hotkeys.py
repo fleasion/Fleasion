@@ -4,8 +4,7 @@ from tests.hotkey_fakes import HotkeyConfig, HotkeyProxy
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 
-if TYPE_CHECKING:
-    import pytest
+lazy import pytest
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 

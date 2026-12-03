@@ -4,7 +4,7 @@ import math
 import pathlib
 import sys
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, cast, override
+from typing import cast, override
 
 import pyvista as pv  # pyright: ignore[reportMissingModuleSource]
 import vtk  # pyright: ignore[reportMissingModuleSource]
@@ -18,10 +18,9 @@ type _Mat3 = list[list[float]]
 type _Quaternion = tuple[float, float, float, float]
 
 
-if TYPE_CHECKING:
-    import xml.etree.ElementTree as ET
+lazy import xml.etree.ElementTree as ET
 
-    from PySide6.QtGui import QCloseEvent
+lazy from PySide6.QtGui import QCloseEvent
 
 try:
     from fleasion.utils import log_buffer

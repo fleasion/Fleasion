@@ -18,9 +18,8 @@ from fleasion.proxy.tls_records import MAX_PLAINTEXT, TLSRecordError, TrafficKey
 from fleasion.proxy.upstream import UpstreamEndpoint
 from fleasion.utils.certs import generate_ca, generate_host_cert
 
-if TYPE_CHECKING:
-    from fleasion.config.manager import ConfigManager
-    from fleasion.proxy.addons.cache_scraper import CacheScraper
+lazy from fleasion.config.manager import ConfigManager
+lazy from fleasion.proxy.addons.cache_scraper import CacheScraper
 
 
 @pytest.mark.parametrize('cipher', [0x1301, 0x1302, 0x1303])

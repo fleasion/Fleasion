@@ -11,10 +11,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Never, Protocol, TypedDict, cast
 
-if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+lazy from collections.abc import Callable, Iterator
 
-    import pytest
+lazy import pytest
 
 
 class _ProcessInfo(TypedDict, total=False):

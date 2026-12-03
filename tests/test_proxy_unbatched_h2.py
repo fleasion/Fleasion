@@ -17,10 +17,9 @@ from fleasion.proxy.server import FleasionProxy
 from fleasion.proxy.upstream import UpstreamConnectResult
 from fleasion.utils.certs import generate_ca, generate_multi_host_cert
 
-if TYPE_CHECKING:
-    from fleasion.config.manager import ConfigManager
-    from fleasion.config.types import ReplacementMaps
-    from fleasion.proxy.addons.cache_scraper import CacheScraper
+lazy from fleasion.config.manager import ConfigManager
+lazy from fleasion.config.types import ReplacementMaps
+lazy from fleasion.proxy.addons.cache_scraper import CacheScraper
 
 _HOST = 'assetdelivery.roblox.com'
 

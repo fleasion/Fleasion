@@ -15,15 +15,12 @@ from operator import itemgetter
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic
-from typing import TYPE_CHECKING, Final, cast
+from typing import Final, cast
 from urllib.parse import unquote, urlparse
+lazy from collections.abc import Sequence
 
 from PySide6.QtGui import QImage
 lazy from PIL import Image, ImageFilter, UnidentifiedImageError
-
-if TYPE_CHECKING:
-    from collections.abc import Sequence
-
 
 _TIMEOUT: Final = 2
 

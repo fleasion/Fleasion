@@ -16,15 +16,13 @@ import threading
 from ctypes import POINTER, Structure, byref, c_int, c_size_t, c_ssize_t, c_ulong, c_void_p, cast
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import Any, NamedTuple
+lazy from collections.abc import Callable, Iterator
 
 from fleasion.utils.logging import log_buffer
 
 from .rosemary_keys import STRUCT_SIZE, validate_openssl_struct
 from .tls12_session import LP64_OPENSSL_350, TLS12_VERSION, validate_tls12_session
-
-if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
 
 log = logging.getLogger(__name__)
 

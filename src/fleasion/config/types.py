@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Literal, NotRequired, Protocol, TypedDict
+from typing import Any, Literal, NotRequired, Protocol, TypedDict
 
-if TYPE_CHECKING:
-    from fleasion.utils.json_types import JsonValue
-
+lazy from fleasion.utils.json_types import JsonValue
 
 type ReplacementRules = list[JsonValue]
 

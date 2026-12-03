@@ -7,8 +7,7 @@ import pytest
 
 from fleasion.utils.zstd import ZstdError, zstd_decompress_frame
 
-if TYPE_CHECKING:
-    from collections.abc import Callable
+lazy from collections.abc import Callable
 
 _PLAIN = bytes(range(256)) * 200
 

@@ -11,10 +11,7 @@ from __future__ import annotations
 
 import struct
 from collections import defaultdict
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from collections.abc import Sequence, Set as AbstractSet
+lazy from collections.abc import Sequence, Set as AbstractSet
 
 _Section = tuple[str, str, int, int, int]
 _MAX_LITERAL = 8192

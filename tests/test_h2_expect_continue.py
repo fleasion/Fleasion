@@ -11,8 +11,7 @@ from h2.events import InformationalResponseReceived
 from fleasion.proxy.h2_transport import H2FeatureBridge
 from fleasion.proxy.upstream import UpstreamConnectResult
 
-if TYPE_CHECKING:
-    from fleasion.proxy.server import FleasionProxy
+lazy from fleasion.proxy.server import FleasionProxy
 
 
 class _MemoryWriter:

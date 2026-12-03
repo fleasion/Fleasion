@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import sys
-from typing import TYPE_CHECKING
+
+lazy from PySide6.QtWidgets import (
+    QWidget,
+)
 
 from fleasion.app.compatibility import (
     CompatibilityBoundaryError,
@@ -18,18 +21,11 @@ from fleasion.utils import (
     CONFIG_DIR,
     log_buffer,
 )
+lazy from fleasion.app.error_details import (
+    ErrorDetails,
+)
 lazy from fleasion.proxy import master as proxy_master
 lazy from fleasion.utils import autostart, linux_proxy_helper, windows_firewall, windows_permissions
-
-if TYPE_CHECKING:
-    from PySide6.QtWidgets import (
-        QWidget,
-    )
-
-    from fleasion.app.error_details import (
-        ErrorDetails,
-    )
-
 
 WINDOWS_HOSTS_CLEANUP_TIMEOUT_SECONDS = 15 * 60
 

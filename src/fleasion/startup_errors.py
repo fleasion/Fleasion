@@ -14,10 +14,7 @@ from __future__ import annotations
 
 import ctypes
 import sys
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from collections.abc import Iterator
+lazy from collections.abc import Iterator
 
 # ERROR_SYSTEM_INTEGRITY_POLICY_VIOLATION: "An Application Control policy has
 # blocked this file."

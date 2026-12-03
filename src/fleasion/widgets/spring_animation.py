@@ -2,16 +2,13 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, override
+from typing import override
 
 from PySide6.QtCore import QAbstractAnimation, Signal
+lazy from PySide6.QtCore import QObject
 
 from fleasion.utils.spring import Spring, SpringState
-
-if TYPE_CHECKING:
-    from PySide6.QtCore import QObject
-
-    from fleasion.utils.spring import SpringTuning
+lazy from fleasion.utils.spring import SpringTuning
 
 
 class SpringAnimation(QAbstractAnimation):

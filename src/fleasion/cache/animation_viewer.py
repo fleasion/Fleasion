@@ -18,7 +18,9 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 from itertools import pairwise
 from pathlib import Path
-from typing import TYPE_CHECKING, TypedDict, cast, override
+from typing import TypedDict, cast, override
+lazy import xml.etree.ElementTree as ET
+lazy from collections.abc import Callable
 
 import numpy as np
 from defusedxml import ElementTree as DefusedElementTree
@@ -48,11 +50,13 @@ from PySide6.QtWidgets import (
     QWidget,
     QWidgetAction,
 )
+lazy from numpy.typing import NDArray
 
 from fleasion.config.values import bool_value
 from fleasion.localization import tr
 from fleasion.utils import log_buffer
 from fleasion.widgets.text import style_text
+lazy from fleasion.config.types import SettingsSource
 
 from .fps_controls import (
     KEY_BACKWARD,
@@ -71,19 +75,9 @@ from .fps_controls import (
 from .gl_format import legacy_gl_format, multisampled_readback_skip_reason, set_perspective
 from .offscreen_gl_widget import OffscreenOpenGLWidget
 lazy from . import rbxm_parser as parser
+lazy from .rbxm_parser import RbxmInstance
 lazy from .tools.solidmodel_converter.rbxm.deserializer import RbxmDeserializer
-
-if TYPE_CHECKING:
-    import xml.etree.ElementTree as ET
-    from collections.abc import Callable
-
-    from numpy.typing import NDArray
-
-    from fleasion.config.types import SettingsSource
-
-    from .rbxm_parser import RbxmInstance
-    from .tools.solidmodel_converter.rbxm.types import RbxDocument, RbxInstance
-
+lazy from .tools.solidmodel_converter.rbxm.types import RbxDocument, RbxInstance
 
 type PartRef = str
 type FloatArray = NDArray[np.float32] | NDArray[np.float64]

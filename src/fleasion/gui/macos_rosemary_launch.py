@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import threading
-from typing import TYPE_CHECKING
+lazy from collections.abc import Callable
 
 from PySide6.QtCore import QObject, Signal, Slot
 from PySide6.QtWidgets import QMessageBox, QWidget
@@ -20,13 +20,9 @@ from fleasion.utils.macos_rosemary_installer import (
     release_url,
 )
 from fleasion.utils.macos_rosemary_memory import active_session
+lazy from fleasion.config.manager import ConfigManager
+lazy from fleasion.proxy.master import ProxyMaster
 lazy from fleasion.utils.macos_rosemary_launcher import launch_managed
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
-
-    from fleasion.config.manager import ConfigManager
-    from fleasion.proxy.master import ProxyMaster
 
 
 class ManagedRobloxLaunch(QObject):

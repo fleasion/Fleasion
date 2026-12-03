@@ -7,15 +7,13 @@ import json
 import os
 import time
 from collections import OrderedDict
-from typing import TYPE_CHECKING, cast
+from typing import cast
 from urllib.parse import urlsplit
 
 from fleasion.utils import log_buffer
+lazy from fleasion.config.types import ReplacementMaps
 
 from .asset_delivery import direct_asset_id, is_asset_batch_path, is_direct_asset_path
-
-if TYPE_CHECKING:
-    from fleasion.config.types import ReplacementMaps
 
 _ASSET_HOST = 'assetdelivery.roblox.com'
 _CDN_HOSTS = frozenset({'fts.rbxcdn.com', 'contentdelivery.roblox.com'})

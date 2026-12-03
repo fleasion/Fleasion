@@ -35,9 +35,8 @@ from fleasion.utils.fflag_resolution import (
     qualified_matches,
 )
 
-if TYPE_CHECKING:
-    from fleasion.config.manager import ConfigManager
-    from fleasion.proxy.master import ProxyMaster
+lazy from fleasion.config.manager import ConfigManager
+lazy from fleasion.proxy.master import ProxyMaster
 
 
 @pytest.fixture

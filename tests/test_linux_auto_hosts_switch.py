@@ -19,8 +19,7 @@ from fleasion.app import roblox_monitor
 from fleasion.proxy import master, server
 from fleasion.utils.sober_launch_replay import SoberLaunchSnapshot
 
-if TYPE_CHECKING:
-    from collections.abc import Generator
+lazy from collections.abc import Generator
 
 
 @contextmanager

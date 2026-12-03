@@ -32,10 +32,9 @@ from fleasion.utils.certs import (
     generate_multi_host_cert,
 )
 
-if TYPE_CHECKING:
-    from fleasion.cache.cache_manager import CacheManager
-    from fleasion.config.manager import ConfigManager
-    from fleasion.config.types import ReplacementMaps
+lazy from fleasion.cache.cache_manager import CacheManager
+lazy from fleasion.config.manager import ConfigManager
+lazy from fleasion.config.types import ReplacementMaps
 
 _HOST = 'assetdelivery.roblox.com'
 _CDN = 'fts.rbxcdn.com'

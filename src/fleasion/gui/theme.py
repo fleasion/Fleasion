@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sys
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, ClassVar
+from typing import ClassVar
 
 lazy from . import glass
 lazy from .glass.state import state
@@ -12,6 +12,8 @@ lazy from .glass.style import glass_colors
 
 if sys.platform == 'win32':
     import winreg
+
+lazy from typing import Literal
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QPalette, QPixmapCache
@@ -27,14 +29,10 @@ from fleasion.appearance.palettes import (
 )
 from fleasion.localization import tr
 from fleasion.widgets.style import ButtonOrderStyle, LayoutStyle
+lazy from fleasion.appearance import AppearanceStyle, ColorMode
+lazy from fleasion.config.manager import ConfigManager
 
 from .appearance_events import AppearanceEvents
-
-if TYPE_CHECKING:
-    from typing import Literal
-
-    from fleasion.appearance import AppearanceStyle, ColorMode
-    from fleasion.config.manager import ConfigManager
 
 
 @dataclass(frozen=True)

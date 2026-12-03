@@ -18,11 +18,10 @@ from fleasion.gui.glass import surface
 from fleasion.gui.glass.state import GlassSettings, state
 from fleasion.gui.theme import ThemeManager
 
-if TYPE_CHECKING:
-    from collections.abc import Iterator
+lazy from collections.abc import Iterator
 
-    from fleasion.gui.glass.desktop_blur import BlurStatus
-    from fleasion.gui.glass.state import Backdrop
+lazy from fleasion.gui.glass.desktop_blur import BlurStatus
+lazy from fleasion.gui.glass.state import Backdrop
 
 
 @pytest.fixture

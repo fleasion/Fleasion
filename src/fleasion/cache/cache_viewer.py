@@ -17,7 +17,6 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import (
-    TYPE_CHECKING,
     Literal,
     NotRequired,
     Protocol,
@@ -27,6 +26,7 @@ from typing import (
     override,
 )
 from xml.parsers.expat import ExpatError
+lazy from collections.abc import Callable, Collection, Generator, Iterator, Sequence
 
 from defusedxml import ElementTree as DefusedElementTree, minidom as safe_minidom
 from defusedxml.common import DefusedXmlException
@@ -96,6 +96,7 @@ from fleasion.widgets.tab_footer import TabFooter
 from fleasion.widgets.text import style_text
 lazy from fleasion.gui import glass
 lazy from fleasion.gui.delete_cache import ClearCacheButton
+lazy from fleasion.gui.replacer_config import ReplacerConfigWindow
 lazy from fleasion.gui.theme import ThemeManager
 lazy from fleasion.proxy.addons.cache_scraper import (
     CREATOR_GAME_MAX_SCAN,
@@ -120,16 +121,9 @@ from .rbxm_preview import RbxmPreviewWidget, is_rbx_model_data
 from .roblox_document import export_roblox_document, get_roblox_document_export_formats
 lazy from .animation_viewer import AnimationViewerPanel
 lazy from .obj_viewer import ObjViewerPanel
+lazy from .rbxm_preview import PreviewDocument
 lazy from .tools.ktx_to_png import convert as ktx_convert
 lazy from .tools.solidmodel_converter.converter import deserialize_rbxm, export_obj_from_doc
-
-if TYPE_CHECKING:
-    from collections.abc import Callable, Collection, Generator, Iterator, Sequence
-
-    from fleasion.gui.replacer_config import ReplacerConfigWindow
-
-    from .rbxm_preview import PreviewDocument
-
 
 type _AssetTypeFilter = int | str
 type _TypeProbeKey = tuple[str, int, str]

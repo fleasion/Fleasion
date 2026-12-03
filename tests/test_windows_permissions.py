@@ -6,10 +6,9 @@ from typing import TYPE_CHECKING, cast
 
 from fleasion.utils import roblox_dirs, windows_permissions
 
-if TYPE_CHECKING:
-    from pathlib import Path
+lazy from pathlib import Path
 
-    import pytest
+lazy import pytest
 
 ICACLS_TIMEOUT_SECONDS = 120
 SID_TYPE_USER = 1

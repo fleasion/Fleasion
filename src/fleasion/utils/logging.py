@@ -6,10 +6,7 @@ import contextlib
 import threading
 from datetime import datetime
 from time import monotonic
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
+lazy from collections.abc import Callable
 
 from .paths import LOG_FILE, LOGS_DIR
 

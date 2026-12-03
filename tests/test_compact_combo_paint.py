@@ -16,10 +16,9 @@ from PySide6.QtWidgets import QApplication, QComboBox, QLabel, QWidget
 from fleasion.gui.compact_combo import CompactCellComboBox
 from fleasion.gui.theme import ThemeManager
 
-if TYPE_CHECKING:
-    from collections.abc import Callable
+lazy from collections.abc import Callable
 
-    from fleasion.appearance import AppearanceStyle, ColorMode
+lazy from fleasion.appearance import AppearanceStyle, ColorMode
 
 
 @pytest.mark.parametrize(

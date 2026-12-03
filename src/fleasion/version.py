@@ -7,14 +7,12 @@ import re
 import sys
 import tomllib
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import cast
 lazy import argparse
+lazy from collections.abc import Mapping, Sequence
 lazy from importlib.metadata import PackageNotFoundError, version as distribution_version
 
 from packaging.version import InvalidVersion, Version
-
-if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
 
 _DISTRIBUTION_NAME = 'fleasion'
 _UNKNOWN_VERSION = '0.0.0'

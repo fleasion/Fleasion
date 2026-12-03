@@ -13,8 +13,7 @@ from fleasion.proxy import h2_transport
 from fleasion.proxy.h2_transport import H2FeatureBridge, _Peer  # pyright: ignore[reportPrivateUsage]
 from fleasion.proxy.upstream import UpstreamConnectResult
 
-if TYPE_CHECKING:
-    from fleasion.proxy.server import FleasionProxy
+lazy from fleasion.proxy.server import FleasionProxy
 
 
 class _MemoryWriter:
