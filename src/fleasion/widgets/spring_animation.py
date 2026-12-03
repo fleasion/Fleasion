@@ -4,14 +4,12 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, override
 
+from libfleasion.spring import Spring, SpringState
 from PySide6.QtCore import QAbstractAnimation, Signal
 
-from fleasion.utils.spring import Spring, SpringState
-
 if TYPE_CHECKING:
+    from libfleasion.spring import SpringTuning
     from PySide6.QtCore import QObject
-
-    from fleasion.utils.spring import SpringTuning
 
 
 class SpringAnimation(QAbstractAnimation):

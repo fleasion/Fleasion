@@ -1,0 +1,48 @@
+//! Fleasion's native core, imported from Python as `libfleasion`
+//!
+//! Each area is a module, such as [`spring`]. Its `mod.rs` holds the logic and
+//! the API that Rust and Python share, its `python.rs` holds the Python-only
+//! methods, any wrapper classes and the area's Python module, and its
+//! `tests.rs` holds the Rust tests.
+//!
+//! Every class is merged by default: the Rust type is the Python class. A type
+//! with lifetimes, generic parameters or borrowed data instead gets an owning
+//! `Py<Name>` wrapper in its area's `python.rs`.
+//!
+//! Every area's Python module, such as `libfleasion.spring`, is built into the
+//! one compiled module below, `libfleasion._native`. Importing the area's file
+//! in `python/libfleasion/` calls `_native.adopt`, which swaps that file's
+//! module for the compiled one. The full conventions are in `AGENTS.md`.
+
+pub mod spring;
+
+/// Fleasion's native core. Import from the area modules, such as
+/// `libfleasion.spring`, rather than from here
+#[pyo3::pymodule]
+mod _native {
+    use pyo3::exceptions::PyImportError;
+    use pyo3::prelude::*;
+    use pyo3::types::PyModule;
+
+    #[pymodule_export]
+    use crate::spring::python::spring;
+
+    /// Put the area built here in place of the module `name` that is being
+    /// imported, which importlib then returns instead
+    #[pyfunction(pass_module)]
+    fn adopt(module: &Bound<'_, PyModule>, name: &str) -> PyResult<()> {
+        // Each area is an attribute named after the last part of its full name
+        let attribute = name.rsplit_once('.').map_or(name, |(_, last)| last);
+        let area = module
+            .getattr(attribute)
+            .ok()
+            .and_then(|area| area.cast_into::<PyModule>().ok())
+            .filter(|area| area.name().is_ok_and(|area_name| area_name == name))
+            .ok_or_else(|| PyImportError::new_err(format!("libfleasion has no area {name}")))?;
+
+        // importlib reads sys.modules again once the file has run
+        let modules = module.py().import("sys")?.getattr("modules")?;
+        modules.set_item(name, area)?;
+        return Ok(());
+    }
+}

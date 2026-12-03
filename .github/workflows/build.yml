@@ -92,6 +92,12 @@ jobs:
       - name: Set up Python
         run: uv python install
 
+      # uv sync builds libfleasion with Cargo; reuse its compiled dependencies
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: libfleasion
+
       - name: Sync dependencies
         run: uv sync --locked --group dev
 
@@ -145,6 +151,12 @@ jobs:
         if: runner.os == 'macOS'
         run: sudo softwareupdate --install-rosetta --agree-to-license
 
+      # The Intel slice's uv runs under Rosetta but calls the arm64 Cargo, which
+      # cross-compiles libfleasion for this target
+      - name: Install Rust's Intel target
+        if: runner.os == 'macOS'
+        run: rustup target add x86_64-apple-darwin
+
       - name: Build package
         run: uv run build
 
@@ -161,6 +173,8 @@ jobs:
             'fleasion.utils.qt_diagnostics',
             'fleasion.cache.obj_viewer',
             'fleasion.cache.animation_viewer',
+            'libfleasion',
+            'libfleasion.spring',
             'soundfile',
             'sounddevice',
             'cryptography.fernet',
@@ -192,6 +206,9 @@ jobs:
             if ($listing -notmatch $extensionPattern) {
               throw "Windows package is missing required PyWin32 extension: $requiredExtension"
             }
+          }
+          if ($listing -notmatch "(?im)(^|[\\/\s'])libfleasion[\\/]_native(?:\.[^\\/\s']+)?\.pyd([\s']|$)") {
+            throw 'Windows package is missing the compiled libfleasion module.'
           }
           foreach ($requiredDllPrefix in @('pythoncom', 'pywintypes')) {
             $dllPattern = "(?im)(^|[\\/\s'])$([regex]::Escape($requiredDllPrefix))\d+\.dll([\s']|$)"
@@ -233,6 +250,8 @@ jobs:
           archive_listing="$(uv run pyi-archive_viewer -r -b -l dist/Fleasion-v*-Linux)"
           for required_module in \
             fleasion.utils.qt_diagnostics \
+            libfleasion \
+            libfleasion.spring \
             soundfile \
             sounddevice \
             cryptography.fernet \
@@ -250,6 +269,10 @@ jobs:
               exit 1
             fi
           done
+          if ! grep -Eq "(^|[/[:space:]'])libfleasion/_native[^/[:space:]']*\.so([[:space:]']|$)" <<< "$archive_listing"; then
+            echo "Linux package is missing the compiled libfleasion module." >&2
+            exit 1
+          fi
           if ! grep -q 'DracoPy' <<< "$archive_listing"; then
             echo "Linux package is missing the bundled DracoPy extension." >&2
             exit 1

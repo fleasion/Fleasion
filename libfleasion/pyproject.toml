@@ -1,0 +1,25 @@
+[build-system]
+requires = ['maturin>=1.9,<2']
+build-backend = 'maturin'
+
+[project]
+name = 'libfleasion'
+dynamic = ['version']
+description = "Fleasion's native core, written in Rust"
+requires-python = '>=3.15'
+
+[tool.maturin]
+python-source = 'python'
+module-name = 'libfleasion._native'
+profile = 'release'
+locked = true
+
+# Rebuild when any Rust file changes
+[tool.uv]
+cache-keys = [
+    { file = 'pyproject.toml' },
+    { file = 'Cargo.toml' },
+    { file = 'Cargo.lock' },
+    { file = 'build.rs' },
+    { file = 'src/**/*.rs' },
+]

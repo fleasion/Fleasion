@@ -7,6 +7,10 @@ resolution-markers = [
 ]
 
 [manifest]
+members = [
+    "fleasion",
+    "libfleasion",
+]
 overrides = [{ name = "lz4", marker = "sys_platform == 'never'" }]
 
 [[package]]
@@ -288,6 +292,7 @@ dependencies = [
     { name = "defusedxml" },
     { name = "dracopy" },
     { name = "h2" },
+    { name = "libfleasion" },
     { name = "numpy" },
     { name = "orjson" },
     { name = "packaging" },
@@ -323,6 +328,7 @@ requires-dist = [
     { name = "defusedxml", specifier = ">=0.7.1" },
     { name = "dracopy", specifier = ">=2.2.0" },
     { name = "h2", specifier = ">=4.4.1,<5" },
+    { name = "libfleasion", editable = "libfleasion" },
     { name = "numpy", specifier = ">=2.5.5" },
     { name = "orjson", specifier = ">=3.13.0" },
     { name = "packaging", specifier = ">=26.3" },
@@ -404,6 +410,10 @@ sdist = { url = "https://files.pythonhosted.org/packages/7b/6f/357efd7602486741a
 wheels = [
     { url = "https://files.pythonhosted.org/packages/b2/a3/e137168c9c44d18eff0376253da9f1e9234d0239e0ee230d2fee6cea8e55/jeepney-0.9.0-py3-none-any.whl", hash = "sha256:97e5714520c16fc0a45695e5365a2e11b81ea79bba796e26f9f1d178cb182683", size = 49010, upload-time = "2025-02-27T18:51:00.104Z" },
 ]
+
+[[package]]
+name = "libfleasion"
+source = { editable = "libfleasion" }
 
 [[package]]
 name = "macholib"

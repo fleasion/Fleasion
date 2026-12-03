@@ -30,6 +30,7 @@ DEFAULT_DEPLOYMENT_TARGET = '14.4'
 DEFAULT_X86_ENVIRONMENT_PATH = '.tools/venv-x86'
 ARM64_PYTHON_PLATFORM = 'aarch64-apple-darwin'
 X86_64_PYTHON_PLATFORM = 'x86_64-apple-darwin'
+X86_64_RUST_TARGET = 'x86_64-apple-darwin'
 
 _SLICE_BUILD_ENV = 'FLEASION_MACOS_SLICE_BUILD'
 _HELPER_NAME = 'fleasion-proxy-helper'
@@ -115,7 +116,13 @@ class MacOSBuilder:
         """Create an environment isolated from the native arm64 venv."""
         environment = self.base_environment.copy()
         environment.update(
-            {'UV_PROJECT_ENVIRONMENT': str(self.x86_environment_path), 'UV_MANAGED_PYTHON': '1'}
+            {
+                'UV_PROJECT_ENVIRONMENT': str(self.x86_environment_path),
+                'UV_MANAGED_PYTHON': '1',
+                # The Intel uv still calls the arm64 Cargo, which would build
+                # libfleasion for arm64 unless given the Intel target
+                'CARGO_BUILD_TARGET': X86_64_RUST_TARGET,
+            }
         )
         return environment
 
@@ -431,10 +438,13 @@ class MacOSBuilder:
         """Build the Intel slice in an isolated Rosetta environment."""
         self._ensure_x86_uv()
         shutil.rmtree(self.x86_environment_path, ignore_errors=True)
-        # Intel uv resolves the same Python pin for the configured macOS target
+        # Intel uv resolves the same Python pin for the configured macOS target.
+        # An editable libfleasion would write its Intel module over the arm64
+        # one in libfleasion/python, leaving the native venv unable to import it
         self._x86_uv(
             'sync',
             '--locked',
+            '--no-editable',
             '--python-platform',
             X86_64_PYTHON_PLATFORM,
             '--group',

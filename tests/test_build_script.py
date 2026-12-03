@@ -575,6 +575,7 @@ def test_x86_build_uses_the_project_python_pin(
         (
             'sync',
             '--locked',
+            '--no-editable',
             '--python-platform',
             macos_build.X86_64_PYTHON_PLATFORM,
             '--group',
@@ -585,6 +586,18 @@ def test_x86_build_uses_the_project_python_pin(
         ['arch', '-x86_64', str(builder.x86_uv_path), 'run', '--no-sync', 'build', '--clean']
     ]
     assert verified_slices == [('x86_64', 'Intel build')]
+
+
+def test_x86_environment_builds_rust_for_intel(tmp_path: Path) -> None:
+    builder = object.__new__(macos_build.MacOSBuilder)
+    builder.x86_environment_path = tmp_path / 'venv-x86'
+    builder.base_environment = {'MACOSX_DEPLOYMENT_TARGET': '14.4'}
+
+    environment = builder.x86_environment
+
+    assert environment['CARGO_BUILD_TARGET'] == 'x86_64-apple-darwin'
+    assert environment['UV_PROJECT_ENVIRONMENT'] == str(tmp_path / 'venv-x86')
+    assert 'CARGO_BUILD_TARGET' not in builder.base_environment
 
 
 def test_only_pyside_bindings_get_their_macos_minimum_lowered(

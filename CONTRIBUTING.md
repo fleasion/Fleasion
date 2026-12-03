@@ -4,9 +4,11 @@ Thanks for contributing to Fleasion. This document covers the development enviro
 
 ## Development Requirements
 
-- **Windows 10+, macOS 14.4+, or Linux with the Sober Flatpak**
+- **Windows 10+, macOS 14.4+, or Linux**
+- [**git**](https://git-scm.com/)
 - [**uv**](https://docs.astral.sh/uv/) package manager
-- Linux desktop installs need `pkexec`/Polkit available (installed by default on Mint and most desktop distributions)
+- [**rustup**](https://rustup.rs/) to build `libfleasion`, Fleasion's Rust core
+- Linux needs `pkexec`/Polkit available (installed by default most desktop distributions)
 
 ## Running from Source
 
@@ -16,7 +18,8 @@ cd Fleasion
 uv run fleasion
 ```
 
-`uv` resolves and installs the project dependencies into its managed environment.
+`uv` resolves and installs the project dependencies into its managed environment. It also builds `libfleasion` with maturin and Cargo.
+No global python install is needed.
 
 ## Validation
 
@@ -43,10 +46,11 @@ On macOS, the build command produces a universal release app by default. The out
 
 On Apple Silicon, the command builds the arm64 slice with the normal `uv` environment, bootstraps an ignored x86_64 build environment under `.tools/`, and resolves Python for both from the tracked `.python-version` pin. It builds the Intel slice under Rosetta, merges the app with `lipo`, signs it ad hoc, and verifies every Mach-O binary contains both `arm64` and `x86_64`.
 
-Rosetta must be installed for the Intel build:
+Rosetta and Rust's Intel target must be installed for the Intel build:
 
 ```bash
 softwareupdate --install-rosetta --agree-to-license
+rustup target add x86_64-apple-darwin
 ```
 
 For local single-architecture builds, set `MACOS_TARGET_ARCH=arm64` or `MACOS_TARGET_ARCH=x86_64`.
@@ -95,6 +99,7 @@ The draft-release workflow accepts stable and prerelease project versions. Prere
 │       ├── proxy/                        # Proxy server, routing, interception, and addons
 │       ├── scripts/                      # Build orchestration
 │       └── utils/                        # Shared platform and application utilities
+├── libfleasion/                          # Fleasion's Rust core, built by maturin
 ├── tests/                                # Automated test suite
 └── build/                                # Generated PyInstaller output (not source)
 ```

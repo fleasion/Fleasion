@@ -33,6 +33,7 @@ dependencies = [
     'cramjam>=2.14.0',
     'h2>=4.4.1,<5',
     'tomlkit>=0.15.2',
+    'libfleasion',
 ]
 
 [project.urls]
@@ -44,6 +45,7 @@ Releases = 'https://github.com/fleasion/Fleasion/releases'
 fleasion = 'fleasion.__main__:main'
 app = 'fleasion.__main__:main'
 build = 'fleasion.scripts.build:main'
+rust = 'fleasion.scripts.rust:main'
 
 [dependency-groups]
 dev = [
@@ -52,6 +54,12 @@ dev = [
     "pytest>=9.2.0",
     "ruff>=0.17.5",
 ]
+
+[tool.uv.workspace]
+members = ['libfleasion']
+
+[tool.uv.sources]
+libfleasion = { workspace = true }
 
 [tool.uv]
 # browser-cookie3 requires lz4, which ships no Python 3.15 wheels. The marker
@@ -62,8 +70,8 @@ override-dependencies = ['lz4; sys_platform == "never"']
 [tool.pyright]
 typeCheckingMode = "strict"
 pythonVersion = "3.15"
-include = ["src", "tests", "conftest.py"]
-exclude = ["**/node_modules", "**/__pycache__", "**/.*", ".venv", "build", "dist", ".agents"]
+include = ["src", "tests", "conftest.py", "libfleasion/python"]
+exclude = ["**/node_modules", "**/__pycache__", "**/.*", ".venv", "build", "dist", ".agents", "libfleasion/target"]
 
 [tool.ruff]
 line-length = 100
@@ -155,6 +163,8 @@ unfixable = [
 # The macOS helper daemon can run from source under an older system Python
 # through launchd, so it keeps importlib instead of lazy imports
 'src/fleasion/macos_proxy_helper_daemon.py' = ['banned-api']
+# The stubs stand in for the compiled module, so editors only find docs here
+'libfleasion/python/libfleasion/*.pyi' = ['docstring-in-stub']
 
 [tool.ruff.format]
 quote-style = "single"
