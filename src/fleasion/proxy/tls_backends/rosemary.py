@@ -5,7 +5,7 @@ from __future__ import annotations
 import sys
 from typing import TYPE_CHECKING
 
-from fleasion.proxy.rosemary_keys import find_rosemary_pid
+from libfleasion.keyscan import find_rosemary_pid
 
 from .contracts import BackendId, BackendProbe, BackendStatus, BackendUnavailableError
 

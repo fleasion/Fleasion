@@ -204,7 +204,7 @@ def test_tls13_missing_secret_must_fail_closed_after_interception_begins(
 ) -> None:
     """A plaintext-modifying session cannot revert to opaque relay on failure."""
     from fleasion.proxy.splice import SpliceConnection
-    from fleasion.proxy.tls_records import TrafficKeys
+    from libfleasion.tls import TrafficKeys
 
     class Wire:
         def __init__(self) -> None:
@@ -308,7 +308,7 @@ def test_required_interception_rejects_unsupported_cipher() -> None:
 
 def test_required_interception_rejects_unverified_tls12_master() -> None:
     from fleasion.proxy.splice import SpliceConnection
-    from fleasion.proxy.tls12_records import TLS12RecordCipher
+    from libfleasion.tls import TLS12RecordCipher
 
     async def run() -> None:
         connection = SpliceConnection(

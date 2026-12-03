@@ -4,14 +4,13 @@ from __future__ import annotations
 
 import pytest
 
-from fleasion.proxy.tls_records import (
-    CipherSuite,
+from libfleasion.tls import (
     TLS13RecordCipher,
     TLS13RecordSession,
     TLSRecordError,
 )
 
-_SUITE = CipherSuite.AES_128_GCM_SHA256
+_SUITE = 0x1301
 _CLIENT_SECRET = b'C' * 32
 _SERVER_SECRET = b'S' * 32
 

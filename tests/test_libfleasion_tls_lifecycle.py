@@ -10,7 +10,7 @@ from collections.abc import Awaitable, Callable
 
 import pytest
 
-from fleasion.proxy.tls_records import CipherSuite, TLS13RecordSession, TLSRecordError
+from libfleasion.tls import TLS13_SUITES, TLS13RecordSession, TLSRecordError
 
 _CLIENT_SECRET_256 = b'C' * 32
 _SERVER_SECRET_256 = b'S' * 32
@@ -18,12 +18,12 @@ _CLIENT_SECRET_384 = b'C' * 48
 _SERVER_SECRET_384 = b'S' * 48
 
 
-def _session(suite: CipherSuite, *, client: bool) -> TLS13RecordSession:
+def _session(suite: int, *, client: bool) -> TLS13RecordSession:
     client_secret = (
-        _CLIENT_SECRET_384 if suite is CipherSuite.AES_256_GCM_SHA384 else _CLIENT_SECRET_256
+        _CLIENT_SECRET_384 if suite == 0x1302 else _CLIENT_SECRET_256
     )
     server_secret = (
-        _SERVER_SECRET_384 if suite is CipherSuite.AES_256_GCM_SHA384 else _SERVER_SECRET_256
+        _SERVER_SECRET_384 if suite == 0x1302 else _SERVER_SECRET_256
     )
     return TLS13RecordSession(
         inbound_secret=server_secret if client else client_secret,
@@ -51,8 +51,8 @@ async def _serve_one(
         await server.wait_closed()
 
 
-@pytest.mark.parametrize('suite', list(CipherSuite))
-def test_tcp_lifecycle_with_key_update_and_bidirectional_close_notify(suite: CipherSuite) -> None:
+@pytest.mark.parametrize('suite', list(TLS13_SUITES))
+def test_tcp_lifecycle_with_key_update_and_bidirectional_close_notify(suite: int) -> None:
     async def run() -> None:
         server_results: list[tuple[bytes, int, int, bool, bool]] = []
         finished = asyncio.Event()
@@ -124,7 +124,7 @@ def test_tcp_fatal_input_closes_session_without_response(fault: str) -> None:
     async def run() -> None:
         failures: list[str] = []
         finished = asyncio.Event()
-        suite = CipherSuite.AES_128_GCM_SHA256
+        suite = 0x1301
 
         async def handler(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
             session = _session(suite, client=False)

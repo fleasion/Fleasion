@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, cast
 import pytest
 
 from fleasion.proxy.server import FleasionProxy
-from fleasion.proxy.tls_records import CipherSuite, TLS13RecordSession, TLSRecordError
+from libfleasion.tls import TLS13_SUITES, TLS13RecordSession, TLSRecordError
 from fleasion.proxy.types import AutoReplaceRule
 from fleasion.proxy.upstream import UpstreamConnectResult
 from fleasion.utils.certs import generate_ca, generate_multi_host_cert
@@ -66,19 +66,19 @@ class _RecordWriter(asyncio.StreamWriter):
         pass
 
 
-@pytest.mark.parametrize('suite', list(CipherSuite))
+@pytest.mark.parametrize('suite', list(TLS13_SUITES))
 def test_synthetic_tls_records_drive_http_feature_engine(
-    tmp_path: Path, suite: CipherSuite
+    tmp_path: Path, suite: int
 ) -> None:
     async def run() -> None:
         client_secret = (
             _CLIENT_TEST_SECRET_384
-            if suite is CipherSuite.AES_256_GCM_SHA384
+            if suite == 0x1302
             else _CLIENT_TEST_SECRET_256
         )
         server_secret = (
             _SERVER_TEST_SECRET_384
-            if suite is CipherSuite.AES_256_GCM_SHA384
+            if suite == 0x1302
             else _SERVER_TEST_SECRET_256
         )
         ca, key = generate_ca(tmp_path)
@@ -218,9 +218,9 @@ def test_synthetic_tls_records_drive_http_feature_engine(
     asyncio.run(run())
 
 
-@pytest.mark.parametrize('suite', list(CipherSuite))
+@pytest.mark.parametrize('suite', list(TLS13_SUITES))
 def test_synthetic_tls_records_drive_http2_feature_engine(
-    tmp_path: Path, suite: CipherSuite
+    tmp_path: Path, suite: int
 ) -> None:
     from h2.config import H2Configuration
     from h2.connection import H2Connection
@@ -229,12 +229,12 @@ def test_synthetic_tls_records_drive_http2_feature_engine(
     async def run() -> None:
         client_secret = (
             _CLIENT_TEST_SECRET_384
-            if suite is CipherSuite.AES_256_GCM_SHA384
+            if suite == 0x1302
             else _CLIENT_TEST_SECRET_256
         )
         server_secret = (
             _SERVER_TEST_SECRET_384
-            if suite is CipherSuite.AES_256_GCM_SHA384
+            if suite == 0x1302
             else _SERVER_TEST_SECRET_256
         )
         ca, key = generate_ca(tmp_path)

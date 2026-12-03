@@ -20,6 +20,8 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal, Protocol, TypedDict, Unpack, cast
 
+from libfleasion import keyscan
+
 from .flatpak_cli import flatpak_app_installed
 from .proc_table import ProcEntry, proc_entries
 from .stud_linux import (
@@ -1099,27 +1101,10 @@ def _rosemary_installation(
 
 
 def native_nightcap_desktop(home: Path, environ: Mapping[str, str]) -> bool:
-    roots = [home / '.local/share/applications']
-    roots.extend(
-        Path(root) / 'applications'
-        for root in environ.get('XDG_DATA_DIRS', '/usr/local/share:/usr/share').split(':')
-        if root
+    """Tell whether a native Nightcap package owns the shared `mocktail` executable."""
+    return keyscan.native_nightcap_desktop(
+        home, environ.get('XDG_DATA_DIRS', '/usr/local/share:/usr/share')
     )
-    for root in roots:
-        desktop = root / NIGHTCAP_CLIENT.desktop_id
-        if (root / MOCKTAIL_CLIENT.desktop_id).is_file():
-            continue
-        try:
-            contents = desktop.read_text(encoding='utf-8')
-        except OSError:
-            continue
-        # Ignore Flatpak-exported desktop files that still name the app ID
-        if any(
-            line.startswith('Exec=') and 'mocktail' in line and 'flatpak' not in line
-            for line in contents.splitlines()
-        ):
-            return True
-    return False
 
 
 def detect_installed_clients(

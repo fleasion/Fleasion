@@ -11,10 +11,21 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from libfleasion.keyscan import RosemaryChannel
+
 from fleasion.utils import macos_rosemary_memory as memory
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+_KEY_LABELS = (
+    'CLIENT_HANDSHAKE_TRAFFIC_SECRET',
+    'SERVER_HANDSHAKE_TRAFFIC_SECRET',
+    'CLIENT_TRAFFIC_SECRET_0',
+    'SERVER_TRAFFIC_SECRET_0',
+    'EXPORTER_SECRET',
+)
+_MAX_REPLY = 3 + 5 * 48
 
 
 def _serve(
@@ -55,10 +66,10 @@ def test_channel_returns_only_verified_tls13_secrets() -> None:
 
     worker = threading.Thread(target=_serve, args=(child, reply), daemon=True)
     worker.start()
-    channel = memory.MemoryChannel(parent)
+    channel = RosemaryChannel(parent.detach())
     try:
         assert channel.secrets_for(random.hex()) == {
-            random.hex(): dict(zip(memory._KEY_LABELS, keys, strict=True)),
+            random.hex(): dict(zip(_KEY_LABELS, keys, strict=True)),
         }
         assert calls == [(b'K', 0, 32, random)]
         assert not hasattr(channel, 'read')
@@ -79,7 +90,7 @@ def test_key_only_channel_ping_never_requests_memory() -> None:
 
     worker = threading.Thread(target=_serve, args=(child, reply), daemon=True)
     worker.start()
-    channel = memory.MemoryChannel(parent)
+    channel = RosemaryChannel(parent.detach())
     try:
         channel.ping()
         assert calls == [(b'P', 0, 0, b'')]
@@ -103,7 +114,7 @@ def test_channel_handles_absent_keys_and_tls12_master() -> None:
 
     worker = threading.Thread(target=_serve, args=(child, reply), daemon=True)
     worker.start()
-    channel = memory.MemoryChannel(parent)
+    channel = RosemaryChannel(parent.detach())
     try:
         assert channel.secrets_for(bytes(range(32)).hex()) == {}
         assert channel.secrets_for(bytes(range(32)).hex()) == {
@@ -150,14 +161,14 @@ def test_malformed_reply_closes_channel() -> None:
     parent, child = socket.socketpair()
     worker = threading.Thread(
         target=_serve,
-        args=(child, lambda *_: (0, b'X' * (memory._MAX_REPLY + 1))),
+        args=(child, lambda *_: (0, b'X' * (_MAX_REPLY + 1))),
         daemon=True,
     )
     worker.start()
-    channel = memory.MemoryChannel(parent)
+    channel = RosemaryChannel(parent.detach())
     with pytest.raises(ConnectionError, match='Malformed Rosemary TLS key reply'):
         channel.secrets_for('a1' * 32)
-    assert channel._closed
+    assert channel.closed
     channel.close()
     worker.join(timeout=2)
 
@@ -218,11 +229,10 @@ def test_native_scanner_failure_is_not_silently_reported_as_missing_keys(
 
 def test_timeout_invalidates_ipc_framing_instead_of_reusing_late_key_reply() -> None:
     parent, child = socket.socketpair()
-    channel = memory.MemoryChannel(parent)
-    channel._socket.settimeout(0.02)
+    channel = RosemaryChannel(parent.detach(), timeout=0.02)
     with pytest.raises(TimeoutError):
         channel.secrets_for('ab' * 32)
-    assert channel._closed
+    assert channel.closed
     with pytest.raises(ConnectionError, match='closed'):
         channel.secrets_for('cd' * 32)
     child.close()

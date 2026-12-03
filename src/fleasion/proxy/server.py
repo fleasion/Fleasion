@@ -93,9 +93,8 @@ from .client_settings_cache import (
 )
 from .h2_transport import H2FeatureBridge
 from .roblox_metadata import strip_roblox_metadata
-from .splice import SpliceConnection, read_client_hello
+from .splice import SpliceConnection, read_client_hello, read_record
 from .splice_keys import KeyProvider
-from .tls_records import read_record
 from .upstream import (
     AutoConnector,
     BaseUpstreamConnector,

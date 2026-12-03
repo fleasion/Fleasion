@@ -10,7 +10,6 @@ from typing import TYPE_CHECKING, Literal, cast
 
 import pytest
 
-from fleasion.proxy import android_community_keys
 from fleasion.utils import mocktail_launch_interceptor, platform_linux, roblox_auth
 from fleasion.utils.linux_clients import (
     CORDIAL_CLIENT,
@@ -141,32 +140,15 @@ def test_engine_identity_isolates_flatpaks_and_helpers(tmp_path: Path) -> None:
     assert [item.pid for item in running_cordial_players(proc_root=root, flatpak_id=CORDIAL_CLIENT.app_id)] == [103]
 
 
-def test_tls_identity_never_confuses_flatpak_nightcap_with_mocktail(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+def test_tls_key_lookup_follows_the_selected_community_client(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    proc = tmp_path / 'proc'
-    proc.mkdir()
-    binary = tmp_path / 'mocktail'
-    binary.write_bytes(b'test')
-    nightcap = _process(
-        proc, pid=101, executable=binary, comm='Main',
-        cgroup='0::/app-flatpak-io.github.CoderDayton.nightcap-123.scope',
-    )
-    mocktail = _process(
-        proc, pid=102, executable=binary, comm='Main',
-        cgroup='0::/app-flatpak-space.bigrat.mocktail-456.scope',
-    )
-    assert android_community_keys._client_identity(nightcap, ('mocktail ', 'mocktail', 'Main')) == 'nightcap'
-    assert android_community_keys._client_identity(mocktail, ('mocktail ', 'mocktail', 'Main')) == 'mocktail'
-    assert android_community_keys._client_identity(
-        nightcap, ('cordial-run ', 'cordial-run', 'Main')
-    ) == 'cordial'
-
     from fleasion.proxy import splice_keys
+
     received: list[str | None] = []
     monkeypatch.setattr(splice_keys, 'find_android_community_pid',
                         lambda key: received.append(key) or (101, str(key)))
-    monkeypatch.setattr(splice_keys, 'scan_android_community',
+    monkeypatch.setattr(splice_keys, 'scan_android',
                         lambda _pid, **_kwargs: {'synthetic': {}})
     for client in ('nightcap', 'cordial', 'mocktail'):
         assert splice_keys.KeyProvider(linux_client_key=client)._read('aa' * 32)

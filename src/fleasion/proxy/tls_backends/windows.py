@@ -5,7 +5,7 @@ from __future__ import annotations
 import sys
 from typing import TYPE_CHECKING
 
-from fleasion.proxy.live_keys import find_roblox_pid
+from libfleasion.keyscan import find_windows_player_pid
 
 from .contracts import BackendId, BackendProbe, BackendStatus, BackendUnavailableError
 
@@ -33,7 +33,7 @@ class WindowsBackend:
                 'Windows transport integration requires Windows',
             )
 
-        pid = find_roblox_pid()
+        pid = find_windows_player_pid()
         if pid is None:
             return BackendProbe(
                 self.backend_id,

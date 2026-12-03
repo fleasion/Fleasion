@@ -78,10 +78,10 @@ def test_linux_splice_key_provider_scans_only_the_configured_client(
     )
     monkeypatch.setattr(
         keys, 'scan_sober',
-        lambda pid, **_kwargs: calls.append(('scan-sober', pid)) or {'sober': {}},
+        lambda pid, **_kwargs: (calls.append(('scan-sober', pid)) or {'sober': {}}, None),
     )
     monkeypatch.setattr(
-        keys, 'scan_android_community',
+        keys, 'scan_android',
         lambda pid, **_kwargs: calls.append(('scan-mocktail', pid)) or {'mocktail': {}},
     )
     for selected, expected in [

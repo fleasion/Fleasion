@@ -5,18 +5,26 @@ from __future__ import annotations
 import asyncio
 import logging
 import sys
-import threading
 import time
 from typing import TYPE_CHECKING
 
+from libfleasion.keyscan import (
+    StopToken,
+    find_android_community_pid,
+    find_rosemary_pid,
+    find_sober_pid,
+    find_windows_player_pid,
+    read_keylog,
+    scan_android,
+    scan_rosemary,
+    scan_sober,
+    scan_windows,
+)
+
 from fleasion.utils import macos_rosemary_gate
 from fleasion.utils.logging import log_buffer
+from fleasion.utils.yama_ptrace import report_memory_access_denied
 lazy from fleasion.utils import macos_rosemary_memory
-
-from .android_community_keys import find_android_community_pid, scan as scan_android_community
-from .live_keys import find_roblox_pid, scan
-from .rosemary_keys import find_rosemary_pid, scan as scan_rosemary
-from .sober_keys import find_sober_pid, scan as scan_sober
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -26,26 +34,35 @@ log = logging.getLogger(__name__)
 type ConnectionSecrets = dict[str, bytes]
 type SecretMap = dict[str, ConnectionSecrets]
 
-KEYLOG_FIELD_COUNT = 3
-CLIENT_RANDOM_SIZE = 32
 MIN_REFRESH_INTERVAL = 0.1
 MAX_CACHED_CONNECTIONS = 4096
 MAX_PENDING_SCANS = 16
 
 
-def _parse_keylog_line(line: str, keys: SecretMap) -> None:
-    """Parse one line of NSS keylog format."""
-    parts = line.split()
-    if len(parts) != KEYLOG_FIELD_COUNT or parts[0].startswith('#'):
-        return
-    label, random_hex, value_hex = parts
+def _scan_rosemary_reporting_denial(pid: int, *, stop: StopToken, client_random: str) -> SecretMap:
+    """Scan Rosemary, reporting a Yama ptrace denial once per player."""
     try:
-        secret = bytes.fromhex(value_hex)
-        client_random = bytes.fromhex(random_hex)
-    except ValueError:
-        return
-    if len(client_random) == CLIENT_RANDOM_SIZE and len(secret) in {32, 48}:
-        keys.setdefault(random_hex.lower(), {})[label] = secret
+        return scan_rosemary(pid, client_random=client_random, stop=stop)
+    except PermissionError:
+        # A denied /proc/<pid>/mem read is the actionable Yama signal;
+        # ordinary key misses and network timeouts must not trigger this notice
+        if not stop.is_set():
+            report_memory_access_denied(pid)
+        return {}
+
+
+def _scan_sober_logging_skips(pid: int, *, stop: StopToken, client_random: str) -> SecretMap:
+    """Scan Sober, logging large allocator arenas a missed lookup skipped."""
+    found, skipped = scan_sober(pid, client_random=client_random, stop=stop)
+    if skipped is not None:
+        names = ', '.join(f'{name} {size // (1024 * 1024)} MiB' for name, size in skipped.arenas)
+        log_buffer.log(
+            'TLS',
+            f'Sober key lookup missed; skipped named anonymous memory: {names} '
+            f'(scanned {skipped.scanned_regions} regions, '
+            f'{skipped.scanned_bytes // (1024 * 1024)} MiB)',
+        )
+    return found
 
 
 class KeyProvider:
@@ -67,74 +84,55 @@ class KeyProvider:
         self._running_scans: set[str] = set()
         self._waiters: dict[str, int] = {}
         self._last_refresh: dict[str, float] = {}
-        self._stop = threading.Event()
-
-    @staticmethod
-    def _read_keylog(path: Path) -> SecretMap:
-        keys: SecretMap = {}
-        try:
-            if path.is_symlink() or path.stat().st_size > 8 * 1024 * 1024:
-                return keys
-            with path.open(encoding='ascii') as source:
-                for line in source:
-                    _parse_keylog_line(line, keys)
-        except OSError, UnicodeError:
-            pass
-        return keys
+        self._stop = StopToken()
 
     def _read(self, client_random: str) -> SecretMap:  # ruff: ignore[too-many-return-statements]
         if self.keylog is not None:
-            return self._read_keylog(self.keylog)
+            return read_keylog(self.keylog)
         native_keys: SecretMap = {}
         if sys.platform == 'linux' and self.linux_client_key == 'sober':
             if self.sober_native_keylog is not None:
-                native_keys = self._read_keylog(self.sober_native_keylog)
+                native_keys = read_keylog(self.sober_native_keylog)
             if client_random in native_keys:
                 return native_keys
+        stop = self._stop
         if sys.platform == 'darwin':
             if not macos_rosemary_gate.MACOS_ROSEMARY_AVAILABLE:
                 return {}
-
-            return macos_rosemary_memory.scan_active(client_random=client_random, stop=self._stop)
+            return macos_rosemary_memory.scan_active(client_random=client_random, stop=stop)
         if sys.platform == 'win32':
-            pid = find_roblox_pid()
-            return scan(pid, stop=self._stop, client_random=client_random) if pid else {}
+            pid = find_windows_player_pid()
+            return scan_windows(pid, client_random=client_random, stop=stop) if pid else {}
         if sys.platform == 'linux':
             # Never read another client's secrets merely because its process
             # is running. The active Fleasion selection owns this proxy.
-            if self.linux_client_key in {'mocktail', 'nightcap', 'cordial'}:
-                match = find_android_community_pid(self.linux_client_key)
+            key = self.linux_client_key
+            if key in {'mocktail', 'nightcap', 'cordial'}:
+                match = find_android_community_pid(key)
                 return (
-                    scan_android_community(match[0], stop=self._stop, client_random=client_random)
-                    if match
+                    scan_android(match[0], client_random=client_random, stop=stop) if match else {}
+                )
+            if key == 'sober':
+                pid = find_sober_pid()
+                found = (
+                    _scan_sober_logging_skips(pid, stop=stop, client_random=client_random)
+                    if pid
                     else {}
                 )
-            if self.linux_client_key == 'sober':
-                sober_pid = find_sober_pid()
-                android_keys = (
-                    scan_sober(sober_pid, stop=self._stop, client_random=client_random)
-                    if sober_pid
-                    else {}
-                )
-                return {**android_keys, **native_keys}
-            if self.linux_client_key == 'rosemary':
-                rosemary_pid = find_rosemary_pid()
+                return {**found, **native_keys}
+            if key == 'rosemary':
+                pid = find_rosemary_pid()
                 return (
-                    scan_rosemary(rosemary_pid, stop=self._stop, client_random=client_random)
-                    if rosemary_pid
+                    _scan_rosemary_reporting_denial(pid, stop=stop, client_random=client_random)
+                    if pid
                     else {}
                 )
-            rosemary_pid = find_rosemary_pid()
-            if rosemary_pid:
-                return scan_rosemary(rosemary_pid, stop=self._stop, client_random=client_random)
-            android_match = find_android_community_pid()
-            if android_match:
-                return scan_android_community(
-                    android_match[0], stop=self._stop, client_random=client_random
-                )
-            sober_pid = find_sober_pid()
-            if sober_pid:
-                return scan_sober(sober_pid, stop=self._stop, client_random=client_random)
+            if pid := find_rosemary_pid():
+                return _scan_rosemary_reporting_denial(pid, stop=stop, client_random=client_random)
+            if match := find_android_community_pid():
+                return scan_android(match[0], client_random=client_random, stop=stop)
+            if pid := find_sober_pid():
+                return _scan_sober_logging_skips(pid, stop=stop, client_random=client_random)
             return {}
         msg = f'Live splice key recovery is not supported on {sys.platform}'
         raise RuntimeError(msg)

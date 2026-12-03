@@ -1,0 +1,210 @@
+"""Key scans of this test's own process, through the real Linux memory readers."""
+
+from __future__ import annotations
+
+import mmap
+import os
+import struct
+import sys
+from typing import TYPE_CHECKING
+
+import pytest
+
+from libfleasion import keyscan
+from libfleasion.tls import expand_label
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
+    from pathlib import Path
+
+linux_only = pytest.mark.skipif(sys.platform != 'linux', reason='reads /proc/<pid>/mem')
+
+_STRUCT_SIZE = 0x900
+
+# The LP64 OpenSSL 3.5 SSL_CONNECTION fields the scanners validate
+_LAYOUT = {
+    'server_random': 0x168,
+    'client_random': 0x188,
+    'handshake_secret': 0x5BC,
+    'master_secret': 0x5FC,
+    'client_finished': 0x67C,
+    'server_finished': 0x6BC,
+    'finished_hash': 0x6FC,
+    'handshake_hash': 0x73C,
+    'client_traffic': 0x77C,
+    'server_traffic': 0x7BC,
+    'exporter': 0x7FC,
+}
+
+_TLS13_LABELS = {
+    'CLIENT_HANDSHAKE_TRAFFIC_SECRET',
+    'SERVER_HANDSHAKE_TRAFFIC_SECRET',
+    'CLIENT_TRAFFIC_SECRET_0',
+    'SERVER_TRAFFIC_SECRET_0',
+    'EXPORTER_SECRET',
+}
+
+type _Scan = Callable[..., dict[str, dict[str, bytes]]]
+
+
+def _scan_sober(pid: int, **kwargs: object) -> dict[str, dict[str, bytes]]:
+    found, _skipped = keyscan.scan_sober(pid, **kwargs)  # pyright: ignore[reportArgumentType]
+    return found
+
+
+_SCANNERS: list[_Scan] = [keyscan.scan_rosemary, keyscan.scan_android, _scan_sober]
+
+
+def _derive(secret: bytes, label: bytes, context: bytes) -> bytes:
+    return expand_label(secret, label, 32, 'sha256', context)
+
+
+def _connection(client_random: bytes) -> tuple[bytes, bytes]:
+    """Build a consistent TLS 1.3 client connection and its client traffic secret."""
+    raw = bytearray(_STRUCT_SIZE)
+    struct.pack_into('<I', raw, 0x48, 0x0304)
+    fields = {
+        'client_random': client_random,
+        'server_random': os.urandom(32),
+        'finished_hash': os.urandom(32),
+        'handshake_hash': os.urandom(32),
+        'handshake_secret': os.urandom(32),
+        'master_secret': os.urandom(32),
+    }
+    handshake, master = fields['handshake_secret'], fields['master_secret']
+    client_handshake = _derive(handshake, b'c hs traffic', fields['handshake_hash'])
+    server_handshake = _derive(handshake, b's hs traffic', fields['handshake_hash'])
+    fields |= {
+        'client_traffic': _derive(master, b'c ap traffic', fields['finished_hash']),
+        'server_traffic': _derive(master, b's ap traffic', fields['finished_hash']),
+        'exporter': _derive(master, b'exp master', fields['finished_hash']),
+        'client_finished': _derive(client_handshake, b'finished', b''),
+        'server_finished': _derive(server_handshake, b'finished', b''),
+    }
+    for name, value in fields.items():
+        offset = _LAYOUT[name]
+        raw[offset : offset + 32] = value
+    return bytes(raw), fields['client_traffic']
+
+
+@pytest.fixture
+def planted() -> Iterator[tuple[str, bytes]]:
+    """Plant a connection in private anonymous memory, as a heap would hold it."""
+    client_random = os.urandom(32)
+    raw, client_traffic = _connection(client_random)
+    memory = mmap.mmap(-1, 1 << 20, flags=mmap.MAP_PRIVATE | mmap.MAP_ANONYMOUS)
+    try:
+        memory[0x1234 : 0x1234 + len(raw)] = raw
+        yield client_random.hex(), client_traffic
+    finally:
+        memory.close()
+
+
+@linux_only
+@pytest.mark.parametrize('scan', _SCANNERS)
+def test_targeted_scan_finds_a_connection_in_this_process(
+    scan: _Scan, planted: tuple[str, bytes]
+) -> None:
+    client_random, client_traffic = planted
+    found = scan(os.getpid(), client_random=client_random)
+    assert set(found[client_random]) == _TLS13_LABELS
+    assert found[client_random]['CLIENT_TRAFFIC_SECRET_0'] == client_traffic
+
+
+@linux_only
+@pytest.mark.parametrize('scan', _SCANNERS)
+def test_stopped_scan_finds_nothing(scan: _Scan, planted: tuple[str, bytes]) -> None:
+    client_random, _ = planted
+    stop = keyscan.StopToken()
+    stop.set()
+    assert scan(os.getpid(), client_random=client_random, stop=stop) == {}
+
+
+@pytest.mark.parametrize('scan', [*_SCANNERS, keyscan.scan_windows])
+@pytest.mark.parametrize('client_random', ['invalid', 'zz' * 32, 'ab' * 31])
+def test_malformed_client_random_finds_nothing(scan: _Scan, client_random: str) -> None:
+    assert scan(os.getpid(), client_random=client_random) == {}
+
+
+@pytest.mark.parametrize('scan', [*_SCANNERS, keyscan.scan_windows])
+def test_missing_process_finds_nothing(scan: _Scan) -> None:
+    assert scan(2**31 - 1, client_random='ab' * 32) == {}
+
+
+def test_stop_token_is_shared_between_holders() -> None:
+    stop = keyscan.StopToken()
+    assert not stop.is_set()
+    assert repr(stop) == 'StopToken(set=False)'
+    stop.set()
+    assert stop.is_set()
+    assert repr(stop) == 'StopToken(set=True)'
+
+
+@pytest.mark.skipif(sys.platform == 'win32', reason='a Windows player may be running')
+def test_windows_player_is_never_found_elsewhere() -> None:
+    assert keyscan.find_windows_player_pid() is None
+    assert keyscan.scan_windows(os.getpid()) == {}
+
+
+def test_process_discovery_never_raises() -> None:
+    for pid in (keyscan.find_rosemary_pid(), keyscan.find_sober_pid()):
+        assert pid is None or pid > 0
+    match = keyscan.find_android_community_pid()
+    assert match is None or match[1] in {'cordial', 'nightcap', 'mocktail'}
+    assert keyscan.find_android_community_pid('sober') is None
+
+
+@pytest.mark.skipif(sys.platform == 'linux', reason='Linux has live clients to find')
+def test_linux_clients_are_never_found_elsewhere() -> None:
+    assert keyscan.find_rosemary_pid() is None
+    assert keyscan.find_sober_pid() is None
+    assert keyscan.find_android_community_pid() is None
+
+
+def _assert_tls13_secrets(found: dict[str, dict[str, bytes]]) -> None:
+    for client_random, secrets in found.items():
+        assert len(client_random) == 64
+        assert 'CLIENT_RANDOM' in secrets or _TLS13_LABELS <= set(secrets)
+
+
+def test_live_rosemary_player_scan() -> None:
+    pid = keyscan.find_rosemary_pid()
+    if pid is None:
+        pytest.skip('Rosemary Roblox player is not running')
+    try:
+        _assert_tls13_secrets(keyscan.scan_rosemary(pid))
+    except PermissionError:
+        pytest.skip('Yama ptrace restrictions deny reading the player')
+
+
+def test_live_sober_player_scan() -> None:
+    pid = keyscan.find_sober_pid()
+    if pid is None:
+        pytest.skip('Sober is not running')
+    _assert_tls13_secrets(keyscan.scan_sober(pid)[0])
+
+
+def test_live_community_android_player_scan() -> None:
+    match = keyscan.find_android_community_pid()
+    if match is None:
+        pytest.skip('No community Android player is running')
+    _assert_tls13_secrets(keyscan.scan_android(match[0]))
+
+
+def test_keylog_reads_only_well_formed_lines(tmp_path: Path) -> None:
+    random = 'AB' * 32
+    path = tmp_path / 'keys.log'
+    path.write_text(
+        f'# comment\nCLIENT_TRAFFIC_SECRET_0 {random} {"11" * 32}\nSHORT {random} {"22" * 8}\n',
+        encoding='ascii',
+    )
+    assert keyscan.read_keylog(path) == {random.lower(): {'CLIENT_TRAFFIC_SECRET_0': b'\x11' * 32}}
+    assert keyscan.read_keylog(tmp_path / 'missing.log') == {}
+
+
+def test_native_nightcap_desktop_reads_the_given_directories(tmp_path: Path) -> None:
+    applications = tmp_path / 'share' / 'applications'
+    applications.mkdir(parents=True)
+    (applications / 'io.github.CoderDayton.nightcap.desktop').write_text('Exec=/usr/bin/mocktail\n')
+    assert keyscan.native_nightcap_desktop(tmp_path / 'home', str(tmp_path / 'share'))
+    assert not keyscan.native_nightcap_desktop(tmp_path / 'home', '')

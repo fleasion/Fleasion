@@ -7,12 +7,23 @@ import logging
 import time
 from typing import TYPE_CHECKING
 
-from cryptography.exceptions import InvalidTag
+from libfleasion.tls import (
+    MAX_CIPHERTEXT,
+    MAX_PLAINTEXT,
+    TLS12_SUITES,
+    TLS13_SUITES,
+    AuthenticationError,
+    ClientHello,
+    HandshakeMessages,
+    ServerHello,
+    TLS12RecordCipher,
+    TLSRecordError,
+    TrafficKeys,
+    derive_tls12_keys,
+)
 
 from fleasion.utils.logging import log_buffer
 
-from .tls12_records import TLS12_SUITES, TLS12RecordCipher, derive_tls12_keys
-from .tls_records import CIPHERS, MAX_PLAINTEXT, TrafficKeys, read_record
 from .upstream import UpstreamConnectResult
 
 if TYPE_CHECKING:
@@ -23,35 +34,29 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-HANDSHAKE_HEADER_SIZE = 4
 HANDSHAKE = 22
 APPLICATION = 23
 ALERT = 21
+CLIENT_HELLO = 1
 SERVER_HELLO = 2
 KEY_UPDATE = 24
-HELLO_PREFIX_SIZE = 35
-SNI_PREFIX_SIZE = 5
 _HTTP_DRAIN_GRACE_SECONDS = 1.0
 
 
-def _server_name(hello: bytes) -> str:
-    # RFC 8446 ClientHello vectors: session ID, cipher suites, compression, extensions
-    offset = 34
-    for size_width in (1, 2, 1):
-        size = int.from_bytes(hello[offset : offset + size_width], 'big')
-        offset += size_width + size
-    end = offset + 2 + int.from_bytes(hello[offset : offset + 2], 'big')
-    offset += 2
-    while offset + 4 <= min(end, len(hello)):
-        kind = int.from_bytes(hello[offset : offset + 2], 'big')
-        size = int.from_bytes(hello[offset + 2 : offset + 4], 'big')
-        value = hello[offset + 4 : offset + 4 + size]
-        if kind == 0 and len(value) >= SNI_PREFIX_SIZE and value[2] == 0:
-            name_size = int.from_bytes(value[3:5], 'big')
-            return value[5 : 5 + name_size].decode('ascii').lower().rstrip('.')
-        offset += 4 + size
-    msg = 'Direct TLS splice requires a visible server name in ClientHello'
-    raise ValueError(msg)
+async def read_record(reader: asyncio.StreamReader) -> bytes:
+    """Read one complete TLS record from an asyncio stream.
+
+    Raises
+    ------
+    TLSRecordError
+        If the record is longer than RFC 8446 allows.
+    """
+    header = await reader.readexactly(5)
+    size = int.from_bytes(header[3:5], 'big')
+    if size > MAX_CIPHERTEXT:
+        msg = 'TLS record exceeds the RFC 8446 size limit'
+        raise TLSRecordError(msg)
+    return header + await reader.readexactly(size)
 
 
 async def read_client_hello(reader: asyncio.StreamReader) -> tuple[str, list[bytes]]:
@@ -76,43 +81,14 @@ async def read_client_hello(reader: asyncio.StreamReader) -> tuple[str, list[byt
             raise ValueError(msg)
         records.append(record)
         for kind, body in messages.feed(record[5:]):
-            if kind != 1 or len(body) < HELLO_PREFIX_SIZE:
+            if kind != CLIENT_HELLO:
                 msg = 'Invalid TLS ClientHello'
                 raise ValueError(msg)
-            return _server_name(body), records
-
-
-class HandshakeMessages:
-    """Frame fragmented TLS handshake messages."""
-
-    def __init__(self) -> None:
-        self.buffer = bytearray()
-
-    def feed(self, content: bytes) -> list[tuple[int, bytes]]:
-        """Feed record body bytes and extract completed messages.
-
-        Parameters
-        ----------
-        content : bytes
-            Raw handshake record body bytes.
-
-        Returns
-        -------
-        list[tuple[int, bytes]]
-            Pairs of (handshake_type, body).
-        """
-        self.buffer.extend(content)
-        if len(self.buffer) > 1024 * 1024:
-            msg = 'TLS handshake message exceeds the splice buffer limit'
-            raise ValueError(msg)
-        messages: list[tuple[int, bytes]] = []
-        while len(self.buffer) >= HANDSHAKE_HEADER_SIZE:
-            size = int.from_bytes(self.buffer[1:4], 'big')
-            if len(self.buffer) < size + 4:
-                break
-            messages.append((self.buffer[0], bytes(self.buffer[4 : size + 4])))
-            del self.buffer[: size + 4]
-        return messages
+            server_name = ClientHello.parse(body).server_name
+            if server_name is None:
+                msg = 'Direct TLS splice requires a visible server name in ClientHello'
+                raise ValueError(msg)
+            return server_name, records
 
 
 class _PlainWriter(asyncio.StreamWriter):
@@ -231,19 +207,17 @@ class SpliceConnection:
 
     def _hello(self, direction: _Direction, record: bytes) -> None:
         for kind, body in direction.handshake.feed(record[5:]):
-            if kind in {1, SERVER_HELLO} and len(body) < HELLO_PREFIX_SIZE:
-                msg = 'Truncated TLS hello message'
-                raise ValueError(msg)
-            if kind == 1 and direction is self.client:
-                self.client_random = body[2:34].hex()
-            elif kind == SERVER_HELLO and direction is self.server:
-                offset = 35 + body[34]
-                if len(body) < offset + 2:
-                    msg = 'Truncated TLS ServerHello cipher suite'
-                    raise ValueError(msg)
-                self.cipher = int.from_bytes(body[offset : offset + 2], 'big')
-                self.server_random = body[2:34]
-                if self.cipher not in CIPHERS and self.cipher not in TLS12_SUITES:
+            if kind == CLIENT_HELLO:
+                client_hello = ClientHello.parse(body)
+                if direction is self.client:
+                    self.client_random = client_hello.random.hex()
+            elif kind == SERVER_HELLO:
+                server_hello = ServerHello.parse(body)
+                if direction is not self.server:
+                    continue
+                self.cipher = server_hello.cipher
+                self.server_random = server_hello.random
+                if self.cipher not in TLS13_SUITES and self.cipher not in TLS12_SUITES:
                     if self.require_interception:
                         msg = f'Required TLS interception cannot decode cipher 0x{self.cipher:04x}'
                         raise ValueError(msg)
@@ -380,7 +354,7 @@ class SpliceConnection:
             raise RuntimeError(msg)
         try:
             content_type, content = incoming.decrypt(record)
-        except InvalidTag:
+        except AuthenticationError:
             if is_tls12:
                 if not self._tls12_authenticated_application:
                     if self.require_interception:
@@ -403,7 +377,7 @@ class SpliceConnection:
                 raise RuntimeError(msg) from None
             try:
                 handshake.decrypt(record)
-            except InvalidTag:
+            except AuthenticationError:
                 msg = 'TLS record failed authentication with the validated connection keys'
                 raise ValueError(msg) from None
             direction.wire.write(record)

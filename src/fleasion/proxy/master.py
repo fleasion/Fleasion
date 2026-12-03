@@ -107,6 +107,7 @@ from fleasion.utils.roblox_dirs import (
 )
 lazy from fleasion.gui import json_viewer
 lazy from fleasion.utils import linux_clients, linux_proxy_helper, platform_linux, platform_macos
+lazy from libfleasion import keyscan
 
 from .addons import (
     CacheScraper,
@@ -132,7 +133,6 @@ from .server import (
 )
 from .upstream import HttpProxyConfig, Socks5ProxyConfig, UpstreamEndpoint, UpstreamMode
 from .windows_proxy import WindowsProxyInfo, detect_windows_proxy, detected_http_proxy
-lazy from . import android_community_keys, rosemary_keys, sober_keys
 
 logger = logging.getLogger(__name__)
 
@@ -4517,11 +4517,11 @@ class ProxyMaster:
         backend_env = os.environ.get('FLEASION_SPLICE_BACKEND', '').strip().lower()
         if splice_env in {'rosemary', 'cordial', 'nightcap', 'mocktail', 'sober'} or backend_env:
             return True
-        if rosemary_keys.find_rosemary_pid() is not None:
+        if keyscan.find_rosemary_pid() is not None:
             return True
-        if android_community_keys.find_android_community_pid(None) is not None:
+        if keyscan.find_android_community_pid() is not None:
             return True
-        return sober_keys.find_sober_pid() is not None
+        return keyscan.find_sober_pid() is not None
 
     def _use_splice_transport(self) -> bool:  # ruff: ignore[too-many-return-statements]
         splice_env = os.environ.get('FLEASION_SPLICE', '1').strip().lower()

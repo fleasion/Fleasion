@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, cast
 import pytest
 
 from fleasion.proxy.server import FleasionProxy
-from fleasion.proxy.tls12_records import TLS12RecordCipher, TLS12_SUITES, derive_tls12_keys
+from libfleasion.tls import TLS12RecordCipher, TLS12_SUITES, derive_tls12_keys
 from fleasion.proxy.upstream import UpstreamEndpoint
 from fleasion.utils.certs import generate_ca, generate_host_cert
 

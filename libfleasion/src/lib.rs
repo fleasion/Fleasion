@@ -14,7 +14,9 @@
 //! in `python/libfleasion/` calls `_native.adopt`, which swaps that file's
 //! module for the compiled one. The full conventions are in `AGENTS.md`.
 
+pub mod keyscan;
 pub mod spring;
+pub mod tls;
 
 /// Fleasion's native core. Import from the area modules, such as
 /// `libfleasion.spring`, rather than from here
@@ -25,7 +27,13 @@ mod _native {
     use pyo3::types::PyModule;
 
     #[pymodule_export]
+    use crate::keyscan::python::keyscan;
+
+    #[pymodule_export]
     use crate::spring::python::spring;
+
+    #[pymodule_export]
+    use crate::tls::python::tls;
 
     /// Put the area built here in place of the module `name` that is being
     /// imported, which importlib then returns instead

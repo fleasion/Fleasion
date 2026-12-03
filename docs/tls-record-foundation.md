@@ -1,7 +1,7 @@
 # Synthetic TLS 1.3 record layer foundation
 
-`src/fleasion/proxy/tls_records.py` contains **post-handshake** TLS 1.3
-application-record primitives. It is not connected to a production listener,
+`libfleasion.tls`, built from `libfleasion/src/tls/`, contains
+**post-handshake** TLS 1.3 application-record primitives. It is not connected to a production listener,
 secret extractor, certificate proxy, Roblox process, or any platform-specific
 provider. It assumes a caller has already established and authenticated the
 session and provided traffic secrets from a **controlled test session**.
@@ -43,7 +43,8 @@ session and provided traffic secrets from a **controlled test session**.
 
 ## Current API
 
-- `CipherSuite`: supported TLS 1.3 ciphers and hash functions
+- `TLS13_SUITES`: the IANA numbers of the supported TLS 1.3 cipher suites,
+  which `TLS13RecordCipher` and `TLS13RecordSession` take as `suite`
 - `EncryptedRecordFramer.feed(bytes)`: decode complete TLSCiphertext frames
 - `TLS13RecordCipher(secret, suite)`: one **unidirectional** application epoch;
   `encrypt_record`, `decrypt_record`, `encrypt_application`, `send_key_update`
@@ -81,12 +82,11 @@ The synthetic record tests are **not** a claim that a live interception
 transport is operational. The current production proxy is unchanged. This
 module is a separately testable building block for protocol correctness.
 
-Run tests with:
+Run the Rust tests and the Python record tests in `tests/test_libfleasion_tls_*.py`
+with `uv run rust test`, and the loopback tests with:
 
 ```sh
-uv run --no-sync pytest -q tests/test_tls_records.py tests/test_tls_record_loopback.py \
-    tests/test_tls_post_handshake.py tests/test_tls_record_alerts.py \
-    tests/test_tls_record_terminal_errors.py tests/test_tls_record_lifecycle.py
+uv run pytest -q tests/test_tls_record_loopback.py
 ```
 
 References: RFC 8446 sections 4.6.3, 5.2–5.3 and 7.1–7.3; RFC 8448 section 3.

@@ -9,12 +9,17 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 
 import pytest
-from cryptography.exceptions import InvalidTag
 
 from fleasion.proxy.addons.texture_stripper import TextureStripper
 from fleasion.proxy.server import FleasionProxy
 from fleasion.proxy.splice_keys import KeyProvider
-from fleasion.proxy.tls_records import MAX_PLAINTEXT, TLSRecordError, TrafficKeys, expand_label
+from libfleasion.tls import (
+    MAX_PLAINTEXT,
+    AuthenticationError,
+    TLSRecordError,
+    TrafficKeys,
+    expand_label,
+)
 from fleasion.proxy.upstream import UpstreamEndpoint
 from fleasion.utils.certs import generate_ca, generate_host_cert
 
@@ -85,7 +90,7 @@ def test_verified_sober_splice_traffic_records_exact_flatpak_scope(
 def test_bad_tag_does_not_advance_sequence() -> None:
     writer, reader = TrafficKeys(bytes(32), 0x1301), TrafficKeys(bytes(32), 0x1301)
     record = writer.encrypt(b'body')
-    with pytest.raises(InvalidTag):
+    with pytest.raises(AuthenticationError):
         reader.decrypt(record[:-1] + bytes([record[-1] ^ 1]))
     assert reader.decrypt(record) == (23, b'body')
 

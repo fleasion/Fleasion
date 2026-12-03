@@ -131,36 +131,35 @@ def test_rosemary_scanner_warns_only_on_permission_denial(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Keep the useful diagnostic hook without the abandoned scan instrumentation."""
-    import errno  # ruff: ignore[import-outside-top-level]
+    from libfleasion import keyscan  # ruff: ignore[import-outside-top-level]
 
-    from fleasion.proxy import rosemary_keys  # ruff: ignore[import-outside-top-level]
+    from fleasion.proxy import splice_keys  # ruff: ignore[import-outside-top-level]
 
     warnings: list[int] = []
+    denied = True
 
-    class UnreadableMemory:
-        error = errno.EPERM
-
-        def open(self, _mode: str) -> None:
-            raise OSError(self.error, 'unreadable')
-
-    memory = UnreadableMemory()
-
-    def fake_path(_path: str) -> UnreadableMemory:
-        return memory
-
-    def bounds(_pid: int) -> tuple[int, int]:
-        return 0, 0
+    def scan_rosemary(
+        _pid: int, *, client_random: str | None, stop: keyscan.StopToken | None
+    ) -> dict[str, dict[str, bytes]]:
+        del client_random, stop
+        if denied:
+            raise PermissionError('unreadable')
+        return {}
 
     def warning(pid: int) -> bool:
         warnings.append(pid)
         return True
 
-    monkeypatch.setattr(rosemary_keys, 'Path', fake_path)
-    monkeypatch.setattr(rosemary_keys, '_module_bounds', bounds)
-    monkeypatch.setattr(rosemary_keys, 'report_memory_access_denied', warning)
-    assert rosemary_keys.scan(9191, client_random='a1' * 32) == {}
+    monkeypatch.setattr(splice_keys, 'scan_rosemary', scan_rosemary)
+    monkeypatch.setattr(splice_keys, 'report_memory_access_denied', warning)
+    scan = splice_keys._scan_rosemary_reporting_denial  # pyright: ignore[reportPrivateUsage]
+    stop = keyscan.StopToken()
+    assert scan(9191, client_random='a1' * 32, stop=stop) == {}
     assert warnings == [9191]
 
-    memory.error = errno.EIO
-    assert rosemary_keys.scan(9191, client_random='a1' * 32) == {}
+    # A stopped scan and an ordinary miss stay quiet
+    stop.set()
+    assert scan(9191, client_random='a1' * 32, stop=stop) == {}
+    denied = False
+    assert scan(9191, client_random='a1' * 32, stop=keyscan.StopToken()) == {}
     assert warnings == [9191]

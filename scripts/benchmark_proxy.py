@@ -15,6 +15,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, cast
 from unittest.mock import patch
 
+from libfleasion.tls import TrafficKeys
+
 from fleasion.proxy.addons.cache_scraper import CacheScraper
 from fleasion.proxy.addons.texture_stripper import TextureStripper
 from fleasion.proxy.h2_transport import (
@@ -26,7 +28,6 @@ from fleasion.proxy.server import (
     _read_http_body_bytes,  # pyright: ignore[reportPrivateUsage]
     _serve_local_file,  # pyright: ignore[reportPrivateUsage]
 )
-from fleasion.proxy.tls_records import TrafficKeys
 from fleasion.utils import log_buffer
 
 if TYPE_CHECKING:
