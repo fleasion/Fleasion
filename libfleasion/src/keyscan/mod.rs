@@ -11,7 +11,7 @@
 //! differently:
 //!
 //! - [`WindowsScanner`]: the Windows player, read with `NtReadVirtualMemory`
-//! - [`RosemaryScanner`]: the macOS player under Rosemary on Linux
+//! - [`RosemaryScanner`]: the macOS player under Rosemary on Linux or macOS
 //! - [`AndroidScanner`]: Android players under Cordial, Nightcap and Mocktail
 //! - [`SoberScanner`]: the Android player under Sober
 //!
@@ -21,10 +21,10 @@
 //!
 //! The other key sources live here too: [`discovery`] finds each Linux
 //! client's player process, [`keylog`] reads NSS key logs a client writes
-//! itself, and [`channel`] asks a Fleasion-launched macOS player under
-//! Rosemary for its secrets.
+//! itself. On macOS, Fleasion directly reads its owned Rosemary process through Mach.
 
-pub mod channel;
+#[cfg(target_os = "macos")]
+mod darwin;
 pub mod discovery;
 mod hints;
 pub mod keylog;
@@ -49,7 +49,7 @@ pub use memory::Memory;
 pub use memory::ProcMemory;
 pub use platform::{
     find_android_community_pid, find_rosemary_pid, find_sober_pid, find_windows_player_pid,
-    scan_android, scan_rosemary, scan_sober, scan_windows,
+    rosemary_memory_ready, scan_android, scan_rosemary, scan_sober, scan_windows,
 };
 pub use scanners::android::AndroidScanner;
 pub use scanners::rosemary::RosemaryScanner;

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import plistlib
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 
@@ -23,6 +24,9 @@ def _installed_app(root: Path) -> Path:
     executable = bundle / 'Contents/MacOS/RobloxPlayer'
     executable.parent.mkdir(parents=True)
     executable.write_bytes(b'fixture executable')
+    (bundle / 'Contents/Info.plist').write_bytes(
+        plistlib.dumps({'CFBundleVersion': '7471481'})
+    )
     return bundle
 
 
@@ -37,6 +41,41 @@ def test_managed_process_observes_update_event_from_new_log(
     monkeypatch.setattr(launcher.macos_rosemary_update_monitor, 'managed_installer_running', lambda *_: False)
     session = SimpleNamespace(running=False)
     assert launcher._managed_updater_requested(session, tmp_path / 'rosemary', tmp_path, probe)
+
+
+def test_managed_updater_accepts_update_required_without_finalize_marker(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The Player's updateRequired TRUE is sufficient for native handoff."""
+    monitor = launcher.macos_rosemary_update_monitor
+    player_probe = monitor.PlayerLogProbe(tmp_path)
+    (tmp_path / 'version_Player_new_last.log').write_bytes(
+        b'Update check thread: updateRequired TRUE\n'
+    )
+    monkeypatch.setattr(monitor, 'managed_installer_running', lambda *_args: False)
+    assert launcher._managed_updater_requested(
+        SimpleNamespace(running=True), tmp_path / 'rosemary', tmp_path, player_probe
+    )
+
+
+def test_completed_unrelated_installer_is_not_enough_without_player_update_decision(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """An unrelated installer cannot trigger an update in an up-to-date guest."""
+    monitor = launcher.macos_rosemary_update_monitor
+    player_probe = monitor.PlayerLogProbe(tmp_path)
+    (tmp_path / 'version_Player_new_last.log').write_bytes(
+        b'Update check thread: updateRequired FALSE\n'
+    )
+    (tmp_path / 'RobloxPlayerInstaller_new.log').write_bytes(b'Installation succeed!\n')
+    monotonic = iter(range(100))
+    monkeypatch.setattr(launcher.time, 'monotonic', lambda: float(next(monotonic)))
+    monkeypatch.setattr(launcher.time, 'sleep', lambda _seconds: None)
+    monkeypatch.setattr(launcher, '_MANAGED_SETTLE_SECONDS', 2)
+    monkeypatch.setattr(monitor, 'managed_installer_running', lambda *_args: False)
+    assert not launcher._managed_updater_requested(
+        SimpleNamespace(running=True), tmp_path / 'rosemary', tmp_path, player_probe
+    )
 
 
 def test_managed_process_accepts_a_stable_no_update_decision(
@@ -107,22 +146,25 @@ def _managed_fixture(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[P
     monkeypatch.setattr(launcher, 'ensure_managed_prefix', lambda *_a, **_kw: events.append('prefix-ready'))
     monkeypatch.setattr(launcher.platform_macos, 'is_roblox_running', lambda: False)
     monkeypatch.setattr(launcher.macos_rosemary_memory, 'active_session', lambda: None)
-    monkeypatch.setattr(launcher.macos_rosemary_update_monitor, 'PlayerLogProbe', lambda: object())
+    monkeypatch.setattr(launcher.macos_rosemary_memory, 'verify_access', lambda _session: None)
+    monkeypatch.setattr(launcher.macos_rosemary_update_monitor, 'PlayerLogProbe', lambda: SimpleNamespace(poll=lambda: []))
 
     class Session:
         running = True
         process = SimpleNamespace(pid=2146)
-        channel = SimpleNamespace(ping=lambda: None)
 
     def spawn(command: list[str], *, env: dict[str, str]) -> Session:
         assert command == [str(runtime), 'run', '--native', str(app)]
         assert env['ROSEMARY_OBJC'] == 'builtin'
-        assert env['FLEASION_MANAGED_ROSEMARY'] == '1'
+        assert env['ROSEMARY_METAL_BACKEND'] == 'native'
+        assert env['ROSEMARY_LIBC'] == 'builtin'
+        assert env['ROSEMARY_OBJC'] == 'builtin'
+        assert 'FLEASION_ROSEMARY_IPC_FD' not in env
         assert 'HTTPS_PROXY=http://127.0.0.1:58443' in env['ROSEMARY_ENVIRON']
         events.append('managed-launch')
         return Session()
 
-    monkeypatch.setattr(launcher.macos_rosemary_memory, 'launch_with_private_memory', spawn)
+    monkeypatch.setattr(launcher.macos_rosemary_memory, 'launch_managed_process', spawn)
     monkeypatch.setattr(launcher.macos_rosemary_memory, 'set_active_session', lambda _session: events.append('registered'))
 
     class Proxy:
@@ -178,6 +220,58 @@ def test_update_handoff_stops_owned_guest_uses_native_and_retries_once(
     ]
 
 
+def test_guest_installed_signed_update_skips_redundant_native_handoff(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """When guest updater installs first, restart Rosemary without native launch."""
+    _app, events, proxy, config = _managed_fixture(monkeypatch, tmp_path)
+    revisions = ['7471481']
+    decisions = iter((True, False))
+
+    def managed_check(*_args: object) -> bool:
+        decision = next(decisions)
+        if decision:
+            revisions[0] = '7491426'
+        return decision
+
+    monkeypatch.setattr(launcher, '_check_managed_session', managed_check)
+    monkeypatch.setattr(launcher, '_installed_bundle_revision', lambda _app: revisions[0])
+    monkeypatch.setattr(launcher, '_is_signed_installed_bundle', lambda _app: True)
+    monkeypatch.setattr(launcher, '_stop_owned_updating_guest',
+                        lambda *_args: events.append('stop-guest'))
+    monkeypatch.setattr(launcher, '_native_update_handoff',
+                        lambda *_args, **_kwargs: pytest.fail('Guest already installed update'))
+    result = launcher.launch_managed(cast('object', config), cast('object', proxy))
+    assert result.running
+    assert events.count('managed-launch') == 2
+    assert events.count('stop-guest') == 1
+
+
+def test_native_handoff_retains_original_guest_revision(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The update baseline is captured before the guest can mutate the bundle."""
+    _app, events, proxy, config = _managed_fixture(monkeypatch, tmp_path)
+    revisions = ['7471481']
+    decisions = iter((True, False))
+    seen_revisions: list[str | None] = []
+
+    def native_handoff(_app: Path, *, previous_revision: str | None = None,
+                       **_kwargs: object) -> None:
+        seen_revisions.append(previous_revision)
+        revisions[0] = '7491426'
+
+    monkeypatch.setattr(launcher, '_installed_bundle_revision', lambda _app: revisions[0])
+    monkeypatch.setattr(launcher, '_is_signed_installed_bundle', lambda _app: True)
+    monkeypatch.setattr(launcher, '_check_managed_session', lambda *_args: next(decisions))
+    monkeypatch.setattr(launcher, '_stop_owned_updating_guest',
+                        lambda *_args: events.append('stop-guest'))
+    monkeypatch.setattr(launcher, '_native_update_handoff', native_handoff)
+    result = launcher.launch_managed(cast('object', config), cast('object', proxy))
+    assert result.running
+    assert seen_revisions == ['7471481']
+
+
 def test_repeated_updater_aborts_without_second_native_handoff(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -202,6 +296,11 @@ def test_native_fallback_waits_for_stable_current_client_without_version_compari
     monkeypatch.setattr(launcher.platform_macos, 'terminate_roblox', lambda: events.append('native-close') or True)
     monkeypatch.setattr(launcher.platform_macos, 'wait_for_roblox_exit', lambda _timeout: True)
     monkeypatch.setattr(launcher, '_STABLE_STARTUP_SECONDS', 3)
+    monkeypatch.setattr(
+        launcher, '_installed_bundle_revision',
+        lambda _app: '7491426' if 'native-open' in events else '7471481',
+    )
+    monkeypatch.setattr(launcher, '_is_signed_installed_bundle', lambda _app: True)
     tick = iter(range(100))
     monkeypatch.setattr(launcher.time, 'monotonic', lambda: float(next(tick)))
     monkeypatch.setattr(launcher.time, 'sleep', lambda _seconds: None)
@@ -214,14 +313,63 @@ def test_native_fallback_waits_for_stable_current_client_without_version_compari
     assert events == ['native-close', 'native-open', 'native-close']
 
 
-def test_native_installer_success_triggers_handoff_without_remote_version_check(
+def test_native_updater_forces_the_managed_production_channel(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Handoff must not silently switch into a user's unrelated native channel."""
+    app = _installed_app(tmp_path)
+    commands: list[list[str]] = []
+
+    def record(command: list[str], **_kw: object) -> SimpleNamespace:
+        commands.append(command)
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(launcher.subprocess, 'run', record)
+    launcher._launch_native_player(app)
+    assert commands == [
+        ['/usr/bin/open', '-a', str(app), '--args', '--channel', 'production']
+    ]
+
+
+def test_native_current_marker_without_binary_upgrade_is_not_success(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A channel-specific 'up to date' status cannot validate the old Player."""
+    app = _installed_app(tmp_path)
+    current = SimpleNamespace(
+        path=tmp_path / 'native_Player_new_last.log',
+        current=True, updater_started=False, updating=False,
+    )
+    launched: list[str] = []
+    monkeypatch.setattr(launcher, '_launch_native_player',
+                        lambda _app: launched.append('native-open'))
+    monkeypatch.setattr(launcher, '_native_installer_running', lambda: False)
+    monkeypatch.setattr(launcher.platform_macos, 'is_roblox_running',
+                        lambda: bool(launched))
+    monkeypatch.setattr(launcher, '_UPDATE_TIMEOUT', 7)
+    monkeypatch.setattr(launcher, '_STABLE_STARTUP_SECONDS', 1)
+    tick = iter(range(100))
+    monkeypatch.setattr(launcher.time, 'monotonic', lambda: float(next(tick)))
+    monkeypatch.setattr(launcher.time, 'sleep', lambda _seconds: None)
+    monkeypatch.setattr(
+        launcher.macos_rosemary_update_monitor, 'PlayerLogProbe',
+        lambda: SimpleNamespace(poll=lambda: [current]),
+    )
+    monkeypatch.setattr(launcher, '_is_signed_installed_bundle',
+                        lambda _app: pytest.fail('Old bundle must not be accepted'))
+    with pytest.raises(launcher.ManagedLaunchError, match='did not finish'):
+        launcher._native_update_handoff(app)
+
+
+def test_native_installer_extraction_is_not_bundle_update_success(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     app = _installed_app(tmp_path)
     events: list[str] = []
     monkeypatch.setattr(launcher, '_launch_native_player', lambda _app: events.append('native-open'))
     monkeypatch.setattr(launcher, '_native_installer_running', lambda: False)
-    monkeypatch.setattr(launcher.platform_macos, 'is_roblox_running', lambda: True)
+    monkeypatch.setattr(launcher.platform_macos, 'is_roblox_running',
+                        lambda: 'native-open' in events)
     monkeypatch.setattr(launcher.platform_macos, 'terminate_roblox', lambda: events.append('native-close') or True)
     monkeypatch.setattr(launcher.platform_macos, 'wait_for_roblox_exit', lambda _timeout: True)
     monkeypatch.setattr(
@@ -232,11 +380,13 @@ def test_native_installer_success_triggers_handoff_without_remote_version_check(
         launcher.macos_rosemary_update_monitor, 'NativeInstallerLogProbe',
         lambda: SimpleNamespace(completed=lambda: True),
     )
+    monkeypatch.setattr(launcher, '_UPDATE_TIMEOUT', 4)
     tick = iter(range(100))
     monkeypatch.setattr(launcher.time, 'monotonic', lambda: float(next(tick)))
     monkeypatch.setattr(launcher.time, 'sleep', lambda _seconds: None)
-    launcher._native_update_handoff(app)
-    assert events == ['native-close', 'native-open', 'native-close']
+    with pytest.raises(launcher.ManagedLaunchError, match='did not finish'):
+        launcher._native_update_handoff(app)
+    assert events == ['native-open']
 
 
 def test_native_update_never_succeeds_without_confirmed_player_check(
@@ -264,7 +414,7 @@ def test_proxy_not_ready_never_spawns_managed_client(
     _app, _events, proxy, config = _managed_fixture(monkeypatch, tmp_path)
     proxy.wait_for_env_proxy_ready = lambda timeout: False  # type: ignore[method-assign]
     monkeypatch.setattr(
-        launcher.macos_rosemary_memory, 'launch_with_private_memory',
+        launcher.macos_rosemary_memory, 'launch_managed_process',
         lambda *_a, **_kw: pytest.fail('must not launch without proxy'),
     )
     with pytest.raises(launcher.ManagedLaunchError, match='did not become ready'):
@@ -296,7 +446,27 @@ def test_prefix_provisioning_is_verified_before_any_guest(
 
     monkeypatch.setattr(launcher.subprocess, 'run', record)
     launcher.ensure_managed_prefix(tmp_path / 'Rosemary/bin/rosemary')
-    assert commands == [[str(tmp_path / 'Rosemary/bin/rosemary'), 'prefix', 'create', str(tmp_path / 'prefix')]]
+    assert commands == [
+        [str(tmp_path / 'Rosemary/bin/rosemary'), 'prefix', 'create', str(tmp_path / 'prefix')],
+        [str(tmp_path / 'Rosemary/bin/rosemary'), 'prefix', 'verify', str(tmp_path / 'prefix')],
+    ]
+
+
+def test_invalid_prefix_fails_closed_before_a_managed_launch(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(launcher, 'managed_prefix_directory', lambda: tmp_path / 'prefix')
+    attempts = 0
+
+    def fake_run(argv: list[str], **_kwargs: object) -> SimpleNamespace:
+        nonlocal attempts
+        attempts += 1
+        return SimpleNamespace(returncode=0 if attempts == 1 else 1, stderr=b'changed system library')
+
+    monkeypatch.setattr(launcher.subprocess, 'run', fake_run)
+    with pytest.raises(launcher.ManagedLaunchError, match='failed integrity verification'):
+        launcher.ensure_managed_prefix(tmp_path / 'Rosemary/bin/rosemary')
+    assert attempts == 2
 
 
 def test_targeted_uri_stays_inside_rosemary_across_native_update(
@@ -316,14 +486,13 @@ def test_targeted_uri_stays_inside_rosemary_across_native_update(
     class Session:
         running = True
         process = SimpleNamespace(pid=2150)
-        channel = SimpleNamespace(ping=lambda: None)
 
     def spawn(command: list[str], *, env: dict[str, str]) -> Session:
         assert env['ROSEMARY_OBJC'] == 'builtin'
         commands.append(command)
         return Session()
 
-    monkeypatch.setattr(launcher.macos_rosemary_memory, 'launch_with_private_memory', spawn)
+    monkeypatch.setattr(launcher.macos_rosemary_memory, 'launch_managed_process', spawn)
     result = launcher.launch_managed(
         cast('object', config), cast('object', proxy), launch_uri=target
     )
@@ -371,10 +540,9 @@ def test_expired_ticket_is_refreshed_only_after_native_update(
     class Session:
         running = True
         process = SimpleNamespace(pid=100)
-        channel = SimpleNamespace(ping=lambda: None)
 
     monkeypatch.setattr(
-        launcher.macos_rosemary_memory, 'launch_with_private_memory',
+        launcher.macos_rosemary_memory, 'launch_managed_process',
         lambda command, *, env: calls.append(command) or Session(),
     )
     refreshes: list[str] = []
@@ -407,11 +575,10 @@ def test_refreshed_uri_must_still_pass_protocol_validation(
         lambda path, **_kwargs: events.append('updated') if path == app else None,
     )
     monkeypatch.setattr(
-        launcher.macos_rosemary_memory, 'launch_with_private_memory',
+        launcher.macos_rosemary_memory, 'launch_managed_process',
         lambda _command, *, env: SimpleNamespace(
             running=True,
             process=SimpleNamespace(pid=245),
-            channel=SimpleNamespace(ping=lambda: None),
         ),
     )
     with pytest.raises(launcher.ManagedLaunchError, match='only Roblox launch protocol'):
@@ -422,3 +589,136 @@ def test_refreshed_uri_must_still_pass_protocol_validation(
             refresh_launch_uri=lambda: 'https://attacker.example.invalid',
         )
     assert events.count('updated') == 1
+
+
+def test_managed_launch_uses_consented_signed_rosemary_selection(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A verified runtime selection is used next launch, not the old bundled pin."""
+    _app, events, proxy, config = _managed_fixture(monkeypatch, tmp_path)
+    selected = launcher.macos_rosemary_installer.PinnedBuild(
+        'b' * 40, 'b' * 40, 'fleasion-rosemary-' + 'b' * 12,
+        {'arm64': 'a' * 64, 'x86_64': 'a' * 64},
+        {'arm64': 'b' * 64, 'x86_64': 'b' * 64},
+    )
+    expected = tmp_path / 'Rosemary/bin/rosemary'
+    selected_pins: list[launcher.macos_rosemary_installer.PinnedBuild] = []
+    monkeypatch.setattr(launcher.macos_rosemary_updates, 'selected_build', lambda: selected)
+
+    def install(pin: launcher.macos_rosemary_installer.PinnedBuild) -> Path:
+        selected_pins.append(pin)
+        return expected
+
+    monkeypatch.setattr(launcher.macos_rosemary_installer, 'install_pinned_runtime', install)
+    monkeypatch.setattr(launcher, '_check_managed_session', lambda *_args: False)
+    session = launcher.launch_managed(cast('object', config), cast('object', proxy))
+    assert session.running
+    assert selected_pins == [selected]
+    assert 'managed-launch' in events
+
+
+def test_official_native_installer_uses_signed_roblox_binary_and_guest_guid(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Run only the Apple-signed Roblox installer and verify the installed revision."""
+    app = _installed_app(tmp_path)
+    installer = app / 'Contents/MacOS/RobloxPlayerInstaller.app/Contents/MacOS/RobloxPlayerInstaller'
+    installer.parent.mkdir(parents=True)
+    installer.write_bytes(b'fixture-installer')
+    commands: list[list[str]] = []
+
+    def run_command(command: list[str], **_kwargs: object) -> SimpleNamespace:
+        commands.append(command)
+        if command[0] == str(installer):
+            (app / 'Contents/Info.plist').write_bytes(
+                plistlib.dumps({'CFBundleVersion': '7491426'})
+            )
+        return SimpleNamespace(
+            returncode=0,
+            stderr=b'TeamIdentifier=2CFABCH843' if command[:2] == ['/usr/bin/codesign', '-dv'] else b'',
+        )
+
+    monkeypatch.setattr(launcher.subprocess, 'run', run_command)
+    monkeypatch.setattr(launcher, '_is_signed_installed_bundle', lambda _app: True)
+    launcher._run_official_native_installer(app, 'version-b1d67a8b6a484cff', '7471481')
+    assert commands[-1] == [str(installer), '-VersionGuid', 'version-b1d67a8b6a484cff']
+    assert [cmd[:2] for cmd in commands[:2]] == [
+        ['/usr/bin/codesign', '--verify'], ['/usr/bin/codesign', '-dv']
+    ]
+    assert launcher._installed_bundle_revision(app) == '7491426'
+
+
+@pytest.mark.parametrize('guid', [
+    '../../incorrect',
+    'version-not-a-guid',
+    'version-FFFFFFFFFFFFFFFF',
+    'version-b1d67a8b6a484cff --evil',
+])
+def test_official_native_installer_rejects_invalid_guids_without_spawning(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, guid: str
+) -> None:
+    app = _installed_app(tmp_path)
+    monkeypatch.setattr(
+        launcher.subprocess, 'run',
+        lambda *_args, **_kwargs: pytest.fail('No external command permitted'),
+    )
+    with pytest.raises(launcher.ManagedLaunchError, match='invalid version GUID'):
+        launcher._run_official_native_installer(app, guid, '7471481')
+
+
+def test_official_native_installer_rejects_non_roblox_signing_team(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    app = _installed_app(tmp_path)
+    installer = app / 'Contents/MacOS/RobloxPlayerInstaller.app/Contents/MacOS/RobloxPlayerInstaller'
+    installer.parent.mkdir(parents=True)
+    installer.write_bytes(b'fixture-installer')
+    commands: list[list[str]] = []
+
+    def wrong_team(command: list[str], **_kwargs: object) -> SimpleNamespace:
+        commands.append(command)
+        assert command[0] == '/usr/bin/codesign'
+        return SimpleNamespace(returncode=0, stderr=b'TeamIdentifier=WRONGTEAM')
+
+    monkeypatch.setattr(launcher.subprocess, 'run', wrong_team)
+    with pytest.raises(launcher.ManagedLaunchError, match='expected Roblox developer'):
+        launcher._run_official_native_installer(app, 'version-b1d67a8b6a484cff', '7471481')
+    assert len(commands) == 2
+
+
+def test_official_native_installer_rejects_no_install_even_with_exit_zero(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    app = _installed_app(tmp_path)
+    installer = app / 'Contents/MacOS/RobloxPlayerInstaller.app/Contents/MacOS/RobloxPlayerInstaller'
+    installer.parent.mkdir(parents=True)
+    installer.write_bytes(b'fixture-installer')
+    monkeypatch.setattr(
+        launcher.subprocess, 'run',
+        lambda *_args, **_kwargs: SimpleNamespace(returncode=0, stderr=b'TeamIdentifier=2CFABCH843'),
+    )
+    with pytest.raises(launcher.ManagedLaunchError, match='without installing'):
+        launcher._run_official_native_installer(app, 'version-b1d67a8b6a484cff', '7471481')
+
+
+def test_managed_handoff_forwards_signed_version_guid_from_player_log(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    app, _events, proxy, config = _managed_fixture(monkeypatch, tmp_path)
+    decisions = iter((True, False))
+    seen_guids: list[str | None] = []
+    fake_log = SimpleNamespace(updating=True, version_guid='version-b1d67a8b6a484cff')
+    monkeypatch.setattr(
+        launcher.macos_rosemary_update_monitor, 'PlayerLogProbe',
+        lambda: SimpleNamespace(poll=lambda: [fake_log]),
+    )
+    monkeypatch.setattr(launcher, '_check_managed_session', lambda *_args: next(decisions))
+    monkeypatch.setattr(launcher, '_stop_owned_updating_guest', lambda *_args: None)
+
+    def fake_handoff(_app: Path, *, target_version_guid: str | None = None,
+                     **_kwargs: object) -> None:
+        seen_guids.append(target_version_guid)
+
+    monkeypatch.setattr(launcher, '_native_update_handoff', fake_handoff)
+    assert launcher.launch_managed(cast('object', config), cast('object', proxy)).running
+    assert seen_guids == ['version-b1d67a8b6a484cff']

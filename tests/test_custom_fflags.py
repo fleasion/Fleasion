@@ -921,49 +921,55 @@ def test_modifier_removes_all_saved_overrides_when_windows_feature_is_disabled(
     }
 
 
-def test_modifier_primes_macos_player_client_settings(tmp_path: Path) -> None:
+def test_macos_custom_flags_are_only_delivered_through_proxy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(custom_fflags_module, 'IS_WINDOWS', False)
     config = SimpleNamespace(
         custom_fflags_enabled=True,
         custom_fflags={'DFFlagDebugDrawBroadPhaseAABBs': 'True', 'FFlagExample': 'False'},
     )
-    resources = tmp_path / 'Roblox.app' / 'Contents' / 'Resources'
-    settings = resources / 'ClientSettings' / 'ClientAppSettings.json'
+    settings = tmp_path / 'Roblox.app' / 'Contents' / 'Resources' / 'ClientSettings' / 'ClientAppSettings.json'
     settings.parent.mkdir(parents=True)
     settings.write_text('{"Existing": "True"}', encoding='utf-8')
-    modifier = CustomFFlagModifier(config, macos_resource_dirs=[resources])
+    before = settings.read_bytes()
+    modifier = CustomFFlagModifier(config)
 
-    assert modifier.prime_startup_flag_cache()
+    assert not modifier.prime_startup_flag_cache()
+    assert settings.read_bytes() == before
 
-    payload = json.loads(settings.read_text(encoding='utf-8'))
-    assert payload == {
+    original = b'{"applicationSettings":{"Existing":"True"}}'
+    rewritten = json.loads(modifier.modify_response('/v2/settings/application/PCDesktopClient', original))
+    assert rewritten['applicationSettings'] == {
         'Existing': 'True',
         'DFFlagDebugDrawBroadPhaseAABBs': 'True',
         'FFlagExample': 'False',
         DYNAMIC_VARIABLE_RELOAD_INTERVAL_FLAG: '0',
     }
+    assert settings.read_bytes() == before
 
 
-def test_modifier_removes_previous_macos_seed_when_flags_change_or_disable(tmp_path: Path) -> None:
+def test_macos_custom_flag_changes_and_disabling_never_edit_local_settings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(custom_fflags_module, 'IS_WINDOWS', False)
     config = SimpleNamespace(
         custom_fflags_enabled=True,
         custom_fflags={'FFlagExample': 'True'},
     )
-    resources = tmp_path / 'Roblox.app' / 'Contents' / 'Resources'
-    settings = resources / 'ClientSettings' / 'ClientAppSettings.json'
+    settings = tmp_path / 'Roblox.app' / 'Contents' / 'Resources' / 'ClientSettings' / 'ClientAppSettings.json'
     settings.parent.mkdir(parents=True)
-    settings.write_text('{"Existing": "True"}', encoding='utf-8')
-    modifier = CustomFFlagModifier(config, macos_resource_dirs=[resources])
+    settings.write_text('{"FFlagAllowlistedPreset": "True"}', encoding='utf-8')
+    before = settings.read_bytes()
+    modifier = CustomFFlagModifier(config)
 
-    assert modifier.prime_macos_client_settings()
+    assert not modifier.prime_startup_flag_cache()
     config.custom_fflags = {'FFlagExample': 'False'}
-    assert modifier.prime_macos_client_settings()
-    assert json.loads(settings.read_text(encoding='utf-8'))['FFlagExample'] == 'False'
-
+    assert not modifier.prime_startup_flag_cache()
     config.custom_fflags_enabled = False
-    assert modifier.prime_macos_client_settings()
-    assert json.loads(settings.read_text(encoding='utf-8')) == {
-        'Existing': 'True',
-    }
+    assert not modifier.prime_startup_flag_cache()
+    assert settings.read_bytes() == before
+    assert not (tmp_path / 'flag_cache.dat').exists()
 
 
 def test_modifier_does_not_replace_an_unknown_compressed_flag_cache(tmp_path: Path) -> None:

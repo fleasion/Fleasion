@@ -30,6 +30,10 @@ from .paths import (
     STORAGE_DB_GDK,
     USER_HOME,
 )
+lazy from .macos_rosemary_memory import (
+    active_session as active_managed_rosemary_session,
+    shutdown_active_session as shutdown_managed_rosemary_session,
+)
 
 # This module may be imported by cross-platform tests and tooling; keep its
 # process names macOS-specific rather than inheriting the host platform's names.
@@ -1209,6 +1213,21 @@ def _delete_app_cache_contents() -> None:
 def delete_cache() -> list[str]:
     """Delete Roblox cache files and Fleasion's converted-object cache."""
     messages: list[str] = []
+
+    # Managed Roblox runs inside Rosemary and won't appear as RobloxPlayer
+    # Clear Cache intentionally terminates both managed and native players
+    if (session := active_managed_rosemary_session()) is not None:
+        messages.append('Fleasion-managed Roblox is running, terminating...')
+        shutdown_managed_rosemary_session(terminate=True)
+        try:
+            session.process.wait(timeout=10)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            log_buffer.log('Cache', f'Managed Rosemary termination failed: {exc}')
+            messages.extend(
+                ['Fleasion-managed Roblox termination timed out', 'Cache deletion aborted']
+            )
+            return messages
+        messages.append('Fleasion-managed Roblox terminated successfully')
 
     if is_roblox_running():
         messages.append('Roblox is running, terminating...')

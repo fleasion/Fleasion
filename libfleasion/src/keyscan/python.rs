@@ -3,13 +3,10 @@
 
 use std::fmt::Write;
 use std::path::PathBuf;
-use std::time::Duration;
 
-use pyo3::exceptions::{PyConnectionError, PyOSError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict};
 
-use super::channel::{self, ChannelError, KeyChannel};
 use super::{KeyLog, SecretMap, SkippedMemory, StopToken, Target, discovery};
 
 pub(crate) fn hex(bytes: &[u8]) -> String {
@@ -53,17 +50,6 @@ impl<'py> IntoPyObject<'py> for KeyLog {
             map.set_item(client_random, labelled)?;
         }
         return Ok(map);
-    }
-}
-
-impl From<ChannelError> for PyErr {
-    fn from(error: ChannelError) -> Self {
-        match error {
-            ChannelError::Closed(_) => PyConnectionError::new_err(error.to_string()),
-            ChannelError::Unavailable => PyOSError::new_err(error.to_string()),
-            ChannelError::Io(error) => error.into(),
-            ChannelError::Invalid(_) => PyValueError::new_err(error.to_string()),
-        }
     }
 }
 
@@ -123,6 +109,12 @@ fn scan_rosemary(
         return Ok(SecretMap::default());
     };
     return Ok(py.detach(|| super::scan_rosemary(pid, &target, &stop))?);
+}
+
+/// Check that the managed macOS Rosemary process allows external memory inspection
+#[pyfunction]
+fn rosemary_memory_ready(py: Python<'_>, pid: u32) -> PyResult<bool> {
+    return Ok(py.detach(|| super::rosemary_memory_ready(pid))?);
 }
 
 /// Scan a community Android player with this PID, without the GIL
@@ -190,60 +182,6 @@ fn read_keylog(py: Python<'_>, path: PathBuf) -> KeyLog {
     py.detach(|| KeyLog::read(&path))
 }
 
-/// The private key channel to a Fleasion-launched macOS player under
-/// Rosemary, over a connected Unix socket
-#[pyclass(name = "RosemaryChannel", module = "libfleasion.keyscan", frozen)]
-pub struct PyRosemaryChannel {
-    channel: KeyChannel,
-}
-
-#[pymethods]
-impl PyRosemaryChannel {
-    /// Take ownership of the socket descriptor `fd`, as from
-    /// `socket.detach()`
-    #[new]
-    #[pyo3(signature = (fd, *, timeout = 15.0))]
-    fn new(fd: i32, timeout: f64) -> PyResult<Self> {
-        let timeout = Duration::try_from_secs_f64(timeout)
-            .map_err(|_| PyValueError::new_err("timeout must be a non-negative number"))?;
-        return Ok(Self {
-            channel: channel::from_fd(fd, timeout)?,
-        });
-    }
-
-    /// Whether the channel has closed, by request or after a broken reply
-    #[getter]
-    fn closed(&self) -> bool {
-        self.channel.is_closed()
-    }
-
-    fn close(&self) {
-        self.channel.close();
-    }
-
-    /// Check that Rosemary's key service answers, without touching memory
-    fn ping(&self, py: Python<'_>) -> PyResult<()> {
-        return Ok(py.detach(|| self.channel.ping())?);
-    }
-
-    /// The validated secrets of the connection with this client random in
-    /// hex, or none while Rosemary has not found it
-    fn secrets_for(&self, py: Python<'_>, client_random: &str) -> PyResult<KeyLog> {
-        return Ok(py.detach(|| self.channel.secrets_for(client_random))?);
-    }
-
-    fn __repr__(&self) -> String {
-        format!(
-            "RosemaryChannel(closed={})",
-            if self.channel.is_closed() {
-                "True"
-            } else {
-                "False"
-            }
-        )
-    }
-}
-
 /// The PID of the running Windows player, or `None`
 #[pyfunction]
 fn find_windows_player_pid(py: Python<'_>) -> Option<u32> {
@@ -252,13 +190,13 @@ fn find_windows_player_pid(py: Python<'_>) -> Option<u32> {
 
 /// Read-only recovery of TLS secrets from a running Roblox client, for the
 /// splice proxy: finding each client's player process, scanning its memory,
-/// reading key logs and asking a managed Rosemary player over its channel
+/// reading key logs and inspecting a managed Rosemary guest through Mach
 #[pymodule(submodule, module = "libfleasion")]
 pub mod keyscan {
     #[pymodule_export]
     use super::{
-        PyRosemaryChannel, find_android_community_pid, find_rosemary_pid, find_sober_pid,
-        find_windows_player_pid, native_nightcap_desktop, read_keylog, scan_android, scan_rosemary,
+        find_android_community_pid, find_rosemary_pid, find_sober_pid, find_windows_player_pid,
+        native_nightcap_desktop, read_keylog, rosemary_memory_ready, scan_android, scan_rosemary,
         scan_sober, scan_windows,
     };
 

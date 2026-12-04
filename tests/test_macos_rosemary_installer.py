@@ -33,6 +33,8 @@ def _make_archive(path: Path, pin: installer.PinnedBuild, *, malicious: bool = F
         'platform': 'macos',
         'arch': 'arm64',
         'source_commit': pin.source_commit,
+        'get_task_allow': True,
+        'metal_backend': 'native',
         'upstream_base': pin.upstream_base,
         'binary_sha256': hashlib.sha256(binary).hexdigest(),
         'vulkan_library': 'MoltenVK',
@@ -65,16 +67,23 @@ def _manifest_hash(archive: Path) -> str:
 
 
 
-def test_v1_prerelease_pins_are_complete_for_both_macos_architectures() -> None:
+def test_bundled_rosemary_pin_matches_published_signed_main_pointer(tmp_path: Path) -> None:
+    from pathlib import Path
+
+    from fleasion.utils.macos_rosemary_updates import verify_document
+
+    signed = verify_document((Path(__file__).resolve().parent.parent /
+                              'rosemary-updates/latest.json').read_bytes())
     assert installer.PINNED_BUILD.available
-    assert installer.PINNED_BUILD.source_commit == '7ea9941de8a0ea4435189d1f24159d707187d21f'
-    assert installer.PINNED_BUILD.release_tag == 'fleasion-rosemary-v1'
-    for arch in ('arm64', 'x86_64'):
-        assert len(installer.PINNED_BUILD.archive_sha256[arch]) == 64
-        assert len(installer.PINNED_BUILD.manifest_sha256[arch]) == 64
-        assert installer.release_url(installer.PINNED_BUILD, arch).endswith(
-            f'/Rosemary-Fleasion-7ea9941de8a0-macos-{arch}.tar.gz'
-        )
+    assert installer.PINNED_BUILD.source_commit == installer.PINNED_BUILD.upstream_base
+    assert installer.PINNED_BUILD.source_commit == '844e35720c769129268b63b0708476c7fa641d0e'
+    assert installer.PINNED_BUILD.release_tag == 'fleasion-rosemary-844e35720c76'
+    assert installer.PINNED_RELEASE_GENERATION == signed.generation
+    assert installer.PINNED_BUILD == signed.pin
+    assert installer.installed_binary(config_dir=tmp_path) is None
+    assert installer.release_url(installer.PINNED_BUILD, 'arm64').startswith(
+        'https://github.com/fleasion/Fleasion/releases/download/'
+    )
 
 
 def test_unpublished_release_refuses_download(pin: installer.PinnedBuild, tmp_path: Path) -> None:

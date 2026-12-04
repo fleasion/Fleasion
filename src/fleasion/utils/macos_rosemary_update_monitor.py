@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shlex
 import signal
 import subprocess
@@ -23,6 +24,7 @@ _UPDATE_MARKERS = (
 _CURRENT_MARKER = b'Update check thread: updateRequired FALSE'
 _UPDATING_MARKER = b'Update check thread: updateRequired TRUE'
 _READ_LIMIT = 128 * 1024
+_VERSION_GUID_PATTERN = re.compile(rb'\"clientVersionUpload\":\"(version-[0-9a-f]{16})\"')
 
 
 @dataclass(slots=True)
@@ -34,6 +36,7 @@ class PlayerLogState:
     current: bool = False
     updating: bool = False
     updater_started: bool = False
+    version_guid: str | None = None
     offset: int = 0
     tail: bytes = b''
 
@@ -77,6 +80,8 @@ class PlayerLogProbe:
             state.current |= _CURRENT_MARKER in combined
             state.updating |= _UPDATING_MARKER in combined
             state.updater_started |= any(marker in combined for marker in _UPDATE_MARKERS)
+            if match := _VERSION_GUID_PATTERN.search(combined):
+                state.version_guid = match.group(1).decode('ascii')
             state.tail = combined[-128:]
         return sorted(
             self._observed.values(), key=lambda entry: (entry.created_at, entry.path.name)

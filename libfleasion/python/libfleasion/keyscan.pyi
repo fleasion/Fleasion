@@ -9,7 +9,7 @@ starts nearby.
 A scan returns a dict from each connection's client random, in lowercase hex,
 to its secrets by NSS key log label: the five TLS 1.3 secrets, such as
 `CLIENT_TRAFFIC_SECRET_0`, or a TLS 1.2 master secret under `CLIENT_RANDOM`.
-`read_keylog` and `RosemaryChannel` return the same shape.
+`read_keylog` and the native memory scanners return the same shape.
 
 The `find_*` functions locate each client's player process, and never pick
 up Roblox Studio, a zombie, or a process that only mentions a client.
@@ -19,7 +19,6 @@ from os import PathLike
 from typing import Self, final
 
 __all__ = [
-    'RosemaryChannel',
     'SkippedMemory',
     'StopToken',
     'find_android_community_pid',
@@ -28,6 +27,7 @@ __all__ = [
     'find_windows_player_pid',
     'native_nightcap_desktop',
     'read_keylog',
+    'rosemary_memory_ready',
     'scan_android',
     'scan_rosemary',
     'scan_sober',
@@ -88,7 +88,7 @@ def scan_windows(
 def scan_rosemary(
     pid: int, *, client_random: str | None = None, stop: StopToken | None = None
 ) -> _SecretMap:
-    """Scan the macOS player under Rosemary on Linux.
+    """Scan the macOS player under Rosemary on Linux or macOS.
 
     Parameters
     ----------
@@ -108,8 +108,26 @@ def scan_rosemary(
     Raises
     ------
     PermissionError
-        If the process's memory may not be read, such as under Yama ptrace
-        restrictions.
+        If the process's memory cannot be inspected under Yama or macOS Mach permissions.
+    """
+
+def rosemary_memory_ready(pid: int) -> bool:
+    """Check whether the managed macOS Rosemary process can be inspected.
+
+    Parameters
+    ----------
+    pid
+        The process ID returned by launching Rosemary through Fleasion.
+
+    Returns
+    -------
+    bool
+        Whether the process has inspectable private memory. False off macOS.
+
+    Raises
+    ------
+    PermissionError
+        If the Rosemary executable lacks debugging permission.
     """
 
 def scan_android(
@@ -237,66 +255,3 @@ def read_keylog(path: str | PathLike[str]) -> _SecretMap:
         The secrets by client random. Empty for a symlink, a file over 8 MiB
         or an unreadable file; a line that is not ASCII ends the read.
     """
-
-@final
-class RosemaryChannel:
-    """The private key channel to a Fleasion-launched macOS player under Rosemary.
-
-    Rosemary scans its own guest memory and only ever answers with validated
-    TLS secrets. One request runs at a time, and a broken or timed-out reply
-    closes the channel for good, so a late answer is never attributed to
-    another connection.
-
-    Parameters
-    ----------
-    fd
-        A connected Unix socket descriptor, as from `socket.detach()`, which
-        the channel takes ownership of.
-    timeout
-        Seconds each send and receive may take, or 0 for no limit.
-
-    Raises
-    ------
-    OSError
-        If the descriptor cannot be used, or off Unix.
-    """
-
-    def __new__(cls, fd: int, *, timeout: float = 15.0) -> Self: ...
-    @property
-    def closed(self) -> bool:
-        """Whether the channel has closed, by request or after a broken reply."""
-    def close(self) -> None:
-        """Close the socket."""
-    def ping(self) -> None:
-        """Check that Rosemary's key service answers, without touching memory.
-
-        Raises
-        ------
-        ConnectionError
-            If the channel is closed or the service is unavailable.
-        """
-    def secrets_for(self, client_random: str) -> _SecretMap:
-        """Request the validated secrets of one connection.
-
-        Parameters
-        ----------
-        client_random
-            The connection's 32-byte client random in hex.
-
-        Returns
-        -------
-        _SecretMap
-            Its secrets, or an empty dict while Rosemary has not found it.
-
-        Raises
-        ------
-        ValueError
-            If `client_random` is not 32 bytes of hex, or the reply payload is
-            malformed.
-        ConnectionError
-            If the channel is closed, or the reply broke its framing.
-        TimeoutError
-            If the reply did not arrive in time.
-        OSError
-            If Rosemary's scanner failed.
-        """

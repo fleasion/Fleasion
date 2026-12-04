@@ -87,7 +87,7 @@ Everything happens locally on your machine.
 <details>
 <summary><b>Proxy modes</b></summary>
 
-- **Roblox Env Proxy** (default) listens on the loopback port `58443` and relaunches Roblox Player with proxy environment variables. If Windows has reserved that port, Fleasion picks another free loopback port automatically. This mode does not change your hosts file or use port 443. Roblox Player's `ssl/cacert.pem` still receives Fleasion's local CA so the Player trusts the intercepted traffic.
+- **Roblox Env Proxy** (default) listens on the loopback port `58443` and relaunches Roblox Player with proxy environment variables. If Windows has reserved that port, Fleasion picks another free loopback port automatically. This mode does not change your hosts file or use port 443. For clients using TLS splice, Fleasion decrypts traffic with the Player's session secrets without modifying `ssl/cacert.pem`; the legacy certificate-based transport remains available where needed.
   - Microsoft Store and Xbox (GDK) Roblox is started through package aware activation with a scoped environment. If that is not available, Fleasion leaves the client alone and reports it instead of relaunching it.
   - Roblox Studio is never relaunched, intercepted, patched or closed in this mode.
 - **Hosts File** is the older compatibility mode. It points the intercepted Roblox hosts to localhost and uses port 443, so it still needs administrator access or the platform helper.
@@ -99,11 +99,11 @@ Env Proxy runs the Fleasion app and proxy as your normal user on every platform.
 <details>
 <summary><b>Certificates and FastFlags</b></summary>
 
-Fleasion sets `DFFlagHttpUseEmbeddedCaCerts=False` on every platform so Roblox trusts the patched `ssl/cacert.pem` bundle. This override and its refresh interval are delivered through ClientSettings responses even when custom FastFlags are off. Windows and macOS also receive them in their startup settings.
+The default TLS-splice transport on supported clients recovers Roblox's TLS session keys rather than installing a local CA or changing `DFFlagHttpUseEmbeddedCaCerts`. The legacy certificate-based transport can still patch Roblox's certificate bundle when selected. TLS certificate verification remains active.
 
-Sober's pinned bootstrap requests stay tunneled, and Linux interception starts after Sober's existing bootstrap delay. These internal overrides do not appear in your saved FastFlag list, and certificate verification stays on.
+Sober's pinned bootstrap requests stay tunneled, and Linux interception starts after Sober's existing bootstrap delay unless native key logging is available. Fleasion's internal refresh-interval override is not persisted in your saved custom FastFlag list.
 
-When custom FastFlags are on, Fleasion merges your overrides into ClientSettings responses and pre-fills the platform startup settings, so flags that Roblox reads early in startup apply immediately.
+When custom FastFlags are enabled, Fleasion merges your overrides into ClientSettings responses on all supported platforms. Windows additionally pre-seeds its remote-settings cache (`flag_cache.dat`) for startup delivery. **macOS and Linux do not write custom FastFlags to local Roblox ClientSettings files.** The separate, allowlisted presets in the Modifications menu still use local files normally.
 
 </details>
 
@@ -120,7 +120,8 @@ Client paths, launch behavior, process detection and proxy support all go throug
 <summary><b>macOS notes</b></summary>
 
 - Fleasion finds standard Roblox, Froststrap managed `RobloxPlayer.app` versions and AppleBlox custom Roblox paths. It copies managed files and certificate state into Froststrap and AppleBlox restore snapshots. AppleBlox recreates `Contents/MacOS/ClientSettings` right before launch, so Fleasion also merges its allowed FastFlags into that file before Roblox reads it. Fleasion's values win when they conflict.
-- Fleasion verifies the helper patched `ssl/cacert.pem` before writing hosts entries. If verification fails, the proxy does not start.
+- The experimental Rosemary Env Proxy needs neither a privileged hosts-file helper nor a CA patch. The legacy macOS Hosts File mode still verifies its certificate setup before adding hosts entries.
+- To use the experimental Rosemary path, launch Roblox from within Fleasion. Launches from browser Roblox links or Finder bypass Fleasion's managed proxy. A separate, pinned Rosemary runtime uses `ROSEMARY_PREFIX_HOME=host` to reuse the existing user session.
 - Account Manager launches use Roblox auth ticket `roblox-player:` links on macOS. Place, private server, job ID and plain app launches are attempted, but Roblox may reject some of them. Opening Roblox normally uses the account already signed in to Roblox.
 - On first launch, Fleasion asks which browser is signed in to roblox.com. It reads that browser when a feature needs your Roblox login, so macOS may ask for permission to access browser data. Choose **Always Allow** to avoid approving it every time. Fleasion can also reuse a valid encrypted Chrome based cache. If the cache is ambiguous, Fleasion keeps it and skips repeat prompts at startup. To change browsers or import a login manually, use **Settings > Roblox Login** or **Miscellaneous > Account Manager > Import Browser Login**.
 

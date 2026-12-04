@@ -122,10 +122,32 @@ pub fn scan_rosemary(pid: u32, target: &Target, stop: &StopToken) -> io::Result<
         let module = procfs::rosemary_module(&maps);
         return Ok(ROSEMARY.scan(&memory, pid, &regions, module, target, stop));
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
+    {
+        use super::darwin::DarwinProcess;
+
+        let process = DarwinProcess::open(pid)?;
+        let regions = process.private_regions()?;
+        return Ok(ROSEMARY.scan(&process, pid, &regions, None, target, stop));
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
         let _ = (&ROSEMARY, pid, target, stop);
         return Ok(SecretMap::default());
+    }
+}
+
+/// Verify that a managed macOS Rosemary process permits reading its guest heap
+pub fn rosemary_memory_ready(pid: u32) -> io::Result<bool> {
+    #[cfg(target_os = "macos")]
+    {
+        let process = super::darwin::DarwinProcess::open(pid)?;
+        return Ok(!process.private_regions()?.is_empty());
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = pid;
+        return Ok(false);
     }
 }
 

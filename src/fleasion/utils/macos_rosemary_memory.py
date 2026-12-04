@@ -1,8 +1,7 @@
-"""Owned macOS Rosemary launches and their private TLS-secret-only key channel.
+"""Own macOS Rosemary processes and inspect their guest memory through Rust.
 
-`libfleasion.keyscan.RosemaryChannel` speaks the key protocol; this module
-launches the process that inherits the channel's other end and owns its
-lifetime.
+The pinned upstream runtime must be signed with get-task-allow. No custom Rosemary
+IPC or invasive modification to the guest is required.
 """
 
 from __future__ import annotations
@@ -10,13 +9,12 @@ from __future__ import annotations
 import atexit
 import os
 import signal
-import socket
 import subprocess
 import threading
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from libfleasion.keyscan import RosemaryChannel
+from libfleasion.keyscan import rosemary_memory_ready, scan_rosemary
 
 from fleasion.utils.logging import log_buffer
 
@@ -29,14 +27,14 @@ if TYPE_CHECKING:
 @dataclass(slots=True)
 class RosemarySession:
     process: subprocess.Popen[bytes]
-    channel: RosemaryChannel
 
     @property
     def running(self) -> bool:
         return self.process.poll() is None
 
     def close(self) -> None:
-        self.channel.close()
+        """Release session bookkeeping without touching a running player."""
+        return
 
 
 _active: RosemarySession | None = None
@@ -63,62 +61,72 @@ def set_active_session(session: RosemarySession | None) -> None:
 
 
 def shutdown_active_session(*, terminate: bool = False) -> None:
-    """Drop the owned channel; optionally close only Fleasion's process group."""
+    """Drop the owned process; optionally terminate only its process group."""
     global _active
     with _active_lock:
         session, _active = _active, None
     if session is None:
         return
     session.close()
-    if terminate and session.running:
-        # launch_with_private_memory uses start_new_session=True, so this group
-        # is dedicated to our Roblox launch and any helpers it spawned.
+    if not terminate or not session.running:
+        return
+    try:
+        os.killpg(session.process.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return
+    try:
+        session.process.wait(timeout=2)
+    except subprocess.TimeoutExpired:
+        if not session.running:
+            return
+        # Rosemary may ignore SIGTERM while its guest process is still active
+        # Escalate only the isolated process group that Fleasion itself created
         try:
-            os.killpg(session.process.pid, signal.SIGTERM)
+            os.killpg(session.process.pid, signal.SIGKILL)
         except ProcessLookupError:
-            pass
+            return
+        try:
+            session.process.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            log_buffer.log('Error', 'Managed Rosemary process did not exit after SIGKILL')
 
 
-def launch_with_private_memory(
+def launch_managed_process(
     command: Sequence[str], *, env: dict[str, str], stdout: int | None = None
 ) -> RosemarySession:
-    """Spawn a Rosemary-owned process with one inherited AF_UNIX capability."""
-    parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
-    try:
-        environment = env.copy()
-        environment['FLEASION_ROSEMARY_IPC_FD'] = str(child.fileno())
-        environment['FLEASION_ROSEMARY_LAUNCHER_PID'] = str(os.getpid())
-        process = subprocess.Popen(
-            list(command),
-            env=environment,
-            pass_fds=(child.fileno(),),
-            close_fds=True,
-            stdin=subprocess.DEVNULL,
-            stdout=stdout if stdout is not None else subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True,
-        )
-    except BaseException:
-        parent.close()
-        raise
-    finally:
-        child.close()
-    return RosemarySession(process, RosemaryChannel(parent.detach()))
+    """Launch Rosemary directly; retain its PID for the Mach memory reader."""
+    process = subprocess.Popen(
+        list(command),
+        env=env.copy(),
+        stdin=subprocess.DEVNULL,
+        stdout=stdout if stdout is not None else subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    return RosemarySession(process)
+
+
+def verify_access(session: RosemarySession) -> None:
+    """Fail explicitly if the pinned runtime is not inspectable by Fleasion."""
+    if not session.running:
+        msg = 'Managed Rosemary exited before its memory could be inspected'
+        raise OSError(msg)
+    if not rosemary_memory_ready(session.process.pid):
+        msg = 'Managed Rosemary has no inspectable private memory'
+        raise OSError(msg)
 
 
 def scan_active(
     *, client_random: str, stop: StopToken | None = None
 ) -> dict[str, dict[str, bytes]]:
-    """Recover only matching, cryptographically validated TLS secrets."""
+    """Recover cryptographically validated TLS secrets from the owned process."""
     session = active_session()
     if session is None:
         return {}
     try:
         if stop is not None and stop.is_set():
             return {}
-        return session.channel.secrets_for(client_random)
+        return scan_rosemary(session.process.pid, client_random=client_random, stop=stop)
     except (OSError, ValueError) as exc:
-        # A native scanner failure is not equivalent to a key that has not
-        # appeared yet. It must reach the connection as an explicit failure
-        log_buffer.log('Error', f'Managed Rosemary TLS key extraction failed: {exc}')
+        log_buffer.log('Error', f'Managed Rosemary TLS memory scan failed: {exc}')
         raise

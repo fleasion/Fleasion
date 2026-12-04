@@ -125,3 +125,30 @@ def test_failed_installer_does_not_signal_completion(tmp_path: Path) -> None:
         b'Installer failed!\n'
     )
     assert not probe.completed()
+
+
+def test_player_probe_extracts_updater_guid_from_authentic_roblox_version_response(
+    tmp_path: Path,
+) -> None:
+    """Extract only a validated version GUID from the same live player log."""
+    probe = monitor.PlayerLogProbe(tmp_path)
+    path = tmp_path / '0.747.0.7471481_Player_001_last.log'
+    path.write_bytes(
+        b'2026,Debug [FLog::UpdateController] version response: '
+        b'{"version":"0.749.0.7491426","clientVersionUpload":'
+        b'"version-b1d67a8b6a484cff","bootstrapperVersion":""}\n'
+        b'Update check thread: updateRequired TRUE\n'
+    )
+    found = probe.poll()
+    assert len(found) == 1 and found[0].updating
+    assert found[0].version_guid == 'version-b1d67a8b6a484cff'
+    assert probe.poll()[0].version_guid == 'version-b1d67a8b6a484cff'
+
+
+def test_player_probe_rejects_malformed_version_guid(tmp_path: Path) -> None:
+    probe = monitor.PlayerLogProbe(tmp_path)
+    path = tmp_path / 'test_Player_new_last.log'
+    path.write_bytes(
+        b'"clientVersionUpload":"../../evil"\nUpdate check thread: updateRequired TRUE\n'
+    )
+    assert probe.poll()[0].version_guid is None

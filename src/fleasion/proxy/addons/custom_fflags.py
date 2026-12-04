@@ -4,18 +4,14 @@ from __future__ import annotations
 
 import json
 import os
-import stat
 import sys
 import threading
 import time
 from collections import OrderedDict
-from pathlib import Path
 from typing import Protocol, TypeGuard, cast
+lazy from pathlib import Path
 
 import orjson
-
-if sys.platform == 'darwin':
-    from fleasion.utils.platform_macos import find_roblox_resource_dirs
 
 from fleasion.proxy.client_settings_long_poll import ClientSettingsChangeSignal
 from fleasion.utils import log_buffer
@@ -51,17 +47,10 @@ DYNAMIC_VARIABLE_RELOAD_INTERVAL_FLAG = 'DFIntSecondsBetweenDynamicVariableReloa
 DYNAMIC_VARIABLE_RELOAD_INTERVAL_SECONDS = '0'
 IS_WINDOWS = sys.platform == 'win32'
 WINDOWS_FLAG_CACHE_PATH = LOCAL_APPDATA / 'Temp' / 'Roblox' / 'cache' / 'flag_cache.dat'
-MACOS_CLIENT_SETTINGS_REL = Path('ClientSettings') / 'ClientAppSettings.json'
 CLIENT_SETTINGS_PARSED_CACHE_MAX_ENTRIES = 2
 CLIENT_SETTINGS_PARSED_CACHE_MAX_BODY_BYTES = 8 * 1024 * 1024
 CLIENT_SETTINGS_FAILURE_LOG_INTERVAL_SECONDS = 30.0
 CLIENT_SETTINGS_STALE_SUCCESS_SECONDS = 15.0
-
-
-def _find_macos_resource_dirs() -> list[Path]:
-    if sys.platform != 'darwin':
-        return []
-    return find_roblox_resource_dirs(include_studio=False)
 
 
 def normalize_flag_value(value: object) -> str:
@@ -95,7 +84,7 @@ def normalize_custom_fflags(value: object) -> dict[str, str]:
 
 
 class CustomFFlagModifier:
-    """Merge user-defined flags into Roblox's remote and startup settings."""
+    """Merge custom flags into remote ClientSettings and the Windows startup cache."""
 
     def __init__(
         self,
@@ -103,17 +92,12 @@ class CustomFFlagModifier:
         flag_cache_path: Path | None = None,
         settings_path: Path | None = None,
         reload_settings_from_disk: bool = False,
-        macos_resource_dirs: list[Path] | None = None,
     ) -> None:
         if not _is_custom_fflag_config(config_manager):
             msg = 'Custom FastFlag config is missing its enabled state or flag mapping'
             raise TypeError(msg)
         self.config_manager = config_manager
         self._flag_cache_path = flag_cache_path
-        self._macos_resource_dirs = (
-            list(macos_resource_dirs) if macos_resource_dirs is not None else None
-        )
-        self._macos_seeded_flag_names: set[str] = set()
         self._windows_seeded_flag_names: set[str] = set()
         self._last_fresh_response_flags: tuple[tuple[str, str], ...] | None = None
         self._delivery_generation = 0
@@ -453,148 +437,9 @@ class CustomFFlagModifier:
             )
         return True
 
-    def _macos_client_settings_paths(self) -> list[Path]:
-        """Return live Player ClientSettings files used during macOS startup."""
-        resource_dirs = self._macos_resource_dirs
-        if resource_dirs is None:
-            if sys.platform != 'darwin':
-                return []
-            try:
-                resource_dirs = _find_macos_resource_dirs()
-            except ImportError, OSError:
-                return []
-
-        paths: list[Path] = []
-        for resource_dir in resource_dirs:
-            if not (
-                resource_dir.name == 'Resources'
-                and resource_dir.parent.name == 'Contents'
-                and resource_dir.parent.parent.suffix == '.app'
-            ):
-                continue
-            paths.append(resource_dir / MACOS_CLIENT_SETTINGS_REL)
-        return paths
-
-    @staticmethod
-    def _clear_read_only(path: Path) -> None:
-        """Make a locally-owned Roblox settings file writable for one atomic update."""
-        try:
-            mode = path.stat().st_mode
-            if not mode & stat.S_IWRITE:
-                path.chmod(mode | stat.S_IWRITE)
-        except OSError:
-            pass
-
-    @staticmethod
-    def _load_macos_client_settings(target: Path) -> JsonObject | None:
-        if not target.exists():
-            return {}
-        try:
-            loaded_value: object = json.loads(target.read_text(encoding='utf-8'))
-        except json.JSONDecodeError:
-            log_buffer.log(
-                'CustomFFlags',
-                f'Could not decode macOS ClientSettings file; left unchanged: {target}',
-            )
-            return None
-        loaded = as_json_object(loaded_value)
-        if loaded is None:
-            log_buffer.log(
-                'CustomFFlags',
-                f'macOS ClientSettings root was not an object; left unchanged: {target}',
-            )
-        return loaded
-
-    def _prime_macos_client_settings_path_unchecked(
-        self,
-        target: Path,
-        flags: dict[str, str],
-        stale_names: set[str],
-    ) -> bool:
-        existing = self._load_macos_client_settings(target)
-        if existing is None:
-            return False
-        merged = dict(existing)
-        for name in stale_names:
-            merged.pop(name, None)
-        merged.update(flags)
-        if merged == existing:
-            return False
-
-        original_mode = None
-        if target.exists():
-            original_mode = stat.S_IMODE(target.stat().st_mode)
-            self._clear_read_only(target)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        temporary = target.with_name(f'.{target.name}.fleasion-{os.getpid()}.tmp')
-        try:
-            temporary.write_text(json.dumps(merged, indent=2), encoding='utf-8')
-            if original_mode is not None:
-                temporary.chmod(original_mode)
-            temporary.replace(target)
-        finally:
-            temporary.unlink(missing_ok=True)
-        return True
-
-    def _prime_macos_client_settings_path(
-        self,
-        target: Path,
-        flags: dict[str, str],
-        stale_names: set[str],
-    ) -> bool:
-        try:
-            return self._prime_macos_client_settings_path_unchecked(
-                target,
-                flags,
-                stale_names,
-            )
-        except (OSError, UnicodeDecodeError, TypeError, ValueError) as exc:
-            log_buffer.log(
-                'CustomFFlags',
-                f'Failed to seed macOS ClientSettings file {target}: {exc}',
-            )
-            return False
-
-    def prime_macos_client_settings(self) -> bool:
-        """Seed custom flags into Player's local macOS startup settings."""
-        paths = self._macos_client_settings_paths()
-        if not paths:
-            return False
-
-        enabled = self.is_enabled()
-        flags = self.runtime_flags() if enabled else {}
-        desired_names = set(flags)
-        saved_names: set[str] = set()
-        if not self.custom_flags_enabled():
-            self._refresh_settings_from_disk()
-            saved_flags = (
-                self._disk_flags
-                if self._disk_flags is not None
-                else self.config_manager.custom_fflags
-            )
-            saved_names = set(normalize_custom_fflags(saved_flags))
-            saved_names.add(DYNAMIC_VARIABLE_RELOAD_INTERVAL_FLAG)
-        stale_names = (self._macos_seeded_flag_names | saved_names) - desired_names
-        updated_paths = sum(
-            self._prime_macos_client_settings_path(target, flags, stale_names) for target in paths
-        )
-
-        self._macos_seeded_flag_names = desired_names
-        if updated_paths:
-            log_buffer.log(
-                'CustomFFlags',
-                f'Pre-seeded macOS Roblox ClientSettings with {len(flags)} '
-                f'custom FastFlag(s) into {updated_paths} Player file(s)',
-            )
-        return bool(updated_paths)
-
     def prime_startup_flag_cache(self) -> bool:
-        """Seed the platform-specific local flag source used before networking."""
-        # Explicit resource-dir injection is also the cross-platform test and
-        # helper contract for macOS; it must take precedence over the host OS.
-        if self._macos_resource_dirs is not None or sys.platform == 'darwin':
-            return self.prime_macos_client_settings()
-        return self.prime_windows_flag_cache()
+        """Seed only the Windows flag cache; other platforms use proxy delivery."""
+        return self.prime_windows_flag_cache() if IS_WINDOWS else False
 
     @staticmethod
     def body_carries_signature(

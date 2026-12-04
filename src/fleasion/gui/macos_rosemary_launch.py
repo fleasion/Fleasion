@@ -9,10 +9,9 @@ from PySide6.QtCore import QObject, Signal, Slot
 from PySide6.QtWidgets import QMessageBox, QWidget
 
 from fleasion.localization import tr
-from fleasion.utils import macos_rosemary_gate, platform_macos
+from fleasion.utils import macos_rosemary_gate, macos_rosemary_updates, platform_macos
 from fleasion.utils.logging import log_buffer
 from fleasion.utils.macos_rosemary_installer import (
-    PINNED_BUILD,
     PinnedRuntimeError,
     host_arch,
     install_root,
@@ -82,8 +81,9 @@ class ManagedRobloxLaunch(QObject):
                 tr('macos_rosemary.proxy_missing'),
             )
             return
-        if installed_binary() is None:
-            if not PINNED_BUILD.available:
+        selected = macos_rosemary_updates.selected_build()
+        if installed_binary(selected) is None:
+            if not selected.available:
                 QMessageBox.warning(
                     self._window,
                     tr('macos_rosemary.title'),
@@ -95,9 +95,9 @@ class ManagedRobloxLaunch(QObject):
                 tr('macos_rosemary.consent_title'),
                 tr(
                     'macos_rosemary.consent_message',
-                    source=PINNED_BUILD.source_commit,
-                    url=release_url(PINNED_BUILD, host_arch()),
-                    destination=install_root(),
+                    source=selected.source_commit,
+                    url=release_url(selected, host_arch()),
+                    destination=install_root(selected),
                 ),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,

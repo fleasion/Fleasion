@@ -116,25 +116,27 @@ def test_startup_cache_is_cleaned_when_saved_toggle_is_already_off(tmp_path: Pat
     assert json.loads(settings_path.read_text(encoding='utf-8')) == settings
 
 
-def test_macos_preserves_upstream_ca_flag_with_user_flags_off(tmp_path: Path) -> None:
-    resources = tmp_path / 'Roblox.app' / 'Contents' / 'Resources'
-    settings_path = resources / 'ClientSettings' / 'ClientAppSettings.json'
+def test_macos_custom_flags_leave_local_client_settings_untouched(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(custom_fflags_module, 'IS_WINDOWS', False)
+    settings_path = tmp_path / 'Roblox.app' / 'Contents' / 'Resources' / 'ClientSettings' / 'ClientAppSettings.json'
     settings_path.parent.mkdir(parents=True)
-    settings_path.write_text(
-        json.dumps({'FFlagExample': 'True', EMBEDDED_CA_FLAG: 'True', 'Unrelated': 'kept'}),
-        encoding='utf-8',
-    )
+    original = {'FFlagExample': 'True', EMBEDDED_CA_FLAG: 'True', 'Unrelated': 'kept'}
+    settings_path.write_text(json.dumps(original), encoding='utf-8')
+    before = settings_path.read_bytes()
     modifier = CustomFFlagModifier(
         SimpleNamespace(custom_fflags_enabled=False, custom_fflags={'FFlagExample': 'True'}),
-        macos_resource_dirs=[resources],
     )
 
-    assert modifier.prime_startup_flag_cache()
-    assert json.loads(settings_path.read_text(encoding='utf-8')) == {
-        EMBEDDED_CA_FLAG: 'True',
-        'Unrelated': 'kept',
-    }
     assert not modifier.prime_startup_flag_cache()
+    assert settings_path.read_bytes() == before
+    # The proxy's response modifier must preserve Roblox's upstream CA choice.
+    payload = {'applicationSettings': {EMBEDDED_CA_FLAG: 'True'}}
+    response = modifier.modify_response(
+        '/v2/settings/application/PCDesktopClient', json.dumps(payload).encode()
+    )
+    assert json.loads(response) == payload
 
 
 @pytest.mark.parametrize('platform', ['darwin', 'linux'])

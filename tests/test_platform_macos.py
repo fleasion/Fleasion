@@ -1,8 +1,10 @@
 import json
+import subprocess
 import sys
 import threading
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Never, Protocol, cast
 
 import pytest
@@ -175,6 +177,87 @@ def test_macos_cache_cleanup_preserves_flag_catalog(
     assert catalog.read_text(encoding='utf-8') == 'keep flags'
     assert (downloads / 'keep.dat').exists()
     assert not converted.exists()
+
+
+def test_macos_cache_clear_terminates_managed_rosemary_before_deletion(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Clear Cache terminates an owned Rosemary guest before deleting storage."""
+    storage = tmp_path / 'rbx-storage.db'
+    storage.write_bytes(b'live-storage')
+    cache = tmp_path / 'cache'
+    cache.mkdir()
+    (cache / 'object').write_bytes(b'cached-object')
+    order: list[str] = []
+
+    class ManagedProcess:
+        def wait(self, *, timeout: float) -> int:
+            assert timeout > 0
+            order.append('wait-for-managed-exit')
+            assert storage.read_bytes() == b'live-storage'
+            return 0
+
+    monkeypatch.setattr(platform_macos, 'STORAGE_DB', storage)
+    monkeypatch.setattr(platform_macos, 'STORAGE_DB_GDK', tmp_path / 'gdk' / 'rbx-storage.db')
+    monkeypatch.setattr(platform_macos, 'APP_CACHE_DIR', cache)
+    monkeypatch.setattr(platform_macos, 'active_managed_rosemary_session',
+                        lambda: SimpleNamespace(process=ManagedProcess()))
+    def terminate_managed(*, terminate: bool) -> None:
+        if terminate:
+            order.append('terminate-managed')
+
+    monkeypatch.setattr(platform_macos, 'shutdown_managed_rosemary_session', terminate_managed)
+    monkeypatch.setattr(platform_macos, 'is_roblox_running', lambda: False)
+    notes = platform_macos.delete_cache()
+    assert order == ['terminate-managed', 'wait-for-managed-exit']
+    assert notes[0] == 'Fleasion-managed Roblox is running, terminating...'
+    assert 'Fleasion-managed Roblox terminated successfully' in notes
+    assert 'Storage database deleted successfully' in notes
+    assert not storage.exists() and not (cache / 'object').exists()
+
+
+def test_macos_cache_clear_aborts_if_managed_guest_cannot_exit(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Never delete live guest storage if termination fails."""
+    storage = tmp_path / 'rbx-storage.db'
+    storage.write_bytes(b'live-storage')
+
+    class ManagedProcess:
+        def wait(self, *, timeout: float) -> None:
+            raise subprocess.TimeoutExpired('rosemary', timeout)
+
+    monkeypatch.setattr(platform_macos, 'STORAGE_DB', storage)
+    monkeypatch.setattr(platform_macos, 'active_managed_rosemary_session',
+                        lambda: SimpleNamespace(process=ManagedProcess()))
+    def terminate_managed(*, terminate: bool) -> None:
+        assert terminate
+
+    monkeypatch.setattr(platform_macos, 'shutdown_managed_rosemary_session', terminate_managed)
+    monkeypatch.setattr(platform_macos, 'is_roblox_running',
+                        lambda: pytest.fail('Should abort before deleting any cache'))
+    notes = platform_macos.delete_cache()
+    assert notes[-1] == 'Cache deletion aborted'
+    assert storage.read_bytes() == b'live-storage'
+
+
+def test_macos_cache_clear_proceeds_with_no_managed_guest(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    storage = tmp_path / 'rbx-storage.db'
+    storage.write_bytes(b'old-storage')
+    cache = tmp_path / 'cache'
+    cache.mkdir()
+    (cache / 'object').write_bytes(b'old-object')
+    monkeypatch.setattr(platform_macos, 'STORAGE_DB', storage)
+    monkeypatch.setattr(platform_macos, 'STORAGE_DB_GDK', tmp_path / 'gdk' / 'rbx-storage.db')
+    monkeypatch.setattr(platform_macos, 'APP_CACHE_DIR', cache)
+    monkeypatch.setattr(platform_macos, 'active_managed_rosemary_session', lambda: None)
+    monkeypatch.setattr(platform_macos, 'is_roblox_running', lambda: False)
+    notes = platform_macos.delete_cache()
+    assert not storage.exists()
+    assert not (cache / 'object').exists()
+    assert 'Storage database deleted successfully' in notes
 
 
 def test_terminate_roblox_requests_app_bundle_quit_before_signal(

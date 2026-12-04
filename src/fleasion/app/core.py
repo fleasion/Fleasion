@@ -109,6 +109,7 @@ from fleasion.utils.qt_diagnostics import install_qt_message_logging
 from fleasion.utils.yama_ptrace import read_ptrace_scope, set_warning_callback
 from fleasion.widgets.style import ButtonOrderStyle
 lazy from fleasion.app.dialogs.macos_rosemary_notice import show_macos_rosemary_notice
+lazy from fleasion.gui.macos_rosemary_updates import start_rosemary_update_check
 lazy from fleasion.modifications.macos_bootstrapper_bridge import MacBootstrapperBridge
 lazy from fleasion.utils import (
     linux_proxy_helper,
@@ -930,6 +931,10 @@ def run_application() -> None:
             show_macos_rosemary_notice(config_manager, visible_parent_widget())
 
         QTimer.singleShot(3500, _show_macos_rosemary_notice)
+
+    # Check optional Rosemary updates once on normal macOS startup, never at Roblox launch
+    if sys.platform == 'darwin' and not suppress_dashboard:
+        start_rosemary_update_check(app)
 
     # Run application
     sys.exit(app.exec())

@@ -18,20 +18,25 @@ from urllib.parse import urlsplit
 
 from fleasion.utils.paths import CONFIG_DIR
 
-PINNED_UPSTREAM_BASE = '04cc76cd4c73e492ac3e780903c078d3b6115a63'
-PINNED_RELEASE_TAG = 'fleasion-rosemary-v1'
-# Pinned to the published fleasion-rosemary-v1 prerelease assets
-PINNED_SOURCE_COMMIT = '7ea9941de8a0ea4435189d1f24159d707187d21f'
+# Known-good default Rosemary revision bundled with this Fleasion build
+# Signed opt-in runtime updates can override this fallback at startup
+PINNED_UPSTREAM_BASE = '844e35720c769129268b63b0708476c7fa641d0e'
+PINNED_SOURCE_COMMIT = PINNED_UPSTREAM_BASE
+# Private release identifier; the human-facing release name is 'fleasion-rosemary'
+PINNED_RELEASE_TAG = f'fleasion-rosemary-{PINNED_SOURCE_COMMIT[:12]}'
+# GitHub Actions source candidate run ID; prevents signed-update downgrades
+PINNED_RELEASE_GENERATION = 47417225294
 PINNED_ARCHIVE_SHA256: dict[str, str] = {
-    'arm64': '630928fe9848120fa57c1745c0e664604b8c289962c381dc9afc0ca105e65b49',
-    'x86_64': 'e1c3ce9b317f8cbede02b4af624bfce21286347b9e86905b3eb4a938ae97adb1',
+    'arm64': '7c0714dcb3264e567ce79bb115b44b34a772f4f08e517aeefa06334eda5259e8',
+    'x86_64': '8f511fa716193684cd4dcc6cbd74d652fc491d099cf5ecc9f06a6d8632bdf899',
 }
 PINNED_MANIFEST_SHA256: dict[str, str] = {
-    'arm64': '3140c65340d8e74c309d6ff5e669acb129be858726810fd4a4c6290692343c99',
-    'x86_64': 'ef2c6a3ec8711bf4ea087a101779a5b795f8f2727e56acef60920735ec9949f2',
+    'arm64': 'f0c0934effa31a31344c23c5ab37b922f81e3fd818cd405f9d4a29ada1cc002a',
+    'x86_64': '5f516e554c9384eebfc91ad1e0d7425ce0d58c71393fa9338f232b54d8412ac3',
 }
 
-_REPO_RELEASES = 'https://github.com/Spencer0187/rosemary/releases/download'
+_REPO_RELEASES = 'https://github.com/fleasion/Fleasion/releases/download'
+
 _REQUIRED_FILES = frozenset(
     {
         'Rosemary/bin/rosemary',
@@ -142,6 +147,8 @@ def _validated_manifest(root: Path, pin: PinnedBuild, arch: str) -> Path:
             ('arch', arch),
             ('source_commit', pin.source_commit),
             ('upstream_base', pin.upstream_base),
+            ('get_task_allow', True),
+            ('metal_backend', 'native'),
         )
     ):
         msg = 'Pinned Rosemary source revision or architecture differs from the expected build'

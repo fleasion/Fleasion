@@ -3,18 +3,21 @@
 from __future__ import annotations
 
 import os
+import plistlib
+import re
 import signal
 import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from fleasion.utils import (
     macos_rosemary_gate,
     macos_rosemary_installer,
     macos_rosemary_memory,
     macos_rosemary_update_monitor,
+    macos_rosemary_updates,
     platform_macos,
 )
 from fleasion.utils.logging import log_buffer
@@ -33,6 +36,8 @@ _MANAGED_SETTLE_SECONDS = 8.0
 _STABLE_STARTUP_SECONDS = 4.0
 _NATIVE_RELAUNCH_DELAY = 8.0
 _NATIVE_MAX_LAUNCHES = 3
+_NATIVE_INSTALLER_TIMEOUT = 120
+_VERSION_GUID = re.compile(r'version-[0-9a-f]{16}\Z')
 _PROXY_TIMEOUT = 25.0
 _STARTUP_TIMEOUT = 25.0
 _LOCAL_EXCLUSIONS = 'localhost,127.0.0.1,::1'
@@ -57,10 +62,10 @@ def _native_installer_running() -> bool:
 
 
 def _launch_native_player(app: Path) -> None:
-    """Launch the untouched installed Roblox bundle through LaunchServices."""
+    """Launch official Roblox in the same production channel as the managed guest."""
     try:
         result = subprocess.run(
-            ['/usr/bin/open', '-a', str(app)],
+            ['/usr/bin/open', '-a', str(app), '--args', '--channel', 'production'],
             capture_output=True,
             check=False,
             timeout=15,
@@ -73,17 +78,118 @@ def _launch_native_player(app: Path) -> None:
         raise ManagedLaunchError(msg)
 
 
-def _native_update_handoff(app: Path, *, announce: Callable[[str], None] | None = None) -> None:
-    """Let native Roblox update until its own new player reports no pending update."""
+def _installed_bundle_revision(app: Path) -> str | None:
+    """Read the version installed on disk, without querying Roblox services."""
+    try:
+        with (app / 'Contents/Info.plist').open('rb') as source:
+            bundle: object = plistlib.load(source)
+        if not isinstance(bundle, dict):
+            return None
+        properties = cast('dict[str, object]', bundle)
+        revision = properties.get('CFBundleVersion')
+        return str(revision) if isinstance(revision, str | int) and revision else None
+    except OSError, ValueError, TypeError, plistlib.InvalidFileException:
+        return None
+
+
+def _is_signed_installed_bundle(app: Path) -> bool:
+    """Accept a new Player only if its on-disk code signature validates."""
+    try:
+        result = subprocess.run(
+            ['/usr/bin/codesign', '--verify', '--strict', str(app)],
+            capture_output=True,
+            check=False,
+            timeout=20,
+        )
+    except OSError, subprocess.TimeoutExpired:
+        return False
+    else:
+        return result.returncode == 0
+
+
+def _run_official_native_installer(app: Path, version_guid: str, previous_revision: str) -> None:
+    """Run Roblox's signed installer for the version requested by Roblox itself."""
+    if not _VERSION_GUID.fullmatch(version_guid):
+        msg = 'Roblox updater supplied an invalid version GUID'
+        raise ManagedLaunchError(msg)
+    executable = (
+        app / 'Contents/MacOS/RobloxPlayerInstaller.app/Contents/MacOS/RobloxPlayerInstaller'
+    )
+    if not executable.is_file():
+        msg = 'Official Roblox Player installer is missing'
+        raise ManagedLaunchError(msg)
+    try:
+        verified = subprocess.run(
+            ['/usr/bin/codesign', '--verify', '--strict', str(executable)],
+            capture_output=True,
+            check=False,
+            timeout=20,
+        )
+        identity = subprocess.run(
+            ['/usr/bin/codesign', '-dv', '--verbose=2', str(executable)],
+            capture_output=True,
+            check=False,
+            timeout=20,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        msg = 'Could not verify the official Roblox installer signature'
+        raise ManagedLaunchError(msg) from exc
+    if (
+        verified.returncode != 0
+        or identity.returncode != 0
+        or b'TeamIdentifier=2CFABCH843' not in identity.stderr
+    ):
+        msg = 'Roblox installer is not signed by the expected Roblox developer'
+        raise ManagedLaunchError(msg)
+    log_buffer.log('Launcher', f'Starting official native Roblox installer for {version_guid}')
+    try:
+        installed = subprocess.run(
+            [str(executable), '-VersionGuid', version_guid],
+            capture_output=True,
+            check=False,
+            timeout=_NATIVE_INSTALLER_TIMEOUT,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        msg = 'Official native Roblox installer failed to complete'
+        raise ManagedLaunchError(msg) from exc
+    if installed.returncode != 0:
+        msg = (
+            'Official native Roblox installer exited unsuccessfully: '
+            + installed.stderr.decode(errors='replace')[-300:]
+        )
+        raise ManagedLaunchError(msg)
+    current = _installed_bundle_revision(app)
+    if current is None or current == previous_revision or not _is_signed_installed_bundle(app):
+        msg = 'Official installer finished without installing a new signed Roblox build'
+        raise ManagedLaunchError(msg)
+    log_buffer.log(
+        'Launcher', f'Official native Roblox installer installed verified build {current}'
+    )
+
+
+def _native_update_handoff(
+    app: Path,
+    *,
+    announce: Callable[[str], None] | None = None,
+    previous_revision: str | None = None,
+    target_version_guid: str | None = None,
+) -> None:
+    """Let native Roblox update until its new signed Player reports no pending update."""
     if announce:
         announce('Roblox requested an update; running its native updater...')
     log_buffer.log('Launcher', 'Managed Rosemary requested an update; handing off to native Roblox')
+    previous_revision = previous_revision or _installed_bundle_revision(app)
+    if previous_revision is None:
+        msg = 'Cannot read the installed Roblox revision before its native update'
+        raise ManagedLaunchError(msg)
     # A Rosemary-launched guest can spawn a native player before the handoff
     if platform_macos.is_roblox_running() and (
         not platform_macos.terminate_roblox() or not platform_macos.wait_for_roblox_exit(10)
     ):
         msg = 'Could not close the native Roblox spawned during the update transition'
         raise ManagedLaunchError(msg)
+    if target_version_guid is not None:
+        _run_official_native_installer(app, target_version_guid, previous_revision)
     deadline = time.monotonic() + _UPDATE_TIMEOUT
     attempted = 0
     probe = macos_rosemary_update_monitor.PlayerLogProbe()
@@ -105,17 +211,9 @@ def _native_update_handoff(app: Path, *, announce: Callable[[str], None] | None 
         native_running = platform_macos.is_roblox_running()
         installer_seen |= installer_active
         update_requested |= any(state.updating or state.updater_started for state in logs)
-        if installer_probe.completed() and not installer_active:
-            if native_running and (
-                not platform_macos.terminate_roblox() or not platform_macos.wait_for_roblox_exit(10)
-            ):
-                msg = 'Could not close Roblox after its official installer completed'
-                raise ManagedLaunchError(msg)
-            if _native_installer_running():
-                msg = 'The native installer restarted during the completed update handoff'
-                raise ManagedLaunchError(msg)
-            log_buffer.log('Launcher', 'Native Roblox installer finished; relaunching in Rosemary')
-            return
+        # Successful extraction may leave /Applications/Roblox.app unchanged
+        # Wait for the actual installed bundle to advance, not just this marker
+        installer_seen |= installer_probe.completed()
         if (
             latest is not None
             and latest.current
@@ -126,6 +224,14 @@ def _native_update_handoff(app: Path, *, announce: Callable[[str], None] | None 
             if stable_log != latest.path:
                 stable_at, stable_log = now, latest.path
             if stable_at is not None and now - stable_at >= _STABLE_STARTUP_SECONDS:
+                installed_revision = _installed_bundle_revision(app)
+                if (
+                    installed_revision is None
+                    or installed_revision == previous_revision
+                    or not _is_signed_installed_bundle(app)
+                ):
+                    time.sleep(0.25)
+                    continue
                 if not platform_macos.terminate_roblox() or not platform_macos.wait_for_roblox_exit(
                     10
                 ):
@@ -135,7 +241,9 @@ def _native_update_handoff(app: Path, *, announce: Callable[[str], None] | None 
                     msg = 'The native Roblox installer restarted during handoff'
                     raise ManagedLaunchError(msg)
                 log_buffer.log(
-                    'Launcher', 'Native Roblox reported no pending update; relaunching Rosemary'
+                    'Launcher',
+                    f'Native Roblox installed verified revision {installed_revision} '
+                    'and reported no pending update; relaunching Rosemary',
                 )
                 return
         else:
@@ -166,15 +274,19 @@ def _managed_updater_requested(
     app: Path,
     probe: macos_rosemary_update_monitor.PlayerLogProbe,
 ) -> bool:
-    """Wait for Roblox's real update decision, or its trusted installer process."""
+    """Act on Roblox's real update decision, not guest installer timing."""
     deadline = time.monotonic() + _MANAGED_PROBE_TIMEOUT
     current_since: float | None = None
     exited_since: float | None = None
     while time.monotonic() < deadline:
         logs = probe.poll()
-        updates = [log for log in logs if log.updater_started]
+        updates = [log for log in logs if log.updating or log.updater_started]
         if updates:
-            log_buffer.log('Launcher', f'Roblox requested an updater in {updates[-1].path.name}')
+            log_buffer.log(
+                'Launcher',
+                f'Roblox reported a required update in {updates[-1].path.name}; '
+                'handing off to the official native installer',
+            )
             return True
         installer_running = macos_rosemary_update_monitor.managed_installer_running(runtime, app)
         if installer_running and not session.running:
@@ -250,7 +362,7 @@ def managed_prefix_directory() -> Path:
 def ensure_managed_prefix(
     runtime_executable: Path, *, announce: Callable[[str], None] | None = None
 ) -> None:
-    """Provision Rosemary's verified Darwin base before the IPC startup deadline."""
+    """Provision Rosemary's verified Darwin base before launching the player."""
     prefix = managed_prefix_directory()
     if announce:
         announce('Preparing the isolated Rosemary prefix and verified MiniDarwin base...')
@@ -277,6 +389,21 @@ def ensure_managed_prefix(
         detail = result.stderr.decode(errors='replace')[-500:].strip()
         msg = f'Rosemary prefix preparation failed: {detail}'
         raise ManagedLaunchError(msg)
+    try:
+        verified = subprocess.run(
+            [str(runtime_executable), 'prefix', 'verify', str(prefix)],
+            env=env,
+            capture_output=True,
+            check=False,
+            timeout=600,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        msg = 'Could not verify the integrity of the managed Rosemary prefix'
+        raise ManagedLaunchError(msg) from exc
+    if verified.returncode:
+        detail = verified.stderr.decode(errors='replace')[-500:].strip()
+        msg = f'Managed Rosemary prefix failed integrity verification: {detail}'
+        raise ManagedLaunchError(msg)
 
 
 def _rosemary_environment(proxy_url: str, *, runtime_executable: Path) -> dict[str, str]:
@@ -292,7 +419,7 @@ def _rosemary_environment(proxy_url: str, *, runtime_executable: Path) -> dict[s
             # The first-run installer consent also covers the verified MiniDarwin base.
             'ROSEMARY_PREFIX_SETUP': 'download',
             'ROSEMARY_BUNDLED': '1',
-            'FLEASION_MANAGED_ROSEMARY': '1',
+            'ROSEMARY_METAL_BACKEND': 'native',
             'ROSEMARY_VULKAN_LIBRARY': str(
                 runtime_executable.parent.parent / 'lib' / 'libMoltenVK.dylib'
             ),
@@ -310,9 +437,9 @@ def _check_managed_session(
     app: Path,
     probe: macos_rosemary_update_monitor.PlayerLogProbe,
 ) -> bool:
-    """Accept an early closed IPC only when Roblox demonstrably started updating."""
+    """Probe external memory access, allowing a confirmed native updater handoff."""
     try:
-        session.channel.ping()
+        macos_rosemary_memory.verify_access(session)
     except OSError:
         if not any(log.updater_started for log in probe.poll()) and not (
             not session.running
@@ -356,10 +483,18 @@ def launch_managed(
         raise ManagedLaunchError(msg)
     if announce:
         announce('Verifying the pinned Rosemary runtime...')
-    executable = macos_rosemary_installer.install_pinned_runtime()
+    selected = macos_rosemary_updates.selected_build()
+    if selected == macos_rosemary_installer.PINNED_BUILD:
+        executable = macos_rosemary_installer.install_pinned_runtime()
+    else:
+        executable = macos_rosemary_installer.install_pinned_runtime(selected)
     app = _ROBLOX_APP
     if not (app / 'Contents/MacOS/RobloxPlayer').is_file():
         msg = f'Roblox is not installed at {app}'
+        raise ManagedLaunchError(msg)
+    original_revision = _installed_bundle_revision(app)
+    if original_revision is None:
+        msg = 'Could not read the installed Roblox version before its managed launch'
         raise ManagedLaunchError(msg)
     ensure_managed_prefix(executable, announce=announce)
     if platform_macos.is_roblox_running() and (
@@ -390,7 +525,7 @@ def launch_managed(
         if launch_uri is not None:
             # Pass directly to Rosemary's guest; never invoke the host URL handler
             command.extend(('-protocolString', launch_uri))
-        session = macos_rosemary_memory.launch_with_private_memory(
+        session = macos_rosemary_memory.launch_managed_process(
             command,
             env=_rosemary_environment(proxy_url, runtime_executable=executable),
         )
@@ -405,6 +540,16 @@ def launch_managed(
                 'Launcher', f'Managed macOS Rosemary Roblox launched (PID {session.process.pid})'
             )
             return session
+        # Capture the official version GUID before terminating the old guest
+        # The Player's own update log supplies this, not an extra version API request
+        target_version_guid = next(
+            (
+                entry.version_guid
+                for entry in reversed(probe.poll())
+                if entry.updating and entry.version_guid is not None
+            ),
+            None,
+        )
         _stop_owned_updating_guest(session, executable, app)
         if not update_requested:
             msg = 'Rosemary exited after its update check'
@@ -414,6 +559,23 @@ def launch_managed(
                 'Roblox still requests an update after native installation; refusing an update loop'
             )
             raise ManagedLaunchError(msg)
-        _native_update_handoff(app, announce=announce)
+        installed_revision = _installed_bundle_revision(app)
+        if (
+            installed_revision is not None
+            and installed_revision != original_revision
+            and _is_signed_installed_bundle(app)
+        ):
+            log_buffer.log(
+                'Launcher',
+                f'Guest updater already installed signed Roblox revision {installed_revision}; '
+                'relaunching Rosemary without a redundant native update',
+            )
+            continue
+        _native_update_handoff(
+            app,
+            announce=announce,
+            previous_revision=original_revision,
+            target_version_guid=target_version_guid,
+        )
     msg = 'The managed Roblox update handoff exhausted its retry budget'
     raise ManagedLaunchError(msg)

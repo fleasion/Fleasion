@@ -54,6 +54,7 @@ def test_timed_modal_cannot_be_skipped_or_dismissed_before_ack(
     body = dialog.findChild(QLabel, 'MacOSRosemaryNoticeBody')
     assert body is not None
     assert 'Launch Roblox with Fleasion' in body.text()
+    assert 'EXPERIMENTAL' in body.text()
     assert body.isVisible()
     heading = dialog.findChild(QLabel, 'MacOSRosemaryNoticeHeadline')
     assert heading is not None
