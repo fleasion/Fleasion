@@ -803,13 +803,13 @@ def running_rosemary_studios(*, proc_root: Path = Path('/proc')) -> tuple[int, .
     return tuple(sorted(studio_pids))
 
 
-def rosemary_guest_home(  # ruff: ignore[too-many-return-statements]
+def rosemary_prefix_configuration(  # ruff: ignore[too-many-return-statements]
     installation: LinuxClientInstallation,
     *,
     prefix_path: str | Path | None = None,
     environ: Mapping[str, str] | None = None,
-) -> Path | None:
-    """Resolve Nutmeg's macOS guest home without executing guest code.
+) -> tuple[Path, bool] | None:
+    """Resolve the selected Rosemary prefix and whether it uses the host home.
 
     Invalid persisted configuration fails closed rather than guessing a
     different prefix for destructive cache operations.
@@ -828,39 +828,47 @@ def rosemary_guest_home(  # ruff: ignore[too-many-return-statements]
         mode = environment.get('ROSEMARY_PREFIX_HOME')
         if mode not in {None, '', 'host', 'prefix'}:
             return None
-        return home if mode == 'host' else root / 'prefix/root/Users' / home.name
+        return root / 'prefix', mode == 'host'
     xdg_config = environment.get('XDG_CONFIG_HOME', '')
     config_dir = (
         Path(xdg_config) if xdg_config and Path(xdg_config).is_absolute() else home / '.config'
     )
-    config_path = config_dir / 'nutmeg' / 'config.json'
-    settings: dict[str, object] = {}
-    try:
-        raw_settings: object = json.loads(config_path.read_text(encoding='utf-8'))
-        if not isinstance(raw_settings, dict):
-            return None
-        settings = cast('dict[str, object]', raw_settings)
-    except FileNotFoundError:
-        pass
-    except OSError, UnicodeDecodeError, ValueError:
-        return None
-
     xdg_data = environment.get('XDG_DATA_HOME', '')
     data_home = (
         Path(xdg_data) if xdg_data and Path(xdg_data).is_absolute() else home / '.local/share'
     )
-    prefix = data_home / 'nutmeg' / 'prefix'
+    settings: dict[str, object] = {}
     if _quadra_is_bundle(installation.app_bundle, home):
         settings = _quadra_settings(home, environment)
         if settings.get('prefix') == 'Rosemary default' and not prefix_path:
             return None
-        prefix = data_home / 'quadra' / 'prefix'
+        prefix = data_home / 'quadra/prefix'
+    elif (
+        installation.app_bundle is None
+        or installation.desktop_launcher
+        or installation.app_bundle.is_relative_to(home / '.local/share/nutmeg/versions')
+    ):
+        prefix = data_home / 'nutmeg' / 'prefix'
+        config_path = config_dir / 'nutmeg' / 'config.json'
+        try:
+            raw_settings: object = json.loads(config_path.read_text(encoding='utf-8'))
+            if not isinstance(raw_settings, dict):
+                return None
+            settings = cast('dict[str, object]', raw_settings)
+        except FileNotFoundError:
+            pass
+        except OSError, UnicodeDecodeError, ValueError:
+            return None
+    else:
+        prefix = data_home / 'rosemary/prefixes/default'
     configured_prefix = (
         prefix_path or environment.get('ROSEMARY_PREFIX') or settings.get('prefix_path')
     )
     if configured_prefix:
         candidate = (
-            Path(configured_prefix).expanduser() if isinstance(configured_prefix, str) else None
+            Path(configured_prefix).expanduser()
+            if isinstance(configured_prefix, (str, Path))
+            else None
         )
         if candidate is None or not candidate.is_absolute():
             return None
@@ -868,9 +876,24 @@ def rosemary_guest_home(  # ruff: ignore[too-many-return-statements]
     guest_home_mode = environment.get('ROSEMARY_PREFIX_HOME') or settings.get('prefix_home')
     if guest_home_mode not in {None, '', 'host', 'prefix'}:
         return None
-    if guest_home_mode == 'host':
-        return home
-    return prefix / 'root' / 'Users' / home.name
+    return prefix, guest_home_mode == 'host'
+
+
+def rosemary_guest_home(
+    installation: LinuxClientInstallation,
+    *,
+    prefix_path: str | Path | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> Path | None:
+    """Resolve the selected macOS guest home without executing guest code."""
+    configuration = rosemary_prefix_configuration(
+        installation, prefix_path=prefix_path, environ=environ
+    )
+    if configuration is None:
+        return None
+    prefix, host_home = configuration
+    home = installation.paths.home
+    return home if host_home else prefix / 'root' / 'Users' / home.name
 
 
 def _nutmeg_desktop_exists(home: Path, environ: Mapping[str, str]) -> bool:

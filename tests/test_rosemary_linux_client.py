@@ -148,7 +148,9 @@ def test_native_proxy_environment_and_launch_are_scoped(monkeypatch: pytest.Monk
     assert json.loads(config_path.read_text(encoding='utf-8'))['extra_env'] == {}
     assert not (tmp_path / 'proxy-state.json').exists()
     assert platform_linux.launch_as_standard_user('rosemary')
-    assert launches[2][1] == {}
+    assert launches[2][1] == {
+        'ROSEMARY_PREFIX': str(tmp_path / '.local/share/rosemary/prefixes/default')
+    }
 
 
 def test_rosemary_stale_nutmeg_proxy_override_is_restored_on_recovery(
@@ -345,3 +347,38 @@ def test_running_rosemary_launcher_precedes_unrelated_path_binary(tmp_path: Path
         rosemary_binary_path=stale,
     )
     assert configured[0].executable == stale
+
+
+def test_direct_nutmeg_launch_uses_configured_prefix_and_home(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+
+    for name in ('ROSEMARY_PREFIX', 'ROSEMARY_PREFIX_HOME', 'XDG_DATA_HOME', 'XDG_CONFIG_HOME'):
+        monkeypatch.delenv(name, raising=False)
+    bundle = _make_bundle(tmp_path, '.local/share/nutmeg/versions/current/Roblox.app')
+    binary = tmp_path / 'rosemary'
+    config = tmp_path / '.config/nutmeg/config.json'
+    config.parent.mkdir(parents=True)
+    prefix = tmp_path / 'custom'
+    config.write_text(json.dumps({'prefix_path': str(prefix), 'prefix_home': 'host'}))
+    installation = LinuxClientInstallation(
+        ROSEMARY_CLIENT, ROSEMARY_CLIENT.paths(home=tmp_path), binary, bundle,
+        desktop_launcher=True,
+    )
+    monkeypatch.setattr(platform_linux, '_rosemary_prefix_path', None)
+    monkeypatch.setattr(platform_linux, '_active_rosemary_proxy_url', 'http://127.0.0.1:58443')
+    monkeypatch.setattr(platform_linux, 'get_selected_linux_client_installation', lambda: installation)
+    launched: list[dict[str, str]] = []
+    def record_launch(_cmd: list[str], *, extra_env: dict[str, str]) -> None:
+        launched.append(extra_env)
+
+    monkeypatch.setattr(platform_linux, '_standard_user_popen', record_launch)
+    assert platform_linux.launch_as_standard_user('roblox-player:test')
+    assert launched[0]['ROSEMARY_PREFIX'] == str(prefix)
+    assert launched[0]['ROSEMARY_PREFIX_HOME'] == 'host'
+    monkeypatch.setattr(platform_linux, '_rosemary_prefix_path', 'invalid-relative')
+    replay = platform_linux.rosemary_proxy_environment()
+    assert 'ROSEMARY_PREFIX' not in replay
+    assert 'ROSEMARY_PREFIX_HOME' not in replay
+    assert replay['HTTPS_PROXY'] == 'http://127.0.0.1:58443'

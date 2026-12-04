@@ -186,3 +186,68 @@ def test_rosemary_configured_prefix_is_shared_by_cache_and_cookie_discovery(
     assert 'Storage database deleted successfully' in messages
     assert not (storage / 'rbx-storage.db').exists()
     assert (guest_home / 'Library/Cookies/com.roblox.RobloxPlayer.cookies.tsv').exists()
+
+
+def test_rosemary_global_settings_follow_selected_prefix(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from fleasion.modifications.global_settings_manager import GlobalSettingsManager
+
+    _prepare(tmp_path, monkeypatch)
+    first = tmp_path / 'first'
+    second = tmp_path / 'second'
+    for prefix in (first, second):
+        root = prefix / 'root/Users' / tmp_path.name / 'Library/Roblox'
+        root.mkdir(parents=True)
+        (root / 'GlobalBasicSettings_13.xml').write_text(
+            '<roblox><Item class="UserGameSettings"><Properties>'
+            '<int name="FramerateCap">60</int></Properties></Item></roblox>'
+        )
+    monkeypatch.setattr(platform_linux, '_rosemary_prefix_path', str(first))
+    manager = GlobalSettingsManager(tmp_path / 'stash')
+    assert manager.read_framerate_cap() == 60
+    manager.write(9999)
+    assert manager.read_framerate_cap() == 9999
+    assert not manager.refresh_roblox_dirs()
+    manager.restore()
+    assert manager.read_framerate_cap() == 60
+    monkeypatch.setattr(platform_linux, '_rosemary_prefix_path', str(second))
+    assert manager.refresh_roblox_dirs()
+    assert manager.read_framerate_cap() == 60
+    manager.write(144)
+    assert manager.read_framerate_cap() == 144
+    monkeypatch.setattr(platform_linux, '_rosemary_prefix_path', str(first))
+    assert manager.refresh_roblox_dirs()
+    assert manager.read_framerate_cap() == 60
+
+
+def test_standalone_rosemary_default_and_path_override(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dataclasses import replace
+
+    installation = replace(_prepare(tmp_path, monkeypatch), app_bundle=tmp_path / 'RobloxPlayer.app')
+    monkeypatch.setattr(
+        platform_linux, 'get_selected_linux_client_installation', lambda: installation
+    )
+    config = tmp_path / '.config/nutmeg/config.json'
+    config.parent.mkdir(parents=True)
+    config.write_text('{unrelated-invalid-config')
+    default = tmp_path / '.local/share/rosemary/prefixes/default/root/Users' / tmp_path.name
+    assert rosemary_guest_home(installation) == default
+    root = default / 'Library/Roblox'
+    assert platform_linux.find_linux_global_settings_dirs() == []
+    root.mkdir(parents=True)
+    assert platform_linux.find_linux_global_settings_dirs() == [root]
+    custom = tmp_path / 'custom'
+    assert rosemary_guest_home(installation, prefix_path=custom) == (
+        custom / 'root/Users' / tmp_path.name
+    )
+    monkeypatch.setattr(platform_linux, '_rosemary_prefix_path', str(custom))
+    assert platform_linux.find_linux_global_settings_dirs() == []
+    monkeypatch.setenv('ROSEMARY_PREFIX_HOME', 'host')
+    host_root = tmp_path / 'Library/Roblox'
+    host_root.mkdir(parents=True)
+    assert platform_linux.find_linux_global_settings_dirs() == [host_root]
+    monkeypatch.setattr(platform_linux, '_rosemary_prefix_path', 'relative')
+    assert platform_linux.find_linux_global_settings_dirs() == []

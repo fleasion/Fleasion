@@ -839,3 +839,24 @@ def test_sync_does_not_take_over_the_cap_roblox_already_has() -> None:
     manager.sync_saved_global_settings()
 
     assert calls[-1] == ('write', 144)
+
+
+def test_refresh_reapplies_when_only_global_settings_root_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    resources = tmp_path / 'Resources'
+    manager = ModificationManager.__new__(ModificationManager)
+    calls: list[str] = []
+    manager.__dict__['_roblox_dirs'] = [resources]
+    def update_dirs(_dirs: list[Path]) -> None:
+        pass
+
+    manager.__dict__['fflag_manager'] = types.SimpleNamespace(update_roblox_dirs=update_dirs)
+    manager.__dict__['global_settings_manager'] = types.SimpleNamespace(
+        refresh_roblox_dirs=lambda: True
+    )
+    manager.__dict__['reapply_all'] = lambda: calls.append('reapply')
+    monkeypatch.setattr(modifications_manager, '_find_roblox_dirs', lambda: [resources])
+
+    assert manager.refresh_roblox_dirs(reapply_if_changed=True)
+    assert calls == ['reapply']

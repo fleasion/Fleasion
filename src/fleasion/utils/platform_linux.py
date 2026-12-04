@@ -40,6 +40,7 @@ from .linux_clients import (
     get_linux_client,
     read_rosemary_session,
     rosemary_guest_home,
+    rosemary_prefix_configuration,
     running_community_launchers,
     running_installed_cordial_players,
     running_mocktail_players,
@@ -1179,11 +1180,15 @@ def is_sober_resource_dir(path: Path) -> bool:
 def find_linux_global_settings_dirs() -> list[Path]:
     """Return the selected client's data root for Roblox settings XML."""
     installation = get_selected_linux_client_installation()
-    if (
-        installation is None
-        or installation.client.runtime != 'flatpak'
-        or not installation.paths.data_root.exists()
-    ):
+    if installation is None:
+        return []
+    if installation.client.runtime == 'rosemary':
+        guest_home = rosemary_guest_home(installation, prefix_path=_rosemary_prefix_path)
+        if guest_home is None:
+            return []
+        root = guest_home / 'Library' / 'Roblox'
+        return [root] if root.is_dir() else []
+    if installation.client.runtime != 'flatpak' or not installation.paths.data_root.is_dir():
         return []
     return [installation.paths.data_root]
 
@@ -1406,7 +1411,8 @@ def _launch_rosemary_command(installation: LinuxClientInstallation, command: lis
         extra_env=_rosemary_proxy_environment(
             nutmeg_launcher=(
                 Path(command[0]).name == 'gtk-launch' and not installation.quadra_launcher
-            )
+            ),
+            installation=installation if Path(command[0]).name != 'gtk-launch' else None,
         ),
     )
 
@@ -1575,6 +1581,7 @@ def _rosemary_proxy_environment(
     *,
     nutmeg_launcher: bool = False,
     stud_launcher: bool = False,
+    proxy_only: bool = False,
     installation: LinuxClientInstallation | None = None,
 ) -> dict[str, str]:
     if stud_launcher:
@@ -1611,18 +1618,22 @@ def _rosemary_proxy_environment(
         )
         return {'ROSEMARY_ENVIRON': '\n'.join((existing, *guest_lines)).lstrip('\n')}
     launch_environment: dict[str, str] = {}
-    if _rosemary_prefix_path and not nutmeg_launcher:
+    if _rosemary_prefix_path and not nutmeg_launcher and not proxy_only:
         prefix = Path(_rosemary_prefix_path).expanduser()
         if not prefix.is_absolute():
             msg = 'Rosemary prefix override must be an absolute path'
             raise ValueError(msg)
         launch_environment['ROSEMARY_PREFIX'] = str(prefix)
-        selected = get_selected_linux_client_installation()
-        if (
-            selected is not None
-            and rosemary_guest_home(selected, prefix_path=prefix) == selected.paths.home
-        ):
-            launch_environment['ROSEMARY_PREFIX_HOME'] = 'host'
+    if installation is not None and not nutmeg_launcher:
+        configuration = rosemary_prefix_configuration(
+            installation, prefix_path=_rosemary_prefix_path
+        )
+        if configuration is not None:
+            prefix, host_home = configuration
+            # The direct launch must use the same prefix as the settings and cache resolvers
+            launch_environment['ROSEMARY_PREFIX'] = str(prefix)
+            if host_home:
+                launch_environment['ROSEMARY_PREFIX_HOME'] = 'host'
     proxy_url = _active_rosemary_proxy_url
     if not proxy_url:
         return launch_environment
@@ -1686,7 +1697,7 @@ def mocktail_proxy_environment() -> dict[str, str]:
 
 def rosemary_proxy_environment() -> dict[str, str]:
     """Environment for a native Rosemary replay with Fleasion proxy routing."""
-    return _rosemary_proxy_environment()
+    return _rosemary_proxy_environment(proxy_only=True)
 
 
 def _installation_for_client_key(key: str) -> LinuxClientInstallation | None:

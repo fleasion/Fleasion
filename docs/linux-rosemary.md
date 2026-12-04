@@ -97,9 +97,12 @@ user cache is deleted by the regression tests.
 
 In addition to the app bundle and Rosemary executable, Settings now accepts
 an optional Rosemary prefix path. This overrides Nutmeg's saved prefix and
-ROSEMARY_PREFIX for both cookie discovery and cache deletion; a missing or
+ROSEMARY_PREFIX for cookie discovery, cache deletion, and global settings
+(`Library/Roblox/GlobalBasicSettings_13.xml`). Standalone installations use
+Rosemary's standard prefix by default, not Nutmeg's. A missing or
 unverifiable guest cache root causes a clear-cache abort, not a guessed
-deletion. It is particularly important for standalone/non-Nutmeg installations.
+deletion. Direct launches use the resolved prefix and guest home; proxy
+replays preserve the original launch's prefix.
 
 Account Manager's "Use for Fleasion launches" selection on Rosemary does not
 rewrite the guest Player's local cookie. Subsequent selected-account launches

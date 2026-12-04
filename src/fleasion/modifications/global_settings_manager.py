@@ -83,9 +83,11 @@ class GlobalSettingsManager:
         self._stash_dir = stash_dir
         self._user_roblox_dirs = self._find_all_user_roblox_dirs()
 
-    def refresh_roblox_dirs(self) -> None:
-        """Refresh client-scoped settings roots after a Linux selection change."""
+    def refresh_roblox_dirs(self) -> bool:
+        """Refresh settings roots and report whether the targets changed."""
+        previous = set(self._user_roblox_dirs)
         self._user_roblox_dirs = self._find_all_user_roblox_dirs()
+        return previous != set(self._user_roblox_dirs)
 
     @staticmethod
     def _find_all_user_roblox_dirs() -> list[Path]:
@@ -233,6 +235,7 @@ class GlobalSettingsManager:
             self.restore()
             return
 
+        written = 0
         for roblox_dir in self._user_roblox_dirs:
             dst = roblox_dir / GLOBAL_SETTINGS_REL
             stash = _global_settings_stash_path(self._stash_dir, roblox_dir)
@@ -248,7 +251,10 @@ class GlobalSettingsManager:
                     self._set_read_only(stash, read_only=True)
 
             # Record only values actually written, not an attempted update
-            if dst.exists() and self._write_framerate_cap(dst, framerate) and stash.exists():
+            if dst.exists() and self._write_framerate_cap(dst, framerate):
+                written += 1
+                if not stash.exists():
+                    continue
                 # A failed sidecar write makes ownership ambiguous on restore
                 written_path = _written_cap_path(stash)
                 try:
@@ -260,7 +266,7 @@ class GlobalSettingsManager:
 
         log_buffer.log(
             'GlobalSettings',
-            f'Wrote FramerateCap={framerate} to {format_count(self._user_roblox_dirs, "Roblox dir")}',
+            f'Wrote FramerateCap={framerate} to {format_count(written, "Roblox dir")}',
         )
 
     def reset_framerate_cap(self) -> None:

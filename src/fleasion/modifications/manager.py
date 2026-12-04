@@ -1630,13 +1630,13 @@ class ModificationManager(QObject):
         previous = {str(path.resolve()).lower() for path in self._roblox_dirs}
         self._roblox_dirs = _find_roblox_dirs()
         self.fflag_manager.update_roblox_dirs(self._roblox_dirs)
-        self.global_settings_manager.refresh_roblox_dirs()
+        settings_changed = self.global_settings_manager.refresh_roblox_dirs()
         current = {str(path.resolve()).lower() for path in self._roblox_dirs}
         log_buffer.log(
             'Modifications',
             f'Refreshed: {format_count(self._roblox_dirs, "Roblox dir")}',
         )
-        changed = current != previous
+        changed = current != previous or settings_changed
         if changed and reapply_if_changed:
             self.reapply_all()
         return changed

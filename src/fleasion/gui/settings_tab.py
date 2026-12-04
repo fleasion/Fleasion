@@ -1030,7 +1030,8 @@ class SettingsTab(QWidget):
             self._config.rosemary_prefix_path,
         )
         if mod_manager is not None:
-            mod_manager.refresh_roblox_dirs(reapply_if_changed=True)
+            mod_manager.refresh_roblox_dirs()
+            mod_manager.reapply_all()
         if proxy_was_running and proxy_master is not None:
             proxy_master.start()
 
