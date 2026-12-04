@@ -465,14 +465,19 @@ jobs:
           CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
         run: |
           set -euo pipefail
-          branch=rosemary-runtime-index
+          branch=main
+          test "$GITHUB_REF" = "refs/heads/${branch}"
           content_path=rosemary-updates/latest.json
-          if ! gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/${branch}" >/dev/null 2>&1; then
-            gh api -X POST "repos/${GITHUB_REPOSITORY}/git/refs" \
-              -f ref="refs/heads/${branch}" -f sha="$GITHUB_SHA" >/dev/null
+          # A missing file is normal at first publication; gh prints its 404
+          # JSON response even with --jq, which must not be treated as a SHA
+          previous_sha=''
+          if gh api "repos/${GITHUB_REPOSITORY}/contents/${content_path}?ref=${branch}" \
+              --jq '.sha' > previous-sha.txt 2> previous-sha-error.txt; then
+            previous_sha=$(cat previous-sha.txt)
+          elif ! grep -q 'HTTP 404' previous-sha-error.txt; then
+            cat previous-sha-error.txt >&2
+            exit 1
           fi
-          previous_sha=$(gh api "repos/${GITHUB_REPOSITORY}/contents/${content_path}?ref=${branch}" \
-            --jq '.sha' 2>/dev/null || true)
           if test -n "$previous_sha"; then
             gh api "repos/${GITHUB_REPOSITORY}/contents/${content_path}?ref=${branch}" \
               --jq '.content' | base64 --decode > previous-rosemary-update.json
@@ -482,9 +487,17 @@ jobs:
 
           old = json.loads(Path('previous-rosemary-update.json').read_bytes())
           new = json.loads(Path('rosemary-update-pointer.json').read_bytes())
-          if new['payload']['generation'] <= old['payload']['generation']:
+          if new['payload']['generation'] < old['payload']['generation']:
               raise SystemExit('Refusing to replace a newer Rosemary update pointer')
+          if new['payload']['generation'] == old['payload']['generation']:
+              if new != old:
+                  raise SystemExit('Same generation has a different signed descriptor')
+              print('Identical signed Rosemary update pointer already published')
+              Path('rosemary-pointer-unchanged').touch()
           PY
+          fi
+          if test -f rosemary-pointer-unchanged; then
+            exit 0
           fi
           args=( -X PUT "repos/${GITHUB_REPOSITORY}/contents/${content_path}"
                  -f "branch=${branch}"
