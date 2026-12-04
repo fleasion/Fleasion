@@ -55,6 +55,19 @@ jobs:
           test ! -e upstream/crates/rosemary/src/fleasion_ipc.rs
           test ! -e upstream/crates/rosemary/src/fleasion_tls.rs
 
+      - name: Install upstream macOS development dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Upstream MojoAL compiles against SDL3 headers, but does not link SDL3
+          brew install sdl3 pkgconf
+          export PKG_CONFIG_PATH="$(brew --prefix sdl3)/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+          pkg-config --atleast-version=3.4.0 sdl3
+          pkg-config --modversion sdl3
+          pkg-config --cflags sdl3
+          test -f "$(pkg-config --variable=includedir sdl3)/SDL3/SDL.h"
+          echo "PKG_CONFIG_PATH=$PKG_CONFIG_PATH" >> "$GITHUB_ENV"
+
       - name: Build unmodified upstream Rosemary
         shell: bash
         run: |
@@ -83,6 +96,11 @@ jobs:
           codesign -d --entitlements - "$binary" 2>&1 | grep -F 'com.apple.security.get-task-allow'
           "$binary" --version
           otool -L "$binary"
+          # The packaged executable must not depend on the CI runner's SDL3 dylib
+          if otool -L "$binary" | grep -E 'libSDL3|SDL3\.framework'; then
+            echo 'Unexpected SDL3 runtime dependency: bundle is not self-contained'
+            exit 1
+          fi
 
       - name: Package pinned runtime with manifest and hashes
         shell: bash
