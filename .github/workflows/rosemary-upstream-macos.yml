@@ -1,0 +1,401 @@
+name: Build pinned upstream Rosemary for macOS
+
+# Manual workflow: build a candidate, or promote the exact artifacts of a
+# previously validated candidate run. Publication never recompiles Rosemary.
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish a previously validated Rosemary build (no rebuild)'
+        type: boolean
+        required: true
+        default: false
+      candidate_run_id:
+        description: 'Required only when Publish is true: successful candidate build run ID'
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+# Source is an exact upstream commit. Never build from a mutable branch or
+# Fleasion-specific Rosemary code. The output is an unreleased verification
+# artifact until it is tested, published, and pinned in Fleasion.
+env:
+  ROSEMARY_SOURCE_COMMIT: 844e35720c769129268b63b0708476c7fa641d0e
+  RUST_TOOLCHAIN: '1.99.0'
+
+jobs:
+  rosemary:
+    if: ${{ !inputs.publish }}
+    name: Upstream Rosemary ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-26
+          - arch: x86_64
+            runner: macos-26-intel
+    steps:
+      - name: Verify architecture and fetch exact upstream source
+        shell: bash
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "$ARCH"
+          git init upstream
+          git -C upstream remote add origin https://github.com/microlift/rosemary.git
+          git -C upstream fetch --depth 1 origin "$ROSEMARY_SOURCE_COMMIT"
+          git -C upstream checkout --detach FETCH_HEAD
+          test "$(git -C upstream rev-parse HEAD)" = "$ROSEMARY_SOURCE_COMMIT"
+          test ! -e upstream/crates/rosemary/src/fleasion_ipc.rs
+          test ! -e upstream/crates/rosemary/src/fleasion_tls.rs
+
+      - name: Build unmodified upstream Rosemary
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          cd upstream
+          cargo +"$RUST_TOOLCHAIN" build --locked --release -p rosemary --bin rosemary
+
+      - name: Sign with the task inspection entitlement
+        shell: bash
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          binary=upstream/target/release/rosemary
+          file "$binary" | grep -F "$ARCH"
+          cat > /tmp/rosemary-entitlements.plist <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>com.apple.security.get-task-allow</key><true/>
+          </dict></plist>
+          PLIST
+          codesign --force --sign - --entitlements /tmp/rosemary-entitlements.plist "$binary"
+          codesign --verify --strict --verbose=2 "$binary"
+          codesign -d --entitlements - "$binary" 2>&1 | grep -F 'com.apple.security.get-task-allow'
+          "$binary" --version
+          otool -L "$binary"
+
+      - name: Package pinned runtime with manifest and hashes
+        shell: bash
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist/staging/Rosemary/bin dist/staging/Rosemary/lib
+          cp upstream/target/release/rosemary dist/staging/Rosemary/bin/rosemary
+          cp upstream/LICENSE dist/staging/Rosemary/LICENSE
+          cp upstream/docs/usage.md dist/staging/Rosemary/usage.md
+
+          # Keep the verified MoltenVK fallback available for diagnosis,
+          # although Fleasion selects the native Metal backend by default.
+          moltenvk_tar="$RUNNER_TEMP/MoltenVK-macos-v1.4.2.tar"
+          curl -fL --retry 2 --connect-timeout 10 \
+            https://github.com/KhronosGroup/MoltenVK/releases/download/v1.4.2/MoltenVK-macos.tar \
+            -o "$moltenvk_tar"
+          printf '%s  %s\n' \
+            f95765a6229cb7b915990a2890ce12ebe36a730b021545d3d52ae69ce4c4024e \
+            "$moltenvk_tar" | shasum -a 256 -c
+          tar -xOf "$moltenvk_tar" \
+            MoltenVK/MoltenVK/dynamic/dylib/macOS/libMoltenVK.dylib \
+            > dist/staging/Rosemary/lib/libMoltenVK.dylib
+          tar -xOf "$moltenvk_tar" MoltenVK/LICENSE \
+            > dist/staging/Rosemary/LICENSE-MoltenVK
+          chmod 755 dist/staging/Rosemary/lib/libMoltenVK.dylib
+          lipo dist/staging/Rosemary/lib/libMoltenVK.dylib -verify_arch "$ARCH"
+          codesign --verify --strict dist/staging/Rosemary/lib/libMoltenVK.dylib
+
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          import subprocess
+          from pathlib import Path
+
+          binary = Path('dist/staging/Rosemary/bin/rosemary')
+          vulkan = Path('dist/staging/Rosemary/lib/libMoltenVK.dylib')
+          sha = os.environ['ROSEMARY_SOURCE_COMMIT']
+          data = {
+              'schema_version': 1,
+              'package': 'Fleasion pinned unmodified upstream Rosemary',
+              'platform': 'macos',
+              'arch': os.environ['ARCH'],
+              'source_commit': sha,
+              'upstream_base': sha,
+              'get_task_allow': True,
+              'metal_backend': 'native',
+              'rosemary_version': subprocess.check_output(
+                  [str(binary.resolve()), '--version'], text=True
+              ).splitlines()[0].split()[1],
+              'binary_sha256': hashlib.sha256(binary.read_bytes()).hexdigest(),
+              'vulkan_library': 'MoltenVK',
+              'vulkan_version': '1.4.2',
+              'vulkan_library_sha256': hashlib.sha256(vulkan.read_bytes()).hexdigest(),
+          }
+          Path('dist/staging/Rosemary/source.json').write_text(
+              json.dumps(data, sort_keys=True, indent=2) + '\n', encoding='utf-8'
+          )
+          PY
+          short_sha="${ROSEMARY_SOURCE_COMMIT:0:12}"
+          name="Rosemary-Fleasion-${short_sha}-macos-${ARCH}"
+          tar -czf "dist/${name}.tar.gz" -C dist/staging Rosemary
+          cp dist/staging/Rosemary/source.json "dist/${name}.json"
+          rm -rf dist/staging
+          (
+            cd dist
+            shasum -a 256 "${name}.tar.gz" "${name}.json" > "SHA256SUMS.${ARCH}"
+            shasum -a 256 -c "SHA256SUMS.${ARCH}"
+          )
+
+      - name: Upload architecture-specific verification artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: rosemary-upstream-macos-${{ matrix.arch }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 90
+
+
+  promote:
+    if: ${{ inputs.publish }}
+    name: Promote previously validated artifacts
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Validate candidate workflow run and provenance
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
+        run: |
+          set -euo pipefail
+          [[ "$CANDIDATE_RUN_ID" =~ ^[0-9]+$ ]] || { echo 'Candidate run ID must be numeric'; exit 1; }
+          workflow_id=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/rosemary-upstream-macos.yml" --jq '.id')
+          default_branch=$(gh api "repos/${GITHUB_REPOSITORY}" --jq '.default_branch')
+          test "$GITHUB_REF" = "refs/heads/${default_branch}"
+          gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${CANDIDATE_RUN_ID}" \
+            | jq -e --argjson workflow_id "$workflow_id" --arg branch "$default_branch" \
+                --arg repository "$GITHUB_REPOSITORY" \
+                '.workflow_id == $workflow_id and .event == "workflow_dispatch" and
+                 .conclusion == "success" and .head_branch == $branch and
+                 .repository.full_name == $repository' > /dev/null
+
+      - name: Download the exact candidate artifacts (no rebuilding)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
+        run: |
+          set -euo pipefail
+          for arch in arm64 x86_64; do
+            mkdir -p "candidate/${arch}"
+            gh run download "$CANDIDATE_RUN_ID" \
+              --repo "$GITHUB_REPOSITORY" \
+              --name "rosemary-upstream-macos-${arch}" \
+              --dir "candidate/${arch}"
+          done
+
+      - name: Verify manifest, original archives and both SHA-256 lists
+        shell: bash
+        run: |
+          set -euo pipefail
+          short_sha="${ROSEMARY_SOURCE_COMMIT:0:12}"
+          mkdir -p dist
+          for arch in arm64 x86_64; do
+            name="Rosemary-Fleasion-${short_sha}-macos-${arch}"
+            test -f "candidate/${arch}/${name}.tar.gz"
+            test -f "candidate/${arch}/${name}.json"
+            test -f "candidate/${arch}/SHA256SUMS.${arch}"
+            (cd "candidate/${arch}" && sha256sum --check "SHA256SUMS.${arch}")
+            # Preserve the original CI archive and manifest byte for byte.
+            cp "candidate/${arch}/${name}.tar.gz" "dist/${name}.tar.gz"
+            cp "candidate/${arch}/${name}.json" "dist/${name}.json"
+          done
+          cat candidate/arm64/SHA256SUMS.arm64 candidate/x86_64/SHA256SUMS.x86_64 \
+            | sort -k2 > dist/SHA256SUMS
+          (cd dist && sha256sum --check SHA256SUMS)
+
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          import tarfile
+          from pathlib import Path
+
+          expected_sha = os.environ['ROSEMARY_SOURCE_COMMIT']
+          short_sha = expected_sha[:12]
+          expected_files = {
+              'Rosemary/bin/rosemary', 'Rosemary/lib/libMoltenVK.dylib',
+              'Rosemary/source.json', 'Rosemary/LICENSE',
+              'Rosemary/LICENSE-MoltenVK', 'Rosemary/usage.md',
+          }
+          for arch in ('arm64', 'x86_64'):
+              name = f'Rosemary-Fleasion-{short_sha}-macos-{arch}'
+              manifest_bytes = Path(f'dist/{name}.json').read_bytes()
+              manifest = json.loads(manifest_bytes)
+              required = {
+                  'schema_version': 1, 'source_commit': expected_sha,
+                  'upstream_base': expected_sha, 'platform': 'macos',
+                  'arch': arch, 'get_task_allow': True,
+                  'metal_backend': 'native',
+                  'vulkan_library': 'MoltenVK', 'vulkan_version': '1.4.2',
+              }
+              if any(manifest.get(key) != value for key, value in required.items()):
+                  raise ValueError(f'{arch}: unexpected source or runtime manifest')
+              with tarfile.open(f'dist/{name}.tar.gz', 'r:gz') as archive:
+                  members = archive.getmembers()
+                  files = {member.name for member in members if member.isfile()}
+                  if files != expected_files or any(
+                      member.issym() or member.islnk() or
+                      not (member.isfile() or member.isdir()) for member in members
+                  ):
+                      raise ValueError(f'{arch}: invalid archive member list')
+                  def digest(path):
+                      stream = archive.extractfile(path)
+                      if stream is None:
+                          raise ValueError(f'{arch}: missing {path}')
+                      return hashlib.file_digest(stream, 'sha256').hexdigest()
+                  if digest('Rosemary/source.json') != hashlib.sha256(manifest_bytes).hexdigest():
+                      raise ValueError(f'{arch}: manifest differs from archived payload')
+                  if digest('Rosemary/bin/rosemary') != manifest['binary_sha256']:
+                      raise ValueError(f'{arch}: Rosemary executable hash mismatch')
+                  if digest('Rosemary/lib/libMoltenVK.dylib') != manifest['vulkan_library_sha256']:
+                      raise ValueError(f'{arch}: MoltenVK hash mismatch')
+          print('Verified identical CI-built archives and manifests for both architectures')
+          PY
+
+      - name: Sign the authenticated runtime update pointer
+        shell: bash
+        env:
+          CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
+          SIGNING_KEY_B64: ${{ secrets.ROSEMARY_UPDATE_SIGNING_KEY_B64 }}
+        run: |
+          set -euo pipefail
+          test -n "$SIGNING_KEY_B64" || { echo 'Missing ROSEMARY_UPDATE_SIGNING_KEY_B64 repository secret'; exit 1; }
+          private_key="$RUNNER_TEMP/rosemary-update-private.pem"
+          printf '%s' "$SIGNING_KEY_B64" | base64 --decode > "$private_key"
+          chmod 600 "$private_key"
+          trap 'rm -f "$private_key"' EXIT
+          openssl pkey -in "$private_key" -pubout -out "$RUNNER_TEMP/rosemary-update-public.pem"
+          actual_public=$(openssl pkey -in "$private_key" -pubout -outform DER | tail -c 32 | base64 -w 0)
+          test "$actual_public" = 'X/lHYvw9CU592PlLLt2rmKpl0HVBMxLivctpc5eBHTo=' || {
+            echo 'Signing key does not match the trust anchor compiled into Fleasion'; exit 1;
+          }
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+
+          source = os.environ['ROSEMARY_SOURCE_COMMIT']
+          archives = {}
+          manifests = {}
+          for arch in ('arm64', 'x86_64'):
+              name = f'Rosemary-Fleasion-{source[:12]}-macos-{arch}'
+              archives[arch] = hashlib.sha256(Path(f'dist/{name}.tar.gz').read_bytes()).hexdigest()
+              manifests[arch] = hashlib.sha256(Path(f'dist/{name}.json').read_bytes()).hexdigest()
+          payload = {
+              'generation': int(os.environ['CANDIDATE_RUN_ID']),
+              'source_commit': source,
+              'upstream_base': source,
+              'release_tag': f'fleasion-rosemary-{source[:12]}',
+              'archive_sha256': archives,
+              'manifest_sha256': manifests,
+          }
+          Path('rosemary-update-payload.json').write_bytes(
+              json.dumps(payload, sort_keys=True, separators=(',', ':'), ensure_ascii=True).encode()
+          )
+          PY
+          openssl pkeyutl -sign -rawin -inkey "$private_key" \
+            -in rosemary-update-payload.json -out rosemary-update-signature.bin
+          openssl pkeyutl -verify -rawin -pubin \
+            -inkey "$RUNNER_TEMP/rosemary-update-public.pem" \
+            -in rosemary-update-payload.json -sigfile rosemary-update-signature.bin
+          python3 - <<'PY'
+          import base64
+          import json
+          from pathlib import Path
+
+          payload = json.loads(Path('rosemary-update-payload.json').read_bytes())
+          signature = base64.b64encode(Path('rosemary-update-signature.bin').read_bytes()).decode()
+          envelope = {'schema': 1, 'payload': payload, 'signature': signature}
+          Path('rosemary-update-pointer.json').write_text(
+              json.dumps(envelope, sort_keys=True, separators=(',', ':')) + '\n'
+          )
+          PY
+
+      - name: Publish one immutable commit-specific prerelease
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="fleasion-rosemary-${ROSEMARY_SOURCE_COMMIT:0:12}"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            # A pointer publication may be retried without changing an existing release
+            mkdir -p published
+            gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir published
+            for artifact in dist/*; do
+              test -f "published/$(basename "$artifact")"
+              cmp --silent "$artifact" "published/$(basename "$artifact")" || {
+                echo "Existing release assets differ; immutable release will not be replaced"
+                exit 1
+              }
+            done
+            echo "Reusing existing, byte-identical candidate release $tag"
+          else
+            gh release create "$tag" dist/* \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title 'fleasion-rosemary' \
+              --notes "Unmodified upstream Rosemary ${ROSEMARY_SOURCE_COMMIT}, signed for Fleasion-managed macOS process inspection. Original verified artifacts from workflow run ${{ inputs.candidate_run_id }}." \
+              --prerelease
+          fi
+
+      - name: Publish the authenticated latest-update pointer
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
+        run: |
+          set -euo pipefail
+          branch=rosemary-runtime-index
+          content_path=rosemary-updates/latest.json
+          if ! gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/${branch}" >/dev/null 2>&1; then
+            gh api -X POST "repos/${GITHUB_REPOSITORY}/git/refs" \
+              -f ref="refs/heads/${branch}" -f sha="$GITHUB_SHA" >/dev/null
+          fi
+          previous_sha=$(gh api "repos/${GITHUB_REPOSITORY}/contents/${content_path}?ref=${branch}" \
+            --jq '.sha' 2>/dev/null || true)
+          if test -n "$previous_sha"; then
+            gh api "repos/${GITHUB_REPOSITORY}/contents/${content_path}?ref=${branch}" \
+              --jq '.content' | base64 --decode > previous-rosemary-update.json
+            python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          old = json.loads(Path('previous-rosemary-update.json').read_bytes())
+          new = json.loads(Path('rosemary-update-pointer.json').read_bytes())
+          if new['payload']['generation'] <= old['payload']['generation']:
+              raise SystemExit('Refusing to replace a newer Rosemary update pointer')
+          PY
+          fi
+          args=( -X PUT "repos/${GITHUB_REPOSITORY}/contents/${content_path}"
+                 -f "branch=${branch}"
+                 -f "message=Update signed Rosemary runtime pointer to ${ROSEMARY_SOURCE_COMMIT:0:12}"
+                 -f "content=$(base64 -w 0 rosemary-update-pointer.json)" )
+          if test -n "$previous_sha"; then
+            args+=( -f "sha=$previous_sha" )
+          fi
+          gh api "${args[@]}" >/dev/null
+          echo "Signed Rosemary update pointer published on ${branch}"
