@@ -7,7 +7,7 @@ import json
 import struct
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Protocol, SupportsInt, TypeVar, cast, runtime_checkable
+from typing import Protocol, SupportsInt, cast, runtime_checkable
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -35,7 +35,6 @@ type _BoneRecord = tuple[
 type _SkinningData = tuple[list[_Envelope], list[Bone], list[_Subset]]
 type _JsonValue = str | int | float | bool | Sequence[_JsonValue] | Mapping[str, _JsonValue] | None
 type _NumericArray = NDArray[np.float32] | NDArray[np.uint8]
-_Scalar = TypeVar('_Scalar', np.float32, np.uint8)
 
 
 class _FaceLike(Protocol):
@@ -488,14 +487,16 @@ def _decode_draco_vertices(
     for vertex, position in zip(vertices, positions, strict=False):
         vertex.px, vertex.py, vertex.pz = position
 
-    def attribute(unique_id: int, width: int, dtype: type[_Scalar]) -> NDArray[_Scalar] | None:
+    def attribute[Scalar: (np.float32, np.uint8)](
+        unique_id: int, width: int, dtype: type[Scalar]
+    ) -> NDArray[Scalar] | None:
         if not isinstance(mesh, _HasAttributeLookup):
             return None
         try:
             result = mesh.get_attribute_by_unique_id(unique_id)
             if result is None or not isinstance(result, _AttributeData) or 'data' not in result:
                 return None
-            values: NDArray[_Scalar] = np.asarray(
+            values: NDArray[Scalar] = np.asarray(
                 cast('ArrayLike', result['data']),
                 dtype=dtype,
             )
