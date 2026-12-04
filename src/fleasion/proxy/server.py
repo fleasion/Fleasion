@@ -87,6 +87,7 @@ from .client_settings_cache import (
     ClientSettingsLocalCache,
     ClientSettingsSnapshot,
     client_settings_cache_key,
+    client_settings_validator_matches,
     local_client_settings_reply,
     make_local_client_settings_response,
     may_cache_client_settings_response,
@@ -3973,7 +3974,18 @@ class FleasionProxy:
                                 reply, has_body = local_client_settings_reply(
                                     snapshot, req_headers, force_body=changed_snapshot
                                 )
-                                if not has_body:
+                                # Long-poll unchanged cached responses even when Roblox
+                                # requests an unconditional HTTP 200 every frame
+                                # A stale conditional validator still gets a full 200
+                                has_validator = bool(
+                                    req_headers.get(b'if-none-match')
+                                    or req_headers.get(b'if-modified-since')
+                                )
+                                hold_unchanged = not changed_snapshot and (
+                                    not has_validator
+                                    or client_settings_validator_matches(snapshot, req_headers)
+                                )
+                                if hold_unchanged:
                                     hold_outcome = await wait_for_client_settings_change(
                                         snapshot.signature,
                                         generation,

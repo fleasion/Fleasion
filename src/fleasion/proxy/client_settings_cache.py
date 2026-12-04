@@ -110,6 +110,31 @@ def make_local_client_settings_response(
     return etag, b'\r\n'.join([status_line, *header_lines]) + b'\r\n\r\n' + body
 
 
+def client_settings_validator_matches(
+    snapshot: ClientSettingsSnapshot, req_headers: dict[bytes, bytes]
+) -> bool:
+    """Return whether the request validates the current cached representation."""
+    if validators := req_headers.get(b'if-none-match', b''):
+        return validators == snapshot.etag or snapshot.etag in {
+            tag.strip() for tag in validators.split(b',')
+        }
+    if modified_since := req_headers.get(b'if-modified-since', b''):
+        last_modified = snapshot.headers.get(b'last-modified', b'')
+        if last_modified:
+            try:
+                client_date = parsedate_to_datetime(modified_since.decode('ascii'))
+                server_date = parsedate_to_datetime(last_modified.decode('ascii'))
+            except ValueError, TypeError, UnicodeDecodeError:
+                return False
+            else:
+                return (
+                    client_date.tzinfo is not None
+                    and server_date.tzinfo is not None
+                    and server_date <= client_date
+                )
+    return False
+
+
 def local_client_settings_reply(
     snapshot: ClientSettingsSnapshot,
     req_headers: dict[bytes, bytes],
@@ -125,27 +150,7 @@ def local_client_settings_reply(
         return snapshot.response, True
 
     validators = req_headers.get(b'if-none-match', b'')
-    if validators:
-        unchanged = validators == snapshot.etag or snapshot.etag in {
-            tag.strip() for tag in validators.split(b',')
-        }
-    else:
-        unchanged = False
-        if modified_since := req_headers.get(b'if-modified-since', b''):
-            last_modified = snapshot.headers.get(b'last-modified', b'')
-            if last_modified:
-                try:
-                    client_date = parsedate_to_datetime(modified_since.decode('ascii'))
-                    server_date = parsedate_to_datetime(last_modified.decode('ascii'))
-                    unchanged = (
-                        client_date.tzinfo is not None
-                        and server_date.tzinfo is not None
-                        and server_date <= client_date
-                    )
-                except ValueError, TypeError, UnicodeDecodeError:
-                    unchanged = False
-
-    if not unchanged:
+    if not client_settings_validator_matches(snapshot, req_headers):
         return snapshot.response, True
 
     # Preserve authentic upstream signing metadata. An upstream 200 may carry

@@ -1639,3 +1639,125 @@ def test_runtime_flags_skip_members_of_disabled_fastflag_folders() -> None:
 
     assert 'FFlagFolderMember' not in flags
     assert flags['FFlagStillEnabled'] == 'False'
+
+
+def test_cached_unconditional_zstd_requests_are_rate_limited() -> None:
+    """Reproduce repeated GoogleAndroidApp.zst GETs without validators."""
+    config = SimpleNamespace(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'True'})
+    modifier = CustomFFlagModifier(config)
+    cache = ClientSettingsLocalCache()
+    path = '/v2/settings-compressed/application/GoogleAndroidApp.zst'
+    original = b'{"applicationSettings":{"FFlagExample":"Upstream","Base":"Ok"}}'
+    compressed = zstd_compress(original)
+    upstream = (
+        b'HTTP/1.1 200 OK\r\n'
+        + f'Content-Length: {len(compressed)}\r\n'.encode('ascii')
+        + b'Content-Encoding: zstd\r\nCache-Control: public\r\n'
+        + b'Connection: close\r\n\r\n'
+        + compressed
+    )
+    initial, forwarded = _run_client_settings_session(
+        modifier, upstream, cache=cache, path_override=path
+    )
+    assert initial.startswith(b'HTTP/1.1 200 OK') and forwarded
+    for _ in range(8):
+        started = time.monotonic()
+        reply, forwarded = _run_client_settings_session(
+            modifier, b'', cache=cache, path_override=path,
+            local_hold_seconds=0.045,
+        )
+        elapsed = time.monotonic() - started
+        assert 0.035 <= elapsed < 0.3, f'Unconditional cached request took {elapsed:.4f}s'
+        assert reply.startswith(b'HTTP/1.1 200 OK')
+        assert forwarded == b''
+        response_body = reply.partition(b'\r\n\r\n')[2]
+        decoded = _decompress_body(response_body, {b'content-encoding': b'zstd'})
+        assert json.loads(decoded)['applicationSettings']['FFlagExample'] == 'True'
+
+
+def test_cached_unconditional_request_wakes_when_a_flag_changes() -> None:
+    config = SimpleNamespace(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'True'})
+    modifier = CustomFFlagModifier(config)
+    cache = ClientSettingsLocalCache()
+    body = b'{"applicationSettings":{"FFlagExample":"Upstream"}}'
+    upstream = (
+        b'HTTP/1.1 200 OK\r\n'
+        + f'Content-Length: {len(body)}\r\n'.encode('ascii')
+        + b'Cache-Control: public\r\nConnection: close\r\n\r\n'
+        + body
+    )
+    initial, _ = _run_client_settings_session(modifier, upstream, cache=cache)
+    assert initial.startswith(b'HTTP/1.1 200 OK')
+    started = time.monotonic()
+    changed, forwarded = _run_client_settings_session(
+        modifier, b'', cache=cache, local_hold_seconds=0.25,
+        on_hold=lambda: (
+            config.custom_fflags.update({'FFlagExample': 'False'}),
+            modifier.change_signal.notify(),
+        ),
+        hold_change_after=0.025,
+    )
+    elapsed = time.monotonic() - started
+    assert changed.startswith(b'HTTP/1.1 200 OK') and forwarded == b''
+    assert 0.02 <= elapsed < 0.17
+    assert json.loads(changed.partition(b'\r\n\r\n')[2])['applicationSettings'][
+        'FFlagExample'
+    ] == 'False'
+    assert not modifier.requires_fresh_response()
+
+
+def test_stale_conditional_validator_gets_immediate_cached_full_response() -> None:
+    config = SimpleNamespace(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'True'})
+    modifier = CustomFFlagModifier(config)
+    cache = ClientSettingsLocalCache()
+    body = b'{"applicationSettings":{"FFlagExample":"Upstream"}}'
+    upstream = (
+        b'HTTP/1.1 200 OK\r\n'
+        + f'Content-Length: {len(body)}\r\n'.encode('ascii')
+        + b'Cache-Control: public\r\n'
+        + b'Last-Modified: Wed, 03 Dec 2025 10:00:00 GMT\r\n'
+        + b'X-Signature-Ed25519: signed-placeholder\r\n'
+        + b'Connection: close\r\n\r\n'
+        + body
+    )
+    first, _ = _run_client_settings_session(modifier, upstream, cache=cache)
+    assert first.startswith(b'HTTP/1.1 200 OK')
+    # The client explicitly says it has an obsolete representation
+    for headers in (
+        {b'if-none-match': b'"obsolete-version"'},
+        {b'if-modified-since': b'Tue, 02 Dec 2025 10:00:00 GMT'},
+    ):
+        started = time.monotonic()
+        fresh, forwarded = _run_client_settings_session(
+            modifier, b'', extra_headers=headers, cache=cache,
+            local_hold_seconds=0.15,
+        )
+        assert time.monotonic() - started < 0.1
+        assert fresh.startswith(b'HTTP/1.1 200 OK') and forwarded == b''
+
+
+def test_matching_signed_last_modified_304_is_still_long_polled() -> None:
+    config = SimpleNamespace(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'True'})
+    modifier = CustomFFlagModifier(config)
+    cache = ClientSettingsLocalCache()
+    body = b'{"applicationSettings":{"FFlagExample":"Upstream"}}'
+    last_modified = b'Wed, 03 Dec 2025 10:00:00 GMT'
+    upstream = (
+        b'HTTP/1.1 200 OK\r\n'
+        + f'Content-Length: {len(body)}\r\n'.encode('ascii')
+        + b'Cache-Control: public\r\nLast-Modified: '
+        + last_modified
+        + b'\r\nX-Signature-Ed25519: signed-placeholder'
+        + b'\r\nConnection: close\r\n\r\n' + body
+    )
+    first, _ = _run_client_settings_session(modifier, upstream, cache=cache)
+    assert first.startswith(b'HTTP/1.1 200 OK')
+    started = time.monotonic()
+    reply, forwarded = _run_client_settings_session(
+        modifier, b'', cache=cache, local_hold_seconds=0.08,
+        extra_headers={b'if-modified-since': last_modified},
+    )
+    elapsed = time.monotonic() - started
+    # Signed matching Last-Modified replies must still be held before 304
+    assert 0.07 <= elapsed < 0.3
+    assert reply.startswith(b'HTTP/1.1 304 Not Modified') and forwarded == b''
