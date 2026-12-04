@@ -5,6 +5,7 @@ from __future__ import annotations
 from fleasion.proxy import client_settings_cache as cache_module
 from fleasion.proxy.client_settings_cache import (
     CLIENT_SETTINGS_MAX_SNAPSHOTS,
+    CLIENT_SETTINGS_UPSTREAM_REVALIDATE_SECONDS,
     CLIENT_SETTINGS_MAX_SNAPSHOT_BYTES,
     ClientSettingsKey,
     ClientSettingsLocalCache,
@@ -40,7 +41,6 @@ def test_cache_key_rejects_private_and_non_get_requests() -> None:
     assert key is not None
     for headers in (
         {b'authorization': b'Bearer credential'},
-        {b'cookie': b'session=value'},
         {b'range': b'bytes=0-100'},
         {b'if-range': b'validator'},
     ):
@@ -48,14 +48,22 @@ def test_cache_key_rejects_private_and_non_get_requests() -> None:
     assert client_settings_cache_key('clientsettings.roblox.com', '/settings/application/X', 'POST', {}, b'') is None
     assert client_settings_cache_key('clientsettings.roblox.com', '/settings/application/X', 'GET', {}, b'not empty') is None
     assert key != client_settings_cache_key(
+        'clientsettings.roblox.com', '/settings/application/X', 'GET', {b'origin': b'https://elsewhere.example'}, b''
+    )
+    assert key == client_settings_cache_key(
         'clientsettings.roblox.com', '/settings/application/X', 'GET', {b'user-agent': b'another-client'}, b''
     )
+    with_cookie = client_settings_cache_key(
+        'clientsettings.roblox.com', '/settings/application/X', 'GET', {b'cookie': b'session=value'}, b''
+    )
+    assert with_cookie is not None and with_cookie != key
+    assert b'session=value' not in with_cookie
 
 
 def test_cache_rejects_private_invalid_or_unknown_vary_responses() -> None:
     payload = b'{"applicationSettings":{}}'
     assert may_cache_client_settings_response(200, {}, payload)
-    assert may_cache_client_settings_response(200, {b'vary': b'Accept-Encoding, Accept-Language'}, payload)
+    assert may_cache_client_settings_response(200, {b'vary': b'Origin'}, payload)
     for status, headers, body in (
         (304, {}, payload),
         (200, {}, b''),
@@ -64,6 +72,7 @@ def test_cache_rejects_private_invalid_or_unknown_vary_responses() -> None:
         (200, {b'cache-control': b'private, no-cache'}, payload),
         (200, {b'cache-control': b'no-store'}, payload),
         (200, {b'vary': b'Accept-Encoding, Cookie'}, payload),
+        (200, {b'vary': b'Accept-Language'}, payload),
         (200, {b'vary': b'*'}, payload),
     ):
         assert not may_cache_client_settings_response(status, headers, body)
@@ -86,12 +95,25 @@ def test_local_304_requires_our_validator_and_has_no_body() -> None:
     assert b'content-length: 0' in validated.lower()
 
 
+
+def test_cache_revalidates_at_two_minutes_not_thirty_seconds() -> None:
+    assert CLIENT_SETTINGS_UPSTREAM_REVALIDATE_SECONDS == 120.0
+    cache = ClientSettingsLocalCache()
+    key = client_settings_cache_key('clientsettings.roblox.com', '/settings/application/X', 'GET', {}, b'')
+    assert key is not None
+    snapshot = _snapshot(when=cache_module.time.monotonic() - 119.0)
+    cache.store(key, snapshot)
+    assert not cache.should_fetch(key, 0)
+    snapshot.checked_at -= 2.0
+    assert cache.should_fetch(key, 0)
+
+
 def test_cache_revalidation_throttle_survives_local_flag_changes() -> None:
     # In these unit tests the absolute deadline is enough; no system clock changes
     cache = ClientSettingsLocalCache()
     key = client_settings_cache_key('clientsettings.roblox.com', '/settings/application/X', 'GET', {}, b'')
     assert key is not None
-    original = _snapshot(when=cache_module.time.monotonic() - 40.0)
+    original = _snapshot(when=cache_module.time.monotonic() - 121.0)
     cache.store(key, original)
     assert cache.should_fetch(key, 0)
     cache.note_fetch_attempt(key)

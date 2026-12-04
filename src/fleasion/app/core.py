@@ -460,6 +460,7 @@ def run_application() -> None:
         parent_provider=visible_parent_widget,
     )
     config_folder_watcher.configs_changed.connect(_refresh_config_surfaces)
+    app.aboutToQuit.connect(config_manager.flush_pending_custom_fflag_save)
     app.aboutToQuit.connect(config_folder_watcher.stop)
 
     def _revert_uncredentialed_manual_upstream() -> None:

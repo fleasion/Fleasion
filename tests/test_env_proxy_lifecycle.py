@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 import pytest
 
+from fleasion.proxy import env_lifecycle as env_lifecycle_module
 from fleasion.proxy.env_lifecycle import EnvProxyLifecycleController
 
 type HealthResult = dict[str, object]
@@ -242,7 +243,11 @@ def test_env_lifecycle_never_attempts_a_third_ca_repair() -> None:
     assert not controller.owns_player
 
 
-def test_env_lifecycle_adopts_package_player_without_synthetic_relaunch() -> None:
+def test_env_lifecycle_adopts_package_player_without_synthetic_relaunch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # This adopted desktop Player can repair its CA without a synthetic relaunch
+    monkeypatch.setattr(env_lifecycle_module, '_is_gdk_repair_path', lambda _path: False)
     controller, proxy, calls, _running, _identity = _controller(
         [{'success': False, 'path': 'cacert.pem'}, {'success': True}]
     )
@@ -358,7 +363,6 @@ def test_intentional_exit_uses_sample_time_not_delayed_monitor_processing() -> N
 def test_rosemary_adopted_player_without_proxy_variables_is_not_marked_intercepted(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from fleasion.utils import platform_linux
 
     controller, proxy, _calls, _running, _identity = _controller(
         [{'success': True}], adopted=True
@@ -367,7 +371,15 @@ def test_rosemary_adopted_player_without_proxy_variables_is_not_marked_intercept
     def missing_proxy_status(_url: str) -> str:
         return 'missing'
 
-    monkeypatch.setattr(platform_linux, 'running_rosemary_proxy_status', missing_proxy_status)
+    # Bind the controller dependency itself: earlier tests may replace the
+    # lazily imported platform module in sys.modules
+    monkeypatch.setattr(
+        env_lifecycle_module,
+        'platform_linux',
+        SimpleNamespace(running_rosemary_proxy_status=missing_proxy_status),
+    )
+    # Rosemary is not a Windows GDK package; isolate from lazy Windows test mocks
+    monkeypatch.setattr(env_lifecycle_module, '_is_gdk_repair_path', lambda _path: False)
     assert not controller.handle_adopted_player_launch(Path('/Roblox/RobloxPlayer'))
     assert not controller.owns_player
     assert proxy.monitors == 0
@@ -376,7 +388,6 @@ def test_rosemary_adopted_player_without_proxy_variables_is_not_marked_intercept
 def test_rosemary_adopted_player_with_proxy_variables_is_monitored(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from fleasion.utils import platform_linux
 
     controller, proxy, _calls, _running, _identity = _controller(
         [{'success': True, 'healthy': True, 'splice': True}], adopted=False
@@ -385,7 +396,13 @@ def test_rosemary_adopted_player_with_proxy_variables_is_monitored(
     def configured_proxy_status(_url: str) -> str:
         return 'configured'
 
-    monkeypatch.setattr(platform_linux, 'running_rosemary_proxy_status', configured_proxy_status)
+    monkeypatch.setattr(
+        env_lifecycle_module,
+        'platform_linux',
+        SimpleNamespace(running_rosemary_proxy_status=configured_proxy_status),
+    )
+    # Rosemary is not a Windows GDK package; isolate from lazy Windows test mocks
+    monkeypatch.setattr(env_lifecycle_module, '_is_gdk_repair_path', lambda _path: False)
     assert controller.handle_adopted_player_launch(Path('/Roblox/RobloxPlayer'))
     assert controller.owns_player
     assert proxy.monitors == 1

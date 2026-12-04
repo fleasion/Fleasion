@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import threading
+import time
 from compression.zstd import compress as zstd_compress
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
@@ -168,6 +169,7 @@ def _run_client_settings_session(
     *,
     conditional: bool = False,
     if_none_match: bytes | None = None,
+    extra_headers: dict[bytes, bytes] | None = None,
     cache: ClientSettingsLocalCache | None = None,
     path_override: str | None = None,
     dictionary: bytes | None = None,
@@ -175,6 +177,9 @@ def _run_client_settings_session(
     auto_replace_rules: list[_AutoReplaceRule] | None = None,
     intercept_response_action: str | None = None,
     client_drain_failure: bool = False,
+    local_hold_seconds: float = 0.0,
+    on_hold: Callable[[], None] | None = None,
+    hold_change_after: float = 0.02,
 ) -> tuple[bytes, bytes]:
     async def _run() -> tuple[bytes, bytes]:
         host = 'clientsettings.roblox.com'
@@ -185,6 +190,8 @@ def _run_client_settings_session(
         }
         if conditional or if_none_match is not None:
             headers[b'if-none-match'] = if_none_match or b'"cached"'
+        if extra_headers:
+            headers.update(extra_headers)
 
         request_lines = [
             f'GET {path} HTTP/1.1'.encode('ascii'),
@@ -193,6 +200,8 @@ def _run_client_settings_session(
         ]
         if conditional or if_none_match is not None:
             request_lines.append(b'If-None-Match: ' + (if_none_match or b'"cached"'))
+        if extra_headers:
+            request_lines.extend(name + b': ' + value for name, value in extra_headers.items())
         request_block = b'\r\n'.join(request_lines) + b'\r\n\r\n'
         first_request = RawHeaders(
             first_line=request_lines[0],
@@ -231,6 +240,7 @@ def _run_client_settings_session(
             {dictionary_hash: dictionary} if dictionary_hash and dictionary is not None else {},
         )
         _set_test_attr(proxy, '_client_settings_local_cache', cache)
+        _set_test_attr(proxy, '_client_settings_max_hold_seconds', local_hold_seconds)
         _set_test_attr(proxy, '_executor', None)
 
         if intercept_response_action is not None:
@@ -282,7 +292,17 @@ def _run_client_settings_session(
             assert proxy.submit_pending(1, 'response', action)
 
         if intercept_response_action is None:
-            await proxy.run_http_session(first_request, client_reader, client_writer, host)
+            if on_hold is None:
+                await proxy.run_http_session(first_request, client_reader, client_writer, host)
+            else:
+                async def change_held_flags() -> None:
+                    await asyncio.sleep(hold_change_after)
+                    on_hold()
+
+                await asyncio.gather(
+                    proxy.run_http_session(first_request, client_reader, client_writer, host),
+                    change_held_flags(),
+                )
         else:
             await asyncio.gather(
                 proxy.run_http_session(first_request, client_reader, client_writer, host),
@@ -381,13 +401,178 @@ def test_local_dynamic_fastflag_cache_uses_304_and_updates_on_toggle() -> None:
     assert b'304 Not Modified' in unchanged_again
     assert forwarded == b''
 
-    # Disabling an override must restore the original Roblox base value
+    # Disabling the feature must stop synthetic configuration delivery
     config.custom_fflags_enabled = False
     disabled, forwarded = _run_client_settings_session(
         modifier, b'', if_none_match=next_etag, cache=cache
     )
-    assert b'200 OK' in disabled
-    assert json.loads(disabled.partition(b'\r\n\r\n')[2])['applicationSettings']['FFlagExample'] == 'Off'
+    assert disabled == b''
+    assert forwarded != b''
+
+
+
+
+def test_clientsettings_cache_cookie_isolation_and_response_vary() -> None:
+    from fleasion.proxy.client_settings_cache import may_cache_client_settings_response
+
+    key_args = ('clientsettingscdn.roblox.com', '/v2/settings/application/PCDesktopClient', 'GET')
+    base = {b'cookie': b'secret-session-one', b'origin': b'https://www.roblox.com'}
+    key = client_settings_cache_key(*key_args, base, b'')
+    assert key is not None and b'secret-session-one' not in key
+    assert key != client_settings_cache_key(*key_args, {**base, b'cookie': b'other'}, b'')
+    assert key != client_settings_cache_key(
+        *key_args, {**base, b'origin': b'https://other.example'}, b''
+    )
+    assert key == client_settings_cache_key(
+        *key_args, {**base, b'user-agent': b'different', b'accept-encoding': b'gzip'}, b''
+    )
+    assert client_settings_cache_key(
+        *key_args, {**base, b'authorization': b'Bearer not-cacheable'}, b''
+    ) is None
+    assert may_cache_client_settings_response(
+        200, {b'cache-control': b'public', b'vary': b'Origin'}, b'x' * (1024 * 1024)
+    )
+    assert not may_cache_client_settings_response(
+        200, {b'cache-control': b'public', b'vary': b'Origin'}, b'x' * (8 * 1024 * 1024 + 1)
+    )
+    assert not may_cache_client_settings_response(
+        200, {b'cache-control': b'no-store', b'vary': b'Origin'}, b'body'
+    )
+    assert not may_cache_client_settings_response(
+        200, {b'cache-control': b'public', b'vary': b'User-Agent'}, b'body'
+    )
+
+
+def test_live_shaped_signed_200_avoids_unsigned_304_and_updates_flags() -> None:
+    config = SimpleNamespace(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'A'})
+    modifier = CustomFFlagModifier(config)
+    cache = ClientSettingsLocalCache()
+    last_modified = b'Wed, 03 Dec 2025 10:00:00 GMT'
+    signature = b'original-server-ed25519-signature'
+    scope = {b'cookie': b'diagnostic-client-session', b'origin': b'https://www.roblox.com'}
+    request = {**scope, b'if-modified-since': last_modified}
+    body = b'{"applicationSettings":{"FFlagExample":"Off","Other":"yes"}}'
+    response_200 = (
+        b'HTTP/1.1 200 OK\r\n'
+        + f'Content-Length: {len(body)}\r\n'.encode()
+        + b'Cache-Control: public\r\nVary: Origin\r\n'
+        + b'Last-Modified: ' + last_modified + b'\r\n'
+        + b'X-Signature-Ed25519: ' + signature + b'\r\n'
+        + b'Connection: close\r\n\r\n' + body
+    )
+    first, forwarded = _run_client_settings_session(
+        modifier, response_200, cache=cache, extra_headers=request
+    )
+    assert b'200 OK' in first
+    assert b'if-modified-since' not in forwarded.lower()
+    assert json.loads(first.partition(b'\r\n\r\n')[2])['applicationSettings']['FFlagExample'] == 'A'
+    assert signature not in first.partition(b'\r\n\r\n')[0]
+
+    # Roblox's first conditional request can now be answered locally using
+    # authentic metadata previously supplied by the upstream 200
+    hit, forwarded = _run_client_settings_session(
+        modifier, b'', cache=cache, extra_headers=request
+    )
+    assert b'304 Not Modified' in hit
+    assert b'x-signature-ed25519: ' + signature in hit
+    assert forwarded == b''
+
+    # The normal upstream 304 does not always include signature metadata
+    key = client_settings_cache_key(
+        'clientsettings.roblox.com', '/v2/settings/application/PCDesktopClient',
+        'GET', scope, b''
+    )
+    assert key is not None
+    snapshot = cache.snapshot(key, modifier.delivery_generation())
+    assert snapshot is not None
+    snapshot.checked_at -= 121
+    unsigned_304 = (
+        b'HTTP/1.1 304 Not Modified\r\n'
+        + b'Last-Modified: ' + last_modified + b'\r\n'
+        + b'Content-Length: 0\r\nConnection: close\r\n\r\n'
+    )
+    revalidated, forwarded = _run_client_settings_session(
+        modifier, unsigned_304, cache=cache, extra_headers=request
+    )
+    assert b'304 Not Modified' in revalidated
+    assert b'if-modified-since: ' + last_modified.lower() in forwarded.lower()
+    hit, forwarded = _run_client_settings_session(
+        modifier, b'', cache=cache, extra_headers=request
+    )
+    assert b'x-signature-ed25519: ' + signature in hit
+    assert forwarded == b''
+
+    config.custom_fflags['FFlagExample'] = 'B'
+    changed, forwarded = _run_client_settings_session(
+        modifier, b'', cache=cache, extra_headers=request
+    )
+    assert b'200 OK' in changed
+    assert json.loads(changed.partition(b'\r\n\r\n')[2])['applicationSettings']['FFlagExample'] == 'B'
+    assert forwarded == b''
+    again, forwarded = _run_client_settings_session(
+        modifier, b'', cache=cache, extra_headers=request
+    )
+    assert b'304 Not Modified' in again
+    assert b'x-signature-ed25519: ' + signature in again
+    assert forwarded == b''
+
+    # A new client session must bootstrap from a real upstream representation
+    new_session = {**request, b'cookie': b'another-session'}
+    new_body, forwarded = _run_client_settings_session(
+        modifier, response_200, cache=cache, extra_headers=new_session
+    )
+    assert b'200 OK' in new_body
+    assert b'if-modified-since' not in forwarded.lower()
+    assert b'304 Not Modified' in _run_client_settings_session(
+        modifier, b'', cache=cache, extra_headers=new_session
+    )[0]
+
+
+
+def test_long_poll_completes_with_changed_full_response_before_timeout() -> None:
+    config = SimpleNamespace(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'A'})
+    modifier = CustomFFlagModifier(config)
+    cache = ClientSettingsLocalCache()
+    body = b'{"applicationSettings":{"FFlagExample":"Off"}}'
+    upstream = (
+        b'HTTP/1.1 200 OK\r\n'
+        + f'Content-Length: {len(body)}\r\n'.encode('ascii')
+        + b'Cache-Control: public\r\nConnection: close\r\n\r\n'
+        + body
+    )
+    first, forwarded = _run_client_settings_session(modifier, upstream, cache=cache)
+    assert b'200 OK' in first and forwarded
+    etag = next(
+        line.split(b': ', 1)[1]
+        for line in first.partition(b'\r\n\r\n')[0].split(b'\r\n')
+        if line.startswith(b'etag:')
+    )
+    original = config.custom_fflags.copy()
+    before = time.monotonic()
+    changed, forwarded = _run_client_settings_session(
+        modifier, b'', cache=cache, if_none_match=etag, local_hold_seconds=0.25,
+        on_hold=lambda: (
+            config.custom_fflags.update({'FFlagExample': 'B'}),
+            modifier.change_signal.notify(),
+        ),
+        hold_change_after=0.025,
+    )
+    duration = time.monotonic() - before
+    assert original['FFlagExample'] == 'A'
+    assert b'200 OK' in changed
+    assert json.loads(changed.partition(b'\r\n\r\n')[2])['applicationSettings']['FFlagExample'] == 'B'
+    assert forwarded == b''
+    assert duration < 0.2
+    assert not modifier.requires_fresh_response()
+    new_etag = next(
+        line.split(b': ', 1)[1]
+        for line in changed.partition(b'\r\n\r\n')[0].split(b'\r\n')
+        if line.startswith(b'etag:')
+    )
+    unchanged, forwarded = _run_client_settings_session(
+        modifier, b'', if_none_match=new_etag, cache=cache
+    )
+    assert b'304 Not Modified' in unchanged
     assert forwarded == b''
 
 
@@ -413,7 +598,7 @@ def test_local_dynamic_fastflag_cache_revalidates_and_isolates_new_players() -> 
     assert key is not None
     snapshot = cache.snapshot(key, modifier.delivery_generation())
     assert snapshot is not None
-    snapshot.checked_at -= 31.0
+    snapshot.checked_at -= 121.0
     new_version, forwarded = _run_client_settings_session(
         modifier, upstream('second'), if_none_match=etag, cache=cache
     )
@@ -455,6 +640,146 @@ def test_local_dynamic_fastflag_cache_does_not_commit_on_failed_delivery() -> No
     assert forwarded == b''
     assert json.loads(delivered.partition(b'\r\n\r\n')[2])['applicationSettings']['FFlagExample'] == 'False'
     assert not modifier.requires_fresh_response()
+
+
+
+
+def test_parsed_clientsettings_cache_reuses_pristine_document_across_toggles(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from fleasion.proxy.addons.custom_fflags import CLIENT_SETTINGS_PARSED_CACHE_MAX_ENTRIES
+
+    assert CLIENT_SETTINGS_PARSED_CACHE_MAX_ENTRIES == 2
+    config = SimpleNamespace(custom_fflags_enabled=True, custom_fflags={'FFlagToggle': 'One'})
+    modifier = CustomFFlagModifier(config)
+    path = '/settings/application/PCDesktopClient'
+    upstream = json.dumps(
+        {
+            'applicationSettings': {'FFlagToggle': 'Upstream', 'Unrelated': {'nested': [1, 2]}},
+            'metadata': {'leave': ['value']},
+        }
+    ).encode()
+    decode_calls: list[bytes] = []
+    original_loads = custom_fflags_module.json.loads
+
+    def tracked_loads(body: bytes, **kwargs: object) -> object:
+        decode_calls.append(body)
+        return original_loads(body, **kwargs)
+
+    monkeypatch.setattr(custom_fflags_module.json, 'loads', tracked_loads)
+    one, _ = modifier.modify_response_with_delivery(path, upstream)
+    config.custom_fflags = {'FFlagToggle': 'Two'}
+    two, _ = modifier.modify_response_with_delivery(path, upstream)
+    config.custom_fflags = {}
+    none, _ = modifier.modify_response_with_delivery(path, upstream)
+    assert len(decode_calls) == 1
+    assert one != two != none
+    assert original_loads(one)['applicationSettings']['FFlagToggle'] == 'One'
+    assert original_loads(two)['applicationSettings']['FFlagToggle'] == 'Two'
+    assert original_loads(none)['applicationSettings']['FFlagToggle'] == 'Upstream'
+    assert original_loads(none)['metadata'] == {'leave': ['value']}
+    assert upstream == json.dumps(
+        {
+            'applicationSettings': {'FFlagToggle': 'Upstream', 'Unrelated': {'nested': [1, 2]}},
+            'metadata': {'leave': ['value']},
+        }
+    ).encode()
+
+
+def test_parsed_clientsettings_cache_invalidates_on_upstream_change(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config = SimpleNamespace(custom_fflags_enabled=True, custom_fflags={'FFlagToggle': 'One'})
+    modifier = CustomFFlagModifier(config)
+    path = '/settings/application/PCDesktopClient'
+    upstream_a = b'{"applicationSettings":{"FFlagToggle":"OriginalA","Other":"A"}}'
+    upstream_b = b'{"applicationSettings":{"FFlagToggle":"OriginalB","Other":"B"}}'
+    upstream_c = b'{"applicationSettings":{"FFlagToggle":"OriginalC","Other":"C"}}'
+    original_loads = custom_fflags_module.json.loads
+    calls: list[bytes] = []
+
+    def tracked_loads(body: bytes, **kwargs: object) -> object:
+        calls.append(body)
+        return original_loads(body, **kwargs)
+
+    monkeypatch.setattr(custom_fflags_module.json, 'loads', tracked_loads)
+    for body in (upstream_a, upstream_a, upstream_b, upstream_b, upstream_c, upstream_a):
+        result, _ = modifier.modify_response_with_delivery(path, body)
+        assert original_loads(result)['applicationSettings']['Other'] == chr(
+            ord('A') + (upstream_a, upstream_b, upstream_c).index(body)
+        )
+    # A is evicted when the third source representation is cached
+    assert calls == [upstream_a, upstream_b, upstream_c, upstream_a]
+
+
+def test_fast_json_serializer_preserves_unrelated_nested_values() -> None:
+    modifier = CustomFFlagModifier(
+        SimpleNamespace(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'New'})
+    )
+    payload = {
+        'applicationSettings': {'FFlagExample': 'Old', 'Other': ['你好', {'nested': True}]},
+        'metadata': {'number': 7, 'fraction': 0.25, 'empty': None},
+    }
+    original = json.dumps(payload, ensure_ascii=False).encode('utf-8')
+    modified, signature = modifier.modify_response_with_delivery(
+        '/settings/application/PCDesktopClient', original
+    )
+    assert signature is not None
+    payload['applicationSettings']['FFlagExample'] = 'New'
+    payload['applicationSettings'][DYNAMIC_VARIABLE_RELOAD_INTERVAL_FLAG] = '0'
+    assert json.loads(modified) == payload
+    assert modified != original
+
+
+def test_fast_json_serializer_falls_back_without_losing_large_integers() -> None:
+    modifier = CustomFFlagModifier(
+        SimpleNamespace(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'New'})
+    )
+    giant = 2**100 + 12345
+    original = (
+        b'{"applicationSettings":{"FFlagExample":"Old","Giant":'
+        + str(giant).encode('ascii')
+        + b'},"other":{"number":3}}'
+    )
+    modified, _signature = modifier.modify_response_with_delivery(
+        '/settings/application/PCDesktopClient', original
+    )
+    value = json.loads(modified)
+    assert value['applicationSettings']['Giant'] == giant
+    assert value['other'] == {'number': 3}
+    assert value['applicationSettings']['FFlagExample'] == 'New'
+
+
+def test_fast_json_serializer_preserves_legacy_nonstandard_constants() -> None:
+    modifier = CustomFFlagModifier(
+        SimpleNamespace(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'New'})
+    )
+    original = (
+        b'{"applicationSettings":{"FFlagExample":"Old","Legacy":NaN},'
+        b'"other":{"positive":Infinity,"negative":-Infinity}}'
+    )
+    modified, _signature = modifier.modify_response_with_delivery(
+        '/settings/application/PCDesktopClient', original
+    )
+    assert b'NaN' in modified
+    assert b'Infinity' in modified
+    value = json.loads(modified)
+    assert value['applicationSettings']['FFlagExample'] == 'New'
+    assert str(value['applicationSettings']['Legacy']) == 'nan'
+    assert value['other']['positive'] == float('inf')
+    assert value['other']['negative'] == float('-inf')
+
+
+def test_fast_json_serializer_rejects_invalid_root_shapes_unchanged() -> None:
+    modifier = CustomFFlagModifier(
+        SimpleNamespace(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'New'})
+    )
+    for malformed in (b'[]', b'null', b'{"applicationSettings":[]}', b'{"different":{}}'):
+        result, signature = modifier.modify_response_with_delivery(
+            '/settings/application/PCDesktopClient', malformed
+        )
+        assert result == malformed
+        assert signature is None
 
 
 def test_normalize_custom_fflags_matches_roblox_string_values() -> None:
@@ -593,7 +918,6 @@ def test_modifier_removes_all_saved_overrides_when_windows_feature_is_disabled(
     payload = json.loads(cache_path.read_bytes()[5:])['applicationSettings']
     assert payload == {
         'Existing': 'True',
-        DYNAMIC_VARIABLE_RELOAD_INTERVAL_FLAG: '0',
     }
 
 
@@ -639,7 +963,6 @@ def test_modifier_removes_previous_macos_seed_when_flags_change_or_disable(tmp_p
     assert modifier.prime_macos_client_settings()
     assert json.loads(settings.read_text(encoding='utf-8')) == {
         'Existing': 'True',
-        DYNAMIC_VARIABLE_RELOAD_INTERVAL_FLAG: '0',
     }
 
 
@@ -1037,7 +1360,7 @@ def test_modifier_passes_the_windows_bootstrapper_through_unchanged() -> None:
     )
 
 
-def test_modifier_keeps_dynamic_refresh_with_custom_flags_disabled() -> None:
+def test_modifier_leaves_configuration_unchanged_when_disabled() -> None:
     config = SimpleNamespace(
         custom_fflags_enabled=False,
         custom_fflags={'DFIntTaskSchedulerTargetFps': '20'},
@@ -1046,10 +1369,8 @@ def test_modifier_keeps_dynamic_refresh_with_custom_flags_disabled() -> None:
     original = b'{"applicationSettings":{"Existing":"True"}}'
 
     modified = modifier.modify_response('/v2/settings/application/PCDesktopClient', original)
-    assert json.loads(modified)['applicationSettings'] == {
-        'Existing': 'True',
-        DYNAMIC_VARIABLE_RELOAD_INTERVAL_FLAG: '0',
-    }
+    assert not modifier.is_enabled()
+    assert modified == original
 
 
 def test_proxy_preserves_upstream_certificate_flag_with_custom_flags_off() -> None:
@@ -1068,10 +1389,10 @@ def test_proxy_preserves_upstream_certificate_flag_with_custom_flags_off() -> No
     payload = json.loads(delivered.split(b'\r\n\r\n', 1)[1])['applicationSettings']
     assert payload == {
         EMBEDDED_CA_FLAG: 'True',
-        DYNAMIC_VARIABLE_RELOAD_INTERVAL_FLAG: '0',
         'Existing': 'True',
     }
-    assert b'if-none-match' not in forwarded.lower()
+    assert b'if-none-match' in forwarded.lower()
+    assert delivered.split(b'\r\n\r\n', 1)[1] == body
     assert not modifier.requires_fresh_response()
     assert not config.custom_fflags_enabled
     assert config.custom_fflags == {'FFlagExample': 'True'}

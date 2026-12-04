@@ -91,6 +91,11 @@ from .client_settings_cache import (
     make_local_client_settings_response,
     may_cache_client_settings_response,
 )
+from .client_settings_long_poll import (
+    CLIENT_SETTINGS_MAX_HOLD_SECONDS,
+    ClientSettingsHoldOutcome,
+    wait_for_client_settings_change,
+)
 from .h2_transport import H2FeatureBridge
 from .roblox_metadata import strip_roblox_metadata
 from .splice import SpliceConnection, read_client_hello, read_record
@@ -1868,6 +1873,7 @@ class FleasionProxy:
         self._fallback_diagnostics_seen: set[tuple[str, str]] = set()
         self._client_settings_dictionary_cache: dict[str, bytes] = {}
         self._client_settings_local_cache = ClientSettingsLocalCache()
+        self._client_settings_max_hold_seconds = CLIENT_SETTINGS_MAX_HOLD_SECONDS
         self._batch_routes_event = asyncio.Event()
         self._wire_preserving_passthrough = bool(wire_preserving_passthrough)
         self._explicit_proxy = bool(explicit_proxy)
@@ -3921,7 +3927,12 @@ class FleasionProxy:
                 # request after each revalidation interval contacts Roblox.
                 if cache_key is not None and cache is not None:
                     generation = custom_fflag_modifier.delivery_generation()
-                    if not cache.should_fetch(cache_key, generation):
+                    needs_signed_304 = (
+                        b'if-modified-since' in req_headers and b'if-none-match' not in req_headers
+                    )
+                    if not cache.should_fetch(
+                        cache_key, generation, need_upstream_304=needs_signed_304
+                    ):
                         snapshot = cache.snapshot(cache_key, generation)
                         if snapshot is not None:
                             changed_snapshot = False
@@ -3959,7 +3970,82 @@ class FleasionProxy:
                                 else:
                                     snapshot = None
                             if snapshot is not None:
-                                reply, has_body = local_client_settings_reply(snapshot, req_headers)
+                                reply, has_body = local_client_settings_reply(
+                                    snapshot, req_headers, force_body=changed_snapshot
+                                )
+                                if not has_body:
+                                    hold_outcome = await wait_for_client_settings_change(
+                                        snapshot.signature,
+                                        generation,
+                                        lambda: tuple(
+                                            sorted(custom_fflag_modifier.runtime_flags().items())
+                                        ),
+                                        custom_fflag_modifier.delivery_generation,
+                                        response_writer.is_closing,
+                                        change_signal=custom_fflag_modifier.change_signal,
+                                        max_hold_seconds=self._client_settings_max_hold_seconds,
+                                    )
+                                    if hold_outcome == ClientSettingsHoldOutcome.EXPIRED:
+                                        custom_fflag_modifier.check_external_settings_changes()
+                                        if (
+                                            tuple(
+                                                sorted(
+                                                    custom_fflag_modifier.runtime_flags().items()
+                                                )
+                                            )
+                                            != snapshot.signature
+                                        ):
+                                            hold_outcome = ClientSettingsHoldOutcome.CHANGED
+                                    if hold_outcome in {
+                                        ClientSettingsHoldOutcome.RESTARTED,
+                                        ClientSettingsHoldOutcome.DISCONNECTED,
+                                    }:
+                                        break
+                                    if hold_outcome == ClientSettingsHoldOutcome.CHANGED:
+                                        if not custom_fflag_modifier.is_enabled():
+                                            break
+                                        desired_signature = tuple(
+                                            sorted(custom_fflag_modifier.runtime_flags().items())
+                                        )
+                                        (
+                                            hold_body,
+                                            hold_modified,
+                                            hold_encoding,
+                                            hold_signature,
+                                        ) = await modify_custom_fflag_response(
+                                            path, snapshot.headers, snapshot.upstream_body
+                                        )
+                                        if (
+                                            hold_signature == desired_signature
+                                            and custom_fflag_modifier.delivery_generation()
+                                            == generation
+                                        ):
+                                            encoding = (
+                                                hold_encoding
+                                                if hold_modified
+                                                else snapshot.headers.get(b'content-encoding')
+                                            )
+                                            hold_etag, hold_response = (
+                                                make_local_client_settings_response(
+                                                    hold_body,
+                                                    encoding,
+                                                    snapshot.status_line,
+                                                    snapshot.headers,
+                                                )
+                                            )
+                                            snapshot = replace(
+                                                snapshot,
+                                                delivered_body=hold_body,
+                                                encoding=encoding,
+                                                signature=hold_signature,
+                                                etag=hold_etag,
+                                                response=hold_response,
+                                            )
+                                            reply = hold_response
+                                            has_body = True
+                                            changed_snapshot = True
+                                    if response_writer.is_closing():
+                                        break
                                 response_writer.write(reply)
                                 try:
                                     await response_writer.drain()
@@ -3977,9 +4063,17 @@ class FleasionProxy:
                                 continue
                     else:
                         cache.note_fetch_attempt(cache_key)
-                    # Fleasion's synthetic ETag must never reach Roblox, and a
-                    # stale HTTP 304 cannot supply the upstream body to refresh.
-                    upstream_req_headers = _without_conditional_client_settings_headers(req_headers)
+                    # Preserve native conditional requests during periodic
+                    # revalidation, but fetch a complete representation for
+                    # a new session or a pending custom-flag change
+                    if (
+                        not needs_signed_304
+                        or cache.snapshot(cache_key, generation) is None
+                        or custom_fflag_modifier.requires_fresh_response()
+                    ):
+                        upstream_req_headers = _without_conditional_client_settings_headers(
+                            req_headers
+                        )
 
                 direct_id_rewritten = False
                 if (
@@ -4184,7 +4278,14 @@ class FleasionProxy:
                 resp_first, resp_headers = resp_raw.first_line, resp_raw.headers
                 status_code = _parse_status_code(resp_first)
                 if status_code == 304 and cache_key is not None and cache is not None:
-                    cache.note_not_modified(cache_key, custom_fflag_modifier.delivery_generation())
+                    # Unsigned upstream 304s cannot prime local replay: Roblox
+                    # would repeatedly rewrite its cache without a signature
+                    signed_304 = bool(resp_headers.get(b'x-signature-ed25519'))
+                    cache.note_not_modified(
+                        cache_key,
+                        custom_fflag_modifier.delivery_generation(),
+                        resp_raw.raw_header_block if signed_304 else None,
+                    )
                 if status_code == 101:
                     # After Switching Protocols the connection is no longer HTTP
                     response_writer.write(resp_raw.raw_header_block)

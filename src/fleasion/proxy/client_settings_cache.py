@@ -5,13 +5,14 @@ from __future__ import annotations
 import hashlib
 import time
 from dataclasses import dataclass
+from email.utils import parsedate_to_datetime
 
-type ClientSettingsKey = tuple[str, str, bytes, bytes, bytes]
+type ClientSettingsKey = tuple[str, str, bytes, bytes]
 type FlagSignature = tuple[tuple[str, str], ...]
 
-CLIENT_SETTINGS_UPSTREAM_REVALIDATE_SECONDS = 30.0
+CLIENT_SETTINGS_UPSTREAM_REVALIDATE_SECONDS = 120.0
 CLIENT_SETTINGS_UPSTREAM_RETRY_SECONDS = 5.0
-CLIENT_SETTINGS_MAX_SNAPSHOT_BYTES = 512 * 1024
+CLIENT_SETTINGS_MAX_SNAPSHOT_BYTES = 8 * 1024 * 1024
 CLIENT_SETTINGS_MAX_SNAPSHOTS = 8
 
 
@@ -29,6 +30,7 @@ class ClientSettingsSnapshot:
     checked_at: float
     etag: bytes
     response: bytes
+    upstream_304_response: bytes | None = None
 
 
 def client_settings_cache_key(
@@ -38,16 +40,17 @@ def client_settings_cache_key(
     if (
         method.upper() != 'GET'
         or body
-        or any(name in headers for name in (b'authorization', b'cookie', b'range', b'if-range'))
+        or any(name in headers for name in (b'authorization', b'range', b'if-range'))
     ):
         return None
-    return (
-        host,
-        path,
-        headers.get(b'accept-encoding', b''),
-        headers.get(b'accept-language', b''),
-        headers.get(b'user-agent', b''),
-    )
+    # Cookie-bearing requests may be cached only within their own exact cookie
+    # scope. Keep a digest in the key rather than retaining credentials in memory
+    cookie = headers.get(b'cookie', b'')
+    cookie_scope = hashlib.sha256(cookie).digest() if cookie else b''
+    # Current ClientSettings responses vary only on Origin. Headers outside
+    # that Vary set (such as User-Agent or Accept-Encoding) must not create
+    # extra cache variants, or conditional requests can miss the stored 200
+    return host, path, headers.get(b'origin', b''), cookie_scope
 
 
 def may_cache_client_settings_response(
@@ -66,9 +69,9 @@ def may_cache_client_settings_response(
     if b'private' in directives or b'no-store' in directives:
         return False
     vary = headers.get(b'vary', b'').strip().lower()
-    return not vary or all(
-        token.strip() in {b'accept-encoding', b'accept-language'} for token in vary.split(b',')
-    )
+    # Only Origin and Cookie are represented in the narrowed cache key.
+    # Any other Vary field must bypass the cache rather than mix variants
+    return not vary or all(token.strip() in {b'origin', b'cookie'} for token in vary.split(b','))
 
 
 def make_local_client_settings_response(
@@ -108,23 +111,63 @@ def make_local_client_settings_response(
 
 
 def local_client_settings_reply(
-    snapshot: ClientSettingsSnapshot, req_headers: dict[bytes, bytes]
+    snapshot: ClientSettingsSnapshot,
+    req_headers: dict[bytes, bytes],
+    *,
+    force_body: bool = False,
 ) -> tuple[bytes, bool]:
-    """Emit a 304 only when the client actually has our validator."""
+    """Honor matching ETags and Last-Modified validators for cached variants.
+
+    A freshly changed override must receive a full representation even if its
+    upstream Last-Modified date matches the client's previous version.
+    """
+    if force_body:
+        return snapshot.response, True
+
     validators = req_headers.get(b'if-none-match', b'')
-    if validators and (
-        validators == snapshot.etag
-        or snapshot.etag in {tag.strip() for tag in validators.split(b',')}
-    ):
-        return (
-            b'HTTP/1.1 304 Not Modified\r\n'
-            b'ETag: '
-            + snapshot.etag
-            + b'\r\nCache-Control: no-cache\r\nContent-Length: 0'
-            + b'\r\nConnection: keep-alive\r\n\r\n',
-            False,
-        )
-    return snapshot.response, True
+    if validators:
+        unchanged = validators == snapshot.etag or snapshot.etag in {
+            tag.strip() for tag in validators.split(b',')
+        }
+    else:
+        unchanged = False
+        if modified_since := req_headers.get(b'if-modified-since', b''):
+            last_modified = snapshot.headers.get(b'last-modified', b'')
+            if last_modified:
+                try:
+                    client_date = parsedate_to_datetime(modified_since.decode('ascii'))
+                    server_date = parsedate_to_datetime(last_modified.decode('ascii'))
+                    unchanged = (
+                        client_date.tzinfo is not None
+                        and server_date.tzinfo is not None
+                        and server_date <= client_date
+                    )
+                except ValueError, TypeError, UnicodeDecodeError:
+                    unchanged = False
+
+    if not unchanged:
+        return snapshot.response, True
+
+    # Preserve authentic upstream signing metadata. An upstream 200 may carry
+    # a signature even when subsequent 304s omit it; never invent signature bytes
+    if not validators and snapshot.upstream_304_response is not None:
+        return snapshot.upstream_304_response, False
+    if not validators and not snapshot.headers.get(b'x-signature-ed25519'):
+        return snapshot.response, True
+
+    lines = [
+        b'HTTP/1.1 304 Not Modified',
+        b'ETag: ' + snapshot.etag,
+        b'Cache-Control: no-cache',
+        b'Content-Length: 0',
+        b'Connection: keep-alive',
+    ]
+    lines.extend(
+        name + b': ' + value
+        for name in (b'last-modified', b'vary', b'x-signature-ed25519')
+        if (value := snapshot.headers.get(name))
+    )
+    return b'\r\n'.join(lines) + b'\r\n\r\n', False
 
 
 class ClientSettingsLocalCache:
@@ -138,9 +181,17 @@ class ClientSettingsLocalCache:
         result = self._snapshots.get(key)
         return result if result is not None and result.generation == generation else None
 
-    def should_fetch(self, key: ClientSettingsKey, generation: int) -> bool:
+    def should_fetch(
+        self, key: ClientSettingsKey, generation: int, *, need_upstream_304: bool = False
+    ) -> bool:
         snapshot = self.snapshot(key, generation)
         if snapshot is None:
+            return True
+        if (
+            need_upstream_304
+            and snapshot.upstream_304_response is None
+            and not snapshot.headers.get(b'x-signature-ed25519')
+        ):
             return True
         return (
             time.monotonic() - snapshot.checked_at >= CLIENT_SETTINGS_UPSTREAM_REVALIDATE_SECONDS
@@ -151,10 +202,14 @@ class ClientSettingsLocalCache:
         if key in self._snapshots:
             self._next_retry[key] = time.monotonic() + CLIENT_SETTINGS_UPSTREAM_RETRY_SECONDS
 
-    def note_not_modified(self, key: ClientSettingsKey, generation: int) -> None:
+    def note_not_modified(
+        self, key: ClientSettingsKey, generation: int, raw_response: bytes | None = None
+    ) -> None:
         snapshot = self.snapshot(key, generation)
         if snapshot is not None:
             snapshot.checked_at = time.monotonic()
+            if raw_response is not None:
+                snapshot.upstream_304_response = raw_response
             self._next_retry.pop(key, None)
 
     def store(self, key: ClientSettingsKey, snapshot: ClientSettingsSnapshot) -> None:

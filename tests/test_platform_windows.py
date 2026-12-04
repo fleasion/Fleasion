@@ -641,6 +641,8 @@ def test_delete_cache_resets_live_replacement_routes(
     monkeypatch.setitem(sys.modules, 'fleasion.proxy', proxy_pkg)
     monkeypatch.setitem(sys.modules, 'fleasion.proxy.addons', addons_pkg)
     monkeypatch.setitem(sys.modules, 'fleasion.proxy.addons.texture_stripper', texture_module)
+    # An already-resolved lazy import must receive the same test replacement
+    monkeypatch.setattr(module.raw, 'TextureStripper', _TextureStripper, raising=False)
 
     messages = module.delete_cache()
 
@@ -1841,6 +1843,7 @@ def test_bloxstrap_watcher_runs_under_desktop_token_when_fleasion_is_elevated(
 
     module_stub.__dict__['schedule_handoff'] = schedule_handoff
     monkeypatch.setitem(sys.modules, 'fleasion.utils.bloxstrap_watcher', module_stub)
+    monkeypatch.setattr(module.raw, 'schedule_handoff', schedule_handoff, raising=False)
     monkeypatch.setattr(module.raw, '_is_process_elevated', _returns(True))
     monkeypatch.setattr(module.raw, '_launch_with_shell_token', shell_launch)
     monkeypatch.setattr(
@@ -1871,6 +1874,7 @@ def test_bloxstrap_watcher_uses_normal_process_launch_without_elevation(
 
     module_stub.__dict__['schedule_handoff'] = schedule_handoff
     monkeypatch.setitem(sys.modules, 'fleasion.utils.bloxstrap_watcher', module_stub)
+    monkeypatch.setattr(module.raw, 'schedule_handoff', schedule_handoff, raising=False)
     monkeypatch.setattr(module.raw, '_is_process_elevated', _returns(False))
     monkeypatch.setattr(module.raw, '_spawn_windows_process', spawn)
     schedule = cast('Callable[[object, int, None], None]', module.raw.__dict__['_schedule_bloxstrap_watcher_handoff'])

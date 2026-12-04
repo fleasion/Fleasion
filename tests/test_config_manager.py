@@ -310,6 +310,7 @@ class ConfigManagerEncodingTests(unittest.TestCase):
             }
             manager.custom_fflags_warning_accepted = True
             manager.custom_fflags_enabled = True
+            manager.flush_pending_custom_fflag_save()
 
             reloaded = config_manager_module.ConfigManager()
             self.assertTrue(reloaded.custom_fflags_enabled)

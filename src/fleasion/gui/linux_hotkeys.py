@@ -647,11 +647,6 @@ class LinuxCustomFFlagHotkeyController(QObject):
         else:
             disabled.add(name)
         self._config.custom_fflag_disabled = sorted(disabled)
-        if self._proxy_master is not None:
-            try:
-                self._proxy_master.refresh_custom_fflag_interception()
-            except Exception as exc:  # ruff: ignore[blind-except]
-                log_buffer.log('CustomFFlags', f'Could not refresh proxy interception: {exc}')
         log_buffer.log(
             'CustomFFlags',
             f'Linux keybind turned {name} {"on" if is_enabled else "off"}',
@@ -672,11 +667,6 @@ class LinuxCustomFFlagHotkeyController(QObject):
         else:
             disabled.add(name)
         self._config.custom_fflag_disabled_folders = sorted(disabled)
-        if self._proxy_master is not None:
-            try:
-                self._proxy_master.refresh_custom_fflag_interception()
-            except Exception as exc:  # ruff: ignore[blind-except]
-                log_buffer.log('CustomFFlags', f'Could not refresh proxy interception: {exc}')
         log_buffer.log(
             'CustomFFlags',
             f'Linux keybind turned folder {name} {"on" if is_enabled else "off"}',

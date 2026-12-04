@@ -47,9 +47,9 @@ def test_legacy_ca_flag_is_not_forced_or_exempt_from_user_filters(*, custom_enab
     )
     modifier = CustomFFlagModifier(config)
 
-    assert modifier.is_enabled()
+    assert modifier.is_enabled() is custom_enabled
     assert modifier.custom_flags_enabled() is custom_enabled
-    expected = {DYNAMIC_VARIABLE_RELOAD_INTERVAL_FLAG: '0'}
+    expected = {DYNAMIC_VARIABLE_RELOAD_INTERVAL_FLAG: '0'} if custom_enabled else {}
     if custom_enabled:
         expected['FFlagExample'] = 'True'
     assert modifier.runtime_flags() == expected
@@ -86,7 +86,6 @@ def test_disabling_custom_flags_preserves_upstream_ca_flag_in_startup_cache(
     assert json.loads(raw[len(header) :]) == {
         'applicationSettings': {
             EMBEDDED_CA_FLAG: 'True',
-            DYNAMIC_VARIABLE_RELOAD_INTERVAL_FLAG: '0',
             'Existing': 'untouched',
         },
         'otherMetadata': 'untouched',
@@ -94,7 +93,7 @@ def test_disabling_custom_flags_preserves_upstream_ca_flag_in_startup_cache(
     assert not modifier.prime_startup_flag_cache()
 
 
-def test_startup_cache_is_seeded_when_saved_toggle_is_already_off(tmp_path: Path) -> None:
+def test_startup_cache_is_cleaned_when_saved_toggle_is_already_off(tmp_path: Path) -> None:
     settings_path = tmp_path / 'settings.json'
     settings = {
         'custom_fflags_enabled': False,
@@ -113,9 +112,7 @@ def test_startup_cache_is_seeded_when_saved_toggle_is_already_off(tmp_path: Path
     )
 
     assert modifier.prime_startup_flag_cache()
-    assert json.loads(cache_path.read_bytes()[len(header) :])['applicationSettings'] == {
-        DYNAMIC_VARIABLE_RELOAD_INTERVAL_FLAG: '0',
-    }
+    assert json.loads(cache_path.read_bytes()[len(header) :])['applicationSettings'] == {}
     assert json.loads(settings_path.read_text(encoding='utf-8')) == settings
 
 
@@ -135,7 +132,6 @@ def test_macos_preserves_upstream_ca_flag_with_user_flags_off(tmp_path: Path) ->
     assert modifier.prime_startup_flag_cache()
     assert json.loads(settings_path.read_text(encoding='utf-8')) == {
         EMBEDDED_CA_FLAG: 'True',
-        DYNAMIC_VARIABLE_RELOAD_INTERVAL_FLAG: '0',
         'Unrelated': 'kept',
     }
     assert not modifier.prime_startup_flag_cache()
@@ -157,10 +153,10 @@ def test_other_platforms_preserve_upstream_ca_flag(
     original = b'{"applicationSettings":{"DFFlagHttpUseEmbeddedCaCerts":"True"}}'
     modified = modifier.modify_response('/v2/settings/application/PCDesktopClient', original)
 
-    assert modifier.is_enabled()
+    assert modifier.is_enabled() is enabled
     assert EMBEDDED_CA_FLAG not in modifier.runtime_flags()
     assert json.loads(modified)['applicationSettings'][EMBEDDED_CA_FLAG] == 'True'
-    assert json.loads(modified)['applicationSettings'][DYNAMIC_VARIABLE_RELOAD_INTERVAL_FLAG] == '0'
+    assert (DYNAMIC_VARIABLE_RELOAD_INTERVAL_FLAG in json.loads(modified)['applicationSettings']) is enabled
     assert ('FFlagExample' in json.loads(modified)['applicationSettings']) is enabled
 
 
@@ -196,7 +192,7 @@ def test_windows_compatibility_leaves_bootstrapper_documents_unchanged(path: str
     assert modifier.modify_response(path, original) is original
 
 
-def test_windows_routes_clientsettings_before_launch_with_user_flags_off(
+def test_windows_does_not_route_clientsettings_with_user_flags_off(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(proxy_master, 'IS_WINDOWS', True)
@@ -212,16 +208,13 @@ def test_windows_routes_clientsettings_before_launch_with_user_flags_off(
         SimpleNamespace(custom_fflags_enabled=False, custom_fflags={}),
     )
     hosts = proxy._desired_intercept_hosts()  # pyright: ignore[reportPrivateUsage]
-    assert {
-        'assetdelivery.roblox.com',
-        'clientsettings.roblox.com',
-        'clientsettingscdn.roblox.com',
-    } <= hosts
+    assert 'assetdelivery.roblox.com' in hosts
+    assert not {'clientsettings.roblox.com', 'clientsettingscdn.roblox.com'} & hosts
     proxy._log_intercept_configuration(  # pyright: ignore[reportPrivateUsage]
         'Windows compatibility',
         hosts,
     )
-    assert 'custom_fflags=disabled; clientsettings_intercepted=yes' in logs[-1][1]
+    assert 'custom_fflags=disabled; clientsettings_intercepted=no' in logs[-1][1]
 
 
 def test_sober_arms_delayed_interception_with_custom_flags_off(

@@ -187,7 +187,7 @@ def test_linux_hotkey_controller_toggles_without_the_dashboard() -> None:
     controller.service.activated.emit('FFlagExample')
 
     assert config.custom_fflag_disabled == ['FFlagExample']
-    assert proxy.refresh_calls == 1
+    assert proxy.refresh_calls == 0
     assert toggled == ['FFlagExample']
     controller.stop()
 
@@ -403,7 +403,7 @@ def test_linux_hotkey_controller_toggles_fastflag_folder() -> None:
 
     assert config.custom_fflag_disabled_folders == ['Visual']
     assert config.custom_fflag_disabled == []
-    assert proxy.refresh_calls == 1
+    assert proxy.refresh_calls == 0
     assert toggled == ['folder:Visual']
     controller.stop()
 

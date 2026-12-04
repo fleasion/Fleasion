@@ -36,7 +36,7 @@ lazy from fleasion.utils import linux_clients
 from .values import bool_value, int_value, parse_int, str_value, string_list
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
     from fleasion.appearance import AppearanceStyle, Backdrop, ColorMode
 
@@ -65,6 +65,14 @@ _MOUSE_WHEEL_DIRECTIONS = ('up', 'down')
 _LINUX_MOUSE_BUTTON_CODES = frozenset({0x110, 0x111, 0x112, 0x113, 0x114})
 _WINDOWS_MOUSE_BUTTON_CODES = frozenset({1, 2, 4, 5, 6})
 _WINDOWS_HOTKEY_PLATFORMS = (None, 'windows')
+CUSTOM_FFLAG_SAVE_DEBOUNCE_SECONDS = 0.5
+_CUSTOM_FFLAG_NOTIFICATION_FIELDS = (
+    'custom_fflags_enabled',
+    'custom_fflags',
+    'custom_fflag_disabled',
+    'custom_fflag_folders',
+    'custom_fflag_disabled_folders',
+)
 type ObjectCollection = list[object] | tuple[object, ...] | set[object]
 
 
@@ -768,6 +776,11 @@ class ConfigManager:
         self._filtered_replacements_cache: dict[ReplacementKey, tuple[FilteredRoute, ...]] = {}
         self._replacements_generation = 0
         self.settings = self._load_settings()
+        self._custom_fflag_listeners: set[Callable[[], None]] = set()
+        self._notified_custom_fflag_signature = self._custom_fflag_signature()
+        self._pending_custom_fflag_save: threading.Timer | None = None
+        self._pending_custom_fflag_save_revision = 0
+        self._last_written_settings_signature = self._file_signature(self._config_file)
         self._ensure_default_config()
         self.reconcile_configs(save=False)
         if sys.platform == 'darwin' and not macos_rosemary_gate.MACOS_ROSEMARY_AVAILABLE:
@@ -896,11 +909,95 @@ class ConfigManager:
         if not self.config_names:
             self._save_config('Default', {'replacement_rules': []})
 
-    def _save_settings(self) -> None:
-        """Save settings to disk."""
+    def _custom_fflag_signature(self) -> str:
+        """Identify settings that affect the actively delivered FastFlag set."""
+        return json.dumps(
+            [self.settings.get(name) for name in _CUSTOM_FFLAG_NOTIFICATION_FIELDS],
+            sort_keys=True,
+        )
+
+    def subscribe_custom_fflag_changes(self, listener: Callable[[], None]) -> None:
+        """Subscribe to immediate in-memory FastFlag changes."""
         with self._lock:
-            self._config_dir.mkdir(parents=True, exist_ok=True)
-            _write_json(self._config_file, self.settings)
+            self._custom_fflag_listeners.add(listener)
+
+    def unsubscribe_custom_fflag_changes(self, listener: Callable[[], None]) -> None:
+        """Stop notifying a retired FastFlag consumer."""
+        with self._lock:
+            self._custom_fflag_listeners.discard(listener)
+
+    @property
+    def has_pending_custom_fflag_save(self) -> bool:
+        """Whether a FastFlag edit is awaiting its debounced disk write."""
+        with self._lock:
+            return self._pending_custom_fflag_save is not None
+
+    @property
+    def last_written_settings_signature(self) -> FileSignature:
+        """Stat signature of the last settings file this manager persisted."""
+        with self._lock:
+            return self._last_written_settings_signature
+
+    def _write_settings_locked(self) -> None:
+        """Write the current settings while holding the manager lock."""
+        self._config_dir.mkdir(parents=True, exist_ok=True)
+        _write_json(self._config_file, self.settings)
+        self._last_written_settings_signature = self._file_signature(self._config_file)
+
+    def _cancel_pending_custom_fflag_save_locked(self) -> None:
+        self._pending_custom_fflag_save_revision += 1
+        if timer := self._pending_custom_fflag_save:
+            timer.cancel()
+            self._pending_custom_fflag_save = None
+
+    def flush_pending_custom_fflag_save(self) -> None:
+        """Persist pending FastFlag edits, including during normal app exit."""
+        with self._lock:
+            if self._pending_custom_fflag_save is None:
+                return
+            self._cancel_pending_custom_fflag_save_locked()
+            self._write_settings_locked()
+
+    def _debounced_custom_fflag_save(self, revision: int) -> None:
+        with self._lock:
+            if revision != self._pending_custom_fflag_save_revision:
+                return
+            self._pending_custom_fflag_save = None
+            self._write_settings_locked()
+
+    def _notify_custom_fflag_change_locked(self) -> tuple[Callable[[], None], ...]:
+        signature = self._custom_fflag_signature()
+        if signature == self._notified_custom_fflag_signature:
+            return ()
+        self._notified_custom_fflag_signature = signature
+        return tuple(self._custom_fflag_listeners)
+
+    def _schedule_custom_fflag_save(self, field: str, value: JsonValue) -> None:
+        """Publish an in-memory change and defer persistence by 500 ms."""
+        with self._lock:
+            self.settings[field] = value
+            listeners = self._notify_custom_fflag_change_locked()
+            self._cancel_pending_custom_fflag_save_locked()
+            revision = self._pending_custom_fflag_save_revision
+            timer = threading.Timer(
+                CUSTOM_FFLAG_SAVE_DEBOUNCE_SECONDS,
+                self._debounced_custom_fflag_save,
+                args=(revision,),
+            )
+            timer.daemon = True
+            self._pending_custom_fflag_save = timer
+            timer.start()
+        for listener in listeners:
+            listener()
+
+    def _save_settings(self) -> None:
+        """Save unrelated settings immediately and include any pending FastFlags."""
+        with self._lock:
+            self._cancel_pending_custom_fflag_save_locked()
+            self._write_settings_locked()
+            listeners = self._notify_custom_fflag_change_locked()
+        for listener in listeners:
+            listener()
 
     def _get_config_path(self, name: str) -> Path:
         """Get the path for a config file."""
@@ -1382,8 +1479,7 @@ class ConfigManager:
 
     @custom_fflags_enabled.setter
     def custom_fflags_enabled(self, value: bool) -> None:
-        self.settings['custom_fflags_enabled'] = bool(value)
-        self._save_settings()
+        self._schedule_custom_fflag_save('custom_fflags_enabled', bool(value))
 
     @property
     def custom_fflags_warning_accepted(self) -> bool:
@@ -1404,8 +1500,7 @@ class ConfigManager:
     def custom_fflags(self, value: object) -> None:
         normalized: JsonObject = {}
         normalized.update(_normalize_custom_fflags(value))
-        self.settings['custom_fflags'] = normalized
-        self._save_settings()
+        self._schedule_custom_fflag_save('custom_fflags', normalized)
 
     @property
     def custom_fflag_disabled(self) -> list[str]:
@@ -1415,8 +1510,7 @@ class ConfigManager:
     @custom_fflag_disabled.setter
     def custom_fflag_disabled(self, value: object) -> None:
         disabled: list[JsonValue] = [*_normalize_custom_fflag_disabled(value)]
-        self.settings['custom_fflag_disabled'] = disabled
-        self._save_settings()
+        self._schedule_custom_fflag_save('custom_fflag_disabled', disabled)
 
     @property
     def custom_fflag_keybinds(self) -> dict[str, dict[str, int | bool | str]]:
@@ -1444,8 +1538,7 @@ class ConfigManager:
         for name, members in _normalize_custom_fflag_folders(value).items():
             json_members: list[JsonValue] = [*members]
             folders[name] = json_members
-        self.settings['custom_fflag_folders'] = folders
-        self._save_settings()
+        self._schedule_custom_fflag_save('custom_fflag_folders', folders)
 
     @property
     def custom_fflag_disabled_folders(self) -> list[str]:
@@ -1457,8 +1550,7 @@ class ConfigManager:
     @custom_fflag_disabled_folders.setter
     def custom_fflag_disabled_folders(self, value: object) -> None:
         disabled: list[JsonValue] = [*_normalize_custom_fflag_disabled(value)]
-        self.settings['custom_fflag_disabled_folders'] = disabled
-        self._save_settings()
+        self._schedule_custom_fflag_save('custom_fflag_disabled_folders', disabled)
 
     @property
     def custom_fflag_folder_keybinds(self) -> dict[str, dict[str, int | bool | str]]:

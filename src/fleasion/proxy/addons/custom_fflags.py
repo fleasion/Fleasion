@@ -8,12 +8,16 @@ import stat
 import sys
 import threading
 import time
+from collections import OrderedDict
 from pathlib import Path
-from typing import Protocol, TypeGuard
+from typing import Protocol, TypeGuard, cast
+
+import orjson
 
 if sys.platform == 'darwin':
     from fleasion.utils.platform_macos import find_roblox_resource_dirs
 
+from fleasion.proxy.client_settings_long_poll import ClientSettingsChangeSignal
 from fleasion.utils import log_buffer
 from fleasion.utils.fflag_resolution import expand_unprefixed_fflags
 from fleasion.utils.json_types import (
@@ -48,6 +52,8 @@ DYNAMIC_VARIABLE_RELOAD_INTERVAL_SECONDS = '0'
 IS_WINDOWS = sys.platform == 'win32'
 WINDOWS_FLAG_CACHE_PATH = LOCAL_APPDATA / 'Temp' / 'Roblox' / 'cache' / 'flag_cache.dat'
 MACOS_CLIENT_SETTINGS_REL = Path('ClientSettings') / 'ClientAppSettings.json'
+CLIENT_SETTINGS_PARSED_CACHE_MAX_ENTRIES = 2
+CLIENT_SETTINGS_PARSED_CACHE_MAX_BODY_BYTES = 8 * 1024 * 1024
 CLIENT_SETTINGS_FAILURE_LOG_INTERVAL_SECONDS = 30.0
 CLIENT_SETTINGS_STALE_SUCCESS_SECONDS = 15.0
 
@@ -122,6 +128,39 @@ class CustomFFlagModifier:
         self._last_response_success_at: float | None = None
         self._first_response_failure_at: float | None = None
         self._last_failure_log_at: dict[str, float] = {}
+        # Cache pristine decoded documents; never store a mutated flag overlay
+        self._parsed_response_cache: OrderedDict[bytes, tuple[JsonObject, bool]] = OrderedDict()
+        self.change_signal = ClientSettingsChangeSignal()
+        subscribe = getattr(config_manager, 'subscribe_custom_fflag_changes', None)
+        self._use_live_config = callable(subscribe)
+        self._external_settings_active = False
+        if callable(subscribe):
+            subscribe(self._on_saved_config_change)
+
+    def _on_saved_config_change(self) -> None:
+        """Prioritize the shared in-memory settings without a disk read."""
+        self._external_settings_active = False
+        self.change_signal.notify()
+
+    def check_external_settings_changes(self) -> None:
+        """Import out-of-process file edits at a held request's timeout."""
+        if not self._use_live_config or self._settings_path is None:
+            return
+        if getattr(self.config_manager, 'has_pending_custom_fflag_save', False):
+            return
+        try:
+            stat_result = self._settings_path.stat()
+        except OSError:
+            return
+        signature = (stat_result.st_mtime_ns, stat_result.st_size)
+        persisted = getattr(self.config_manager, 'last_written_settings_signature', None)
+        if signature == persisted:
+            self._external_settings_active = False
+            return
+        if signature == self._settings_signature:
+            return
+        self._refresh_settings_from_disk(force=True)
+        self._external_settings_active = self._settings_signature == signature
 
     @staticmethod
     def _flag_signature(flags: dict[str, str]) -> tuple[tuple[str, str], ...]:
@@ -190,9 +229,9 @@ class CustomFFlagModifier:
                 )
         log_buffer.log('CustomFFlags', message)
 
-    def _refresh_settings_from_disk(self) -> None:
-        """Refresh only the custom-flag fields when the saved settings change."""
-        if self._settings_path is None:
+    def _refresh_settings_from_disk(self, *, force: bool = False) -> None:
+        """Refresh external settings only when explicitly polling for file edits."""
+        if self._settings_path is None or (self._use_live_config and not force):
             return
         try:
             stat_result = self._settings_path.stat()
@@ -203,28 +242,30 @@ class CustomFFlagModifier:
         except OSError, UnicodeDecodeError, json.JSONDecodeError:
             return
 
-        self._settings_signature = signature
         data = as_json_object(data_value)
-        if data is not None:
-            self._disk_enabled = bool(data.get('custom_fflags_enabled', False))
-            saved_flags = as_json_object(data.get('custom_fflags', {}))
-            self._disk_flags = saved_flags or {}
-            disabled = as_json_array(data.get('custom_fflag_disabled', []))
-            self._disk_disabled = disabled or []
-            folders = as_json_object(data.get('custom_fflag_folders', {}))
-            self._disk_folders = folders or {}
-            disabled_folders = as_json_array(data.get('custom_fflag_disabled_folders', []))
-            self._disk_disabled_folders = disabled_folders or []
+        if data is None:
+            return
+        self._settings_signature = signature
+        self._disk_enabled = bool(data.get('custom_fflags_enabled', False))
+        saved_flags = as_json_object(data.get('custom_fflags', {}))
+        self._disk_flags = saved_flags or {}
+        disabled = as_json_array(data.get('custom_fflag_disabled', []))
+        self._disk_disabled = disabled or []
+        folders = as_json_object(data.get('custom_fflag_folders', {}))
+        self._disk_folders = folders or {}
+        disabled_folders = as_json_array(data.get('custom_fflag_disabled_folders', []))
+        self._disk_disabled_folders = disabled_folders or []
 
-    @staticmethod
-    def is_enabled() -> bool:
-        """Keep ClientSettings refresh behavior active independently of user flags."""
-        return True
+    def is_enabled(self) -> bool:
+        """Return whether the user has opted into configuration modification."""
+        return self.custom_flags_enabled()
 
     def custom_flags_enabled(self) -> bool:
         """Return the user's custom FastFlag toggle independently of compatibility."""
         self._refresh_settings_from_disk()
-        if self._disk_enabled is not None:
+        if (
+            not self._use_live_config or self._external_settings_active
+        ) and self._disk_enabled is not None:
             return self._disk_enabled
         return self.config_manager.custom_fflags_enabled
 
@@ -248,30 +289,34 @@ class CustomFFlagModifier:
     def runtime_flags(self) -> dict[str, str]:
         """Return enabled custom flags and the non-persisted refresh companion."""
         self._refresh_settings_from_disk()
+        use_external = not self._use_live_config or self._external_settings_active
         saved_flags = (
-            self._disk_flags if self._disk_flags is not None else self.config_manager.custom_fflags
+            self._disk_flags
+            if use_external and self._disk_flags is not None
+            else self.config_manager.custom_fflags
         )
-        # The file signature was checked above; do not stat it again
         enabled = (
             self._disk_enabled
-            if self._disk_enabled is not None
+            if use_external and self._disk_enabled is not None
             else self.config_manager.custom_fflags_enabled
         )
-        flags = normalize_custom_fflags(saved_flags) if enabled else {}
+        if not enabled:
+            return {}
+        flags = normalize_custom_fflags(saved_flags)
         disabled = (
             self._disk_disabled
-            if self._disk_disabled is not None
+            if use_external and self._disk_disabled is not None
             else getattr(self.config_manager, 'custom_fflag_disabled', [])
         )
         disabled_names = {str(name).strip() for name in disabled}
         folders = (
             self._disk_folders
-            if self._disk_folders is not None
+            if use_external and self._disk_folders is not None
             else getattr(self.config_manager, 'custom_fflag_folders', {})
         )
         disabled_folders = (
             self._disk_disabled_folders
-            if self._disk_disabled_folders is not None
+            if use_external and self._disk_disabled_folders is not None
             else getattr(self.config_manager, 'custom_fflag_disabled_folders', [])
         )
         folder_mapping = as_json_object(folders) or {}
@@ -299,6 +344,8 @@ class CustomFFlagModifier:
         headers until a response carrying the active override set is actually
         delivered to Roblox; ``note_response_success`` commits that delivery.
         """
+        if not self.is_enabled():
+            return False
         active_flags = self._flag_signature(self.runtime_flags())
         with self._delivery_state_lock:
             return active_flags != self._last_fresh_response_flags
@@ -318,6 +365,7 @@ class CustomFFlagModifier:
         with self._delivery_state_lock:
             self._delivery_generation += 1
             self._last_fresh_response_flags = None
+        self.change_signal.notify()
 
     def _windows_flag_cache_update(
         self, raw: bytes
@@ -341,8 +389,11 @@ class CustomFFlagModifier:
         enabled = self.is_enabled()
         flags = self.runtime_flags() if enabled else {}
         self._refresh_settings_from_disk()
+        use_external = not self._use_live_config or self._external_settings_active
         saved_flags = (
-            self._disk_flags if self._disk_flags is not None else self.config_manager.custom_fflags
+            self._disk_flags
+            if use_external and self._disk_flags is not None
+            else self.config_manager.custom_fflags
         )
         saved_names = set(normalize_custom_fflags(saved_flags))
         stale_names = (
@@ -582,36 +633,74 @@ class CustomFFlagModifier:
         flags = self.runtime_flags()
         delivered_signature = self._flag_signature(flags)
 
-        try:
-            payload_value = json.loads(body)
-        except json.JSONDecodeError, UnicodeDecodeError:
-            self.log_response_failure(
-                'decode',
-                f'Could not decode ClientSettings response for {path[:160]}; response left unchanged',
-            )
-            return body, None
+        # Identical upstream documents (including decompressed bodies) reuse
+        # a pristine in-memory JSON tree across any number of flag toggles
+        cached = self._parsed_response_cache.get(body)
+        if cached is None:
+            # Preserve the stdlib decoder's treatment of oversized integers
+            # and nonstandard constants in the existing serializer fallback
+            nonstandard_constant_seen = False
 
-        payload = as_json_object(payload_value)
-        if payload is None:
-            self.log_response_failure(
-                'invalid-root',
-                f'ClientSettings response for {path[:160]} was not a JSON object; response left unchanged',
-            )
-            return body, None
+            def parse_nonstandard_constant(token: str) -> float:
+                nonlocal nonstandard_constant_seen
+                nonstandard_constant_seen = True
+                return float(token)
 
-        application_settings = as_json_object(payload.get('applicationSettings'))
-        if application_settings is None:
-            self.log_response_failure(
-                'missing-application-settings',
-                f'ClientSettings response for {path[:160]} had no applicationSettings object; response left unchanged',
-            )
-            return body, None
+            try:
+                payload_value = json.loads(body, parse_constant=parse_nonstandard_constant)
+            except json.JSONDecodeError, UnicodeDecodeError:
+                self.log_response_failure(
+                    'decode',
+                    f'Could not decode ClientSettings response for {path[:160]}; response left unchanged',
+                )
+                return body, None
 
+            # JSON parsing already validates nested values and object keys
+            if not isinstance(payload_value, dict):
+                self.log_response_failure(
+                    'invalid-root',
+                    f'ClientSettings response for {path[:160]} was not a JSON object; response left unchanged',
+                )
+                return body, None
+            original_payload = cast('JsonObject', payload_value)
+            original_application = original_payload.get('applicationSettings')
+            if not isinstance(original_application, dict):
+                self.log_response_failure(
+                    'missing-application-settings',
+                    f'ClientSettings response for {path[:160]} had no applicationSettings object; response left unchanged',
+                )
+                return body, None
+            if len(body) <= CLIENT_SETTINGS_PARSED_CACHE_MAX_BODY_BYTES:
+                self._parsed_response_cache[body] = original_payload, nonstandard_constant_seen
+                if len(self._parsed_response_cache) > CLIENT_SETTINGS_PARSED_CACHE_MAX_ENTRIES:
+                    self._parsed_response_cache.popitem(last=False)
+        else:
+            original_payload, nonstandard_constant_seen = cached
+            self._parsed_response_cache.move_to_end(body)
+            original_application = original_payload['applicationSettings']
+
+        # Only applicationSettings is modified; copy it and the root to avoid
+        # mutating the cached document or leaking prior toggles into a reply
+        application_settings = cast('JsonObject', original_application)
         if all(application_settings.get(name) == value for name, value in flags.items()):
             return body, delivered_signature
-
+        payload = original_payload.copy()
+        application_settings = application_settings.copy()
+        payload['applicationSettings'] = application_settings
         application_settings.update(flags)
-        modified = json.dumps(payload, separators=(',', ':'), ensure_ascii=False).encode('utf-8')
+        if nonstandard_constant_seen:
+            modified = json.dumps(payload, separators=(',', ':'), ensure_ascii=False).encode(
+                'utf-8'
+            )
+        else:
+            try:
+                modified = orjson.dumps(payload)
+            except orjson.JSONEncodeError:
+                # Preserve the previous representation for oversized integers
+                # or values unsupported by the accelerated encoder
+                modified = json.dumps(payload, separators=(',', ':'), ensure_ascii=False).encode(
+                    'utf-8'
+                )
         return modified, delivered_signature
 
     def modify_response(self, path: str, body: bytes) -> bytes:

@@ -1250,6 +1250,8 @@ def test_fastflag_text_edit_survives_configuration_restart(
         QTest.keyClicks(text_editor, '50')
         app.processEvents()
         assert config.custom_fflags['DFIntTaskSchedulerTargetFps'] == '50'
+        # Simulate normal shutdown before constructing a fresh ConfigManager
+        config.flush_pending_custom_fflag_save()
         assert json.loads(config_file.read_text(encoding='utf-8'))['custom_fflags'][
             'DFIntTaskSchedulerTargetFps'
         ] == '50'
