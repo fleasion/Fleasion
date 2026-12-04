@@ -1059,7 +1059,8 @@ class SettingsTab(QWidget):
         platform_linux.set_linux_client_preference(new_client)
 
         if mod_manager is not None:
-            mod_manager.refresh_roblox_dirs(reapply_if_changed=True)
+            mod_manager.refresh_roblox_dirs()
+            mod_manager.reapply_all()
         if proxy_master is not None and proxy_was_running:
             proxy_master.start()
 

@@ -240,8 +240,12 @@ class GlobalSettingsManager:
             dst = roblox_dir / GLOBAL_SETTINGS_REL
             stash = _global_settings_stash_path(self._stash_dir, roblox_dir)
 
+            if not dst.is_file():
+                log_buffer.log('GlobalSettings', f'XML file not found: {dst}')
+                continue
+
             # Stash original once
-            if dst.exists() and not stash.exists():
+            if not stash.exists():
                 stash.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(dst, stash)
                 # Also preserve read-only state
@@ -251,7 +255,7 @@ class GlobalSettingsManager:
                     self._set_read_only(stash, read_only=True)
 
             # Record only values actually written, not an attempted update
-            if dst.exists() and self._write_framerate_cap(dst, framerate):
+            if self._write_framerate_cap(dst, framerate):
                 written += 1
                 if not stash.exists():
                     continue

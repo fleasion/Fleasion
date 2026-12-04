@@ -347,18 +347,42 @@ def test_find_sober_resource_dirs_prefers_asset_overlay(
     assert platform_linux.find_roblox_resource_dirs() == [overlay, legacy]
 
 
-def test_global_settings_discovery_uses_selected_descriptor_paths(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize('preference', ['sober', 'auto'])
+def test_global_settings_discovery_reads_and_writes_sober_appdata(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, preference: str
 ) -> None:
-    installation = _flatpak_installation(SOBER_CLIENT, tmp_path)
-    installation.paths.data_root.mkdir(parents=True)
-    monkeypatch.setattr(
-        platform_linux,
-        'get_selected_linux_client_installation',
-        _selected_installation(installation),
-    )
+    from fleasion.modifications.global_settings_manager import GlobalSettingsManager
 
-    assert platform_linux.find_linux_global_settings_dirs() == [installation.paths.data_root]
+    installation = _flatpak_installation(SOBER_CLIENT, tmp_path)
+    root = installation.paths.data_root / 'appData'
+    root.mkdir(parents=True)
+    xml = root / 'GlobalBasicSettings_13.xml'
+    original = (
+        '<roblox><Item class="UserGameSettings"><Properties>'
+        '<int name="FramerateCap">60</int></Properties></Item></roblox>'
+    )
+    xml.write_text(original)
+    legacy = installation.paths.data_root / xml.name
+    legacy.write_text(original.replace('>60<', '>144<'))
+
+    def installations() -> tuple[LinuxClientInstallation, ...]:
+        return (installation,)
+
+    monkeypatch.setattr(platform_linux, 'linux_client_installations', installations)
+    monkeypatch.setattr(platform_linux, '_linux_client_preference', preference)
+    assert platform_linux.find_linux_global_settings_dirs() == [root]
+    manager = GlobalSettingsManager(tmp_path / 'stash')
+    assert manager.read_framerate_cap() == 60
+    manager.write(9999)
+    assert manager.read_framerate_cap() == 9999
+    assert '>9999<' in xml.read_text()
+    assert '>144<' in legacy.read_text()
+    manager.restore()
+    assert manager.read_framerate_cap() == 60
+    xml.unlink()
+    assert platform_linux.find_linux_global_settings_dirs() == [legacy.parent]
+    legacy.unlink()
+    assert platform_linux.find_linux_global_settings_dirs() == []
 
 
 def test_sober_main_process_uses_pid_and_start_time_to_identify_engine(
@@ -1182,6 +1206,7 @@ def test_auto_cache_clear_uses_sober_launcher_not_pinned_rosemary(
 def test_auto_selected_client_tracks_sober_player_without_overriding_proxy_owner(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from fleasion.modifications.global_settings_manager import GlobalSettingsManager
     from fleasion.utils.linux_clients import ROSEMARY_CLIENT
 
     proc = tmp_path / 'proc'
@@ -1197,6 +1222,13 @@ def test_auto_selected_client_tracks_sober_player_without_overriding_proxy_owner
     )
     sober = _flatpak_installation(SOBER_CLIENT, tmp_path)
     rosemary = _flatpak_installation(ROSEMARY_CLIENT, tmp_path)
+    root = sober.paths.data_root / 'appData'
+    root.mkdir(parents=True)
+    xml = root / 'GlobalBasicSettings_13.xml'
+    xml.write_text(
+        '<roblox><Item class="UserGameSettings"><Properties>'
+        '<int name="FramerateCap">144</int></Properties></Item></roblox>'
+    )
     monkeypatch.setattr(platform_linux, 'USER_HOME', tmp_path)
     monkeypatch.setattr(platform_linux, 'PROC_ROOT', proc)
     monkeypatch.setattr(platform_linux, '_linux_client_preference', 'auto')
@@ -1214,6 +1246,13 @@ def test_auto_selected_client_tracks_sober_player_without_overriding_proxy_owner
     # Auto-Clear Cache on Exit cannot unexpectedly target Nutmeg instead
     (process / 'comm').unlink()
     assert platform_linux.get_selected_linux_client_installation() is sober
+    assert platform_linux.find_linux_global_settings_dirs() == [root]
+    settings = GlobalSettingsManager(tmp_path / 'stash')
+    assert settings.read_framerate_cap() == 144
+    settings.write(9999)
+    assert settings.read_framerate_cap() == 9999
+    settings.restore()
+    assert settings.read_framerate_cap() == 144
 
     monkeypatch.setattr(platform_linux, '_linux_client_preference', 'sober')
     assert platform_linux.get_selected_linux_client_installation() is sober

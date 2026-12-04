@@ -1188,6 +1188,19 @@ def find_linux_global_settings_dirs() -> list[Path]:
             return []
         root = guest_home / 'Library' / 'Roblox'
         return [root] if root.is_dir() else []
+    if installation.key == SOBER_CLIENT.key:
+        # Sober stores Player settings alongside its appData storage database
+        root = installation.paths.data_root
+        app_data = root / 'appData'
+        settings_root = next(
+            (
+                candidate
+                for candidate in (app_data, root)
+                if (candidate / 'GlobalBasicSettings_13.xml').is_file()
+            ),
+            None,
+        )
+        return [settings_root] if settings_root is not None else []
     if installation.client.runtime != 'flatpak' or not installation.paths.data_root.is_dir():
         return []
     return [installation.paths.data_root]
