@@ -3,22 +3,18 @@
 The existing Fleasion feature engine can be driven by streams for which another
 component has **already established authenticated TLS**. The adapters do not
 acquire TLS traffic secrets, access client process memory, change a CA bundle,
-or intercept the Roblox client by themselves.
+or intercept the Roblox client by themselves. The splice proxy in
+`proxy/splice.py` does that, then hands both decrypted streams to
+`FleasionProxy.serve_spliced_session()`, which picks an adapter by ALPN.
 
 The two transport-independent entry points are:
 
 - `FleasionProxy.serve_decrypted_http_session()` for HTTP/1.x
 - `FleasionProxy.serve_decrypted_h2_session()` for HTTP/2
 
-A five-slot optional provider registry and synthetic readiness checks are now
-available under `tls_backends/`. All real providers remain inactive and
-unimplemented. See `docs/tls-backend-handoff.md` for the platform matrix,
-interface contract, and contributor requirements.
-
 Both use the existing HTTP feature engine for request/response replacements,
 asset scraping, gamejoin and profile modifications, custom FastFlags, and
-Proxy-tab request logging. Neither entry point is called by the existing
-production listeners; the certificate-proxy transport remains unchanged.
+Proxy-tab request logging. The certificate-proxy transport does not use them.
 
 ## Caller responsibilities
 

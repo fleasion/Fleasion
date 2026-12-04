@@ -20,10 +20,6 @@ from h2.events import (
 
 from fleasion.proxy.h2_transport import H2FeatureBridge
 from fleasion.proxy.server import FleasionProxy
-from fleasion.proxy.tls_backends import (
-    AuthenticatedSession,
-    dispatch_authenticated_session,
-)
 from fleasion.proxy.upstream import UpstreamConnectResult
 from fleasion.utils.certs import generate_ca, generate_multi_host_cert
 
@@ -99,22 +95,16 @@ def test_upstream_goaway_or_eof_never_completes_an_incomplete_response(
         ) -> None:
             up_reader, up_writer = await asyncio.open_connection('127.0.0.1', server_port)
             try:
-                await dispatch_authenticated_session(
-                    proxy,
-                    AuthenticatedSession(
-                        hostname='apis.roblox.com',
-                        alpn='h2',
-                        client_reader=reader,
-                        client_writer=writer,
-                        upstream=UpstreamConnectResult(
-                            reader=up_reader,
-                            writer=up_writer,
-                            method='controlled_loopback_test',
-                            endpoint='127.0.0.1',
-                        ),
-                        server_authenticated=True,
+                await proxy.serve_decrypted_h2_session(
+                    reader,
+                    writer,
+                    'apis.roblox.com',
+                    UpstreamConnectResult(
+                        reader=up_reader,
+                        writer=up_writer,
+                        method='controlled_loopback_test',
+                        endpoint='127.0.0.1',
                     ),
-                    expected_hostname='apis.roblox.com',
                 )
             finally:
                 writer.close()

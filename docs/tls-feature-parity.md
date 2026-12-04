@@ -32,7 +32,7 @@ unit tests and need real-client integration verification for a release.
 ## Still required for full real-client parity
 
 - Real Roblox certificate/transport compatibility by platform and build
-- A genuine authenticated Roblox request traversing the new provider backend
+- A genuine authenticated Roblox request traversing the splice proxy
 - Complete asset replacement and mesh decode/encode with real asset fixtures
 - Real subplace-join behavior and service-specific module transformations
 - HTTP/2 trailers, informational responses, streaming and CONNECT support
@@ -40,9 +40,8 @@ unit tests and need real-client integration verification for a release.
 - Production Qt Proxy-tab pause/edit/drop UI wiring and actual user interactions;
   the synthetic test submits decisions through the same Python methods
 - Server-side push and any protocol extensions the live Roblox client requires
-- User-facing recovery on unsupported or unverified backends without downgrading trust
+- User-facing recovery on unsupported or unverified clients without downgrading trust
 
-The five unfinished provider placeholders live in `src/fleasion/proxy/tls_backends/`.
-They are **not** enabled by these tests. See `docs/tls-backend-handoff.md` for
-provider implementation contracts and `docs/transport-integration.md` for
-protocol limitations.
+The tests call `FleasionProxy.serve_spliced_session()` directly, the entry point
+the splice proxy uses once it has decrypted a session. See
+`docs/transport-integration.md` for protocol limitations.

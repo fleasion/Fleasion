@@ -18,12 +18,6 @@ from h2.events import (
 from h2.exceptions import ProtocolError
 
 from fleasion.proxy.server import FleasionProxy
-from fleasion.proxy.tls_backends import (
-    AuthenticatedSession,
-    BackendId,
-    dispatch_authenticated_session,
-)
-from fleasion.proxy.tls_backends.health import HealthPhase, http2_roundtrip_health
 from fleasion.proxy.upstream import UpstreamConnectResult
 from fleasion.utils.certs import generate_ca, generate_host_cert, generate_multi_host_cert
 
@@ -138,17 +132,11 @@ def test_h2_bridge_reuses_feature_engine_for_multiplexed_streams(
             )
             try:
                 if authenticated_tls:
-                    await dispatch_authenticated_session(
-                        proxy,
-                        AuthenticatedSession(
-                            hostname='apis.roblox.com',
-                            alpn='h2',
-                            client_reader=reader,
-                            client_writer=writer,
-                            upstream=upstream_connection,
-                            server_authenticated=True,
-                        ),
-                        expected_hostname='apis.roblox.com',
+                    await proxy.serve_decrypted_h2_session(
+                        reader,
+                        writer,
+                        'apis.roblox.com',
+                        upstream_connection,
                     )
                 else:
                     await proxy.serve_decrypted_h2_session(
@@ -215,32 +203,8 @@ def test_h2_bridge_reuses_feature_engine_for_multiplexed_streams(
 
             await asyncio.wait_for(collect(), timeout=9)
             assert all(bytes(body) == b"client-original" for body in streams.values())
-            if authenticated_tls:
-                # Only authenticated loopback connections qualify as health evidence
-                session = AuthenticatedSession(
-                    hostname='apis.roblox.com',
-                    alpn='h2',
-                    client_reader=reader,
-                    client_writer=writer,
-                    upstream=UpstreamConnectResult(
-                        reader=reader,
-                        writer=writer,
-                        method='authenticated_local_loopback',
-                        endpoint='127.0.0.1',
-                    ),
-                    server_authenticated=True,
-                )
-                for stream, body in streams.items():
-                    health = http2_roundtrip_health(
-                        BackendId.WINDOWS,
-                        session,
-                        hostname='apis.roblox.com',
-                        expected_challenge=b'client-original',
-                        response_status=statuses[stream],
-                        response_body=bytes(body),
-                        stream_ended=stream in ended,
-                    )
-                    assert health.phase is HealthPhase.END_TO_END_VERIFIED
+            # Every stream completed with END_STREAM, not just a partial body
+            assert set(streams) <= ended
             await asyncio.wait_for(completed.wait(), timeout=3)
             assert received == [b"modified"] * parallel
             assert len(proxy.get_request_log()) == parallel

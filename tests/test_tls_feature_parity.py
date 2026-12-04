@@ -17,10 +17,6 @@ from h2.connection import H2Connection
 from h2.events import DataReceived, RequestReceived, StreamEnded, StreamReset
 
 from fleasion.proxy.server import FleasionProxy, ProxyFlow
-from fleasion.proxy.tls_backends import (
-    AuthenticatedSession,
-    dispatch_authenticated_session,
-)
 from fleasion.proxy.types import AutoReplaceRule, ModuleInterceptor
 from fleasion.proxy.upstream import UpstreamConnectResult
 from fleasion.utils.certs import generate_ca, generate_multi_host_cert
@@ -248,22 +244,16 @@ async def _exchange(
     async def bridge(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         up_reader, up_writer = await asyncio.open_connection('127.0.0.1', upstream_port)
         try:
-            await dispatch_authenticated_session(
-                proxy,
-                AuthenticatedSession(
-                    hostname=host,
-                    alpn=protocol,
-                    client_reader=reader,
-                    client_writer=writer,
-                    upstream=UpstreamConnectResult(
-                        reader=up_reader,
-                        writer=up_writer,
-                        method='local_parity_test',
-                        endpoint='127.0.0.1',
-                    ),
-                    server_authenticated=True,
+            await proxy.serve_spliced_session(
+                reader,
+                writer,
+                host,
+                UpstreamConnectResult(
+                    reader=up_reader,
+                    writer=up_writer,
+                    method='local_parity_test',
+                    endpoint='127.0.0.1',
                 ),
-                expected_hostname=host,
             )
         finally:
             writer.close()

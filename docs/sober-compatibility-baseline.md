@@ -32,10 +32,9 @@ certificate validation or traffic-interception test was performed.
 3. Independently verify whether Roblox's Android build uses the packaged CA
    bundle, a native trust source, or an alternate embedded trust implementation
 4. Test authenticated localhost HTTP/1.1 and HTTP/2 feature parity before
-   enabling any optional provider
-5. Keep `SoberBackend` at `not_implemented` until an end-to-end supported
-   session is demonstrated; the presence of a CA bundle is not evidence of
-   compatibility
+   treating a Sober release as supported
+5. Treat Sober as supported only once an end-to-end session is demonstrated;
+   the presence of a CA bundle is not evidence of compatibility
 
-`src/fleasion/proxy/tls_backends/sober.py` remains only a fail-closed
-placeholder. See `docs/tls-backend-handoff.md` for its common session contract.
+Sober sessions go through the splice proxy, with keys from
+`libfleasion.keyscan.scan_sober`.
