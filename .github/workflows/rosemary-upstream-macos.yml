@@ -14,6 +14,14 @@ on:
         description: 'Required only when Publish is true: successful candidate build run ID'
         type: string
         required: false
+      reuse_arm64_run_id:
+        description: 'Candidate only: reuse a previously successful ARM64 artifact (blank = build ARM64)'
+        type: string
+        required: false
+      reuse_x86_64_run_id:
+        description: 'Candidate only: reuse a previously successful Intel artifact (blank = build Intel)'
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -26,19 +34,60 @@ env:
   RUST_TOOLCHAIN: '1.99.0'
 
 jobs:
-  rosemary:
+  plan:
     if: ${{ !inputs.publish }}
+    name: Select architecture builds and verified artifact reuse
+    runs-on: ubuntu-latest
+    outputs:
+      build_matrix: ${{ steps.select.outputs.build_matrix }}
+      reuse_matrix: ${{ steps.select.outputs.reuse_matrix }}
+      build_count: ${{ steps.select.outputs.build_count }}
+      reuse_count: ${{ steps.select.outputs.reuse_count }}
+    steps:
+      - name: Validate inputs and plan each architecture
+        id: select
+        shell: bash
+        env:
+          REUSE_ARM64: ${{ inputs.reuse_arm64_run_id }}
+          REUSE_X86_64: ${{ inputs.reuse_x86_64_run_id }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PYCODE'
+          import json
+          import os
+          from pathlib import Path
+
+          build = []
+          reuse = []
+          for arch, runner, run_id in (
+              ('arm64', 'macos-26', os.environ['REUSE_ARM64']),
+              ('x86_64', 'macos-26-intel', os.environ['REUSE_X86_64']),
+          ):
+              if run_id:
+                  if not run_id.isascii() or not run_id.isdecimal() or int(run_id) <= 0:
+                      raise SystemExit(f'Invalid {arch} source run ID; expected a positive number')
+                  if int(run_id) == int(os.environ['GITHUB_RUN_ID']):
+                      raise SystemExit('Cannot reuse artifacts from the current in-progress run')
+                  reuse.append({'arch': arch, 'run_id': run_id})
+              else:
+                  build.append({'arch': arch, 'runner': runner})
+          with Path(os.environ['GITHUB_OUTPUT']).open('a') as out:
+              for name, entries in (('build', build), ('reuse', reuse)):
+                  out.write(f'{name}_matrix={json.dumps({"include": entries}, separators=(",", ":"))}\n')
+                  out.write(f'{name}_count={len(entries)}\n')
+          print(f'Building {[item["arch"] for item in build]}')
+          print(f'Reusing {[item["arch"] for item in reuse]}')
+          PYCODE
+
+  rosemary:
+    needs: plan
+    if: ${{ !inputs.publish && needs.plan.outputs.build_count != '0' }}
     name: Upstream Rosemary ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 180
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - arch: arm64
-            runner: macos-26
-          - arch: x86_64
-            runner: macos-26-intel
+      matrix: ${{ fromJSON(needs.plan.outputs.build_matrix) }}
     steps:
       - name: Verify architecture and fetch exact upstream source
         shell: bash
@@ -195,6 +244,64 @@ jobs:
           retention-days: 90
 
 
+  reuse:
+    needs: plan
+    if: ${{ !inputs.publish && needs.plan.outputs.reuse_count != '0' }}
+    name: Reuse verified Rosemary ${{ matrix.arch }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.reuse_matrix) }}
+    steps:
+      - name: Check out candidate artifact verifier
+        uses: actions/checkout@v4
+
+      - name: Verify original run, successful architecture job and exact artifact
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN_ID: ${{ matrix.run_id }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_RUN_ID" =~ ^[0-9]+$ ]] || { echo 'Invalid source run ID'; exit 1; }
+          test "$SOURCE_RUN_ID" != "$GITHUB_RUN_ID"
+          workflow_id=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/rosemary-upstream-macos.yml" --jq '.id')
+          default_branch=$(gh api "repos/${GITHUB_REPOSITORY}" --jq '.default_branch')
+          test "$GITHUB_REF" = "refs/heads/${default_branch}"
+          gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${SOURCE_RUN_ID}" \
+            | jq -e --argjson workflow_id "$workflow_id" --arg branch "$default_branch" \
+                --arg repository "$GITHUB_REPOSITORY" \
+                '.workflow_id == $workflow_id and .event == "workflow_dispatch" and
+                 .status == "completed" and .head_branch == $branch and
+                 .repository.full_name == $repository' > /dev/null
+          # A failed overall run is legitimate if this architecture succeeded
+          # A prior reuse job is also valid after the same verification
+          gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${SOURCE_RUN_ID}/jobs?per_page=100" \
+            | jq -e --arg built "Upstream Rosemary ${ARCH}" \
+                --arg reused "Reuse verified Rosemary ${ARCH}" \
+                '[.jobs[] | select(.conclusion == "success" and
+                 (.name == $built or .name == $reused))] | length == 1' > /dev/null
+          mkdir -p "candidate/${ARCH}"
+          gh run download "$SOURCE_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+            --name "rosemary-upstream-macos-${ARCH}" --dir "candidate/${ARCH}"
+          python3 .github/scripts/verify_rosemary_candidate.py \
+            --directory "candidate/${ARCH}" \
+            --arch "$ARCH" --source-commit "$ROSEMARY_SOURCE_COMMIT"
+          echo "Verified unchanged ${ARCH} release bytes from run ${SOURCE_RUN_ID}"
+
+      - name: Retain the exact previously built artifact in this candidate run
+        uses: actions/upload-artifact@v7
+        with:
+          name: rosemary-upstream-macos-${{ matrix.arch }}
+          path: candidate/${{ matrix.arch }}/*
+          if-no-files-found: error
+          retention-days: 90
+
+
   promote:
     if: ${{ inputs.publish }}
     name: Promote previously validated artifacts
@@ -203,6 +310,9 @@ jobs:
       actions: read
       contents: write
     steps:
+      - name: Check out artifact verifier
+        uses: actions/checkout@v4
+
       - name: Validate candidate workflow run and provenance
         shell: bash
         env:
@@ -247,7 +357,9 @@ jobs:
             test -f "candidate/${arch}/${name}.tar.gz"
             test -f "candidate/${arch}/${name}.json"
             test -f "candidate/${arch}/SHA256SUMS.${arch}"
-            (cd "candidate/${arch}" && sha256sum --check "SHA256SUMS.${arch}")
+            python3 .github/scripts/verify_rosemary_candidate.py \
+              --directory "candidate/${arch}" \
+              --arch "$arch" --source-commit "$ROSEMARY_SOURCE_COMMIT"
             # Preserve the original CI archive and manifest byte for byte.
             cp "candidate/${arch}/${name}.tar.gz" "dist/${name}.tar.gz"
             cp "candidate/${arch}/${name}.json" "dist/${name}.json"
@@ -256,54 +368,7 @@ jobs:
             | sort -k2 > dist/SHA256SUMS
           (cd dist && sha256sum --check SHA256SUMS)
 
-          python3 - <<'PY'
-          import hashlib
-          import json
-          import os
-          import tarfile
-          from pathlib import Path
-
-          expected_sha = os.environ['ROSEMARY_SOURCE_COMMIT']
-          short_sha = expected_sha[:12]
-          expected_files = {
-              'Rosemary/bin/rosemary', 'Rosemary/lib/libMoltenVK.dylib',
-              'Rosemary/source.json', 'Rosemary/LICENSE',
-              'Rosemary/LICENSE-MoltenVK', 'Rosemary/usage.md',
-          }
-          for arch in ('arm64', 'x86_64'):
-              name = f'Rosemary-Fleasion-{short_sha}-macos-{arch}'
-              manifest_bytes = Path(f'dist/{name}.json').read_bytes()
-              manifest = json.loads(manifest_bytes)
-              required = {
-                  'schema_version': 1, 'source_commit': expected_sha,
-                  'upstream_base': expected_sha, 'platform': 'macos',
-                  'arch': arch, 'get_task_allow': True,
-                  'metal_backend': 'native',
-                  'vulkan_library': 'MoltenVK', 'vulkan_version': '1.4.2',
-              }
-              if any(manifest.get(key) != value for key, value in required.items()):
-                  raise ValueError(f'{arch}: unexpected source or runtime manifest')
-              with tarfile.open(f'dist/{name}.tar.gz', 'r:gz') as archive:
-                  members = archive.getmembers()
-                  files = {member.name for member in members if member.isfile()}
-                  if files != expected_files or any(
-                      member.issym() or member.islnk() or
-                      not (member.isfile() or member.isdir()) for member in members
-                  ):
-                      raise ValueError(f'{arch}: invalid archive member list')
-                  def digest(path):
-                      stream = archive.extractfile(path)
-                      if stream is None:
-                          raise ValueError(f'{arch}: missing {path}')
-                      return hashlib.file_digest(stream, 'sha256').hexdigest()
-                  if digest('Rosemary/source.json') != hashlib.sha256(manifest_bytes).hexdigest():
-                      raise ValueError(f'{arch}: manifest differs from archived payload')
-                  if digest('Rosemary/bin/rosemary') != manifest['binary_sha256']:
-                      raise ValueError(f'{arch}: Rosemary executable hash mismatch')
-                  if digest('Rosemary/lib/libMoltenVK.dylib') != manifest['vulkan_library_sha256']:
-                      raise ValueError(f'{arch}: MoltenVK hash mismatch')
-          print('Verified identical CI-built archives and manifests for both architectures')
-          PY
+          echo 'Both architectures match the exact pinned source and verified archive manifests'
 
       - name: Sign the authenticated runtime update pointer
         shell: bash
