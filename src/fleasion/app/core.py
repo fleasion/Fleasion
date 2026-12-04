@@ -420,8 +420,13 @@ def run_application() -> None:
         and config_manager.proxy_mode != 'env'
         and not is_admin()
     )
-    if sys.platform == 'darwin' and config_manager.proxy_mode != 'env':
-        start_proxy = config_manager.proxy_features_enabled and macos_proxy_helper.helper_is_ready()
+    if sys.platform == 'darwin':
+        # A checked preference does not grant early native interception
+        start_proxy = (
+            config_manager.proxy_features_enabled
+            and config_manager.macos_rosemary_enabled
+            and (config_manager.proxy_mode == 'env' or macos_proxy_helper.helper_is_ready())
+        )
     else:
         start_proxy = config_manager.proxy_features_enabled and not admin_prompt_needed
 
@@ -790,7 +795,12 @@ def run_application() -> None:
             tr('app.fleasion_could_not_install_or_start_the', value0=detail),
         )
 
-    if sys.platform == 'darwin' and config_manager.proxy_features_enabled and not start_proxy:
+    if (
+        sys.platform == 'darwin'
+        and config_manager.proxy_features_enabled
+        and config_manager.macos_rosemary_enabled
+        and not start_proxy
+    ):
         _install_macos_helper_and_start_proxy()
 
     if restart_handoff is not None:

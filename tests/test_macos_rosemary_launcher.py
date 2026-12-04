@@ -140,6 +140,7 @@ def _managed_fixture(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[P
     app = _installed_app(tmp_path)
     runtime = tmp_path / 'Rosemary/bin/rosemary'
     events: list[str] = []
+    config = SimpleNamespace(macos_rosemary_enabled=False, proxy_mode='hosts', proxy_features_enabled=True)
     monkeypatch.setattr(launcher.sys, 'platform', 'darwin')
     monkeypatch.setattr(launcher, '_ROBLOX_APP', app)
     monkeypatch.setattr(launcher.macos_rosemary_installer, 'install_pinned_runtime', lambda: runtime)
@@ -160,7 +161,12 @@ def _managed_fixture(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[P
         assert env['ROSEMARY_LIBC'] == 'builtin'
         assert env['ROSEMARY_OBJC'] == 'builtin'
         assert 'FLEASION_ROSEMARY_IPC_FD' not in env
-        assert 'HTTPS_PROXY=http://127.0.0.1:58443' in env['ROSEMARY_ENVIRON']
+        if config.proxy_features_enabled:
+            assert 'HTTPS_PROXY=http://127.0.0.1:58443' in env['ROSEMARY_ENVIRON']
+            assert env['HTTPS_PROXY'] == 'http://127.0.0.1:58443'
+        else:
+            assert 'ROSEMARY_ENVIRON' not in env
+            assert not (set(launcher._proxy_environment('')) & env.keys())
         events.append('managed-launch')
         return Session()
 
@@ -174,6 +180,10 @@ def _managed_fixture(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[P
             events.append('proxy-start')
             self.is_running = True
 
+        def stop(self) -> None:
+            events.append('proxy-stop')
+            self.is_running = False
+
         def wait_for_env_proxy_ready(self, timeout: float) -> bool:
             assert timeout > 0
             events.append('proxy-ready')
@@ -182,8 +192,81 @@ def _managed_fixture(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[P
         def roblox_env_proxy_url(self) -> str:
             return 'http://127.0.0.1:58443'
 
-    config = SimpleNamespace(macos_rosemary_enabled=False, proxy_mode='hosts', proxy_features_enabled=False)
     return app, events, Proxy(), config
+
+
+def test_disabled_proxy_still_launches_rosemary_without_interception(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _app, events, proxy, config = _managed_fixture(monkeypatch, tmp_path)
+    config.proxy_features_enabled = False
+    # Unrelated host settings must never accidentally inject another proxy
+    monkeypatch.setenv('HTTPS_PROXY', 'http://unrelated:1234')
+    monkeypatch.setenv('http_proxy', 'http://unrelated:1234')
+    monkeypatch.setenv('ROSEMARY_ENVIRON', 'HTTPS_PROXY=http://unrelated:1234')
+    monkeypatch.setattr(launcher, '_check_managed_session', lambda *_args: False)
+    result = launcher.launch_managed(cast('object', config), cast('object', proxy))
+    assert result.running
+    assert config.proxy_features_enabled is False
+    assert config.macos_rosemary_enabled
+    assert config.proxy_mode == 'hosts'
+    assert events == ['prefix-ready', 'managed-launch', 'registered']
+
+
+def test_proxy_off_stops_old_listener_without_blocking_guest(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _app, events, proxy, config = _managed_fixture(monkeypatch, tmp_path)
+    config.proxy_features_enabled = False
+    proxy.is_running = True
+    monkeypatch.setattr(launcher, '_check_managed_session', lambda *_args: False)
+    assert launcher.launch_managed(cast('object', config), cast('object', proxy)).running
+    assert not proxy.is_running
+    assert events == ['prefix-ready', 'proxy-stop', 'managed-launch', 'registered']
+
+
+def test_proxy_off_runs_without_proxy_master(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _app, events, _proxy, config = _managed_fixture(monkeypatch, tmp_path)
+    config.proxy_features_enabled = False
+    monkeypatch.setattr(launcher, '_check_managed_session', lambda *_args: False)
+    assert launcher.launch_managed(cast('object', config), None).running
+    assert events == ['prefix-ready', 'managed-launch', 'registered']
+
+
+def test_proxy_disabled_keeps_off_during_official_roblox_update_handoff(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _app, events, proxy, config = _managed_fixture(monkeypatch, tmp_path)
+    config.proxy_features_enabled = False
+    decisions = iter((True, False))
+    monkeypatch.setattr(launcher, '_check_managed_session', lambda *_args: next(decisions))
+    monkeypatch.setattr(
+        launcher, '_stop_owned_updating_guest',
+        lambda *_args: events.append('stop-guest'),
+    )
+    monkeypatch.setattr(
+        launcher, '_native_update_handoff',
+        lambda *_args, **_kwargs: events.append('native-upgrade'),
+    )
+    assert launcher.launch_managed(cast('object', config), cast('object', proxy)).running
+    assert config.proxy_features_enabled is False
+    assert config.proxy_mode == 'hosts'
+    assert events == [
+        'prefix-ready', 'managed-launch', 'registered',
+        'stop-guest', 'native-upgrade', 'managed-launch', 'registered',
+    ]
+
+
+def test_proxy_enabled_requires_a_proxy_master(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _app, events, _proxy, config = _managed_fixture(monkeypatch, tmp_path)
+    with pytest.raises(launcher.ManagedLaunchError, match='proxy is unavailable'):
+        launcher.launch_managed(cast('object', config), None)
+    assert config.proxy_features_enabled is True
+    assert 'managed-launch' not in events
 
 
 def test_no_update_launch_does_not_query_versions_or_open_native_player(

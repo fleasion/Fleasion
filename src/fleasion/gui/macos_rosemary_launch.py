@@ -6,18 +6,16 @@ import threading
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QObject, Signal, Slot
-from PySide6.QtWidgets import QMessageBox, QWidget
+from PySide6.QtWidgets import QDialog, QMessageBox, QWidget
 
+from fleasion.gui.macos_rosemary_dialogs import (
+    RosemaryCloseNativeDialog,
+    RosemaryDownloadConsentDialog,
+)
 from fleasion.localization import tr
 from fleasion.utils import macos_rosemary_gate, macos_rosemary_updates, platform_macos
 from fleasion.utils.logging import log_buffer
-from fleasion.utils.macos_rosemary_installer import (
-    PinnedRuntimeError,
-    host_arch,
-    install_root,
-    installed_binary,
-    release_url,
-)
+from fleasion.utils.macos_rosemary_installer import PinnedRuntimeError, installed_binary
 from fleasion.utils.macos_rosemary_memory import active_session
 lazy from fleasion.utils.macos_rosemary_launcher import launch_managed
 
@@ -74,7 +72,7 @@ class ManagedRobloxLaunch(QObject):
                 tr('macos_rosemary.already_running', pid=session.process.pid),
             )
             return
-        if self._proxy_master is None:
+        if self._proxy_master is None and self._config_manager.proxy_features_enabled:
             QMessageBox.warning(
                 self._window,
                 tr('macos_rosemary.title'),
@@ -90,30 +88,13 @@ class ManagedRobloxLaunch(QObject):
                     tr('macos_rosemary.not_available'),
                 )
                 return
-            consent = QMessageBox.question(
-                self._window,
-                tr('macos_rosemary.consent_title'),
-                tr(
-                    'macos_rosemary.consent_message',
-                    source=selected.source_commit,
-                    url=release_url(selected, host_arch()),
-                    destination=install_root(selected),
-                ),
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No,
-            )
-            if consent != QMessageBox.StandardButton.Yes:
+            if RosemaryDownloadConsentDialog(self._window).exec() != QDialog.DialogCode.Accepted:
                 return
-        if platform_macos.is_roblox_running():
-            choice = QMessageBox.question(
-                self._window,
-                tr('macos_rosemary.close_native_title'),
-                tr('macos_rosemary.close_native_message'),
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No,
-            )
-            if choice != QMessageBox.StandardButton.Yes:
-                return
+        if (
+            platform_macos.is_roblox_running()
+            and RosemaryCloseNativeDialog(self._window).exec() != QDialog.DialogCode.Accepted
+        ):
+            return
         self._busy = True
         self._pending_target = target
         self._pending_refresh = refresh_launch_uri
@@ -125,7 +106,7 @@ class ManagedRobloxLaunch(QObject):
     def _launch_in_worker(self) -> None:
         try:
             proxy_master = self._proxy_master
-            if proxy_master is None:
+            if proxy_master is None and self._config_manager.proxy_features_enabled:
                 msg = 'The Fleasion proxy is unavailable'
                 raise PinnedRuntimeError(msg)
             launch_managed(
@@ -157,7 +138,7 @@ class ManagedRobloxLaunch(QObject):
         if callable(refresh_settings):
             refresh_settings()
         if success:
-            QMessageBox.information(self._window, tr('macos_rosemary.title'), message)
+            log_buffer.log('Launcher', message)
         else:
             QMessageBox.warning(self._window, tr('macos_rosemary.launch_failed'), message)
 

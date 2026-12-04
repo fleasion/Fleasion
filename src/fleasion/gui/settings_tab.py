@@ -537,10 +537,9 @@ class SettingsTab(QWidget):
         section.add_widget(limits_widget)
 
         if sys.platform == 'darwin' and macos_rosemary_gate.MACOS_ROSEMARY_AVAILABLE:
-            self._proxy_warning_label.setText(tr('settings.proxy.macos_managed'))
+            # The first-run guide already explains managed Roblox launches
+            self._proxy_warning_label.hide()
             self._proxy_mode_combo.setEnabled(False)
-            if not self._config.macos_rosemary_enabled:
-                self._proxy_features_chk.setEnabled(False)
         elif sys.platform == 'darwin':
             self._proxy_warning_label.setText(tr('settings.proxy.macos_unavailable'))
             for control in (
@@ -726,7 +725,7 @@ class SettingsTab(QWidget):
             self._update_opacity_value(self._opacity_slider.value())
         self._refresh_blur_button()
         if sys.platform == 'darwin' and macos_rosemary_gate.MACOS_ROSEMARY_AVAILABLE:
-            self._proxy_features_chk.setEnabled(self._config.macos_rosemary_enabled)
+            self._proxy_features_chk.setEnabled(True)
 
         for chk, value in [
             (self._open_dashboard_chk, self._config.open_dashboard_on_launch),

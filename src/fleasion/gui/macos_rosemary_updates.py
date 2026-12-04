@@ -6,8 +6,9 @@ import threading
 from typing import TYPE_CHECKING, cast
 
 from PySide6.QtCore import QObject, QTimer, Signal, Slot
-from PySide6.QtWidgets import QApplication, QMessageBox, QProgressDialog, QWidget
+from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QProgressDialog, QWidget
 
+from fleasion.gui.macos_rosemary_dialogs import RosemaryUpdateConsentDialog
 from fleasion.localization import tr
 from fleasion.utils import macos_rosemary_gate, macos_rosemary_installer, macos_rosemary_updates
 from fleasion.utils.logging import log_buffer
@@ -73,25 +74,10 @@ class RosemaryUpdateChecker(QObject):
                 'Roblox is running; defer update reminder until next Fleasion startup',
             )
             return
-        parent = self._visible_parent()
-        previous = macos_rosemary_updates.selected_build()
-        dialog = QMessageBox(parent)
-        dialog.setWindowTitle(tr('macos_rosemary.update_title'))
-        dialog.setIcon(QMessageBox.Icon.Information)
-        dialog.setText(tr('macos_rosemary.update_message'))
-        details = tr(
-            'macos_rosemary.update_details',
-            previous=previous.source_commit[:12],
-            source=latest.pin.source_commit[:12],
-        )
-        dialog.setInformativeText(details.replace(r'\n', '\n'))
-        update_button = dialog.addButton(
-            tr('macos_rosemary.update_now'), QMessageBox.ButtonRole.AcceptRole
-        )
-        dialog.addButton(tr('macos_rosemary.update_later'), QMessageBox.ButtonRole.RejectRole)
-        dialog.setDefaultButton(update_button)
-        dialog.exec()
-        if dialog.clickedButton() != update_button:
+        if (
+            RosemaryUpdateConsentDialog(self._visible_parent()).exec()
+            != QDialog.DialogCode.Accepted
+        ):
             log_buffer.log('RosemaryUpdater', 'User postponed the optional Rosemary update')
             return
         self._start_install(latest)
@@ -138,11 +124,10 @@ class RosemaryUpdateChecker(QObject):
             self._progress.close()
             self._progress.deleteLater()
             self._progress = None
-        parent = self._visible_parent()
         if success:
-            QMessageBox.information(parent, tr('macos_rosemary.update_title'), message)
+            log_buffer.log('RosemaryUpdater', message)
         else:
-            QMessageBox.warning(parent, tr('macos_rosemary.update_failed'), message)
+            QMessageBox.warning(self._visible_parent(), tr('macos_rosemary.update_failed'), message)
 
 
 _active_checkers: set[RosemaryUpdateChecker] = set()

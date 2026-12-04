@@ -1355,16 +1355,16 @@ class ConfigManager:
 
     @property
     def proxy_features_enabled(self) -> bool:
-        """Get proxy feature toggle; macOS requires managed Rosemary."""
-        if sys.platform == 'darwin' and not self.macos_rosemary_enabled:
+        """Return the user's proxy preference, independent of Rosemary launch state."""
+        if sys.platform == 'darwin' and not macos_rosemary_gate.MACOS_ROSEMARY_AVAILABLE:
             return False
         return bool_value(self.settings.get('proxy_features_enabled', True), default=True)
 
     @proxy_features_enabled.setter
     def proxy_features_enabled(self, value: bool) -> None:
-        """Set proxy toggle; macOS is restricted to the managed launch path."""
+        """Persist the proxy preference without changing the Rosemary opt-in."""
         self.settings['proxy_features_enabled'] = bool(value) and (
-            sys.platform != 'darwin' or self.macos_rosemary_enabled
+            sys.platform != 'darwin' or macos_rosemary_gate.MACOS_ROSEMARY_AVAILABLE
         )
         self._save_settings()
 

@@ -11,10 +11,14 @@ import pytest
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
-from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
+from PySide6.QtWidgets import (
+    QApplication, QDialog, QDialogButtonBox, QLabel, QMessageBox, QWidget,
+)
 
 from fleasion.gui import macos_rosemary_launch, rando_stuff_tab, subplace_joiner_tab
 from fleasion.utils import macos_rosemary_gate
+from fleasion.utils import macos_rosemary_installer
+from fleasion.localization import get_language, set_language
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -26,6 +30,169 @@ if TYPE_CHECKING:
 def app() -> QApplication:
     current = QApplication.instance()
     return current if isinstance(current, QApplication) else QApplication([])
+
+
+def test_rosemary_download_consent_is_short_owned_qt_dialog(app: QApplication) -> None:
+    del app
+    old_language = get_language()
+    set_language('en')
+    try:
+        parent = QWidget()
+        dialog = macos_rosemary_launch.RosemaryDownloadConsentDialog(parent)
+        question = dialog.findChild(QLabel, 'FleasionRosemaryQuestion')
+        assert question is not None
+        assert question.text() == 'Let Fleasion download Rosemary to run Roblox?'
+        assert len(question.text()) < 80
+        assert '\n' not in question.text()
+        assert '{source}' not in question.text()
+        assert not isinstance(dialog, QMessageBox)
+        assert dialog.isModal()
+        buttons = dialog.findChild(QDialogButtonBox)
+        assert buttons is not None
+        no = buttons.button(QDialogButtonBox.StandardButton.No)
+        yes = buttons.button(QDialogButtonBox.StandardButton.Yes)
+        assert no is not None and yes is not None
+        assert no.isDefault()
+        no.click()
+        assert dialog.result() == QDialog.DialogCode.Rejected
+        accepted = macos_rosemary_launch.RosemaryDownloadConsentDialog(parent)
+        yes_button = accepted.findChild(QDialogButtonBox)
+        assert yes_button is not None
+        confirm = yes_button.button(QDialogButtonBox.StandardButton.Yes)
+        assert confirm is not None
+        confirm.click()
+        assert accepted.result() == QDialog.DialogCode.Accepted
+        parent.close()
+    finally:
+        set_language(old_language)
+
+
+def test_download_requires_explicit_acceptance_without_native_macos_message_box(
+    monkeypatch: pytest.MonkeyPatch, app: QApplication
+) -> None:
+    del app
+    monkeypatch.setattr(macos_rosemary_gate, 'MACOS_ROSEMARY_AVAILABLE', True)
+    monkeypatch.setattr(macos_rosemary_launch, 'active_session', lambda: None)
+    monkeypatch.setattr(macos_rosemary_launch, 'installed_binary', lambda _pin: None)
+    monkeypatch.setattr(
+        macos_rosemary_launch.macos_rosemary_updates,
+        'selected_build', lambda: macos_rosemary_installer.PINNED_BUILD,
+    )
+    monkeypatch.setattr(
+        macos_rosemary_launch.platform_macos, 'is_roblox_running', lambda: False,
+    )
+    monkeypatch.setattr(
+        QMessageBox, 'question', lambda *_args, **_kwargs: pytest.fail('native macOS QMessageBox used'),
+    )
+    started: list[str] = []
+    monkeypatch.setattr(
+        macos_rosemary_launch.threading, 'Thread',
+        lambda **_kwargs: SimpleNamespace(start=lambda: started.append('worker')),
+    )
+    replies: list[QDialog.DialogCode] = [
+        QDialog.DialogCode.Rejected, QDialog.DialogCode.Accepted,
+    ]
+    monkeypatch.setattr(
+        macos_rosemary_launch.RosemaryDownloadConsentDialog,
+        'exec', lambda _self: replies.pop(0),
+    )
+    parent = QWidget()
+    config = SimpleNamespace(proxy_features_enabled=True)
+    controller = macos_rosemary_launch.ManagedRobloxLaunch(
+        parent, cast('ConfigManager', config), cast('object', object())
+    )
+    controller.launch()
+    assert not controller.busy
+    assert not started
+    controller.launch()
+    assert controller.busy
+    assert started == ['worker']
+    assert config.proxy_features_enabled is True
+    parent.close()
+
+
+@pytest.mark.parametrize('accept', [False, True])
+def test_native_player_close_uses_in_app_confirmation_without_rewriting_preferences(
+    monkeypatch: pytest.MonkeyPatch, app: QApplication, accept: bool
+) -> None:
+    del app
+    monkeypatch.setattr(macos_rosemary_gate, 'MACOS_ROSEMARY_AVAILABLE', True)
+    monkeypatch.setattr(macos_rosemary_launch, 'active_session', lambda: None)
+    monkeypatch.setattr(
+        macos_rosemary_launch, 'installed_binary', lambda _pin: object()
+    )
+    monkeypatch.setattr(
+        macos_rosemary_launch.macos_rosemary_updates,
+        'selected_build', lambda: macos_rosemary_installer.PINNED_BUILD,
+    )
+    monkeypatch.setattr(
+        macos_rosemary_launch.platform_macos, 'is_roblox_running', lambda: True,
+    )
+    monkeypatch.setattr(
+        QMessageBox, 'question',
+        lambda *_args, **_kwargs: pytest.fail('native macOS close confirmation used'),
+    )
+    monkeypatch.setattr(
+        macos_rosemary_launch.RosemaryCloseNativeDialog,
+        'exec', lambda _dialog: (
+            QDialog.DialogCode.Accepted if accept else QDialog.DialogCode.Rejected
+        ),
+    )
+    started: list[str] = []
+    monkeypatch.setattr(
+        macos_rosemary_launch.threading, 'Thread',
+        lambda **_kwargs: SimpleNamespace(start=lambda: started.append('worker')),
+    )
+    parent = QWidget()
+    config = SimpleNamespace(proxy_features_enabled=True)
+    controller = macos_rosemary_launch.ManagedRobloxLaunch(
+        parent, cast('ConfigManager', config), cast('object', object())
+    )
+    controller.launch()
+    assert controller.busy is accept
+    assert started == (['worker'] if accept else [])
+    assert config.proxy_features_enabled is True
+    parent.close()
+
+
+def test_all_rosemary_download_localizations_are_one_short_sentence() -> None:
+    from fleasion.localization import translation_values
+
+    for text in translation_values('macos_rosemary.consent_message'):
+        assert '\n' not in text
+        assert '{' not in text
+        assert len(text) < 150
+
+
+def test_proxy_disabled_does_not_block_dashboard_roblox_button_without_proxy_master(
+    monkeypatch: pytest.MonkeyPatch, app: QApplication
+) -> None:
+    del app
+    monkeypatch.setattr(macos_rosemary_gate, 'MACOS_ROSEMARY_AVAILABLE', True)
+    monkeypatch.setattr(macos_rosemary_launch, 'active_session', lambda: None)
+    monkeypatch.setattr(macos_rosemary_launch, 'installed_binary', lambda _pin: object())
+    monkeypatch.setattr(
+        macos_rosemary_launch.macos_rosemary_updates,
+        'selected_build', lambda: macos_rosemary_installer.PINNED_BUILD,
+    )
+    monkeypatch.setattr(
+        macos_rosemary_launch.platform_macos, 'is_roblox_running', lambda: False,
+    )
+    worker_calls: list[str] = []
+    monkeypatch.setattr(
+        macos_rosemary_launch.threading, 'Thread',
+        lambda **_kw: SimpleNamespace(start=lambda: worker_calls.append('started')),
+    )
+    parent = QWidget()
+    config = SimpleNamespace(proxy_features_enabled=False)
+    controller = macos_rosemary_launch.ManagedRobloxLaunch(
+        parent, cast('ConfigManager', config), None
+    )
+    controller.launch()
+    assert controller.busy
+    assert worker_calls == ['started']
+    assert config.proxy_features_enabled is False
+    parent.close()
 
 
 def test_feature_forwards_user_selected_uri_directly_to_managed_launcher(
@@ -61,7 +228,10 @@ def test_managed_launch_completion_refreshes_proxy_gates(
     parent.refresh_settings_tab = lambda: refreshed.append('settings')  # type: ignore[attr-defined]
     config = SimpleNamespace(proxy_features_enabled=True)
     controller = macos_rosemary_launch.ManagedRobloxLaunch(parent, cast('ConfigManager', config), None)
-    monkeypatch.setattr(QMessageBox, 'information', lambda *_args: None)
+    monkeypatch.setattr(
+        QMessageBox, 'information',
+        lambda *_args: pytest.fail('successful launch must not block with a modal'),
+    )
     controller._on_finished(True, 'Ready')
     assert refreshed == ['proxy:True', 'settings']
     parent.close()

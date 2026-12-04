@@ -9,7 +9,7 @@ import pytest
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
-from PySide6.QtWidgets import QApplication, QCheckBox, QLabel, QPushButton
+from PySide6.QtWidgets import QApplication, QPushButton
 
 from fleasion.config import manager as config_module
 from fleasion.gui import replacer_config as replacer_module
@@ -42,28 +42,28 @@ def config_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return root
 
 
-def test_mac_managed_proxy_opt_in_persists_and_native_default_stays_disabled(
+def test_mac_proxy_preference_is_independent_of_managed_launch_opt_in(
     monkeypatch: pytest.MonkeyPatch, config_paths: Path
 ) -> None:
     with monkeypatch.context() as macos:
         macos.setattr(config_module.sys, 'platform', 'darwin')
         config = config_module.ConfigManager()
         assert config.macos_rosemary_enabled is False
-        assert config.proxy_features_enabled is False
-        # Default proxy preference stays enabled, while interception remains
-        # gated until Fleasion explicitly launches a managed Rosemary session
+        assert config.proxy_features_enabled is True
         assert config.settings['proxy_features_enabled'] is True
         assert 'macos_rosemary_enabled' not in config.settings
-        config.proxy_features_enabled = True
+        config.proxy_features_enabled = False
         assert config.proxy_features_enabled is False
-        config.macos_rosemary_enabled = True
+        assert config.macos_rosemary_enabled is False
         config.proxy_features_enabled = True
         assert config.proxy_features_enabled is True
+        assert config.macos_rosemary_enabled is False
+        config.macos_rosemary_enabled = True
         reloaded = config_module.ConfigManager()
         assert reloaded.macos_rosemary_enabled is True
         assert reloaded.proxy_features_enabled is True
         reloaded.macos_rosemary_enabled = False
-        assert reloaded.proxy_features_enabled is False
+        assert reloaded.proxy_features_enabled is True
 
 
 def test_production_macos_preserves_existing_proxy_preference_without_migration(
@@ -109,17 +109,22 @@ def test_production_macos_settings_enable_after_managed_launch_opt_in(
         macos.setattr(config_module.sys, 'platform', 'darwin')
         config = config_module.ConfigManager()
         settings = SettingsTab(config)
-        toggle = settings.findChild(QCheckBox)
-        warning = settings.findChildren(QLabel)
-        assert toggle is not None
-        assert any(label.text() == tr('settings.proxy.macos_managed') for label in warning)
         proxy_toggle = getattr(settings, '_proxy_features_chk')
-        assert not proxy_toggle.isEnabled()
-        config.macos_rosemary_enabled = True
-        config.proxy_features_enabled = True
+        warning = getattr(settings, '_proxy_warning_label')
+        assert proxy_toggle.isEnabled()
+        assert proxy_toggle.isChecked()
+        assert warning.isHidden()
         settings.refresh_from_config()
         assert proxy_toggle.isEnabled()
         assert proxy_toggle.isChecked()
+        config.proxy_features_enabled = False
+        settings.refresh_from_config()
+        assert proxy_toggle.isEnabled()
+        assert not proxy_toggle.isChecked()
+        config.macos_rosemary_enabled = True
+        settings.refresh_from_config()
+        assert proxy_toggle.isEnabled()
+        assert not proxy_toggle.isChecked()
         settings.close()
     app.processEvents()
 
@@ -145,6 +150,32 @@ def test_replacer_footer_has_managed_roblox_button_only_on_mac(
         other = ReplacerConfigWindow(config_module.ConfigManager())
         assert other.findChild(QPushButton, 'LaunchRobloxWithFleasion') is None
         other.close()
+    app.processEvents()
+
+
+def test_mac_replacer_profiles_remain_editable_before_first_managed_launch(
+    monkeypatch: pytest.MonkeyPatch, config_paths: Path
+) -> None:
+    app = QApplication.instance()
+    if not isinstance(app, QApplication):
+        app = QApplication([])
+    with monkeypatch.context() as macos:
+        macos.setattr(replacer_module.sys, 'platform', 'darwin')
+        macos.setattr(config_module.sys, 'platform', 'darwin')
+        config = config_module.ConfigManager()
+        assert not config.macos_rosemary_enabled
+        config.proxy_features_enabled = False
+        window = ReplacerConfigWindow(config)
+        window.show()
+        app.processEvents()
+        gate = window._replacer_top_proxy_gate  # pyright: ignore[reportPrivateUsage]
+        assert gate._content.isEnabled()  # pyright: ignore[reportPrivateUsage]
+        assert not gate._overlay.isVisible()  # pyright: ignore[reportPrivateUsage]
+        # The proxy-only controls still reflect the user's disabled preference
+        assert not window._env_proxy_effective_enabled()  # pyright: ignore[reportPrivateUsage]
+        assert config.proxy_features_enabled is False
+        assert config.macos_rosemary_enabled is False
+        window.close()
     app.processEvents()
 
 

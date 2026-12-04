@@ -406,9 +406,13 @@ def ensure_managed_prefix(
         raise ManagedLaunchError(msg)
 
 
-def _rosemary_environment(proxy_url: str, *, runtime_executable: Path) -> dict[str, str]:
+def _rosemary_environment(proxy_url: str | None, *, runtime_executable: Path) -> dict[str, str]:
     env = os.environ.copy()
-    env.update(_proxy_environment(proxy_url))
+    # Never inherit unrelated host proxy settings into the managed guest
+    for name in (*_proxy_environment('').keys(), 'ROSEMARY_ENVIRON'):
+        env.pop(name, None)
+    if proxy_url is not None:
+        env.update(_proxy_environment(proxy_url))
     env.update(
         {
             'ROSEMARY_OBJC': 'builtin',
@@ -423,8 +427,14 @@ def _rosemary_environment(proxy_url: str, *, runtime_executable: Path) -> dict[s
             'ROSEMARY_VULKAN_LIBRARY': str(
                 runtime_executable.parent.parent / 'lib' / 'libMoltenVK.dylib'
             ),
-            'ROSEMARY_ENVIRON': '\n'.join(
-                f'{name}={value}' for name, value in _proxy_environment(proxy_url).items()
+            **(
+                {
+                    'ROSEMARY_ENVIRON': '\n'.join(
+                        f'{name}={value}' for name, value in _proxy_environment(proxy_url).items()
+                    )
+                }
+                if proxy_url is not None
+                else {}
             ),
         }
     )
@@ -461,7 +471,7 @@ def _validate_launch_uri(uri: str | None) -> None:
 
 def launch_managed(
     config_manager: ConfigManager,
-    proxy_master: ProxyMaster,
+    proxy_master: ProxyMaster | None,
     *,
     announce: Callable[[str], None] | None = None,
     launch_uri: str | None = None,
@@ -504,16 +514,22 @@ def launch_managed(
         raise ManagedLaunchError(msg)
     if not config_manager.macos_rosemary_enabled:
         config_manager.macos_rosemary_enabled = True
-    if config_manager.proxy_mode != 'env':
-        config_manager.proxy_mode = 'env'
-    if not config_manager.proxy_features_enabled:
-        config_manager.proxy_features_enabled = True
-    if not proxy_master.is_running:
-        proxy_master.start()
-    if not proxy_master.wait_for_env_proxy_ready(timeout=_PROXY_TIMEOUT):
-        msg = 'Fleasion Env Proxy did not become ready; Roblox was not launched'
-        raise ManagedLaunchError(msg)
-    proxy_url = proxy_master.roblox_env_proxy_url()
+    proxy_url: str | None = None
+    if config_manager.proxy_features_enabled:
+        if proxy_master is None:
+            msg = 'The Fleasion proxy is unavailable'
+            raise ManagedLaunchError(msg)
+        if config_manager.proxy_mode != 'env':
+            config_manager.proxy_mode = 'env'
+        if not proxy_master.is_running:
+            proxy_master.start()
+        if not proxy_master.wait_for_env_proxy_ready(timeout=_PROXY_TIMEOUT):
+            msg = 'Fleasion Env Proxy did not become ready; Roblox was not launched'
+            raise ManagedLaunchError(msg)
+        proxy_url = proxy_master.roblox_env_proxy_url()
+    elif proxy_master is not None and proxy_master.is_running:
+        # Proxy Features is off: stop any previous listener before launching
+        proxy_master.stop()
     for attempt in range(2):
         if attempt and refresh_launch_uri is not None:
             launch_uri = refresh_launch_uri()

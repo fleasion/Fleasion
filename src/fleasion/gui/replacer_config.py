@@ -1216,16 +1216,7 @@ class ReplacerConfigWindow(QDialog):
             self.refresh_settings_tab()
 
     def _proxy_required(self, widget: QWidget) -> ProxyGate:
-        managed_launch_needed = (
-            sys.platform == 'darwin'
-            and macos_rosemary_gate.MACOS_ROSEMARY_AVAILABLE
-            and not self.config_manager.macos_rosemary_enabled
-        )
-        gate = ProxyGate(
-            widget,
-            message=tr('settings.proxy.macos_managed') if managed_launch_needed else None,
-            parent=self.tab_widget,
-        )
+        gate = ProxyGate(widget, parent=self.tab_widget)
         self._proxy_gates.append(gate)
         return gate
 
@@ -1273,8 +1264,12 @@ class ReplacerConfigWindow(QDialog):
             self._cache_viewer_tab.set_cache_scraper_enabled(enabled)
 
     def set_proxy_features_enabled(self, enabled: bool) -> None:
+        # On macOS, users may edit profiles before their first managed launch
+        editable = enabled or (
+            sys.platform == 'darwin' and macos_rosemary_gate.MACOS_ROSEMARY_AVAILABLE
+        )
         for gate in self._proxy_gates:
-            gate.set_proxy_enabled(enabled)
+            gate.set_proxy_enabled(editable)
         if self._cache_viewer_tab is not None:
             self._cache_viewer_tab.set_proxy_features_enabled(enabled)
         if self._rando_stuff_tab is not None:

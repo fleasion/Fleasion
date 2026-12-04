@@ -3,21 +3,17 @@
 from __future__ import annotations
 
 import os
-from typing import TYPE_CHECKING, cast
+from typing import cast
 
 import pytest
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
-from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
+from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QWidget
 
 from fleasion.gui import macos_rosemary_updates as ui
 from fleasion.utils import macos_rosemary_installer as installer
 from fleasion.utils import macos_rosemary_updates as updates
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
-
 
 @pytest.fixture(scope='module')
 def app() -> QApplication:
@@ -47,15 +43,17 @@ def test_update_prompt_only_installs_on_explicit_consent(
     monkeypatch.setattr(ui, 'active_session', lambda: None)
     monkeypatch.setattr(checker, '_start_install', lambda latest: proposed.append(latest))
 
-    def simulate_click(dialog: QMessageBox) -> int:
-        role = (
-            QMessageBox.ButtonRole.AcceptRole if accept else QMessageBox.ButtonRole.RejectRole
-        )
-        button = next(b for b in dialog.buttons() if dialog.buttonRole(b) == role)
-        button.click()
-        return 0
-
-    monkeypatch.setattr(QMessageBox, 'exec', simulate_click)
+    monkeypatch.setattr(
+        ui.RosemaryUpdateConsentDialog,
+        'exec',
+        lambda _dialog: (
+            QDialog.DialogCode.Accepted if accept else QDialog.DialogCode.Rejected
+        ),
+    )
+    monkeypatch.setattr(
+        QMessageBox, 'exec',
+        lambda _self: pytest.fail('native QMessageBox must not be used for update consent'),
+    )
     checker._on_found(candidate)
     app.processEvents()
     assert proposed == ([candidate] if accept else [])
@@ -70,7 +68,10 @@ def test_update_reminder_never_interrupts_live_managed_roblox(
     checker = ui.RosemaryUpdateChecker(parent)
     monkeypatch.setattr(ui.macos_rosemary_updates, 'available_update', lambda _v: True)
     monkeypatch.setattr(ui, 'active_session', lambda: object())
-    monkeypatch.setattr(QMessageBox, 'exec', lambda _self: pytest.fail('unexpected popup'))
+    monkeypatch.setattr(
+        ui.RosemaryUpdateConsentDialog,
+        'exec', lambda _self: pytest.fail('update must not interrupt active Roblox'),
+    )
     checker._on_found(candidate)
     app.processEvents()
     assert checker._candidate is None
@@ -91,10 +92,13 @@ def test_install_worker_activates_only_after_verified_install(
         ui.macos_rosemary_updates, 'select_installed_update',
         lambda latest: events.append('activate'),
     )
-    monkeypatch.setattr(QMessageBox, 'information', lambda *_a: events.append('success'))
+    monkeypatch.setattr(
+        QMessageBox, 'information',
+        lambda *_a: pytest.fail('successful optional update should not open a modal'),
+    )
     checker._install_worker(candidate)
     app.processEvents()
-    assert events == ['download', 'activate', 'success']
+    assert events == ['download', 'activate']
     parent.close()
 
 
