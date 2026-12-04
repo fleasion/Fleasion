@@ -74,7 +74,16 @@ jobs:
           set -euo pipefail
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
           cd upstream
-          cargo +"$RUST_TOOLCHAIN" build --locked --release -p rosemary --bin rosemary
+          if test "$(uname -m)" = x86_64; then
+            # Upstream x86 global_asm exports unprefixed labels, while Darwin
+            # extern symbols have leading underscores. Alias them at final link
+            # only; do not modify Rosemary source or dependent build scripts
+            cargo +"$RUST_TOOLCHAIN" rustc --locked --release -p rosemary --bin rosemary -- \
+              -C link-arg=-Wl,-alias,rosemary_checked_free,_rosemary_checked_free \
+              -C link-arg=-Wl,-alias,rosemary_checked_realloc,_rosemary_checked_realloc
+          else
+            cargo +"$RUST_TOOLCHAIN" build --locked --release -p rosemary --bin rosemary
+          fi
 
       - name: Sign with the task inspection entitlement
         shell: bash
@@ -95,6 +104,10 @@ jobs:
           codesign --verify --strict --verbose=2 "$binary"
           codesign -d --entitlements - "$binary" 2>&1 | grep -F 'com.apple.security.get-task-allow'
           "$binary" --version
+          if test "$ARCH" = x86_64; then
+            nm -g "$binary" | grep -E ' _rosemary_checked_free$'
+            nm -g "$binary" | grep -E ' _rosemary_checked_realloc$'
+          fi
           otool -L "$binary"
           # The packaged executable must not depend on the CI runner's SDL3 dylib
           if otool -L "$binary" | grep -E 'libSDL3|SDL3\.framework'; then
