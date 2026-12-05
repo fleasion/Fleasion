@@ -228,9 +228,9 @@ class _PlatformWindowsAdapter:
         function = cast('Callable[[], bool]', self.raw.__dict__['close_roblox_for_env_lifecycle'])
         return function()
 
-    def delete_cache(self) -> list[str]:
-        function = cast('Callable[[], list[str]]', self.raw.__dict__['delete_cache'])
-        return function()
+    def delete_cache(self, *, terminate_running: bool = True) -> list[str]:
+        function = cast('Callable[..., list[str]]', self.raw.__dict__['delete_cache'])
+        return function(terminate_running=terminate_running)
 
     def is_roblox_gdk_exe_path(self, exe_path: Path | str | None) -> bool:
         function = cast(
@@ -644,10 +644,53 @@ def test_delete_cache_resets_live_replacement_routes(
     # An already-resolved lazy import must receive the same test replacement
     monkeypatch.setattr(module.raw, 'TextureStripper', _TextureStripper, raising=False)
 
-    messages = module.delete_cache()
+    messages = module.delete_cache(terminate_running=False)
 
     assert reset_reasons == ['cache clear']
     assert 'Fleasion replacement routes cleared successfully' in messages
+    assert not db_path.exists()
+
+
+def test_automatic_cache_cleanup_never_terminates_reopened_player(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    module = _load_platform_windows(monkeypatch)
+    db_path = tmp_path / 'rbx-storage.db'
+    db_path.write_bytes(b'db')
+    app_cache = tmp_path / 'FleasionCache'
+    app_cache.mkdir()
+    cached_asset = app_cache / 'asset.obj'
+    cached_asset.write_bytes(b'asset')
+    monkeypatch.setattr(module.raw, 'STORAGE_DB', db_path)
+    monkeypatch.setattr(module.raw, 'STORAGE_DB_GDK', db_path)
+    monkeypatch.setattr(module.raw, 'APP_CACHE_DIR', app_cache)
+    monkeypatch.setattr(module.raw, 'is_roblox_running', _returns(True))
+    terminations: list[bool] = []
+    resets: list[bool] = []
+
+    def terminate() -> bool:
+        terminations.append(True)
+        return True
+
+    def reset() -> dict[str, int]:
+        resets.append(True)
+        return {}
+
+    monkeypatch.setattr(module.raw, 'terminate_roblox', terminate)
+    monkeypatch.setattr(module.raw, 'wait_for_roblox_exit', _returns(True))
+    monkeypatch.setattr(module.raw, '_reset_live_replacement_routes', reset)
+
+    assert module.delete_cache(terminate_running=False) == [
+        'Roblox started or is still running; automatic cache deletion skipped',
+    ]
+    assert terminations == resets == []
+    assert db_path.exists() and cached_asset.exists()
+
+    # Explicit manual cleanup retains its terminating behavior
+    messages = module.delete_cache()
+    assert terminations == resets == [True]
+    assert 'Roblox was running; terminated successfully' in messages
+    assert not db_path.exists() and not cached_asset.exists()
 
 
 def _skip_immediate_close_for_relaunch_test(

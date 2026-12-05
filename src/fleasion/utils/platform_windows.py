@@ -2114,11 +2114,13 @@ def _reset_live_replacement_routes() -> dict[str, int]:
     return TextureStripper.reset_routes('cache clear')
 
 
-def delete_cache() -> list[str]:
-    """Delete Roblox cache with cleanup. Returns list of status messages."""
+def delete_cache(*, terminate_running: bool = True) -> list[str]:
+    """Delete Roblox cache, optionally refusing to interrupt a running Player."""
     messages: list[str] = []
 
     if is_roblox_running():
+        if not terminate_running:
+            return ['Roblox started or is still running; automatic cache deletion skipped']
         messages.append('Roblox is running, terminating...')
         if not terminate_roblox():
             messages.extend(
