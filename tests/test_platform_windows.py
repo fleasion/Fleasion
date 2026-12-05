@@ -6,15 +6,17 @@ import importlib.util
 import os
 import subprocess
 import sys
+import threading
+import time
 import types
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Never, Protocol, TypedDict, cast
 
+import pytest
+
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
-
-    import pytest
 
 
 class _ProcessInfo(TypedDict, total=False):
@@ -691,6 +693,127 @@ def test_automatic_cache_cleanup_never_terminates_reopened_player(
     assert terminations == resets == [True]
     assert 'Roblox was running; terminated successfully' in messages
     assert not db_path.exists() and not cached_asset.exists()
+
+
+@pytest.mark.parametrize('reopen_at', ['settle', 'routes', 'desktop-db', 'gdk-db', 'never'])
+def test_automatic_cleanup_stops_if_player_reopens(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, reopen_at: str
+) -> None:
+    module = _load_platform_windows(monkeypatch)
+    db_path = tmp_path / 'rbx-storage.db'
+    wal_path = Path(f'{db_path}-wal')
+    gdk_dir = tmp_path / 'GDK'
+    gdk_dir.mkdir()
+    gdk_db = gdk_dir / 'rbx-storage.db'
+    gdk_wal = Path(f'{gdk_db}-wal')
+    app_cache = tmp_path / 'FleasionCache'
+    app_cache.mkdir()
+    cached_asset = app_cache / 'asset.obj'
+    for path in (db_path, wal_path, gdk_db, gdk_wal, cached_asset):
+        path.write_bytes(b'cache')
+    running = False
+    resets: list[bool] = []
+    sleeps: list[float] = []
+    original_delete_db = cast('Callable[..., None]', module.raw.__dict__['_delete_db_file'])
+
+    def is_running() -> bool:
+        return running
+
+    def sleep(delay: float) -> None:
+        nonlocal running
+        sleeps.append(delay)
+        if reopen_at == 'settle':
+            running = True
+
+    def reset() -> dict[str, int]:
+        nonlocal running
+        resets.append(True)
+        if reopen_at == 'routes':
+            running = True
+        return {'pending': 1}
+
+    def delete_db(path: Path, messages: list[str], label: str, *, automatic: bool) -> None:
+        nonlocal running
+        original_delete_db(path, messages, label, automatic=automatic)
+        if (reopen_at == 'desktop-db' and path == db_path) or (
+            reopen_at == 'gdk-db' and path == gdk_db
+        ):
+            running = True
+
+    def terminate() -> bool:
+        raise AssertionError('Automatic cleanup must not terminate Roblox')
+
+    monkeypatch.setattr(module.raw, 'STORAGE_DB', db_path)
+    monkeypatch.setattr(module.raw, 'STORAGE_DB_GDK', gdk_db)
+    monkeypatch.setattr(module.raw, 'APP_CACHE_DIR', app_cache)
+    monkeypatch.setattr(module.raw, 'is_roblox_running', is_running)
+    monkeypatch.setattr(module.raw, '_reset_live_replacement_routes', reset)
+    monkeypatch.setattr(module.raw, '_delete_db_file', delete_db)
+    monkeypatch.setattr(module.raw, 'terminate_roblox', terminate)
+    monkeypatch.setattr(module.raw, 'time', SimpleNamespace(sleep=sleep, monotonic=time.monotonic))
+
+    messages = module.delete_cache(terminate_running=False)
+    assert sleeps == [0.5]
+    assert resets == ([] if reopen_at == 'settle' else [True])
+    assert any('cleanup skipped' in message for message in messages) == (reopen_at != 'never')
+    assert db_path.exists() == (reopen_at in {'settle', 'routes'})
+    assert wal_path.exists() == (reopen_at in {'settle', 'routes', 'desktop-db'})
+    assert gdk_db.exists() == (reopen_at in {'settle', 'routes', 'desktop-db'})
+    assert gdk_wal.exists() == (reopen_at != 'never')
+    assert cached_asset.exists() == (reopen_at != 'never')
+
+
+def test_windows_manual_and_automatic_cleanup_are_serialized(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    module = _load_platform_windows(monkeypatch)
+    db_path = tmp_path / 'rbx-storage.db'
+    db_path.write_bytes(b'db')
+    entered = threading.Event()
+    release = threading.Event()
+    second_started = threading.Event()
+    calls: list[str] = []
+    results: list[list[str]] = []
+    lock = cast('threading.Lock', module.raw.__dict__['_cache_cleanup_lock'])
+
+    def reset() -> dict[str, int]:
+        calls.append('reset')
+        if len(calls) == 1:
+            entered.set()
+            release.wait(5)
+        return {}
+
+    def automatic() -> None:
+        results.append(module.delete_cache(terminate_running=False))
+
+    def manual() -> None:
+        second_started.set()
+        results.append(module.delete_cache())
+
+    monkeypatch.setattr(module.raw, 'STORAGE_DB', db_path)
+    monkeypatch.setattr(module.raw, 'STORAGE_DB_GDK', db_path)
+    monkeypatch.setattr(module.raw, 'APP_CACHE_DIR', tmp_path / 'absent')
+    monkeypatch.setattr(module.raw, 'is_roblox_running', _returns(False))
+    monkeypatch.setattr(module.raw, '_reset_live_replacement_routes', reset)
+    monkeypatch.setattr(module.raw, 'time', SimpleNamespace(sleep=_returns(None), monotonic=time.monotonic))
+    first = threading.Thread(target=automatic)
+    second = threading.Thread(target=manual)
+    first.start()
+    try:
+        assert entered.wait(5)
+        assert lock.locked()
+        second.start()
+        assert second_started.wait(5)
+        assert calls == ['reset']
+        assert db_path.exists()
+    finally:
+        release.set()
+        first.join(5)
+        if second.ident is not None:
+            second.join(5)
+    assert not first.is_alive() and not second.is_alive()
+    assert calls == ['reset', 'reset']
+    assert len(results) == 2 and not db_path.exists()
 
 
 def _skip_immediate_close_for_relaunch_test(

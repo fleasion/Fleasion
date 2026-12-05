@@ -14,6 +14,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import threading
 import time
 import uuid
 import winreg  # pyright: ignore[reportMissingModuleSource]
@@ -41,9 +42,11 @@ from .roblox_dirs import load_saved_roblox_dirs
 lazy from .bloxstrap_watcher import BloxstrapProcess, capture_handoff, schedule_handoff
 
 if TYPE_CHECKING:
-    import threading
-
     from .bloxstrap_watcher import WatcherHandoff
+
+_CACHE_CLEANUP_SETTLE_SECONDS = 0.5
+_CACHE_CLEANUP_CHECK_INTERVAL_SECONDS = 0.1
+_cache_cleanup_lock = threading.Lock()
 
 _ENV_PROXY_RELAUNCH_TTL_SECONDS = 45.0
 _env_proxy_relaunches: dict[str, float] = {}
@@ -1953,16 +1956,29 @@ def _unlock_db_file_with_pywin32(db_path: Path) -> None:
     db_path.unlink()
 
 
-def _delete_db_file(db_path: Path, messages: list[str], label: str = 'Storage database') -> None:
+class _AutomaticCacheCleanupInterruptedError(RuntimeError):
+    pass
+
+
+def _check_cache_cleanup_idle(automatic: bool) -> None:
+    if automatic and is_roblox_running():
+        raise _AutomaticCacheCleanupInterruptedError
+
+
+def _delete_db_file(
+    db_path: Path, messages: list[str], label: str = 'Storage database', *, automatic: bool = False
+) -> None:
     """Delete a single rbx-storage.db file, attempting win32 unlock on PermissionError."""
     if not db_path.exists():
         messages.append(f'{label} not found')
         return
     try:
+        _check_cache_cleanup_idle(automatic)
         _clear_read_only(db_path)
         db_path.unlink()
         messages.append(f'{label} deleted successfully')
     except PermissionError:
+        _check_cache_cleanup_idle(automatic)
         messages.append(f'{label}: Permission denied - attempting to unlock...')
         try:
             _unlock_db_file_with_pywin32(db_path)
@@ -1976,10 +1992,13 @@ def _delete_db_file(db_path: Path, messages: list[str], label: str = 'Storage da
         messages.append(f'{label}: Failed: {exc}')
 
 
-def _delete_cache_file(path: Path, messages: list[str], label: str) -> None:
+def _delete_cache_file(
+    path: Path, messages: list[str], label: str, *, automatic: bool = False
+) -> None:
     if not path.exists():
         return
     try:
+        _check_cache_cleanup_idle(automatic)
         _clear_read_only(path)
         path.unlink()
         messages.append(f'{label} deleted successfully')
@@ -1987,10 +2006,13 @@ def _delete_cache_file(path: Path, messages: list[str], label: str) -> None:
         messages.append(f'{label}: Failed: {exc}')
 
 
-def _delete_storage_family(db_path: Path, messages: list[str], suffix: str = '') -> None:
+def _delete_storage_family(
+    db_path: Path, messages: list[str], suffix: str = '', *, automatic: bool = False
+) -> None:
     """Delete one complete Roblox RbxStorage database and file-cache family."""
     label_suffix = f' ({suffix})' if suffix else ''
-    _delete_db_file(db_path, messages, f'Storage database{label_suffix}')
+    _check_cache_cleanup_idle(automatic)
+    _delete_db_file(db_path, messages, f'Storage database{label_suffix}', automatic=automatic)
     for companion_suffix, companion_label in (
         ('-wal', 'Storage database WAL'),
         ('-shm', 'Storage database shared memory'),
@@ -2000,11 +2022,13 @@ def _delete_storage_family(db_path: Path, messages: list[str], suffix: str = '')
             Path(f'{db_path}{companion_suffix}'),
             messages,
             f'{companion_label}{label_suffix}',
+            automatic=automatic,
         )
     _delete_cache_file(
         db_path.parent / 'rbx-storage.id',
         messages,
         f'Storage identifier{label_suffix}',
+        automatic=automatic,
     )
 
     for folder_name, folder_label in (
@@ -2017,6 +2041,7 @@ def _delete_storage_family(db_path: Path, messages: list[str], suffix: str = '')
                 messages.append(f'{folder_label}{label_suffix} not found')
             continue
         try:
+            _check_cache_cleanup_idle(automatic)
             cast('Callable[..., None]', shutil.rmtree)(folder, onerror=_rmtree_clear_readonly_retry)
             messages.append(f'{folder_label}{label_suffix} deleted successfully')
         except OSError as exc:
@@ -2098,12 +2123,18 @@ def _summarize_cache_messages(messages: list[str]) -> list[str]:
     return summary
 
 
-def _delete_app_cache_contents(app_cache_dir: Path) -> None:
+def _delete_app_cache_contents(app_cache_dir: Path, *, automatic: bool = False) -> None:
     preserve = {app_cache_dir / 'predownloaded', app_cache_dir / FFLAG_CATALOG_CACHE_FILENAME}
+    next_check = 0.0
     for child in app_cache_dir.iterdir():
         if child in preserve:
             continue
-        if child.is_dir():
+        is_dir = child.is_dir()
+        # Bound process scans for large flat asset caches, but check before each tree
+        if automatic and (is_dir or time.monotonic() >= next_check):
+            _check_cache_cleanup_idle(automatic)
+            next_check = time.monotonic() + _CACHE_CLEANUP_CHECK_INTERVAL_SECONDS
+        if is_dir:
             cast('Callable[..., None]', shutil.rmtree)(child, onerror=_rmtree_clear_readonly_retry)
         else:
             _clear_read_only(child)
@@ -2115,7 +2146,12 @@ def _reset_live_replacement_routes() -> dict[str, int]:
 
 
 def delete_cache(*, terminate_running: bool = True) -> list[str]:
-    """Delete Roblox cache, optionally refusing to interrupt a running Player."""
+    """Serialize cache deletion, optionally refusing to interrupt a running Player."""
+    with _cache_cleanup_lock:
+        return _delete_cache_locked(terminate_running=terminate_running)
+
+
+def _delete_cache_locked(*, terminate_running: bool) -> list[str]:
     messages: list[str] = []
 
     if is_roblox_running():
@@ -2137,6 +2173,19 @@ def delete_cache(*, terminate_running: bool = True) -> list[str]:
     else:
         messages.append('Roblox was closed')
 
+    automatic = not terminate_running
+    try:
+        if automatic:
+            # Confirm that the sampled exit persists before touching the cache
+            time.sleep(_CACHE_CLEANUP_SETTLE_SECONDS)
+            _check_cache_cleanup_idle(automatic)
+        _delete_closed_player_cache(messages, automatic=automatic)
+    except _AutomaticCacheCleanupInterruptedError:
+        messages.append('Roblox started during automatic cache deletion; remaining cleanup skipped')
+    return _summarize_cache_messages(messages)
+
+
+def _delete_closed_player_cache(messages: list[str], *, automatic: bool) -> None:
     # Routes are request-derived state, not reusable cache.  Clear them before
     # deleting disk data so an old batch response cannot immediately repopulate
     # Roblox's fresh cache with a disabled config's replacement.
@@ -2149,22 +2198,21 @@ def delete_cache(*, terminate_running: bool = True) -> list[str]:
         messages.append('Fleasion replacement routes cleared successfully')
 
     # Delete the complete standard and Microsoft Store/GDK cache families.
-    _delete_storage_family(Path(STORAGE_DB), messages)
+    _delete_storage_family(Path(STORAGE_DB), messages, automatic=automatic)
     if Path(STORAGE_DB_GDK) != Path(STORAGE_DB) and Path(STORAGE_DB_GDK).parent.exists():
-        _delete_storage_family(Path(STORAGE_DB_GDK), messages, 'GDK')
+        _delete_storage_family(Path(STORAGE_DB_GDK), messages, 'GDK', automatic=automatic)
 
     # Delete Fleasion APP_CACHE_DIR (preserve predownloaded assets only)
+    _check_cache_cleanup_idle(automatic)
     if APP_CACHE_DIR.exists():
         try:
-            _delete_app_cache_contents(APP_CACHE_DIR)
+            _delete_app_cache_contents(APP_CACHE_DIR, automatic=automatic)
         except PermissionError:
             messages.append('Failed to delete obj cache: Permission denied')
         except OSError as e:
             messages.append(f'Failed to delete obj cache: {e}')
         else:
             messages.append('Fleasion obj cache deleted successfully')
-
-    return _summarize_cache_messages(messages)
 
 
 def _is_process_elevated() -> bool:

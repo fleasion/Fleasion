@@ -1744,7 +1744,14 @@ def test_windows_desktop_player_launch_uses_env_lifecycle(
     assert qt_app is not None
 
 
-@pytest.mark.parametrize('scenario', ['missed-gap', 'observed-gap', 'gdk', 'failed', 'hosts', 'disabled'])
+@pytest.mark.parametrize(
+    'scenario',
+    [
+        'missed-gap', 'observed-gap', 'gdk', 'failed', 'hosts', 'disabled',
+        'failed-after-observed-gap', 'failed-after-missed-gap', 'exception-after-gap',
+        'disabled-during-gap',
+    ],
+)
 def test_windows_auto_cache_clear_on_real_player_exit(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, scenario: str
 ) -> None:
@@ -1809,8 +1816,23 @@ def test_windows_auto_cache_clear_on_real_player_exit(
         if scenario == 'failed':
             return False
         pid = None
-        if scenario == 'observed-gap':
+        if scenario in {
+            'observed-gap', 'failed-after-observed-gap', 'exception-after-gap',
+            'disabled-during-gap',
+        }:
             _check_roblox_status_locked(monitor)
+            assert not pending
+            # Further closed samples during the handoff must not schedule cleanup
+            _check_roblox_status_locked(monitor)
+            assert not pending
+        if scenario == 'disabled-during-gap':
+            config.auto_delete_cache_on_exit = False
+            _check_roblox_status_locked(monitor)
+            return False
+        if scenario == 'exception-after-gap':
+            raise OSError('simulated spawn failure')
+        if scenario in {'failed-after-observed-gap', 'failed-after-missed-gap'}:
+            return False
         pid = 202
         return True
 
@@ -1831,8 +1853,11 @@ def test_windows_auto_cache_clear_on_real_player_exit(
     drain_workers()
     _check_roblox_status_locked(monitor)
     drain_workers()
-    assert deletions == []
     assert len(relaunches) == (0 if scenario in {'gdk', 'hosts'} else 1)
+    if scenario in {'failed-after-observed-gap', 'failed-after-missed-gap', 'exception-after-gap'}:
+        assert deletions == [False]
+    else:
+        assert deletions == []
 
     # The user exits after the launch or adoption completes
     pid = None
@@ -1840,7 +1865,7 @@ def test_windows_auto_cache_clear_on_real_player_exit(
     drain_workers()
     _check_roblox_status_locked(monitor)
     drain_workers()
-    assert deletions == ([] if scenario == 'disabled' else [False])
+    assert deletions == ([] if scenario in {'disabled', 'disabled-during-gap'} else [False])
     assert not lifecycle.owns_player
     assert qt_app is not None
 

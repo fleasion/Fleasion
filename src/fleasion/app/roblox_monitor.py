@@ -110,6 +110,7 @@ class RobloxExitMonitor(QObject):
         self.was_running = adopted_running
         self._player_was_running = adopted_running
         self._suppress_next_player_exit_cache_delete = False
+        self._windows_cache_exit_pending = False
         self._mocktail_replay_suppress_until = 0.0
         self._sober_replay_suppress_until = 0.0
         self._sober_handoff_until = 0.0
@@ -749,6 +750,13 @@ class RobloxExitMonitor(QObject):
         self._linux_auto_observed_running = None
         if not self._sync_linux_auto_proxy_client():
             return
+        # Sample lifecycle completion before checking Player liveness so a handoff
+        # cannot finish between a down sample and the completion check
+        pending_windows_exit_ready = (
+            self._windows_cache_exit_pending
+            and self.env_lifecycle is not None
+            and not self.env_lifecycle.operation_in_progress
+        )
         # Reuse the Auto detection from this tick instead of rescanning /proc
         is_running = (
             self._linux_auto_observed_running
@@ -777,8 +785,20 @@ class RobloxExitMonitor(QObject):
 
         # Roblox Player: auto cache deletion on exit
         if self.config_manager.auto_delete_cache_on_exit:
-            if self.was_running and not is_running:
-                if (
+            if is_running:
+                self._windows_cache_exit_pending = False
+            elif pending_windows_exit_ready:
+                # No replacement survived the completed handoff
+                self._windows_cache_exit_pending = False
+                if self.env_lifecycle is not None:
+                    self.env_lifecycle.note_unexpected_player_exit()
+                log_buffer.log('Cache', 'Roblox remained closed after relaunch; deleting cache...')
+                run_in_thread(self._delete_cache_background)()
+            elif self.was_running and not is_running:
+                if sys.platform == 'win32' and intentional_player_exit:
+                    self._windows_cache_exit_pending = True
+                    log_buffer.log('Cache', 'Waiting for Roblox relaunch before clearing cache')
+                elif (
                     intentional_player_exit
                     or self._suppress_next_player_exit_cache_delete
                     or time.monotonic() < self._mocktail_replay_suppress_until
@@ -796,6 +816,7 @@ class RobloxExitMonitor(QObject):
             self.was_running = is_running
         else:
             self.was_running = False
+            self._windows_cache_exit_pending = False
 
         # Roblox Studio: Env Proxy deliberately leaves Studio untouched
         studio_running = is_studio_running()
