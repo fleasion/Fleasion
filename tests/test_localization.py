@@ -16,11 +16,13 @@ from fleasion.translations.de import GERMAN
 from fleasion.translations.es import SPANISH
 from fleasion.translations.fil import FILIPINO
 from fleasion.translations.fr import FRENCH
+from fleasion.translations.it import ITALIAN
 from fleasion.translations.kk import KAZAKH
 from fleasion.translations.nl import DUTCH
 from fleasion.translations.pl import POLISH
 from fleasion.translations.pt import PORTUGUESE
 from fleasion.translations.ru import RUSSIAN
+from fleasion.translations.sv import SWEDISH
 from fleasion.translations.tr import TURKISH
 from fleasion.translations.vi import VIETNAMESE
 from fleasion.translations.zh import CHINESE
@@ -58,6 +60,8 @@ _TRANSLATED_CATALOGS = {
     'zh': CHINESE,
     'pl': POLISH,
     'vi': VIETNAMESE,
+    'it': ITALIAN,
+    'sv': SWEDISH,
 }
 
 
@@ -77,6 +81,8 @@ def test_english_is_default_and_supported_languages_are_available() -> None:
         ('zh', '简体中文'),
         ('pl', 'Polski'),
         ('vi', 'Tiếng Việt'),
+        ('it', 'Italiano'),
+        ('sv', 'Svenska'),
     )
     assert localization.normalize_language(None) == 'en'
     assert localization.normalize_language('en-US') == 'en'
@@ -101,6 +107,10 @@ def test_english_is_default_and_supported_languages_are_available() -> None:
     assert localization.normalize_language('vi') == 'vi'
     assert localization.normalize_language('vi-VN') == 'vi'
     assert localization.normalize_language('vi_VN') == 'vi'
+    assert localization.normalize_language('it-IT') == 'it'
+    assert localization.normalize_language('it_CH') == 'it'
+    assert localization.normalize_language('sv-SE') == 'sv'
+    assert localization.normalize_language('sv_FI') == 'sv'
     assert localization.normalize_language('zh-CN') == 'zh'
     assert localization.normalize_language('zh_Hans') == 'zh'
     assert localization.normalize_language('zh-TW') == 'en'
@@ -160,6 +170,8 @@ def test_new_translation_lookup_formats_and_counts() -> None:
         'zh': CHINESE,
         'pl': POLISH,
         'vi': VIETNAMESE,
+        'it': ITALIAN,
+        'sv': SWEDISH,
     }
     for code, catalog in catalogs.items():
         localization.set_language(code)
@@ -209,6 +221,8 @@ def test_translation_catalogs_match_english_keys_markup_and_placeholders() -> No
         CHINESE,
         POLISH,
         VIETNAMESE,
+        ITALIAN,
+        SWEDISH,
     ):
         assert list(catalog) == list(localization.ENGLISH)
         assert len(catalog) == len(localization.ENGLISH)
@@ -265,6 +279,8 @@ def test_new_language_font_samples_cover_their_writing_systems() -> None:
         'nl': set(string.ascii_lowercase),
         'fr': set(string.ascii_lowercase),
         'pl': set('aąbcćdeęfghijklłmnńoóprsśtuwyzźż'),
+        'it': set(string.ascii_lowercase) | set('àèéìòù'),
+        'sv': set(string.ascii_lowercase) | set('åäö'),
     }
     sample_keys = (
         'font_viewer.sample.lowercase',
