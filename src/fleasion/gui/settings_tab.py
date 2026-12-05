@@ -44,7 +44,7 @@ from fleasion.utils import (
     macos_rosemary_gate,
     run_in_thread,
 )
-from fleasion.utils.autostart import sync_autostart, windows_autostart_privilege_hint
+from fleasion.utils.autostart import sync_autostart
 from fleasion.utils.desktop_integration import sync_desktop_integration
 from fleasion.utils.macos_proxy_helper import helper_is_ready, install_helper
 from fleasion.utils.roblox_auth import (
@@ -1094,10 +1094,7 @@ class SettingsTab(QWidget):
                 QMessageBox.warning(
                     self,
                     tr('ui.gui.settings_tab.run_on_boot_update_failed'),
-                    tr(
-                        'ui.gui.settings_tab.proxy_mode_changed_but_the_run_on',
-                        value0=windows_autostart_privilege_hint(new_mode),
-                    ),
+                    tr('ui.gui.settings_tab.proxy_mode_changed_but_the_run_on'),
                 )
         if new_mode == 'env' and previous_mode != 'env':
             EnvProxyWarningDialog(self).exec()

@@ -2873,6 +2873,61 @@ def test_env_to_hosts_with_proxy_disabled_only_persists_mode() -> None:
     assert events == ['notify']
 
 
+@pytest.mark.parametrize('platform', ['win32', 'linux', 'darwin'])
+@pytest.mark.parametrize('new_mode', ['hosts', 'env'])
+@pytest.mark.parametrize('raises', [False, True])
+def test_proxy_mode_autostart_failure_message_is_platform_neutral(
+    monkeypatch: pytest.MonkeyPatch, platform: str, new_mode: str, raises: bool
+) -> None:
+    from fleasion.gui import settings_tab
+
+    warnings: list[object] = []
+    sync_modes: list[str] = []
+    config = SimpleNamespace(
+        proxy_mode='env' if new_mode == 'hosts' else 'hosts',
+        proxy_features_enabled=False,
+        run_on_boot=True,
+    )
+    tab = SimpleNamespace(
+        _config=config,
+        _tray=None,
+        _proxy_mode_combo=SimpleNamespace(currentData=lambda: new_mode),
+    )
+
+    def sync_autostart(_enabled: bool, _config_dir: Path, *, proxy_mode: str) -> bool:
+        sync_modes.append(proxy_mode)
+        if raises:
+            msg = 'simulated autostart failure'
+            raise OSError(msg)
+        return False
+
+    monkeypatch.setattr(settings_tab.sys, 'platform', platform)
+    monkeypatch.setattr(settings_tab, 'sync_autostart', sync_autostart)
+    monkeypatch.setattr(
+        settings_tab,
+        'EnvProxyWarningDialog',
+        _object_callback(lambda _parent: SimpleNamespace(exec=lambda: None)),
+    )
+    monkeypatch.setattr(
+        settings_tab.QMessageBox,
+        'warning',
+        _args_callback(lambda *_args: warnings.append((_args[1], _args[2]))),
+    )
+
+    cast(
+        'Callable[[object], None]',
+        _private_attr(settings_tab.SettingsTab, '_on_proxy_mode_changed'),
+    )(tab)
+
+    assert config.proxy_mode == new_mode
+    assert sync_modes == [new_mode]
+    assert warnings == [(
+        'Run on Boot Update Failed',
+        'Proxy mode changed, but Run on Boot could not be updated.\n\n'
+        'Check the application log for details.',
+    )]
+
+
 def test_env_to_hosts_failed_replacement_rolls_back_mode_and_autostart(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
