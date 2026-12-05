@@ -114,6 +114,27 @@ def test_guest_closed_early_after_confirmed_current_update_is_not_failure(
     )
 
 
+def test_early_exit_reports_native_status_and_stderr_location(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from fleasion.utils.macos_rosemary_update_monitor import PlayerLogProbe
+
+    reports: list[str] = []
+    clock = iter(range(100))
+    monkeypatch.setattr(launcher.time, 'monotonic', lambda: float(next(clock)))
+    monkeypatch.setattr(launcher.time, 'sleep', lambda _seconds: None)
+    monkeypatch.setattr(launcher.macos_rosemary_update_monitor, 'managed_installer_running', lambda *_: False)
+    session = SimpleNamespace(
+        running=False, process=SimpleNamespace(returncode=127),
+        report_exit=lambda: reports.append('recorded'),
+    )
+    with pytest.raises(launcher.ManagedLaunchError, match='exit code 127.*Fleasion log'):
+        launcher._managed_updater_requested(
+            session, tmp_path / 'rosemary', tmp_path, PlayerLogProbe(tmp_path)
+        )
+    assert reports == ['recorded']
+
+
 def test_running_managed_client_leaves_background_installer_untouched(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

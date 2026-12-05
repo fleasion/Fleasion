@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 from fleasion.utils import (
+    macos_rosemary_diagnostics,
     macos_rosemary_gate,
     macos_rosemary_home,
     macos_rosemary_installer,
@@ -310,7 +311,24 @@ def _managed_updater_requested(
             if exited_since is None:
                 exited_since = now
             if now - exited_since >= 3:
-                msg = 'Rosemary exited before Roblox completed its update check'
+                detail = ', '.join(
+                    f'{entry.path.name}:current={entry.current},updating={entry.updating},'
+                    f'updater_started={entry.updater_started}'
+                    for entry in logs[-3:]
+                ) or 'no new Roblox Player log files'
+                log_buffer.log(
+                    'Launcher',
+                    f'Rosemary stopped without a recognized Roblox update decision: {detail}',
+                )
+                reporter = getattr(session, 'report_exit', None)
+                if callable(reporter):
+                    reporter()
+                code = getattr(getattr(session, 'process', None), 'returncode', None)
+                status = macos_rosemary_diagnostics.exit_status(code)
+                msg = (
+                    f'Rosemary exited before Roblox completed its update check ({status}); '
+                    'see the Fleasion log for Rosemary stderr'
+                )
                 raise ManagedLaunchError(msg)
         time.sleep(0.25)
     msg = 'Roblox did not report an update decision through Rosemary'
@@ -640,11 +658,19 @@ def launch_managed(
                 env=_rosemary_environment(proxy_url, runtime_executable=executable),
             )
             macos_rosemary_memory.set_active_session(session)
+            phase = getattr(session, 'set_phase', None)
+            if callable(phase):
+                phase('Roblox update check')
             try:
                 update_requested = _check_managed_session(session, executable, app, probe)
             except BaseException:
+                reporter = getattr(session, 'report_exit', None)
+                if not session.running and callable(reporter):
+                    reporter()
                 _stop_owned_updating_guest(session, executable, app)
                 raise
+            if not update_requested and session.running and callable(phase):
+                phase('gameplay')
             if not update_requested:
                 if session.running:
                     log_buffer.log(
@@ -666,6 +692,8 @@ def launch_managed(
                 ),
                 None,
             )
+            if callable(phase):
+                phase('official Roblox updater handoff')
             _stop_owned_updating_guest(session, executable, app)
             if hosts_generation is not None:
                 hosts_proxy.release_macos_managed_rosemary_hosts(hosts_generation)

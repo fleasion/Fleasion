@@ -32,7 +32,8 @@ def test_process_launch_does_not_require_custom_rosemary_ipc(
     assert calls[0]['argv'] == ['rosemary', 'run', '--native', '/Applications/Roblox.app']
     assert calls[0]['env'] == env
     assert calls[0]['start_new_session'] is True
-    assert calls[0]['stderr'] == memory.subprocess.DEVNULL
+    assert calls[0]['stderr'] == memory.subprocess.PIPE
+    assert calls[0]['stdout'] == memory.subprocess.PIPE
     assert 'pass_fds' not in calls[0]
     assert 'FLEASION_ROSEMARY_IPC_FD' not in calls[0]['env']
 

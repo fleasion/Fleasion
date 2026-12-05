@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 
 from libfleasion.keyscan import rosemary_memory_ready, scan_rosemary
 
+from fleasion.utils import macos_rosemary_diagnostics
 from fleasion.utils.logging import log_buffer
 
 if TYPE_CHECKING:
@@ -27,6 +28,17 @@ if TYPE_CHECKING:
 @dataclass(slots=True)
 class RosemarySession:
     process: subprocess.Popen[bytes]
+    diagnostics: macos_rosemary_diagnostics.ProcessDiagnostics | None = None
+
+    def report_exit(self) -> None:
+        """Log an unexpected exit before shutdown code can obscure its cause."""
+        if self.diagnostics is not None:
+            self.diagnostics.report_exit(self.process)
+
+    def set_phase(self, phase: str) -> None:
+        """Label the launch stage in an eventual exit report."""
+        if self.diagnostics is not None:
+            self.diagnostics.phase = phase
 
     @property
     def running(self) -> bool:
@@ -99,11 +111,25 @@ def launch_managed_process(
         list(command),
         env=env.copy(),
         stdin=subprocess.DEVNULL,
-        stdout=stdout if stdout is not None else subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+        stdout=stdout if stdout is not None else subprocess.PIPE,
+        stderr=subprocess.PIPE,
         start_new_session=True,
     )
-    return RosemarySession(process)
+    diagnostics = macos_rosemary_diagnostics.ProcessDiagnostics(
+        stdout=(
+            macos_rosemary_diagnostics.OutputTail(output)
+            if (output := getattr(process, 'stdout', None)) is not None
+            else None
+        ),
+        stderr=(
+            macos_rosemary_diagnostics.OutputTail(output)
+            if (output := getattr(process, 'stderr', None)) is not None
+            else None
+        ),
+    )
+    if callable(getattr(process, 'wait', None)):
+        macos_rosemary_diagnostics.begin_exit_watcher(process, diagnostics)
+    return RosemarySession(process, diagnostics=diagnostics)
 
 
 def verify_access(session: RosemarySession) -> None:
