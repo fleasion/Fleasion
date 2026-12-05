@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import os
 import stat
-import time
 from pathlib import Path
 
 from fleasion.utils.paths import CONFIG_DIR
@@ -56,62 +55,6 @@ def _private_file(path: Path) -> None:
         os.fchmod(fd, 0o600)
     finally:
         os.close(fd)
-
-
-def seed_roblox_session(cookie: str) -> None:
-    """Use an already-authorized Fleasion login for the Rosemary guest.
-
-    The jar remains in private, persistent storage outside the emulator prefix.
-    Only the Roblox auth row is replaced; other guest cookies are retained.
-    """
-    if not cookie or len(cookie) > 16384 or any(ord(char) < 0x20 or ord(char) == 0x7f for char in cookie):
-        msg = 'Invalid Roblox authentication cookie'
-        raise ValueError(msg)
-
-    path = managed_home_directory() / 'Library/Cookies/com.roblox.RobloxPlayer.cookies.tsv'
-    nofollow = getattr(os, 'O_NOFOLLOW', 0)
-    fd = os.open(path, os.O_RDONLY | nofollow)
-    try:
-        info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
-            msg = f'Unsafe Rosemary storage file: {path}'
-            raise OSError(msg)
-        with os.fdopen(fd, 'rb', closefd=False) as handle:
-            previous = handle.read(1024 * 1024 + 1)
-        if len(previous) > 1024 * 1024:
-            msg = 'Rosemary cookie jar is unexpectedly large'
-            raise OSError(msg)
-    finally:
-        os.close(fd)
-
-    # Rosemary persists six TSV fields: name, value, domain, path, secure, expiry
-    remaining = [
-        line for line in previous.splitlines()
-        if not line.startswith(b'.ROBLOSECURITY\t')
-    ]
-    expiry = int(time.time()) + 24 * 60 * 60
-    row = f'.ROBLOSECURITY\t{cookie}\t.roblox.com\t/\t1\t{expiry}'.encode()
-    payload = b'\n'.join([*remaining, row]) + b'\n'
-
-    # An exclusive temp file prevents partial cookie writes from reaching Rosemary
-    for _attempt in range(10):
-        candidate = path.parent / f'.{path.name}.{os.getpid()}.{os.urandom(8).hex()}.tmp'
-        try:
-            temporary = os.open(candidate, os.O_WRONLY | os.O_CREAT | os.O_EXCL | nofollow, 0o600)
-            break
-        except FileExistsError:
-            continue
-    else:
-        msg = 'Could not allocate a private temporary cookie file'
-        raise OSError(msg)
-    try:
-        with os.fdopen(temporary, 'wb') as handle:
-            handle.write(payload)
-            handle.flush()
-            os.fsync(handle.fileno())
-        Path(candidate).replace(path)
-    finally:
-        candidate.unlink(missing_ok=True)
 
 
 def prepare_managed_home(*, host_home: Path | None = None) -> Path:

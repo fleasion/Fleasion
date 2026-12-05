@@ -53,6 +53,7 @@ from fleasion.utils.roblox_auth import (
     get_roblosecurity,
     set_roblosecurity,
 )
+from fleasion.utils.roblox_client_ticket import get_auth_ticket as _request_client_auth_ticket
 from fleasion.utils.secure_tokens import decrypt_token, encrypt_token
 from fleasion.widgets.spacing import PANEL_MARGINS, PANEL_PADDING
 from fleasion.widgets.tab_footer import TabFooter
@@ -208,24 +209,8 @@ def _run_proxy_action(
 
 
 def get_auth_ticket(cookie: str) -> str | None:
-    """Fetch a Roblox authentication ticket using the user's cookie."""
-    url = 'https://auth.roblox.com/v1/authentication-ticket'
-    headers = {
-        'Cookie': f'.ROBLOSECURITY={cookie}',
-        'Referer': 'https://www.roblox.com',
-        'Content-Type': 'application/json',
-    }
-    try:
-        # First request — Roblox returns 403 with X-CSRF-TOKEN on POST endpoints
-        resp = _requests.post(url, headers=headers, json={}, timeout=10)
-        if resp.status_code == 403 and 'x-csrf-token' in resp.headers:
-            headers['X-CSRF-TOKEN'] = resp.headers['x-csrf-token']
-            resp = _requests.post(url, headers=headers, json={}, timeout=10)
-        if resp.status_code == 200:
-            return resp.headers.get('rbx-authentication-ticket')
-    except _requests.RequestException:
-        pass
-    return None
+    """Obtain an authenticated Roblox Player launch ticket."""
+    return _request_client_auth_ticket(cookie)
 
 
 def refresh_authenticated_launch_uri(uri: str, cookie: str) -> str:

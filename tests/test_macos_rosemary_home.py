@@ -90,27 +90,6 @@ def test_rosemary_environment_redirects_home_only_for_child(
     assert os.environ.get('HOME') == old_home
 
 
-def test_seed_authorized_token_uses_rosemary_format_and_keeps_other_cookies(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    monkeypatch.setattr(macos_rosemary_home, 'CONFIG_DIR', tmp_path / 'fleasion')
-    home = macos_rosemary_home.prepare_managed_home(host_home=tmp_path / 'host')
-    jar = home / 'Library/Cookies/com.roblox.RobloxPlayer.cookies.tsv'
-    other = b'other-cookie\tvalue\troblox.com\t/\t1\t2000000000'
-    stale = b'.ROBLOSECURITY\told-synthetic-cookie\t.roblox.com\t/\t1\t2000000000'
-    jar.write_bytes(other + b'\n' + stale + b'\n')
-    macos_rosemary_home.seed_roblox_session('new-synthetic-cookie')
-    lines = jar.read_bytes().splitlines()
-    assert lines[0] == other
-    assert len(lines) == 2
-    fields = lines[1].decode('utf-8').split('\t')
-    assert fields[:5] == ['.ROBLOSECURITY', 'new-synthetic-cookie', '.roblox.com', '/', '1']
-    assert 0 < int(fields[5])
-    assert b'old-synthetic-cookie' not in jar.read_bytes()
-    assert stat.S_IMODE(jar.stat().st_mode) == 0o600
-    assert not list(jar.parent.glob('*.tmp'))
-
-
 def test_optional_auth_leaves_empty_jar_for_manual_login(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -119,15 +98,3 @@ def test_optional_auth_leaves_empty_jar_for_manual_login(
     jar = home / 'Library/Cookies/com.roblox.RobloxPlayer.cookies.tsv'
     assert jar.read_bytes() == b''
     assert stat.S_IMODE(jar.stat().st_mode) == 0o600
-
-
-@pytest.mark.parametrize('malformed', ['', 'bad\tvalue', 'bad\nvalue', 'bad\rvalue', 'nul\x00byte'])
-def test_never_write_invalid_cookie(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, malformed: str
-) -> None:
-    monkeypatch.setattr(macos_rosemary_home, 'CONFIG_DIR', tmp_path / 'fleasion')
-    home = macos_rosemary_home.prepare_managed_home(host_home=tmp_path / 'host')
-    jar = home / 'Library/Cookies/com.roblox.RobloxPlayer.cookies.tsv'
-    with pytest.raises(ValueError, match='Invalid Roblox authentication cookie'):
-        macos_rosemary_home.seed_roblox_session(malformed)
-    assert jar.read_bytes() == b''

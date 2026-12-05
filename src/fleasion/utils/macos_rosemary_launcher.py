@@ -22,6 +22,7 @@ from fleasion.utils import (
     macos_rosemary_updates,
     platform_macos,
     roblox_auth,
+    roblox_client_ticket,
 )
 from fleasion.utils.logging import log_buffer
 from fleasion.utils.paths import CONFIG_DIR
@@ -596,8 +597,30 @@ def launch_managed(
         proxy_master.stop()
     hosts_proxy = cast('ProxyMaster', proxy_master)
     session: macos_rosemary_memory.RosemarySession | None = None
+    automatic_ticket_launch = bool(config_manager.macos_auth_source and launch_uri is None)
     try:
         for attempt in range(2):
+            if automatic_ticket_launch:
+                # Let Roblox redeem a Player ticket and create its own session
+                # Do not place a web browser cookie into the Player's cookie jar
+                if announce:
+                    announce('Authenticating Roblox Player with the selected browser session...')
+                cookie = roblox_auth.get_roblosecurity(include_keychain_browsers=False)
+                if not cookie:
+                    msg = 'Could not retrieve the selected Roblox browser session for launch'
+                    raise ManagedLaunchError(msg)
+                ticket = roblox_client_ticket.get_auth_ticket(cookie)
+                if not ticket:
+                    msg = 'Roblox did not issue an authentication ticket for the managed Player'
+                    raise ManagedLaunchError(msg)
+                try:
+                    launch_uri = roblox_client_ticket.build_auth_ticket_app_uri(ticket)
+                except ValueError as exc:
+                    msg = 'Roblox supplied an invalid authentication ticket'
+                    raise ManagedLaunchError(msg) from exc
+            elif attempt and refresh_launch_uri is not None:
+                launch_uri = refresh_launch_uri()
+                _validate_launch_uri(launch_uri)
             if managed_hosts and hosts_generation is None:
                 hosts_generation = hosts_proxy.start_for_macos_managed_rosemary()
                 if not hosts_proxy.wait_for_hosts_proxy_ready(timeout=_PROXY_TIMEOUT):
@@ -605,21 +628,8 @@ def launch_managed(
                     hosts_generation = None
                     msg = 'Fleasion Hosts File proxy did not become ready; Roblox was not launched'
                     raise ManagedLaunchError(msg)
-            if attempt and refresh_launch_uri is not None:
-                launch_uri = refresh_launch_uri()
-                _validate_launch_uri(launch_uri)
             if announce:
                 announce('Launching Roblox through pinned Rosemary...')
-            # The macOS browser picker already obtained consent for this token
-            # Do not prompt for browser credentials from this background launch worker
-            if config_manager.macos_auth_source:
-                cookie = roblox_auth.get_roblosecurity(include_keychain_browsers=False)
-                if cookie:
-                    try:
-                        macos_rosemary_home.seed_roblox_session(cookie)
-                    except (OSError, ValueError) as exc:
-                        msg = 'Could not prepare the Rosemary Roblox login'
-                        raise ManagedLaunchError(msg) from exc
             probe = macos_rosemary_update_monitor.PlayerLogProbe()
             command = [str(executable), 'run', '--native', str(app)]
             if launch_uri is not None:
