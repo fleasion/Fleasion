@@ -74,7 +74,7 @@ def _looks_like_fleasion_gui_command(command: str) -> bool:  # ruff: ignore[too-
     except ValueError:
         return False
     tokens = [token.strip('"') for token in tokens]
-    if not tokens or '--linux-proxy-helper' in tokens:
+    if not tokens or '--linux-proxy-helper' in tokens or '--macos-menu-agent' in tokens:
         return False
 
     executable = Path(tokens[0].replace('\\', '/')).name.lower().removesuffix('.exe')

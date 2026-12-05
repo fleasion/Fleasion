@@ -13,6 +13,12 @@ lazy from fleasion.startup_errors import report_blocked_startup
 
 def main() -> None:
     """Start Fleasion or its bundled Linux proxy helper."""
+    if sys.platform == 'darwin' and '--macos-menu-agent' in sys.argv[1:]:
+        from fleasion.app.macos_menu_bridge import run_macos_menu_agent
+
+        run_macos_menu_agent()
+        return
+
     if '--linux-proxy-helper' in sys.argv[1:]:
         sys.argv.remove('--linux-proxy-helper')
 

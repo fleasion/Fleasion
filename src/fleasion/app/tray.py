@@ -79,6 +79,7 @@ from fleasion.utils import (
 from fleasion.utils.linux_clients import LINUX_CLIENTS_BY_KEY
 
 if TYPE_CHECKING:
+    from fleasion.app.macos_menu_bridge import MacOSMenuBridge
     from fleasion.app.roblox_monitor import RobloxExitMonitor
     from fleasion.config.manager import ConfigManager
     from fleasion.gui.hotkeys.types import CustomFFlagHotkeyController
@@ -317,6 +318,7 @@ class SystemTray:
         self._notification_app_id: str | None = None
         self._xfce_notification: _XfceTrayNotification | None = None
         self._tray_cleaned_up = False
+        self._macos_menu_bridge: MacOSMenuBridge | None = None
         self._linux_client_mismatch_watcher: LinuxClientMismatchWatcher | None = None
         self._linux_client_mismatch_dialog: QMessageBox | None = None
 
@@ -329,7 +331,8 @@ class SystemTray:
         self.menu = QMenu()
         self._create_menu()
         self.menu.aboutToShow.connect(self._ensure_exit_action_enabled)
-        self.tray.setContextMenu(self.menu)
+        if sys.platform != 'darwin':
+            self.tray.setContextMenu(self.menu)
 
         # Apply initial theme
         ThemeManager.events().changed.connect(self._sync_appearance_actions)
@@ -338,9 +341,12 @@ class SystemTray:
         # Connect tray activation signal
         self.tray.activated.connect(self._on_tray_activated)
 
-        # Show tray icon
-        self.tray.show()
-        if not QSystemTrayIcon.isSystemTrayAvailable():
+        # macOS displays its menu in a separate accessory-only process.
+        if sys.platform != 'darwin':
+            self.tray.show()
+        if sys.platform == 'darwin':
+            log_buffer.log('Tray', 'macOS status item is owned by the accessory menu agent')
+        elif not QSystemTrayIcon.isSystemTrayAvailable():
             log_buffer.log('Tray', 'No system tray/menu-bar host is available')
         elif not self.tray.isVisible():
             log_buffer.log('Tray', 'System tray/menu-bar icon did not become visible')
@@ -1107,6 +1113,10 @@ class SystemTray:
     def exiting(self) -> bool:
         return self._exiting
 
+    def set_macos_menu_bridge(self, bridge: MacOSMenuBridge) -> None:
+        """Connect macOS notifications to the accessory-mode menu helper."""
+        self._macos_menu_bridge = bridge
+
     def notify_dashboard_closed(self) -> None:
         """Show the tray notice that the app is still running."""
         if self._dashboard_close_notice_shown:
@@ -1115,6 +1125,9 @@ class SystemTray:
         self._dashboard_close_notice_shown = True
         title = APP_NAME
         message = tr('tray.dashboard_closed_notice')
+        if sys.platform == 'darwin' and self._macos_menu_bridge is not None:
+            self._macos_menu_bridge.queue_notification(title, message)
+            return
         icon_path = get_icon_path()
 
         if sys.platform.startswith('linux') and _is_xfce_desktop():
