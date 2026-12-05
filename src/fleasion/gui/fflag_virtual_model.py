@@ -99,7 +99,7 @@ class VirtualFastFlagModel(QAbstractTableModel):
 
     @override
     def columnCount(self, parent: QModelIndex | QPersistentModelIndex = QModelIndex()) -> int:  # ruff: ignore[function-call-in-default-argument]
-        return 4 if self.hotkeys_supported else 2
+        return 4 if self.hotkeys_supported else 3
 
     @override
     def headerData(

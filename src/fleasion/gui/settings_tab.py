@@ -537,9 +537,9 @@ class SettingsTab(QWidget):
         section.add_widget(limits_widget)
 
         if sys.platform == 'darwin' and macos_rosemary_gate.MACOS_ROSEMARY_AVAILABLE:
-            # The first-run guide already explains managed Roblox launches
+            # Both Env and privileged Hosts routing are available through Rosemary
+            # The Hosts option provisions its helper on selection when needed
             self._proxy_warning_label.hide()
-            self._proxy_mode_combo.setEnabled(False)
         elif sys.platform == 'darwin':
             self._proxy_warning_label.setText(tr('settings.proxy.macos_unavailable'))
             for control in (

@@ -13,10 +13,13 @@ import tempfile
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import cast
+from typing import TYPE_CHECKING, cast
 from urllib.parse import urlsplit
 
 from fleasion.utils.paths import CONFIG_DIR
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 # Known-good default Rosemary revision bundled with this Fleasion build
 # Signed opt-in runtime updates can override this fallback at startup
@@ -199,7 +202,13 @@ def release_url(pin: PinnedBuild, arch: str) -> str:
     return f'{_REPO_RELEASES}/{pin.release_tag}/{archive_name(pin, arch)}'
 
 
-def _download_archive(url: str, destination: Path, expected_sha256: str) -> None:
+def _download_archive(
+    url: str,
+    destination: Path,
+    expected_sha256: str,
+    *,
+    progress: Callable[[int, int | None], None] | None = None,
+) -> None:
     parsed = urlsplit(url)
     if parsed.scheme != 'https' or parsed.hostname != 'github.com':
         msg = 'Pinned Rosemary downloads must originate from GitHub HTTPS releases'
@@ -211,6 +220,20 @@ def _download_archive(url: str, destination: Path, expected_sha256: str) -> None
         if urlsplit(str(source.geturl())).scheme != 'https':
             msg = 'Pinned Rosemary download redirected outside HTTPS'
             raise PinnedRuntimeError(msg)
+        header = source.headers.get('Content-Length')
+        total: int | None = None
+        if header is not None:
+            try:
+                parsed_length = int(header)
+                if parsed_length > 0:
+                    total = parsed_length
+            except ValueError:
+                pass
+        if total is not None and total > _MAX_ARCHIVE_BYTES:
+            msg = 'Pinned Rosemary download exceeded its size limit'
+            raise PinnedRuntimeError(msg)
+        if progress is not None:
+            progress(0, total)
         while chunk := source.read(_READ_CHUNK):
             received += len(chunk)
             if received > _MAX_ARCHIVE_BYTES:
@@ -218,11 +241,16 @@ def _download_archive(url: str, destination: Path, expected_sha256: str) -> None
                 raise PinnedRuntimeError(msg)
             output.write(chunk)
             digest.update(chunk)
+            if progress is not None:
+                progress(received, total)
         output.flush()
         os.fsync(output.fileno())
     if received == 0 or digest.hexdigest() != expected_sha256.lower():
         msg = 'Pinned Rosemary download checksum does not match Fleasion’s release pin'
         raise PinnedRuntimeError(msg)
+    if progress is not None:
+        # Some HTTPS servers do not send a length; the verified byte count is final
+        progress(received, received)
 
 
 def _extract_archive(archive: Path, destination: Path) -> None:
@@ -278,7 +306,11 @@ def _verify_signature(binary: Path) -> None:
 
 
 def install_pinned_runtime(
-    pin: PinnedBuild = PINNED_BUILD, *, arch: str | None = None, config_dir: Path | None = None
+    pin: PinnedBuild = PINNED_BUILD,
+    *,
+    arch: str | None = None,
+    config_dir: Path | None = None,
+    progress: Callable[[int, int | None], None] | None = None,
 ) -> Path:
     """Install only the explicitly pinned, checksum-verified release in user storage."""
     arch = arch or host_arch()
@@ -292,7 +324,10 @@ def install_pinned_runtime(
     with tempfile.TemporaryDirectory(prefix='.rosemary-install-', dir=parent) as temp:
         temp_dir = Path(temp)
         archive = temp_dir / archive_name(pin, arch)
-        _download_archive(url, archive, pin.archive_sha256[arch])
+        if progress is None:
+            _download_archive(url, archive, pin.archive_sha256[arch])
+        else:
+            _download_archive(url, archive, pin.archive_sha256[arch], progress=progress)
         staged = temp_dir / 'payload'
         staged.mkdir()
         _extract_archive(archive, staged)

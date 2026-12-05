@@ -3582,19 +3582,15 @@ class CustomFFlagEditor(QWidget):
         self._search.textChanged.connect(self._filter_rows)
         layout.addWidget(self._search)
 
-        column_count = 4 if self._hotkeys_supported else 2
+        column_count = 4 if self._hotkeys_supported else 3
         self._table = QTableWidget(0, column_count)
         base_headers = [
             tr('modifications.table.name'),
             tr('modifications.table.value'),
         ]
+        base_headers.append(tr('modifications.table.status'))
         if self._hotkeys_supported:
-            base_headers.extend(
-                [
-                    tr('modifications.table.status'),
-                    tr('modifications.table.keybind'),
-                ]
-            )
+            base_headers.append(tr('modifications.table.keybind'))
         self._table.setHorizontalHeaderLabels(base_headers)
         header = self._table.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
@@ -3743,23 +3739,23 @@ class CustomFFlagEditor(QWidget):
         viewport_width = min(table.viewport().width(), frame_width)
         if viewport_width <= 0:
             return
-        reserved = 0
+        metrics = table.fontMetrics()
+        checkbox_width = table.style().pixelMetric(QStyle.PixelMetric.PM_IndicatorWidth)
+        status_width = max(
+            135,
+            checkbox_width
+            + 28
+            + max(
+                metrics.horizontalAdvance(tr('ui.gui.modifications_tab.enabled')),
+                metrics.horizontalAdvance('Disabled'),
+            ),
+        )
+        table.setColumnWidth(2, status_width)
+        reserved = status_width
         if self._hotkeys_supported:
-            metrics = table.fontMetrics()
-            checkbox_width = table.style().pixelMetric(QStyle.PixelMetric.PM_IndicatorWidth)
-            status_width = max(
-                135,
-                checkbox_width
-                + 28
-                + max(
-                    metrics.horizontalAdvance(tr('ui.gui.modifications_tab.enabled')),
-                    metrics.horizontalAdvance('Disabled'),
-                ),
-            )
             keybind_width = 175
-            table.setColumnWidth(2, status_width)
             table.setColumnWidth(3, keybind_width)
-            reserved = status_width + keybind_width
+            reserved += keybind_width
         flexible_width = max(0, viewport_width - reserved)
         name_width = flexible_width * 3 // 5
         table.setColumnWidth(0, name_width)
@@ -3874,19 +3870,19 @@ class CustomFFlagEditor(QWidget):
                 else:
                     self._set_value_editor(row, name, str(value or ''))
 
+                status_item = QTableWidgetItem(tr('ui.gui.modifications_tab.enabled'))
+                status_item.setFlags(
+                    (status_item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                    & ~Qt.ItemFlag.ItemIsEditable
+                )
+                disabled = name in (
+                    disabled_folders if kind == _FFLAG_ROW_FOLDER else disabled_flags
+                )
+                status_item.setCheckState(
+                    Qt.CheckState.Unchecked if disabled else Qt.CheckState.Checked
+                )
+                self._table.setItem(row, 2, status_item)
                 if self._hotkeys_supported:
-                    status_item = QTableWidgetItem(tr('ui.gui.modifications_tab.enabled'))
-                    status_item.setFlags(
-                        (status_item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-                        & ~Qt.ItemFlag.ItemIsEditable
-                    )
-                    disabled = name in (
-                        disabled_folders if kind == _FFLAG_ROW_FOLDER else disabled_flags
-                    )
-                    status_item.setCheckState(
-                        Qt.CheckState.Unchecked if disabled else Qt.CheckState.Checked
-                    )
-                    self._table.setItem(row, 2, status_item)
                     bindings = folder_bindings if kind == _FFLAG_ROW_FOLDER else flag_bindings
                     keybind_item = QTableWidgetItem(self._keybind_text(bindings.get(name)))
                     keybind_item.setFlags(keybind_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
@@ -4022,7 +4018,7 @@ class CustomFFlagEditor(QWidget):
         return item is not None and item.checkState() == Qt.CheckState.Checked
 
     def _save_hotkey_settings(self) -> None:
-        if not self._hotkeys_supported or self._config is None or self._loading:
+        if self._config is None or self._loading:
             return
         if self._virtual_active:
             virtual_disabled = sorted(self._virtual_model.disabled_flags)
@@ -4063,8 +4059,6 @@ class CustomFFlagEditor(QWidget):
         }
         if folders != current_folders:
             self._config.custom_fflag_folders = folders
-        if not self._hotkeys_supported:
-            return
         folder_names = set(folders)
         disabled = sorted(self._disabled_flag_names() & names)
         current_disabled = sorted(self._disabled_flag_names())
@@ -4074,6 +4068,8 @@ class CustomFFlagEditor(QWidget):
         current_disabled_folders = sorted(self._disabled_folder_names())
         if disabled_folders != current_disabled_folders:
             self._config.custom_fflag_disabled_folders = disabled_folders
+        if not self._hotkeys_supported:
+            return
         bindings = {name: spec for name, spec in self._keybinds().items() if name in names}
         if bindings != self._keybinds():
             self._config.custom_fflag_keybinds = bindings
@@ -4271,7 +4267,7 @@ class CustomFFlagEditor(QWidget):
     def _on_cell_changed(self, row: int, column: int) -> None:
         if self._loading:
             return
-        if self._hotkeys_supported and column == 2:
+        if column == 2:
             self._save_hotkey_settings()
             return
         if column == 0 and self._row_kind(row) == _FFLAG_ROW_FLAG:
@@ -4342,7 +4338,7 @@ class CustomFFlagEditor(QWidget):
         for folder in self._disabled_folder_names():
             disabled.update(self._folders().get(folder, []))
         active_count = (
-            count - sum(name in flags for name in disabled) if self._hotkeys_supported else count
+            count - sum(name in flags for name in disabled)
         )
         enabled = bool(self._config and getattr(self._config, 'custom_fflags_enabled', False))
         if enabled:

@@ -4410,6 +4410,10 @@ class ProxyMaster:
         self._windows_selector_fallback_attempted = False
         self._hosts_installed: bool = False
         self._active_env_proxy_mode: bool = False
+        # macOS Hosts File routing is global: authorize it only for an owned guest
+        self._macos_managed_hosts_armed = False
+        self._macos_managed_hosts_generation = 0
+        self._macos_managed_hosts_lock = threading.RLock()
         self._active_linux_client_installation = (
             _selected_linux_client_installation() if IS_LINUX else None
         )
@@ -6026,6 +6030,26 @@ class ProxyMaster:
         self._running = False
         raise _RetryProxyWithWindowsSelectorError
 
+    def start_for_macos_managed_rosemary(self) -> int:
+        """Enable global Hosts redirects for the lifetime of one managed guest."""
+        if not IS_MACOS or self._use_env_proxy_mode():
+            msg = 'Managed Rosemary Hosts routing is not selected on macOS'
+            raise RuntimeError(msg)
+        with self._macos_managed_hosts_lock:
+            self._macos_managed_hosts_generation += 1
+            self._macos_managed_hosts_armed = True
+            self.start()
+            return self._macos_managed_hosts_generation
+
+    def release_macos_managed_rosemary_hosts(self, generation: int) -> None:
+        """Remove global redirects only for the guest that owns them."""
+        with self._macos_managed_hosts_lock:
+            if generation != self._macos_managed_hosts_generation or not self._macos_managed_hosts_armed:
+                return
+            self._macos_managed_hosts_armed = False
+            if not self._use_env_proxy_mode():
+                self.stop()
+
     def start(self) -> None:
         if IS_MACOS and not macos_rosemary_gate.MACOS_ROSEMARY_AVAILABLE:
             log_buffer.log('Proxy', 'Native macOS proxy support is disabled; skipping startup')
@@ -6034,6 +6058,11 @@ class ProxyMaster:
             getattr(getattr(self, 'config_manager', None), 'macos_rosemary_enabled', False)
         ):
             log_buffer.log('Proxy', 'macOS proxy requires an opted-in managed Rosemary launch')
+            return
+        if IS_MACOS and not self._use_env_proxy_mode() and not getattr(
+            self, '_macos_managed_hosts_armed', False
+        ):
+            log_buffer.log('Proxy', 'macOS Hosts File routing deferred until managed Roblox launch')
             return
         with self._lock:
             if self._running:
@@ -6075,6 +6104,8 @@ class ProxyMaster:
         threading.Thread(target=_do_restart, daemon=True, name='fleasion-proxy-mode-switch').start()
 
     def stop(self) -> None:
+        if IS_MACOS:
+            self._macos_managed_hosts_armed = False
         ready_event = getattr(self, '_env_proxy_ready', None)
         if ready_event is not None:
             ready_event.clear()

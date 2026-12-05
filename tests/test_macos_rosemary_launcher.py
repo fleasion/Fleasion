@@ -95,6 +95,25 @@ def test_managed_process_accepts_a_stable_no_update_decision(
     assert not launcher._managed_updater_requested(session, tmp_path / 'rosemary', tmp_path, probe)
 
 
+def test_guest_closed_early_after_confirmed_current_update_is_not_failure(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A guest closing after a verified current marker is not an update error."""
+    from fleasion.utils.macos_rosemary_update_monitor import PlayerLogProbe
+
+    probe = PlayerLogProbe(tmp_path)
+    log = tmp_path / 'early_close_Player_new_last.log'
+    log.write_bytes(b'Update check thread: updateRequired FALSE\n')
+    monkeypatch.setattr(
+        launcher.macos_rosemary_update_monitor, 'managed_installer_running',
+        lambda *_args: False,
+    )
+    assert not launcher._managed_updater_requested(
+        SimpleNamespace(running=False), tmp_path / 'rosemary', tmp_path,
+        probe,
+    )
+
+
 def test_running_managed_client_leaves_background_installer_untouched(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -140,11 +159,12 @@ def _managed_fixture(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[P
     app = _installed_app(tmp_path)
     runtime = tmp_path / 'Rosemary/bin/rosemary'
     events: list[str] = []
-    config = SimpleNamespace(macos_rosemary_enabled=False, proxy_mode='hosts', proxy_features_enabled=True)
+    config = SimpleNamespace(macos_rosemary_enabled=False, macos_auth_source='', proxy_mode='env', proxy_features_enabled=True)
     monkeypatch.setattr(launcher.sys, 'platform', 'darwin')
     monkeypatch.setattr(launcher, '_ROBLOX_APP', app)
     monkeypatch.setattr(launcher.macos_rosemary_installer, 'install_pinned_runtime', lambda: runtime)
     monkeypatch.setattr(launcher, 'ensure_managed_prefix', lambda *_a, **_kw: events.append('prefix-ready'))
+    monkeypatch.setattr(launcher.macos_rosemary_home, 'prepare_managed_home', lambda: tmp_path / 'private-home')
     monkeypatch.setattr(launcher.platform_macos, 'is_roblox_running', lambda: False)
     monkeypatch.setattr(launcher.macos_rosemary_memory, 'active_session', lambda: None)
     monkeypatch.setattr(launcher.macos_rosemary_memory, 'verify_access', lambda _session: None)
@@ -161,7 +181,7 @@ def _managed_fixture(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[P
         assert env['ROSEMARY_LIBC'] == 'builtin'
         assert env['ROSEMARY_OBJC'] == 'builtin'
         assert 'FLEASION_ROSEMARY_IPC_FD' not in env
-        if config.proxy_features_enabled:
+        if config.proxy_features_enabled and config.proxy_mode == 'env':
             assert 'HTTPS_PROXY=http://127.0.0.1:58443' in env['ROSEMARY_ENVIRON']
             assert env['HTTPS_PROXY'] == 'http://127.0.0.1:58443'
         else:
@@ -172,9 +192,23 @@ def _managed_fixture(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[P
 
     monkeypatch.setattr(launcher.macos_rosemary_memory, 'launch_managed_process', spawn)
     monkeypatch.setattr(launcher.macos_rosemary_memory, 'set_active_session', lambda _session: events.append('registered'))
+    monkeypatch.setattr(launcher, '_watch_macos_hosts_session',
+                        lambda _session, _proxy, _generation: events.append('watch-guest-exit'))
 
     class Proxy:
         is_running = False
+        generation = 0
+
+        def start_for_macos_managed_rosemary(self) -> int:
+            self.generation += 1
+            events.append('hosts-activate')
+            self.start()
+            return self.generation
+
+        def release_macos_managed_rosemary_hosts(self, generation: int) -> None:
+            assert generation <= self.generation
+            events.append('hosts-release')
+            self.stop()
 
         def start(self) -> None:
             events.append('proxy-start')
@@ -189,10 +223,53 @@ def _managed_fixture(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[P
             events.append('proxy-ready')
             return True
 
+        def wait_for_hosts_proxy_ready(self, timeout: float) -> bool:
+            assert timeout > 0
+            events.append('hosts-ready')
+            return True
+
         def roblox_env_proxy_url(self) -> str:
             return 'http://127.0.0.1:58443'
 
     return app, events, Proxy(), config
+
+
+def test_macos_launch_uses_selected_browser_token_without_prompt(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _app, events, proxy, config = _managed_fixture(monkeypatch, tmp_path)
+    config.proxy_features_enabled = False
+    monkeypatch.setattr(launcher, '_check_managed_session', lambda *_args: False)
+    config.macos_auth_source = 'Firefox'
+    monkeypatch.setattr(
+        launcher.roblox_auth, 'get_roblosecurity',
+        lambda *, include_keychain_browsers: (
+            'test-only-synthetic-cookie' if include_keychain_browsers is False else None
+        ),
+    )
+    seeded: list[str] = []
+    monkeypatch.setattr(launcher.macos_rosemary_home, 'seed_roblox_session', seeded.append)
+    launcher.launch_managed(cast('object', config), cast('object', proxy))
+    assert seeded == ['test-only-synthetic-cookie']
+    assert events.index('managed-launch') > events.index('prefix-ready')
+
+
+def test_macos_launch_without_token_source_uses_manual_login_path(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _app, _events, proxy, config = _managed_fixture(monkeypatch, tmp_path)
+    config.proxy_features_enabled = False
+    monkeypatch.setattr(launcher, '_check_managed_session', lambda *_args: False)
+    config.macos_auth_source = ''
+    monkeypatch.setattr(
+        launcher.roblox_auth, 'get_roblosecurity',
+        lambda **_kwargs: pytest.fail('Skipped token flow must never read a browser token'),
+    )
+    monkeypatch.setattr(
+        launcher.macos_rosemary_home, 'seed_roblox_session',
+        lambda _token: pytest.fail('Skipped token flow must not seed a cookie'),
+    )
+    launcher.launch_managed(cast('object', config), cast('object', proxy))
 
 
 def test_disabled_proxy_still_launches_rosemary_without_interception(
@@ -200,6 +277,7 @@ def test_disabled_proxy_still_launches_rosemary_without_interception(
 ) -> None:
     _app, events, proxy, config = _managed_fixture(monkeypatch, tmp_path)
     config.proxy_features_enabled = False
+    config.proxy_mode = 'hosts'
     # Unrelated host settings must never accidentally inject another proxy
     monkeypatch.setenv('HTTPS_PROXY', 'http://unrelated:1234')
     monkeypatch.setenv('http_proxy', 'http://unrelated:1234')
@@ -211,6 +289,23 @@ def test_disabled_proxy_still_launches_rosemary_without_interception(
     assert config.macos_rosemary_enabled
     assert config.proxy_mode == 'hosts'
     assert events == ['prefix-ready', 'managed-launch', 'registered']
+
+
+def test_player_closed_after_completed_update_check_is_not_launch_failure(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """User closing Roblox just after startup should not show a failure dialog."""
+    _app, events, proxy, config = _managed_fixture(monkeypatch, tmp_path)
+    config.proxy_features_enabled = False
+    already_exited = SimpleNamespace(running=False, process=SimpleNamespace(pid=4122))
+    monkeypatch.setattr(
+        launcher.macos_rosemary_memory, 'launch_managed_process',
+        lambda *_args, **_kwargs: already_exited,
+    )
+    monkeypatch.setattr(launcher, '_check_managed_session', lambda *_args: False)
+    result = launcher.launch_managed(cast('object', config), cast('object', proxy))
+    assert result is already_exited
+    assert events == ['prefix-ready', 'registered']
 
 
 def test_proxy_off_stops_old_listener_without_blocking_guest(
@@ -240,6 +335,7 @@ def test_proxy_disabled_keeps_off_during_official_roblox_update_handoff(
 ) -> None:
     _app, events, proxy, config = _managed_fixture(monkeypatch, tmp_path)
     config.proxy_features_enabled = False
+    config.proxy_mode = 'hosts'
     decisions = iter((True, False))
     monkeypatch.setattr(launcher, '_check_managed_session', lambda *_args: next(decisions))
     monkeypatch.setattr(
@@ -256,6 +352,100 @@ def test_proxy_disabled_keeps_off_during_official_roblox_update_handoff(
     assert events == [
         'prefix-ready', 'managed-launch', 'registered',
         'stop-guest', 'native-upgrade', 'managed-launch', 'registered',
+    ]
+
+
+def test_macos_hosts_mode_reuses_privileged_helper_without_env_proxy(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _app, events, proxy, config = _managed_fixture(monkeypatch, tmp_path)
+    config.proxy_mode = 'hosts'
+    monkeypatch.setattr(launcher, '_check_managed_session', lambda *_args: False)
+    assert launcher.launch_managed(cast('object', config), cast('object', proxy)).running
+    assert config.proxy_mode == 'hosts'
+    assert events == [
+        'prefix-ready', 'hosts-activate', 'proxy-start', 'hosts-ready',
+        'managed-launch', 'registered', 'watch-guest-exit',
+    ]
+
+
+def test_macos_hosts_mode_refuses_guest_when_helper_not_ready(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _app, events, proxy, config = _managed_fixture(monkeypatch, tmp_path)
+    config.proxy_mode = 'hosts'
+    monkeypatch.setattr(proxy, 'wait_for_hosts_proxy_ready', lambda timeout: False)
+    with pytest.raises(launcher.ManagedLaunchError, match='Hosts File proxy did not become ready'):
+        launcher.launch_managed(cast('object', config), cast('object', proxy))
+    assert 'managed-launch' not in events
+
+
+def test_macos_hosts_proxy_is_released_after_readiness_failure(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _app, events, proxy, config = _managed_fixture(monkeypatch, tmp_path)
+    config.proxy_mode = 'hosts'
+    monkeypatch.setattr(proxy, 'wait_for_hosts_proxy_ready', lambda timeout: False)
+    with pytest.raises(launcher.ManagedLaunchError, match='Hosts File proxy did not become ready'):
+        launcher.launch_managed(cast('object', config), cast('object', proxy))
+    assert events == [
+        'prefix-ready', 'hosts-activate', 'proxy-start', 'hosts-release', 'proxy-stop'
+    ]
+
+
+def test_hosts_exit_watcher_releases_after_guest_exit() -> None:
+    import threading
+
+    entered = threading.Event()
+    guest_exited = threading.Event()
+    cleaned = threading.Event()
+    seen: list[int] = []
+
+    def wait_for_exit() -> None:
+        entered.set()
+        if not guest_exited.wait(2.0):
+            raise TimeoutError('test guest did not exit')
+
+    session = SimpleNamespace(process=SimpleNamespace(wait=wait_for_exit))
+    proxy = SimpleNamespace(release_macos_managed_rosemary_hosts=lambda n: (seen.append(n), cleaned.set()))
+    launcher._watch_macos_hosts_session(cast('object', session), cast('object', proxy), 33)
+    assert entered.wait(2.0)
+    assert not cleaned.is_set()
+    guest_exited.set()
+    assert cleaned.wait(2.0)
+    assert seen == [33]
+
+
+def test_macos_hosts_proxy_released_when_guest_closes_during_probe(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _app, events, proxy, config = _managed_fixture(monkeypatch, tmp_path)
+    config.proxy_mode = 'hosts'
+    monkeypatch.setattr(launcher, '_check_managed_session', lambda *_args: False)
+    closed = SimpleNamespace(running=False, process=SimpleNamespace(pid=2146))
+    monkeypatch.setattr(launcher.macos_rosemary_memory, 'launch_managed_process',
+                        lambda *_args, **_kwargs: closed)
+    assert launcher.launch_managed(cast('object', config), cast('object', proxy)) is closed
+    assert events[-2:] == ['hosts-release', 'proxy-stop']
+    assert 'watch-guest-exit' not in events
+
+
+def test_macos_hosts_proxy_pauses_during_native_update_and_rearms_for_guest(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _app, events, proxy, config = _managed_fixture(monkeypatch, tmp_path)
+    config.proxy_mode = 'hosts'
+    decisions = iter((True, False))
+    monkeypatch.setattr(launcher, '_check_managed_session', lambda *_args: next(decisions))
+    monkeypatch.setattr(launcher, '_stop_owned_updating_guest', lambda *_args: events.append('stop-guest'))
+    monkeypatch.setattr(launcher, '_native_update_handoff', lambda *_a, **_kw: events.append('native-upgrade'))
+    assert launcher.launch_managed(cast('object', config), cast('object', proxy)).running
+    assert events == [
+        'prefix-ready',
+        'hosts-activate', 'proxy-start', 'hosts-ready', 'managed-launch', 'registered',
+        'stop-guest', 'hosts-release', 'proxy-stop', 'native-upgrade',
+        'hosts-activate', 'proxy-start', 'hosts-ready', 'managed-launch', 'registered',
+        'watch-guest-exit',
     ]
 
 

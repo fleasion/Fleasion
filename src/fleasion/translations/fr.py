@@ -111,6 +111,8 @@ FRENCH: dict[str, str] = {
     'macos_rosemary.read_countdown': 'J’AI LU CE QUI PRÉCÈDE ({seconds}s)',
     'macos_rosemary.consent_title': 'Télécharger Rosemary',
     'macos_rosemary.consent_message': 'Autoriser Fleasion à télécharger Rosemary pour lancer Roblox ?',
+    'macos_rosemary.progress_downloading': 'Téléchargement de Rosemary…',
+    'macos_rosemary.progress_verifying': 'Vérification de Rosemary…',
     'macos_rosemary.not_available': 'Aucune version épinglée et vérifiée de Rosemary avec prise en charge de l’accès mémoire de Fleasion n’est encore disponible. L’installation reste désactivée jusqu’à la vérification des versions macOS.',
     'macos_rosemary.proxy_missing': 'Le proxy Fleasion est indisponible. Roblox n’a pas été lancé.',
     'macos_rosemary.close_native_title': 'Fermer Roblox natif ?',

@@ -3,7 +3,14 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QDialog, QDialogButtonBox, QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QDialog,
+    QDialogButtonBox,
+    QLabel,
+    QProgressBar,
+    QVBoxLayout,
+    QWidget,
+)
 
 from fleasion.localization import tr
 
@@ -84,3 +91,65 @@ class RosemaryCloseNativeDialog(RosemaryChoiceDialog):
             title=tr('macos_rosemary.close_native_title'),
             question=tr('macos_rosemary.close_native_message'),
         )
+
+
+class RosemaryLaunchProgressDialog(QDialog):
+    """Non-blocking activity indicator for an ongoing managed Roblox launch."""
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.setObjectName('FleasionRosemaryLaunchProgress')
+        self.setWindowTitle(tr('macos_rosemary.title'))
+        self.setModal(False)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 20, 24, 20)
+        layout.setSpacing(12)
+        self.status = QLabel(tr('macos_rosemary.starting'), self)
+        self.status.setObjectName('FleasionRosemaryLaunchStatus')
+        self.status.setWordWrap(True)
+        layout.addWidget(self.status)
+        self.bar = QProgressBar(self)
+        self.bar.setObjectName('FleasionRosemaryLaunchBar')
+        self.bar.setRange(0, 0)
+        self.bar.setTextVisible(False)
+        layout.addWidget(self.bar)
+        self.setMinimumWidth(340)
+        self.setMaximumWidth(520)
+
+    def update_status(self, message: str) -> None:
+        """Describe the current step without inventing a completion percentage."""
+        self.status.setText(message)
+
+
+class RosemaryDownloadProgressDialog(QDialog):
+    """Nonblocking, themed Rosemary download progress with a real byte counter."""
+
+    def __init__(self, parent: QWidget | None) -> None:
+        super().__init__(parent)
+        self.setObjectName('FleasionRosemaryDownloadProgress')
+        self.setWindowTitle(tr('macos_rosemary.consent_title'))
+        self.setModal(False)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 20, 24, 20)
+        layout.setSpacing(12)
+        self.status = QLabel(tr('macos_rosemary.progress_downloading'), self)
+        self.status.setWordWrap(True)
+        layout.addWidget(self.status)
+        self.bar = QProgressBar(self)
+        self.bar.setObjectName('FleasionRosemaryDownloadBar')
+        self.bar.setRange(0, 0)
+        self.bar.setTextVisible(True)
+        layout.addWidget(self.bar)
+        self.setMinimumWidth(340)
+        self.setMaximumWidth(520)
+
+    def update_bytes(self, received: int, total: int | None) -> None:
+        """Show a percentage if the server provides a reliable total."""
+        if total is None or total <= 0:
+            self.bar.setRange(0, 0)
+            return
+        self.bar.setRange(0, 100)
+        self.bar.setValue(min(100, (max(0, received) * 100) // total))
+        if received >= total:
+            self.status.setText(tr('macos_rosemary.progress_verifying'))

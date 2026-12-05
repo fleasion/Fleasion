@@ -111,6 +111,8 @@ CHINESE: dict[str, str] = {
     'macos_rosemary.read_countdown': '我已阅读上述内容（{seconds}秒）',
     'macos_rosemary.consent_title': '下载 Rosemary',
     'macos_rosemary.consent_message': '允许 Fleasion 下载 Rosemary 以运行 Roblox 吗？',
+    'macos_rosemary.progress_downloading': '正在下载 Rosemary…',
+    'macos_rosemary.progress_verifying': '正在验证 Rosemary…',
     'macos_rosemary.not_available': '目前尚无经过验证且支持 Fleasion 内存访问的固定版本 Rosemary。macOS 构建通过验证前将禁用安装。',
     'macos_rosemary.proxy_missing': 'Fleasion 代理不可用，未启动 Roblox。',
     'macos_rosemary.close_native_title': '关闭原生 Roblox？',

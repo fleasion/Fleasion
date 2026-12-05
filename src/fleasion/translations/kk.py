@@ -111,6 +111,8 @@ KAZAKH: dict[str, str] = {
     'macos_rosemary.read_countdown': 'ЖОҒАРЫДАҒЫНЫ ОҚЫДЫМ ({seconds} с)',
     'macos_rosemary.consent_title': 'Rosemary жүктеп алу',
     'macos_rosemary.consent_message': 'Fleasion Roblox-ты іске қосу үшін Rosemary-ді жүктеп алсын ба?',
+    'macos_rosemary.progress_downloading': 'Rosemary жүктелуде…',
+    'macos_rosemary.progress_verifying': 'Rosemary тексерілуде…',
     'macos_rosemary.not_available': 'Fleasion жадқа қол жеткізетін тексерілген, бекітілген Rosemary шығарылымы әлі қолжетімді емес. macOS жинақтары тексерілгенше орнату өшірулі болады.',
     'macos_rosemary.proxy_missing': 'Fleasion проксиі қолжетімді емес. Roblox іске қосылған жоқ.',
     'macos_rosemary.close_native_title': 'Қалыпты Roblox-ты жабу керек пе?',

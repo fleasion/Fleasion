@@ -8,17 +8,20 @@ import re
 import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 from fleasion.utils import (
     macos_rosemary_gate,
+    macos_rosemary_home,
     macos_rosemary_installer,
     macos_rosemary_memory,
     macos_rosemary_update_monitor,
     macos_rosemary_updates,
     platform_macos,
+    roblox_auth,
 )
 from fleasion.utils.logging import log_buffer
 from fleasion.utils.paths import CONFIG_DIR
@@ -295,6 +298,9 @@ def _managed_updater_requested(
         now = time.monotonic()
         latest = logs[-1] if logs else None
         if latest is not None and latest.current and not latest.updating:
+            if not session.running:
+                # A finished update check remains valid if the user quits early
+                return False
             if current_since is None:
                 current_since = now
             if now - current_since >= _MANAGED_SETTLE_SECONDS:
@@ -354,6 +360,22 @@ def _proxy_environment(proxy_url: str) -> dict[str, str]:
     }
 
 
+def _external_rosemary_environment() -> dict[str, str]:
+    """Exclude Fleasion bundle metadata from an independent Rosemary process."""
+    env = os.environ.copy()
+    # The frozen application's runtime hooks must not alter external programs
+    for name in tuple(env):
+        if name.startswith('_PYI_') or name in {
+            '__CFBundleIdentifier',
+            'QT_PLUGIN_PATH',
+            'QML2_IMPORT_PATH',
+            'QT_QPA_PLATFORM_PLUGIN_PATH',
+            'QT_QPA_FONTDIR',
+        }:
+            env.pop(name, None)
+    return env
+
+
 def managed_prefix_directory() -> Path:
     """Keep the builtin-runtime guest filesystem separate from the real macOS app."""
     return CONFIG_DIR / 'runtimes' / 'rosemary' / 'prefix'
@@ -366,7 +388,7 @@ def ensure_managed_prefix(
     prefix = managed_prefix_directory()
     if announce:
         announce('Preparing the isolated Rosemary prefix and verified MiniDarwin base...')
-    env = os.environ.copy()
+    env = _external_rosemary_environment()
     env.update(
         {
             'ROSEMARY_PREFIX_SETUP': 'download',
@@ -407,7 +429,7 @@ def ensure_managed_prefix(
 
 
 def _rosemary_environment(proxy_url: str | None, *, runtime_executable: Path) -> dict[str, str]:
-    env = os.environ.copy()
+    env = _external_rosemary_environment()
     # Never inherit unrelated host proxy settings into the managed guest
     for name in (*_proxy_environment('').keys(), 'ROSEMARY_ENVIRON'):
         env.pop(name, None)
@@ -418,11 +440,14 @@ def _rosemary_environment(proxy_url: str | None, *, runtime_executable: Path) ->
             'ROSEMARY_OBJC': 'builtin',
             'ROSEMARY_LIBC': 'builtin',
             'ROSEMARY_PREFIX': str(managed_prefix_directory()),
-            # Reuse the normal Roblox login and settings, not a second account.
+            # Keep native Roblox settings, but persist cookies in private guest storage.
             'ROSEMARY_PREFIX_HOME': 'host',
+            'HOME': str(macos_rosemary_home.managed_home_directory()),
             # The first-run installer consent also covers the verified MiniDarwin base.
             'ROSEMARY_PREFIX_SETUP': 'download',
             'ROSEMARY_BUNDLED': '1',
+            # SDL3 normally discards the click that first focuses a guest window
+            'SDL_MOUSE_FOCUS_CLICKTHROUGH': '1',
             'ROSEMARY_METAL_BACKEND': 'native',
             'ROSEMARY_VULKAN_LIBRARY': str(
                 runtime_executable.parent.parent / 'lib' / 'libMoltenVK.dylib'
@@ -469,6 +494,28 @@ def _validate_launch_uri(uri: str | None) -> None:
         raise ManagedLaunchError(msg)
 
 
+def _watch_macos_hosts_session(
+    session: macos_rosemary_memory.RosemarySession,
+    proxy_master: ProxyMaster,
+    generation: int,
+) -> None:
+    """Drop system-wide hosts redirects when this owned Rosemary guest exits."""
+
+    def _release_on_exit() -> None:
+        try:
+            session.process.wait()
+        except (OSError, subprocess.SubprocessError) as exc:
+            log_buffer.log('ProxyHelper', f'Managed Rosemary exit watcher failed: {exc}')
+        finally:
+            proxy_master.release_macos_managed_rosemary_hosts(generation)
+
+    threading.Thread(
+        target=_release_on_exit,
+        name='FleasionMacOSHostsOnGuestExit',
+        daemon=True,
+    ).start()
+
+
 def launch_managed(
     config_manager: ConfigManager,
     proxy_master: ProxyMaster | None,
@@ -476,6 +523,7 @@ def launch_managed(
     announce: Callable[[str], None] | None = None,
     launch_uri: str | None = None,
     refresh_launch_uri: Callable[[], str] | None = None,
+    download_progress: Callable[[int, int | None], None] | None = None,
 ) -> macos_rosemary_memory.RosemarySession:
     """Launch in Rosemary, handing a detected updater to native Roblox once."""
     _validate_launch_uri(launch_uri)
@@ -495,9 +543,19 @@ def launch_managed(
         announce('Verifying the pinned Rosemary runtime...')
     selected = macos_rosemary_updates.selected_build()
     if selected == macos_rosemary_installer.PINNED_BUILD:
-        executable = macos_rosemary_installer.install_pinned_runtime()
+        executable = (
+            macos_rosemary_installer.install_pinned_runtime()
+            if download_progress is None
+            else macos_rosemary_installer.install_pinned_runtime(progress=download_progress)
+        )
     else:
-        executable = macos_rosemary_installer.install_pinned_runtime(selected)
+        executable = (
+            macos_rosemary_installer.install_pinned_runtime(selected)
+            if download_progress is None
+            else macos_rosemary_installer.install_pinned_runtime(
+                selected, progress=download_progress
+            )
+        )
     app = _ROBLOX_APP
     if not (app / 'Contents/MacOS/RobloxPlayer').is_file():
         msg = f'Roblox is not installed at {app}'
@@ -507,6 +565,11 @@ def launch_managed(
         msg = 'Could not read the installed Roblox version before its managed launch'
         raise ManagedLaunchError(msg)
     ensure_managed_prefix(executable, announce=announce)
+    try:
+        macos_rosemary_home.prepare_managed_home()
+    except OSError as exc:
+        msg = 'Could not prepare private Rosemary session storage'
+        raise ManagedLaunchError(msg) from exc
     if platform_macos.is_roblox_running() and (
         not platform_macos.terminate_roblox() or not platform_macos.wait_for_roblox_exit(timeout=10)
     ):
@@ -515,83 +578,117 @@ def launch_managed(
     if not config_manager.macos_rosemary_enabled:
         config_manager.macos_rosemary_enabled = True
     proxy_url: str | None = None
+    managed_hosts = bool(config_manager.proxy_features_enabled and config_manager.proxy_mode == 'hosts')
+    hosts_generation: int | None = None
     if config_manager.proxy_features_enabled:
         if proxy_master is None:
             msg = 'The Fleasion proxy is unavailable'
             raise ManagedLaunchError(msg)
-        if config_manager.proxy_mode != 'env':
-            config_manager.proxy_mode = 'env'
-        if not proxy_master.is_running:
-            proxy_master.start()
-        if not proxy_master.wait_for_env_proxy_ready(timeout=_PROXY_TIMEOUT):
-            msg = 'Fleasion Env Proxy did not become ready; Roblox was not launched'
-            raise ManagedLaunchError(msg)
-        proxy_url = proxy_master.roblox_env_proxy_url()
+        if not managed_hosts:
+            if not proxy_master.is_running:
+                proxy_master.start()
+            if not proxy_master.wait_for_env_proxy_ready(timeout=_PROXY_TIMEOUT):
+                msg = 'Fleasion Env Proxy did not become ready; Roblox was not launched'
+                raise ManagedLaunchError(msg)
+            proxy_url = proxy_master.roblox_env_proxy_url()
     elif proxy_master is not None and proxy_master.is_running:
         # Proxy Features is off: stop any previous listener before launching
         proxy_master.stop()
-    for attempt in range(2):
-        if attempt and refresh_launch_uri is not None:
-            launch_uri = refresh_launch_uri()
-            _validate_launch_uri(launch_uri)
-        if announce:
-            announce('Launching Roblox through pinned Rosemary...')
-        probe = macos_rosemary_update_monitor.PlayerLogProbe()
-        command = [str(executable), 'run', '--native', str(app)]
-        if launch_uri is not None:
-            # Pass directly to Rosemary's guest; never invoke the host URL handler
-            command.extend(('-protocolString', launch_uri))
-        session = macos_rosemary_memory.launch_managed_process(
-            command,
-            env=_rosemary_environment(proxy_url, runtime_executable=executable),
-        )
-        macos_rosemary_memory.set_active_session(session)
-        try:
-            update_requested = _check_managed_session(session, executable, app, probe)
-        except BaseException:
+    hosts_proxy = cast('ProxyMaster', proxy_master)
+    session: macos_rosemary_memory.RosemarySession | None = None
+    try:
+        for attempt in range(2):
+            if managed_hosts and hosts_generation is None:
+                hosts_generation = hosts_proxy.start_for_macos_managed_rosemary()
+                if not hosts_proxy.wait_for_hosts_proxy_ready(timeout=_PROXY_TIMEOUT):
+                    hosts_proxy.release_macos_managed_rosemary_hosts(hosts_generation)
+                    hosts_generation = None
+                    msg = 'Fleasion Hosts File proxy did not become ready; Roblox was not launched'
+                    raise ManagedLaunchError(msg)
+            if attempt and refresh_launch_uri is not None:
+                launch_uri = refresh_launch_uri()
+                _validate_launch_uri(launch_uri)
+            if announce:
+                announce('Launching Roblox through pinned Rosemary...')
+            # The macOS browser picker already obtained consent for this token
+            # Do not prompt for browser credentials from this background launch worker
+            if config_manager.macos_auth_source:
+                cookie = roblox_auth.get_roblosecurity(include_keychain_browsers=False)
+                if cookie:
+                    try:
+                        macos_rosemary_home.seed_roblox_session(cookie)
+                    except (OSError, ValueError) as exc:
+                        msg = 'Could not prepare the Rosemary Roblox login'
+                        raise ManagedLaunchError(msg) from exc
+            probe = macos_rosemary_update_monitor.PlayerLogProbe()
+            command = [str(executable), 'run', '--native', str(app)]
+            if launch_uri is not None:
+                # Pass directly to Rosemary's guest; never invoke the host URL handler
+                command.extend(('-protocolString', launch_uri))
+            session = macos_rosemary_memory.launch_managed_process(
+                command,
+                env=_rosemary_environment(proxy_url, runtime_executable=executable),
+            )
+            macos_rosemary_memory.set_active_session(session)
+            try:
+                update_requested = _check_managed_session(session, executable, app, probe)
+            except BaseException:
+                _stop_owned_updating_guest(session, executable, app)
+                raise
+            if not update_requested:
+                if session.running:
+                    log_buffer.log(
+                        'Launcher', f'Managed macOS Rosemary Roblox launched (PID {session.process.pid})'
+                    )
+                else:
+                    # A player that closes after passing its update check did launch
+                    log_buffer.log(
+                        'Launcher', 'Managed macOS Roblox closed after a completed update check'
+                    )
+                return session
+            # Capture the official version GUID before terminating the old guest
+            # The Player's own update log supplies this, not an extra version API request
+            target_version_guid = next(
+                (
+                    entry.version_guid
+                    for entry in reversed(probe.poll())
+                    if entry.updating and entry.version_guid is not None
+                ),
+                None,
+            )
             _stop_owned_updating_guest(session, executable, app)
-            raise
-        if not update_requested and session.running:
-            log_buffer.log(
-                'Launcher', f'Managed macOS Rosemary Roblox launched (PID {session.process.pid})'
+            if hosts_generation is not None:
+                hosts_proxy.release_macos_managed_rosemary_hosts(hosts_generation)
+                hosts_generation = None
+            if attempt:
+                msg = (
+                    'Roblox still requests an update after native installation; refusing an update loop'
+                )
+                raise ManagedLaunchError(msg)
+            installed_revision = _installed_bundle_revision(app)
+            if (
+                installed_revision is not None
+                and installed_revision != original_revision
+                and _is_signed_installed_bundle(app)
+            ):
+                log_buffer.log(
+                    'Launcher',
+                    f'Guest updater already installed signed Roblox revision {installed_revision}; '
+                    'relaunching Rosemary without a redundant native update',
+                )
+                continue
+            _native_update_handoff(
+                app,
+                announce=announce,
+                previous_revision=original_revision,
+                target_version_guid=target_version_guid,
             )
-            return session
-        # Capture the official version GUID before terminating the old guest
-        # The Player's own update log supplies this, not an extra version API request
-        target_version_guid = next(
-            (
-                entry.version_guid
-                for entry in reversed(probe.poll())
-                if entry.updating and entry.version_guid is not None
-            ),
-            None,
-        )
-        _stop_owned_updating_guest(session, executable, app)
-        if not update_requested:
-            msg = 'Rosemary exited after its update check'
-            raise ManagedLaunchError(msg)
-        if attempt:
-            msg = (
-                'Roblox still requests an update after native installation; refusing an update loop'
-            )
-            raise ManagedLaunchError(msg)
-        installed_revision = _installed_bundle_revision(app)
-        if (
-            installed_revision is not None
-            and installed_revision != original_revision
-            and _is_signed_installed_bundle(app)
-        ):
-            log_buffer.log(
-                'Launcher',
-                f'Guest updater already installed signed Roblox revision {installed_revision}; '
-                'relaunching Rosemary without a redundant native update',
-            )
-            continue
-        _native_update_handoff(
-            app,
-            announce=announce,
-            previous_revision=original_revision,
-            target_version_guid=target_version_guid,
-        )
-    msg = 'The managed Roblox update handoff exhausted its retry budget'
-    raise ManagedLaunchError(msg)
+        msg = 'The managed Roblox update handoff exhausted its retry budget'
+        raise ManagedLaunchError(msg)
+    finally:
+        if hosts_generation is not None:
+            # Preserve the route through live gameplay; remove it after exit
+            if session is not None and session.running:
+                _watch_macos_hosts_session(session, hosts_proxy, hosts_generation)
+            else:
+                hosts_proxy.release_macos_managed_rosemary_hosts(hosts_generation)

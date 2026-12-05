@@ -426,7 +426,7 @@ def run_application() -> None:
         start_proxy = (
             config_manager.proxy_features_enabled
             and config_manager.macos_rosemary_enabled
-            and (config_manager.proxy_mode == 'env' or macos_proxy_helper.helper_is_ready())
+            and config_manager.proxy_mode == 'env'
         )
     else:
         start_proxy = config_manager.proxy_features_enabled and not admin_prompt_needed
@@ -806,8 +806,11 @@ def run_application() -> None:
         sys.platform == 'darwin'
         and config_manager.proxy_features_enabled
         and config_manager.macos_rosemary_enabled
-        and not start_proxy
+        and config_manager.proxy_mode == 'hosts'
+        and not macos_proxy_helper.helper_is_ready()
     ):
+        # Provisioning the helper is safe at startup; installing global
+        # /etc/hosts routes is deferred until Fleasion launches Rosemary
         _install_macos_helper_and_start_proxy()
 
     if restart_handoff is not None:
@@ -826,7 +829,9 @@ def run_application() -> None:
                 'Replacement could not claim the single-instance control endpoint',
             )
         if replacement_ready and config_manager.proxy_features_enabled:
-            if config_manager.proxy_mode == 'env':
+            if sys.platform == 'darwin' and config_manager.proxy_mode == 'hosts':
+                replacement_ready = macos_proxy_helper.helper_is_ready()
+            elif config_manager.proxy_mode == 'env':
                 replacement_ready = proxy_master.wait_for_env_proxy_ready(
                     timeout=30.0,
                     cancelled=restart_cancelled,

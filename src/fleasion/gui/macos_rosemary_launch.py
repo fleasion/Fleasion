@@ -11,6 +11,8 @@ from PySide6.QtWidgets import QDialog, QMessageBox, QWidget
 from fleasion.gui.macos_rosemary_dialogs import (
     RosemaryCloseNativeDialog,
     RosemaryDownloadConsentDialog,
+    RosemaryDownloadProgressDialog,
+    RosemaryLaunchProgressDialog,
 )
 from fleasion.localization import tr
 from fleasion.utils import macos_rosemary_gate, macos_rosemary_updates, platform_macos
@@ -30,6 +32,7 @@ class ManagedRobloxLaunch(QObject):
     """Keep prompts and status updates on Qt's thread, and network I/O off it."""
 
     progress = Signal(str)
+    download_progress = Signal(int, int)
     finished = Signal(bool, str)
 
     def __init__(
@@ -45,7 +48,10 @@ class ManagedRobloxLaunch(QObject):
         self._busy = False
         self._pending_target: str | None = None
         self._pending_refresh: Callable[[], str] | None = None
+        self._download_dialog: RosemaryDownloadProgressDialog | None = None
+        self._launch_dialog: RosemaryLaunchProgressDialog | None = None
         self.progress.connect(self._show_progress)
+        self.download_progress.connect(self._on_download_progress)
         self.finished.connect(self._on_finished)
 
     @property
@@ -80,7 +86,8 @@ class ManagedRobloxLaunch(QObject):
             )
             return
         selected = macos_rosemary_updates.selected_build()
-        if installed_binary(selected) is None:
+        download_needed = installed_binary(selected) is None
+        if download_needed:
             if not selected.available:
                 QMessageBox.warning(
                     self._window,
@@ -98,6 +105,12 @@ class ManagedRobloxLaunch(QObject):
         self._busy = True
         self._pending_target = target
         self._pending_refresh = refresh_launch_uri
+        if download_needed:
+            self._download_dialog = RosemaryDownloadProgressDialog(self._window)
+            self._download_dialog.show()
+        else:
+            self._launch_dialog = RosemaryLaunchProgressDialog(self._window)
+            self._launch_dialog.show()
         self.progress.emit(tr('macos_rosemary.starting'))
         threading.Thread(
             target=self._launch_in_worker, name='FleasionMacOSRosemary', daemon=True
@@ -115,6 +128,13 @@ class ManagedRobloxLaunch(QObject):
                 announce=self.progress.emit,
                 launch_uri=self._pending_target,
                 refresh_launch_uri=self._pending_refresh,
+                download_progress=(
+                    lambda received, total: (
+                        self.download_progress.emit(received, total if total is not None else -1)
+                        if self._download_dialog is not None
+                        else None
+                    )
+                ),
             )
         except (OSError, RuntimeError, ValueError, PinnedRuntimeError) as error:
             log_buffer.log('Launcher', f'Managed macOS Rosemary launch failed: {error}')
@@ -125,9 +145,31 @@ class ManagedRobloxLaunch(QObject):
     @Slot(str)
     def _show_progress(self, message: str) -> None:
         log_buffer.log('Launcher', message)
+        if self._launch_dialog is not None:
+            self._launch_dialog.update_status(message)
+        elif (
+            self._download_dialog is not None
+            and self._download_dialog.bar.maximum() == 100
+            and self._download_dialog.bar.value() >= 100
+        ):
+            self._download_dialog.status.setText(message)
+            self._download_dialog.bar.setRange(0, 0)
+
+    @Slot(int, int)
+    def _on_download_progress(self, received: int, total: int) -> None:
+        if self._download_dialog is not None:
+            self._download_dialog.update_bytes(received, total if total >= 0 else None)
 
     @Slot(bool, str)
     def _on_finished(self, success: bool, message: str) -> None:
+        if self._launch_dialog is not None:
+            self._launch_dialog.close()
+            self._launch_dialog.deleteLater()
+            self._launch_dialog = None
+        if self._download_dialog is not None:
+            self._download_dialog.close()
+            self._download_dialog.deleteLater()
+            self._download_dialog = None
         self._busy = False
         self._pending_target = None
         self._pending_refresh = None

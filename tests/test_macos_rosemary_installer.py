@@ -180,6 +180,61 @@ def test_source_commit_mismatch_cannot_be_reused(
         installer.install_pinned_runtime(other, arch='arm64', config_dir=tmp_path)
 
 
+@pytest.mark.parametrize('known_length', [True, False])
+def test_streamed_download_reports_real_bytes_without_changing_verification(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, known_length: bool
+) -> None:
+    data = b'Rosemary-test-download-' * 100_000
+    url = 'https://github.com/fleasion/Fleasion/releases/download/test/runtime.tar.gz'
+
+    class FakeResponse(io.BytesIO):
+        def __init__(self) -> None:
+            super().__init__(data)
+            self.headers = {'Content-Length': str(len(data))} if known_length else {}
+
+        def geturl(self) -> str:
+            return url
+
+    monkeypatch.setattr(
+        installer.urllib.request, 'urlopen', lambda _request, timeout: FakeResponse()
+    )
+    events: list[tuple[int, int | None]] = []
+    destination = tmp_path / 'runtime.tar.gz'
+    installer._download_archive(
+        url, destination, hashlib.sha256(data).hexdigest(), progress=lambda n, total: events.append((n, total))
+    )
+    assert destination.read_bytes() == data
+    assert events[0] == (0, len(data) if known_length else None)
+    assert events[-1] == (len(data), len(data))
+    assert any(0 < received < len(data) for received, _total in events)
+    assert all(events[i][0] <= events[i + 1][0] for i in range(len(events) - 1))
+
+
+def test_streamed_download_cannot_claim_verified_success_on_hash_mismatch(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    url = 'https://github.com/fleasion/Fleasion/releases/download/test/runtime.tar.gz'
+
+    class FakeResponse(io.BytesIO):
+        headers = {'Content-Length': '10'}
+
+        def geturl(self) -> str:
+            return url
+
+    monkeypatch.setattr(
+        installer.urllib.request, 'urlopen',
+        lambda _request, timeout: FakeResponse(b'1234567890'),
+    )
+    events: list[tuple[int, int | None]] = []
+    with pytest.raises(installer.PinnedRuntimeError, match='checksum'):
+        installer._download_archive(
+            url, tmp_path / 'runtime.tar.gz', '0' * 64,
+            progress=lambda n, total: events.append((n, total)),
+        )
+    assert events[0] == (0, 10)
+    assert events[-1] == (10, 10)
+
+
 def test_download_rejects_non_https_github_urls(tmp_path: Path) -> None:
     for url in ('file:///private/test', 'http://github.com/something', 'https://evil.example/archive'):
         with pytest.raises(installer.PinnedRuntimeError, match='GitHub HTTPS'):

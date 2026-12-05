@@ -111,6 +111,8 @@ RUSSIAN: dict[str, str] = {
     'macos_rosemary.read_countdown': 'Я ПРОЧИТАЛ(А) ТЕКСТ ВЫШЕ ({seconds}с)',
     'macos_rosemary.consent_title': 'Скачать Rosemary',
     'macos_rosemary.consent_message': 'Разрешить Fleasion скачать Rosemary для запуска Roblox?',
+    'macos_rosemary.progress_downloading': 'Загрузка Rosemary…',
+    'macos_rosemary.progress_verifying': 'Проверка Rosemary…',
     'macos_rosemary.not_available': 'Проверенный закреплённый выпуск Rosemary с поддержкой чтения памяти для Fleasion пока недоступен. Установка отключена до проверки сборок для macOS.',
     'macos_rosemary.proxy_missing': 'Прокси Fleasion недоступен. Roblox не был запущен.',
     'macos_rosemary.close_native_title': 'Закрыть обычный Roblox?',

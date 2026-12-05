@@ -67,6 +67,52 @@ def test_rosemary_download_consent_is_short_owned_qt_dialog(app: QApplication) -
         set_language(old_language)
 
 
+def test_first_download_displays_real_progress_and_cleans_up(
+    monkeypatch: pytest.MonkeyPatch, app: QApplication
+) -> None:
+    monkeypatch.setattr(macos_rosemary_gate, 'MACOS_ROSEMARY_AVAILABLE', True)
+    monkeypatch.setattr(macos_rosemary_launch, 'active_session', lambda: None)
+    monkeypatch.setattr(macos_rosemary_launch, 'installed_binary', lambda _pin: None)
+    monkeypatch.setattr(
+        macos_rosemary_launch.macos_rosemary_updates,
+        'selected_build', lambda: macos_rosemary_installer.PINNED_BUILD,
+    )
+    monkeypatch.setattr(
+        macos_rosemary_launch.platform_macos, 'is_roblox_running', lambda: False,
+    )
+    monkeypatch.setattr(
+        macos_rosemary_launch.RosemaryDownloadConsentDialog,
+        'exec', lambda _self: QDialog.DialogCode.Accepted,
+    )
+    monkeypatch.setattr(
+        macos_rosemary_launch.threading, 'Thread',
+        lambda **_kw: SimpleNamespace(start=lambda: None),
+    )
+    parent = QWidget()
+    parent.show()
+    controller = macos_rosemary_launch.ManagedRobloxLaunch(
+        parent, cast('ConfigManager', SimpleNamespace(proxy_features_enabled=False)), None
+    )
+    controller.launch()
+    dialog = controller._download_dialog  # pyright: ignore[reportPrivateUsage]
+    assert dialog is not None
+    assert dialog.isVisible()
+    assert dialog.bar.minimum() == 0
+    assert dialog.bar.maximum() == 0
+    controller.download_progress.emit(1_000, 4_000)
+    app.processEvents()
+    assert dialog.bar.maximum() == 100
+    assert dialog.bar.value() == 25
+    controller.download_progress.emit(4_000, 4_000)
+    app.processEvents()
+    assert dialog.bar.value() == 100
+    controller._on_finished(True, 'Ready')
+    app.processEvents()
+    assert not dialog.isVisible()
+    assert controller._download_dialog is None  # pyright: ignore[reportPrivateUsage]
+    parent.close()
+
+
 def test_download_requires_explicit_acceptance_without_native_macos_message_box(
     monkeypatch: pytest.MonkeyPatch, app: QApplication
 ) -> None:
