@@ -41,6 +41,8 @@ from fleasion.appearance.palettes import mix
 from fleasion.localization import tr
 from fleasion.widgets.card_grid_layout import CardGridLayout
 from fleasion.widgets.flow_layout import FlowLayout
+from fleasion.widgets.focus_rings import focus_visible
+from fleasion.widgets.state_motion import HOVER, level
 
 from .theme import ThemeManager
 
@@ -207,9 +209,12 @@ class AccentSwatch(QAbstractButton):
             selected=self.isChecked(),
             custom=self.name == CUSTOM_ACCENT,
         )
+        # A faint ring under the pointer, and a firm one for keyboard focus
+        focused = focus_visible(self)
+        hover = level(self, 'hover', on=self.underMouse() and not self.isChecked(), fade=HOVER)
         ring = QColor(self.palette().color(QPalette.ColorRole.WindowText))
-        if self.hasFocus() or (self.underMouse() and not self.isChecked()):
-            ring.setAlpha(200 if self.hasFocus() else 90)
+        if focused or hover > 0:
+            ring.setAlpha(200 if focused else round(90 * hover))
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             painter.setPen(QPen(ring, 1.5))
             painter.setBrush(Qt.BrushStyle.NoBrush)
@@ -330,12 +335,13 @@ class ThemeCard(QAbstractButton):
             width, outline = 2.0, QColor(palette.color(QPalette.ColorRole.Accent))
         else:
             width = 1.0
-            outline.setAlpha(120 if self.underMouse() else 55)
+            hover = level(self, 'hover', on=self.underMouse(), fade=HOVER)
+            outline.setAlpha(round(55 + 65 * hover))
         rect = QRectF(self.rect()).adjusted(width / 2, width / 2, -width / 2, -width / 2)
         painter.setPen(QPen(outline, width))
         painter.setBrush(colors.window)
         painter.drawRoundedRect(rect, _CARD_RADIUS, _CARD_RADIUS)
-        if self.hasFocus():
+        if focus_visible(self):
             focus = mix(colors.window, colors.text, 0.55)
             painter.setPen(QPen(focus, 1, Qt.PenStyle.DashLine))
             painter.setBrush(Qt.BrushStyle.NoBrush)

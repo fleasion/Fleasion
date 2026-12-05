@@ -11,9 +11,11 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage, QPainter
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QPushButton, QStyle, QStyleOptionButton
 
 from fleasion.gui.theme import ThemeManager
+from fleasion.widgets.state_motion import animating
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -49,6 +51,14 @@ def _render(
     return image
 
 
+def _settled(button: QPushButton, state: QStyle.StateFlag) -> QImage:
+    """The button at rest in a state, once its fade there has finished."""
+    _render(button, state)
+    while animating(button):
+        QTest.qWait(20)
+    return _render(button, state)
+
+
 def test_cached_buttons_follow_state_and_theme(app: QApplication) -> None:
     del app
     ThemeManager.apply_appearance('Glass', 'Dark', 'Ice')
@@ -56,10 +66,10 @@ def test_cached_buttons_follow_state_and_theme(app: QApplication) -> None:
     button.resize(90, 28)
     resting_state = _State.State_Enabled | _State.State_Raised
 
-    resting = _render(button, resting_state)
-    hovered = _render(button, resting_state | _State.State_MouseOver)
+    resting = _settled(button, resting_state)
+    hovered = _settled(button, resting_state | _State.State_MouseOver)
     assert hovered != resting
-    assert _render(button, resting_state) == resting
+    assert _settled(button, resting_state) == resting
 
     ThemeManager.apply_appearance('Glass', 'Light', 'Ice')
     assert _render(button, resting_state) != resting

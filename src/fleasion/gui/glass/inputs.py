@@ -16,6 +16,9 @@ from PySide6.QtWidgets import (
     QStyleOptionSpinBox,
 )
 
+from fleasion.widgets.focus_rings import keyboard_focus
+from fleasion.widgets.state_motion import HOVER, level
+
 from .panes import paint_pane
 from .style import glass_colors
 
@@ -75,18 +78,28 @@ def _palette(option: QStyleOption) -> QPalette:
 #
 
 
-def _paint_well(painter: QPainter, option: QStyleOption) -> None:
-    """The recessed field behind every input; the border lights up on hover and focus."""
+def _paint_well(
+    painter: QPainter, option: QStyleOption, widget: QWidget | None, *, typed: bool = True
+) -> None:
+    """The recessed field behind every input; the border lights up on hover and focus.
+
+    A field taking typed text keeps its accent border while focused, since that
+    is where the keys go. A selector that only opens a list shows it after
+    keyboard navigation alone, like a button.
+    """
     colors = glass_colors()
     state = _state(option)
-    if not state & _State.State_Enabled:
+    enabled = bool(state & _State.State_Enabled)
+    focused = (typed and bool(state & _State.State_HasFocus)) or keyboard_focus(state)
+
+    # The border brightens gradually under the pointer
+    hover = level(widget, 'hover', on=enabled and bool(state & _State.State_MouseOver), fade=HOVER)
+    if not enabled:
         border = _tint(colors.ink, 0.06)
-    elif state & _State.State_HasFocus:
+    elif focused:
         border = _tint(colors.accent, 0.85)
-    elif state & _State.State_MouseOver:
-        border = _tint(colors.ink, 0.14)
     else:
-        border = _tint(colors.ink, 0.06)
+        border = _tint(colors.ink, 0.06 + 0.08 * hover)
 
     paint_pane(painter, _rect(option), _RADIUS, fill=_tint(colors.well, 0.28), side=border)
 
@@ -132,7 +145,7 @@ def paint_line_edit(painter: QPainter, option: QStyleOption, widget: QWidget | N
         return True
     if option.lineWidth <= 0:
         return False
-    _paint_well(painter, option)
+    _paint_well(painter, option, widget)
     return True
 
 
@@ -140,7 +153,7 @@ def paint_combo_box(painter: QPainter, option: QStyleOptionComplex, widget: QWid
     if not isinstance(option, QStyleOptionComboBox):
         return False
     if option.frame:
-        _paint_well(painter, option)
+        _paint_well(painter, option, widget, typed=option.editable)
 
     if (arrow := combo_box_rect(option, _SC.SC_ComboBoxArrow, widget)) is not None:
         color = _palette(option).color(QPalette.ColorRole.Text)
@@ -153,7 +166,7 @@ def paint_spin_box(painter: QPainter, option: QStyleOptionComplex, widget: QWidg
     if not isinstance(option, QStyleOptionSpinBox):
         return False
     if option.frame:
-        _paint_well(painter, option)
+        _paint_well(painter, option, widget)
     if option.buttonSymbols == QAbstractSpinBox.ButtonSymbols.NoButtons:
         return True
 

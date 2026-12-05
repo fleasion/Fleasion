@@ -89,6 +89,7 @@ from fleasion.utils.gui_work import GuiWork
 from fleasion.utils.http import http_head_status
 from fleasion.utils.json_types import as_object_list, require_json_value
 from fleasion.utils.replacement_filters import ReplacementFilter, describe as describe_filters
+from fleasion.widgets.dialog_defaults import mark_main_window
 from fleasion.widgets.menu_items import draw_menu_item
 from fleasion.widgets.scrolling_menu import ScrollingMenu
 from fleasion.widgets.spacing import GAP, page_content_margins
@@ -801,6 +802,10 @@ class ReplacerConfigWindow(QDialog):
     ) -> None:
         super().__init__()
         self.setAutoFillBackground(True)
+
+        # A dialog only for Qt's convenience; no button is the default Enter presses
+        mark_main_window(self)
+
         self.config_manager = config_manager
         self._replacer_column_widths = self._load_replacer_column_widths()
         self.proxy_master = proxy_master

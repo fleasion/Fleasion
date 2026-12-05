@@ -11,14 +11,20 @@ from PySide6.QtWidgets import (
     QApplication,
     QHeaderView,
     QMenu,
-    QPushButton,
     QStyle,
-    QStyleOptionButton,
     QStyleOptionComboBox,
     QToolButton,
     QTreeView,
 )
 
+from fleasion.widgets.focus_rings import keyboard_focus
+
+from .buttons import (
+    label_option as button_label_option,
+    paint_button,
+    paint_flat_bevel,
+    transitioning,
+)
 from .groups import frame_kind, group_box_rect, paint_frame, paint_group_box, paint_splitter
 from .inputs import (
     combo_box_rect,
@@ -37,7 +43,6 @@ from .menus import (
     paint_menu_panel,
     paint_tooltip,
 )
-from .panes import paint_pane
 from .scrollbars import EXTENT, SLIDER_MIN, paint_scroll_bar, scroll_bar_rect
 from .sliders import HANDLE, paint_slider, slider_rect
 from .style import glass_colors
@@ -60,8 +65,6 @@ if TYPE_CHECKING:
     from PySide6.QtCore import QRect, QSize
     from PySide6.QtWidgets import QStyleOption, QStyleOptionComplex, QWidget
 
-    from .style import GlassColors
-
 
 _PE = QStyle.PrimitiveElement
 _CE = QStyle.ControlElement
@@ -71,7 +74,6 @@ _State = QStyle.StateFlag
 # Marks are drawn on a 16px grid centred in the indicator, as the old glyphs were
 _MARK_GRID: Final = 16
 _CHECK_RADIUS: Final = 5.0
-_BUTTON_RADIUS: Final = 8.0
 
 
 def _tint(color: QColor, alpha: float) -> QColor:
@@ -128,9 +130,7 @@ def _paint_indicator(painter: QPainter, option: QStyleOption, *, radio: bool) ->
     hovered = bool(state & _State.State_MouseOver and state & _State.State_Enabled)
 
     # Focus moved here from the keyboard; a click leaves no ring behind
-    keyboard_focus = bool(
-        state & _State.State_HasFocus and state & _State.State_KeyboardFocusChange
-    )
+    ring = keyboard_focus(state)
 
     painter.save()
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -144,9 +144,9 @@ def _paint_indicator(painter: QPainter, option: QStyleOption, *, radio: bool) ->
     else:
         painter.setBrush(_tint(colors.well, 0.28))
         border = _tint(accent, 0.8) if hovered else _tint(colors.ink, 0.06)
-    if keyboard_focus:
+    if ring:
         border = _tint(colors.ink if on or partial else accent, 0.95)
-    painter.setPen(QPen(border, 1.5 if keyboard_focus else 1.0))
+    painter.setPen(QPen(border, 1.5 if ring else 1.0))
     painter.drawRoundedRect(rect, radius, radius)
 
     if on or partial:
@@ -167,86 +167,6 @@ def _paint_indicator(painter: QPainter, option: QStyleOption, *, radio: bool) ->
 
 
 #
-# Buttons
-#
-
-
-def _button_features(option: QStyleOption, widget: QWidget | None) -> tuple[bool, bool]:
-    """Whether a push button is flat and whether it is the dialog's default button."""
-    if isinstance(option, QStyleOptionButton):
-        features = option.features
-        return (
-            bool(features & QStyleOptionButton.ButtonFeature.Flat),
-            bool(features & QStyleOptionButton.ButtonFeature.DefaultButton),
-        )
-    if isinstance(widget, QPushButton):
-        return widget.isFlat(), widget.isDefault()
-    return False, False
-
-
-def _button_colors(
-    colors: GlassColors, accent: QColor, state: _State, *, flat: bool, default: bool
-) -> tuple[QColor | None, QColor | None, QColor | None]:
-    """Fill, side border and top border of a button; None leaves a part unpainted."""
-    pressed = bool(state & (_State.State_Sunken | _State.State_On))
-    hovered = bool(state & _State.State_MouseOver)
-
-    # The first matching state wins, as the later rule did in the old style sheet
-    if not state & _State.State_Enabled:
-        border = _tint(colors.ink, 0.06)
-        return _tint(colors.ink, 0.03), border, border
-    if default:
-        border = _tint(colors.ink, 0.30)
-        return accent, border, border
-    if pressed:
-        border = _tint(accent, 0.55)
-        return _tint(accent, 0.30), border, border
-    if flat:
-        # Flat buttons only show a faint fill under the pointer
-        return (_tint(colors.ink, 0.08) if hovered else None), None, None
-
-    fill = _tint(colors.ink, 0.11 if hovered else 0.06)
-    if state & _State.State_HasFocus:
-        border = _tint(accent, 0.95)
-        return fill, border, border
-    return fill, _tint(colors.ink, 0.08), _tint(colors.ink, 0.20 if hovered else 0.13)
-
-
-def _paint_button(painter: QPainter, option: QStyleOption, widget: QWidget | None) -> None:
-    """Paint a push or tool button as a rounded glass pane."""
-    flat, default = _button_features(option, widget)
-    accent, _on_accent = _accent()
-    fill, side, top = _button_colors(
-        glass_colors(), accent, _state(option), flat=flat, default=default
-    )
-    # A brighter top edge blends into the sides below the corners
-    paint_pane(painter, option.rect, _BUTTON_RADIUS, fill=fill, side=side, top=top)  # pyright: ignore[reportAttributeAccessIssue] - Qt option field
-
-
-def _button_label_option(option: QStyleOption, widget: QWidget | None) -> QStyleOption | None:
-    """Accent text on the default button and muted text on resting flat buttons."""
-    if not isinstance(option, QStyleOptionButton):
-        return None
-
-    state = _state(option)
-    flat, default = _button_features(option, widget)
-    if not state & _State.State_Enabled:
-        return None
-    if default:
-        _accent_color, text = _accent()
-    elif flat and not state & (_State.State_MouseOver | _State.State_Sunken | _State.State_On):
-        text = _tint(option.palette.color(QPalette.ColorRole.ButtonText), 0.62)  # pyright: ignore[reportAttributeAccessIssue] - Qt option field
-    else:
-        return None
-
-    changed = QStyleOptionButton(option)
-    palette = QPalette(option.palette)  # pyright: ignore[reportAttributeAccessIssue] - Qt option field
-    palette.setColor(QPalette.ColorRole.ButtonText, text)
-    changed.palette = palette  # pyright: ignore[reportAttributeAccessIssue] - Qt option field
-    return changed
-
-
-#
 # Registration
 #
 
@@ -257,7 +177,7 @@ def _label_option(
     """A copy of a label's option with Glass text colors, or None to keep it."""
     match element:
         case _CE.CE_PushButtonLabel:
-            return _button_label_option(option, widget)
+            return button_label_option(option, widget)
         case _CE.CE_TabBarTabLabel:
             return tab_label_option(option)
         case _CE.CE_ItemViewItem:
@@ -310,9 +230,9 @@ class GlassPresentation:
             case _PE.PE_IndicatorRadioButton:
                 _paint_indicator(painter, option, radio=True)
             case _PE.PE_PanelButtonCommand:
-                _paint_button(painter, option, widget)
+                paint_button(painter, option, widget)
             case _PE.PE_PanelButtonTool if isinstance(widget, QToolButton):
-                _paint_button(painter, option, widget)
+                paint_button(painter, option, widget)
             case _PE.PE_PanelLineEdit:
                 drawn = paint_line_edit(painter, option, widget)
             case _PE.PE_FrameTabWidget | _PE.PE_FrameTabBarBase:
@@ -362,6 +282,8 @@ class GlassPresentation:
                 drawn = paint_frame(painter, option, widget)
             case _CE.CE_Splitter:
                 drawn = paint_splitter(painter, option)
+            case _CE.CE_PushButtonBevel:
+                drawn = paint_flat_bevel(painter, option, widget, fusion)
             case _:
                 # Otherwise Fusion draws the control, with Glass text colors where they differ
                 changed = _label_option(element, option, widget)
@@ -447,6 +369,10 @@ class GlassPresentation:
         if contents_type == QStyle.ContentsType.CT_HeaderSection:
             return header_size(option, result)
         return input_size(contents_type, size, widget, result)
+
+    @staticmethod
+    def transitioning(option: QStyleOption, widget: QWidget | None) -> bool:
+        return transitioning(option, widget)
 
     @staticmethod
     def style_hint(

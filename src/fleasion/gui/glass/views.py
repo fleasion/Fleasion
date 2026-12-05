@@ -17,6 +17,8 @@ from PySide6.QtWidgets import (
 )
 from shiboken6 import isValid
 
+from fleasion.widgets.lifetime import keep_alive
+
 from .style import glass_colors
 
 if TYPE_CHECKING:
@@ -92,6 +94,9 @@ class ViewSurface(QObject):
         self._viewport = viewport
         self._filled = viewport.autoFillBackground()
         viewport.setAutoFillBackground(False)
+
+        # Viewports of views Qt builds itself keep no Python reference to this
+        keep_alive(self)
 
     @staticmethod
     def attach(view: QWidget) -> None:

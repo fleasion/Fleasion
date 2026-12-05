@@ -8,6 +8,8 @@ from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
+from .state_motion import HOVER, level
+
 if TYPE_CHECKING:
     from PySide6.QtGui import QPaintEvent
 
@@ -37,7 +39,8 @@ class Card(QWidget):
     def paintEvent(self, _event: QPaintEvent, /) -> None:
         ink = self.palette().windowText().color()
         fill = QColor(ink)
-        fill.setAlphaF(_HOVER_FILL if self.underMouse() else _FILL)
+        hover = level(self, 'hover', on=self.underMouse(), fade=HOVER)
+        fill.setAlphaF(_FILL + (_HOVER_FILL - _FILL) * hover)
         border = QColor(ink)
         border.setAlphaF(_BORDER)
 

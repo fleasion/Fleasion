@@ -11,6 +11,9 @@ from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPainterPat
 from PySide6.QtWidgets import QAbstractItemView, QGraphicsEffect, QTableView, QTreeView, QWidget
 from shiboken6 import isValid
 
+from fleasion.widgets.focus_rings import focus_visible
+from fleasion.widgets.lifetime import keep_alive
+
 from .scrollbars import BELOW_HEADER
 from .style import RADIUS, glass_colors
 from .views import header_rule_color, header_strip_color, stripe_color, well_color
@@ -31,7 +34,15 @@ _FOCUS_RADIUS = 6.0
 
 
 def paint_item_focus(painter: QPainter, option: QStyleOption, view: QAbstractItemView) -> None:
-    """Paint the current item as a small glass pill tinted with the accent."""
+    """Paint the current item as a small glass pill tinted with the accent.
+
+    Only keyboard navigation shows it; after a click the selection band already
+    marks the item, and a pill on top of it would linger as a second highlight.
+    """
+    # Qt marks every item focus rect as keyboard focus, so the window's flag decides
+    if not focus_visible(view):
+        return
+
     # Qt passes the text area; the whole cell keeps the pill clear of the text
     current = view.currentIndex()
     cell = view.visualRect(current) if current.isValid() else QRect()
@@ -133,6 +144,10 @@ class ItemViewChrome(QObject):
         self._sync_cap()
         self._watch_model()
         self._snap_timer.start()
+
+        # Views Qt builds itself, such as a file dialog's, keep no Python reference to
+        # this, and its filter and slots would outlive its attributes
+        keep_alive(self)
 
     @staticmethod
     def attach(view: QWidget) -> None:
@@ -290,6 +305,9 @@ class RoundedItemViewEffect(QGraphicsEffect):
         super().__init__(parent)
         self._radius = radius
         self._popup = popup
+
+        # Views Qt builds itself, such as combo popups, keep no Python reference to this
+        keep_alive(self)
 
         # Supersampled rim corners, rebuilt when size, scale or colour changes
         self._rim_key: tuple[QSize, float, int, int, int, int] | None = None

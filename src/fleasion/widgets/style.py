@@ -21,7 +21,9 @@ from PySide6.QtWidgets import (
 )
 from shiboken6 import isValid
 
+from .dialog_defaults import DialogDefaults
 from .dialog_icons import dialog_icon, tinted
+from .focus_rings import FocusRings
 from .menu_items import use_menu_items
 from .painting import pixel_aligned
 from .spacing import (
@@ -127,6 +129,14 @@ class Presentation(Protocol):
         """Return a style hint of the look, or None to keep the Fusion one."""
         ...
 
+    def transitioning(self, option: QStyleOption, widget: QWidget | None) -> bool:
+        """Follow a control's new state and return whether it is fading towards it.
+
+        A control between two looks is painted afresh each frame rather than
+        from the pixmap cache, which holds only the resting look of each state.
+        """
+        ...
+
 
 _PM = QStyle.PixelMetric
 
@@ -204,6 +214,9 @@ class ButtonOrderStyle(QProxyStyle):
         super().__init__(key)
         self.setObjectName(self.baseStyle().objectName())
 
+        # Dialog defaults follow keyboard focus only, for as long as this style is the application's
+        self._dialog_defaults = DialogDefaults(self)
+
     @staticmethod
     def application_style() -> QStyle:
         """The application's own style, even while a style sheet wraps it."""
@@ -225,7 +238,18 @@ class ButtonOrderStyle(QProxyStyle):
         # Qt polishes the application with the style it has just been given
         if isinstance(target, QApplication):
             ButtonOrderStyle._installed = self
+            self._dialog_defaults.install(target)
         super().polish(target)
+
+    @overload
+    def unpolish(self, app: QApplication, /) -> None: ...
+    @overload
+    def unpolish(self, widget: QWidget, /) -> None: ...
+    @override
+    def unpolish(self, target: QApplication | QWidget, /) -> None:
+        if isinstance(target, QApplication):
+            self._dialog_defaults.remove(target)
+        super().unpolish(target)
 
     @override
     def styleHint(
@@ -247,6 +271,9 @@ class LayoutStyle(ButtonOrderStyle):
     def __init__(self) -> None:
         super().__init__('Fusion')
         self.setObjectName('fusion')
+
+        # Focus rings follow the keyboard for as long as this style is the application's
+        self._focus_rings = FocusRings(self)
 
     @staticmethod
     def selected_text_role() -> QPalette.ColorRole:
@@ -277,7 +304,19 @@ class LayoutStyle(ButtonOrderStyle):
             # The frame width pads tooltips evenly; the sides get the rest
             side = TOOLTIP_PADDING_H - TOOLTIP_PADDING_V
             target.setContentsMargins(side, 0, side, 0)
+        elif isinstance(target, QApplication):
+            self._focus_rings.install(target)
         super().polish(target)
+
+    @overload
+    def unpolish(self, app: QApplication, /) -> None: ...
+    @overload
+    def unpolish(self, widget: QWidget, /) -> None: ...
+    @override
+    def unpolish(self, target: QApplication | QWidget, /) -> None:
+        if isinstance(target, QApplication):
+            self._focus_rings.remove(target)
+        super().unpolish(target)
 
     @override
     def pixelMetric(
@@ -401,8 +440,9 @@ class LayoutStyle(ButtonOrderStyle):
     ) -> None:
         if (
             element == QStyle.ControlElement.CE_PushButton
-            and LayoutStyle.presentation is not None
+            and (presentation := LayoutStyle.presentation) is not None
             and isinstance(option, QStyleOptionButton)
+            and not presentation.transitioning(option, widget)
             and self._draw_cached_button(option, painter, widget)
         ):
             return

@@ -30,6 +30,8 @@ from PySide6.QtWidgets import (
 )
 from shiboken6 import isValid
 
+from fleasion.widgets.state_motion import HOVER, PRESS, blend, level
+
 from .style import glass_colors
 from .transparency import enable_transparency
 
@@ -101,8 +103,11 @@ class _WindowButton(QAbstractButton):
     @override
     def paintEvent(self, _event: QPaintEvent, /) -> None:
         colors = glass_colors()
-        hovered = self.underMouse() or self.isDown()
         rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+
+        # Hover eases in and out; holding the button down keeps it lit and a bit deeper
+        hover = level(self, 'hover', on=self.underMouse() or self.isDown(), fade=HOVER)
+        press = level(self, 'press', on=self.isDown(), fade=PRESS)
 
         def tint(color: QColor, alpha: float) -> QColor:
             tinted = QColor(color)
@@ -110,15 +115,15 @@ class _WindowButton(QAbstractButton):
             return tinted
 
         # Close turns red under the pointer; the others brighten like the panes
-        if hovered and self.role == 'close':
-            fill, side, top = (
-                QColor(255, 90, 104, 217),
-                tint(colors.ink, 0.35),
-                tint(colors.ink, 0.35),
-            )
+        if self.role == 'close':
+            red = QColor(255, 90, 104)
+            fill = blend(tint(colors.ink, 0.06), tint(red, 0.85), hover)
+            fill = blend(fill, tint(red.darker(118), 0.95), press)
+            side = blend(tint(colors.ink, 0.08), tint(colors.ink, 0.35), hover)
+            top = blend(tint(colors.ink, 0.13), tint(colors.ink, 0.35), hover)
         else:
-            fill = tint(colors.ink, 0.11 if hovered else 0.06)
-            side, top = tint(colors.ink, 0.08), tint(colors.ink, 0.13)
+            fill = tint(colors.ink, 0.06 + 0.05 * hover + 0.06 * press)
+            side, top = tint(colors.ink, 0.08), tint(colors.ink, 0.13 + 0.07 * hover)
         rim = QLinearGradient(rect.topLeft(), rect.bottomLeft())
         rim.setColorAt(0, top)
         rim.setColorAt(0.45, side)

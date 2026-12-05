@@ -35,6 +35,7 @@ from fleasion.config.manager import (
     replacement_rule_claims,
 )
 from fleasion.localization import tr
+from fleasion.widgets.state_motion import HOVER, level
 from fleasion.widgets.text import tone_color
 
 if TYPE_CHECKING:
@@ -352,7 +353,7 @@ class ConflictBadge(QPushButton):
             return color
 
         # A tinted pill that brightens under the pointer
-        lift = 0.06 if self.underMouse() or self.isDown() else 0.0
+        lift = 0.06 * level(self, 'hover', on=self.underMouse() or self.isDown(), fade=HOVER)
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(QPen(tint(0.45), 1.0))

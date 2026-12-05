@@ -8,6 +8,8 @@ from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPalette, QPen
 from PySide6.QtWidgets import QStyle, QStyleOptionTab
 
+from fleasion.widgets.focus_rings import keyboard_focus
+
 from .style import glass_colors
 
 if TYPE_CHECKING:
@@ -50,7 +52,7 @@ def paint_tab(painter: QPainter, option: QStyleOption, widget: QWidget | None) -
         return True
 
     selected = bool(state & _State.State_Selected)
-    focused = bool(state & _State.State_HasFocus)
+    focused = keyboard_focus(state)
     if selected:
         fill: QColor | None = _tint(colors.ink, 0.11)
     elif state & _State.State_MouseOver:
