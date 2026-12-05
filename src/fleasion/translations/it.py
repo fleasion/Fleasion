@@ -679,7 +679,7 @@ ITALIAN: dict[str, str] = {
     'modifications.fastflags.windows_summary': 'Visualizzati {visible} slot Windows iniziali su {total} · {hinted} indizi sul tipo FVariables (non verificati)',
     'modifications.fastflags.unverified_fvariables_hint': 'FVariables (indizio non verificato tra build diverse)',
     'modifications.fastflags.type_unknown': 'Sconosciuto',
-    'modifications.fastflags.raw_slot_tooltip': '{name}\\nTipo: {source}\\nRVA del valore: 0x{rva}\\nQword inizializzato grezzo: 0x{raw}',
+    'modifications.fastflags.raw_slot_tooltip': '{name}\nTipo: {source}\nRVA del valore: 0x{rva}\nQword inizializzato grezzo: 0x{raw}',
     'modifications.fastflags.multiple_types_tooltip': 'Questo FastFlag senza prefisso si applica a più tipi: {types}.',
     'modifications.fastflags.possible_types_tooltip': 'Nessun tipo corrispondente trovato nell’inventario dei flag attuale. Fleasion proverà questi tipi di client: {types}.',
     'modifications.fastflags.cached_suffix': ' • in cache',

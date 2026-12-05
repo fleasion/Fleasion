@@ -679,7 +679,7 @@ FRENCH: dict[str, str] = {
     'modifications.fastflags.windows_summary': 'Affichage de {visible} sur {total} emplacements Windows initiaux · {hinted} indices de type FVariables (non vérifiés)',
     'modifications.fastflags.unverified_fvariables_hint': 'FVariables (indice interversions non vérifié)',
     'modifications.fastflags.type_unknown': 'Inconnu',
-    'modifications.fastflags.raw_slot_tooltip': '{name}\\nType: {source}\\nRVA de la valeur: 0x{rva}\\nqword initial brut: 0x{raw}',
+    'modifications.fastflags.raw_slot_tooltip': '{name}\nType: {source}\nRVA de la valeur: 0x{rva}\nqword initial brut: 0x{raw}',
     'modifications.fastflags.multiple_types_tooltip': 'Ce FastFlag sans préfixe correspond à plusieurs types : {types}.',
     'modifications.fastflags.possible_types_tooltip': 'Aucun type correspondant dans la liste actuelle. Fleasion essaiera ces types de client : {types}.',
     'modifications.fastflags.cached_suffix': ' • en cache',

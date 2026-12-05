@@ -679,7 +679,7 @@ POLISH: dict[str, str] = {
     'modifications.fastflags.windows_summary': 'Wyświetlono {visible} z {total} początkowych pozycji Windows · {hinted} wskazówek typów FVariables (niezweryfikowanych)',
     'modifications.fastflags.unverified_fvariables_hint': 'FVariables (niezweryfikowana wskazówka z innej kompilacji)',
     'modifications.fastflags.type_unknown': 'Nieznane',
-    'modifications.fastflags.raw_slot_tooltip': '{name}\\nTyp: {source}\\nRVA wartości: 0x{rva}\\nSurowe początkowe qword: 0x{raw}',
+    'modifications.fastflags.raw_slot_tooltip': '{name}\nTyp: {source}\nRVA wartości: 0x{rva}\nSurowe początkowe qword: 0x{raw}',
     'modifications.fastflags.multiple_types_tooltip': 'Ten FastFlag bez prefiksu pasuje do kilku typów: {types}.',
     'modifications.fastflags.possible_types_tooltip': 'Nie znaleziono typu w bieżącym wykazie. Fleasion wypróbuje te typy klienta: {types}.',
     'modifications.fastflags.cached_suffix': ' • buforowane',

@@ -679,7 +679,7 @@ FILIPINO: dict[str, str] = {
     'modifications.fastflags.windows_summary': 'Ipinapakita ang {visible} sa {total} paunang Windows slot · {hinted} pahiwatig ng uri ng FVariables (hindi pa napatunayan)',
     'modifications.fastflags.unverified_fvariables_hint': 'FVariables (hindi pa napatunayang pahiwatig mula sa ibang build)',
     'modifications.fastflags.type_unknown': 'Hindi Alam',
-    'modifications.fastflags.raw_slot_tooltip': '{name}\\nUri: {source}\\nRVA ng value: 0x{rva}\\nRaw na paunang qword: 0x{raw}',
+    'modifications.fastflags.raw_slot_tooltip': '{name}\nUri: {source}\nRVA ng value: 0x{rva}\nRaw na paunang qword: 0x{raw}',
     'modifications.fastflags.multiple_types_tooltip': 'Ang FastFlag na walang prefix ay tumutugma sa maraming uri: {types}.',
     'modifications.fastflags.possible_types_tooltip': 'Walang katugmang uri sa kasalukuyang listahan. Susubukan ng Fleasion ang mga uri na ito: {types}.',
     'modifications.fastflags.cached_suffix': ' • nasa cache',

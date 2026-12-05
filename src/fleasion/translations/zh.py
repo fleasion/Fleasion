@@ -679,7 +679,7 @@ CHINESE: dict[str, str] = {
     'modifications.fastflags.windows_summary': '显示 {visible}/{total} 个 Windows 初始槽位 · {hinted} 条 FVariables 类型线索（未经验证）',
     'modifications.fastflags.unverified_fvariables_hint': 'FVariables（未经验证的跨版本线索）',
     'modifications.fastflags.type_unknown': '未知',
-    'modifications.fastflags.raw_slot_tooltip': '{name}\\n类型: {source}\\n数值 RVA: 0x{rva}\\n原始初始化 qword: 0x{raw}',
+    'modifications.fastflags.raw_slot_tooltip': '{name}\n类型: {source}\n数值 RVA: 0x{rva}\n原始初始化 qword: 0x{raw}',
     'modifications.fastflags.multiple_types_tooltip': '此无前缀 FastFlag 匹配多种类型：{types}。',
     'modifications.fastflags.possible_types_tooltip': '当前标志清单中没有匹配类型。Fleasion 将尝试以下客户端类型：{types}。',
     'modifications.fastflags.cached_suffix': ' • 已缓存',

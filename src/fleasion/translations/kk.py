@@ -679,7 +679,7 @@ KAZAKH: dict[str, str] = {
     'modifications.fastflags.windows_summary': '{total} бастапқы Windows ұяшығының {visible} көрсетілді · {hinted} FVariables түрі туралы нұсқау (тексерілмеген)',
     'modifications.fastflags.unverified_fvariables_hint': 'FVariables (басқа жинақтан алынған тексерілмеген нұсқау)',
     'modifications.fastflags.type_unknown': 'Белгісіз',
-    'modifications.fastflags.raw_slot_tooltip': '{name}\\nТүрі: {source}\\nМәннің RVA мекенжайы: 0x{rva}\\nБастапқы өңделмеген qword: 0x{raw}',
+    'modifications.fastflags.raw_slot_tooltip': '{name}\nТүрі: {source}\nМәннің RVA мекенжайы: 0x{rva}\nБастапқы өңделмеген qword: 0x{raw}',
     'modifications.fastflags.multiple_types_tooltip': 'Бұл префикссіз FastFlag бірнеше түрге сәйкес келеді: {types}.',
     'modifications.fastflags.possible_types_tooltip': 'Ағымдағы тізімнен сәйкес түр табылмады. Fleasion осы клиент түрлерін тексереді: {types}.',
     'modifications.fastflags.cached_suffix': ' • кэштелген',

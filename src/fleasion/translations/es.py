@@ -679,7 +679,7 @@ SPANISH: dict[str, str] = {
     'modifications.fastflags.windows_summary': 'Mostrando {visible} de {total} posiciones iniciales de Windows · {hinted} pistas de tipo de FVariables (sin verificar)',
     'modifications.fastflags.unverified_fvariables_hint': 'FVariables (pista entre versiones sin verificar)',
     'modifications.fastflags.type_unknown': 'Desconocido',
-    'modifications.fastflags.raw_slot_tooltip': '{name}\\nTipo: {source}\\nRVA del valor: 0x{rva}\\nqword inicial sin procesar: 0x{raw}',
+    'modifications.fastflags.raw_slot_tooltip': '{name}\nTipo: {source}\nRVA del valor: 0x{rva}\nqword inicial sin procesar: 0x{raw}',
     'modifications.fastflags.multiple_types_tooltip': 'Este FastFlag sin prefijo corresponde a varios tipos: {types}.',
     'modifications.fastflags.possible_types_tooltip': 'No se encontró un tipo coincidente en el inventario actual. Fleasion probará estos tipos de cliente: {types}.',
     'modifications.fastflags.cached_suffix': ' • almacenado en caché',

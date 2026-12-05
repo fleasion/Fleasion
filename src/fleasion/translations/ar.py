@@ -681,7 +681,7 @@ ARABIC: dict[str, str] = {
     'modifications.fastflags.windows_summary': 'عرض {visible} من أصل {total} خانة Windows أولية · {hinted} تلميحًا لنوع FVariables (غير متحقق منه)',
     'modifications.fastflags.unverified_fvariables_hint': 'FVariables (تلميح غير متحقق منه عبر الإصدارات)',
     'modifications.fastflags.type_unknown': 'غير معروف',
-    'modifications.fastflags.raw_slot_tooltip': '{name}\\nالنوع: {source}\\nعنوان RVA للقيمة: 0x{rva}\\nكلمة qword الأولية الخام: 0x{raw}',
+    'modifications.fastflags.raw_slot_tooltip': '{name}\nالنوع: {source}\nعنوان RVA للقيمة: 0x{rva}\nكلمة qword الأولية الخام: 0x{raw}',
     'modifications.fastflags.multiple_types_tooltip': 'هذا المتغير دون بادئة يطابق أنواعًا متعددة: {types}.',
     'modifications.fastflags.possible_types_tooltip': 'لم يُعثر على نوع مطابق في قائمة المتغيرات الحالية. سيجرب Fleasion أنواع العميل التالية: {types}.',
     'modifications.fastflags.cached_suffix': '  • مخزّن مؤقتًا',

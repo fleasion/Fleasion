@@ -679,7 +679,7 @@ DUTCH: dict[str, str] = {
     'modifications.fastflags.windows_summary': '{visible} van {total} initiële Windows-slots · {hinted} FVariables-typeaanwijzingen (niet geverifieerd)',
     'modifications.fastflags.unverified_fvariables_hint': 'FVariables (niet-geverifieerde aanwijzing uit andere build)',
     'modifications.fastflags.type_unknown': 'Onbekend',
-    'modifications.fastflags.raw_slot_tooltip': '{name}\\nType: {source}\\nWaarde-RVA: 0x{rva}\\nRuwe initiële qword: 0x{raw}',
+    'modifications.fastflags.raw_slot_tooltip': '{name}\nType: {source}\nWaarde-RVA: 0x{rva}\nRuwe initiële qword: 0x{raw}',
     'modifications.fastflags.multiple_types_tooltip': 'Deze FastFlag zonder voorvoegsel komt overeen met meerdere typen: {types}.',
     'modifications.fastflags.possible_types_tooltip': 'Geen overeenkomstig type in de huidige inventaris gevonden. Fleasion probeert deze clienttypen: {types}.',
     'modifications.fastflags.cached_suffix': ' • in cache',

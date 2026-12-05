@@ -679,7 +679,7 @@ VIETNAMESE: dict[str, str] = {
     'modifications.fastflags.windows_summary': 'Hiển thị {visible}/{total} vị trí Windows ban đầu · {hinted} gợi ý loại FVariables (chưa xác minh)',
     'modifications.fastflags.unverified_fvariables_hint': 'FVariables (gợi ý từ bản dựng khác, chưa xác minh)',
     'modifications.fastflags.type_unknown': 'Không xác định',
-    'modifications.fastflags.raw_slot_tooltip': '{name}\\nLoại: {source}\\nRVA của giá trị: 0x{rva}\\nQword khởi tạo gốc: 0x{raw}',
+    'modifications.fastflags.raw_slot_tooltip': '{name}\nLoại: {source}\nRVA của giá trị: 0x{rva}\nQword khởi tạo gốc: 0x{raw}',
     'modifications.fastflags.multiple_types_tooltip': 'FastFlag không có tiền tố này khớp với nhiều loại: {types}.',
     'modifications.fastflags.possible_types_tooltip': 'Không tìm thấy loại phù hợp trong danh sách hiện tại. Fleasion sẽ thử các loại phía máy khách: {types}.',
     'modifications.fastflags.cached_suffix': ' • đã lưu đệm',

@@ -679,7 +679,7 @@ GERMAN: dict[str, str] = {
     'modifications.fastflags.windows_summary': '{visible} von {total} anfänglichen Windows-Slots · {hinted} FVariables-Typhinweise (ungeprüft)',
     'modifications.fastflags.unverified_fvariables_hint': 'FVariables (nicht verifizierter versionsübergreifender Hinweis)',
     'modifications.fastflags.type_unknown': 'Unbekannt',
-    'modifications.fastflags.raw_slot_tooltip': '{name}\\nTyp: {source}\\nWert-RVA: 0x{rva}\\nUnveränderter Anfangs-qword: 0x{raw}',
+    'modifications.fastflags.raw_slot_tooltip': '{name}\nTyp: {source}\nWert-RVA: 0x{rva}\nUnveränderter Anfangs-qword: 0x{raw}',
     'modifications.fastflags.multiple_types_tooltip': 'Dieses FastFlag ohne Präfix entspricht mehreren Typen: {types}.',
     'modifications.fastflags.possible_types_tooltip': 'Kein entsprechender Typ im aktuellen Inventar gefunden. Fleasion versucht diese Clienttypen: {types}.',
     'modifications.fastflags.cached_suffix': ' • im Cache',

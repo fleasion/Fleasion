@@ -679,7 +679,7 @@ TURKISH: dict[str, str] = {
     'modifications.fastflags.windows_summary': '{total} başlangıç Windows yuvasından {visible} tanesi gösteriliyor · {hinted} FVariables tür ipucu (doğrulanmadı)',
     'modifications.fastflags.unverified_fvariables_hint': 'FVariables (doğrulanmamış sürümler arası ipucu)',
     'modifications.fastflags.type_unknown': 'Bilinmiyor',
-    'modifications.fastflags.raw_slot_tooltip': '{name}\\nTür: {source}\\nDeğer RVA: 0x{rva}\\nHam başlangıç qword: 0x{raw}',
+    'modifications.fastflags.raw_slot_tooltip': '{name}\nTür: {source}\nDeğer RVA: 0x{rva}\nHam başlangıç qword: 0x{raw}',
     'modifications.fastflags.multiple_types_tooltip': 'Bu öneksiz FastFlag birden fazla türe karşılık geliyor: {types}.',
     'modifications.fastflags.possible_types_tooltip': 'Geçerli envanterde eşleşen tür bulunamadı. Fleasion şu istemci türlerini deneyecek: {types}.',
     'modifications.fastflags.cached_suffix': ' • önbellekte',

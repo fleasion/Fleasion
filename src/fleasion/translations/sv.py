@@ -679,7 +679,7 @@ SWEDISH: dict[str, str] = {
     'modifications.fastflags.windows_summary': 'Visar {visible} av {total} initiala Windows-platser · {hinted} FVariabeltyptips (ej verifierade)',
     'modifications.fastflags.unverified_fvariables_hint': 'FVariables (overifierad tvärbyggande tips)',
     'modifications.fastflags.type_unknown': 'Okänd',
-    'modifications.fastflags.raw_slot_tooltip': '{name}\\nTyp: {source}\\nVärde-RVA: 0x{rva}\\nRåinitierat qword: 0x{raw}',
+    'modifications.fastflags.raw_slot_tooltip': '{name}\nTyp: {source}\nVärde-RVA: 0x{rva}\nRåinitierat qword: 0x{raw}',
     'modifications.fastflags.multiple_types_tooltip': 'Denna snabbflagga utan prefix gäller för flera typer: {types}.',
     'modifications.fastflags.possible_types_tooltip': 'Ingen matchande typ hittades i den aktuella flagginventeringen. Fleasion kommer att prova dessa klienttyper: {types}.',
     'modifications.fastflags.cached_suffix': ' • cachad',

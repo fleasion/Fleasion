@@ -679,7 +679,7 @@ RUSSIAN: dict[str, str] = {
     'modifications.fastflags.windows_summary': 'Показано {visible} из {total} исходных слотов Windows · {hinted} подсказок типов FVariables (не проверены)',
     'modifications.fastflags.unverified_fvariables_hint': 'FVariables (непроверенная подсказка для других сборок)',
     'modifications.fastflags.type_unknown': 'Неизвестно',
-    'modifications.fastflags.raw_slot_tooltip': '{name}\\nТип: {source}\\nRVA значения: 0x{rva}\\nИсходное начальное qword: 0x{raw}',
+    'modifications.fastflags.raw_slot_tooltip': '{name}\nТип: {source}\nRVA значения: 0x{rva}\nИсходное начальное qword: 0x{raw}',
     'modifications.fastflags.multiple_types_tooltip': 'Этот FastFlag без префикса соответствует нескольким типам: {types}.',
     'modifications.fastflags.possible_types_tooltip': 'В текущем списке не найдено совпадающих типов. Fleasion попробует эти клиентские типы: {types}.',
     'modifications.fastflags.cached_suffix': ' • кэшировано',
