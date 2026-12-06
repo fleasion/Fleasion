@@ -157,11 +157,15 @@ def test_rosemary_studio_pid_detection_excludes_other_rosemary_apps(tmp_path: Pa
         (101, ['/usr/bin/rosemary', 'run', '/apps/RobloxStudio.app']),
         (102, ['/usr/bin/rosemary', 'run', '/apps/Roblox.app']),
         (103, ['/usr/bin/bash', 'rosemary', 'run', '/apps/RobloxStudio.app']),
+        (104, ['/usr/bin/rosemary', '/apps/RobloxStudio.app']),
+        (105, ['/usr/bin/rosemary', '--native', '/apps/RobloxStudio.app/Contents/MacOS/RobloxStudio']),
+        (106, ['/usr/bin/rosemary', 'server', '/apps/RobloxStudio.app']),
+        (107, ['/usr/bin/rosemary', 'run', '/apps/Roblox.app', '/apps/RobloxStudio.app']),
     ):
         process = proc / str(pid)
         process.mkdir(parents=True)
         (process / 'cmdline').write_bytes(b'\0'.join(arg.encode() for arg in argv) + b'\0')
-    assert running_rosemary_studios(proc_root=proc) == (101,)
+    assert running_rosemary_studios(proc_root=proc) == (101, 104, 105)
 
 
 def test_rosemary_configured_prefix_is_shared_by_cache_and_cookie_discovery(

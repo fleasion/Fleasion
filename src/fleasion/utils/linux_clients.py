@@ -499,6 +499,17 @@ def _read_rosemary_candidate_cmdline(process: Path) -> bytes | None:
         return preview + stream.read()
 
 
+def _rosemary_launch_target(argv: list[str]) -> str | None:
+    """Return the guest target for explicit `run` and implicit app launches."""
+    if len(argv) < 2 or Path(argv[0]).name != 'rosemary':
+        return None
+    args = argv[2:] if argv[1] == 'run' else argv[1:]
+    options = {'--native', '--emulated', '--slow', '--new-instance', '--objc-debug'}
+    while args and args[0] in options:
+        args = args[1:]
+    return args[0] if args else None
+
+
 def _read_rosemary_session(process: Path) -> RosemarySession | None:
     try:
         command_line = _read_rosemary_candidate_cmdline(process)
@@ -507,13 +518,8 @@ def _read_rosemary_session(process: Path) -> RosemarySession | None:
     if command_line is None:
         return None
     argv = [arg.decode('utf-8', errors='replace') for arg in command_line.split(b'\0') if arg]
-    if len(argv) < 3 or Path(argv[0]).name != 'rosemary':
-        return None
-    args = argv[2:] if argv[1] == 'run' else argv[1:]
-    options = {'--native', '--emulated', '--slow', '--new-instance', '--objc-debug'}
-    while args and args[0] in options:
-        args = args[1:]
-    bundle = _rosemary_bundle(args[0]) if args else None
+    target = _rosemary_launch_target(argv)
+    bundle = _rosemary_bundle(target) if target is not None else None
     if bundle is None:
         return None
     try:
@@ -793,11 +799,9 @@ def running_rosemary_studios(*, proc_root: Path = Path('/proc')) -> tuple[int, .
             ]
         except OSError:
             continue
-        if len(argv) < 3 or Path(argv[0]).name != 'rosemary' or argv[1] != 'run':
-            continue
-        if any(
-            arg.endswith(('/RobloxStudio.app', '/RobloxStudio.app/Contents/MacOS/RobloxStudio'))
-            for arg in argv[2:]
+        target = _rosemary_launch_target(argv)
+        if target is not None and target.endswith(
+            ('/RobloxStudio.app', '/RobloxStudio.app/Contents/MacOS/RobloxStudio')
         ):
             studio_pids.append(int(process.name))
     return tuple(sorted(studio_pids))

@@ -58,6 +58,46 @@ def test_rosemary_process_identifies_only_player_not_studio_or_helpers(tmp_path:
     )
 
 
+def test_quadra_implicit_rosemary_launch_is_detected_and_selected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bundle = _make_bundle(tmp_path, '.local/share/quadra/roblox/RobloxPlayer.app')
+    proc = tmp_path / 'proc'
+    rosemary = '/opt/user-custom/rosemary'
+    _proc_process(proc, 101, [rosemary, str(bundle)], ticks=500)
+    _proc_process(proc, 102, [rosemary, str(bundle / 'Contents/MacOS/RobloxPlayer')], ticks=600)
+    _proc_process(proc, 103, [rosemary, str(bundle / 'Contents/MacOS/RobloxCrashHandler')])
+    _proc_process(proc, 104, [rosemary, 'server', str(bundle)])
+    _proc_process(proc, 105, [rosemary, 'run'])
+    _proc_process(proc, 106, [rosemary])
+    expected = RosemarySession(101, bundle, Path(rosemary), 500)
+    assert running_rosemary_players(proc_root=proc) == (
+        expected, RosemarySession(102, bundle, Path(rosemary), 600),
+    )
+    installed = detect_installed_clients(
+        home=tmp_path, environ={}, which=lambda _name: None, proc_root=proc,
+    )
+    assert len(installed) == 1
+    installation = installed[0]
+    assert installation.quadra_launcher
+    assert installation.app_bundle == bundle
+    assert select_linux_client('auto', installed=installed, proc_root=proc) is installation
+    monkeypatch.setattr(platform_linux, 'PROC_ROOT', proc)
+    assert platform_linux.is_roblox_running(installation)
+    assert platform_linux.linux_client_main_process(installation) is not None
+    stopped: list[RosemarySession] = []
+
+    def terminate(session: RosemarySession) -> bool:
+        stopped.append(session)
+        (proc / str(session.pid) / 'cmdline').write_bytes(b'')
+        return True
+
+    monkeypatch.setattr(platform_linux, '_terminate_verified_rosemary_player', terminate)
+    assert platform_linux.terminate_roblox(installation)
+    assert stopped == [expected, RosemarySession(102, bundle, Path(rosemary), 600)]
+    assert not platform_linux.is_roblox_running(installation)
+
+
 def test_detects_custom_location_without_flatpak_or_nutmeg(tmp_path: Path) -> None:
     binary = tmp_path / 'bin/rosemary'
     binary.parent.mkdir()
