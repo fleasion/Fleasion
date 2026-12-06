@@ -65,6 +65,27 @@ def test_capture_preserves_nutmeg_player_launch_with_uri_and_environment(tmp_pat
     assert snapshot.env['CUSTOM_LAUNCH_VARIABLE'] == 'preserve'
 
 
+def test_capture_accepts_implicit_quadra_launch(tmp_path: Path) -> None:
+    root, session = _fixture(tmp_path)
+    proc = root / str(session.pid)
+    argv = (str(session.launcher), str(session.bundle))
+    (proc / 'cmdline').write_bytes(b'\0'.join(arg.encode() for arg in argv) + b'\0')
+    snapshot = interceptor.capture_rosemary_launch(session, proc_root=root)
+    assert snapshot is not None
+    assert snapshot.argv == argv
+
+
+def test_capture_preserves_empty_manual_launch_arguments(tmp_path: Path) -> None:
+    root, session = _fixture(tmp_path)
+    argv = (str(session.launcher), 'run', str(session.bundle), '-test', '', 'value')
+    (root / str(session.pid) / 'cmdline').write_bytes(
+        b'\0'.join(arg.encode() for arg in argv) + b'\0'
+    )
+    snapshot = interceptor.capture_rosemary_launch(session, proc_root=root)
+    assert snapshot is not None
+    assert snapshot.argv == argv
+
+
 def test_capture_rejects_modified_generation_and_missing_environment(tmp_path: Path) -> None:
     root, session = _fixture(tmp_path)
     wrong = RosemarySession(
@@ -79,6 +100,8 @@ def test_replay_stops_only_verified_original_pid_and_preserves_launch(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     root, session = _fixture(tmp_path)
+    with (root / str(session.pid) / 'environ').open('ab') as stream:
+        stream.write(b'ROSEMARY_ENVIRON=EXTRA=keep\nHTTPS_PROXY=old\0')
     snapshot = interceptor.capture_rosemary_launch(session, proc_root=root)
     assert snapshot is not None
     signals: list[tuple[int, int]] = []
@@ -104,6 +127,7 @@ def test_replay_stops_only_verified_original_pid_and_preserves_launch(
             'HTTP_PROXY': 'http://127.0.0.1:58443',
             'HTTPS_PROXY': 'http://127.0.0.1:58443',
             'https_proxy': 'http://127.0.0.1:58443',
+            'ROSEMARY_ENVIRON': 'HTTPS_PROXY\nhttps_proxy',
         },
         proc_root=root,
     )
@@ -117,6 +141,7 @@ def test_replay_stops_only_verified_original_pid_and_preserves_launch(
     assert env['ROSEMARY_PREFIX'] == str(tmp_path / 'nutmeg')
     assert env['https_proxy'] == 'http://127.0.0.1:58443'
     assert env['FLEASION_ROSEMARY_ENV_REPLAY'] == '1'
+    assert env['ROSEMARY_ENVIRON'] == 'EXTRA=keep\nHTTPS_PROXY\nhttps_proxy'
 
     (root / str(session.pid) / 'stat').write_text(
         f'{session.pid} (Main) S ' + ' '.join(['0'] * 18 + ['456790'] + ['0'] * 2)
@@ -167,6 +192,35 @@ def test_watcher_does_not_replay_preexisting_or_already_proxied_processes(
     watcher._poll_once()
     assert len(replays) == 1
 
+    watcher.stop()
+
+
+def test_watcher_delegates_implicit_launch_to_shared_lifecycle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root, _ = _fixture(tmp_path)
+    calls: list[interceptor.RosemaryLaunchSnapshot] = []
+
+    def handle(snapshot: interceptor.RosemaryLaunchSnapshot) -> bool:
+        calls.append(snapshot)
+        return True
+
+    def unexpected_replay(*_args: object, **_kwargs: object) -> bool:
+        msg = 'Shared lifecycle must be the only relaunch owner'
+        raise AssertionError(msg)
+
+    monkeypatch.setattr(interceptor, 'replay_rosemary_launch', unexpected_replay)
+    watcher = interceptor.RosemaryLaunchInterceptor(
+        is_armed=lambda: True, proxy_url=lambda: 'http://127.0.0.1:58443',
+        proxy_environment=lambda: {}, proc_root=root, on_unproxied=handle,
+    )
+    _, session = _fixture(tmp_path, pid=4322)
+    argv = (str(session.launcher), str(session.bundle))
+    (root / '4322' / 'cmdline').write_bytes(b'\0'.join(arg.encode() for arg in argv) + b'\0')
+    watcher._poll_once()  # pyright: ignore[reportPrivateUsage]
+    watcher._poll_once()  # pyright: ignore[reportPrivateUsage]
+    assert len(calls) == 1
+    assert calls[0].argv == argv
     watcher.stop()
 
 

@@ -510,6 +510,12 @@ def _rosemary_launch_target(argv: list[str]) -> str | None:
     return args[0] if args else None
 
 
+def rosemary_player_bundle_from_argv(argv: list[str]) -> Path | None:
+    """Resolve only a verified Player launch target, never a helper command."""
+    target = _rosemary_launch_target(argv)
+    return _rosemary_bundle(target) if target is not None else None
+
+
 def _read_rosemary_session(process: Path) -> RosemarySession | None:
     try:
         command_line = _read_rosemary_candidate_cmdline(process)
@@ -518,8 +524,7 @@ def _read_rosemary_session(process: Path) -> RosemarySession | None:
     if command_line is None:
         return None
     argv = [arg.decode('utf-8', errors='replace') for arg in command_line.split(b'\0') if arg]
-    target = _rosemary_launch_target(argv)
-    bundle = _rosemary_bundle(target) if target is not None else None
+    bundle = rosemary_player_bundle_from_argv(argv)
     if bundle is None:
         return None
     try:

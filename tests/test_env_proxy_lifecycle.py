@@ -360,11 +360,11 @@ def test_intentional_exit_uses_sample_time_not_delayed_monitor_processing() -> N
     assert not controller.consume_intentional_player_exit(20.0)
 
 
-def test_rosemary_adopted_player_without_proxy_variables_is_not_marked_intercepted(
+def test_rosemary_unproxied_player_is_relaunched_before_ownership(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
 
-    controller, proxy, _calls, _running, _identity = _controller(
+    controller, proxy, calls, _running, _identity = _controller(
         [{'success': True}], adopted=True
     )
     setattr(proxy, '_active_linux_client_key', 'rosemary')
@@ -380,9 +380,58 @@ def test_rosemary_adopted_player_without_proxy_variables_is_not_marked_intercept
     )
     # Rosemary is not a Windows GDK package; isolate from lazy Windows test mocks
     monkeypatch.setattr(env_lifecycle_module, '_is_gdk_repair_path', lambda _path: False)
-    assert not controller.handle_adopted_player_launch(Path('/Roblox/RobloxPlayer'))
+    assert controller.handle_adopted_player_launch(Path('/Roblox/RobloxPlayer'))
+    assert controller.owns_player
+    assert proxy.monitors == 1
+    assert len(_relaunch_calls(calls)) == 1
+    assert proxy.fflag_launch_preparations == 1
+
+
+def test_rosemary_unreadable_environment_does_not_relaunch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    controller, proxy, calls, _running, _identity = _controller([], adopted=True)
+    setattr(proxy, '_active_linux_client_key', 'rosemary')
+
+    def unreadable(_url: str) -> str:
+        return 'unreadable'
+
+    monkeypatch.setattr(
+        env_lifecycle_module, 'platform_linux',
+        SimpleNamespace(running_rosemary_proxy_status=unreadable),
+    )
+    assert not controller.handle_adopted_player_launch()
     assert not controller.owns_player
+    assert calls == []
     assert proxy.monitors == 0
+
+
+def test_rosemary_failed_replay_is_not_retried_for_same_generation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    controller, proxy, _calls, _running, identity = _controller([], adopted=True)
+    setattr(proxy, '_active_linux_client_key', 'rosemary')
+    attempts: list[object] = []
+
+    def missing(_url: str) -> str:
+        return 'missing'
+
+    def fail(*args: object) -> bool:
+        attempts.append(args)
+        return False
+
+    monkeypatch.setattr(
+        env_lifecycle_module, 'platform_linux',
+        SimpleNamespace(running_rosemary_proxy_status=missing),
+    )
+    monkeypatch.setattr(controller, '_relaunch_player', fail)
+    assert not controller.handle_adopted_player_launch()
+    assert not controller.handle_adopted_player_launch()
+    assert not controller.owns_player
+    assert len(attempts) == 1
+    identity['value'] = (101, 'player')
+    assert not controller.handle_adopted_player_launch()
+    assert len(attempts) == 2
 
 
 def test_rosemary_adopted_player_with_proxy_variables_is_monitored(

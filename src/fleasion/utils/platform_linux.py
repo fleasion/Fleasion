@@ -6,7 +6,7 @@ import json
 import os
 import threading
 
-lazy from . import stud_relaunch
+lazy from . import rosemary_launch_interceptor, stud_relaunch
 
 try:
     import pwd
@@ -52,7 +52,7 @@ from .linux_clients import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
 
 import contextlib
@@ -1430,6 +1430,63 @@ def _launch_rosemary_command(installation: LinuxClientInstallation, command: lis
     )
 
 
+def relaunch_rosemary_with_proxy_env(  # ruff: ignore[too-many-return-statements]
+    proxy_url: str,
+    cancel_event: threading.Event,
+    source_exe_path: Path | None,
+    *,
+    before_launch: Callable[[], None] | None = None,
+) -> bool:
+    """Replay one verified direct/Quadra Player with its original launch inputs."""
+    installation = get_selected_linux_client_installation()
+    if _active_rosemary_proxy_url != proxy_url or cancel_event.is_set():
+        return False
+    if (
+        installation is None
+        or installation.client.runtime != 'rosemary'
+        or installation.stud_managed
+        or installation.app_bundle is None
+    ):
+        return False
+    bundle = installation.app_bundle
+    expected = bundle / 'Contents/MacOS/RobloxPlayer'
+    if source_exe_path is not None and source_exe_path.resolve() != expected.resolve():
+        return False
+    sessions = [
+        item for item in running_rosemary_players(proc_root=PROC_ROOT) if item.bundle == bundle
+    ]
+    if len(sessions) != 1:
+        log_buffer.log('Launcher', 'Rosemary replay requires exactly one verified Player')
+        return False
+    session = sessions[0]
+    snapshot = rosemary_launch_interceptor.capture_rosemary_launch(session, proc_root=PROC_ROOT)
+    if snapshot is None:
+        log_buffer.log('Launcher', 'Rosemary replay refused: original launch could not be captured')
+        return False
+    if snapshot.env.get('FLEASION_ROSEMARY_ENV_REPLAY') == '1':
+        log_buffer.log('Launcher', 'Rosemary replay refused: Player already replayed')
+        return False
+    if not rosemary_launch_interceptor.replay_rosemary_launch(
+        snapshot, proxy_url=proxy_url, proxy_environment=rosemary_proxy_environment(),
+        proc_root=PROC_ROOT, stop=cancel_event, before_launch=before_launch,
+    ):
+        return False
+    # Do not assign ownership to the outgoing generation or an unproxied replacement
+    deadline = time.monotonic() + 10.0
+    while not cancel_event.is_set() and time.monotonic() < deadline:
+        current = [
+            item for item in running_rosemary_players(proc_root=PROC_ROOT) if item.bundle == bundle
+        ]
+        if (
+            len(current) == 1 and current[0] != session
+            and running_rosemary_proxy_status(proxy_url) == 'configured'
+        ):
+            return True
+        cancel_event.wait(0.1)
+    log_buffer.log('Launcher', 'Rosemary replay did not produce a verified proxied Player')
+    return False
+
+
 def relaunch_stud_with_proxy_env(  # ruff: ignore[too-many-return-statements]
     proxy_url: str,
     target: str | None,
@@ -1675,7 +1732,7 @@ def _rosemary_proxy_environment(
         'no_proxy': bypass,
         'ROSEMARY_ENVIRON': '\n'.join(
             (
-                os.environ.get('ROSEMARY_ENVIRON', ''),
+                '' if proxy_only else os.environ.get('ROSEMARY_ENVIRON', ''),
                 'HTTP_PROXY',
                 'HTTPS_PROXY',
                 'ALL_PROXY',

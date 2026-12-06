@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Callable, cast
+from typing import Callable, cast
+
+import pytest
 
 from fleasion.app import roblox_launch, roblox_monitor
 from fleasion.config.manager import ConfigManager
@@ -12,9 +15,6 @@ from fleasion.proxy.env_lifecycle import EnvProxyLifecycleController
 from fleasion.proxy.master import ProxyMaster
 from fleasion.utils import platform_linux
 from fleasion.utils.linux_clients import ROSEMARY_CLIENT, LinuxClientInstallation
-
-if TYPE_CHECKING:
-    import pytest
 
 PROXY = 'http://127.0.0.1:58443'
 
@@ -113,10 +113,16 @@ def test_unproxied_existing_stud_receives_fleasion_uri_after_relaunch(
     assert calls == [(executable, target)]
 
 
-def test_auto_switch_to_externally_launched_stud_relaunches_with_proxy(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize('stud_managed', [True, False])
+def test_auto_switch_to_externally_launched_rosemary_relaunches_with_proxy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stud_managed: bool,
 ) -> None:
     installation = _stud(tmp_path)
+    if not stud_managed:
+        installation = replace(
+            installation, stud_managed=False, stud_command=(), quadra_launcher=True,
+            app_bundle=tmp_path / '.local/share/quadra/roblox/RobloxPlayer.app',
+        )
     events: list[str] = []
     player_exe = installation.app_bundle / 'Contents/MacOS/RobloxPlayer' if installation.app_bundle else None
 
@@ -140,6 +146,10 @@ def test_auto_switch_to_externally_launched_stud_relaunches_with_proxy(
         def roblox_env_proxy_url(self) -> str:
             return PROXY
 
+        def set_roblox_player_running(self, running: bool) -> None:
+            assert running
+            events.append('running')
+
     class Lifecycle:
         operation_in_progress = False
 
@@ -149,6 +159,11 @@ def test_auto_switch_to_externally_launched_stud_relaunches_with_proxy(
         def handle_player_launch(self, path: Path | None) -> bool:
             assert path == player_exe
             events.append('relaunch')
+            return True
+
+        def handle_adopted_player_launch(self, path: Path | None) -> bool:
+            assert path == player_exe
+            events.append('verify-and-relaunch')
             return True
 
     config = cast('ConfigManager', SimpleNamespace(
@@ -169,7 +184,12 @@ def test_auto_switch_to_externally_launched_stud_relaunches_with_proxy(
     monkeypatch.setattr(roblox_monitor, 'get_roblox_player_exe_path', lambda: player_exe)
     monkeypatch.setattr(roblox_monitor, 'run_in_thread', _immediately)
     monkeypatch.setattr(platform_linux, 'running_rosemary_proxy_status', missing)
-    assert not monitor._sync_linux_auto_proxy_client()  # pyright: ignore[reportPrivateUsage]
-    assert events == ['old-owner-released', 'stop', 'start', 'relaunch']
-    assert monitor._suppress_next_player_exit_cache_delete  # pyright: ignore[reportPrivateUsage]
+    result = monitor._sync_linux_auto_proxy_client()  # pyright: ignore[reportPrivateUsage]
+    if stud_managed:
+        assert not result
+        assert events == ['old-owner-released', 'stop', 'start', 'relaunch']
+        assert monitor._suppress_next_player_exit_cache_delete  # pyright: ignore[reportPrivateUsage]
+    else:
+        assert result
+        assert events == ['old-owner-released', 'stop', 'start', 'running', 'verify-and-relaunch']
     monitor.stop()

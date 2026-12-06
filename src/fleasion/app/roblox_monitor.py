@@ -50,7 +50,10 @@ from fleasion.utils.platform_linux import (
     selected_linux_client_app_id,
     selected_linux_client_display_name,
 )
-from fleasion.utils.rosemary_launch_interceptor import RosemaryLaunchInterceptor
+from fleasion.utils.rosemary_launch_interceptor import (
+    RosemaryLaunchInterceptor,
+    RosemaryLaunchSnapshot,
+)
 from fleasion.utils.sober_launch_replay import (
     SoberLaunchSnapshot,
     capture_sober_launch,
@@ -157,6 +160,7 @@ class RobloxExitMonitor(QObject):
                 is_armed=self._rosemary_uri_interception_armed,
                 proxy_url=proxy_master.roblox_env_proxy_url,
                 proxy_environment=rosemary_proxy_environment,
+                on_unproxied=self._handle_rosemary_unproxied if env_lifecycle is not None else None,
             )
             self._rosemary_launch_interceptor.start()
             self._mocktail_launch_interceptor = MocktailLaunchInterceptor(
@@ -265,6 +269,18 @@ class RobloxExitMonitor(QObject):
         ):
             return False
         return master.wait_for_env_proxy_ready(timeout=0.0)
+
+    def _handle_rosemary_unproxied(self, snapshot: RosemaryLaunchSnapshot) -> bool:
+        """Serialize fast Rosemary interception with the ordinary Player lifecycle."""
+        lifecycle = self.env_lifecycle
+        if lifecycle is None or not self._rosemary_uri_interception_armed():
+            return False
+        selected = get_selected_linux_client_installation()
+        if selected is None or selected.app_bundle != snapshot.session.bundle:
+            return False
+        return lifecycle.handle_adopted_player_launch(
+            snapshot.session.bundle / 'Contents/MacOS/RobloxPlayer'
+        )
 
     def _note_mocktail_replay(self) -> None:
         """Skip automatic cache deletion during deliberate Player replacement."""
@@ -738,6 +754,9 @@ class RobloxExitMonitor(QObject):
             proxy.set_roblox_player_running(player_running)
         if self._mod_manager is not None:
             self._mod_manager.refresh_roblox_dirs(reapply_if_changed=True)
+        if selected.key == 'rosemary' and lifecycle is not None:
+            run_in_thread(lifecycle.handle_adopted_player_launch)(get_roblox_player_exe_path())
+            return True
         log_buffer.log(
             'Launcher',
             f'Auto Env Proxy now targets {selected.display_name}; relaunch an '

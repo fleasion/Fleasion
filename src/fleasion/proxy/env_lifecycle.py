@@ -101,6 +101,7 @@ class EnvProxyLifecycleController:
         )
         self._intentional_exit_window: tuple[float, float | None] | None = None
         self._shutting_down = False
+        self._rosemary_relaunch_attempted: _PlayerIdentity | None = None
 
     @property
     def owns_player(self) -> bool:
@@ -352,15 +353,7 @@ class EnvProxyLifecycleController:
                 self._proxy_master.roblox_env_proxy_url()
             )
             if status != 'configured':
-                self._mark_owned(owned=False)
-                log_buffer.log(
-                    'Launcher',
-                    'Rosemary Player does not have verified Fleasion Env Proxy '
-                    f'routing ({status}); no interception ownership assigned. '
-                    'Launch Player through Fleasion or use Hosts File routing. '
-                    'The running Player will not be restarted automatically.',
-                )
-                return False
+                return self._relaunch_unproxied_rosemary(current_exe, status)
 
         self._mark_owned(owned=True)
         if prepared.get('splice'):
@@ -381,6 +374,23 @@ class EnvProxyLifecycleController:
         # process starts with the prepared CA.
         gdk_repair_relaunch = _is_gdk_repair_path(Path(current_exe))
         return self._monitor_owned_player(Path(current_exe), relaunch_on_repair=gdk_repair_relaunch)
+
+    def _relaunch_unproxied_rosemary(self, current_exe: Path, status: str) -> bool:
+        self._mark_owned(owned=False)
+        identity = self._get_player_identity()
+        if status != 'missing' or identity is None or not self._enabled():
+            log_buffer.log(
+                'Launcher', f'Rosemary Env Proxy routing could not be verified ({status})'
+            )
+            return False
+        if identity == self._rosemary_relaunch_attempted:
+            return False
+        self._rosemary_relaunch_attempted = identity
+        log_buffer.log('Launcher', 'Rosemary Player lacks Env Proxy routing; replaying launch')
+        relaunched = self._handle_player_launch(current_exe, None, player_already_stopped=False)
+        if not relaunched:
+            log_buffer.log('Launcher', 'Rosemary Env Proxy relaunch or verification failed')
+        return relaunched
 
     def _monitor_owned_player(
         self,

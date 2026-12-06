@@ -214,6 +214,16 @@ def create_env_proxy_lifecycle(
                 return platform_linux.relaunch_stud_with_proxy_env(
                     proxy_url, target, cancel_event, source_exe_path, player_already_stopped
                 )
+            if (
+                selected is not None
+                and selected.client.runtime == 'rosemary'
+                and target is None
+                and not player_already_stopped
+            ):
+                return platform_linux.relaunch_rosemary_with_proxy_env(
+                    proxy_url, cancel_event, source_exe_path,
+                    before_launch=proxy_master.rearm_custom_fflag_delivery_for_player_launch,
+                )
             log_buffer.log(
                 'Launcher',
                 'Linux client Env Proxy is supplied by the client launcher; '
