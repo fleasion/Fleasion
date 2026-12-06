@@ -158,7 +158,8 @@ jobs:
             nm -g "$binary" | grep -E ' _rosemary_checked_realloc$'
           fi
           otool -L "$binary"
-          # The packaged executable must not depend on the CI runner's SDL3 dylib
+          # Rosemary dlopens SDL3; Fleasion.app bundles a verified universal copy
+          # The pinned executable must not link against the CI runner's Homebrew copy
           if otool -L "$binary" | grep -E 'libSDL3|SDL3\.framework'; then
             echo 'Unexpected SDL3 runtime dependency: bundle is not self-contained'
             exit 1

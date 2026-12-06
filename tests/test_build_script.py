@@ -474,6 +474,9 @@ def test_universal_verification_ignores_helper_symlink_targets(
         *,
         executable: bool = False,
     ) -> Path:
+        if relative_path == 'rosemary-libs/libSDL3.dylib':
+            assert not executable
+            return frameworks / relative_path
         assert executable
         return helper_paths[relative_path]
 

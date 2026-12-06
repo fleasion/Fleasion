@@ -160,6 +160,44 @@ jobs:
       - name: Build package
         run: uv run build
 
+      - name: Verify self-contained Rosemary SDL3 on macOS
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          app="$(find dist -maxdepth 1 -type d -name 'Fleasion-v*.app' -print -quit)"
+          test -n "$app"
+          sdl3="$(find "$app/Contents/Frameworks" -path '*/rosemary-libs/libSDL3.dylib' -type f -print -quit)"
+          test -f "$sdl3"
+          test -f "${sdl3%/*}/default.metallib"
+          test -f "${sdl3%/*}/LICENSE-SDL3.txt"
+          lipo "$sdl3" -verify_arch arm64 x86_64
+          codesign --verify --strict --deep "$app"
+          cat > "$RUNNER_TEMP/fleasion-sdl3-smoke.c" <<'C'
+          #include <dlfcn.h>
+          #include <stdio.h>
+          int main(void) {
+              void *library = dlopen("libSDL3.dylib", RTLD_NOW);
+              if (!library) {
+                  fprintf(stderr, "Bundled SDL3 could not load: %s\n", dlerror());
+                  return 1;
+              }
+              if (!dlsym(library, "SDL_GetVersion")) {
+                  fprintf(stderr, "Bundled SDL3 has no SDL_GetVersion symbol\n");
+                  return 2;
+              }
+              dlclose(library);
+              return 0;
+          }
+          C
+          xcrun clang -arch arm64 -arch x86_64 -o "$RUNNER_TEMP/fleasion-sdl3-smoke" \
+            "$RUNNER_TEMP/fleasion-sdl3-smoke.c"
+          # An empty environment rules out the runner's Homebrew libraries
+          for arch in arm64 x86_64; do
+            /usr/bin/arch "-$arch" /usr/bin/env -i \
+              DYLD_LIBRARY_PATH="${sdl3%/*}" "$RUNNER_TEMP/fleasion-sdl3-smoke"
+          done
+
       - name: Verify Windows runtime payload
         if: runner.os == 'Windows'
         shell: pwsh

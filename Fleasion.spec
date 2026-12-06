@@ -382,6 +382,23 @@ if sys.platform == 'win32':
     # win32 extensions (pywin32) - needed for .ROBLOSECURITY cookie decryption
     hiddenimports.extend(_WINDOWS_HIDDEN_IMPORTS)
 elif sys.platform == 'darwin':
+    # Rosemary loads SDL3 with dlopen instead of a link-time dependency
+    # Bundle an independently verified universal dylib in Fleasion.app
+    from fleasion.scripts.macos_sdl3 import (  # noqa: PLC0415
+        SDL3_LICENSE_NAME,
+        SDL3_LIBRARY_NAME,
+        SDL3_METALLIB_NAME,
+        SDL3_STAGING_DIR,
+        verified_payload,
+    )
+
+    if not verified_payload():
+        msg = 'Missing verified SDL3 runtime; build Fleasion using uv run build'
+        raise SystemExit(msg)
+    binaries.append((str(SDL3_STAGING_DIR / SDL3_LIBRARY_NAME), 'rosemary-libs'))
+    datas.extend((str(SDL3_STAGING_DIR / filename), 'rosemary-libs') for filename in (
+        SDL3_LICENSE_NAME, SDL3_METALLIB_NAME,
+    ))
     _build_macos_helper(_macos_target_arch)
     _wanted_macos_helpers = (
         [_bundled_macos_helpers[_macos_target_arch]]

@@ -390,6 +390,11 @@ def _external_rosemary_environment() -> dict[str, str]:
             'QML2_IMPORT_PATH',
             'QT_QPA_PLATFORM_PLUGIN_PATH',
             'QT_QPA_FONTDIR',
+            'DYLD_LIBRARY_PATH',
+            'DYLD_FALLBACK_LIBRARY_PATH',
+            'DYLD_INSERT_LIBRARIES',
+            'DYLD_FRAMEWORK_PATH',
+            'DYLD_FALLBACK_FRAMEWORK_PATH',
         }:
             env.pop(name, None)
     return env
@@ -447,8 +452,24 @@ def ensure_managed_prefix(
         raise ManagedLaunchError(msg)
 
 
+def _bundled_sdl3_directory() -> Path | None:
+    """Find Fleasion's private SDL3 runtime, never a user's Homebrew installation."""
+    if not getattr(sys, 'frozen', False):
+        return None
+    root = getattr(sys, '_MEIPASS', None)
+    directory = Path(root) / 'rosemary-libs' if isinstance(root, str) else None
+    if directory is None or not (directory / 'libSDL3.dylib').is_file():
+        msg = 'Fleasion macOS package is missing its bundled SDL3 runtime; reinstall a complete Fleasion app'
+        raise ManagedLaunchError(msg)
+    return directory
+
+
 def _rosemary_environment(proxy_url: str | None, *, runtime_executable: Path) -> dict[str, str]:
     env = _external_rosemary_environment()
+    sdl3_directory = _bundled_sdl3_directory()
+    if sdl3_directory is not None:
+        # Upstream Rosemary dlopens libSDL3.dylib by basename
+        env['DYLD_LIBRARY_PATH'] = str(sdl3_directory)
     # Never inherit unrelated host proxy settings into the managed guest
     for name in (*_proxy_environment('').keys(), 'ROSEMARY_ENVIRON'):
         env.pop(name, None)
@@ -558,6 +579,7 @@ def launch_managed(
     if macos_rosemary_memory.active_session() is not None:
         msg = 'Roblox is already running through Fleasion-managed Rosemary'
         raise ManagedLaunchError(msg)
+    _bundled_sdl3_directory()
     if announce:
         announce('Verifying the pinned Rosemary runtime...')
     selected = macos_rosemary_updates.selected_build()

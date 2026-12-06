@@ -17,6 +17,7 @@ import urllib.request
 from functools import cached_property
 from pathlib import Path
 
+from fleasion.scripts.macos_sdl3 import prepare_vendored_sdl3
 from fleasion.version import build_artifact_version, read_project_version
 
 log = logging.getLogger(__name__)
@@ -231,6 +232,12 @@ class MacOSBuilder:
         self._require_payload(
             app_path, '_sounddevice_data/portaudio-binaries/libportaudio.dylib', build_label
         )
+        for payload in (
+            'rosemary-libs/libSDL3.dylib',
+            'rosemary-libs/default.metallib',
+            'rosemary-libs/LICENSE-SDL3.txt',
+        ):
+            self._require_payload(app_path, payload, build_label)
         soundfile_payloads = (
             '_soundfile_data/libsndfile_arm64.dylib',
             '_soundfile_data/libsndfile_x86_64.dylib',
@@ -252,6 +259,8 @@ class MacOSBuilder:
         self._require_architectures(
             app_path / 'Contents/MacOS' / self.executable_name, 'arm64', 'x86_64'
         )
+        sdl3 = self._require_payload(app_path, 'rosemary-libs/libSDL3.dylib', 'Universal app')
+        self._require_architectures(sdl3, 'arm64', 'x86_64')
         arm_helper = self._require_payload(
             app_path, f'{_HELPER_NAME}-arm64', 'Universal app', executable=True
         )
@@ -464,6 +473,8 @@ class MacOSBuilder:
         self._require_architectures(
             self.app_path / 'Contents/MacOS' / self.executable_name, architecture
         )
+        sdl3 = self._require_payload(self.app_path, 'rosemary-libs/libSDL3.dylib', build_label)
+        self._require_architectures(sdl3, architecture)
         helper = self._require_payload(
             self.app_path, f'{_HELPER_NAME}-{architecture}', build_label, executable=True
         )
@@ -611,6 +622,8 @@ class MacOSBuilder:
             )
             raise RuntimeError(msg)
 
+        # Ship the SDL3 runtime Rosemary loads dynamically, even on stock macOS
+        prepare_vendored_sdl3()
         if self.target_architecture in {'arm64', 'x86_64'}:
             if self.target_architecture == 'arm64':
                 self._build_arm64()
