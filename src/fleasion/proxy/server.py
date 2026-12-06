@@ -3876,6 +3876,10 @@ class FleasionProxy:
                     if host == ASSET_DELIVERY_HOST
                     else ({}, set(), {}, {})
                 )
+                if host == ASSET_DELIVERY_HOST and self._asset_trace.enabled:
+                    self._asset_trace.rule_state(
+                        replacements_tuple, self.texture_stripper.config_manager.enabled_configs
+                    )
                 batch_requires_hooks = is_batch and (
                     any(replacements_tuple)
                     or self.texture_stripper.has_filtered_replacements()

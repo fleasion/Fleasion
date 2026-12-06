@@ -37,6 +37,121 @@ def test_trace_disabled_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
     trace.cdn('fts.rbxcdn.com', '/redacted-hash?auth=secret', 'local')
 
 
+def test_rule_state_reports_effective_maps_and_changes_only_when_needed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    trace, events = _capture(monkeypatch)
+    initial: ReplacementMaps = ({}, {98765, 12345}, {}, {})
+    trace.rule_state(initial, ['Default'])
+    assert 'rule_state enabled_configs=["Default"] enabled_config_count=1' in events[-1]
+    assert 'removals=2' in events[-1]
+    assert 'removal_keys_sample=12345,98765' in events[-1]
+    assert 'id_replacements=0' in events[-1]
+    count = len(events)
+    trace.rule_state(initial, ['Default'])
+    assert len(events) == count
+    # The GUI can enable another config even if the resolved maps stay identical
+    trace.rule_state(initial, ['Default', 'Extra'])
+    assert len(events) == count + 1
+    assert 'enabled_config_count=2' in events[-1]
+    # A map rebuild must be observable even when its contents have same cardinality
+    updated: ReplacementMaps = ({}, {54321, 12345}, {}, {})
+    trace.rule_state(updated, ['Default', 'Extra'])
+    assert 'removal_keys_sample=12345,54321' in events[-1]
+    assert 'removal_keys_sample=12345,98765' not in events[-1]
+
+
+def test_rule_state_diagnoses_empty_maps_and_bounds_user_config_names(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    trace, events = _capture(monkeypatch)
+    empty: ReplacementMaps = ({}, set(), {}, {})
+    names = ['Default', 'test\nnewline', 'X' * 400, *[f'config-{x}' for x in range(9)]]
+    trace.rule_state(empty, names)
+    entry = events[-1]
+    assert 'enabled_config_count=12' in entry
+    assert 'enabled_configs=["Default", "test\\nnewline"' in entry
+    assert 'X' * 64 in entry and 'X' * 65 not in entry
+    assert 'config-8' not in entry
+    assert 'removals=0' in entry and 'removal_keys_sample=none' in entry
+    assert '\n' not in entry
+    trace.rule_state(empty, names)
+    assert len(events) == 2
+
+
+def test_rule_state_reappears_periodically_after_log_rotation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = [120.0]
+    monkeypatch.setattr(asset_trace.time, 'monotonic', lambda: clock[0])
+    trace, events = _capture(monkeypatch)
+    maps: ReplacementMaps = ({}, {98765}, {}, {})
+    trace.rule_state(maps, ['Default'])
+    assert 'reason=initial' in events[-1]
+    clock[0] += 59.0
+    trace.rule_state(maps, ['Default'])
+    assert len(events) == 2
+    clock[0] += 1.1
+    trace.rule_state(maps, ['Default'])
+    assert len(events) == 3
+    assert 'reason=periodic' in events[-1]
+    clock[0] += 1.0
+    trace.rule_state(({}, {54321}, {}, {}), ['Default'])
+    assert 'reason=changed' in events[-1]
+    assert 'removal_keys_sample=54321' in events[-1]
+
+
+def test_removal_sample_is_bounded_and_does_not_log_local_paths(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    trace, events = _capture(monkeypatch)
+    targets: ReplacementMaps = (
+        {91: 111}, set(range(100, 130)), {7: 'https://private.example/auth=secret'},
+        {4: '/Users/private/file'},
+    )
+    trace.rule_state(targets, ['Default'])
+    entry = events[-1]
+    assert 'id_replacements=1 removals=30 cdn_replacements=1 local_replacements=1' in entry
+    assert 'removal_keys_omitted=18' in entry
+    assert len(entry.split('removal_keys_sample=')[1].split(' ')[0].split(',')) == 12
+    assert '/Users/private/file' not in entry
+    assert 'auth=secret' not in entry
+
+
+def test_batch_logs_bounded_observed_id_sample_with_zero_rule_matches(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    trace, events = _capture(monkeypatch)
+    maps: ReplacementMaps = ({}, {99999}, {}, {})
+    original = json.dumps([
+        {'assetId': asset_id, 'secret': f'ticket-{asset_id}'}
+        for asset_id in range(1_000_000, 1_000_030)
+    ]).encode()
+    trace.rule_state(maps, ['Default'])
+    trace.batch(original, original, maps)
+    entry = events[-1]
+    assert 'items=30 forwarded_items=30 id_swaps=0 target_count=0 target_ids=none' in entry
+    assert 'observed_ids_sample=1000000,1000001,1000002,1000003,1000004,1000005,1000006,1000007' in entry
+    assert '1000008' not in entry
+    assert 'ticket-' not in entry
+    huge_id = '9' * 200
+    trace.batch(json.dumps([{'assetId': huge_id}]).encode(), b'[]', maps)
+    assert 'observed_ids_sample=none' in events[-1]
+    assert huge_id not in events[-1]
+    matched = json.dumps([{'assetId': 99999}, {'assetId': 22222}]).encode()
+    forwarded = json.dumps([{'assetId': 22222}]).encode()
+    trace.batch(matched, forwarded, maps)
+    assert 'target_count=1 target_ids=99999' in events[-1]
+    assert 'observed_ids_sample=99999,22222' in events[-1]
+
+
+def test_rule_state_disabled_emits_no_diagnostics(monkeypatch: pytest.MonkeyPatch) -> None:
+    trace, events = _capture(monkeypatch)
+    trace.enabled = False
+    trace.rule_state(({}, {1, 2}, {}, {}), ['Default'])
+    assert len(events) == 1
+
+
 def test_direct_request_reports_unhandled_exact_replacement_without_tokens(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -21,6 +21,11 @@ _ASSET_HOST = 'assetdelivery.roblox.com'
 _CDN_HOSTS = frozenset({'fts.rbxcdn.com', 'contentdelivery.roblox.com'})
 _RECENT_CDN_LIMIT = 8192
 _RECENT_CDN_TTL_SECONDS = 15 * 60
+_MAX_OBSERVED_IDS_PER_BATCH = 8
+_MAX_REMOVAL_KEYS = 12
+_MAX_CONFIG_NAMES = 8
+_MAX_CONFIG_NAME_LENGTH = 64
+_RULE_STATE_INTERVAL_SECONDS = 60.0
 
 
 class AssetTrace:
@@ -34,13 +39,50 @@ class AssetTrace:
         )
         self._start = time.monotonic()
         self._recent_cdn: OrderedDict[str, tuple[float, str]] = OrderedDict()
+        self._last_rule_maps: ReplacementMaps | None = None
+        self._last_config_names: tuple[str, ...] = ()
+        self._last_rule_state_at: float | None = None
         if self.enabled:
-            self._emit('started schema=1 cdn_paths=hashed query_strings=omitted')
+            self._emit('started schema=2 cdn_paths=hashed query_strings=omitted')
 
     def _emit(self, message: str) -> None:
         if self.enabled:
             elapsed_ms = int((time.monotonic() - self._start) * 1000)
             log_buffer.log('AssetTrace', f't_ms={elapsed_ms} {message}')
+
+    def rule_state(self, replacements: ReplacementMaps, enabled_configs: list[str]) -> None:
+        """Report effective replacement-map counts once per configuration change."""
+        if not self.enabled:
+            return
+        configs = tuple(enabled_configs)
+        unchanged = self._last_rule_maps is replacements and self._last_config_names == configs
+        now = time.monotonic()
+        if (
+            unchanged
+            and self._last_rule_state_at is not None
+            and now - self._last_rule_state_at < _RULE_STATE_INTERVAL_SECONDS
+        ):
+            return
+        reason = (
+            'initial' if self._last_rule_state_at is None
+            else 'periodic' if unchanged
+            else 'changed'
+        )
+        self._last_rule_maps = replacements
+        self._last_config_names = configs
+        self._last_rule_state_at = now
+        removals = replacements[1]
+        sample = sorted(str(key)[:64] for key in removals)[:_MAX_REMOVAL_KEYS]
+        config_sample = [name[:_MAX_CONFIG_NAME_LENGTH] for name in configs[:_MAX_CONFIG_NAMES]]
+        self._emit(
+            f'rule_state enabled_configs={json.dumps(config_sample, ensure_ascii=True)} '
+            f'enabled_config_count={len(configs)} id_replacements={len(replacements[0])} '
+            f'removals={len(removals)} cdn_replacements={len(replacements[2])} '
+            f'local_replacements={len(replacements[3])} '
+            f'removal_keys_sample={",".join(sample) if sample else "none"} '
+            f'removal_keys_omitted={max(0, len(removals) - len(sample))} '
+            f'reason={reason}'
+        )
 
     @staticmethod
     def _path_key(host: str, path: str) -> str:
@@ -107,12 +149,24 @@ class AssetTrace:
             set(replacements[0]) | replacements[1] | set(replacements[2]) | set(replacements[3])
         )
         targets: list[str] = []
+        observed_ids: list[str] = []
+        observed_set: set[str] = set()
         for entry in before_items:
             if not isinstance(entry, dict):
                 continue
             aid = cast('dict[str, object]', entry).get('assetId')
             if not isinstance(aid, int | str) or isinstance(aid, bool):
                 continue
+            number = str(aid)
+            if (
+                number.isascii()
+                and number.isdigit()
+                and len(number) <= 20
+                and len(observed_ids) < _MAX_OBSERVED_IDS_PER_BATCH
+                and number not in observed_set
+            ):
+                observed_ids.append(number)
+                observed_set.add(number)
             normalized_id = int(aid) if str(aid).isascii() and str(aid).isdigit() else aid
             if (
                 (aid in all_keys or normalized_id in all_keys)
@@ -134,7 +188,8 @@ class AssetTrace:
         self._emit(
             f'batch_request items={len(before_items)} forwarded_items={len(after_items)} '
             f'id_swaps={swaps} target_count={len(targets)} '
-            f'target_ids={",".join(targets[:24]) if targets else "none"}'
+            f'target_ids={",".join(targets[:24]) if targets else "none"} '
+            f'observed_ids_sample={",".join(observed_ids) if observed_ids else "none"}'
         )
 
     def cdn(

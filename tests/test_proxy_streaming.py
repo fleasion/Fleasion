@@ -10,11 +10,15 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 
+from fleasion.proxy import asset_trace
 from fleasion.proxy.addons.texture_stripper import TextureStripper
+from fleasion.proxy.asset_trace import AssetTrace
 from fleasion.proxy.server import FleasionProxy
 from fleasion.proxy.upstream import UpstreamConnectResult
 
 if TYPE_CHECKING:
+    import pytest
+
     from fleasion.config.manager import ConfigManager
     from fleasion.proxy.addons.cache_scraper import CacheScraper
 
@@ -36,13 +40,17 @@ async def _cdn_session(
     request: bytes | None = None,
     replacements: tuple[dict[int, int], set[int], dict[int, str], dict[int, str]] | None = None,
     observed: list[TextureStripper] | None = None,
+    trace: AssetTrace | None = None,
 ) -> AsyncGenerator[tuple[asyncio.StreamReader, asyncio.StreamWriter]]:
     TextureStripper.reset_routes()
     def replacement_maps() -> tuple[dict[int, int], set[int], dict[int, str], dict[int, str]]:
         return replacements if replacements is not None else _empty_replacements()
 
     stripper = TextureStripper(
-        cast('ConfigManager', SimpleNamespace(get_all_replacements=replacement_maps))
+        cast(
+            'ConfigManager',
+            SimpleNamespace(get_all_replacements=replacement_maps, enabled_configs=['Default']),
+        )
     )
     if observed is not None:
         observed.append(stripper)
@@ -65,6 +73,8 @@ async def _cdn_session(
         tls_splice=True,
         intercept_hosts={host},
     )
+    if trace is not None:
+        setattr(proxy, '_asset_trace', trace)
     upstream_server = await asyncio.start_server(upstream_handler, '127.0.0.1', 0)
     upstream_port = upstream_server.sockets[0].getsockname()[1]
     sessions: set[asyncio.Task[None]] = set()
@@ -117,6 +127,46 @@ async def _cdn_session(
         await upstream_server.wait_closed()
         await proxy.stop()
         TextureStripper.reset_routes()
+
+
+def test_asset_trace_rule_summary_is_wired_into_real_proxy_session(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    events: list[str] = []
+
+    def record(category: str, message: str) -> None:
+        if category == 'AssetTrace':
+            events.append(message)
+
+    monkeypatch.setattr(asset_trace.log_buffer, 'log', record)
+
+    async def run() -> None:
+        async def upstream(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+            await reader.readuntil(_HEADERS_END)
+            writer.write(
+                b'HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok'
+            )
+            await writer.drain()
+            writer.close()
+            await writer.wait_closed()
+
+        async with _cdn_session(
+            upstream,
+            host='assetdelivery.roblox.com',
+            request=(
+                b'GET /v1/asset/?id=98765 HTTP/1.1\r\n'
+                b'Host: assetdelivery.roblox.com\r\nConnection: close\r\n\r\n'
+            ),
+            replacements=({}, {98765}, {}, {}),
+            trace=AssetTrace(enabled=True),
+        ) as (reader, _writer):
+            response = await asyncio.wait_for(reader.read(), timeout=3)
+            assert response.endswith(b'ok')
+
+    asyncio.run(run())
+    assert any('rule_state enabled_configs=["Default"]' in event for event in events)
+    assert any('removals=1' in event and 'removal_keys_sample=98765' in event for event in events)
+    assert any('removal_bypassed=True' in event and 'asset_id=98765' in event for event in events)
 
 
 def test_unchanged_cdn_body_arrives_before_upstream_completion() -> None:
