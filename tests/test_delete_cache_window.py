@@ -7,10 +7,8 @@ import pytest
 
 pytest.importorskip('PySide6')
 
-from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QTextEdit
 
-from fleasion.gui import delete_cache as delete_cache_module
 from fleasion.gui.delete_cache import DeleteCacheWindow
 
 
@@ -98,34 +96,3 @@ def test_delete_cache_window_keepalive_waits_for_worker_and_dialog(
 
     dialog.deleteLater()
     qt_app.processEvents()
-
-
-class _LearnedIndex:
-    def __init__(self) -> None:
-        self.forgotten = 0
-
-    def forget_locations(self) -> int:
-        self.forgotten += 1
-        return 3
-
-
-def _no_wait(_seconds: float) -> None:
-    pass
-
-
-def test_manual_clear_forgets_learned_cdn_files(
-    qt_app: QApplication, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    index = _LearnedIndex()
-    monkeypatch.setattr(delete_cache_module, 'delete_cache', lambda: ['Cache deleted successfully'])
-    monkeypatch.setattr(delete_cache_module, 'shared_learned_locations', lambda: index)
-    monkeypatch.setattr(delete_cache_module.time, 'sleep', _no_wait)
-
-    dialog = DeleteCacheWindow()
-    for _ in range(200):
-        if dialog.__dict__.get('_worker_done'):
-            break
-        QTest.qWait(5)
-    dialog.close()
-    qt_app.processEvents()
-    assert index.forgotten == 1

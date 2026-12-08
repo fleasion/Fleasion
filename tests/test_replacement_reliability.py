@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import gzip
 import json
 import re
 import socket
@@ -362,55 +363,135 @@ _V3_NOT_FOUND: dict[str, object] = {
 def test_proxy_answers_removed_v3_entries_in_v3_schema(tmp_path: Path) -> None:
     config = _Config(removals={10, 11})
     stripper = _stripper(config)
-    arm_location = f'https://{_CDN_HOST}/arm-hash'
     upstream = _upstream_json(
         {
             'assets': [
-                {'requestId': 'keep', 'assetId': 12, 'assetTypeId': 4, 'location': _ORIGINAL},
-                {'requestId': 'arm', 'assetId': 10, 'assetTypeId': 4, 'location': arm_location},
+                {'requestId': 'keep', 'assetId': 12, 'assetTypeId': 4, 'location': _ORIGINAL}
             ],
             'meta': 'kept',
         }
     )
     harness = _Harness(tmp_path, stripper, upstream)
-    removed_arm = {
-        'requestId': 'arm',
-        'assetId': 10,
-        'assetTypeId': 0,
-        'errors': [_V3_NOT_FOUND],
-    }
 
     async def run() -> None:
         await harness.start()
         try:
-            # Removed entries still go upstream after the routed ones, so the
-            # client's own file is learned, but are answered as not found
+            # Partly removed: the forwarded batch omits the removed entries
             body = json.dumps(
-                {'assets': [_v3_entry('arm', 10), _v3_entry('keep', 12), _v3_entry('arm2', 11)]}
+                {'assets': [_v3_entry('keep', 12), _v3_entry('arm', 10), _v3_entry('arm2', 11)]}
             ).encode()
             response = await harness.request('POST', '/v3/assets/batch', body)
             assert response.startswith(b'HTTP/1.1 200')
             sent = bytes(harness.upstream_writes[0].data).partition(b'\r\n\r\n')[2]
-            assert [a['requestId'] for a in json.loads(sent)['assets']] == ['keep', 'arm', 'arm2']
-            assert b'arm-hash' not in response
+            assert [a['requestId'] for a in json.loads(sent)['assets']] == ['keep']
             data = cast('dict[str, object]', json.loads(response.partition(b'\r\n\r\n')[2]))
             assert data['meta'] == 'kept'
             assets = cast('list[dict[str, object]]', data['assets'])
             assert [a['requestId'] for a in assets] == ['keep', 'arm', 'arm2']
-            assert assets[1] == removed_arm
-            assert assets[2]['errors'] == [_V3_NOT_FOUND]
+            assert assets[1] == {
+                'requestId': 'arm',
+                'assetId': 10,
+                'assetTypeId': 0,
+                'errors': [_V3_NOT_FOUND],
+            }
 
-            # Fully removed batches are answered the same way
+            # Fully removed: answered locally without contacting Roblox
             body = json.dumps({'assets': [_v3_entry('arm', 10)]}).encode()
             response = await harness.request('POST', '/v3/assets/batch', body)
             assert response.startswith(b'HTTP/1.1 200')
-            assert len(harness.upstream_writes) == 2
-            assert b'arm-hash' not in response
+            assert len(harness.upstream_writes) == 1
             data = cast('dict[str, object]', json.loads(response.partition(b'\r\n\r\n')[2]))
-            assets = cast('list[dict[str, object]]', data['assets'])
-            assert removed_arm in assets
+            assert data == {
+                'assets': [
+                    {
+                        'requestId': 'arm',
+                        'assetId': 10,
+                        'assetTypeId': 0,
+                        'errors': [_V3_NOT_FOUND],
+                    }
+                ]
+            }
         finally:
             await harness.proxy.stop()
+
+    asyncio.run(run())
+
+
+def _prewarm_event(name: str, data: dict[str, object]) -> bytes:
+    return f'event: {name}\ndata: {json.dumps(data)}\n\n'.encode()
+
+
+def _upstream_prewarm(*asset_ids: int) -> tuple[bytes, bytes]:
+    """Return a prewarm stream and the chunked, gzipped response carrying it."""
+    stream = (
+        _prewarm_event('bundle', {'target': {'place': {'placeId': 292439477}}})
+        + b''.join(
+            _prewarm_event(
+                'asset',
+                {'assetId': asset_id, 'assetTypeId': 4, 'location': f'https://{_CDN_HOST}/{asset_id}'},
+            )
+            for asset_id in asset_ids
+        )
+        + _prewarm_event('done', {'complete': True})
+    )
+    compressed = gzip.compress(stream)
+    chunks = b''.join(
+        f'{len(part):x}\r\n'.encode() + part + b'\r\n'
+        for part in (compressed[:40], compressed[40:])
+    )
+    response = (
+        b'HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\n'
+        b'Content-Encoding: gzip\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n'
+        + chunks
+        + b'0\r\n\r\n'
+    )
+    return stream, response
+
+
+def _http_body(response: bytes) -> tuple[str, bytes]:
+    head, _, body = response.partition(b'\r\n\r\n')
+    return head.decode().lower(), body
+
+
+@pytest.mark.usefixtures('log')
+def test_proxy_holds_rule_targets_back_from_the_prewarm(tmp_path: Path) -> None:
+    stream, upstream = _upstream_prewarm(1000010, 1000012)
+    harness = _Harness(tmp_path, _stripper(_Config(removals={1000010})), upstream)
+    request = json.dumps({'target': {'place': {'placeId': 292439477}}}).encode()
+
+    async def run() -> None:
+        await harness.start()
+        try:
+            response = await harness.request('POST', '/v3/assets/prewarm', request)
+        finally:
+            await harness.proxy.stop()
+        head, body = _http_body(response)
+        assert head.startswith('http/1.1 200')
+        assert 'content-encoding' not in head
+        assert 'text/event-stream' in head
+        assert body == stream.replace(
+            _prewarm_event(
+                'asset', {'assetId': 1000010, 'assetTypeId': 4, 'location': f'https://{_CDN_HOST}/1000010'}
+            ),
+            b'',
+        )
+
+    asyncio.run(run())
+
+
+def test_proxy_forwards_the_prewarm_untouched_without_rules(tmp_path: Path) -> None:
+    _stream, upstream = _upstream_prewarm(1000010, 1000012)
+    harness = _Harness(tmp_path, _stripper(_Config()), upstream)
+
+    async def run() -> None:
+        await harness.start()
+        try:
+            response = await harness.request('POST', '/v3/assets/prewarm', b'{}')
+        finally:
+            await harness.proxy.stop()
+        head, body = _http_body(response)
+        assert 'content-encoding: gzip' in head
+        assert body == upstream.partition(b'\r\n\r\n')[2]
 
     asyncio.run(run())
 
@@ -433,17 +514,10 @@ def test_removed_batch_entries_receive_permanent_errors() -> None:
         request, {}, config.get_all_replacements(), 'removal'
     )
     sent = outbound[0] if isinstance(outbound, tuple) else outbound
-    assert [item['requestId'] for item in json.loads(sent)] == ['keep', 'arm-left', 'arm-right']
-    # Roblox answers one removed request and omits the other
-    upstream = json.dumps(
-        [
-            {'requestId': 'keep', 'location': _ORIGINAL},
-            {'requestId': 'arm-left', 'location': f'https://{_CDN_HOST}/arm-hash'},
-        ]
-    ).encode()
+    assert [item['requestId'] for item in json.loads(sent)] == ['keep']
+    upstream = json.dumps([{'requestId': 'keep', 'location': _ORIGINAL}]).encode()
     response = stripper.process_batch_response(sent, upstream, {}, 'removal')
     assert response is not None
-    assert b'arm-hash' not in response
     items = cast('list[dict[str, object]]', json.loads(response))
     assert [item['requestId'] for item in items] == ['keep', 'arm-left', 'arm-right']
     assert items[1]['errors'] == [{**REMOVED_ASSET_ERROR, 'customErrorCode': 14}]

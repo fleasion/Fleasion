@@ -775,7 +775,6 @@ class ConfigManager:
         # Built alongside _all_replacements_cache, under the same signature
         self._filtered_replacements_cache: dict[ReplacementKey, tuple[FilteredRoute, ...]] = {}
         self._replacements_generation = 0
-        self._replacement_listeners: set[Callable[[], None]] = set()
         self.settings = self._load_settings()
         self._custom_fflag_listeners: set[Callable[[], None]] = set()
         self._notified_custom_fflag_signature = self._custom_fflag_signature()
@@ -824,23 +823,6 @@ class ConfigManager:
             self._all_replacements_cache_signature = None
             self._all_replacements_cache = None
             self._replacements_generation += 1
-            listeners = tuple(self._replacement_listeners)
-        # Callers may still hold the reentrant lock, so listeners must not block
-        for listener in listeners:
-            listener()
-
-    def subscribe_replacement_changes(self, listener: Callable[[], None]) -> None:
-        """Call ``listener`` after configs or rules change in this process.
-
-        It may run while the manager lock is held and must return quickly.
-        """
-        with self._lock:
-            self._replacement_listeners.add(listener)
-
-    def unsubscribe_replacement_changes(self, listener: Callable[[], None]) -> None:
-        """Stop notifying a retired replacement consumer."""
-        with self._lock:
-            self._replacement_listeners.discard(listener)
 
     @property
     def replacements_generation(self) -> int:

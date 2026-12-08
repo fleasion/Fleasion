@@ -116,7 +116,6 @@ from .addons import (
     TextureStripper,
     UsernameSpoofer,
 )
-from .addons.learned_locations import shared_learned_locations
 from .server import (
     ASSET_DELIVERY_HOST,
     BASE_INTERCEPT_HOSTS,
@@ -6137,12 +6136,6 @@ class ProxyMaster:
             hosts_ready_event.clear()
         if self._texture_stripper is not None:
             self._texture_stripper.reset_routes('proxy stop')
-            self.config_manager.unsubscribe_replacement_changes(
-                self._texture_stripper.schedule_prelearn
-            )
-            self._texture_stripper.cancel_prelearn()
-            shared_learned_locations().unsubscribe_forgotten(self._texture_stripper.relearn)
-        shared_learned_locations().flush()
         # Profile pictures are application-scoped, not bound to a proxy listener
         # Preserve selected-account identity and already-advertised CDN routes
         # across mode switches; final application teardown calls shutdown()
@@ -6562,11 +6555,6 @@ class ProxyMaster:
         )
 
         self._texture_stripper = TextureStripper(self.config_manager)
-        self._texture_stripper.set_learned_locations(shared_learned_locations())
-        # Learn newly enabled rule targets before the client can preload them
-        self.config_manager.subscribe_replacement_changes(self._texture_stripper.schedule_prelearn)
-        # A manual cache clear forgets learned files; learn them again right away
-        shared_learned_locations().subscribe_forgotten(self._texture_stripper.relearn)
         self._texture_stripper.set_cache_scraper(self.cache_scraper)
         self._apply_synthetic_cdn_default()
         scraper_ips = _endpoint_ip_candidates(real_endpoints)

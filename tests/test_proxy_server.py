@@ -153,13 +153,6 @@ def _discard_batch(_batch_id: str) -> None:
     pass
 
 
-def _learn_direct_response(
-    _path: str, _location: str, _body: bytes, *, handed_out: bool = True
-) -> None:
-    del handed_out
-    pass
-
-
 def _record_failure(values: list[tuple[str, str]]) -> Callable[[str, str], None]:
     def record(host: str, error: str) -> None:
         values.append((host, error))
@@ -713,8 +706,6 @@ def test_explicit_proxy_connect_upgrades_to_tls_and_serves_http(tmp_path: Path) 
                 config_manager=SimpleNamespace(get_all_replacements=_empty_replacements),
                 process_batch_request=_identity_batch_request,
                 discard_batch=_discard_batch,
-                learn_direct_response=_learn_direct_response,
-                blocks_unsolicited_cdn=False,
             ),
             cache_scraper=_cache_stub(enabled=False),
             host_certs={ASSET_DELIVERY_HOST: host_cert},

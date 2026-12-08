@@ -20,24 +20,27 @@ import struct
 import time
 import zlib
 from collections import OrderedDict
-from functools import partial
-from itertools import batched
 from pathlib import Path
-from threading import Lock, Thread, Timer
+from threading import Lock, Thread
 from typing import TYPE_CHECKING, ClassVar, Literal, Protocol, cast, overload
 from urllib.parse import parse_qsl, urlparse, urlsplit
 lazy import xml.etree.ElementTree as ET  # ruff: ignore[suspicious-xml-etree-import] - Writer only
 
 lazy from defusedxml.ElementTree import fromstring as defused_fromstring
 
-from fleasion.config.manager import ANIMATION_TYPE_KEYS
-from fleasion.proxy.addons.learned_locations import LearnedAsset, location_key
+from fleasion.config.manager import (
+    ANIMATION_TYPE_KEYS,
+    ASSET_TYPE_KEYS,
+    TEXTUREPACK_TYPE_KEY,
+    VIRTUAL_ANIMATION_KEYS,
+)
 from fleasion.proxy.addons.profile_picture_spoofer import is_pfp_route, lookup_local_image
 from fleasion.proxy.asset_delivery import (
     batch_response_locations,
     direct_asset_id,
     is_direct_asset_path,
 )
+from fleasion.proxy.asset_prewarm import filter_prewarm_stream
 from fleasion.proxy.roblox_metadata import strip_roblox_metadata
 from fleasion.utils import APP_CACHE_DIR, format_count, log_buffer
 from fleasion.utils.http import http_download_to
@@ -45,7 +48,6 @@ from fleasion.utils.json_types import (
     JsonArray as _JsonList,
     JsonObject as _JsonObject,
     JsonValue as _JsonValue,
-    as_json_array,
     as_json_object,
 )
 from fleasion.utils.replacement_filters import ALWAYS, FilteredRoute, choose_route
@@ -68,7 +70,7 @@ if TYPE_CHECKING:
     from fleasion.cache.tools.solidmodel_converter.rbxm.types import RbxDocument
     from fleasion.config.manager import ConfigManager
     from fleasion.config.types import ReplacementMaps
-    from fleasion.proxy.addons.learned_locations import LearnedLocations
+    from fleasion.proxy.asset_prewarm import PrewarmAsset
     from fleasion.utils.r15_to_r6 import JointMap, PartMap
 
 type _BuildType = int | str | None
@@ -100,31 +102,6 @@ _REMOVED_V3_ERROR: _JsonObject = {
 _REMOVAL_LOG_SAMPLE = 8
 _REMOVAL_REPEAT_LOG_SECONDS = 60.0
 _REPORTED_REMOVALS_LIMIT = 4096
-
-# Original CDN locations handed to the client this session
-_ISSUED_LOCATION_LIMIT = 65536
-# Only the asset CDN is blocked; contentdelivery may serve the URL lists themselves
-_UNSOLICITED_BLOCK_HOSTS = frozenset({'fts.rbxcdn.com'})
-_UNSOLICITED_LOG_SECONDS = 30.0
-# Rule targets looked up per run to learn their original CDN files
-_PRELEARN_LIMIT = 4096
-# Entries per V3 batch the proxy sends to learn rule targets
-_PRELEARN_BATCH_SIZE = 50
-# Seconds to wait for config edits to settle before learning new rule targets
-_PRELEARN_DEBOUNCE_SECONDS = 2.0
-# V3 per-asset errors that will not go away on a retry. INVALID_REQUEST is
-# left out: it blames the request, not the asset
-_UNAVAILABLE_V3_ERRORS = frozenset(
-    {'ASSET_NOT_FOUND', 'ASSET_VERSION_NOT_FOUND', 'NOT_FOUND', 'PERMISSION_DENIED'}
-)
-# Roblox asset IDs are signed 64-bit; larger rule keys are typos
-_MAX_ASSET_ID = 2**63 - 1
-# Batch entry fields that identify one request rather than how assets are asked for
-_TEMPLATE_EXCLUDED_FIELDS = frozenset({'assetId', 'requestId'})
-_SOLIDMODEL_TYPE_ID = 39
-_TEXTUREPACK_TYPE_ID = 63
-# Replacement files that must be converted before they can be served directly
-_CONVERTED_REPLACEMENT_SUFFIXES = frozenset({'.obj', '.bin', '.rbxmx'})
 
 
 def _env_flag(name: str) -> bool | None:
@@ -288,15 +265,6 @@ class _CacheScraperLike(Protocol):
         return_status: Literal[True],
     ) -> tuple[bytes | None, int | None]: ...
 
-    def https_post_json(
-        self,
-        hostname: str,
-        path: str,
-        body: bytes,
-        *,
-        extra_headers: dict[str, str] | None = None,
-    ) -> bytes | None: ...
-
 
 class _DynamicBoundaryError(RuntimeError):
     """Wrap failures from optional/dynamically loaded integration boundaries."""
@@ -351,17 +319,6 @@ def _scraper_https_get(
 ) -> bytes | None:
     with _dynamic_boundary:
         return scraper.https_get(hostname, path, extra_headers=extra_headers)
-
-
-def _scraper_https_post_json(
-    scraper: _CacheScraperLike,
-    hostname: str,
-    path: str,
-    body: bytes,
-    extra_headers: dict[str, str] | None = None,
-) -> bytes | None:
-    with _dynamic_boundary:
-        return scraper.https_post_json(hostname, path, body, extra_headers=extra_headers)
 
 
 def _scraper_https_get_status(
@@ -909,35 +866,6 @@ if TYPE_CHECKING:
     _ = _decode_selected_representation_slot_quality
 
 
-def _decode_v3_requested_slot(e: _JsonObject) -> int | None:
-    """Return the TexturePack slot a V3 entry's representation list asks for."""
-    representation = as_json_object(e.get('representation'))
-    priority = as_json_array(representation.get('priorityList')) if representation else None
-    first = as_json_object(priority[0]) if priority else None
-    slot_quality = _decode_fidelity_slot_quality(first.get('fidelity')) if first else None
-    return slot_quality[0] if slot_quality is not None else None
-
-
-def _shape_id(shape: _JsonObject) -> str:
-    """Identify a V3 entry shape regardless of key order."""
-    return json.dumps(shape, sort_keys=True, separators=(',', ':'))
-
-
-def _template_key(type_id: int, map_index: int | None) -> str:
-    """Key the client's V3 entry shape by asset type, and by slot for TexturePacks."""
-    return str(type_id) if map_index is None else f'{type_id}:{map_index}'
-
-
-def _v3_error_codes(item: _JsonObject) -> set[str]:
-    codes: set[str] = set()
-    for raw_error in as_json_array(item.get('errors')) or ():
-        error = as_json_object(raw_error)
-        code = error.get('code') if error is not None else None
-        if isinstance(code, str):
-            codes.add(code)
-    return codes
-
-
 def _decompress_cdn_response(data: bytes) -> bytes:
     if data[:4] == _ZSTD_MAGIC:
         data = _zstd_decompress(data)
@@ -1104,13 +1032,6 @@ class TextureStripper:
     _reported_removals: ClassVar[set[_ReplacementKey]] = set()
     _repeat_removals: ClassVar[int] = 0
     _repeat_removals_logged_at: ClassVar[float] = 0.0
-    # Original CDN locations handed to the client, kept across route resets
-    # Location key -> routes generation it was handed out under
-    _issued_locations: ClassVar[OrderedDict[str, int]] = OrderedDict()
-    # Learned locations already logged as caught since the last route reset
-    _learned_logged: ClassVar[set[str]] = set()
-    _blocked_unsolicited: ClassVar[int] = 0
-    _blocked_unsolicited_logged_at: ClassVar[float] = 0.0
 
     ASSET_TYPES: ClassVar[dict[int, str]] = {
         1: 'Image',
@@ -1206,17 +1127,6 @@ class TextureStripper:
         self._synthetic_cdn_override = _env_flag('FLEASION_ASSET_SYNTHETIC_CDN')
         self._synthetic_cdn_enabled = bool(self._synthetic_cdn_override)
 
-        # Set by ProxyMaster; without it nothing is learned or persisted
-        self._learned_locations: LearnedLocations | None = None
-        self._prelearn_attempted: set[int] = set()
-        # (asset ID, template key, request shape) replayed this session
-        self._prelearn_client_attempted: set[tuple[int, str, str]] = set()
-        # Own lock: config change listeners may run under the config manager's lock
-        self._prelearn_timer_lock = Lock()
-        self._prelearn_timer: Timer | None = None
-        # Experiment: refuse asset CDN downloads whose URL this session never handed out
-        self._block_unsolicited = _env_flag('FLEASION_BLOCK_UNSOLICITED_CDN') is True
-
     def set_synthetic_cdn_default(self, enabled: bool) -> None:
         """Choose durable per-asset CDN routes unless the environment decided already.
 
@@ -1232,77 +1142,6 @@ class TextureStripper:
     def synthetic_cdn_enabled(self) -> bool:
         """Whether replaced batch entries receive durable per-asset CDN locations."""
         return self._synthetic_cdn_enabled
-
-    def set_learned_locations(self, index: LearnedLocations | None) -> None:
-        """Use ``index`` to recognise original CDN files the client downloads directly."""
-        self._learned_locations = index
-
-    def flush_learned_locations(self) -> None:
-        """Write learned CDN locations to disk now."""
-        if self._learned_locations is not None:
-            self._learned_locations.flush()
-
-    def schedule_prelearn(self) -> None:
-        """Learn the CDN files of newly enabled rule targets once edits settle."""
-        with self._prelearn_timer_lock:
-            if self._prelearn_timer is not None:
-                self._prelearn_timer.cancel()
-            timer = Timer(_PRELEARN_DEBOUNCE_SECONDS, self._run_scheduled_prelearn)
-            timer.daemon = True
-            timer.name = 'fleasion-prelearn-locations'
-            self._prelearn_timer = timer
-            timer.start()
-
-    def relearn(self) -> None:
-        """Learn every enabled rule target again, as after the index was cleared."""
-        with self._precheck_state_lock:
-            self._prelearn_attempted.clear()
-            self._prelearn_client_attempted.clear()
-        self.schedule_prelearn()
-
-    def cancel_prelearn(self) -> None:
-        """Drop a pending :meth:`schedule_prelearn` run."""
-        with self._prelearn_timer_lock:
-            if self._prelearn_timer is not None:
-                self._prelearn_timer.cancel()
-                self._prelearn_timer = None
-
-    def _run_scheduled_prelearn(self) -> None:
-        with self._prelearn_timer_lock:
-            self._prelearn_timer = None
-        scraper = self._cache_scraper
-        if scraper is not None:
-            self._prelearn_rule_locations(scraper, self.config_manager.get_all_replacements())
-
-    @property
-    def blocks_unsolicited_cdn(self) -> bool:
-        """Whether asset CDN downloads this session never handed out are refused."""
-        return self._block_unsolicited
-
-    def note_issued_location(self, url: str) -> None:
-        """Record a CDN URL the client received through the proxy."""
-        key = location_key(url)
-        if key is None:
-            return
-        with self._lock:
-            self._note_issued_locked(key)
-
-    def _note_issued_locked(self, key: str) -> None:
-        self._issued_locations[key] = self._routes_generation
-        self._issued_locations.move_to_end(key)
-        while len(self._issued_locations) > _ISSUED_LOCATION_LIMIT:
-            self._issued_locations.popitem(last=False)
-
-    def location_origin(self, host: str, path: str) -> tuple[bool, tuple[int, ...]]:
-        """Return whether this session handed out a CDN URL, and its learned assets."""
-        key = location_key(f'https://{host}{path}')
-        if key is None:
-            return False, ()
-        with self._lock:
-            solicited = key in self._issued_locations
-        index = self._learned_locations
-        learned = index.lookup(key) if index is not None else ()
-        return solicited, tuple(dict.fromkeys(asset.asset_id for asset in learned))
 
     @classmethod
     def reset_routes(cls, reason: str = '') -> dict[str, int]:
@@ -1331,7 +1170,6 @@ class TextureStripper:
             cls._reported_removals.clear()
             cls._repeat_removals = 0
             cls._repeat_removals_logged_at = 0.0
-            cls._learned_logged.clear()
             cls._routes_generation += 1
         with cls._anim_lock:
             counts['anim_pending'] = len(cls._anim_local_pending)
@@ -1744,12 +1582,6 @@ class TextureStripper:
 
         replacements_tuple = self.config_manager.get_all_replacements()
         self._precheck_texpack_layouts(replacements_tuple)
-        Thread(
-            target=self._prelearn_rule_locations,
-            args=(scraper, replacements_tuple),
-            daemon=True,
-            name='fleasion-prelearn-locations',
-        ).start()
         replacements = replacements_tuple[0]  # dict[int, int]: original -> replacement
 
         if not replacements:
@@ -1935,190 +1767,6 @@ class TextureStripper:
             'Replacer',
             f'Pre-check complete: {public_count} public, {private_count} private (pre-downloaded), {failed_count} failed',
         )
-
-    def _prelearn_rule_locations(self, scraper: _CacheScraperLike, maps: ReplacementMaps) -> None:
-        """Learn the original CDN files of enabled rule targets.
-
-        Roblox may preload these files without any lookup the proxy can see, so
-        waiting to learn them from the client's own batches can miss the first
-        session. A target Roblox answered for is looked up again after a day,
-        which picks up files that changed because the asset was updated, so
-        proxy restarts and client switches do not repeat the work.
-        """
-        index = self._learned_locations
-        if index is None:
-            return
-        targets = self._rule_target_ids(maps)
-        with self._precheck_state_lock:
-            pending = sorted(index.due(targets - self._prelearn_attempted))
-            pending = pending[:_PRELEARN_LIMIT]
-            self._prelearn_attempted.update(pending)
-        if not pending:
-            return
-        answered = self._prelearn_default_files(scraper, index, pending)
-        # The default file can differ from the client's, as with mesh versions
-        unanswered = self._prelearn_client_files(scraper, asset_ids=answered)
-        index.mark_checked(answered - unanswered)
-
-    def _rule_target_ids(self, maps: ReplacementMaps) -> set[int]:
-        targets: set[int] = set()
-        for key in (*maps[0], *maps[1], *maps[2], *maps[3]):
-            # A TexturePack slot rule, 'packId:slot', targets its pack
-            parent, separator, slot = key.partition(':') if isinstance(key, str) else ('', '', '')
-            asset_id = self._normalize_asset_id(parent if separator and slot.isdigit() else key)
-            if isinstance(asset_id, int) and 0 < asset_id <= _MAX_ASSET_ID:
-                targets.add(asset_id)
-        return targets
-
-    def _post_prelearn_batch(
-        self, scraper: _CacheScraperLike, entries: _JsonList, headers: dict[str, str] | None
-    ) -> list[_JsonObject]:
-        """Send one V3 batch for prelearning and return its per-asset results."""
-        try:
-            data = _scraper_https_post_json(
-                scraper,
-                'assetdelivery.roblox.com',
-                '/v3/assets/batch',
-                _dumps({'assets': entries}),
-                headers,
-            )
-            envelope = as_json_object(_loads(data)) if data else None
-        except _BEST_EFFORT_ERRORS:
-            return []
-        items = as_json_array(envelope.get('assets')) if envelope is not None else None
-        return [item for raw in items or () if (item := as_json_object(raw)) is not None]
-
-    def _prelearn_default_files(
-        self, scraper: _CacheScraperLike, index: LearnedLocations, wanted: list[int]
-    ) -> set[int]:
-        """Learn each target's default file and asset type, 50 targets per batch.
-
-        Returns the targets Roblox answered for, including refusals such as
-        private or deleted assets, which are not worth asking about again soon.
-        """
-        started = time.perf_counter()
-        cookie = _scraper_get_roblosecurity(scraper)
-        headers = {'Cookie': f'.ROBLOSECURITY={cookie};'} if cookie else None
-        learned = 0
-        answered: set[int] = set()
-        unavailable: list[int] = []
-        for chunk in batched(wanted, _PRELEARN_BATCH_SIZE, strict=False):
-            entries: _JsonList = [
-                {
-                    'requestId': str(asset_id),
-                    'asset': {'assetId': asset_id},
-                    'version': {'stable': {}},
-                }
-                for asset_id in chunk
-            ]
-            for item in self._post_prelearn_batch(scraper, entries, headers):
-                request_id = str(item.get('requestId'))
-                if not request_id.isdigit():
-                    continue
-                asset_id = int(request_id)
-                if _v3_error_codes(item) & _UNAVAILABLE_V3_ERRORS:
-                    unavailable.append(asset_id)
-                    answered.add(asset_id)
-                    continue
-                raw_type = item.get('assetTypeId')
-                if not isinstance(raw_type, int) or isinstance(raw_type, bool) or raw_type <= 0:
-                    continue
-                answered.add(asset_id)
-                # A TexturePack manifest location is not one of its slot files
-                if raw_type == _TEXTUREPACK_TYPE_ID:
-                    index.remember_type(asset_id, raw_type)
-                    continue
-                urls = batch_response_locations(item)
-                for url in urls:
-                    index.learn(url, LearnedAsset(asset_id, None, raw_type))
-                learned += bool(urls)
-        log_buffer.log(
-            'Replacer',
-            f'Learned original CDN files for {learned} of {format_count(wanted, "rule target")}'
-            + (f'; {len(unavailable)} unavailable' if unavailable else '')
-            + f' in {time.perf_counter() - started:.1f}s',
-        )
-        return answered
-
-    def _prelearn_client_files(
-        self,
-        scraper: _CacheScraperLike,
-        *,
-        asset_ids: set[int] | None = None,
-        template_keys: set[str] | None = None,
-    ) -> set[int]:
-        """Ask for rule targets the way the client does, to learn the files it downloads.
-
-        Replays each V3 batch entry shape the client was seen using for an
-        asset type, for every rule target of that type. TexturePacks replay
-        one entry per slot. This covers a bulk download that comes before any
-        join in which the client looked those targets up. Each shape is
-        replayed at most once per target per session, so a client alternating
-        between shapes, such as image qualities, does not repeat the work.
-        ``template_keys`` limits the run to the keys that just gained a shape.
-
-        Returns the targets Roblox gave no answer for.
-        """
-        index = self._learned_locations
-        if index is None:
-            return set()
-        templates = index.v3_templates()
-        if template_keys is not None:
-            templates = {key: value for key, value in templates.items() if key in template_keys}
-        if not templates:
-            return set()
-        if asset_ids is None:
-            asset_ids = self._rule_target_ids(self.config_manager.get_all_replacements())
-        types = index.asset_types(asset_ids)
-        with self._precheck_state_lock:
-            pending = sorted(
-                (asset_id, key, shape_id)
-                for asset_id, type_id in types.items()
-                for key, shapes in templates.items()
-                if key.partition(':')[0] == str(type_id)
-                for shape_id in map(_shape_id, shapes)
-                if (asset_id, key, shape_id) not in self._prelearn_client_attempted
-            )[:_PRELEARN_LIMIT]
-            self._prelearn_client_attempted.update(pending)
-        if not pending:
-            return set()
-        shapes_by_id = {
-            (key, _shape_id(shape)): shape for key, shapes in templates.items() for shape in shapes
-        }
-
-        started = time.perf_counter()
-        cookie = _scraper_get_roblosecurity(scraper)
-        headers = {'Cookie': f'.ROBLOSECURITY={cookie};'} if cookie else None
-        learned: set[int] = set()
-        replied: set[int] = set()
-        for chunk in batched(pending, _PRELEARN_BATCH_SIZE, strict=False):
-            entries: _JsonList = [
-                {
-                    **shapes_by_id[key, shape_id],
-                    'requestId': f'{asset_id}/{key}/{number}',
-                    'asset': {'assetId': asset_id},
-                }
-                for number, (asset_id, key, shape_id) in enumerate(chunk)
-            ]
-            for item in self._post_prelearn_batch(scraper, entries, headers):
-                # requestId is 'assetId/templateKey/entryNumber'
-                parts = str(item.get('requestId')).split('/')
-                if len(parts) != 3 or not parts[0].isdigit() or int(parts[0]) not in types:
-                    continue
-                asset_id, key = int(parts[0]), parts[1]
-                replied.add(asset_id)
-                slot = key.partition(':')[2]
-                map_index = int(slot) if slot.isdigit() else None
-                for url in batch_response_locations(item):
-                    index.learn(url, LearnedAsset(asset_id, map_index, types[asset_id]))
-                    learned.add(asset_id)
-        targets = {asset_id for asset_id, _, _ in pending}
-        log_buffer.log(
-            'Replacer',
-            f"Learned the client's own CDN files for {len(learned)} of "
-            f'{format_count(targets, "rule target")} in {time.perf_counter() - started:.1f}s',
-        )
-        return targets - replied
 
     def _precheck_texpack_layouts(self, replacements_tuple: ReplacementMaps) -> None:
         """Pre-fetch layouts for pack-specific ORM slot keys in any replacement mode."""
@@ -2661,7 +2309,6 @@ class TextureStripper:
         filtered_anim_flags: list[bool] = []
         removed_ids: list[_ReplacementKey] = []
         removed_request_ids: list[tuple[_JsonValue, _JsonValue]] = []
-        removed_entries: _JsonList = []
         any_replacement = False
         for old_idx, e in enumerate(data):
             if not isinstance(e, dict):
@@ -2692,7 +2339,6 @@ class TextureStripper:
                 request_id = e.get('requestId')
                 if isinstance(request_id, str | int) and not isinstance(request_id, bool):
                     removed_request_ids.append((request_id, e.get('assetId')))
-                    removed_entries.append(e)
                 continue
             new_idx = len(filtered_data)
             filtered_data.append(e)
@@ -2704,14 +2350,10 @@ class TextureStripper:
         texpack_request_slots = filtered_slots
         if len(data) < orig_len:
             self.log_removals(removed_ids)
-            removals_recorded = False
             if removed_request_ids and batch_id:
                 with self._lock:
                     if batch_id in self._batch_generations:
                         self._removed_request_ids[batch_id] = removed_request_ids
-                        removals_recorded = True
-            if not removals_recorded:
-                removed_entries = []
             modified = True
 
         # Slot rules can affect an ORM request even when its own slot did not match
@@ -2991,10 +2633,7 @@ class TextureStripper:
                     )
 
         if modified:
-            # Removed entries still go upstream, after every routed entry so
-            # response indexes stay aligned. Their answers teach the exact file
-            # the client would download, and are replaced by removal errors
-            result = _dumps([*data, *removed_entries])
+            result = _dumps(data)
             # Build scraper body: same structure but with original IDs restored
             # so the cache scraper stores content under the original asset IDs.
             if id_swapped:
@@ -3005,8 +2644,7 @@ class TextureStripper:
                     item['assetId'] = orig_aid
                 scraper_body = _dumps(data)
             else:
-                # The scraper never indexes removed assets
-                scraper_body = _dumps(data) if removed_entries else result
+                scraper_body = result
             return result, scraper_body
         return body, body
 
@@ -3355,165 +2993,25 @@ class TextureStripper:
         Returns the rewritten response body, or ``None`` when it is unchanged.
         """
         del req_headers
-        with self._lock:
-            is_v3 = batch_id in self._v3_batches
         removed_items = self.take_removed_response_items(batch_id) if batch_id else []
-        rewritten = self._process_batch_response_routes(
-            req_body, resp_body, batch_id, removed_items, is_v3=is_v3
-        )
-        if rewritten is not None or not removed_items:
+        rewritten = self._process_batch_response_routes(req_body, resp_body, batch_id)
+        if not removed_items:
             return rewritten
-        # An undecodable response still answers every removed request
         try:
-            data = _loads(resp_body)
+            data = _loads(rewritten if rewritten is not None else resp_body)
         except TypeError, ValueError:
-            return None
+            return rewritten
         if not isinstance(data, list):
-            return None
-        data.extend(removed_items)
+            return rewritten
+        answered = {str(item.get('requestId')) for item in data if isinstance(item, dict)}
+        data.extend(item for item in removed_items if str(item['requestId']) not in answered)
         return _dumps(data)
-
-    def _learn_batch_locations(
-        self, resp_data: _JsonList, req_data: _JsonList, *, is_v3: bool = False
-    ) -> None:
-        """Learn which asset each original location in a batch delivers.
-
-        Entries are paired by requestId only. An index fallback could pair a
-        location with the wrong asset, and a wrong pairing would be persisted.
-        """
-        requests_by_id: dict[str, _JsonObject] = {}
-        for entry in req_data:
-            req_item = as_json_object(entry)
-            if req_item is not None and req_item.get('requestId') is not None:
-                requests_by_id[str(req_item['requestId'])] = req_item
-
-        index = self._learned_locations
-        if index is None:
-            return
-        new_template_keys: set[str] = set()
-        for raw_item in resp_data:
-            item = as_json_object(raw_item)
-            if item is None:
-                continue
-            req_item = requests_by_id.get(str(item.get('requestId')))
-            asset = self._learned_asset(item, req_item) if req_item is not None else None
-            if asset is None or req_item is None:
-                continue
-            urls = batch_response_locations(item)
-            for url in urls:
-                index.learn(url, asset)
-            # Remember how the client asks for this type or slot, to replay rule
-            # targets when it uses a new shape, as after a client update or switch
-            if is_v3 and urls and asset.type_id is not None:
-                template = {
-                    key: value
-                    for key, value in req_item.items()
-                    if key not in _TEMPLATE_EXCLUDED_FIELDS
-                }
-                template_key = _template_key(asset.type_id, asset.map_index)
-                if index.remember_v3_template(template_key, template):
-                    new_template_keys.add(template_key)
-
-        scraper = self._cache_scraper
-        if new_template_keys and scraper is not None:
-            Thread(
-                target=partial(
-                    self._prelearn_client_files, scraper, template_keys=new_template_keys
-                ),
-                daemon=True,
-                name='fleasion-prelearn-client-files',
-            ).start()
-
-    def learn_direct_response(
-        self, path: str, location: str, body: bytes, *, handed_out: bool = True
-    ) -> None:
-        """Learn the locations a direct asset endpoint returned for its asset ID.
-
-        ``handed_out`` is false when the proxy rewrites the answer, so the
-        client never receives these original locations.
-        """
-        raw_id = direct_asset_id(path) if is_direct_asset_path(path) else None
-        if raw_id is None:
-            return
-        urls: tuple[str, ...] = (location,) if location else ()
-        type_id: int | None = None
-        if not urls and body:
-            try:
-                item = as_json_object(_loads(body))
-            except TypeError, ValueError:
-                item = None
-            if item is not None:
-                urls = batch_response_locations(item)
-                raw_type = item.get('assetTypeId')
-                if isinstance(raw_type, int) and not isinstance(raw_type, bool) and raw_type > 0:
-                    type_id = raw_type
-        keys = [key for key in map(location_key, urls) if key is not None]
-        if not keys:
-            return
-        if handed_out:
-            with self._lock:
-                for key in keys:
-                    self._note_issued_locked(key)
-        index = self._learned_locations
-        # A TexturePack manifest location is not one of its slot files
-        if index is not None and type_id != _TEXTUREPACK_TYPE_ID:
-            for key in keys:
-                index.learn(key, LearnedAsset(int(raw_id), None, type_id))
-
-    def _learned_asset(self, item: _JsonObject, req_item: _JsonObject) -> LearnedAsset | None:
-        """Identify the asset a batch entry's locations deliver, or ``None`` if unsure."""
-        asset_id = self._normalize_asset_id(req_item.get('assetId'))
-        if not isinstance(asset_id, int) or asset_id <= 0:
-            return None
-        if 'assetId' in item and self._normalize_asset_id(item.get('assetId')) != asset_id:
-            return None
-
-        raw_response_type = item.get('assetTypeId')
-        response_type = (
-            raw_response_type
-            if isinstance(raw_response_type, int)
-            and not isinstance(raw_response_type, bool)
-            and raw_response_type > 0
-            else None
-        )
-        raw_request_type = req_item.get('assetTypeId') or self._REVERSE.get(
-            str(req_item.get('assetType', '')).lower()
-        )
-        request_type = (
-            raw_request_type
-            if isinstance(raw_request_type, int) and not isinstance(raw_request_type, bool)
-            else None
-        )
-        if response_type is not None and request_type is not None and response_type != request_type:
-            return None
-        type_id = response_type if response_type is not None else request_type
-
-        # A slot location must never be mistaken for the whole asset
-        build_slot = _texpack_slot_from_request(req_item)
-        if type_id != _TEXTUREPACK_TYPE_ID:
-            return None if build_slot is not None else LearnedAsset(asset_id, None, type_id)
-        map_index = self._learned_texpack_slot(req_item)
-        if map_index is None:
-            return None
-        return LearnedAsset(asset_id, map_index, type_id)
-
-    def _learned_texpack_slot(self, req_item: _JsonObject) -> int | None:
-        """Return the slot a TexturePack batch entry asks for, from the request alone.
-
-        Selected response specifiers can report slot 0 for distinct slot files,
-        and a wrong slot would be persisted.
-        """
-        v1_slot = self._get_texpack_map_index(req_item)
-        return v1_slot if v1_slot is not None else _decode_v3_requested_slot(req_item)
 
     def _process_batch_response_routes(
         self,
         req_body: bytes,
         resp_body: bytes,
         batch_id: str,
-        removed_items: list[_JsonObject] | None = None,
-        *,
-        is_v3: bool = False,
     ) -> bytes | None:
         """Commit CDN URL -> redirect/local/solid mappings from batch response."""
         if not resp_body:
@@ -3533,53 +3031,7 @@ class TextureStripper:
         req_ids_by_index: list[str] = []
         if req_body:
             req_data, req_ids_by_index = _decode_request_entries(req_body)
-        self._learn_batch_locations(resp_data, req_data, is_v3=is_v3)
-        if removed_items:
-            self._answer_removed_items(resp_data, removed_items)
-        try:
-            rewritten = self._commit_batch_routes(
-                resp_data, resp_body, req_data, req_ids_by_index, batch_id
-            )
-        finally:
-            # Only what the client finally receives counts as handed out
-            self._note_batch_locations(resp_data)
-        if rewritten is None and removed_items:
-            return _dumps(resp_data)
-        return rewritten
 
-    @staticmethod
-    def _answer_removed_items(resp_data: _JsonList, removed_items: list[_JsonObject]) -> None:
-        """Replace upstream answers for removed requests with their removal errors."""
-        by_request_id = {str(item['requestId']): item for item in removed_items}
-        for index, raw_item in enumerate(resp_data):
-            item = as_json_object(raw_item)
-            if item is None:
-                continue
-            removal = by_request_id.pop(str(item.get('requestId')), None)
-            if removal is not None:
-                resp_data[index] = removal
-        # Requests Roblox did not answer still receive a permanent error
-        resp_data.extend(by_request_id.values())
-
-    def _note_batch_locations(self, resp_data: _JsonList) -> None:
-        with self._lock:
-            for raw_item in resp_data:
-                item = as_json_object(raw_item)
-                if item is None:
-                    continue
-                for key in map(location_key, batch_response_locations(item)):
-                    if key is not None:
-                        self._note_issued_locked(key)
-
-    def _commit_batch_routes(
-        self,
-        resp_data: _JsonList,
-        resp_body: bytes,
-        req_data: _JsonList,
-        req_ids_by_index: list[str],
-        batch_id: str,
-    ) -> bytes | None:
-        """Register routes for a decoded batch response and return its rewritten body."""
         self._sync_replacements_generation()
         replacements, _, cdn_replacements, local_replacements = (
             self.config_manager.get_all_replacements()
@@ -3661,13 +3113,7 @@ class TextureStripper:
                 return ('local', pfp_file)
             return self._resolve_stale_synthetic(host, path)
 
-        match = self._check_legacy_cdn_request(base_url)
-        if match is not None:
-            return match
-        learned = self._learned_route(base_url)
-        if learned is not None:
-            return learned
-        return self._unsolicited_block(host, base_url)
+        return self._check_legacy_cdn_request(base_url)
 
     def has_cdn_route(self, host: str, path: str) -> bool:
         """Check whether a CDN route requires feature processing without consuming it.
@@ -3689,188 +3135,7 @@ class TextureStripper:
         if routed:
             return True
         with self._anim_lock:
-            if base_url in self._anim_rig_local:
-                return True
-        if self._learned_route(base_url, announce=False) is not None:
-            return True
-        return self._unsolicited_block(host, base_url, count=False) is not None
-
-    def _learned_route(self, base_url: str, *, announce: bool = True) -> _CdnMatch | None:
-        """Apply current rules to an original CDN file the client found on its own.
-
-        Roblox can preload files with URLs it never asked the proxy for. A path
-        learned from an earlier lookup still identifies the asset, so its rule
-        applies no matter how the client came to know the URL.
-
-        Identical files share one path, as with a normal map used by several
-        TexturePacks. A URL a batch handed out this session was already kept
-        by the current rules for some asset, and a file whose assets want
-        different routes is left alone, so a rule never reaches an asset it
-        does not name.
-        """
-        index = self._learned_locations
-        if index is None:
-            return None
-        key = location_key(base_url)
-        assets = index.lookup(base_url)
-        if key is None or not assets:
-            return None
-        # Rules changed since then may now name the file
-        with self._lock:
-            if self._issued_locations.get(key) == self._routes_generation:
-                return None
-        maps = self.config_manager.get_all_replacements()
-        filtered = self._filtered_replacements()
-        # Filters need the original bytes and the request that chose them
-        if any(asset.asset_id in filtered for asset in assets):
-            return None
-        routes = [self._resolve_learned_asset(asset, maps) for asset in assets]
-        route = routes[0]
-        if route is None or any(other != route for other in routes[1:]):
-            return None
-        if announce:
-            self._announce_learned(base_url, assets[0], route[0])
-        return route
-
-    def _resolve_learned_asset(
-        self, asset: LearnedAsset, maps: ReplacementMaps
-    ) -> _CdnMatch | None:
-        """Choose a learned asset's route with the specificity batches use."""
-        removals = maps[1]
-        if asset.map_index is not None:
-            route = self._resolve_stale_slot(asset.asset_id, asset.map_index, asset.type_id, maps)
-            if route is not None:
-                return route
-            return self._learned_slot_removal(asset.asset_id, asset.map_index, maps)
-        type_keys: list[_ReplacementKey] = []
-        if asset.type_id is not None:
-            type_keys.append(asset.type_id)
-            type_name = self.ASSET_TYPES.get(asset.type_id)
-            if type_name is not None:
-                type_keys.append(type_name)
-
-        # An exact asset rule beats a type rule; any replacement beats a removal
-        exact_keys: tuple[_ReplacementKey, ...] = (asset.asset_id,)
-        for keys in (exact_keys, tuple(type_keys)):
-            matched, route = self._learned_replacement(asset, keys, maps)
-            if matched:
-                return route
-            if any(key in removals for key in keys):
-                return 'deny', '404'
-        return None
-
-    def _learned_slot_removal(
-        self, asset_id: int, map_index: int, maps: ReplacementMaps
-    ) -> _CdnMatch | None:
-        """Remove a learned TexturePack slot file the way batches do.
-
-        A removed slot gets a blank texture so the pack's other slots still
-        load; removing the whole pack or type refuses the file. An ID swap
-        leaves the original, as no slot file of the replacement is known.
-        """
-        replacements, removals = maps[0], maps[1]
-        for key in (f'{asset_id}:{map_index}', f'TexturePack:{map_index}'):
-            if key in replacements:
-                return None
-            if key in removals:
-                blank = self._get_blank_ktx2_path()
-                return ('local', blank) if blank else ('deny', '404')
-        for key in (asset_id, _TEXTUREPACK_TYPE_ID, 'TexturePack'):
-            if key in replacements:
-                return None
-            if key in removals:
-                return 'deny', '404'
-        return None
-
-    def _learned_replacement(
-        self, asset: LearnedAsset, keys: tuple[_ReplacementKey, ...], maps: ReplacementMaps
-    ) -> tuple[bool, _CdnMatch | None]:
-        """Return whether a replacement rule covers ``keys``, and its route if servable.
-
-        Replacements that are converted per request (SolidModels, OBJ or CSG
-        files) or swaps keyed by type cannot be rebuilt without the batch, so
-        they report a match without a route and the original is served.
-        """
-        replacements, _, cdn_replacements, local_replacements = maps
-        local_key = next((key for key in keys if key in local_replacements), None)
-        if local_key is not None:
-            return True, self._learned_local_route(asset, local_replacements[local_key])
-
-        cdn_key = next((key for key in keys if key in cdn_replacements), None)
-        if cdn_key is not None:
-            target = cdn_replacements[cdn_key]
-            converted = (
-                asset.type_id == _SOLIDMODEL_TYPE_ID
-                or Path(urlparse(target).path).suffix.lower() in _CONVERTED_REPLACEMENT_SUFFIXES
-            )
-            return True, None if converted else ('cdn', target)
-
-        swap_key = next((key for key in keys if key in replacements), None)
-        if swap_key is None:
-            return False, None
-        replacement_id = replacements[swap_key]
-        predownloaded = self._predownloaded.get(replacement_id)
-        if predownloaded is not None and not self._is_texturepack_manifest(predownloaded):
-            return True, ('local', predownloaded)
-        if swap_key != asset.asset_id:
-            return True, None
-        # The direct endpoint applies the ID swap for this asset
-        return True, ('cdn', _DIRECT_ASSET_FALLBACK_URL.format(asset_id=asset.asset_id))
-
-    def _learned_local_route(self, asset: LearnedAsset, target: str) -> _CdnMatch | None:
-        if asset.type_id in self._ANIM_TYPE_IDS:
-            # Rig detection reads the original from this same URL
-            return 'anim_rig', (target, 'any')
-        if (
-            asset.type_id == _SOLIDMODEL_TYPE_ID
-            or Path(target).suffix.lower() in _CONVERTED_REPLACEMENT_SUFFIXES
-        ):
-            return None
-        return 'local', target
-
-    def _announce_learned(self, base_url: str, asset: LearnedAsset, kind: str) -> None:
-        with self._lock:
-            if base_url in self._learned_logged:
-                return
-            self._learned_logged.add(base_url)
-        slot = '' if asset.map_index is None else f' slot {asset.map_index}'
-        log_buffer.log(
-            'Replacer',
-            f'Caught direct CDN download of {asset.asset_id}{slot}; applying its rule ({kind})',
-        )
-
-    def _unsolicited_block(
-        self, host: str, base_url: str, *, count: bool = True
-    ) -> _CdnMatch | None:
-        """Refuse an asset CDN download whose URL this session never handed out.
-
-        Experimental and opt-in. The 403 matches an expired signed URL, which
-        should make Roblox look the asset up again through asset delivery.
-        """
-        if not self._block_unsolicited or host not in _UNSOLICITED_BLOCK_HOSTS:
-            return None
-        key = location_key(base_url)
-        if key is None:
-            return None
-        cls = TextureStripper
-        with self._lock:
-            if key in self._issued_locations:
-                return None
-            if not count:
-                return 'deny', '403'
-            cls._blocked_unsolicited += 1
-            now = time.monotonic()
-            if now - cls._blocked_unsolicited_logged_at < _UNSOLICITED_LOG_SECONDS:
-                return 'deny', '403'
-            blocked = cls._blocked_unsolicited
-            cls._blocked_unsolicited = 0
-            cls._blocked_unsolicited_logged_at = now
-        log_buffer.log(
-            'Replacer',
-            f'Blocked {format_count(blocked, "CDN download")} the client never looked up '
-            '(FLEASION_BLOCK_UNSOLICITED_CDN)',
-        )
-        return 'deny', '403'
+            return base_url in self._anim_rig_local
 
     def _check_legacy_cdn_request(self, base_url: str) -> _CdnMatch | None:
         def _log_cdn_match(action: str, value: str | _AnimPendingValue) -> None:
@@ -3990,6 +3255,59 @@ class TextureStripper:
     def has_filtered_replacements(self) -> bool:
         """Return whether enabled configs contain a replacement needing CDN bytes."""
         return bool(self._filtered_replacements())
+
+    def filter_prewarm(self, body: bytes, maps: ReplacementMaps) -> bytes | None:
+        """Hold back prewarm events for assets that have rules.
+
+        The client downloads prewarmed files without a batch lookup. Without
+        their events it looks those assets up in batches, where every rule
+        applies. Returns the filtered stream, or ``None`` to keep ``body``.
+        """
+        asset_ids: set[int] = set()
+        type_ids: set[int] = set()
+        for key in (*maps[0], *maps[1], *maps[2], *maps[3], *self._filtered_replacements()):
+            self._add_prewarm_rule_key(key, asset_ids, type_ids)
+
+        def has_rule(asset: PrewarmAsset) -> bool:
+            requested_type = (
+                self._REVERSE.get(asset.requested_type.lower()) if asset.requested_type else None
+            )
+            return (
+                asset.asset_id in asset_ids
+                or asset.type_id in type_ids
+                or requested_type in type_ids
+            )
+
+        result = filter_prewarm_stream(body, has_rule)
+        if result is None:
+            return None
+        place = f'place {result.place_id}' if result.place_id is not None else 'an unknown place'
+        log_buffer.log(
+            'Replacer',
+            f'Prewarm for {place}: held back {len(result.held_back)} of '
+            f'{format_count(result.asset_count, "asset")} that have rules, '
+            'so the client looks them up in batches',
+        )
+        return result.body if result.held_back else None
+
+    def _add_prewarm_rule_key(
+        self, key: _ReplacementKey, asset_ids: set[int], type_ids: set[int]
+    ) -> None:
+        """Record which assets or asset types one rule key covers."""
+        if isinstance(key, int):
+            # Small numbers name asset types, as in the config parser
+            (type_ids if key in ASSET_TYPE_KEYS else asset_ids).add(key)
+            return
+        prefix, separator, suffix = key.partition(':')
+        if separator and suffix.isdigit():
+            if prefix.isdigit():
+                asset_ids.add(int(prefix))
+            elif prefix == 'TexturePack':
+                type_ids.add(TEXTUREPACK_TYPE_KEY)
+        elif key in VIRTUAL_ANIMATION_KEYS:
+            type_ids.update(ANIMATION_TYPE_KEYS)
+        elif (type_id := self._REVERSE.get(key.lower())) is not None:
+            type_ids.add(type_id)
 
     def has_pending(self) -> bool:
         """Return True if any batch req_ids are awaiting CDN URL mapping.

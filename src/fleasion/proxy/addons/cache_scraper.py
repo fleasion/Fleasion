@@ -1002,8 +1002,6 @@ class CacheScraper:
         *,
         extra_headers: dict[str, str] | None,
         timeout: float,
-        method: str = 'GET',
-        body: bytes | None = None,
     ) -> _HttpsResponse:
         try:
             conn = http.client.HTTPConnection.__new__(http.client.HTTPSConnection)
@@ -1016,11 +1014,9 @@ class CacheScraper:
                 'Accept': '*/*',
                 'Connection': 'close',
             }
-            if body is not None:
-                headers['Content-Type'] = 'application/json'
             if extra_headers:
                 headers.update(extra_headers)
-            conn.request(method, path, body=body, headers=headers)
+            conn.request('GET', path, headers=headers)
             response = conn.getresponse()
             status = response.status
             location = response.headers.get('Location', '')
@@ -1176,46 +1172,6 @@ class CacheScraper:
             max_redirects=max_redirects,
             return_status=return_status,
         )
-
-    def https_post_json(
-        self,
-        hostname: str,
-        path: str,
-        body: bytes,
-        *,
-        extra_headers: dict[str, str] | None = None,
-        timeout: float = 8.0,
-    ) -> bytes | None:
-        """POST a JSON body over the scraper's SNI-aware transport.
-
-        Returns the decoded body of a ``200`` answer, otherwise ``None``.
-        Redirects are not followed.
-        """
-        ctx = ssl.create_default_context()
-        with self._lock:
-            real_ips = self._real_ips.get(hostname, ())
-            http_proxy = self._http_proxy_fallback
-        connection = self._connect_https_socket(ctx, hostname, real_ips or (hostname,), timeout)
-        if connection is None and http_proxy is not None:
-            connection = self._connect_https_via_http_proxy(ctx, hostname, http_proxy, timeout)
-        if connection is None:
-            return None
-        ssl_sock, real_ip = connection
-        try:
-            response = self._request_https_once(
-                ssl_sock,
-                real_ip,
-                hostname,
-                path,
-                extra_headers=extra_headers,
-                timeout=timeout,
-                method='POST',
-                body=body,
-            )
-        except (OSError, ssl.SSLError, http.client.HTTPException) as exc:
-            log_buffer.log('Cache', f'HTTP error {hostname}: {exc}')
-            return None
-        return response.data if response.status == 200 else None
 
     # Creator place-ID cache (class-level, shared across threads)
     _creator_place_cache: ClassVar[dict[int, list[int] | int]] = {}

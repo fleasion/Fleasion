@@ -19,6 +19,11 @@ def is_asset_batch_path(path: str) -> bool:
     }
 
 
+def is_asset_prewarm_path(path: str) -> bool:
+    """Recognize the per-place prewarm stream the client requests when joining."""
+    return urlsplit(path).path.rstrip('/') == '/v3/assets/prewarm'
+
+
 _DIRECT_ASSET_ID_PATH = re.compile(r'/v[12]/assetId/([0-9]+)/?\Z')
 
 
