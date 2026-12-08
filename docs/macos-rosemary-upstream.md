@@ -117,8 +117,8 @@ Fleasion's separate signed-update pointer and opt-in prompt (below) provide
 runtime-only emergency upgrades once the signed index is published.
 
 The installer fails closed if configured digest pins are missing. Its default
-pins now identify the verified and published upstream `844e35720c76` candidate
-(run `47417225294`); a user can still opt into a newer Ed25519-signed Rosemary
+pins now identify the verified and published upstream `4d6cd0e7bcdd` candidate
+(run `47958966647`); a user can still opt into a newer Ed25519-signed Rosemary
 runtime without updating Fleasion. Installation verifies the release manifest,
 its SHA256, binary and MoltenVK hashes, and the code signature before writing
 to the user-specific runtime path.
