@@ -88,6 +88,18 @@ def _fake_addons(
     def rewrite_direct_asset_id(path: str, _replacements: object) -> str:
         return path
 
+    def direct_asset_action(_path: str, _replacements: object) -> None:
+        return None
+
+    def mark_v3_batch(_batch_id: str) -> None:
+        pass
+
+    def discard_batch(_batch_id: str) -> None:
+        pass
+
+    def take_removed_response_items(_batch_id: str) -> list[dict[str, object]]:
+        return []
+
     stripper = cast(
         'TextureStripper',
         SimpleNamespace(
@@ -99,6 +111,10 @@ def _fake_addons(
             process_batch_response=process_batch_response,
             process_solidmodel_response=process_solid_model,
             rewrite_direct_asset_id=rewrite_direct_asset_id,
+            direct_asset_action=direct_asset_action,
+            mark_v3_batch=mark_v3_batch,
+            discard_batch=discard_batch,
+            take_removed_response_items=take_removed_response_items,
         ),
     )
     cache = cast(

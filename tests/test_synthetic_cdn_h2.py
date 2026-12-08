@@ -27,7 +27,7 @@ if TYPE_CHECKING:
 _HOST = 'fts.rbxcdn.com'
 
 
-def test_h2_repeat_get_head_and_revoked_synthetic_route(
+def test_h2_repeat_get_head_and_expired_synthetic_route(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setenv('FLEASION_ASSET_SYNTHETIC_CDN', '1')
@@ -158,7 +158,7 @@ def test_h2_repeat_get_head_and_revoked_synthetic_route(
                 TextureStripper.reset_routes()
                 streams4 = {h2.get_next_available_stream_id(): ('GET', synthetic.encode())}
                 stale = await collect_streams(streams4)
-                assert list(stale.values()) == [(410, b'')]
+                assert list(stale.values()) == [(200, b'H2-REPLACEMENT-TEST')]
                 assert upstream_requests == []
             finally:
                 writer.close()

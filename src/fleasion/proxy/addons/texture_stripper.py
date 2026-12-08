@@ -76,6 +76,70 @@ type _MipmapMode = Literal['color', 'normal', 'linear']
 _SYNTHETIC_CDN_PATH_PREFIX = '/__fleasion__/asset/'
 _SYNTHETIC_CDN_ROUTE_LIMIT = 8192
 _SYNTHETIC_CDN_HOSTS = frozenset({'fts.rbxcdn.com', 'contentdelivery.roblox.com'})
+_DIRECT_ASSET_FALLBACK_URL = 'https://assetdelivery.roblox.com/v1/asset?id={asset_id}'
+
+# Removed batch entries are answered with a permanent per-request error. A
+# silently missing entry reads as "No response from AD", a transient failure
+# the client retries for as long as the asset stays referenced. The shapes
+# below copy Roblox's own answers for an asset that does not exist
+REMOVED_ASSET_ERROR: _JsonObject = {'code': 404, 'message': 'Request asset was not found'}
+_REMOVED_V1_ERROR: _JsonObject = {**REMOVED_ASSET_ERROR, 'customErrorCode': 14}
+_REMOVED_V3_ERROR: _JsonObject = {
+    'code': 'ASSET_VERSION_NOT_FOUND',
+    'message': 'Request asset was not found',
+    'details': {'reason': 'ASSET_NOT_FOUND', 'additionalProperties': {}},
+}
+_REMOVAL_LOG_SAMPLE = 8
+_REMOVAL_REPEAT_LOG_SECONDS = 60.0
+_REPORTED_REMOVALS_LIMIT = 4096
+
+
+def _env_flag(name: str) -> bool | None:
+    """Read an explicit on/off environment switch, or None when it is unset."""
+    value = os.environ.get(name, '').strip().lower()
+    if value in {'1', 'true', 'yes', 'on'}:
+        return True
+    if value in {'0', 'false', 'no', 'off'}:
+        return False
+    return None
+
+
+def _synthetic_path_part(value: object) -> str:
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        return str(value)
+    if isinstance(value, str) and value.isdigit():
+        return value
+    return '-'
+
+
+def synthetic_cdn_path(
+    asset_id: object = None, map_index: object = None, type_id: object = None
+) -> str:
+    """Build an opaque proxy-owned CDN path that still names its asset.
+
+    The random token keeps assets sharing a content hash apart. The trailing
+    asset, slot, and type fields let a path that outlived its route (config
+    change, proxy restart, Roblox's persistent redirect cache) be resolved
+    again from the current rules instead of failing.
+    """
+    return (
+        f'{_SYNTHETIC_CDN_PATH_PREFIX}{secrets.token_hex(16)}/'
+        f'{_synthetic_path_part(asset_id)}/{_synthetic_path_part(map_index)}/'
+        f'{_synthetic_path_part(type_id)}'
+    )
+
+
+def _parse_synthetic_cdn_path(path: str) -> tuple[int, int | None, int | None] | None:
+    """Return the asset, slot, and type fields of a self-describing synthetic path."""
+    route = path.split('?', 1)[0]
+    if not route.startswith(_SYNTHETIC_CDN_PATH_PREFIX):
+        return None
+    parts = route.removeprefix(_SYNTHETIC_CDN_PATH_PREFIX).split('/')
+    if len(parts) != 4 or not parts[1].isdigit():
+        return None
+    slot = int(parts[2]) if parts[2].isdigit() else None
+    type_id = int(parts[3]) if parts[3].isdigit() else None
+    return int(parts[1]), slot, type_id
 
 
 def is_synthetic_cdn_request(host: str, path: str) -> bool:
@@ -905,6 +969,14 @@ class TextureStripper:
     _batch_generations: ClassVar[dict[str, int]] = {}  # batch_id -> route generation
     _synthetic_routes: ClassVar[OrderedDict[str, _PendingValue]] = OrderedDict()
     _routes_generation: int = 0
+    # batch_id -> (requestId, assetId) pairs dropped from the outbound batch by removal rules
+    _removed_request_ids: ClassVar[dict[str, list[tuple[_JsonValue, _JsonValue]]]] = {}
+    # Batches whose response uses the V3 per-asset schema
+    _v3_batches: ClassVar[set[str]] = set()
+    # Removal log coalescing: IDs already named once, and repeats since the last summary
+    _reported_removals: ClassVar[set[_ReplacementKey]] = set()
+    _repeat_removals: ClassVar[int] = 0
+    _repeat_removals_logged_at: ClassVar[float] = 0.0
 
     ASSET_TYPES: ClassVar[dict[int, str]] = {
         1: 'Image',
@@ -996,9 +1068,25 @@ class TextureStripper:
         self._seen_replacements_generation = getattr(
             config_manager, 'replacements_generation', None
         )
-        self._synthetic_cdn_enabled = os.environ.get(
-            'FLEASION_ASSET_SYNTHETIC_CDN', ''
-        ).strip().lower() in {'1', 'true', 'yes'}
+        # An explicit FLEASION_ASSET_SYNTHETIC_CDN always wins over the client default
+        self._synthetic_cdn_override = _env_flag('FLEASION_ASSET_SYNTHETIC_CDN')
+        self._synthetic_cdn_enabled = bool(self._synthetic_cdn_override)
+
+    def set_synthetic_cdn_default(self, enabled: bool) -> None:
+        """Choose durable per-asset CDN routes unless the environment decided already.
+
+        Legacy routes are keyed by the original content-hash URL and consumed by
+        the first GET. Roblox's redirect cache re-requests that URL without a new
+        batch after a server hop, a retry, or a ranged audio read, which then
+        receives the original asset.
+        """
+        if self._synthetic_cdn_override is None:
+            self._synthetic_cdn_enabled = enabled
+
+    @property
+    def synthetic_cdn_enabled(self) -> bool:
+        """Whether replaced batch entries receive durable per-asset CDN locations."""
+        return self._synthetic_cdn_enabled
 
     @classmethod
     def reset_routes(cls, reason: str = '') -> dict[str, int]:
@@ -1022,6 +1110,11 @@ class TextureStripper:
             cls._solidmodel_force_v3.clear()
             cls._batch_generations.clear()
             cls._synthetic_routes.clear()
+            cls._removed_request_ids.clear()
+            cls._v3_batches.clear()
+            cls._reported_removals.clear()
+            cls._repeat_removals = 0
+            cls._repeat_removals_logged_at = 0.0
             cls._routes_generation += 1
         with cls._anim_lock:
             counts['anim_pending'] = len(cls._anim_local_pending)
@@ -1088,6 +1181,8 @@ class TextureStripper:
         prefix = f'{batch_id}_'
         with self._lock:
             self._batch_generations.pop(batch_id, None)
+            self._removed_request_ids.pop(batch_id, None)
+            self._v3_batches.discard(batch_id)
             for key in tuple(self._pending):
                 if key.startswith(prefix):
                     del self._pending[key]
@@ -1095,6 +1190,225 @@ class TextureStripper:
                 for key in tuple(self._anim_local_pending):
                     if key.startswith(prefix):
                         del self._anim_local_pending[key]
+
+    @classmethod
+    def log_removals(cls, asset_ids: list[_ReplacementKey], *, unbatched: bool = False) -> None:
+        """Log removed assets by ID once, then summarize repeats instead of every batch."""
+        if not asset_ids:
+            return
+        now = time.monotonic()
+        with cls._lock:
+            new_ids = list(dict.fromkeys(i for i in asset_ids if i not in cls._reported_removals))
+            if len(cls._reported_removals) + len(new_ids) > _REPORTED_REMOVALS_LIMIT:
+                cls._reported_removals.clear()
+            cls._reported_removals.update(new_ids)
+            cls._repeat_removals += len(asset_ids) - len(new_ids)
+            repeats = 0
+            if (
+                cls._repeat_removals
+                and now - cls._repeat_removals_logged_at >= _REMOVAL_REPEAT_LOG_SECONDS
+            ):
+                repeats = cls._repeat_removals
+                cls._repeat_removals = 0
+                cls._repeat_removals_logged_at = now
+        suffix = ' (unbatched)' if unbatched else ''
+        if new_ids:
+            sample = ', '.join(str(i) for i in new_ids[:_REMOVAL_LOG_SAMPLE])
+            more = len(new_ids) - _REMOVAL_LOG_SAMPLE
+            extra = f' (+{more} more)' if more > 0 else ''
+            log_buffer.log(
+                'Remover',
+                f'Removed {format_count(len(new_ids), "asset")}{suffix}: {sample}{extra}',
+            )
+        if repeats:
+            log_buffer.log(
+                'Remover',
+                f'Removed {format_count(repeats, "repeat request")} for already listed assets '
+                'since the last summary',
+            )
+
+    def mark_v3_batch(self, batch_id: str) -> None:
+        """Answer this batch's removed entries in the V3 per-asset schema."""
+        with self._lock:
+            self._v3_batches.add(batch_id)
+
+    def take_removed_response_items(self, batch_id: str) -> list[_JsonObject]:
+        """Return permanent error entries for the requests a batch's removals dropped.
+
+        The entries share the module's error objects and are meant only to be
+        serialized into the response, not modified.
+        """
+        with self._lock:
+            removed = self._removed_request_ids.pop(batch_id, [])
+            is_v3 = batch_id in self._v3_batches
+            self._v3_batches.discard(batch_id)
+        if is_v3:
+            return [
+                {
+                    'requestId': request_id,
+                    'assetId': asset_id,
+                    'assetTypeId': 0,
+                    'errors': [_REMOVED_V3_ERROR],
+                }
+                for request_id, asset_id in removed
+            ]
+        return [
+            {
+                'errors': [_REMOVED_V1_ERROR],
+                'requestId': request_id,
+                'isArchived': False,
+                'assetTypeId': 0,
+                'isRecordable': False,
+            }
+            for request_id, _ in removed
+        ]
+
+    def direct_asset_action(
+        self, path: str, replacements_tuple: ReplacementMaps
+    ) -> tuple[Literal['remove', 'local', 'cdn'], str] | None:
+        """Decide how an unbatched asset request is affected by removal and URL rules.
+
+        ID-to-ID swaps are handled by :meth:`rewrite_direct_asset_id`. Specificity
+        matches batches: any replacement for the ID beats its removal, and a local
+        file beats a CDN URL.
+        """
+        raw_id = direct_asset_id(path) if is_direct_asset_path(path) else None
+        if raw_id is None:
+            return None
+        asset_id = int(raw_id)
+        replacements, removals, cdn_replacements, local_replacements = replacements_tuple
+        action: tuple[Literal['remove', 'local', 'cdn'], str] | None = None
+        if asset_id in local_replacements:
+            action = 'local', local_replacements[asset_id]
+        elif asset_id in cdn_replacements:
+            action = 'cdn', cdn_replacements[asset_id]
+        elif asset_id in replacements:
+            replacement_id = replacements[asset_id]
+            predownloaded = (
+                self._predownloaded.get(int(replacement_id))
+                if str(replacement_id).isdigit()
+                else None
+            )
+            if predownloaded is not None and not self._is_texturepack_manifest(predownloaded):
+                action = 'local', predownloaded
+        elif asset_id in removals:
+            action = 'remove', ''
+        return action
+
+    @staticmethod
+    def _is_texturepack_manifest(path: str) -> bool:
+        try:
+            with Path(path).open('rb') as replacement_file:
+                head = replacement_file.read(2048).lower()
+        except OSError:
+            return False
+        return b'<texturepack_version>' in head
+
+    def issue_direct_route(
+        self, asset_id: object, kind: str, target: str, original_location: str = ''
+    ) -> str:
+        """Register a durable synthetic CDN URL for an unbatched replacement."""
+        host = _synthetic_cdn_host(original_location) or 'fts.rbxcdn.com'
+        url = f'https://{host}{synthetic_cdn_path(asset_id)}'
+        with self._lock:
+            self._synthetic_routes[url] = (kind, target)
+            while len(self._synthetic_routes) > _SYNTHETIC_CDN_ROUTE_LIMIT:
+                self._synthetic_routes.popitem(last=False)
+        return url
+
+    def rewrite_direct_asset_response(
+        self,
+        path: str,
+        action: tuple[str, str],
+        location: str,
+        body: bytes,
+    ) -> tuple[str | None, bytes | None]:
+        """Point a direct endpoint's CDN location at the replacement.
+
+        ``/v1/asset`` answers with a ``302`` Location; the ``assetId`` and V2
+        endpoints answer with JSON ``location``/``locations``. Only the URL is
+        changed so every other field the client relies on is preserved.
+
+        Returns
+        -------
+        tuple[str | None, bytes | None]
+            The new Location header and the new JSON body; ``None`` where unchanged.
+        """
+        kind, target = action
+        asset_id = direct_asset_id(path)
+        if location:
+            url = self.issue_direct_route(asset_id, kind, target, location)
+            log_buffer.log('Replacer', f'Will serve {kind} replacement for {asset_id} (unbatched)')
+            return url, None
+        try:
+            decoded = _loads(body) if body else None
+        except TypeError, ValueError:
+            return None, None
+        item = as_json_object(decoded)
+        if item is None:
+            return None, None
+        locations = batch_response_locations(item)
+        if not locations:
+            return None, None
+        url = self.issue_direct_route(asset_id, kind, target, locations[0])
+        plural = item.get('locations')
+        if isinstance(plural, list):
+            for entry in plural:
+                entry_object = as_json_object(entry)
+                if entry_object is not None and isinstance(entry_object.get('location'), str):
+                    entry_object['location'] = url
+        if isinstance(item.get('location'), str):
+            item['location'] = url
+        log_buffer.log('Replacer', f'Will serve {kind} replacement for {asset_id} (unbatched)')
+        return None, _dumps(item)
+
+    def _resolve_stale_synthetic(self, host: str, path: str) -> _PendingValue | None:
+        """Rebuild a synthetic route that outlived its table entry from current rules.
+
+        Roblox keeps batch locations in a persistent redirect cache, so it can
+        request a synthetic URL after a config change or proxy restart cleared
+        it. A whole asset falls back to the direct endpoint, which applies the
+        current rules or serves the original. TexturePack slots and composites
+        cannot be rebuilt here and stay unresolved.
+        """
+        parsed = _parse_synthetic_cdn_path(path)
+        if parsed is None:
+            return None
+        asset_id, map_index, type_id = parsed
+        if map_index is not None:
+            return None
+        replacements, _, cdn_replacements, local_replacements = (
+            self.config_manager.get_all_replacements()
+        )
+        resolved: _PendingValue | None = None
+        for key in (asset_id, *(() if type_id is None else (type_id,))):
+            if key in local_replacements:
+                resolved = ('local', local_replacements[key])
+            elif key in cdn_replacements:
+                resolved = ('cdn', cdn_replacements[key])
+            elif key in replacements:
+                replacement_id = replacements[key]
+                predownloaded = (
+                    self._predownloaded.get(int(replacement_id))
+                    if str(replacement_id).isdigit()
+                    else None
+                )
+                if predownloaded is not None and not self._is_texturepack_manifest(predownloaded):
+                    resolved = ('local', predownloaded)
+            if resolved is not None or key in replacements:
+                break
+        if resolved is None:
+            resolved = ('cdn', _DIRECT_ASSET_FALLBACK_URL.format(asset_id=asset_id))
+        base_url = f'https://{host}{path}'.split('?', 1)[0]
+        with self._lock:
+            self._synthetic_routes[base_url] = resolved
+            while len(self._synthetic_routes) > _SYNTHETIC_CDN_ROUTE_LIMIT:
+                self._synthetic_routes.popitem(last=False)
+        log_buffer.log(
+            'Replacer',
+            f'Re-resolved expired replacement route for {asset_id} ({resolved[0]})',
+        )
+        return resolved
 
     def set_cache_scraper(self, scraper: _CacheScraperLike) -> None:
         """Wire in the CacheScraper for place-ID lookups on replacement assets."""
@@ -1888,6 +2202,8 @@ class TextureStripper:
         filtered_slots: dict[int, int] = {}
         filtered_type_keys: list[list[_ReplacementKey]] = []
         filtered_anim_flags: list[bool] = []
+        removed_ids: list[_ReplacementKey] = []
+        removed_request_ids: list[tuple[_JsonValue, _JsonValue]] = []
         any_replacement = False
         for old_idx, e in enumerate(data):
             if not isinstance(e, dict):
@@ -1914,6 +2230,10 @@ class TextureStripper:
             )
             any_replacement |= has_replacement
             if not has_replacement and self._should_remove(e, removals, map_index):
+                removed_ids.append(aid if aid is not None else '?')
+                request_id = e.get('requestId')
+                if isinstance(request_id, str | int) and not isinstance(request_id, bool):
+                    removed_request_ids.append((request_id, e.get('assetId')))
                 continue
             new_idx = len(filtered_data)
             filtered_data.append(e)
@@ -1924,7 +2244,11 @@ class TextureStripper:
         data = filtered_data
         texpack_request_slots = filtered_slots
         if len(data) < orig_len:
-            log_buffer.log('Remover', f'Removed {format_count(orig_len - len(data), "asset")}')
+            self.log_removals(removed_ids)
+            if removed_request_ids and batch_id:
+                with self._lock:
+                    if batch_id in self._batch_generations:
+                        self._removed_request_ids[batch_id] = removed_request_ids
             modified = True
 
         # Slot rules can affect an ORM request even when its own slot did not match
@@ -2219,7 +2543,15 @@ class TextureStripper:
             return result, scraper_body
         return body, body
 
-    def _issue_synthetic_location_locked(self, item: _JsonObject, kind: str, target: str) -> bool:
+    def _issue_synthetic_location_locked(
+        self,
+        item: _JsonObject,
+        kind: str,
+        target: str,
+        *,
+        req_item: _JsonObject | None = None,
+        map_index: int | None = None,
+    ) -> bool:
         """Assign a request-specific CDN URL for one replacement representation."""
         locations = batch_response_locations(item)
         if len(locations) != 1 or kind not in {'local', 'cdn'}:
@@ -2227,7 +2559,13 @@ class TextureStripper:
         host = _synthetic_cdn_host(locations[0])
         if host is None:
             return False
-        synthetic_path = f'{_SYNTHETIC_CDN_PATH_PREFIX}{secrets.token_hex(24)}'
+        request = req_item or {}
+        type_id = request.get('assetTypeId') or self._REVERSE.get(
+            str(request.get('assetType', '')).lower()
+        )
+        synthetic_path = synthetic_cdn_path(
+            self._normalize_asset_id(request.get('assetId')), map_index, type_id
+        )
         synthetic_url = f'https://{host}{synthetic_path}'
         plural = item.get('locations')
         if isinstance(item.get('location'), str) and isinstance(plural, list):
@@ -2303,7 +2641,9 @@ class TextureStripper:
                     if comp:
                         if not (
                             self._synthetic_cdn_enabled
-                            and self._issue_synthetic_location_locked(item, 'local', comp)
+                            and self._issue_synthetic_location_locked(
+                                item, 'local', comp, req_item=req_item, map_index=map_index
+                            )
                         ):
                             self._local_redirects.update(dict.fromkeys(base_locs, comp))
                         log_buffer.log(
@@ -2328,7 +2668,9 @@ class TextureStripper:
                 )
                 if not (
                     self._synthetic_cdn_enabled
-                    and self._issue_synthetic_location_locked(item, 'local', local_path)
+                    and self._issue_synthetic_location_locked(
+                        item, 'local', local_path, req_item=req_item, map_index=map_index
+                    )
                 ):
                     for base_loc in base_locs:
                         self._local_redirects[base_loc] = local_path
@@ -2342,7 +2684,11 @@ class TextureStripper:
                 if not (
                     self._synthetic_cdn_enabled
                     and self._issue_synthetic_location_locked(
-                        item, 'cdn', cdn_replacements[cdn_key]
+                        item,
+                        'cdn',
+                        cdn_replacements[cdn_key],
+                        req_item=req_item,
+                        map_index=map_index,
                     )
                 ):
                     for base_loc in base_locs:
@@ -2368,7 +2714,9 @@ class TextureStripper:
             if not (
                 anim_pending is None
                 and self._synthetic_cdn_enabled
-                and self._issue_synthetic_location_locked(item, url_type, url_value)
+                and self._issue_synthetic_location_locked(
+                    item, url_type, url_value, req_item=req_item, map_index=map_index
+                )
             ):
                 for base_loc in base_locs:
                     self._register_batch_response_route_locked(
@@ -2433,7 +2781,10 @@ class TextureStripper:
         if item.get('location') or batch_response_locations(item):
             return False
 
-        url = f'https://fts.rbxcdn.com{_SYNTHETIC_CDN_PATH_PREFIX}{secrets.token_hex(24)}'
+        type_id = req_item.get('assetTypeId') or self._REVERSE.get(
+            str(req_item.get('assetType', '')).lower()
+        )
+        url = f'https://fts.rbxcdn.com{synthetic_cdn_path(aid, None, type_id)}'
         item.pop('errors', None)
         if 'locations' in item:
             item['locations'] = [{'location': url}]
@@ -2475,8 +2826,32 @@ class TextureStripper:
         req_headers: dict[str, str],
         batch_id: str = '',
     ) -> bytes | None:
-        """Commit CDN URL -> redirect/local/solid mappings from batch response."""
+        """Commit replacement routes and answer requests dropped by removal rules.
+
+        Returns the rewritten response body, or ``None`` when it is unchanged.
+        """
         del req_headers
+        removed_items = self.take_removed_response_items(batch_id) if batch_id else []
+        rewritten = self._process_batch_response_routes(req_body, resp_body, batch_id)
+        if not removed_items:
+            return rewritten
+        try:
+            data = _loads(rewritten if rewritten is not None else resp_body)
+        except TypeError, ValueError:
+            return rewritten
+        if not isinstance(data, list):
+            return rewritten
+        answered = {str(item.get('requestId')) for item in data if isinstance(item, dict)}
+        data.extend(item for item in removed_items if str(item['requestId']) not in answered)
+        return _dumps(data)
+
+    def _process_batch_response_routes(
+        self,
+        req_body: bytes,
+        resp_body: bytes,
+        batch_id: str,
+    ) -> bytes | None:
+        """Commit CDN URL -> redirect/local/solid mappings from batch response."""
         if not resp_body:
             return
         try:
@@ -2602,7 +2977,9 @@ class TextureStripper:
             # replacement-config change (which clears the routes above) can't
             # break a thumbnail Roblox already received.
             pfp_file = lookup_local_image(host, path)
-            return ('local', pfp_file) if pfp_file is not None else None
+            if pfp_file is not None:
+                return ('local', pfp_file)
+            return self._resolve_stale_synthetic(host, path)
 
         return self._check_legacy_cdn_request(base_url)
 

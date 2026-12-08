@@ -234,6 +234,7 @@ def test_linux_proxy_stop_clears_exact_owned_flatpak_env_override(
     setattr(proxy, '_lock', threading.Lock())
     setattr(proxy, '_running', False)
     setattr(proxy, '_thread', None)
+    setattr(proxy, '_texture_stripper', None)
 
     monkeypatch.setattr(proxy_master, 'IS_LINUX', True)
 
@@ -1283,6 +1284,11 @@ def test_proxy_startup_self_tests_only_active_intercept_routes(
 
         def set_cache_scraper(self, _scraper: object) -> None:
             pass
+
+        def set_synthetic_cdn_default(self, _enabled: bool) -> None:
+            pass
+
+        synthetic_cdn_enabled = False
 
         def precheck_replacements(self) -> None:
             pass

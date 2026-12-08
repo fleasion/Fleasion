@@ -4581,6 +4581,23 @@ class ProxyMaster:
         # historical behavior.
         return _selected_linux_client_installation()
 
+    def _apply_synthetic_cdn_default(self) -> None:
+        """Use durable per-asset CDN routes whenever the CDN hosts are intercepted.
+
+        Roblox stores the CDN location from a batch in its on-disk redirect
+        cache and reuses it after server hops and retries. A one-shot route on
+        the original URL is gone by then, so the original asset loads and stays
+        cached. A durable route must only be issued when its CDN host reaches
+        this proxy, which excludes the debug modes that leave CDN traffic alone.
+        """
+        texture_stripper = self._texture_stripper
+        if texture_stripper is None:
+            return
+        enabled = self._desired_intercept_hosts() >= CDN_HOSTS
+        texture_stripper.set_synthetic_cdn_default(enabled)
+        if texture_stripper.synthetic_cdn_enabled:
+            log_buffer.log('Replacer', 'Durable per-asset replacement routes enabled')
+
     def _linux_client_key(self) -> str | None:
         if hasattr(self, '_active_linux_client_key'):
             return self._active_linux_client_key
@@ -6112,9 +6129,8 @@ class ProxyMaster:
         hosts_ready_event = getattr(self, '_hosts_proxy_ready', None)
         if hosts_ready_event is not None:
             hosts_ready_event.clear()
-        texture_stripper = getattr(self, '_texture_stripper', None)
-        if texture_stripper is not None:
-            texture_stripper.reset_routes('proxy stop')
+        if self._texture_stripper is not None:
+            self._texture_stripper.reset_routes('proxy stop')
         # Profile pictures are application-scoped, not bound to a proxy listener
         # Preserve selected-account identity and already-advertised CDN routes
         # across mode switches; final application teardown calls shutdown()
@@ -6535,6 +6551,7 @@ class ProxyMaster:
 
         self._texture_stripper = TextureStripper(self.config_manager)
         self._texture_stripper.set_cache_scraper(self.cache_scraper)
+        self._apply_synthetic_cdn_default()
         scraper_ips = _endpoint_ip_candidates(real_endpoints)
         _set_cache_scraper_real_ips(self.cache_scraper, scraper_ips)
         scraper_http_proxy: HttpProxyConfig | None = None

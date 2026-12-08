@@ -73,7 +73,7 @@ if TYPE_CHECKING:
     )
 
 from .addons.profile_picture_spoofer import PFP_MAX_IMAGE_BYTES, is_pfp_route
-from .addons.texture_stripper import is_synthetic_cdn_request
+from .addons.texture_stripper import REMOVED_ASSET_ERROR, is_synthetic_cdn_request
 from .asset_batch import (
     decode_v3_request,
     decode_v3_response,
@@ -210,6 +210,24 @@ def _run_isolated(
         on_error(exc)
 
 
+_BATCH_PASSTHROUGH_LOG_SECONDS = 60.0
+_batch_passthrough_logged_at: dict[str, float] = {}
+
+
+def _log_batch_passthrough(reason: str) -> None:
+    """Report, at most once a minute per reason, a batch the replacer could not read."""
+    now = time.monotonic()
+    if now - _batch_passthrough_logged_at.get(reason, -_BATCH_PASSTHROUGH_LOG_SECONDS) < (
+        _BATCH_PASSTHROUGH_LOG_SECONDS
+    ):
+        return
+    _batch_passthrough_logged_at[reason] = now
+    log_buffer.log(
+        'Replacer',
+        f'Asset batch forwarded without replacements or removals: {reason}',
+    )
+
+
 def _zstd_or[T](operation: Callable[[], T], fallback: T) -> T:
     try:
         return operation()
@@ -253,6 +271,8 @@ class _TextureBatchProcessor(Protocol):
         req_headers: dict[bytes, bytes],
         batch_id: str = '',
     ) -> bytes | None: ...
+
+    def discard_batch(self, batch_id: str) -> None: ...
 
 
 @dataclass
@@ -3215,9 +3235,7 @@ class FleasionProxy:
             if batch_id not in pending_batches:
                 return
             pending_batches.discard(batch_id)
-            discard = getattr(texture_batch_processor, 'discard_batch', None)
-            if callable(discard):
-                discard(batch_id)
+            texture_batch_processor.discard_batch(batch_id)
             self._signal_batch_route_change()
 
         async def ensure_upstream(path_for_log: str) -> bool:
@@ -4092,6 +4110,9 @@ class FleasionProxy:
                         )
 
                 direct_id_rewritten = False
+                # Unbatched requests bypass batch removal and URL routing, so
+                # apply both here instead of letting the original through
+                direct_route: tuple[str, str] | None = None
                 if (
                     host == ASSET_DELIVERY_HOST
                     and not is_batch
@@ -4099,6 +4120,26 @@ class FleasionProxy:
                     and is_direct_asset_path(path)
                     and not request_has_trailers
                 ):
+                    direct_action = self.texture_stripper.direct_asset_action(
+                        path, replacements_tuple
+                    )
+                    if direct_action is not None and direct_action[0] == 'remove':
+                        self._note_asset_traffic()
+                        removed_id = direct_asset_id(path) or '?'
+                        self.texture_stripper.log_removals([removed_id], unbatched=True)
+                        response_writer.write(
+                            _make_local_response(
+                                404,
+                                json.dumps(
+                                    {'errors': [REMOVED_ASSET_ERROR]}, separators=(',', ':')
+                                ).encode(),
+                            )
+                        )
+                        await response_writer.drain()
+                        if not _keep_alive(req_first, req_headers):
+                            break
+                        continue
+                    direct_route = direct_action
                     updated_path = self.texture_stripper.rewrite_direct_asset_id(
                         path, replacements_tuple
                     )
@@ -4191,17 +4232,37 @@ class FleasionProxy:
                         self._asset_trace.batch(
                             addon_request, req_body_modified, replacements_tuple
                         )
+                        if is_v3_batch:
+                            # Removed V3 requests are answered in V3's own error schema
+                            self.texture_stripper.mark_v3_batch(batch_id)
                     else:
                         # A pass-through must preserve compression, even when we
                         # cannot inspect a dictionary-compressed or future format
                         req_body_modified = req_body_raw
                         scraper_body = req_body_raw
+                        if any(replacements_tuple):
+                            if not supported_encoding:
+                                encoding_name = content_encoding.decode(errors='replace')
+                                reason = f'unsupported content-encoding {encoding_name}'
+                            elif req_body_plain == req_body_raw and content_encoding in {
+                                b'gzip',
+                                b'zstd',
+                            }:
+                                reason = 'request body could not be decompressed'
+                            else:
+                                reason = 'unrecognized V3 request envelope'
+                            _log_batch_passthrough(reason)
                     if (
                         decoded
                         and _is_empty_json_array(req_body_modified)
                         and not _is_empty_json_array(addon_request)
                     ):
-                        empty_body = b'{"assets":[]}' if is_v3_batch else b'[]'
+                        removed_items = self.texture_stripper.take_removed_response_items(batch_id)
+                        empty_body = json.dumps(
+                            {'assets': removed_items} if is_v3_batch else removed_items,
+                            separators=(',', ':'),
+                        ).encode()
+                        finish_batch(batch_id)
                         response_writer.write(_make_local_response(200, empty_body))
                         await response_writer.drain()
                         if not _keep_alive(req_first, req_headers):
@@ -4334,6 +4395,7 @@ class FleasionProxy:
                     host == ASSET_DELIVERY_HOST
                     and not batch_requires_hooks
                     and not direct_id_rewritten
+                    and direct_route is None
                 )
                 can_stream_passthrough = (
                     (cdn_passthrough or asset_passthrough)
@@ -4511,6 +4573,30 @@ class FleasionProxy:
                                     'ascii', errors='replace'
                                 ),
                             )
+                    # Point the endpoint's CDN location at the local/CDN replacement
+                    if (
+                        direct_route is not None
+                        and 200 <= status_code < 400
+                        and not resp_body.has_trailers
+                    ):
+                        direct_location = (
+                            resp_headers.get(b'location', b'').decode('ascii', errors='replace')
+                            if 300 <= status_code < 400
+                            else ''
+                        )
+                        direct_body = _decompress_body(resp_body_raw, resp_headers)
+                        new_location, new_body = (
+                            self.texture_stripper.rewrite_direct_asset_response(
+                                path, direct_route, direct_location, direct_body
+                            )
+                        )
+                        if new_location is not None:
+                            resp_headers = {**resp_headers, b'location': new_location.encode()}
+                            resp_body_raw = direct_body
+                            response_modified = True
+                        elif new_body is not None:
+                            resp_body_raw = new_body
+                            response_modified = True
 
                 elif host in CDN_HOSTS:
                     # A partial, bodyless, or trailer-bearing response is not a

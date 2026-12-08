@@ -115,9 +115,13 @@ def test_identical_original_hash_has_isolated_persistent_routes(
                     'local',
                     str(path),
                 )
+        # Expired routes re-resolve per asset from the self-describing path
         TextureStripper.reset_routes()
-        for url in urls:
-            assert stripper.check_cdn_request(_CDN_HOST, urlsplit(url).path) is None
+        for url, path in zip(urls, (first, second), strict=True):
+            assert stripper.check_cdn_request(_CDN_HOST, urlsplit(url).path) == (
+                'local',
+                str(path),
+            )
     finally:
         TextureStripper.reset_routes()
 
@@ -274,10 +278,18 @@ def test_synthetic_url_live_https_get_head_range_and_stale(
             assert len(upstream_writes) == 1
             TextureStripper.reset_routes()
             stale = await exchange(_CDN_HOST, 'GET', path)
-            assert stale.startswith(b'HTTP/1.1 410 Gone')
+            assert stale.endswith(b'\r\n\r\nREPLACEMENT-AUDIO-BYTES')
+            assert len(upstream_writes) == 1
+            config.local = {}
+            TextureStripper.reset_routes()
+            unruled = await exchange(_CDN_HOST, 'GET', path)
+            assert unruled.startswith(b'HTTP/1.1 302')
+            assert b'assetdelivery.roblox.com/v1/asset?id=111' in unruled
             assert len(upstream_writes) == 1
             invalid = await exchange(_CDN_HOST, 'GET', '/__fleasion__/asset/invalid')
             assert invalid.startswith(b'HTTP/1.1 410 Gone')
+            legacy_token = await exchange(_CDN_HOST, 'GET', f'/__fleasion__/asset/{"0" * 32}')
+            assert legacy_token.startswith(b'HTTP/1.1 410 Gone')
             assert len(upstream_writes) == 1
         finally:
             await proxy.stop()
@@ -366,13 +378,18 @@ def test_configuration_change_revokes_live_synthetic_routes(
         assert stripper.check_cdn_request(_CDN_HOST, path) == ('local', str(replacement))
         config.replacements_generation = 1
         config.local = {}
-        assert stripper.check_cdn_request(_CDN_HOST, path) is None
+
+        # A removed rule sends the client to the direct endpoint for the original
+        assert stripper.check_cdn_request(_CDN_HOST, path) == (
+            'cdn',
+            'https://assetdelivery.roblox.com/v1/asset?id=111',
+        )
         assert stripper.check_cdn_request(_CDN_HOST, '/shared-original-hash') is None
     finally:
         TextureStripper.reset_routes()
 
 
-def test_sticky_routes_bound_memory_and_fail_closed_when_evicted(
+def test_sticky_routes_bound_memory_and_re_resolve_when_evicted(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     import fleasion.proxy.addons.texture_stripper as module
@@ -399,10 +416,10 @@ def test_sticky_routes_bound_memory_and_fail_closed_when_evicted(
                 ).path
             )
         assert len(set(urls)) == 4
-        assert stripper.check_cdn_request(_CDN_HOST, urls[0]) is None
-        assert stripper.check_cdn_request(_CDN_HOST, urls[1]) is None
-        for path in urls[2:]:
+        for path in urls:
             assert stripper.check_cdn_request(_CDN_HOST, path) == ('local', str(replacement))
+        routes = cast('dict[str, object]', getattr(TextureStripper, '_synthetic_routes'))
+        assert len(routes) <= 2
         assert stripper.check_cdn_request(_CDN_HOST, '/shared-original-hash') is None
     finally:
         TextureStripper.reset_routes()
@@ -461,7 +478,7 @@ def test_sticky_cdn_redirect_route_survives_repeated_requests(
         for _ in range(4):
             assert stripper.check_cdn_request(_CDN_HOST, path) == ('cdn', destination)
         TextureStripper.reset_routes()
-        assert stripper.check_cdn_request(_CDN_HOST, path) is None
+        assert stripper.check_cdn_request(_CDN_HOST, path) == ('cdn', destination)
     finally:
         TextureStripper.reset_routes()
 
