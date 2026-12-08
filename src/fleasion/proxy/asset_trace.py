@@ -22,6 +22,9 @@ _CDN_HOSTS = frozenset({'fts.rbxcdn.com', 'contentdelivery.roblox.com'})
 _RECENT_CDN_LIMIT = 8192
 _RECENT_CDN_TTL_SECONDS = 15 * 60
 _MAX_OBSERVED_IDS_PER_BATCH = 8
+# Sounds are listed in full: a game changing a sound's asset ID is invisible in the sample
+_MAX_AUDIO_IDS_PER_BATCH = 64
+_AUDIO_TYPE_ID = 3
 _MAX_REMOVAL_KEYS = 12
 _MAX_CONFIG_NAMES = 8
 _MAX_CONFIG_NAME_LENGTH = 64
@@ -151,22 +154,34 @@ class AssetTrace:
         targets: list[str] = []
         observed_ids: list[str] = []
         observed_set: set[str] = set()
+        audio_ids: list[str] = []
         for entry in before_items:
             if not isinstance(entry, dict):
                 continue
-            aid = cast('dict[str, object]', entry).get('assetId')
+            item = cast('dict[str, object]', entry)
+            aid = item.get('assetId')
             if not isinstance(aid, int | str) or isinstance(aid, bool):
                 continue
             number = str(aid)
+            valid_id = number.isascii() and number.isdigit() and len(number) <= 20
             if (
-                number.isascii()
-                and number.isdigit()
-                and len(number) <= 20
+                valid_id
                 and len(observed_ids) < _MAX_OBSERVED_IDS_PER_BATCH
                 and number not in observed_set
             ):
                 observed_ids.append(number)
                 observed_set.add(number)
+            is_audio = (
+                str(item.get('assetType', '')).lower() == 'audio'
+                or item.get('assetTypeId') == _AUDIO_TYPE_ID
+            )
+            if (
+                valid_id
+                and is_audio
+                and len(audio_ids) < _MAX_AUDIO_IDS_PER_BATCH
+                and number not in audio_ids
+            ):
+                audio_ids.append(number)
             normalized_id = int(aid) if str(aid).isascii() and str(aid).isdigit() else aid
             if (
                 (aid in all_keys or normalized_id in all_keys)
@@ -189,7 +204,8 @@ class AssetTrace:
             f'batch_request items={len(before_items)} forwarded_items={len(after_items)} '
             f'id_swaps={swaps} target_count={len(targets)} '
             f'target_ids={",".join(targets[:24]) if targets else "none"} '
-            f'observed_ids_sample={",".join(observed_ids) if observed_ids else "none"}'
+            f'observed_ids_sample={",".join(observed_ids) if observed_ids else "none"} '
+            f'audio_ids={",".join(audio_ids) if audio_ids else "none"}'
         )
 
     def cdn(

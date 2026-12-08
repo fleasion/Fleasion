@@ -261,3 +261,22 @@ def test_trace_records_connection_recovery_without_any_url(
     assert 'token-secret' not in '\n'.join(events)
     assert 'secret-cookie' not in '\n'.join(events)
     assert 'path-to-mesh' not in '\n'.join(events)
+
+
+def test_batch_lists_every_audio_id(monkeypatch: pytest.MonkeyPatch) -> None:
+    trace, events = _capture(monkeypatch)
+    maps: ReplacementMaps = ({}, set(), {}, {})
+    entries: list[dict[str, object]] = [
+        {'assetId': asset_id, 'assetType': 'Image'} for asset_id in range(2_000_000, 2_000_010)
+    ]
+    audio: list[dict[str, object]] = [
+        {'assetId': 3_000_001, 'assetType': 'Audio'},
+        {'assetId': 3_000_002, 'assetTypeId': 3},
+        {'assetId': 3_000_001, 'assetType': 'Audio'},
+    ]
+    entries += audio
+    body = json.dumps(entries).encode()
+    trace.batch(body, body, maps)
+    assert events[-1].endswith('audio_ids=3000001,3000002')
+    trace.batch(json.dumps(entries[:2]).encode(), b'[]', maps)
+    assert events[-1].endswith('audio_ids=none')

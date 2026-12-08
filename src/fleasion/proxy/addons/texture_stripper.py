@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import gzip
 import hashlib
+import hmac
 import io
 import json
 import logging
@@ -75,6 +76,8 @@ type _MipmapMode = Literal['color', 'normal', 'linear']
 
 _SYNTHETIC_CDN_PATH_PREFIX = '/__fleasion__/asset/'
 _SYNTHETIC_CDN_ROUTE_LIMIT = 8192
+# Original-URL routes kept across repeat requests while durable routes are on
+_STICKY_ROUTE_LIMIT = 8192
 _SYNTHETIC_CDN_HOSTS = frozenset({'fts.rbxcdn.com', 'contentdelivery.roblox.com'})
 _DIRECT_ASSET_FALLBACK_URL = 'https://assetdelivery.roblox.com/v1/asset?id={asset_id}'
 
@@ -112,21 +115,50 @@ def _synthetic_path_part(value: object) -> str:
     return '-'
 
 
+# Keys link tokens to this run, so a restarted proxy never reissues a token
+# that Roblox has already cached for different content
+_SYNTHETIC_TOKEN_KEY = secrets.token_bytes(32)
+
+
+def _route_fingerprint(kind: str, target: str) -> str:
+    """Identify what a route serves, including edits to a local file in place."""
+    if kind != 'local':
+        return f'{kind}|{target}'
+    try:
+        stat = Path(target).stat()
+    except OSError:
+        return f'{kind}|{target}'
+    return f'{kind}|{target}|{stat.st_mtime_ns}|{stat.st_size}'
+
+
 def synthetic_cdn_path(
-    asset_id: object = None, map_index: object = None, type_id: object = None
+    asset_id: object = None,
+    map_index: object = None,
+    type_id: object = None,
+    *,
+    route: tuple[str, str] | None = None,
+    generation: int = 0,
 ) -> str:
     """Build an opaque proxy-owned CDN path that still names its asset.
 
-    The random token keeps assets sharing a content hash apart. The trailing
-    asset, slot, and type fields let a path that outlived its route (config
-    change, proxy restart, Roblox's persistent redirect cache) be resolved
-    again from the current rules instead of failing.
+    The token keeps assets sharing a content hash apart. With a ``route`` it is
+    derived from the asset, slot, type, and what the route serves, so a
+    repeated batch for an unchanged replacement receives the same URL and
+    Roblox can reuse its earlier download. Without one it is random. The
+    trailing asset, slot, and type fields let a path that outlived its route
+    (config change, proxy restart, Roblox's persistent redirect cache) be
+    resolved again from the current rules instead of failing.
     """
-    return (
-        f'{_SYNTHETIC_CDN_PATH_PREFIX}{secrets.token_hex(16)}/'
+    fields = (
         f'{_synthetic_path_part(asset_id)}/{_synthetic_path_part(map_index)}/'
         f'{_synthetic_path_part(type_id)}'
     )
+    if route is None:
+        token = secrets.token_hex(16)
+    else:
+        payload = f'{generation}|{fields}|{_route_fingerprint(*route)}'.encode()
+        token = hmac.new(_SYNTHETIC_TOKEN_KEY, payload, hashlib.sha256).hexdigest()[:32]
+    return f'{_SYNTHETIC_CDN_PATH_PREFIX}{token}/{fields}'
 
 
 def _parse_synthetic_cdn_path(path: str) -> tuple[int, int | None, int | None] | None:
@@ -148,6 +180,22 @@ def is_synthetic_cdn_request(host: str, path: str) -> bool:
     return host.lower() in _SYNTHETIC_CDN_HOSTS and (
         route.startswith(_SYNTHETIC_CDN_PATH_PREFIX) or is_pfp_route(host, route)
     )
+
+
+def _take_route[V](routes: dict[str, V], key: str, *, sticky: bool) -> V | None:
+    """Read a route, consuming it unless it must survive repeat requests."""
+    if key not in routes:
+        return None
+    value = routes.pop(key)
+    if sticky:
+        # Re-insert to keep the most recently used routes when trimming
+        routes[key] = value
+    return value
+
+
+def _trim_oldest[V](routes: dict[str, V], limit: int) -> None:
+    while len(routes) > limit:
+        del routes[next(iter(routes))]
 
 
 def _synthetic_cdn_host(url: str) -> str | None:
@@ -1309,7 +1357,10 @@ class TextureStripper:
     ) -> str:
         """Register a durable synthetic CDN URL for an unbatched replacement."""
         host = _synthetic_cdn_host(original_location) or 'fts.rbxcdn.com'
-        url = f'https://{host}{synthetic_cdn_path(asset_id)}'
+        path = synthetic_cdn_path(
+            asset_id, route=(kind, target), generation=self._routes_generation
+        )
+        url = f'https://{host}{path}'
         with self._lock:
             self._synthetic_routes[url] = (kind, target)
             while len(self._synthetic_routes) > _SYNTHETIC_CDN_ROUTE_LIMIT:
@@ -1368,18 +1419,38 @@ class TextureStripper:
         Roblox keeps batch locations in a persistent redirect cache, so it can
         request a synthetic URL after a config change or proxy restart cleared
         it. A whole asset falls back to the direct endpoint, which applies the
-        current rules or serves the original. TexturePack slots and composites
-        cannot be rebuilt here and stay unresolved.
+        current rules or serves the original. A TexturePack slot has no such
+        endpoint, so it is rebuilt only while a rule still covers it.
         """
         parsed = _parse_synthetic_cdn_path(path)
         if parsed is None:
             return None
         asset_id, map_index, type_id = parsed
-        if map_index is not None:
-            return None
-        replacements, _, cdn_replacements, local_replacements = (
-            self.config_manager.get_all_replacements()
+        maps = self.config_manager.get_all_replacements()
+        resolved = (
+            self._resolve_stale_asset(asset_id, type_id, maps)
+            if map_index is None
+            else self._resolve_stale_slot(asset_id, map_index, type_id, maps)
         )
+        if resolved is None:
+            return None
+
+        base_url = f'https://{host}{path}'.split('?', 1)[0]
+        with self._lock:
+            self._synthetic_routes[base_url] = resolved
+            while len(self._synthetic_routes) > _SYNTHETIC_CDN_ROUTE_LIMIT:
+                self._synthetic_routes.popitem(last=False)
+        slot = '' if map_index is None else f' slot {map_index}'
+        log_buffer.log(
+            'Replacer',
+            f'Re-resolved expired replacement route for {asset_id}{slot} ({resolved[0]})',
+        )
+        return resolved
+
+    def _resolve_stale_asset(
+        self, asset_id: int, type_id: int | None, maps: ReplacementMaps
+    ) -> _PendingValue:
+        replacements, _, cdn_replacements, local_replacements = maps
         resolved: _PendingValue | None = None
         for key in (asset_id, *(() if type_id is None else (type_id,))):
             if key in local_replacements:
@@ -1388,27 +1459,54 @@ class TextureStripper:
                 resolved = ('cdn', cdn_replacements[key])
             elif key in replacements:
                 replacement_id = replacements[key]
-                predownloaded = (
-                    self._predownloaded.get(int(replacement_id))
-                    if str(replacement_id).isdigit()
-                    else None
-                )
+                predownloaded = self._predownloaded.get(replacement_id)
                 if predownloaded is not None and not self._is_texturepack_manifest(predownloaded):
                     resolved = ('local', predownloaded)
             if resolved is not None or key in replacements:
                 break
         if resolved is None:
             resolved = ('cdn', _DIRECT_ASSET_FALLBACK_URL.format(asset_id=asset_id))
-        base_url = f'https://{host}{path}'.split('?', 1)[0]
-        with self._lock:
-            self._synthetic_routes[base_url] = resolved
-            while len(self._synthetic_routes) > _SYNTHETIC_CDN_ROUTE_LIMIT:
-                self._synthetic_routes.popitem(last=False)
-        log_buffer.log(
-            'Replacer',
-            f'Re-resolved expired replacement route for {asset_id} ({resolved[0]})',
-        )
         return resolved
+
+    def _resolve_stale_slot(
+        self, asset_id: int, map_index: int, type_id: int | None, maps: ReplacementMaps
+    ) -> _PendingValue | None:
+        """Rebuild a TexturePack slot route the way batch responses choose it."""
+        replacements, _, cdn_replacements, local_replacements = maps
+
+        # Slot 2 serves a composite when ORM channels are overridden
+        if map_index == 2:
+            orm_overrides, normal_overrides = self._texpack_channel_overrides(
+                replacements, cdn_replacements, local_replacements
+            )
+            channels: dict[str, str | None] = {
+                **orm_overrides.get('TexturePack', {}),
+                **orm_overrides.get(asset_id, {}),
+            }
+            if channels:
+                normal_source = normal_overrides.get(asset_id, normal_overrides.get('TexturePack'))
+                composite = self._build_orm_composite(
+                    asset_id, channels, normal_source=normal_source
+                )
+                if composite:
+                    return 'local', composite
+
+        # Same specificity as batch responses: exact slot, asset, wildcard slot, type
+        keys: list[_ReplacementKey] = [
+            f'{asset_id}:{map_index}',
+            asset_id,
+            f'TexturePack:{map_index}',
+            *(() if type_id is None else (type_id,)),
+        ]
+        local_key = next((k for k in keys if k in local_replacements), None)
+        if local_key is not None:
+            return 'local', self._convert_texpack_local(
+                local_replacements[local_key], map_index=map_index
+            )
+        cdn_key = next((k for k in keys if k in cdn_replacements), None)
+        if cdn_key is not None:
+            return 'cdn', cdn_replacements[cdn_key]
+        return None
 
     def set_cache_scraper(self, scraper: _CacheScraperLike) -> None:
         """Wire in the CacheScraper for place-ID lookups on replacement assets."""
@@ -2564,7 +2662,11 @@ class TextureStripper:
             str(request.get('assetType', '')).lower()
         )
         synthetic_path = synthetic_cdn_path(
-            self._normalize_asset_id(request.get('assetId')), map_index, type_id
+            self._normalize_asset_id(request.get('assetId')),
+            map_index,
+            type_id,
+            route=(kind, target),
+            generation=self._routes_generation,
         )
         synthetic_url = f'https://{host}{synthetic_path}'
         plural = item.get('locations')
@@ -2725,6 +2827,56 @@ class TextureStripper:
 
         return False
 
+    def _texpack_channel_overrides(
+        self,
+        replacements: dict[_ReplacementKey, int],
+        cdn_replacements: dict[_ReplacementKey, str],
+        local_replacements: dict[_ReplacementKey, str],
+    ) -> tuple[dict[int | str, dict[str, str | None]], dict[int | str, str | int | None]]:
+        """Collect per-slot ORM channel and normal-map overrides for TexturePacks."""
+        global_index_channel = {
+            2: 'metalness',
+            3: 'roughness',
+            4: 'emissive',
+            5: 'height',
+        }
+        orm_overrides: dict[int | str, dict[str, str | None]] = {}
+        normal_overrides: dict[int | str, str | int | None] = {}
+        for nk, nv in replacements.items():
+            if not isinstance(nk, str) or ':' not in nk:
+                continue
+            npk, ngi = nk.split(':', 1)
+            if ngi != '1' or self._normalize_asset_id(nv) in {0, 1}:
+                continue
+            normal_overrides[int(npk) if npk.isdigit() else npk] = nv
+        for ck, cv in {**cdn_replacements, **local_replacements}.items():
+            if not isinstance(ck, str) or ':' not in ck:
+                continue
+            pk, gi_str = ck.split(':', 1)
+            if not gi_str.isdigit():
+                continue
+            gi = int(gi_str)
+            pk_key: int | str = int(pk) if pk.isdigit() else pk
+            if gi == 1:
+                normal_overrides[pk_key] = cv
+                continue
+            ch = global_index_channel.get(gi)
+            if not ch:
+                continue
+            cv_resolved: str | None = None if cv.lower().endswith(('.ktx2', '.ktx')) else cv
+            orm_overrides.setdefault(pk_key, {})[ch] = cv_resolved
+        return orm_overrides, normal_overrides
+
+    def _trim_sticky_routes_locked(self) -> None:
+        """Bound original-URL routes that are no longer consumed on use."""
+        if not self._synthetic_cdn_enabled:
+            return
+        _trim_oldest(self._local_redirects, _STICKY_ROUTE_LIMIT)
+        _trim_oldest(self._cdn_redirects, _STICKY_ROUTE_LIMIT)
+        _trim_oldest(self._filtered_cdn_routes, _STICKY_ROUTE_LIMIT)
+        with self._anim_lock:
+            _trim_oldest(self._anim_rig_local, _STICKY_ROUTE_LIMIT)
+
     def _register_batch_response_route_locked(
         self,
         base_loc: str,
@@ -2784,7 +2936,10 @@ class TextureStripper:
         type_id = req_item.get('assetTypeId') or self._REVERSE.get(
             str(req_item.get('assetType', '')).lower()
         )
-        url = f'https://fts.rbxcdn.com{synthetic_cdn_path(aid, None, type_id)}'
+        path = synthetic_cdn_path(
+            aid, None, type_id, route=pending, generation=self._routes_generation
+        )
+        url = f'https://fts.rbxcdn.com{path}'
         item.pop('errors', None)
         if 'locations' in item:
             item['locations'] = [{'location': url}]
@@ -2874,40 +3029,9 @@ class TextureStripper:
         replacements, _, cdn_replacements, local_replacements = (
             self.config_manager.get_all_replacements()
         )
-        global_index_channel = {
-            2: 'metalness',
-            3: 'roughness',
-            4: 'emissive',
-            5: 'height',
-        }
-        orm_overrides: dict[int | str, dict[str, str | None]] = {}
-        normal_overrides: dict[int | str, str | int | None] = {}
-        for nk, nv in replacements.items():
-            if not isinstance(nk, str) or ':' not in nk:
-                continue
-            npk, ngi = nk.split(':', 1)
-            if ngi != '1' or self._normalize_asset_id(nv) in {0, 1}:
-                continue
-            normal_overrides[int(npk) if npk.isdigit() else npk] = nv
-        for ck, cv in {**cdn_replacements, **local_replacements}.items():
-            if not isinstance(ck, str) or ':' not in ck:
-                continue
-            pk, gi_str = ck.split(':', 1)
-            if not gi_str.isdigit():
-                continue
-            gi = int(gi_str)
-            pk_key: int | str = int(pk) if pk.isdigit() else pk
-            if gi == 1:
-                normal_overrides[pk_key] = cv
-                continue
-            ch = global_index_channel.get(gi)
-            if not ch:
-                continue
-            cv_value = cv
-            cv_resolved: str | None = (
-                None if (cv_value.lower().endswith(('.ktx2', '.ktx'))) else cv_value
-            )
-            orm_overrides.setdefault(pk_key, {})[ch] = cv_resolved
+        orm_overrides, normal_overrides = self._texpack_channel_overrides(
+            replacements, cdn_replacements, local_replacements
+        )
 
         slot_target_ids: set[int] = set()
         all_texpack_route_keys = set(cdn_replacements.keys()) | set(local_replacements.keys())
@@ -2945,6 +3069,7 @@ class TextureStripper:
                     orm_overrides=orm_overrides,
                     normal_overrides=normal_overrides,
                 )
+            self._trim_sticky_routes_locked()
             if rewritten_unavailable or (
                 self._synthetic_cdn_enabled
                 and original_locations
@@ -3023,8 +3148,9 @@ class TextureStripper:
         # Check animation rig-detect entries first (separate dict, no _lock needed here
         # since _anim_lock guards it; checked before _local_redirects so these never
         # accidentally land in the normal short-circuit path).
+        sticky = self._synthetic_cdn_enabled
         with self._anim_lock:
-            anim_entry = self._anim_rig_local.pop(base_url, None)
+            anim_entry = _take_route(self._anim_rig_local, base_url, sticky=sticky)
         if anim_entry is not None:
             _log_cdn_match('anim_rig', anim_entry)
             return ('anim_rig', anim_entry)
@@ -3036,13 +3162,23 @@ class TextureStripper:
         return match
 
     def _pop_cdn_route_locked(self, base_url: str) -> _CdnMatch | None:
-        """Take the route registered for a CDN URL. Called with ``self._lock`` held."""
-        if base_url in self._filtered_cdn_routes:
-            return ('filtered', self._filtered_cdn_routes.pop(base_url))
-        if base_url in self._local_redirects:
-            return ('local', self._local_redirects.pop(base_url))
-        if base_url in self._cdn_redirects:
-            return ('cdn', self._cdn_redirects.pop(base_url))
+        """Take the route registered for a CDN URL. Called with ``self._lock`` held.
+
+        With durable routes on, original-URL routes are the ones that depend on
+        the original bytes (filters, rig detection) or could not be given a
+        synthetic URL. Roblox re-requests these URLs from its redirect cache, so
+        they are kept until the configuration changes instead of being consumed.
+        """
+        sticky = self._synthetic_cdn_enabled
+        filtered = _take_route(self._filtered_cdn_routes, base_url, sticky=sticky)
+        if filtered is not None:
+            return ('filtered', filtered)
+        local = _take_route(self._local_redirects, base_url, sticky=sticky)
+        if local is not None:
+            return ('local', local)
+        redirect = _take_route(self._cdn_redirects, base_url, sticky=sticky)
+        if redirect is not None:
+            return ('cdn', redirect)
         if base_url in self._solidmodel_injections:
             action = 'solid_v3' if base_url in self._solidmodel_force_v3 else 'solid'
             return (action, self._solidmodel_injections[base_url])

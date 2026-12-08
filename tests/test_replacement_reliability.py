@@ -21,6 +21,7 @@ from fleasion.proxy.addons.texture_stripper import (
 )
 from fleasion.proxy.server import FleasionProxy
 from fleasion.proxy.upstream import UpstreamConnectResult
+from fleasion.utils.replacement_filters import FilteredRoute, ReplacementFilter
 from fleasion.utils.certs import generate_ca, generate_host_cert, generate_multi_host_cert
 
 if TYPE_CHECKING:
@@ -42,21 +43,16 @@ class _Config:
     def __init__(
         self,
         *,
-        removals: set[int] | None = None,
-        cdn: dict[int, str] | None = None,
-        local: dict[int, str] | None = None,
+        removals: set[int | str] | None = None,
+        cdn: dict[int | str, str] | None = None,
+        local: dict[int | str, str] | None = None,
     ) -> None:
-        self.removals = removals or set()
-        self.cdn = cdn or {}
-        self.local = local or {}
+        self.removals: set[int | str] = removals or set()
+        self.cdn: dict[int | str, str] = cdn or {}
+        self.local: dict[int | str, str] = local or {}
 
     def get_all_replacements(self) -> ReplacementMaps:
-        return (
-            {},
-            cast('set[int | str]', self.removals),
-            cast('dict[int | str, str]', self.cdn),
-            cast('dict[int | str, str]', self.local),
-        )
+        return {}, self.removals, self.cdn, self.local
 
 
 class _Log:
@@ -135,11 +131,8 @@ def test_stale_path_prefers_current_cdn_rule_and_type_rule(tmp_path: Path) -> No
     )
 
 
-def test_stale_texturepack_slot_and_legacy_token_stay_unresolved(tmp_path: Path) -> None:
-    texture = tmp_path / 'slot.png'
-    texture.write_bytes(b'PNG')
-    stripper = _stripper(_Config(local={555: str(texture)}))
-    assert stripper.check_cdn_request(_CDN_HOST, synthetic_cdn_path(555, 1, 63)) is None
+def test_stale_legacy_token_stays_unresolved() -> None:
+    stripper = _stripper(_Config())
     assert stripper.check_cdn_request(_CDN_HOST, '/__fleasion__/asset/' + '0' * 32) is None
 
 
@@ -501,3 +494,137 @@ def test_durable_routes_follow_cdn_interception(
     master.__dict__['_texture_stripper'] = stripper
     master._apply_synthetic_cdn_default()  # pyright: ignore[reportPrivateUsage]
     assert stripper.synthetic_cdn_enabled is expected
+
+
+# Original-URL routes that cannot use durable links
+
+
+class _FilteredConfig(_Config):
+    def __init__(self, filtered: dict[int | str, tuple[FilteredRoute, ...]]) -> None:
+        super().__init__()
+        self.filtered = filtered
+
+    def get_filtered_replacements(self) -> dict[int | str, tuple[FilteredRoute, ...]]:
+        return self.filtered
+
+
+def _route_original(
+    stripper: TextureStripper, config: _Config, entry: dict[str, object], response: object
+) -> None:
+    request = json.dumps([{'requestId': 'a', **entry}]).encode()
+    outbound = stripper.process_batch_request(request, {}, config.get_all_replacements(), 'b')
+    sent = outbound[0] if isinstance(outbound, tuple) else outbound
+    stripper.process_batch_response(sent, json.dumps(response).encode(), {}, 'b')
+
+
+@pytest.mark.parametrize('durable', [True, False])
+def test_filtered_route_survives_repeat_requests_only_with_durable_routes(
+    monkeypatch: pytest.MonkeyPatch, durable: bool
+) -> None:
+    monkeypatch.delenv('FLEASION_ASSET_SYNTHETIC_CDN', raising=False)
+    short = FilteredRoute(ReplacementFilter(max_seconds=1), 'local', '/tmp/click.ogg')
+    config = _FilteredConfig({3: (short,)})
+    stripper = _stripper(config)
+    stripper.set_synthetic_cdn_default(durable)
+    _route_original(
+        stripper,
+        config,
+        {'assetId': 1234, 'assetType': 'Audio'},
+        [{'requestId': 'a', 'location': _ORIGINAL}],
+    )
+    assert stripper.check_cdn_request(_CDN_HOST, '/original-hash') == ('filtered', (short,))
+    repeat = stripper.check_cdn_request(_CDN_HOST, '/original-hash')
+    assert repeat == (('filtered', (short,)) if durable else None)
+
+
+def test_rig_detected_animation_route_survives_repeat_requests(tmp_path: Path) -> None:
+    animation = tmp_path / 'replacement.anim'
+    animation.write_bytes(b'ANIM')
+    config = _Config(local={111: str(animation)})
+    stripper = _stripper(config)
+    stripper.set_synthetic_cdn_default(True)
+    _route_original(
+        stripper,
+        config,
+        {'assetId': 111, 'assetType': 'Animation', 'assetTypeId': 24},
+        [{'requestId': 'a', 'location': _ORIGINAL}],
+    )
+    for _ in range(3):
+        assert stripper.check_cdn_request(_CDN_HOST, '/original-hash') == (
+            'anim_rig',
+            (str(animation), 'any'),
+        )
+
+
+def test_multi_format_route_survives_repeat_requests(tmp_path: Path) -> None:
+    texture = tmp_path / 'replacement.png'
+    texture.write_bytes(b'PNG')
+    config = _Config(local={111: str(texture)})
+    stripper = _stripper(config)
+    stripper.set_synthetic_cdn_default(True)
+    locations = [
+        {'assetFormat': 'source', 'location': _ORIGINAL},
+        {'assetFormat': 'ktx2', 'location': f'https://{_CDN_HOST}/ktx2-hash'},
+    ]
+    _route_original(
+        stripper,
+        config,
+        {'assetId': 111, 'assetType': 'Image'},
+        [{'requestId': 'a', 'locations': locations}],
+    )
+    for _ in range(3):
+        for path in ('/original-hash', '/ktx2-hash'):
+            assert stripper.check_cdn_request(_CDN_HOST, path) == ('local', str(texture))
+
+
+def test_sticky_original_routes_are_bounded(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(module, '_STICKY_ROUTE_LIMIT', 2)
+    texture = tmp_path / 'replacement.png'
+    texture.write_bytes(b'PNG')
+    config = _Config(local={111: str(texture)})
+    stripper = _stripper(config)
+    stripper.set_synthetic_cdn_default(True)
+    for index in range(4):
+        locations = [
+            {'assetFormat': 'source', 'location': f'https://{_CDN_HOST}/source-{index}'},
+            {'assetFormat': 'ktx2', 'location': f'https://{_CDN_HOST}/ktx2-{index}'},
+        ]
+        _route_original(
+            stripper,
+            config,
+            {'assetId': 111, 'assetType': 'Image'},
+            [{'requestId': 'a', 'locations': locations}],
+        )
+    assert stripper.check_cdn_request(_CDN_HOST, '/source-0') is None
+    assert stripper.check_cdn_request(_CDN_HOST, '/ktx2-3') == ('local', str(texture))
+
+
+# TexturePack slots
+
+
+def test_stale_texturepack_slot_is_rebuilt_from_current_rules(tmp_path: Path) -> None:
+    texture = tmp_path / 'slot.png'
+    texture.write_bytes(b'PNG')
+    stripper = _stripper(_Config(local={'555:1': str(texture)}))
+    expected = TextureStripper._convert_texpack_local(  # pyright: ignore[reportPrivateUsage]
+        str(texture), map_index=1
+    )
+    assert stripper.check_cdn_request(_CDN_HOST, synthetic_cdn_path(555, 1, 63)) == (
+        'local',
+        expected,
+    )
+
+    # A slot the rules no longer cover has no original to fall back to
+    assert stripper.check_cdn_request(_CDN_HOST, synthetic_cdn_path(555, 0, 63)) is None
+
+
+def test_stale_texturepack_slot_prefers_local_over_cdn(tmp_path: Path) -> None:
+    texture = tmp_path / 'wildcard.png'
+    texture.write_bytes(b'PNG')
+    config = _Config(
+        cdn={'555:3': 'https://example.net/roughness.png'},
+        local={'TexturePack:3': str(texture)},
+    )
+    action = _stripper(config).check_cdn_request(_CDN_HOST, synthetic_cdn_path(555, 3, 63))
+    assert action is not None
+    assert action[0] == 'local'

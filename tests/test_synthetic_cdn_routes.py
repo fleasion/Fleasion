@@ -389,6 +389,16 @@ def test_configuration_change_revokes_live_synthetic_routes(
         TextureStripper.reset_routes()
 
 
+def _issue_location(stripper: TextureStripper, config: _Config, asset_id: int, batch: str) -> str:
+    request = json.dumps([{'requestId': 'A', 'assetId': asset_id, 'assetType': 'Audio'}]).encode()
+    original = json.dumps([{'requestId': 'A', 'location': _SHARED_URL}]).encode()
+    stripper.process_batch_request(request, {}, config.get_all_replacements(), batch)
+    modified = stripper.process_batch_response(request, original, {}, batch)
+    assert modified is not None
+    item = cast('list[dict[str, object]]', json.loads(modified))[0]
+    return urlsplit(_batch_location(item, 'v1')).path
+
+
 def test_sticky_routes_bound_memory_and_re_resolve_when_evicted(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -396,31 +406,54 @@ def test_sticky_routes_bound_memory_and_re_resolve_when_evicted(
 
     monkeypatch.setenv('FLEASION_ASSET_SYNTHETIC_CDN', '1')
     monkeypatch.setattr(module, '_SYNTHETIC_CDN_ROUTE_LIMIT', 2)
-    replacement = tmp_path / 'replacement.audio'
-    replacement.write_bytes(b'AUDIO')
-    config = _Config({111: str(replacement)})
+    files = {asset_id: tmp_path / f'{asset_id}.audio' for asset_id in (111, 222, 333, 444)}
+    for asset_id, file in files.items():
+        file.write_bytes(str(asset_id).encode())
+    config = _Config({asset_id: str(file) for asset_id, file in files.items()})
     TextureStripper.reset_routes()
     try:
         stripper = TextureStripper(cast('ConfigManager', config))
-        request = b'[{"requestId":"A","assetId":111,"assetType":"Audio"}]'
-        urls: list[str] = []
-        for iteration in range(4):
-            batch = f'limited-{iteration}'
-            original = json.dumps([{'requestId': 'A', 'location': _SHARED_URL}]).encode()
-            stripper.process_batch_request(request, {}, config.get_all_replacements(), batch)
-            modified = stripper.process_batch_response(request, original, {}, batch)
-            assert modified is not None
-            urls.append(
-                urlsplit(
-                    _batch_location(cast('list[dict[str, object]]', json.loads(modified))[0], 'v1')
-                ).path
-            )
-        assert len(set(urls)) == 4
-        for path in urls:
-            assert stripper.check_cdn_request(_CDN_HOST, path) == ('local', str(replacement))
+        urls = {
+            asset_id: _issue_location(stripper, config, asset_id, f'limited-{asset_id}')
+            for asset_id in files
+        }
+        assert len(set(urls.values())) == 4
         routes = cast('dict[str, object]', getattr(TextureStripper, '_synthetic_routes'))
         assert len(routes) <= 2
+
+        # Evicted routes are rebuilt for their own asset, not a neighbour's
+        for asset_id, path in urls.items():
+            assert stripper.check_cdn_request(_CDN_HOST, path) == ('local', str(files[asset_id]))
+        assert len(routes) <= 2
         assert stripper.check_cdn_request(_CDN_HOST, '/shared-original-hash') is None
+    finally:
+        TextureStripper.reset_routes()
+
+
+def test_repeated_batches_reuse_location_until_replacement_changes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv('FLEASION_ASSET_SYNTHETIC_CDN', '1')
+    replacement = tmp_path / 'replacement.audio'
+    replacement.write_bytes(b'AUDIO')
+    config = _Config({111: str(replacement), 222: str(replacement)})
+    TextureStripper.reset_routes()
+    try:
+        stripper = TextureStripper(cast('ConfigManager', config))
+        first = _issue_location(stripper, config, 111, 'repeat-1')
+        assert _issue_location(stripper, config, 111, 'repeat-2') == first
+
+        # The same file for another asset still gets its own URL
+        assert _issue_location(stripper, config, 222, 'repeat-3') != first
+
+        # Editing the file in place must not let Roblox reuse the old download
+        replacement.write_bytes(b'EDITED-AUDIO')
+        edited = _issue_location(stripper, config, 111, 'repeat-4')
+        assert edited != first
+
+        # A configuration change issues fresh URLs as well
+        config.replacements_generation = 1
+        assert _issue_location(stripper, config, 111, 'repeat-5') not in {first, edited}
     finally:
         TextureStripper.reset_routes()
 
