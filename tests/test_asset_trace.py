@@ -280,3 +280,19 @@ def test_batch_lists_every_audio_id(monkeypatch: pytest.MonkeyPatch) -> None:
     assert events[-1].endswith('audio_ids=3000001,3000002')
     trace.batch(json.dumps(entries[:2]).encode(), b'[]', maps)
     assert events[-1].endswith('audio_ids=none')
+
+
+def test_cdn_marks_downloads_the_session_never_handed_out(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    trace, events = _capture(monkeypatch)
+    trace.cdn('fts.rbxcdn.com', '/hash?auth=secret', None)
+    trace.cdn(
+        'fts.rbxcdn.com', '/hash?auth=secret', None, solicited=False, learned_ids=(287062939,)
+    )
+    trace.cdn('fts.rbxcdn.com', '/hash?auth=secret', 'cdn', solicited=True)
+    requests = [event for event in events if 'cdn_request' in event]
+    assert 'solicited' not in requests[0]
+    assert requests[1].endswith(' solicited=False learned_ids=287062939')
+    assert requests[2].endswith(' solicited=True learned_ids=none')
+    assert not any('secret' in event for event in events)

@@ -1,0 +1,300 @@
+"""Remember which assets each original CDN location delivers.
+
+Roblox can download asset files straight from the CDN using URLs it did not get
+from an asset-delivery lookup the proxy can see, for example during the bulk
+preload when joining a game. CDN paths are content addressed and stay the same
+across sessions, so a path learned once identifies its asset in later sessions
+too, however the client came to know it.
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+import time
+from collections import OrderedDict
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
+
+from fleasion.utils import log_buffer
+from fleasion.utils.json_types import JsonObject, as_json_object, as_object_dict, as_object_list
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+    from pathlib import Path
+
+_FORMAT_VERSION = 1
+_DEFAULT_LIMIT = 65536
+_DEFAULT_SAVE_DELAY_SECONDS = 15.0
+# Identical uploads share one content-addressed path
+_ASSETS_PER_LOCATION = 8
+# Seconds before an asset Roblox refused to deliver is looked up again
+_UNAVAILABLE_RETRY_SECONDS = 24 * 3600.0
+
+
+@dataclass(frozen=True, slots=True)
+class LearnedAsset:
+    """One asset, or TexturePack slot, that an original CDN location delivers."""
+
+    asset_id: int
+    map_index: int | None = None
+    type_id: int | None = None
+
+
+def location_key(url: str) -> str | None:
+    """Return the query-free ``https://host/path`` key of a CDN URL.
+
+    Signed query strings change on every lookup while the path stays fixed.
+    """
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return None
+    if parts.scheme != 'https' or not parts.hostname or len(parts.path) <= 1:
+        return None
+    return f'https://{parts.hostname.lower()}{parts.path}'
+
+
+def _optional_int(value: object) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _decode_asset(raw: object) -> LearnedAsset | None:
+    fields = as_object_list(raw)
+    if fields is None or len(fields) != 3:
+        return None
+    asset_id = _optional_int(fields[0])
+    if asset_id is None or asset_id <= 0:
+        return None
+    return LearnedAsset(asset_id, _optional_int(fields[1]), _optional_int(fields[2]))
+
+
+class LearnedLocations:
+    """Bounded, persistent map from original CDN locations to their assets.
+
+    Parameters
+    ----------
+    path : Path or None
+        JSON file to load from and save to. ``None`` keeps the index in memory.
+    limit : int
+        Most locations kept; the least recently learned are dropped first.
+    save_delay : float
+        Seconds to batch changes before writing them to disk.
+    """
+
+    def __init__(
+        self,
+        path: Path | None,
+        *,
+        limit: int = _DEFAULT_LIMIT,
+        save_delay: float = _DEFAULT_SAVE_DELAY_SECONDS,
+    ) -> None:
+        self._path = path
+        self._limit = limit
+        self._save_delay = save_delay
+        self._lock = threading.Lock()
+        self._entries: OrderedDict[str, tuple[LearnedAsset, ...]] = OrderedDict()
+        # Template key -> the client's own V3 batch entry, without its IDs
+        self._v3_templates: dict[str, JsonObject] = {}
+        # Asset ID -> asset type, newest last
+        self._types: dict[int, int] = {}
+        # Asset ID -> wall-clock time Roblox last refused to deliver it
+        self._unavailable: dict[int, float] = {}
+        self._loaded = path is None
+        self._dirty = False
+        self._timer: threading.Timer | None = None
+
+    def learn(self, url: str, asset: LearnedAsset) -> bool:
+        """Record that ``url`` delivers ``asset``. Returns whether anything changed."""
+        key = location_key(url)
+        if key is None:
+            return False
+        with self._lock:
+            self._load_locked()
+            known = self._entries.get(key, ())
+            if known and known[0] == asset:
+                return False
+            others = tuple(entry for entry in known if entry != asset)
+            self._entries[key] = (asset, *others)[:_ASSETS_PER_LOCATION]
+            self._entries.move_to_end(key)
+            while len(self._entries) > self._limit:
+                self._entries.popitem(last=False)
+            if asset.type_id is not None:
+                self._remember_type_locked(asset.asset_id, asset.type_id)
+            self._unavailable.pop(asset.asset_id, None)
+            self._dirty = True
+            self._schedule_save_locked()
+        return True
+
+    def lookup(self, url: str) -> tuple[LearnedAsset, ...]:
+        """Return the assets known to be delivered by ``url``, newest first."""
+        key = location_key(url)
+        if key is None:
+            return ()
+        with self._lock:
+            self._load_locked()
+            return self._entries.get(key, ())
+
+    def asset_types(self, asset_ids: Iterable[int]) -> dict[int, int]:
+        """Return the learned asset type of each given asset ID that has one."""
+        with self._lock:
+            self._load_locked()
+            return {
+                asset_id: type_id
+                for asset_id in asset_ids
+                if (type_id := self._types.get(asset_id)) is not None
+            }
+
+    def remember_type(self, asset_id: int, type_id: int) -> None:
+        """Record an asset's type without a location, as for TexturePack manifests."""
+        with self._lock:
+            self._load_locked()
+            changed = self._types.get(asset_id) != type_id
+            self._remember_type_locked(asset_id, type_id)
+            changed |= self._unavailable.pop(asset_id, None) is not None
+            if changed:
+                self._dirty = True
+                self._schedule_save_locked()
+
+    def mark_unavailable(self, asset_ids: Iterable[int]) -> None:
+        """Record that Roblox refused to deliver these assets, as when private or deleted."""
+        now = time.time()
+        with self._lock:
+            self._load_locked()
+            for asset_id in asset_ids:
+                self._unavailable[asset_id] = now
+            self._dirty = True
+            self._schedule_save_locked()
+
+    def available(self, asset_ids: Iterable[int]) -> set[int]:
+        """Return the given asset IDs that were not refused within the retry window."""
+        cutoff = time.time() - _UNAVAILABLE_RETRY_SECONDS
+        with self._lock:
+            self._load_locked()
+            return {
+                asset_id
+                for asset_id in asset_ids
+                if self._unavailable.get(asset_id, cutoff) <= cutoff
+            }
+
+    def remember_v3_template(self, key: str, template: JsonObject) -> bool:
+        """Keep how the client asks for one asset type or slot. Returns whether it is new."""
+        with self._lock:
+            self._load_locked()
+            if self._v3_templates.get(key) == template:
+                return False
+            is_new = key not in self._v3_templates
+            self._v3_templates[key] = template
+            self._dirty = True
+            self._schedule_save_locked()
+        return is_new
+
+    def v3_templates(self) -> dict[str, JsonObject]:
+        """Return the client's V3 batch entry shape for each asset type or slot seen."""
+        with self._lock:
+            self._load_locked()
+            return dict(self._v3_templates)
+
+    def __len__(self) -> int:
+        with self._lock:
+            self._load_locked()
+            return len(self._entries)
+
+    def flush(self) -> None:
+        """Write pending changes now."""
+        with self._lock:
+            if self._timer is not None:
+                self._timer.cancel()
+                self._timer = None
+            if not self._dirty or self._path is None:
+                return
+            payload: JsonObject = {
+                'version': _FORMAT_VERSION,
+                'locations': {
+                    key: [[a.asset_id, a.map_index, a.type_id] for a in assets]
+                    for key, assets in self._entries.items()
+                },
+                'v3_templates': dict(self._v3_templates),
+                'types': {str(asset_id): type_id for asset_id, type_id in self._types.items()},
+                'unavailable': {
+                    str(asset_id): refused_at for asset_id, refused_at in self._unavailable.items()
+                },
+            }
+            self._dirty = False
+        self._write(payload)
+
+    def _remember_type_locked(self, asset_id: int, type_id: int) -> None:
+        self._types.pop(asset_id, None)
+        self._types[asset_id] = type_id
+        while len(self._types) > self._limit:
+            del self._types[next(iter(self._types))]
+
+    def _schedule_save_locked(self) -> None:
+        if self._path is None or self._timer is not None:
+            return
+        timer = threading.Timer(self._save_delay, self.flush)
+        timer.daemon = True
+        self._timer = timer
+        timer.start()
+
+    def _write(self, data: JsonObject) -> None:
+        path = self._path
+        if path is None:
+            return
+        payload = json.dumps(data, separators=(',', ':'))
+        temporary = path.with_name(f'{path.name}.tmp')
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            temporary.write_text(payload, encoding='utf-8')
+            temporary.replace(path)
+        except OSError as exc:
+            log_buffer.log('Replacer', f'Could not save learned CDN locations: {exc}')
+            with self._lock:
+                self._dirty = True
+
+    def _load_locked(self) -> None:
+        if self._loaded:
+            return
+        self._loaded = True
+        path = self._path
+        if path is None:
+            return
+        try:
+            data = as_object_dict(json.loads(path.read_text(encoding='utf-8')))
+        except FileNotFoundError:
+            return
+        except OSError, ValueError:
+            log_buffer.log('Replacer', 'Ignoring unreadable learned CDN locations')
+            return
+        if data is None or data.get('version') != _FORMAT_VERSION:
+            return
+        for key, raw_template in (as_object_dict(data.get('v3_templates')) or {}).items():
+            template = as_json_object(raw_template)
+            if template is not None:
+                self._v3_templates[key] = template
+        for key, raw in (as_object_dict(data.get('locations')) or {}).items():
+            raw_assets = as_object_list(raw)
+            if raw_assets is None or location_key(key) != key:
+                continue
+            assets = tuple(asset for asset in map(_decode_asset, raw_assets) if asset is not None)
+            if not assets:
+                continue
+            self._entries[key] = assets[:_ASSETS_PER_LOCATION]
+            # Files saved before types were stored still carry them per location
+            for asset in assets:
+                if asset.type_id is not None:
+                    self._types.setdefault(asset.asset_id, asset.type_id)
+        while len(self._entries) > self._limit:
+            self._entries.popitem(last=False)
+        for raw_id, raw_type in (as_object_dict(data.get('types')) or {}).items():
+            type_id = _optional_int(raw_type)
+            if raw_id.isdigit() and type_id is not None:
+                self._remember_type_locked(int(raw_id), type_id)
+        for raw_id, raw_time in (as_object_dict(data.get('unavailable')) or {}).items():
+            if (
+                raw_id.isdigit()
+                and isinstance(raw_time, int | float)
+                and not isinstance(raw_time, bool)
+            ):
+                self._unavailable[int(raw_id)] = float(raw_time)

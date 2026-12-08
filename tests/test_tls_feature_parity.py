@@ -100,6 +100,18 @@ def _fake_addons(
     def take_removed_response_items(_batch_id: str) -> list[dict[str, object]]:
         return []
 
+    def note_issued_location(_url: str) -> None:
+        pass
+
+    def learn_direct_response(
+        _path: str, _location: str, _body: bytes, *, handed_out: bool = True
+    ) -> None:
+        del handed_out
+        pass
+
+    def location_origin(_host: str, _path: str) -> tuple[bool, tuple[int, ...]]:
+        return False, ()
+
     stripper = cast(
         'TextureStripper',
         SimpleNamespace(
@@ -115,6 +127,10 @@ def _fake_addons(
             mark_v3_batch=mark_v3_batch,
             discard_batch=discard_batch,
             take_removed_response_items=take_removed_response_items,
+            note_issued_location=note_issued_location,
+            learn_direct_response=learn_direct_response,
+            location_origin=location_origin,
+            blocks_unsolicited_cdn=False,
         ),
     )
     cache = cast(

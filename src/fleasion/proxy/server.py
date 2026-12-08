@@ -3198,6 +3198,7 @@ class FleasionProxy:
             and not self._auto_replace_rules
             and not self._intercept_all_hosts
             and not self._asset_trace.enabled
+            and not self.texture_stripper.blocks_unsolicited_cdn
         )
 
     def batch_route_change_event(self) -> asyncio.Event:
@@ -3443,12 +3444,18 @@ class FleasionProxy:
                     if short_circuit is not None:
                         break
 
+            solicited: bool | None = None
+            learned_ids: tuple[int, ...] = ()
+            if self._asset_trace.enabled and not managed:
+                solicited, learned_ids = self.texture_stripper.location_origin(host, path)
             self._asset_trace.cdn(
                 host,
                 path,
                 short_circuit[0] if short_circuit is not None else None,
                 has_range=has_range,
                 conditional=conditional,
+                solicited=solicited,
+                learned_ids=learned_ids,
             )
             if short_circuit is None:
                 if managed:
@@ -3517,14 +3524,46 @@ class FleasionProxy:
                             )
                 return short_circuit, True, _keep_alive(req_first, req_headers)
 
-            if action == 'cdn':
-                self._asset_trace.response(host, path, 302, 0)
-                response_writer.write(_make_redirect(cast('str', value)))
+            if action in {'cdn', 'deny'}:
+                if action == 'cdn':
+                    redirect_url = cast('str', value)
+                    self.texture_stripper.note_issued_location(redirect_url)
+                    immediate = _make_redirect(redirect_url)
+                    self._asset_trace.response(host, path, 302, 0)
+                else:
+                    # A removed asset found by its learned location, or an unsolicited download
+                    denial_status = int(cast('str', value))
+                    immediate = _make_local_response(denial_status)
+                    self._asset_trace.response(host, path, denial_status, len(immediate))
+                response_writer.write(immediate)
                 await response_writer.drain()
                 return short_circuit, True, _keep_alive(req_first, req_headers)
 
             # 'solid', 'solid_v3', and 'anim_rig' need the upstream response.
             return short_circuit, False, True
+
+        def note_upstream_location(
+            path: str,
+            status_code: int,
+            resp_headers: dict[bytes, bytes],
+            body: bytes,
+            *,
+            id_rewritten: bool,
+            rerouted: bool,
+        ) -> None:
+            """Record CDN locations the client receives from upstream redirects and JSON."""
+            if host != ASSET_DELIVERY_HOST and host not in CDN_HOSTS:
+                return
+            location = ''
+            if 300 <= status_code < 400:
+                location = resp_headers.get(b'location', b'').decode('ascii', errors='replace')
+            # A rewritten request's answer belongs to the replacement ID, not this path's
+            if host == ASSET_DELIVERY_HOST and not id_rewritten:
+                self.texture_stripper.learn_direct_response(
+                    path, location, body, handed_out=not rerouted
+                )
+            elif location:
+                self.texture_stripper.note_issued_location(location)
 
         async def forward_gamejoin_request(
             path: str,
@@ -3901,6 +3940,7 @@ class FleasionProxy:
                 batch_requires_hooks = is_batch and (
                     any(replacements_tuple)
                     or self.texture_stripper.has_filtered_replacements()
+                    or self.texture_stripper.blocks_unsolicited_cdn
                     or self.cache_scraper.enabled
                     or self._asset_trace.enabled
                 )
@@ -4396,6 +4436,8 @@ class FleasionProxy:
                     and not batch_requires_hooks
                     and not direct_id_rewritten
                     and direct_route is None
+                    # Unsolicited blocking must see every location in direct JSON answers
+                    and not self.texture_stripper.blocks_unsolicited_cdn
                 )
                 can_stream_passthrough = (
                     (cdn_passthrough or asset_passthrough)
@@ -4419,6 +4461,14 @@ class FleasionProxy:
                         status_code,
                         body_size,
                         location=resp_headers.get(b'location'),
+                    )
+                    note_upstream_location(
+                        path,
+                        status_code,
+                        resp_headers,
+                        b'',
+                        id_rewritten=direct_id_rewritten,
+                        rerouted=direct_route is not None,
                     )
                     if (
                         close_delimited
@@ -4497,6 +4547,19 @@ class FleasionProxy:
                     len(resp_body_raw),
                     location=resp_headers.get(b'location'),
                 )
+                if not is_batch:
+                    note_upstream_location(
+                        path,
+                        status_code,
+                        resp_headers,
+                        _decompress_body(resp_body_raw, resp_headers)
+                        if host == ASSET_DELIVERY_HOST
+                        and not direct_id_rewritten
+                        and 200 <= status_code < 300
+                        else b'',
+                        id_rewritten=direct_id_rewritten,
+                        rerouted=direct_route is not None,
+                    )
 
                 # Determine if we need to modify the response body
                 # We only modify if: solidmodel injection is requested.

@@ -223,8 +223,10 @@ def test_exact_id_replacement_takes_priority_over_type_removal() -> None:
         'batch',
     )
 
+    # The removed entry still goes upstream, last, and is answered as not found
     assert json.loads(modified) == [
         {'assetId': 999, 'assetType': 'TexturePack', 'assetTypeId': 63, 'requestId': 'a'},
+        {'assetId': 5678, 'assetType': 'TexturePack', 'assetTypeId': 63, 'requestId': 'b'},
     ]
     assert json.loads(scraper_body) == [
         {'assetId': 1234, 'assetType': 'TexturePack', 'assetTypeId': 63, 'requestId': 'a'},
@@ -577,7 +579,8 @@ def test_removing_batch_entry_keeps_original_request_ids() -> None:
     ]
     body = json.dumps(requests).encode()
     result, scraper_body = _process_batch_request(stripper, body, {}, ({}, {102}, {}, {}), 'b')
-    assert json.loads(result) == [requests[0], requests[2]]
+    # Routed entries keep their positions; the removed one follows them upstream
+    assert json.loads(result) == [requests[0], requests[2], requests[1]]
     assert json.loads(scraper_body) == [requests[0], requests[2]]
 
 

@@ -74,6 +74,10 @@ def _constant_callback[T](value: T) -> _ObjectCallback[T]:
     return callback
 
 
+def _ignore_listener(_listener: Callable[[], None]) -> None:
+    pass
+
+
 def _callback0(callback: Callable[[], object]) -> Callable[[], object]:
     return callback
 
@@ -657,6 +661,7 @@ def test_macos_relay_failure_emits_health_diagnostics_before_hosts_write(
             clear_cache_on_launch=False,
             settings={},
             upstream_transport_mode='auto',
+            subscribe_replacement_changes=_ignore_listener,
             vpn_compat_max_assetdelivery_connections=16,
             vpn_compat_max_cdn_connections=32,
         ),
@@ -1055,6 +1060,7 @@ def test_linux_proxy_start_emits_read_only_hosts_error(
             clear_cache_on_launch=False,
             settings={},
             upstream_transport_mode='direct',
+            subscribe_replacement_changes=_ignore_listener,
             vpn_compat_max_assetdelivery_connections=0,
             vpn_compat_max_cdn_connections=0,
         ),
@@ -1288,6 +1294,15 @@ def test_proxy_startup_self_tests_only_active_intercept_routes(
         def set_synthetic_cdn_default(self, _enabled: bool) -> None:
             pass
 
+        def set_learned_locations(self, _index: object) -> None:
+            pass
+
+        def schedule_prelearn(self) -> None:
+            pass
+
+        def cancel_prelearn(self) -> None:
+            pass
+
         synthetic_cdn_enabled = False
 
         def precheck_replacements(self) -> None:
@@ -1408,6 +1423,7 @@ def test_proxy_startup_self_tests_only_active_intercept_routes(
             clear_cache_on_launch=False,
             settings={},
             upstream_transport_mode='direct',
+            subscribe_replacement_changes=_ignore_listener,
             vpn_compat_max_assetdelivery_connections=0,
             vpn_compat_max_cdn_connections=0,
             wire_preserving_passthrough=False,

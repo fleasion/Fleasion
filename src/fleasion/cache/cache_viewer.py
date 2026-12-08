@@ -11,6 +11,7 @@ import shutil
 import sys
 import tempfile
 import threading
+import time
 import webbrowser
 import zlib
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -139,6 +140,11 @@ type _ResolvedScraperColumn = tuple[str, str, bool, int]
 type _SearchColumn = tuple[str, bool]
 type _ResolvedSearchColumn = tuple[str, str, bool]
 type _ExportPath = str | Path
+
+# Seconds before retrying an asset whose metadata or creator did not resolve.
+# Deleted assets and creators never resolve, so retrying every pass spams the
+# log and the Roblox APIs
+_NAME_RETRY_SECONDS = 600.0
 
 
 def _ui_boundary[T](
@@ -1394,6 +1400,8 @@ class CacheViewerTab(QWidget):
         ] = {}  # asset_id -> resolved metadata, hash, row
         self._resolver_row_count = 0
         self._name_resolver_stop = threading.Event()
+        # Asset ID -> monotonic time before which the resolver skips it
+        self._name_retry_after: dict[str, float] = {}
         self._name_resolver_thread: threading.Thread | None = None
         self._shutting_down = False
         self._ui_ready = False
@@ -3437,8 +3445,11 @@ class CacheViewerTab(QWidget):
 
             visible: list[str] = []
             hidden: list[str] = []
+            now = time.monotonic()
             for asset_id, info in self._asset_info.items():
                 if not _asset_metadata_needs_resolution(info):
+                    continue
+                if self._name_retry_after.get(asset_id, 0.0) > now:
                     continue
                 row = info.get('row')
                 if row is not None and row < row_count:
@@ -3470,12 +3481,14 @@ class CacheViewerTab(QWidget):
                 asset_data_map = self._fetch_asset_names(batch, cookie)
             except (RuntimeError, TypeError, ValueError, requests.RequestException) as exc:
                 log_buffer.log('Scraper', f'[Name Resolver] Fetch failed: {exc}')
+                self._defer_unresolved_names(batch)
                 self._name_resolver_stop.wait(delay)
                 continue
 
             if self._name_resolver_stop.is_set():
                 return
             if not asset_data_map:
+                self._defer_unresolved_names(batch)
                 self._name_resolver_stop.wait(delay)
                 continue
 
@@ -3562,7 +3575,20 @@ class CacheViewerTab(QWidget):
             # After resolving a batch, sync visible rows through a queued Qt signal.
             self._sync_table_requested.emit()
 
+            # Assets Roblox did not return, or whose creator has no name, wait
+            # before the next attempt instead of looping every pass
+            self._defer_unresolved_names(batch)
             self._name_resolver_stop.wait(delay)
+
+    def _defer_unresolved_names(self, batch: Sequence[str]) -> None:
+        """Back off assets in ``batch`` that still need metadata."""
+        retry_at = time.monotonic() + _NAME_RETRY_SECONDS
+        for asset_id in batch:
+            info = self._asset_info.get(asset_id)
+            if info is not None and _asset_metadata_needs_resolution(info):
+                self._name_retry_after[asset_id] = retry_at
+            else:
+                self._name_retry_after.pop(asset_id, None)
 
     def _get_selected_asset(self) -> _AssetRecord | None:
         """Get the currently selected asset."""

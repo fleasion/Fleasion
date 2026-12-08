@@ -217,8 +217,14 @@ class AssetTrace:
         method: str = 'GET',
         has_range: bool = False,
         conditional: bool = False,
+        solicited: bool | None = None,
+        learned_ids: tuple[int, ...] = (),
     ) -> None:
-        """Report CDN coverage, including later misses after a consumed replacement route."""
+        """Report CDN coverage, including later misses after a consumed replacement route.
+
+        ``solicited`` says whether this session handed the URL to the client; a
+        download it did not hand out came from a source the proxy cannot see.
+        """
         if not self.enabled or host not in _CDN_HOSTS:
             return
         now = time.monotonic()
@@ -239,6 +245,12 @@ class AssetTrace:
             f'prior_route={previous[1] if previous is not None else "none"} '
             f'age_ms={int((now - previous[0]) * 1000) if previous is not None else -1} '
             f'method={method} has_range={has_range} conditional={conditional}'
+            + (
+                ''
+                if solicited is None
+                else f' solicited={solicited} learned_ids='
+                f'{",".join(map(str, learned_ids[:4])) if learned_ids else "none"}'
+            )
         )
 
     def response(
