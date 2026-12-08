@@ -15,10 +15,7 @@ from urllib.parse import urlsplit
 log = logging.getLogger(__name__)
 
 SDL3_VERSION = '3.4.22'
-SDL3_DMG_URL = (
-    'https://github.com/libsdl-org/SDL/releases/download/'
-    'release-3.4.22/SDL3-3.4.22.dmg'
-)
+SDL3_DMG_URL = 'https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/SDL3-3.4.22.dmg'
 SDL3_DMG_SHA256 = '9f5e89a9280b25ed82fc74f647d56fc75e5aac10da3e79851db43c9725365231'
 SDL3_DYLIB_SHA256 = 'e044f364e4ad7b607fdbf8c020fbdc086ad5208e195f34b9c0c5cf6cc2795385'
 SDL3_METALLIB_SHA256 = 'aee8cd45b9a4483b4b18e8211c3db6698ec2e208ecc0e902798f54a35c893630'
@@ -83,7 +80,10 @@ def _verify_system_only_dependencies(binary: Path) -> None:
     for arch in ('arm64', 'x86_64'):
         result = subprocess.run(
             ['/usr/bin/otool', '-arch', arch, '-L', str(binary)],
-            capture_output=True, text=True, check=True, timeout=15,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=15,
         )
         # The self ID is a framework-relative name; all actual dependencies
         # must come with macOS, not Homebrew or another developer-installed lib
@@ -99,7 +99,9 @@ def _verify_system_only_dependencies(binary: Path) -> None:
 def _verify_universal(binary: Path) -> None:
     subprocess.run(
         ['/usr/bin/lipo', str(binary), '-verify_arch', 'arm64', 'x86_64'],
-        check=True, capture_output=True, timeout=15,
+        check=True,
+        capture_output=True,
+        timeout=15,
     )
     _verify_system_only_dependencies(binary)
 
@@ -121,14 +123,28 @@ def prepare_vendored_sdl3(directory: Path = SDL3_STAGING_DIR) -> Path:
         mount.mkdir()
         _download_pinned_dmg(image)
         subprocess.run(
-            ['/usr/bin/hdiutil', 'attach', '-readonly', '-nobrowse', '-mountpoint', str(mount), str(image)],
-            check=True, capture_output=True, timeout=60,
+            [
+                '/usr/bin/hdiutil',
+                'attach',
+                '-readonly',
+                '-nobrowse',
+                '-mountpoint',
+                str(mount),
+                str(image),
+            ],
+            check=True,
+            capture_output=True,
+            timeout=60,
         )
         try:
             framework = mount / 'SDL3.xcframework/macos-arm64_x86_64/SDL3.framework/Versions/A'
             expected_files = (
                 (framework / 'SDL3', SDL3_LIBRARY_NAME, SDL3_DYLIB_SHA256),
-                (framework / 'Resources/default.metallib', SDL3_METALLIB_NAME, SDL3_METALLIB_SHA256),
+                (
+                    framework / 'Resources/default.metallib',
+                    SDL3_METALLIB_NAME,
+                    SDL3_METALLIB_SHA256,
+                ),
                 (mount / 'LICENSE.txt', SDL3_LICENSE_NAME, SDL3_LICENSE_SHA256),
             )
             for source, name, expected_hash in expected_files:
@@ -140,7 +156,9 @@ def prepare_vendored_sdl3(directory: Path = SDL3_STAGING_DIR) -> Path:
         finally:
             subprocess.run(
                 ['/usr/bin/hdiutil', 'detach', '-force', str(mount)],
-                check=True, capture_output=True, timeout=45,
+                check=True,
+                capture_output=True,
+                timeout=45,
             )
         directory.mkdir(parents=True, exist_ok=True)
         for filename in (SDL3_LIBRARY_NAME, SDL3_METALLIB_NAME, SDL3_LICENSE_NAME):

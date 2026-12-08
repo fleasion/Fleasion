@@ -311,11 +311,14 @@ def _managed_updater_requested(
             if exited_since is None:
                 exited_since = now
             if now - exited_since >= 3:
-                detail = ', '.join(
-                    f'{entry.path.name}:current={entry.current},updating={entry.updating},'
-                    f'updater_started={entry.updater_started}'
-                    for entry in logs[-3:]
-                ) or 'no new Roblox Player log files'
+                detail = (
+                    ', '.join(
+                        f'{entry.path.name}:current={entry.current},updating={entry.updating},'
+                        f'updater_started={entry.updater_started}'
+                        for entry in logs[-3:]
+                    )
+                    or 'no new Roblox Player log files'
+                )
                 log_buffer.log(
                     'Launcher',
                     f'Rosemary stopped without a recognized Roblox update decision: {detail}',
@@ -625,7 +628,9 @@ def launch_managed(
     if not config_manager.macos_rosemary_enabled:
         config_manager.macos_rosemary_enabled = True
     proxy_url: str | None = None
-    managed_hosts = bool(config_manager.proxy_features_enabled and config_manager.proxy_mode == 'hosts')
+    managed_hosts = bool(
+        config_manager.proxy_features_enabled and config_manager.proxy_mode == 'hosts'
+    )
     hosts_generation: int | None = None
     if config_manager.proxy_features_enabled:
         if proxy_master is None:
@@ -706,7 +711,8 @@ def launch_managed(
             if not update_requested:
                 if session.running:
                     log_buffer.log(
-                        'Launcher', f'Managed macOS Rosemary Roblox launched (PID {session.process.pid})'
+                        'Launcher',
+                        f'Managed macOS Rosemary Roblox launched (PID {session.process.pid})',
                     )
                 else:
                     # A player that closes after passing its update check did launch
@@ -731,9 +737,7 @@ def launch_managed(
                 hosts_proxy.release_macos_managed_rosemary_hosts(hosts_generation)
                 hosts_generation = None
             if attempt:
-                msg = (
-                    'Roblox still requests an update after native installation; refusing an update loop'
-                )
+                msg = 'Roblox still requests an update after native installation; refusing an update loop'
                 raise ManagedLaunchError(msg)
             installed_revision = _installed_bundle_revision(app)
             if (

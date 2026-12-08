@@ -4337,9 +4337,7 @@ class CustomFFlagEditor(QWidget):
         disabled = self._disabled_flag_names()
         for folder in self._disabled_folder_names():
             disabled.update(self._folders().get(folder, []))
-        active_count = (
-            count - sum(name in flags for name in disabled)
-        )
+        active_count = count - sum(name in flags for name in disabled)
         enabled = bool(self._config and getattr(self._config, 'custom_fflags_enabled', False))
         if enabled:
             self._status.setText(

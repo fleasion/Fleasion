@@ -1594,7 +1594,9 @@ class ReplacerConfigWindow(QDialog):
                 self.config_manager,
                 self.proxy_master,
                 framerate_cap=(
-                    self._mod_manager.managed_framerate_cap if self._mod_manager is not None else None
+                    self._mod_manager.managed_framerate_cap
+                    if self._mod_manager is not None
+                    else None
                 ),
             )
             launch_btn = QPushButton(tr('macos_rosemary.button'))

@@ -114,7 +114,10 @@ def capture_rosemary_launch(  # ruff: ignore[too-many-return-statements]
         variables = _decode_nul_items(environment)
         if argv is None or variables is None or len(argv) < 2:
             return None
-        if argv[0] != str(session.launcher) or rosemary_player_bundle_from_argv(argv) != session.bundle:
+        if (
+            argv[0] != str(session.launcher)
+            or rosemary_player_bundle_from_argv(argv) != session.bundle
+        ):
             return None
         if not session.launcher.is_file() or not os.access(session.launcher, os.X_OK):
             return None

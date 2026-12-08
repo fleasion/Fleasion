@@ -6073,7 +6073,10 @@ class ProxyMaster:
     def release_macos_managed_rosemary_hosts(self, generation: int) -> None:
         """Remove global redirects only for the guest that owns them."""
         with self._macos_managed_hosts_lock:
-            if generation != self._macos_managed_hosts_generation or not self._macos_managed_hosts_armed:
+            if (
+                generation != self._macos_managed_hosts_generation
+                or not self._macos_managed_hosts_armed
+            ):
                 return
             self._macos_managed_hosts_armed = False
             if not self._use_env_proxy_mode():
@@ -6088,8 +6091,10 @@ class ProxyMaster:
         ):
             log_buffer.log('Proxy', 'macOS proxy requires an opted-in managed Rosemary launch')
             return
-        if IS_MACOS and not self._use_env_proxy_mode() and not getattr(
-            self, '_macos_managed_hosts_armed', False
+        if (
+            IS_MACOS
+            and not self._use_env_proxy_mode()
+            and not getattr(self, '_macos_managed_hosts_armed', False)
         ):
             log_buffer.log('Proxy', 'macOS Hosts File routing deferred until managed Roblox launch')
             return

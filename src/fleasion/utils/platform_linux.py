@@ -1467,8 +1467,12 @@ def relaunch_rosemary_with_proxy_env(  # ruff: ignore[too-many-return-statements
         log_buffer.log('Launcher', 'Rosemary replay refused: Player already replayed')
         return False
     if not rosemary_launch_interceptor.replay_rosemary_launch(
-        snapshot, proxy_url=proxy_url, proxy_environment=rosemary_proxy_environment(),
-        proc_root=PROC_ROOT, stop=cancel_event, before_launch=before_launch,
+        snapshot,
+        proxy_url=proxy_url,
+        proxy_environment=rosemary_proxy_environment(),
+        proc_root=PROC_ROOT,
+        stop=cancel_event,
+        before_launch=before_launch,
     ):
         return False
     # Do not assign ownership to the outgoing generation or an unproxied replacement
@@ -1478,7 +1482,8 @@ def relaunch_rosemary_with_proxy_env(  # ruff: ignore[too-many-return-statements
             item for item in running_rosemary_players(proc_root=PROC_ROOT) if item.bundle == bundle
         ]
         if (
-            len(current) == 1 and current[0] != session
+            len(current) == 1
+            and current[0] != session
             and running_rosemary_proxy_status(proxy_url) == 'configured'
         ):
             return True

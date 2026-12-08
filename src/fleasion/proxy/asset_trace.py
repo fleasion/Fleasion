@@ -67,8 +67,10 @@ class AssetTrace:
         ):
             return
         reason = (
-            'initial' if self._last_rule_state_at is None
-            else 'periodic' if unchanged
+            'initial'
+            if self._last_rule_state_at is None
+            else 'periodic'
+            if unchanged
             else 'changed'
         )
         self._last_rule_maps = replacements

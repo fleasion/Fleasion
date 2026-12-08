@@ -51,7 +51,7 @@ def _request(name: str, token: str, message: dict[str, object]) -> dict[str, obj
     socket.disconnectFromServer()
     try:
         result = json.loads(bytes(response).split(b'\n', 1)[0])
-    except (ValueError, UnicodeDecodeError):
+    except ValueError, UnicodeDecodeError:
         return None
     return cast('dict[str, object]', result) if isinstance(result, dict) else None
 
@@ -73,7 +73,7 @@ def _load_icon(encoded: object) -> QIcon:
         return QIcon()
     try:
         png = base64.b64decode(encoded, validate=True)
-    except (ValueError, binascii.Error):
+    except ValueError, binascii.Error:
         return QIcon()
     pixmap = QPixmap()
     return QIcon(pixmap) if pixmap.loadFromData(png, 'PNG') else QIcon()
@@ -125,15 +125,20 @@ class MacOSMenuBridge(QObject):
             else [sys.executable, '-m', 'fleasion', _AGENT_FLAG]
         )
         env = os.environ.copy()
-        env.update({
-            _NAME_ENV: self._name,
-            _TOKEN_ENV: self._token,
-            _PARENT_ENV: str(os.getpid()),
-        })
+        env.update(
+            {
+                _NAME_ENV: self._name,
+                _TOKEN_ENV: self._token,
+                _PARENT_ENV: str(os.getpid()),
+            }
+        )
         try:
             self._child = subprocess.Popen(
-                args, env=env, stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                args,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
                 close_fds=True,
             )
         except OSError as exc:
@@ -200,7 +205,7 @@ class MacOSMenuBridge(QObject):
             return
         try:
             request = json.loads(bytes(buffer).split(b'\n', 1)[0])
-        except (ValueError, UnicodeDecodeError):
+        except ValueError, UnicodeDecodeError:
             socket.abort()
             return
         if not isinstance(request, dict):
@@ -316,8 +321,9 @@ def run_macos_menu_agent() -> None:
                 action.setIcon(icon)
             action_id = str(node.get('id') or '')
             action.triggered.connect(
-                lambda _checked=False, key=action_id, text=label:
-                    _request(name, token, {'kind': 'trigger', 'id': key, 'text': text})
+                lambda _checked=False, key=action_id, text=label: _request(
+                    name, token, {'kind': 'trigger', 'id': key, 'text': text}
+                )
             )
 
     def show_notifications(result: dict[str, object]) -> None:
@@ -332,7 +338,9 @@ def run_macos_menu_agent() -> None:
             timeout = notice.get('timeout')
             if isinstance(title, str) and isinstance(message, str):
                 tray.showMessage(
-                    title, message, QSystemTrayIcon.MessageIcon.Information,
+                    title,
+                    message,
+                    QSystemTrayIcon.MessageIcon.Information,
                     timeout if isinstance(timeout, int) else 10000,
                 )
 

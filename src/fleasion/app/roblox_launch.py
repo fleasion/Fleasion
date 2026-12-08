@@ -221,7 +221,9 @@ def create_env_proxy_lifecycle(
                 and not player_already_stopped
             ):
                 return platform_linux.relaunch_rosemary_with_proxy_env(
-                    proxy_url, cancel_event, source_exe_path,
+                    proxy_url,
+                    cancel_event,
+                    source_exe_path,
                     before_launch=proxy_master.rearm_custom_fflag_delivery_for_player_launch,
                 )
             log_buffer.log(
