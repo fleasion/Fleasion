@@ -33,6 +33,9 @@ _ASSETS_PER_LOCATION = 8
 # Seconds before a looked-up asset is looked up again. Files only change when
 # the asset is updated, so a restart or client switch should not redo it
 _RECHECK_SECONDS = 24 * 3600.0
+# Request shapes kept per asset type or slot. A client can ask for one type in
+# several ways, such as images at more than one quality, each a different file
+_SHAPES_PER_TEMPLATE = 4
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,8 +100,9 @@ class LearnedLocations:
         self._save_delay = save_delay
         self._lock = threading.Lock()
         self._entries: OrderedDict[str, tuple[LearnedAsset, ...]] = OrderedDict()
-        # Template key -> the client's own V3 batch entry, without its IDs
-        self._v3_templates: dict[str, JsonObject] = {}
+        # Template key -> the client's own V3 batch entries, without their IDs,
+        # newest first
+        self._v3_templates: dict[str, list[JsonObject]] = {}
         # Asset ID -> asset type, newest last
         self._types: dict[int, int] = {}
         # Asset ID -> wall-clock time Roblox last answered a lookup for it,
@@ -181,21 +185,27 @@ class LearnedLocations:
             }
 
     def remember_v3_template(self, key: str, template: JsonObject) -> bool:
-        """Keep how the client asks for one asset type or slot. Returns whether it changed."""
+        """Keep one way the client asks for an asset type or slot.
+
+        Returns whether the shape is new. Alternating between shapes already
+        kept is not a change.
+        """
         with self._lock:
             self._load_locked()
-            if self._v3_templates.get(key) == template:
+            shapes = self._v3_templates.setdefault(key, [])
+            if template in shapes:
                 return False
-            self._v3_templates[key] = template
+            shapes.insert(0, template)
+            del shapes[_SHAPES_PER_TEMPLATE:]
             self._dirty = True
             self._schedule_save_locked()
         return True
 
-    def v3_templates(self) -> dict[str, JsonObject]:
-        """Return the client's V3 batch entry shape for each asset type or slot seen."""
+    def v3_templates(self) -> dict[str, list[JsonObject]]:
+        """Return the client's V3 batch entry shapes for each asset type or slot seen."""
         with self._lock:
             self._load_locked()
-            return dict(self._v3_templates)
+            return {key: list(shapes) for key, shapes in self._v3_templates.items()}
 
     def forget_locations(self) -> int:
         """Drop every learned location, asset type and lookup time, and save now.
@@ -246,7 +256,7 @@ class LearnedLocations:
                     key: [[a.asset_id, a.map_index, a.type_id] for a in assets]
                     for key, assets in self._entries.items()
                 },
-                'v3_templates': dict(self._v3_templates),
+                'v3_templates': {key: [*shapes] for key, shapes in self._v3_templates.items()},
                 'types': {str(asset_id): type_id for asset_id, type_id in self._types.items()},
                 'checked': {
                     str(asset_id): checked_at for asset_id, checked_at in self._checked.items()
@@ -300,10 +310,13 @@ class LearnedLocations:
             return
         if data is None or data.get('version') != _FORMAT_VERSION:
             return
-        for key, raw_template in (as_object_dict(data.get('v3_templates')) or {}).items():
-            template = as_json_object(raw_template)
-            if template is not None:
-                self._v3_templates[key] = template
+        for key, raw_shapes in (as_object_dict(data.get('v3_templates')) or {}).items():
+            # Older files kept a single shape per key
+            listed = as_object_list(raw_shapes)
+            candidates = listed if listed is not None else [raw_shapes]
+            shapes = [shape for raw in candidates if (shape := as_json_object(raw)) is not None]
+            if shapes:
+                self._v3_templates[key] = shapes[:_SHAPES_PER_TEMPLATE]
         for key, raw in (as_object_dict(data.get('locations')) or {}).items():
             raw_assets = as_object_list(raw)
             if raw_assets is None or location_key(key) != key:

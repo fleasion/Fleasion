@@ -918,6 +918,11 @@ def _decode_v3_requested_slot(e: _JsonObject) -> int | None:
     return slot_quality[0] if slot_quality is not None else None
 
 
+def _shape_id(shape: _JsonObject) -> str:
+    """Identify a V3 entry shape regardless of key order."""
+    return json.dumps(shape, sort_keys=True, separators=(',', ':'))
+
+
 def _template_key(type_id: int, map_index: int | None) -> str:
     """Key the client's V3 entry shape by asset type, and by slot for TexturePacks."""
     return str(type_id) if map_index is None else f'{type_id}:{map_index}'
@@ -1204,8 +1209,8 @@ class TextureStripper:
         # Set by ProxyMaster; without it nothing is learned or persisted
         self._learned_locations: LearnedLocations | None = None
         self._prelearn_attempted: set[int] = set()
-        # (asset ID, template key) pairs replayed this session
-        self._prelearn_client_attempted: set[tuple[int, str]] = set()
+        # (asset ID, template key, request shape) replayed this session
+        self._prelearn_client_attempted: set[tuple[int, str, str]] = set()
         # Own lock: config change listeners may run under the config manager's lock
         self._prelearn_timer_lock = Lock()
         self._prelearn_timer: Timer | None = None
@@ -2044,11 +2049,13 @@ class TextureStripper:
     ) -> set[int]:
         """Ask for rule targets the way the client does, to learn the files it downloads.
 
-        Replays each asset type's V3 batch entry, as last seen from the client,
-        for every rule target of that type. TexturePacks replay one entry per
-        slot. This covers a bulk download that comes before any join in which
-        the client looked those targets up. ``template_keys`` names entry
-        shapes that just changed, which are replayed even if already tried.
+        Replays each V3 batch entry shape the client was seen using for an
+        asset type, for every rule target of that type. TexturePacks replay
+        one entry per slot. This covers a bulk download that comes before any
+        join in which the client looked those targets up. Each shape is
+        replayed at most once per target per session, so a client alternating
+        between shapes, such as image qualities, does not repeat the work.
+        ``template_keys`` limits the run to the keys that just gained a shape.
 
         Returns the targets Roblox gave no answer for.
         """
@@ -2065,18 +2072,19 @@ class TextureStripper:
         types = index.asset_types(asset_ids)
         with self._precheck_state_lock:
             pending = sorted(
-                (asset_id, key)
+                (asset_id, key, shape_id)
                 for asset_id, type_id in types.items()
-                for key in templates
+                for key, shapes in templates.items()
                 if key.partition(':')[0] == str(type_id)
-                and (
-                    template_keys is not None
-                    or (asset_id, key) not in self._prelearn_client_attempted
-                )
+                for shape_id in map(_shape_id, shapes)
+                if (asset_id, key, shape_id) not in self._prelearn_client_attempted
             )[:_PRELEARN_LIMIT]
             self._prelearn_client_attempted.update(pending)
         if not pending:
             return set()
+        shapes_by_id = {
+            (key, _shape_id(shape)): shape for key, shapes in templates.items() for shape in shapes
+        }
 
         started = time.perf_counter()
         cookie = _scraper_get_roblosecurity(scraper)
@@ -2085,21 +2093,26 @@ class TextureStripper:
         replied: set[int] = set()
         for chunk in batched(pending, _PRELEARN_BATCH_SIZE, strict=False):
             entries: _JsonList = [
-                {**templates[key], 'requestId': f'{asset_id}/{key}', 'asset': {'assetId': asset_id}}
-                for asset_id, key in chunk
+                {
+                    **shapes_by_id[key, shape_id],
+                    'requestId': f'{asset_id}/{key}/{number}',
+                    'asset': {'assetId': asset_id},
+                }
+                for number, (asset_id, key, shape_id) in enumerate(chunk)
             ]
             for item in self._post_prelearn_batch(scraper, entries, headers):
-                raw_id, _, key = str(item.get('requestId')).partition('/')
-                if not raw_id.isdigit() or int(raw_id) not in types:
+                # requestId is 'assetId/templateKey/entryNumber'
+                parts = str(item.get('requestId')).split('/')
+                if len(parts) != 3 or not parts[0].isdigit() or int(parts[0]) not in types:
                     continue
-                asset_id = int(raw_id)
+                asset_id, key = int(parts[0]), parts[1]
                 replied.add(asset_id)
                 slot = key.partition(':')[2]
                 map_index = int(slot) if slot.isdigit() else None
                 for url in batch_response_locations(item):
                     index.learn(url, LearnedAsset(asset_id, map_index, types[asset_id]))
                     learned.add(asset_id)
-        targets = {asset_id for asset_id, _ in pending}
+        targets = {asset_id for asset_id, _, _ in pending}
         log_buffer.log(
             'Replacer',
             f"Learned the client's own CDN files for {len(learned)} of "
@@ -3390,7 +3403,7 @@ class TextureStripper:
             for url in urls:
                 index.learn(url, asset)
             # Remember how the client asks for this type or slot, to replay rule
-            # targets whenever it changes, as after a client update or switch
+            # targets when it uses a new shape, as after a client update or switch
             if is_v3 and urls and asset.type_id is not None:
                 template = {
                     key: value

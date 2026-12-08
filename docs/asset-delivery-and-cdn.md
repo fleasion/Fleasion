@@ -59,7 +59,7 @@ Removed batch entries are answered with asset delivery's not-found error in the 
 
 Fleasion remembers which asset each original CDN path delivers, so rules also apply to direct downloads (`src/fleasion/proxy/addons/learned_locations.py`).
 
-**Index:** `~/.config/Fleasion/asset_locations.json`, outside the cache folder so automatic cache clears on launch and exit keep it. It holds query-free locations (up to 65,536, up to 8 assets per path), asset types, the client's V3 entry shape per asset type and per TexturePack slot (keys like `4` and `63:1`), and when each rule target was last looked up. Writes are debounced to once per 15 seconds.
+**Index:** `~/.config/Fleasion/asset_locations.json`, outside the cache folder so automatic cache clears on launch and exit keep it. It holds query-free locations (up to 65,536, up to 8 assets per path), asset types, up to four of the client's V3 entry shapes per asset type and per TexturePack slot (keys like `4` and `63:1`; a client may ask for one type in several ways, such as images at two qualities), and when each rule target was last looked up. Writes are debounced to once per 15 seconds.
 
 A manual Clear Cache (footer button or tray) also forgets the learned locations, asset types and lookup times, keeping only the client's request shapes, and immediately learns every enabled rule target again if the proxy is running.
 
@@ -70,7 +70,7 @@ A manual Clear Cache (footer button or tray) also forgets the learned locations,
 - Removed entries are still forwarded to Roblox after the routed entries, and their answers are replaced with the removal error. The client sees no difference, and Fleasion learns the exact file the client would download
 - Prelearn, on a background thread at proxy start and two seconds after any in-app config or rule change. It covers enabled configs and rules only (`packId:slot` rules target their pack). A target Roblox answered for, including a refusal as private or missing, is looked up again only after 24 hours, which catches updated files without repeating the work on every proxy restart or client switch. Unanswered targets are retried on the next run:
   1. Default files and asset types in V3 batches of 50
-  2. The client's own files, by replaying the client's saved entry shape for each target's type and for each TexturePack slot. A new or changed shape, as after a client update or switch, is replayed immediately for every target of that type
+  2. The client's own files, by replaying each of the client's saved entry shapes for each target's type and for each TexturePack slot. A shape not seen before, as after a client update or switch, is replayed immediately for every target of that type; each shape is replayed at most once per target per session, so a client switching between known shapes costs nothing
 
 Normal lookups never wait on learning. A file that is not learned yet passes through unchanged.
 

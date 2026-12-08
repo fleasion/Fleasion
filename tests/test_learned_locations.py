@@ -148,7 +148,7 @@ def test_forgetting_drops_learned_files_but_keeps_client_request_shapes(tmp_path
     assert reloaded.lookup(_ORIGINAL) == ()
     assert reloaded.asset_types({_HITSOUND}) == {}
     assert reloaded.due({_HITSOUND}) == {_HITSOUND}
-    assert reloaded.v3_templates() == {'4': {'assetType': 'Mesh'}}
+    assert reloaded.v3_templates() == {'4': [{'assetType': 'Mesh'}]}
 
 
 def test_index_keeps_every_asset_sharing_identical_content() -> None:
@@ -548,15 +548,15 @@ def test_v3_lookup_teaches_how_the_client_asks_for_each_type(tmp_path: Path) -> 
     stripper.process_batch_response(
         sent, json.dumps([{'requestId': 'm', 'location': _ORIGINAL}]).encode(), {}, 'v3'
     )
-    assert index.v3_templates() == {'4': _MESH_TEMPLATE}
+    assert index.v3_templates() == {'4': [_MESH_TEMPLATE]}
     index.flush()
-    assert LearnedLocations(path).v3_templates() == {'4': _MESH_TEMPLATE}
+    assert LearnedLocations(path).v3_templates() == {'4': [_MESH_TEMPLATE]}
 
 
 def test_client_file_prelearn_replays_the_clients_request() -> None:
     client_file = f'https://{_CDN_HOST}/mesh-v7'
     answer = json.dumps(
-        {'assets': [{'requestId': '10/4', 'locations': [{'location': client_file}]}]}
+        {'assets': [{'requestId': '10/4/0', 'locations': [{'location': client_file}]}]}
     ).encode()
     scraper = _Scraper({'/v3/assets/batch': answer})
     index = LearnedLocations(None)
@@ -568,7 +568,7 @@ def test_client_file_prelearn_replays_the_clients_request() -> None:
     prelearn = stripper._prelearn_client_files  # pyright: ignore[reportPrivateUsage]
     prelearn(cast('module._CacheScraperLike', scraper))  # pyright: ignore[reportPrivateUsage]
     assert scraper.posted == [
-        {'assets': [{**_MESH_TEMPLATE, 'requestId': '10/4', 'asset': {'assetId': 10}}]}
+        {'assets': [{**_MESH_TEMPLATE, 'requestId': '10/4/0', 'asset': {'assetId': 10}}]}
     ]
     assert index.lookup(client_file) == (LearnedAsset(10, None, 4),)
     assert stripper.check_cdn_request(_CDN_HOST, '/mesh-v7') == ('deny', '404')
@@ -577,24 +577,61 @@ def test_client_file_prelearn_replays_the_clients_request() -> None:
     assert len(scraper.posted) == 1
 
 
-def test_changed_client_request_shape_is_replayed() -> None:
-    client_file = f'https://{_CDN_HOST}/mesh-new'
-    scraper = _BatchScraper({'10/4': {'assetTypeId': 4, 'location': client_file}})
+def _image_shape(fidelity: str) -> JsonObject:
+    return {
+        'assetType': 'Image',
+        'representation': {
+            'priorityList': [{'format': 'ktx2', 'majorVersion': '8', 'fidelity': fidelity}]
+        },
+    }
+
+
+def test_alternating_client_request_shapes_are_each_replayed_once() -> None:
+    # Some clients ask for images at two qualities, switching between batches
+    low, high = _image_shape('/////AE='), _image_shape('/////AM=')
+    scraper = _BatchScraper({
+        '10/1/0': {'assetTypeId': 1, 'location': f'https://{_CDN_HOST}/image-file'}
+    })
     index = LearnedLocations(None)
-    index.remember_type(10, 4)
-    assert index.remember_v3_template('4', dict(_MESH_TEMPLATE))
-    assert not index.remember_v3_template('4', dict(_MESH_TEMPLATE))
+    index.remember_type(10, 1)
     stripper = _stripper(_Config(removals={10}), index)
     prelearn = stripper._prelearn_client_files  # pyright: ignore[reportPrivateUsage]
-    prelearn(cast('module._CacheScraperLike', scraper))  # pyright: ignore[reportPrivateUsage]
-    assert len(scraper.posted) == 1
 
-    # A client update or switch asks differently; the same targets are replayed
-    changed: JsonObject = {**_MESH_TEMPLATE, 'assetType': 'MeshPart'}
-    assert index.remember_v3_template('4', changed)
-    prelearn(cast('module._CacheScraperLike', scraper), template_keys={'4'})  # pyright: ignore[reportPrivateUsage]
+    assert index.remember_v3_template('1', low)
+    prelearn(cast('module._CacheScraperLike', scraper), template_keys={'1'})  # pyright: ignore[reportPrivateUsage]
+    assert index.remember_v3_template('1', high)
+    prelearn(cast('module._CacheScraperLike', scraper), template_keys={'1'})  # pyright: ignore[reportPrivateUsage]
+    sent = [
+        cast('list[dict[str, object]]', cast('dict[str, object]', batch)['assets'])
+        for batch in scraper.posted
+    ]
+    assert [[entry['representation'] for entry in batch] for batch in sent] == [
+        [low['representation']],
+        [high['representation']],
+    ]
+
+    # Switching back and forth is neither new nor replayed again
+    for shape in (low, high, low, high):
+        assert not index.remember_v3_template('1', shape)
+    prelearn(cast('module._CacheScraperLike', scraper))  # pyright: ignore[reportPrivateUsage]
     assert len(scraper.posted) == 2
-    assert index.lookup(client_file) == (LearnedAsset(10, None, 4),)
+    assert index.v3_templates() == {'1': [high, low]}
+
+
+def test_request_shapes_are_bounded_and_old_files_load(tmp_path: Path) -> None:
+    index = LearnedLocations(None)
+    shapes = [_image_shape(f'/////A{letter}=') for letter in 'ABCDEF']
+    for shape in shapes:
+        index.remember_v3_template('1', shape)
+    assert index.v3_templates() == {'1': shapes[:1:-1]}
+
+    # Files saved before shapes were listed kept one shape per key
+    path = tmp_path / 'asset_locations.json'
+    path.write_text(
+        json.dumps({'version': 1, 'locations': {}, 'v3_templates': {'4': _MESH_TEMPLATE}}),
+        encoding='utf-8',
+    )
+    assert LearnedLocations(path).v3_templates() == {'4': [_MESH_TEMPLATE]}
 
 
 def _texpack_slot(fidelity: str) -> JsonObject:
@@ -634,13 +671,13 @@ def test_v3_texturepack_slots_teach_files_and_per_slot_templates() -> None:
     for slot in range(3):
         assert index.lookup(f'https://{_CDN_HOST}/slot{slot}') == (LearnedAsset(50, slot, 63),)
     assert index.v3_templates() == {
-        f'63:{slot}': template for slot, template in enumerate(_TEXPACK_SLOTS)
+        f'63:{slot}': [template] for slot, template in enumerate(_TEXPACK_SLOTS)
     }
 
 
 def test_client_file_prelearn_replays_each_texturepack_slot() -> None:
     scraper = _BatchScraper({
-        f'50/63:{slot}': {'assetTypeId': 63, 'location': f'https://{_CDN_HOST}/slot{slot}'}
+        f'50/63:{slot}/{slot}': {'assetTypeId': 63, 'location': f'https://{_CDN_HOST}/slot{slot}'}
         for slot in range(3)
     })
     index = LearnedLocations(None)
