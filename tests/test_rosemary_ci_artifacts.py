@@ -192,3 +192,18 @@ def test_workflow_rejects_invalid_reuse_source_ids(
     result = subprocess.run(['bash', '-c', script], env=environment,
                             text=True, capture_output=True, check=False)
     assert result.returncode != 0
+
+
+def test_workflow_bounds_dependency_fetch_and_builds_offline() -> None:
+    workflow = WORKFLOW.read_text()
+    fetch = workflow.split('      - name: Fetch locked Cargo dependencies\n', 1)[1].split('\n      # Save', 1)[0]
+    build = workflow.split('      - name: Build unmodified upstream Rosemary\n', 1)[1].split('\n      - name:', 1)[0]
+    assert 'timeout-minutes: 10' in fetch
+    assert "CARGO_NET_GIT_FETCH_WITH_CLI: 'true'" in fetch
+    assert 'fetch --locked' in fetch
+    assert 'build --locked --offline --release' in build
+    assert workflow.index('actions/cache/restore@') < workflow.index('fetch --locked')
+    assert workflow.index('fetch --locked') < workflow.index('actions/cache/save@') < workflow.index('build --locked --offline')
+    assert "hashFiles('upstream/Cargo.lock')" in workflow
+    assert '~/.cargo/git/db' in workflow
+    assert '~/.cargo/registry/cache' in workflow

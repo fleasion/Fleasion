@@ -84,7 +84,7 @@ jobs:
     if: ${{ !inputs.publish && needs.plan.outputs.build_count != '0' }}
     name: Upstream Rosemary ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 180
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.build_matrix) }}
@@ -117,13 +117,56 @@ jobs:
           test -f "$(pkg-config --variable=includedir sdl3)/SDL3/SDL.h"
           echo "PKG_CONFIG_PATH=$PKG_CONFIG_PATH" >> "$GITHUB_ENV"
 
+      - name: Install pinned Rust toolchain
+        timeout-minutes: 5
+        shell: bash
+        run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+
+      # Cache source dependencies only, not compiled or signed release binaries
+      - name: Restore Cargo dependency cache
+        id: cargo-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/git/db
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+          key: rosemary-cargo-v1-${{ runner.os }}-${{ matrix.arch }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('upstream/Cargo.lock') }}
+          restore-keys: |
+            rosemary-cargo-v1-${{ runner.os }}-${{ matrix.arch }}-${{ env.RUST_TOOLCHAIN }}-
+
+      - name: Fetch locked Cargo dependencies
+        timeout-minutes: 10
+        shell: bash
+        env:
+          CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
+          CARGO_NET_RETRY: '2'
+          GIT_HTTP_LOW_SPEED_LIMIT: '1024'
+          GIT_HTTP_LOW_SPEED_TIME: '120'
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          cd upstream
+          cargo +"$RUST_TOOLCHAIN" fetch --locked
+
+      # Save as soon as fetching succeeds, even if compilation later fails
+      - name: Save Cargo dependency cache
+        if: steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/git/db
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
+
       - name: Build unmodified upstream Rosemary
+        timeout-minutes: 35
         shell: bash
         run: |
           set -euo pipefail
-          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
           cd upstream
-          cargo +"$RUST_TOOLCHAIN" build --locked --release -p rosemary --bin rosemary
+          cargo +"$RUST_TOOLCHAIN" build --locked --offline --release -p rosemary --bin rosemary
 
       - name: Sign with the task inspection entitlement
         shell: bash

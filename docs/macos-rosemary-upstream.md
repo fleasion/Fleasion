@@ -77,6 +77,10 @@ SHA**, fetches it from `microlift/rosemary`, builds it on macOS ARM64 and Intel
 runners, ad-hoc-signs `get-task-allow`, and packages both architectures with a
 manifest and cryptographic checksums. No fork patches are applied. MoltenVK is
 bundled as a verified diagnostic fallback, but native Metal is the default.
+Dependency retrieval uses system Git, a ten-minute fetch timeout, and an
+architecture- and lockfile-keyed Cargo source cache saved before compilation.
+Release compilation uses `--locked --offline`, without reusing compiled
+binaries. A stalled fetch therefore cannot occupy a runner for hours.
 
 1. Manually run `Build pinned upstream Rosemary for macOS` with
    **Publish = false**. By default it compiles both architectures and retains
