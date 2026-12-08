@@ -1248,6 +1248,13 @@ class TextureStripper:
             self._prelearn_timer = timer
             timer.start()
 
+    def relearn(self) -> None:
+        """Learn every enabled rule target again, as after the index was cleared."""
+        with self._precheck_state_lock:
+            self._prelearn_attempted.clear()
+            self._prelearn_client_attempted.clear()
+        self.schedule_prelearn()
+
     def cancel_prelearn(self) -> None:
         """Drop a pending :meth:`schedule_prelearn` run."""
         with self._prelearn_timer_lock:

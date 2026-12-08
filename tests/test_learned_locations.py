@@ -131,6 +131,26 @@ def test_index_survives_restart_and_ignores_corrupt_files(tmp_path: Path) -> Non
     assert LearnedLocations(path).lookup(_ORIGINAL) == ()
 
 
+def test_forgetting_drops_learned_files_but_keeps_client_request_shapes(tmp_path: Path) -> None:
+    path = tmp_path / 'asset_locations.json'
+    index = LearnedLocations(path, save_delay=60)
+    index.learn(_ORIGINAL, LearnedAsset(_HITSOUND, None, 3))
+    index.mark_checked({_HITSOUND})
+    index.remember_v3_template('4', {'assetType': 'Mesh'})
+    notified: list[bool] = []
+    index.subscribe_forgotten(lambda: notified.append(True))
+
+    assert index.forget_locations() == 1
+    assert notified == [True]
+
+    # Saved straight away, not after the usual delay
+    reloaded = LearnedLocations(path)
+    assert reloaded.lookup(_ORIGINAL) == ()
+    assert reloaded.asset_types({_HITSOUND}) == {}
+    assert reloaded.due({_HITSOUND}) == {_HITSOUND}
+    assert reloaded.v3_templates() == {'4': {'assetType': 'Mesh'}}
+
+
 def test_index_keeps_every_asset_sharing_identical_content() -> None:
     index = LearnedLocations(None)
     index.learn(_ORIGINAL, LearnedAsset(1, None, 3))
@@ -668,6 +688,27 @@ def test_config_changes_schedule_prelearn(
     calls.clear()
     config.set_replacement_rules('Default', [])
     assert not calls
+
+
+def test_forgotten_index_is_learned_again_in_the_same_session(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(module, '_PRELEARN_DEBOUNCE_SECONDS', 0.01)
+    scraper = _BatchScraper({str(_HITSOUND): {'assetTypeId': 3, 'location': _ORIGINAL}})
+    config = _Config(removals={_HITSOUND})
+    index = LearnedLocations(None)
+    stripper = _stripper(config, index)
+    stripper.set_cache_scraper(cast('CacheScraper', scraper))
+    index.subscribe_forgotten(stripper.relearn)
+    _prelearn(stripper, scraper, config)
+    assert index.lookup(_ORIGINAL)
+
+    index.forget_locations()
+    timer = stripper._prelearn_timer  # pyright: ignore[reportPrivateUsage]
+    assert timer is not None
+    timer.join(2)
+    assert len(scraper.posted) == 2
+    assert index.lookup(_ORIGINAL) == (LearnedAsset(_HITSOUND, None, 3),)
 
 
 def test_scheduled_prelearn_runs_once_after_edits_settle(monkeypatch: pytest.MonkeyPatch) -> None:

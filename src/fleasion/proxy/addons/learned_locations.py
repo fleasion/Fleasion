@@ -14,14 +14,15 @@ import threading
 import time
 from collections import OrderedDict
 from dataclasses import dataclass
+from functools import cache
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
-from fleasion.utils import log_buffer
+from fleasion.utils import CONFIG_DIR, log_buffer
 from fleasion.utils.json_types import JsonObject, as_json_object, as_object_dict, as_object_list
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Callable, Iterable
     from pathlib import Path
 
 _FORMAT_VERSION = 1
@@ -106,6 +107,7 @@ class LearnedLocations:
         self._loaded = path is None
         self._dirty = False
         self._timer: threading.Timer | None = None
+        self._forget_listeners: set[Callable[[], None]] = set()
 
     def learn(self, url: str, asset: LearnedAsset) -> bool:
         """Record that ``url`` delivers ``asset``. Returns whether anything changed."""
@@ -194,6 +196,36 @@ class LearnedLocations:
         with self._lock:
             self._load_locked()
             return dict(self._v3_templates)
+
+    def forget_locations(self) -> int:
+        """Drop every learned location, asset type and lookup time, and save now.
+
+        The client's request shapes are kept, so the client's own files can be
+        learned again without waiting for it to ask. Returns how many locations
+        were dropped.
+        """
+        with self._lock:
+            self._load_locked()
+            forgotten = len(self._entries)
+            self._entries.clear()
+            self._types.clear()
+            self._checked.clear()
+            self._dirty = True
+            listeners = tuple(self._forget_listeners)
+        self.flush()
+        for listener in listeners:
+            listener()
+        return forgotten
+
+    def subscribe_forgotten(self, listener: Callable[[], None]) -> None:
+        """Call ``listener`` after :meth:`forget_locations` clears the index."""
+        with self._lock:
+            self._forget_listeners.add(listener)
+
+    def unsubscribe_forgotten(self, listener: Callable[[], None]) -> None:
+        """Stop notifying a retired consumer."""
+        with self._lock:
+            self._forget_listeners.discard(listener)
 
     def __len__(self) -> int:
         with self._lock:
@@ -299,3 +331,13 @@ class LearnedLocations:
                     and not isinstance(raw_time, bool)
                 ):
                     self._checked[int(raw_id)] = float(raw_time)
+
+
+@cache
+def shared_learned_locations() -> LearnedLocations:
+    """Return the process-wide index saved in the config folder.
+
+    It outlives proxy restarts and automatic Roblox cache clears, because CDN
+    paths stay valid across sessions.
+    """
+    return LearnedLocations(CONFIG_DIR / 'asset_locations.json')

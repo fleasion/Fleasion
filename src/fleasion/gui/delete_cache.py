@@ -11,12 +11,17 @@ from PySide6.QtGui import QFontDatabase
 from PySide6.QtWidgets import QDialog, QLabel, QPushButton, QTextEdit, QVBoxLayout, QWidget
 
 from fleasion.localization import tr
-from fleasion.utils import delete_cache, log_buffer
+from fleasion.utils import delete_cache, format_count, log_buffer
 from fleasion.widgets.text import style_text
+lazy from fleasion.proxy.addons.learned_locations import shared_learned_locations
 
 
 class DeleteCacheWindow(QDialog):
-    """Delete cache result window."""
+    """Delete cache result window.
+
+    This is the manual clear. Automatic clears on launch and exit call
+    ``delete_cache`` directly and keep the learned CDN files.
+    """
 
     _CLOSE_AFTER_DONE_MS = 500
     _live_windows: ClassVar[set[DeleteCacheWindow]] = set()
@@ -98,15 +103,21 @@ class DeleteCacheWindow(QDialog):
         if self._worker_done and self._dialog_finished:
             self._live_windows.discard(self)
 
+    def _report(self, message: str) -> None:
+        log_buffer.log('Cache', message)
+        self.log_signal.emit(message)
+        time.sleep(0.25)
+
     def _start_deletion(self) -> None:
         """Start the cache deletion in a background thread."""
 
         def perform() -> None:
             try:
                 for msg in delete_cache():
-                    log_buffer.log('Cache', msg)
-                    self.log_signal.emit(msg)
-                    time.sleep(0.25)
+                    self._report(msg)
+                # A manual clear is a fresh start: forget learned CDN files too
+                forgotten = shared_learned_locations().forget_locations()
+                self._report(f'Forgot {format_count(forgotten, "learned CDN file")}')
             finally:
                 self.done_signal.emit()
 

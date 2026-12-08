@@ -47,7 +47,7 @@ import warnings
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
-from functools import cache, partial
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, TypedDict, TypeIs, cast
 lazy import winreg  # pyright: ignore[reportMissingModuleSource]
@@ -73,7 +73,6 @@ lazy from cryptography.x509.oid import NameOID
 
 from fleasion.cache.cache_manager import CacheManager
 from fleasion.utils import (
-    CONFIG_DIR,
     LOCAL_APPDATA,
     MACOS_PROXY_BACKEND_PORT,
     PROXY_CA_DIR,
@@ -117,7 +116,7 @@ from .addons import (
     TextureStripper,
     UsernameSpoofer,
 )
-from .addons.learned_locations import LearnedLocations
+from .addons.learned_locations import shared_learned_locations
 from .server import (
     ASSET_DELIVERY_HOST,
     BASE_INTERCEPT_HOSTS,
@@ -144,16 +143,6 @@ IS_LINUX = sys.platform.startswith('linux')
 _WINDOWS_PROACTOR_ACCEPT_WINERROR = 10014
 _SYSTEM_ROOT_ENV_KEY = 'System' + 'Root'
 _UNSPECIFIED_IPV4 = str(ipaddress.IPv4Address(0))
-
-
-@cache
-def _learned_locations() -> LearnedLocations:
-    """Return the process-wide index of original CDN locations.
-
-    It outlives proxy restarts and Roblox cache clears, because CDN paths stay
-    valid across sessions.
-    """
-    return LearnedLocations(CONFIG_DIR / 'asset_locations.json')
 
 
 def _resolve_command(args: Sequence[str]) -> list[str]:
@@ -6152,7 +6141,8 @@ class ProxyMaster:
                 self._texture_stripper.schedule_prelearn
             )
             self._texture_stripper.cancel_prelearn()
-        _learned_locations().flush()
+            shared_learned_locations().unsubscribe_forgotten(self._texture_stripper.relearn)
+        shared_learned_locations().flush()
         # Profile pictures are application-scoped, not bound to a proxy listener
         # Preserve selected-account identity and already-advertised CDN routes
         # across mode switches; final application teardown calls shutdown()
@@ -6572,9 +6562,11 @@ class ProxyMaster:
         )
 
         self._texture_stripper = TextureStripper(self.config_manager)
-        self._texture_stripper.set_learned_locations(_learned_locations())
+        self._texture_stripper.set_learned_locations(shared_learned_locations())
         # Learn newly enabled rule targets before the client can preload them
         self.config_manager.subscribe_replacement_changes(self._texture_stripper.schedule_prelearn)
+        # A manual cache clear forgets learned files; learn them again right away
+        shared_learned_locations().subscribe_forgotten(self._texture_stripper.relearn)
         self._texture_stripper.set_cache_scraper(self.cache_scraper)
         self._apply_synthetic_cdn_default()
         scraper_ips = _endpoint_ip_candidates(real_endpoints)

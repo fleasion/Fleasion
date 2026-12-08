@@ -1303,6 +1303,9 @@ def test_proxy_startup_self_tests_only_active_intercept_routes(
         def cancel_prelearn(self) -> None:
             pass
 
+        def relearn(self) -> None:
+            pass
+
         synthetic_cdn_enabled = False
 
         def precheck_replacements(self) -> None:

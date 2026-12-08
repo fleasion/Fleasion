@@ -59,7 +59,9 @@ Removed batch entries are answered with asset delivery's not-found error in the 
 
 Fleasion remembers which asset each original CDN path delivers, so rules also apply to direct downloads (`src/fleasion/proxy/addons/learned_locations.py`).
 
-**Index:** `~/.config/Fleasion/asset_locations.json`, outside the cache folder so cache clears keep it. It holds query-free locations (up to 65,536, up to 8 assets per path), asset types, the client's V3 entry shape per asset type and per TexturePack slot (keys like `4` and `63:1`), and when each rule target was last looked up. Writes are debounced to once per 15 seconds.
+**Index:** `~/.config/Fleasion/asset_locations.json`, outside the cache folder so automatic cache clears on launch and exit keep it. It holds query-free locations (up to 65,536, up to 8 assets per path), asset types, the client's V3 entry shape per asset type and per TexturePack slot (keys like `4` and `63:1`), and when each rule target was last looked up. Writes are debounced to once per 15 seconds.
+
+A manual Clear Cache (footer button or tray) also forgets the learned locations, asset types and lookup times, keeping only the client's request shapes, and immediately learns every enabled rule target again if the proxy is running.
 
 **Learning:**
 
