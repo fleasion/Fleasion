@@ -1073,3 +1073,35 @@ def test_managed_handoff_forwards_signed_version_guid_from_player_log(
     monkeypatch.setattr(launcher, '_native_update_handoff', fake_handoff)
     assert launcher.launch_managed(cast('object', config), cast('object', proxy)).running
     assert seen_guids == ['version-b1d67a8b6a484cff']
+
+
+def test_managed_launch_applies_latest_framerate_to_each_spawn(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from fleasion.config.manager import ConfigManager
+    from fleasion.proxy.master import ProxyMaster
+
+    _app, _events, proxy, config = _managed_fixture(monkeypatch, tmp_path)
+    spawn = launcher.macos_rosemary_memory.launch_managed_process
+    captured: list[tuple[str, str]] = []
+    caps = iter((240, 144))
+    decisions = iter((True, False))
+
+    def record(command: list[str], *, env: dict[str, str]) -> launcher.macos_rosemary_memory.RosemarySession:
+        captured.append((env['ROSEMARY_SCREEN_REFRESH_RATE'], env['ROSEMARY_METAL_PRESENTATION_MODE']))
+        return spawn(command, env=env)
+
+    def check(*_args: object) -> bool:
+        return next(decisions)
+
+    def ignore(*_args: object, **_kwargs: object) -> None:
+        pass
+
+    monkeypatch.setattr(launcher.macos_rosemary_memory, 'launch_managed_process', record)
+    monkeypatch.setattr(launcher, '_check_managed_session', check)
+    monkeypatch.setattr(launcher, '_stop_owned_updating_guest', ignore)
+    monkeypatch.setattr(launcher, '_native_update_handoff', ignore)
+    assert launcher.launch_managed(
+        cast('ConfigManager', config), cast('ProxyMaster', proxy), framerate_cap=lambda: next(caps)
+    ).running
+    assert captured == [('240', 'immediate'), ('144', 'immediate')]

@@ -30,6 +30,14 @@ Fleasion launches its verified pinned `rosemary` binary with:
 | `ROSEMARY_METAL_BACKEND` | `native` | Wrap the host Metal API in the builtin guest runtime |
 | executable argument | `run --native /Applications/Roblox.app` | Execute the matching ARM64 or x86-64 code slice natively |
 
+When the Modifications FPS cap is explicitly enabled and greater than 60,
+managed launches also set `ROSEMARY_SCREEN_REFRESH_RATE` to that cap and
+`ROSEMARY_METAL_PRESENTATION_MODE=immediate`. This disables native Metal display
+synchronization on Rosemary revisions containing upstream PR #320. Default,
+caps of 60 FPS or less, and disabled modifications leave Rosemary's normal
+behavior unchanged. The changes take effect on the next managed launch,
+alongside the XML cap.
+
 The `--native` execution backend does **not** enable native Objective-C; those
 are independent choices. The prefix is provisioned and verified before starting
 the player. Rosemary itself may fall back to identity mode if prefix setup

@@ -1555,6 +1555,10 @@ class ModificationManager(QObject):
         except TypeError, ValueError:
             return 0
 
+    def managed_framerate_cap(self) -> int:
+        """Return the enabled, explicitly configured cap for managed launches."""
+        return max(0, self._saved_framerate_cap()) if self.fast_flags_enabled else 0
+
     @property
     def framerate_cap(self) -> int:
         value = self.global_settings.get('framerate_cap')

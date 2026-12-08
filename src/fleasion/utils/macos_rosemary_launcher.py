@@ -464,7 +464,9 @@ def _bundled_sdl3_directory() -> Path | None:
     return directory
 
 
-def _rosemary_environment(proxy_url: str | None, *, runtime_executable: Path) -> dict[str, str]:
+def _rosemary_environment(
+    proxy_url: str | None, *, runtime_executable: Path, framerate_cap: int = 0
+) -> dict[str, str]:
     env = _external_rosemary_environment()
     sdl3_directory = _bundled_sdl3_directory()
     if sdl3_directory is not None:
@@ -503,6 +505,9 @@ def _rosemary_environment(proxy_url: str | None, *, runtime_executable: Path) ->
             ),
         }
     )
+    if framerate_cap > 60:
+        env['ROSEMARY_SCREEN_REFRESH_RATE'] = str(framerate_cap)
+        env['ROSEMARY_METAL_PRESENTATION_MODE'] = 'immediate'
     return env
 
 
@@ -564,6 +569,7 @@ def launch_managed(
     launch_uri: str | None = None,
     refresh_launch_uri: Callable[[], str] | None = None,
     download_progress: Callable[[int, int | None], None] | None = None,
+    framerate_cap: Callable[[], int] | None = None,
 ) -> macos_rosemary_memory.RosemarySession:
     """Launch in Rosemary, handing a detected updater to native Roblox once."""
     _validate_launch_uri(launch_uri)
@@ -677,7 +683,11 @@ def launch_managed(
                 command.extend(('-protocolString', launch_uri))
             session = macos_rosemary_memory.launch_managed_process(
                 command,
-                env=_rosemary_environment(proxy_url, runtime_executable=executable),
+                env=_rosemary_environment(
+                    proxy_url,
+                    runtime_executable=executable,
+                    framerate_cap=framerate_cap() if framerate_cap is not None else 0,
+                ),
             )
             macos_rosemary_memory.set_active_session(session)
             phase = getattr(session, 'set_phase', None)

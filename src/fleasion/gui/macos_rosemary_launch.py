@@ -40,11 +40,14 @@ class ManagedRobloxLaunch(QObject):
         parent: QWidget,
         config_manager: ConfigManager,
         proxy_master: ProxyMaster | None,
+        *,
+        framerate_cap: Callable[[], int] | None = None,
     ) -> None:
         super().__init__(parent)
         self._window = parent
         self._config_manager = config_manager
         self._proxy_master = proxy_master
+        self._framerate_cap = framerate_cap
         self._busy = False
         self._pending_target: str | None = None
         self._pending_refresh: Callable[[], str] | None = None
@@ -128,6 +131,7 @@ class ManagedRobloxLaunch(QObject):
                 announce=self.progress.emit,
                 launch_uri=self._pending_target,
                 refresh_launch_uri=self._pending_refresh,
+                framerate_cap=self._framerate_cap,
                 download_progress=(
                     lambda received, total: (
                         self.download_progress.emit(received, total if total is not None else -1)

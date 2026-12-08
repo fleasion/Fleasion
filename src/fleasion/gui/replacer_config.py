@@ -1590,7 +1590,12 @@ class ReplacerConfigWindow(QDialog):
 
         if sys.platform == 'darwin' and macos_rosemary_gate.MACOS_ROSEMARY_AVAILABLE:
             self._macos_rosemary_launch = ManagedRobloxLaunch(
-                self, self.config_manager, self.proxy_master
+                self,
+                self.config_manager,
+                self.proxy_master,
+                framerate_cap=(
+                    self._mod_manager.managed_framerate_cap if self._mod_manager is not None else None
+                ),
             )
             launch_btn = QPushButton(tr('macos_rosemary.button'))
             launch_btn.setObjectName('LaunchRobloxWithFleasion')

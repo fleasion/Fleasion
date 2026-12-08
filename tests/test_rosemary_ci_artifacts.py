@@ -21,7 +21,12 @@ if TYPE_CHECKING:
 ROOT = Path(__file__).resolve().parent.parent
 VERIFIER = ROOT / '.github/scripts/verify_rosemary_candidate.py'
 WORKFLOW = ROOT / '.github/workflows/rosemary-upstream-macos.yml'
-SOURCE = '844e35720c769129268b63b0708476c7fa641d0e'
+SOURCE = '4d6cd0e7bcdd2f3a43b0f97c399845f59d325b5b'
+PREVIOUS_SOURCE = '844e35720c769129268b63b0708476c7fa641d0e'
+
+
+def test_candidate_workflow_targets_expected_upstream_revision() -> None:
+    assert f'ROSEMARY_SOURCE_COMMIT: {SOURCE}\n' in WORKFLOW.read_text()
 
 
 def _plan_script() -> str:
@@ -122,7 +127,7 @@ def test_candidate_verifier_rejects_invalid_reused_artifacts(
 ) -> None:
     archive, manifest, sums = _candidate(
         tmp_path,
-        source='b' * 40 if failure == 'wrong_source' else SOURCE,
+        source=PREVIOUS_SOURCE if failure == 'wrong_source' else SOURCE,
         extras={'Rosemary/undesired': b'bad'} if failure == 'extra_member' else None,
         duplicate=failure == 'duplicate_member',
         link=failure == 'symlink_member',

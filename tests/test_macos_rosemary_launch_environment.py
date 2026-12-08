@@ -82,3 +82,38 @@ def test_frozen_rosemary_requires_bundled_sdl3_not_homebrew(
     monkeypatch.setenv('DYLD_LIBRARY_PATH', '/opt/homebrew/lib')
     with pytest.raises(launcher.ManagedLaunchError, match='missing its bundled SDL3'):
         launcher._rosemary_environment(None, runtime_executable=tmp_path / 'rosemary')
+
+
+@pytest.mark.parametrize('cap', [61, 120, 144, 240])
+def test_managed_framerate_sets_both_rosemary_overrides(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, cap: int
+) -> None:
+    monkeypatch.setenv('ROSEMARY_SCREEN_REFRESH_RATE', '75')
+    monkeypatch.setenv('ROSEMARY_METAL_PRESENTATION_MODE', 'fifo')
+    env = launcher._rosemary_environment(None, runtime_executable=tmp_path / 'rosemary', framerate_cap=cap)
+    assert env['ROSEMARY_SCREEN_REFRESH_RATE'] == str(cap)
+    assert env['ROSEMARY_METAL_PRESENTATION_MODE'] == 'immediate'
+    assert os.environ['ROSEMARY_SCREEN_REFRESH_RATE'] == '75'
+    assert os.environ['ROSEMARY_METAL_PRESENTATION_MODE'] == 'fifo'
+
+
+@pytest.mark.parametrize('cap', [-1, 0, 30, 59, 60])
+def test_framerate_at_or_below_60_leaves_rosemary_presentation_unchanged(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, cap: int
+) -> None:
+    monkeypatch.delenv('ROSEMARY_SCREEN_REFRESH_RATE', raising=False)
+    monkeypatch.delenv('ROSEMARY_METAL_PRESENTATION_MODE', raising=False)
+    env = launcher._rosemary_environment(None, runtime_executable=tmp_path / 'rosemary', framerate_cap=cap)
+    assert 'ROSEMARY_SCREEN_REFRESH_RATE' not in env
+    assert 'ROSEMARY_METAL_PRESENTATION_MODE' not in env
+
+
+@pytest.mark.parametrize('cap', [0, 30, 60])
+def test_low_framerate_preserves_explicit_parent_environment(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, cap: int
+) -> None:
+    monkeypatch.setenv('ROSEMARY_SCREEN_REFRESH_RATE', '120')
+    monkeypatch.setenv('ROSEMARY_METAL_PRESENTATION_MODE', 'fifo')
+    env = launcher._rosemary_environment(None, runtime_executable=tmp_path / 'rosemary', framerate_cap=cap)
+    assert env['ROSEMARY_SCREEN_REFRESH_RATE'] == '120'
+    assert env['ROSEMARY_METAL_PRESENTATION_MODE'] == 'fifo'

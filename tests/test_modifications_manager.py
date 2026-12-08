@@ -860,3 +860,27 @@ def test_refresh_reapplies_when_only_global_settings_root_changes(
 
     assert manager.refresh_roblox_dirs(reapply_if_changed=True)
     assert calls == ['reapply']
+
+
+@pytest.mark.parametrize(
+    ('enabled', 'settings', 'legacy', 'expected'),
+    [
+        (True, {'framerate_cap': 240}, {}, 240),
+        (False, {'framerate_cap': 240}, {}, 0),
+        (True, {}, {}, 0),
+        (True, {'framerate_cap': None}, {}, 0),
+        (True, {}, {'framerate_cap': '144'}, 144),
+        (True, {'framerate_cap': -1}, {}, 0),
+    ],
+)
+def test_managed_framerate_uses_only_explicit_enabled_cap(
+    enabled: bool, settings: dict[str, object], legacy: dict[str, object], expected: int
+) -> None:
+    manager = ModificationManager.__new__(ModificationManager)
+    manager.__dict__['_data'] = {
+        'fast_flags_enabled': enabled,
+        'global_settings': settings,
+        'fast_flags': legacy,
+    }
+    manager.__dict__['global_settings_manager'] = _RecordingGlobalSettings([])
+    assert manager.managed_framerate_cap() == expected

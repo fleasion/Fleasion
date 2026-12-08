@@ -30,7 +30,7 @@ permissions:
 # Fleasion-specific Rosemary code. The output is an unreleased verification
 # artifact until it is tested, published, and pinned in Fleasion.
 env:
-  ROSEMARY_SOURCE_COMMIT: 844e35720c769129268b63b0708476c7fa641d0e
+  ROSEMARY_SOURCE_COMMIT: 4d6cd0e7bcdd2f3a43b0f97c399845f59d325b5b
   RUST_TOOLCHAIN: '1.99.0'
 
 jobs:
@@ -123,16 +123,7 @@ jobs:
           set -euo pipefail
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
           cd upstream
-          if test "$(uname -m)" = x86_64; then
-            # Upstream x86 global_asm exports unprefixed labels, while Darwin
-            # extern symbols have leading underscores. Alias them at final link
-            # only; do not modify Rosemary source or dependent build scripts
-            cargo +"$RUST_TOOLCHAIN" rustc --locked --release -p rosemary --bin rosemary -- \
-              -C link-arg=-Wl,-alias,rosemary_checked_free,_rosemary_checked_free \
-              -C link-arg=-Wl,-alias,rosemary_checked_realloc,_rosemary_checked_realloc
-          else
-            cargo +"$RUST_TOOLCHAIN" build --locked --release -p rosemary --bin rosemary
-          fi
+          cargo +"$RUST_TOOLCHAIN" build --locked --release -p rosemary --bin rosemary
 
       - name: Sign with the task inspection entitlement
         shell: bash
@@ -153,10 +144,6 @@ jobs:
           codesign --verify --strict --verbose=2 "$binary"
           codesign -d --entitlements - "$binary" 2>&1 | grep -F 'com.apple.security.get-task-allow'
           "$binary" --version
-          if test "$ARCH" = x86_64; then
-            nm -g "$binary" | grep -E ' _rosemary_checked_free$'
-            nm -g "$binary" | grep -E ' _rosemary_checked_realloc$'
-          fi
           otool -L "$binary"
           # Rosemary dlopens SDL3; Fleasion.app bundles a verified universal copy
           # The pinned executable must not link against the CI runner's Homebrew copy
