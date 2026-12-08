@@ -59,16 +59,16 @@ Removed batch entries are answered with asset delivery's not-found error in the 
 
 Fleasion remembers which asset each original CDN path delivers, so rules also apply to direct downloads (`src/fleasion/proxy/addons/learned_locations.py`).
 
-**Index:** `~/.config/Fleasion/asset_locations.json`, outside the cache folder so cache clears keep it. It holds query-free locations (up to 65,536, up to 8 assets per path), asset types, the client's V3 entry shape per asset type and per TexturePack slot (keys like `4` and `63:1`), and assets Roblox refused. Writes are debounced to once per 15 seconds.
+**Index:** `~/.config/Fleasion/asset_locations.json`, outside the cache folder so cache clears keep it. It holds query-free locations (up to 65,536, up to 8 assets per path), asset types, the client's V3 entry shape per asset type and per TexturePack slot (keys like `4` and `63:1`), and when each rule target was last looked up. Writes are debounced to once per 15 seconds.
 
 **Learning:**
 
 - Batch responses, paired with their request entries by `requestId` only, so a wrong pairing is never stored
 - Direct `/v1/asset` and `/v2/assetId` responses
 - Removed entries are still forwarded to Roblox after the routed entries, and their answers are replaced with the removal error. The client sees no difference, and Fleasion learns the exact file the client would download
-- Prelearn, on a background thread at proxy start and two seconds after any in-app config or rule change. It covers enabled configs and rules only (`packId:slot` rules target their pack) and looks each target up once per session, which also catches updated files:
-  1. Default files and asset types in V3 batches of 50. Targets refused as private or missing are skipped for 24 hours
-  2. The client's own files, by replaying the client's saved entry shape for each target's type and for each TexturePack slot. A newly seen shape triggers this immediately for every target of that type
+- Prelearn, on a background thread at proxy start and two seconds after any in-app config or rule change. It covers enabled configs and rules only (`packId:slot` rules target their pack). A target Roblox answered for, including a refusal as private or missing, is looked up again only after 24 hours, which catches updated files without repeating the work on every proxy restart or client switch. Unanswered targets are retried on the next run:
+  1. Default files and asset types in V3 batches of 50
+  2. The client's own files, by replaying the client's saved entry shape for each target's type and for each TexturePack slot. A new or changed shape, as after a client update or switch, is replayed immediately for every target of that type
 
 Normal lookups never wait on learning. A file that is not learned yet passes through unchanged.
 

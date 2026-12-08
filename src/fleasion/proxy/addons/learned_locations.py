@@ -29,8 +29,9 @@ _DEFAULT_LIMIT = 65536
 _DEFAULT_SAVE_DELAY_SECONDS = 15.0
 # Identical uploads share one content-addressed path
 _ASSETS_PER_LOCATION = 8
-# Seconds before an asset Roblox refused to deliver is looked up again
-_UNAVAILABLE_RETRY_SECONDS = 24 * 3600.0
+# Seconds before a looked-up asset is looked up again. Files only change when
+# the asset is updated, so a restart or client switch should not redo it
+_RECHECK_SECONDS = 24 * 3600.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,8 +100,9 @@ class LearnedLocations:
         self._v3_templates: dict[str, JsonObject] = {}
         # Asset ID -> asset type, newest last
         self._types: dict[int, int] = {}
-        # Asset ID -> wall-clock time Roblox last refused to deliver it
-        self._unavailable: dict[int, float] = {}
+        # Asset ID -> wall-clock time Roblox last answered a lookup for it,
+        # with its files or a refusal
+        self._checked: dict[int, float] = {}
         self._loaded = path is None
         self._dirty = False
         self._timer: threading.Timer | None = None
@@ -122,7 +124,6 @@ class LearnedLocations:
                 self._entries.popitem(last=False)
             if asset.type_id is not None:
                 self._remember_type_locked(asset.asset_id, asset.type_id)
-            self._unavailable.pop(asset.asset_id, None)
             self._dirty = True
             self._schedule_save_locked()
         return True
@@ -150,45 +151,43 @@ class LearnedLocations:
         """Record an asset's type without a location, as for TexturePack manifests."""
         with self._lock:
             self._load_locked()
-            changed = self._types.get(asset_id) != type_id
-            self._remember_type_locked(asset_id, type_id)
-            changed |= self._unavailable.pop(asset_id, None) is not None
-            if changed:
+            if self._types.get(asset_id) != type_id:
+                self._remember_type_locked(asset_id, type_id)
                 self._dirty = True
                 self._schedule_save_locked()
 
-    def mark_unavailable(self, asset_ids: Iterable[int]) -> None:
-        """Record that Roblox refused to deliver these assets, as when private or deleted."""
+    def mark_checked(self, asset_ids: Iterable[int]) -> None:
+        """Record that Roblox just answered a lookup for these assets."""
         now = time.time()
         with self._lock:
             self._load_locked()
             for asset_id in asset_ids:
-                self._unavailable[asset_id] = now
+                self._checked.pop(asset_id, None)
+                self._checked[asset_id] = now
+            while len(self._checked) > self._limit:
+                del self._checked[next(iter(self._checked))]
             self._dirty = True
             self._schedule_save_locked()
 
-    def available(self, asset_ids: Iterable[int]) -> set[int]:
-        """Return the given asset IDs that were not refused within the retry window."""
-        cutoff = time.time() - _UNAVAILABLE_RETRY_SECONDS
+    def due(self, asset_ids: Iterable[int]) -> set[int]:
+        """Return the given asset IDs not looked up within the recheck window."""
+        cutoff = time.time() - _RECHECK_SECONDS
         with self._lock:
             self._load_locked()
             return {
-                asset_id
-                for asset_id in asset_ids
-                if self._unavailable.get(asset_id, cutoff) <= cutoff
+                asset_id for asset_id in asset_ids if self._checked.get(asset_id, cutoff) <= cutoff
             }
 
     def remember_v3_template(self, key: str, template: JsonObject) -> bool:
-        """Keep how the client asks for one asset type or slot. Returns whether it is new."""
+        """Keep how the client asks for one asset type or slot. Returns whether it changed."""
         with self._lock:
             self._load_locked()
             if self._v3_templates.get(key) == template:
                 return False
-            is_new = key not in self._v3_templates
             self._v3_templates[key] = template
             self._dirty = True
             self._schedule_save_locked()
-        return is_new
+        return True
 
     def v3_templates(self) -> dict[str, JsonObject]:
         """Return the client's V3 batch entry shape for each asset type or slot seen."""
@@ -217,8 +216,8 @@ class LearnedLocations:
                 },
                 'v3_templates': dict(self._v3_templates),
                 'types': {str(asset_id): type_id for asset_id, type_id in self._types.items()},
-                'unavailable': {
-                    str(asset_id): refused_at for asset_id, refused_at in self._unavailable.items()
+                'checked': {
+                    str(asset_id): checked_at for asset_id, checked_at in self._checked.items()
                 },
             }
             self._dirty = False
@@ -291,10 +290,12 @@ class LearnedLocations:
             type_id = _optional_int(raw_type)
             if raw_id.isdigit() and type_id is not None:
                 self._remember_type_locked(int(raw_id), type_id)
-        for raw_id, raw_time in (as_object_dict(data.get('unavailable')) or {}).items():
-            if (
-                raw_id.isdigit()
-                and isinstance(raw_time, int | float)
-                and not isinstance(raw_time, bool)
-            ):
-                self._unavailable[int(raw_id)] = float(raw_time)
+        # Older files kept refused assets apart; a refusal is also a lookup
+        for field in ('unavailable', 'checked'):
+            for raw_id, raw_time in (as_object_dict(data.get(field)) or {}).items():
+                if (
+                    raw_id.isdigit()
+                    and isinstance(raw_time, int | float)
+                    and not isinstance(raw_time, bool)
+                ):
+                    self._checked[int(raw_id)] = float(raw_time)

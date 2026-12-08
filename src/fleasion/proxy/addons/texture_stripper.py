@@ -1929,22 +1929,24 @@ class TextureStripper:
 
         Roblox may preload these files without any lookup the proxy can see, so
         waiting to learn them from the client's own batches can miss the first
-        session. Every target is looked up once per session, which also picks
-        up files that changed because the asset was updated.
+        session. A target Roblox answered for is looked up again after a day,
+        which picks up files that changed because the asset was updated, so
+        proxy restarts and client switches do not repeat the work.
         """
         index = self._learned_locations
         if index is None:
             return
         targets = self._rule_target_ids(maps)
         with self._precheck_state_lock:
-            pending = sorted(index.available(targets - self._prelearn_attempted))
+            pending = sorted(index.due(targets - self._prelearn_attempted))
             pending = pending[:_PRELEARN_LIMIT]
             self._prelearn_attempted.update(pending)
         if not pending:
             return
-        self._prelearn_default_files(scraper, index, pending)
+        answered = self._prelearn_default_files(scraper, index, pending)
         # The default file can differ from the client's, as with mesh versions
-        self._prelearn_client_files(scraper, asset_ids=set(pending))
+        unanswered = self._prelearn_client_files(scraper, asset_ids=answered)
+        index.mark_checked(answered - unanswered)
 
     def _rule_target_ids(self, maps: ReplacementMaps) -> set[int]:
         targets: set[int] = set()
@@ -1976,15 +1978,17 @@ class TextureStripper:
 
     def _prelearn_default_files(
         self, scraper: _CacheScraperLike, index: LearnedLocations, wanted: list[int]
-    ) -> None:
+    ) -> set[int]:
         """Learn each target's default file and asset type, 50 targets per batch.
 
-        Targets Roblox refuses, such as private or deleted assets, are skipped
-        on later runs until the retry window passes.
+        Returns the targets Roblox answered for, including refusals such as
+        private or deleted assets, which are not worth asking about again soon.
         """
+        started = time.perf_counter()
         cookie = _scraper_get_roblosecurity(scraper)
         headers = {'Cookie': f'.ROBLOSECURITY={cookie};'} if cookie else None
         learned = 0
+        answered: set[int] = set()
         unavailable: list[int] = []
         for chunk in batched(wanted, _PRELEARN_BATCH_SIZE, strict=False):
             entries: _JsonList = [
@@ -2002,10 +2006,12 @@ class TextureStripper:
                 asset_id = int(request_id)
                 if _v3_error_codes(item) & _UNAVAILABLE_V3_ERRORS:
                     unavailable.append(asset_id)
+                    answered.add(asset_id)
                     continue
                 raw_type = item.get('assetTypeId')
                 if not isinstance(raw_type, int) or isinstance(raw_type, bool) or raw_type <= 0:
                     continue
+                answered.add(asset_id)
                 # A TexturePack manifest location is not one of its slot files
                 if raw_type == _TEXTUREPACK_TYPE_ID:
                     index.remember_type(asset_id, raw_type)
@@ -2014,13 +2020,13 @@ class TextureStripper:
                 for url in urls:
                     index.learn(url, LearnedAsset(asset_id, None, raw_type))
                 learned += bool(urls)
-        if unavailable:
-            index.mark_unavailable(unavailable)
         log_buffer.log(
             'Replacer',
             f'Learned original CDN files for {learned} of {format_count(wanted, "rule target")}'
-            + (f'; {len(unavailable)} unavailable' if unavailable else ''),
+            + (f'; {len(unavailable)} unavailable' if unavailable else '')
+            + f' in {time.perf_counter() - started:.1f}s',
         )
+        return answered
 
     def _prelearn_client_files(
         self,
@@ -2028,22 +2034,25 @@ class TextureStripper:
         *,
         asset_ids: set[int] | None = None,
         template_keys: set[str] | None = None,
-    ) -> None:
+    ) -> set[int]:
         """Ask for rule targets the way the client does, to learn the files it downloads.
 
         Replays each asset type's V3 batch entry, as last seen from the client,
         for every rule target of that type. TexturePacks replay one entry per
         slot. This covers a bulk download that comes before any join in which
-        the client looked those targets up.
+        the client looked those targets up. ``template_keys`` names entry
+        shapes that just changed, which are replayed even if already tried.
+
+        Returns the targets Roblox gave no answer for.
         """
         index = self._learned_locations
         if index is None:
-            return
+            return set()
         templates = index.v3_templates()
         if template_keys is not None:
             templates = {key: value for key, value in templates.items() if key in template_keys}
         if not templates:
-            return
+            return set()
         if asset_ids is None:
             asset_ids = self._rule_target_ids(self.config_manager.get_all_replacements())
         types = index.asset_types(asset_ids)
@@ -2053,15 +2062,20 @@ class TextureStripper:
                 for asset_id, type_id in types.items()
                 for key in templates
                 if key.partition(':')[0] == str(type_id)
-                and (asset_id, key) not in self._prelearn_client_attempted
+                and (
+                    template_keys is not None
+                    or (asset_id, key) not in self._prelearn_client_attempted
+                )
             )[:_PRELEARN_LIMIT]
             self._prelearn_client_attempted.update(pending)
         if not pending:
-            return
+            return set()
 
+        started = time.perf_counter()
         cookie = _scraper_get_roblosecurity(scraper)
         headers = {'Cookie': f'.ROBLOSECURITY={cookie};'} if cookie else None
         learned: set[int] = set()
+        replied: set[int] = set()
         for chunk in batched(pending, _PRELEARN_BATCH_SIZE, strict=False):
             entries: _JsonList = [
                 {**templates[key], 'requestId': f'{asset_id}/{key}', 'asset': {'assetId': asset_id}}
@@ -2072,6 +2086,7 @@ class TextureStripper:
                 if not raw_id.isdigit() or int(raw_id) not in types:
                     continue
                 asset_id = int(raw_id)
+                replied.add(asset_id)
                 slot = key.partition(':')[2]
                 map_index = int(slot) if slot.isdigit() else None
                 for url in batch_response_locations(item):
@@ -2081,8 +2096,9 @@ class TextureStripper:
         log_buffer.log(
             'Replacer',
             f"Learned the client's own CDN files for {len(learned)} of "
-            f'{format_count(targets, "rule target")}',
+            f'{format_count(targets, "rule target")} in {time.perf_counter() - started:.1f}s',
         )
+        return targets - replied
 
     def _precheck_texpack_layouts(self, replacements_tuple: ReplacementMaps) -> None:
         """Pre-fetch layouts for pack-specific ORM slot keys in any replacement mode."""
@@ -3366,7 +3382,8 @@ class TextureStripper:
             urls = batch_response_locations(item)
             for url in urls:
                 index.learn(url, asset)
-            # Remember how the client asks for this type or slot, to replay rule targets
+            # Remember how the client asks for this type or slot, to replay rule
+            # targets whenever it changes, as after a client update or switch
             if is_v3 and urls and asset.type_id is not None:
                 template = {
                     key: value

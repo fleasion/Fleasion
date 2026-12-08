@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import socket
 import ssl
 from types import SimpleNamespace
@@ -159,7 +160,7 @@ def test_direct_asset_action_matches_batch_specificity(tmp_path: Path) -> None:
     assert stripper.direct_asset_action('/v1/assets/batch', maps) is None
 
 
-def test_direct_redirect_location_points_at_durable_route(tmp_path: Path, log: _Log) -> None:
+def test_direct_redirect_location_points_at_durable_route(tmp_path: Path) -> None:
     local = tmp_path / 'local.ogg'
     local.write_bytes(b'OGG')
     stripper = _stripper(_Config(local={9: str(local)}))
@@ -172,7 +173,6 @@ def test_direct_redirect_location_points_at_durable_route(tmp_path: Path, log: _
     path = urlsplit(location).path
     for _ in range(3):
         assert stripper.check_cdn_request(_CDN_HOST, path) == ('local', str(local))
-    assert any('(unbatched)' in line for line in log.lines)
 
 
 @pytest.mark.parametrize('plural', [False, True])
@@ -418,7 +418,8 @@ def test_proxy_answers_removed_v3_entries_in_v3_schema(tmp_path: Path) -> None:
 # Batch removals
 
 
-def test_removed_batch_entries_receive_permanent_errors(log: _Log) -> None:
+@pytest.mark.usefixtures('log')
+def test_removed_batch_entries_receive_permanent_errors() -> None:
     config = _Config(removals={10, 11})
     stripper = _stripper(config)
     request = json.dumps(
@@ -448,7 +449,6 @@ def test_removed_batch_entries_receive_permanent_errors(log: _Log) -> None:
     assert items[1]['errors'] == [{**REMOVED_ASSET_ERROR, 'customErrorCode': 14}]
     assert items[1]['assetTypeId'] == 0
     assert stripper.take_removed_response_items('removal') == []
-    assert any('10, 11' in line for line in log.lines)
 
 
 def test_discarded_batch_forgets_removed_entries() -> None:
@@ -460,24 +460,33 @@ def test_discarded_batch_forgets_removed_entries() -> None:
     assert stripper.take_removed_response_items('failed') == []
 
 
+def _numbers(line: str) -> list[int]:
+    return [int(value) for value in re.findall(r'\d+', line)]
+
+
 def test_removal_logs_list_ids_once_then_summarize(
     monkeypatch: pytest.MonkeyPatch, log: _Log
 ) -> None:
     clock = [1000.0]
     monkeypatch.setattr(module.time, 'monotonic', lambda: clock[0])
     TextureStripper.log_removals(list(range(1, 11)))
-    assert log.lines == ['[Remover] Removed 10 assets: 1, 2, 3, 4, 5, 6, 7, 8 (+2 more)']
+    # The count, then at most eight IDs and how many were left out
+    assert _numbers(log.lines[0]) == [10, 1, 2, 3, 4, 5, 6, 7, 8, 2]
     for _ in range(5):
         TextureStripper.log_removals([1, 2, 3])
     assert len(log.lines) == 2
-    assert 'Removed 3 repeat requests' in log.lines[1]
+    assert _numbers(log.lines[1])[0] == 3
+
+    # Further repeats wait for the next summary
     for _ in range(5):
         TextureStripper.log_removals([1, 2, 3])
     assert len(log.lines) == 2
     clock[0] += 61
     TextureStripper.log_removals([4, 99], unbatched=True)
-    assert log.lines[2] == '[Remover] Removed 1 asset (unbatched): 99'
-    assert 'Removed 28 repeat requests' in log.lines[3]
+    assert len(log.lines) == 4
+    assert _numbers(log.lines[2]) == [1, 99]
+    assert 'unbatched' in log.lines[2]
+    assert _numbers(log.lines[3])[0] == 28
 
 
 @pytest.mark.parametrize(

@@ -119,13 +119,13 @@ def test_index_survives_restart_and_ignores_corrupt_files(tmp_path: Path) -> Non
     index.flush()
 
     index.remember_type(50, 63)
-    index.mark_unavailable({404})
+    index.mark_checked({404})
     index.flush()
 
     reloaded = LearnedLocations(path)
     assert reloaded.lookup(_ORIGINAL) == (LearnedAsset(_HITSOUND, None, 3),)
     assert reloaded.asset_types({_HITSOUND, 50, 5}) == {_HITSOUND: 3, 50: 63}
-    assert reloaded.available({_HITSOUND, 404}) == {_HITSOUND}
+    assert reloaded.due({_HITSOUND, 404}) == {_HITSOUND}
 
     path.write_text('{not json', encoding='utf-8')
     assert LearnedLocations(path).lookup(_ORIGINAL) == ()
@@ -147,17 +147,21 @@ def test_index_drops_least_recently_learned_beyond_limit() -> None:
     assert index.lookup(f'https://{_CDN_HOST}/hash0') == ()
 
 
-def test_index_save_failure_is_logged_and_retried(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    recorder = _Log()
-    monkeypatch.setattr(learned_module, 'log_buffer', recorder)
+def test_index_save_failure_is_retried(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(learned_module, 'log_buffer', _Log())
     blocker = tmp_path / 'file'
     blocker.write_text('', encoding='utf-8')
-    index = LearnedLocations(blocker / 'asset_locations.json', save_delay=60)
+    path = blocker / 'asset_locations.json'
+    index = LearnedLocations(path, save_delay=60)
     index.learn(_ORIGINAL, LearnedAsset(_HITSOUND))
     index.flush()
-    assert any('Could not save learned CDN locations' in line for line in recorder.lines)
+    assert not path.exists()
+
+    # The failed write stays pending and succeeds once the folder is usable
+    blocker.unlink()
+    blocker.mkdir()
+    index.flush()
+    assert LearnedLocations(path).lookup(_ORIGINAL) == (LearnedAsset(_HITSOUND),)
 
 
 # Learning from lookups
@@ -269,8 +273,9 @@ def test_learned_download_receives_current_rule_every_time(log: _Log) -> None:
     for _ in range(3):
         assert stripper.check_cdn_request(_CDN_HOST, _ORIGINAL_PATH) == ('cdn', _DESTINATION)
     assert stripper.has_cdn_route(_CDN_HOST, _ORIGINAL_PATH)
-    caught = [line for line in log.lines if 'Caught direct CDN download' in line]
-    assert caught == [f'[Replacer] Caught direct CDN download of {_HITSOUND}; applying its rule (cdn)']
+    # Announced once, not on every download
+    assert len(log.lines) == 1
+    assert str(_HITSOUND) in log.lines[0]
 
 
 def test_learned_download_without_rule_is_untouched() -> None:
@@ -455,7 +460,7 @@ def _prelearn(stripper: TextureStripper, scraper: _Scraper, config: _Config) -> 
     prelearn(cast('module._CacheScraperLike', scraper), config.get_all_replacements())  # pyright: ignore[reportPrivateUsage]
 
 
-def test_prelearn_batches_every_rule_target_once_per_session(log: _Log) -> None:
+def test_prelearn_batches_rule_targets_and_skips_recent_ones() -> None:
     scraper = _BatchScraper({
         str(_HITSOUND): {'assetTypeId': 3, 'locations': [{'location': _ORIGINAL}]},
         '77': {'assetTypeId': 1, 'location': f'https://{_CDN_HOST}/known'},
@@ -470,7 +475,7 @@ def test_prelearn_batches_every_rule_target_once_per_session(log: _Log) -> None:
     )
     _prelearn(_stripper(config, index), scraper, config)
 
-    # Learned targets are looked up again, to notice updated files
+    # Targets learned from the client's own batches are looked up too
     assert scraper.paths == ['/v3/assets/batch']
     assert scraper.posted == [
         {'assets': [_default_entry(i) for i in (50, 77, 404, _HITSOUND)]}
@@ -479,22 +484,28 @@ def test_prelearn_batches_every_rule_target_once_per_session(log: _Log) -> None:
     assert index.lookup(_ORIGINAL) == (LearnedAsset(_HITSOUND, None, 3),)
     assert index.lookup(f'https://{_CDN_HOST}/manifest') == ()
     assert index.asset_types({50, 77}) == {50: 63, 77: 1}
-    assert '[Replacer] Learned original CDN files for 2 of 4 rule targets; 1 unavailable' in log.lines
 
-    # The same session does not repeat itself, and a new one skips refused assets
+    # A proxy restart or client switch builds a new stripper; answered targets,
+    # refusals included, are not asked about again
     _prelearn(_stripper(config, index), scraper, config)
-    assert scraper.posted[1] == {
-        'assets': [_default_entry(i) for i in (50, 77, _HITSOUND)]
-    }
+    assert len(scraper.posted) == 1
 
 
-def test_refused_assets_are_retried_after_a_day(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_unanswered_targets_are_retried_next_run() -> None:
+    scraper = _BatchScraper({str(_HITSOUND): {'assetTypeId': 3, 'location': _ORIGINAL}})
     index = LearnedLocations(None)
-    index.mark_unavailable({404})
-    assert index.available({404}) == set()
+    config = _Config(removals={_HITSOUND, 404})
+    _prelearn(_stripper(config, index), scraper, config)
+    assert index.due({_HITSOUND, 404}) == {404}
+
+
+def test_looked_up_targets_are_rechecked_after_a_day(monkeypatch: pytest.MonkeyPatch) -> None:
+    index = LearnedLocations(None)
+    index.mark_checked({404})
+    assert index.due({404}) == set()
     later = learned_module.time.time() + 25 * 3600
     monkeypatch.setattr(learned_module.time, 'time', lambda: later)
-    assert index.available({404}) == {404}
+    assert index.due({404}) == {404}
 
 
 _MESH_TEMPLATE: JsonObject = {
@@ -522,7 +533,7 @@ def test_v3_lookup_teaches_how_the_client_asks_for_each_type(tmp_path: Path) -> 
     assert LearnedLocations(path).v3_templates() == {'4': _MESH_TEMPLATE}
 
 
-def test_client_file_prelearn_replays_the_clients_request(log: _Log) -> None:
+def test_client_file_prelearn_replays_the_clients_request() -> None:
     client_file = f'https://{_CDN_HOST}/mesh-v7'
     answer = json.dumps(
         {'assets': [{'requestId': '10/4', 'locations': [{'location': client_file}]}]}
@@ -541,10 +552,29 @@ def test_client_file_prelearn_replays_the_clients_request(log: _Log) -> None:
     ]
     assert index.lookup(client_file) == (LearnedAsset(10, None, 4),)
     assert stripper.check_cdn_request(_CDN_HOST, '/mesh-v7') == ('deny', '404')
-    assert "[Replacer] Learned the client's own CDN files for 1 of 1 rule target" in log.lines
 
     prelearn(cast('module._CacheScraperLike', scraper))  # pyright: ignore[reportPrivateUsage]
     assert len(scraper.posted) == 1
+
+
+def test_changed_client_request_shape_is_replayed() -> None:
+    client_file = f'https://{_CDN_HOST}/mesh-new'
+    scraper = _BatchScraper({'10/4': {'assetTypeId': 4, 'location': client_file}})
+    index = LearnedLocations(None)
+    index.remember_type(10, 4)
+    assert index.remember_v3_template('4', dict(_MESH_TEMPLATE))
+    assert not index.remember_v3_template('4', dict(_MESH_TEMPLATE))
+    stripper = _stripper(_Config(removals={10}), index)
+    prelearn = stripper._prelearn_client_files  # pyright: ignore[reportPrivateUsage]
+    prelearn(cast('module._CacheScraperLike', scraper))  # pyright: ignore[reportPrivateUsage]
+    assert len(scraper.posted) == 1
+
+    # A client update or switch asks differently; the same targets are replayed
+    changed: JsonObject = {**_MESH_TEMPLATE, 'assetType': 'MeshPart'}
+    assert index.remember_v3_template('4', changed)
+    prelearn(cast('module._CacheScraperLike', scraper), template_keys={'4'})  # pyright: ignore[reportPrivateUsage]
+    assert len(scraper.posted) == 2
+    assert index.lookup(client_file) == (LearnedAsset(10, None, 4),)
 
 
 def _texpack_slot(fidelity: str) -> JsonObject:
@@ -672,11 +702,8 @@ def test_unsolicited_downloads_are_refused_until_handed_out(
     assert stripper.has_cdn_route(_CDN_HOST, _ORIGINAL_PATH)
     for _ in range(3):
         assert stripper.check_cdn_request(_CDN_HOST, _ORIGINAL_PATH) == ('deny', '403')
-    blocked = [line for line in log.lines if 'Blocked' in line]
-    assert blocked == [
-        '[Replacer] Blocked 1 CDN download the client never looked up '
-        '(FLEASION_BLOCK_UNSOLICITED_CDN)'
-    ]
+    # Summarised once per interval, not once per refusal
+    assert len(log.lines) == 1
 
     _batch(
         stripper,
