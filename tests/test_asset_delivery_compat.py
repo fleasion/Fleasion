@@ -124,33 +124,29 @@ def test_batch_response_registers_all_locations(version: str, tmp_path: Path) ->
     replacement = tmp_path / 'replacement.png'
     replacement.write_bytes(b'REPLACEMENT-IMAGE')
     config = _Config(str(replacement))
-    TextureStripper.reset_routes()
-    try:
-        stripper = TextureStripper(cast('ConfigManager', config))
-        request = json.dumps([{'assetId': _SOURCE, 'assetType': 'Image', 'requestId': 'one'}]).encode()
-        response_entry: dict[str, object] = {'requestId': 'one'}
-        locations = [
-            'https://fts.rbxcdn.com/image-content-hash-a?Expires=10&__token__=hidden',
-            'https://fts.rbxcdn.com/image-content-hash-b?Expires=10&__token__=hidden',
+    stripper = TextureStripper(cast('ConfigManager', config))
+    request = json.dumps([{'assetId': _SOURCE, 'assetType': 'Image', 'requestId': 'one'}]).encode()
+    response_entry: dict[str, object] = {'requestId': 'one'}
+    locations = [
+        'https://fts.rbxcdn.com/image-content-hash-a?Expires=10&__token__=hidden',
+        'https://fts.rbxcdn.com/image-content-hash-b?Expires=10&__token__=hidden',
+    ]
+    if version == 'v1':
+        response_entry['location'] = locations[0]
+    else:
+        response_entry['locations'] = [
+            {'assetFormat': 'source', 'location': locations[0]},
+            {'assetFormat': 'alternative', 'location': locations[1]},
         ]
-        if version == 'v1':
-            response_entry['location'] = locations[0]
-        else:
-            response_entry['locations'] = [
-                {'assetFormat': 'source', 'location': locations[0]},
-                {'assetFormat': 'alternative', 'location': locations[1]},
-            ]
-        outbound, _ = stripper.process_batch_request(
-            request, {}, config.get_all_replacements(), version
-        )
-        stripper.process_batch_response(outbound, json.dumps([response_entry]).encode(), {}, version)
-        for i, location in enumerate(locations[: 1 if version == 'v1' else 2]):
-            p = urlsplit(location)
-            assert stripper.check_cdn_request(p.hostname or '', p.path + '?new-signature=1') == (
-                'local', str(replacement)
-            ), i
-    finally:
-        TextureStripper.reset_routes()
+    outbound, _ = stripper.process_batch_request(
+        request, {}, config.get_all_replacements(), version
+    )
+    stripper.process_batch_response(outbound, json.dumps([response_entry]).encode(), {}, version)
+    for i, location in enumerate(locations[: 1 if version == 'v1' else 2]):
+        p = urlsplit(location)
+        assert stripper.check_cdn_request(p.hostname or '', p.path + '?new-signature=1') == (
+            'local', str(replacement)
+        ), i
 
 
 def test_scraper_tracks_distinct_ids_sharing_one_cdn_hash() -> None:
@@ -208,7 +204,6 @@ def test_proxy_batch_transport_compat(
     if kind in {'filtered_partial', 'filtered_not_modified', 'filtered_error'} and version != 'v1':
         pytest.skip('Only one version is needed for upstream CDN status preservation')
     async def run() -> None:
-        TextureStripper.reset_routes()
         local = tmp_path / 'replacement.png'
         local.write_bytes(b'LOCAL-IMAGE-REPLACEMENT')
         config = (
@@ -394,6 +389,5 @@ def test_proxy_batch_transport_compat(
                     assert cached_cdn == [b'ROBLOX-ORIGINAL-IMAGE']
         finally:
             await proxy.stop()
-            TextureStripper.reset_routes()
 
     asyncio.run(run())

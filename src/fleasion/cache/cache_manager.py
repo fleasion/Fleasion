@@ -15,6 +15,7 @@ from defusedxml import ElementTree as DefusedElementTree
 lazy import requests
 
 from fleasion.utils import CONFIG_DIR, log_buffer
+from fleasion.utils.asset_types import ASSET_TYPES
 from fleasion.utils.roblox_auth import get_roblosecurity
 lazy from fleasion.utils.anim_converter import rbxm_to_rbxmx
 lazy from fleasion.utils.r15_to_r6 import curve_anim_to_keyframe_xml, keyframe_to_curve_anim
@@ -114,83 +115,7 @@ class CacheManager:
     """Manages cached Roblox assets organized by type."""
 
     # Asset types mapping
-    ASSET_TYPES: ClassVar[dict[int, str]] = {
-        1: 'Image',
-        2: 'TShirt',
-        3: 'Audio',
-        4: 'Mesh',
-        5: 'Lua',
-        6: 'HTML',
-        7: 'Text',
-        8: 'Hat',
-        9: 'Place',
-        10: 'Model',
-        11: 'Shirt',
-        12: 'Pants',
-        13: 'Decal',
-        16: 'Avatar',
-        17: 'Head',
-        18: 'Face',
-        19: 'Gear',
-        21: 'Badge',
-        22: 'GroupEmblem',
-        24: 'Animation',
-        25: 'Arms',
-        26: 'Legs',
-        27: 'Torso',
-        28: 'RightArm',
-        29: 'LeftArm',
-        30: 'LeftLeg',
-        31: 'RightLeg',
-        32: 'Package',
-        33: 'YouTubeVideo',
-        34: 'GamePass',
-        35: 'App',
-        37: 'Code',
-        38: 'Plugin',
-        39: 'SolidModel',
-        40: 'MeshPart',
-        41: 'HairAccessory',
-        42: 'FaceAccessory',
-        43: 'NeckAccessory',
-        44: 'ShoulderAccessory',
-        45: 'FrontAccessory',
-        46: 'BackAccessory',
-        47: 'WaistAccessory',
-        48: 'ClimbAnimation',
-        49: 'DeathAnimation',
-        50: 'FallAnimation',
-        51: 'IdleAnimation',
-        52: 'JumpAnimation',
-        53: 'RunAnimation',
-        54: 'SwimAnimation',
-        55: 'WalkAnimation',
-        56: 'PoseAnimation',
-        57: 'EarAccessory',
-        58: 'EyeAccessory',
-        59: 'LocalizationTableManifest',
-        60: 'LocalizationTableTranslation',
-        61: 'EmoteAnimation',
-        62: 'Video',
-        63: 'TexturePack',
-        64: 'TShirtAccessory',
-        65: 'ShirtAccessory',
-        66: 'PantsAccessory',
-        67: 'JacketAccessory',
-        68: 'SweaterAccessory',
-        69: 'ShortsAccessory',
-        70: 'LeftShoeAccessory',
-        71: 'RightShoeAccessory',
-        72: 'DressSkirtAccessory',
-        73: 'FontFamily',
-        74: 'FontFace',
-        75: 'MeshHiddenSurfaceRemoval',
-        76: 'EyebrowAccessory',
-        77: 'EyelashAccessory',
-        78: 'MoodAnimation',
-        79: 'DynamicHead',
-        80: 'CodeSnippet',
-    }
+    ASSET_TYPES: ClassVar[dict[int, str]] = ASSET_TYPES
 
     def __init__(self, config_manager: _ExportConfig | None = None) -> None:
         """Initialize cache manager."""

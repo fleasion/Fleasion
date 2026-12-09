@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 
 import pytest
 
-import fleasion.proxy.addons.texture_stripper as module
+from fleasion.proxy.addons.texture_stripper import removals, routes, textures
 from fleasion.proxy.addons.texture_stripper import (
     REMOVED_ASSET_ERROR,
     TextureStripper,
@@ -23,11 +23,11 @@ from fleasion.proxy.addons.texture_stripper import (
 )
 from fleasion.proxy.server import FleasionProxy
 from fleasion.proxy.upstream import UpstreamConnectResult
+from fleasion.utils import log_buffer
 from fleasion.utils.replacement_filters import FilteredRoute, ReplacementFilter
 from fleasion.utils.certs import generate_ca, generate_host_cert, generate_multi_host_cert
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
     from pathlib import Path
 
     from fleasion.config.manager import ConfigManager
@@ -65,17 +65,10 @@ class _Log:
         self.lines.append(f'[{category}] {message}')
 
 
-@pytest.fixture(autouse=True)
-def _clean_routes() -> Iterator[None]:
-    TextureStripper.reset_routes()
-    yield
-    TextureStripper.reset_routes()
-
-
 @pytest.fixture
 def log(monkeypatch: pytest.MonkeyPatch) -> _Log:
     recorder = _Log()
-    monkeypatch.setattr(module, 'log_buffer', recorder)
+    monkeypatch.setattr(log_buffer, 'log', recorder.log)
     return recorder
 
 
@@ -541,21 +534,22 @@ def test_removal_logs_list_ids_once_then_summarize(
     monkeypatch: pytest.MonkeyPatch, log: _Log
 ) -> None:
     clock = [1000.0]
-    monkeypatch.setattr(module.time, 'monotonic', lambda: clock[0])
-    TextureStripper.log_removals(list(range(1, 11)))
+    monkeypatch.setattr(removals.time, 'monotonic', lambda: clock[0])
+    stripper = _stripper(_Config())
+    stripper.log_removals(list(range(1, 11)))
     # The count, then at most eight IDs and how many were left out
     assert _numbers(log.lines[0]) == [10, 1, 2, 3, 4, 5, 6, 7, 8, 2]
     for _ in range(5):
-        TextureStripper.log_removals([1, 2, 3])
+        stripper.log_removals([1, 2, 3])
     assert len(log.lines) == 2
     assert _numbers(log.lines[1])[0] == 3
 
     # Further repeats wait for the next summary
     for _ in range(5):
-        TextureStripper.log_removals([1, 2, 3])
+        stripper.log_removals([1, 2, 3])
     assert len(log.lines) == 2
     clock[0] += 61
-    TextureStripper.log_removals([4, 99], unbatched=True)
+    stripper.log_removals([4, 99], unbatched=True)
     assert len(log.lines) == 4
     assert _numbers(log.lines[2]) == [1, 99]
     assert 'unbatched' in log.lines[2]
@@ -665,7 +659,7 @@ def test_multi_format_route_survives_repeat_requests(tmp_path: Path) -> None:
 
 
 def test_sticky_original_routes_are_bounded(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    monkeypatch.setattr(module, '_STICKY_ROUTE_LIMIT', 2)
+    monkeypatch.setattr(routes, 'STICKY_ROUTE_LIMIT', 2)
     texture = tmp_path / 'replacement.png'
     texture.write_bytes(b'PNG')
     config = _Config(local={111: str(texture)})
@@ -693,9 +687,7 @@ def test_stale_texturepack_slot_is_rebuilt_from_current_rules(tmp_path: Path) ->
     texture = tmp_path / 'slot.png'
     texture.write_bytes(b'PNG')
     stripper = _stripper(_Config(local={'555:1': str(texture)}))
-    expected = TextureStripper._convert_texpack_local(  # pyright: ignore[reportPrivateUsage]
-        str(texture), map_index=1
-    )
+    expected = textures.convert_texpack_local(str(texture), map_index=1)
     assert stripper.check_cdn_request(_CDN_HOST, synthetic_cdn_path(555, 1, 63)) == (
         'local',
         expected,

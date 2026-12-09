@@ -85,7 +85,6 @@ class _SpliceLoopback:
     """A proxy serving decrypted sessions, each wired to a per-host loopback upstream."""
 
     def __init__(self, stripper: TextureStripper) -> None:
-        TextureStripper.reset_routes()
         self.stripper = stripper
         self.proxy = FleasionProxy(
             texture_stripper=stripper,
@@ -111,7 +110,6 @@ class _SpliceLoopback:
         await asyncio.gather(*self._sessions, return_exceptions=True)
         await self._stack.aclose()
         await self.proxy.stop()
-        TextureStripper.reset_routes()
 
     async def _serve(self, handler: _Upstream) -> int:
         server = await asyncio.start_server(handler, '127.0.0.1', 0)
@@ -305,7 +303,6 @@ class _UnreachableHarness:
     """An explicit proxy whose every upstream connection attempt fails."""
 
     def __init__(self, tmp_path: Path) -> None:
-        TextureStripper.reset_routes()
         self.ca, key = generate_ca(tmp_path)
         self.proxy = FleasionProxy(
             texture_stripper=_stripper(({}, set(), {}, {})),
@@ -345,7 +342,6 @@ class _UnreachableHarness:
             return response
         finally:
             await self.proxy.stop()
-            TextureStripper.reset_routes()
 
 
 def test_unreachable_upstream_answers_with_a_gateway_error(tmp_path: Path) -> None:

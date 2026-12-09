@@ -42,7 +42,6 @@ async def _cdn_session(
     observed: list[TextureStripper] | None = None,
     trace: AssetTrace | None = None,
 ) -> AsyncGenerator[tuple[asyncio.StreamReader, asyncio.StreamWriter]]:
-    TextureStripper.reset_routes()
     def replacement_maps() -> tuple[dict[int, int], set[int], dict[int, str], dict[int, str]]:
         return replacements if replacements is not None else _empty_replacements()
 
@@ -126,7 +125,6 @@ async def _cdn_session(
         await proxy_server.wait_closed()
         await upstream_server.wait_closed()
         await proxy.stop()
-        TextureStripper.reset_routes()
 
 
 def test_asset_trace_rule_summary_is_wired_into_real_proxy_session(

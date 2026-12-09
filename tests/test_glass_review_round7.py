@@ -74,19 +74,15 @@ def test_virtual_animation_config_has_no_effective_proxy_route(
     replacements = config.get_all_replacements()
     assert 'R6Animation' in replacements[{'id': 0, 'cdn': 2, 'local': 3}[mode]]
     stripper = TextureStripper(config)
-    TextureStripper.reset_routes('virtual animation routing regression')
-    try:
-        result = _process(
-            stripper,
-            {'assetId': 1001, 'assetType': 'Animation', 'assetTypeId': 24, 'requestId': 'a'},
-            replacements,
-            batch=f'anim-{mode}',
-        )
-        assert result['assetId'] == 1001
-        assert not stripper.has_pending()
-        assert not stripper._anim_local_pending  # pyright: ignore[reportPrivateUsage]
-    finally:
-        TextureStripper.reset_routes('end virtual animation routing regression')
+    result = _process(
+        stripper,
+        {'assetId': 1001, 'assetType': 'Animation', 'assetTypeId': 24, 'requestId': 'a'},
+        replacements,
+        batch=f'anim-{mode}',
+    )
+    assert result['assetId'] == 1001
+    assert not stripper.has_pending()
+    assert not stripper.routes.anim_pending
 
 
 def test_virtual_animation_rig_scopes_are_disjoint_even_if_routing_is_added() -> None:
@@ -118,18 +114,14 @@ def test_exact_inert_texturepack_keys_are_not_reported_as_conflicts(
         assert data
         return {0: 0}
 
-    monkeypatch.setattr(stripper, '_build_texpack_request_slot_map', generated_slot_map)
-    TextureStripper.reset_routes('noncanonical slot regression')
-    try:
-        result = _process(
-            stripper,
-            {'assetId': 1001, 'assetType': 'TexturePack', 'assetTypeId': 63, 'requestId': 'a'},
-            config.get_all_replacements(),
-            batch=f'slot-{key}',
-        )
-        assert result['assetId'] == 1001
-    finally:
-        TextureStripper.reset_routes('end noncanonical slot regression')
+    monkeypatch.setattr(stripper, 'request_slot_map', generated_slot_map)
+    result = _process(
+        stripper,
+        {'assetId': 1001, 'assetType': 'TexturePack', 'assetTypeId': 63, 'requestId': 'a'},
+        config.get_all_replacements(),
+        batch=f'slot-{key}',
+    )
+    assert result['assetId'] == 1001
 
 
 def test_canonical_texturepack_key_still_matches_and_reports_exact_conflict(
@@ -148,18 +140,14 @@ def test_canonical_texturepack_key_still_matches_and_reports_exact_conflict(
         assert data
         return {0: 0}
 
-    monkeypatch.setattr(stripper, '_build_texpack_request_slot_map', generated_slot_map)
-    TextureStripper.reset_routes('canonical slot regression')
-    try:
-        result = _process(
-            stripper,
-            {'assetId': 1001, 'assetType': 'TexturePack', 'assetTypeId': 63, 'requestId': 'a'},
-            config.get_all_replacements(),
-            batch='canonical-slot',
-        )
-        assert result['assetId'] == 20001
-    finally:
-        TextureStripper.reset_routes('end canonical slot regression')
+    monkeypatch.setattr(stripper, 'request_slot_map', generated_slot_map)
+    result = _process(
+        stripper,
+        {'assetId': 1001, 'assetType': 'TexturePack', 'assetTypeId': 63, 'requestId': 'a'},
+        config.get_all_replacements(),
+        batch='canonical-slot',
+    )
+    assert result['assetId'] == 20001
 
 
 def test_command_palette_without_tray_refreshes_settings_theme_and_glass_controls(

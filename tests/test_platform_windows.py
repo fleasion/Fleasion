@@ -633,18 +633,16 @@ def test_delete_cache_resets_live_replacement_routes(
     texture_module = types.ModuleType('fleasion.proxy.addons.texture_stripper')
     reset_reasons: list[str] = []
 
-    class _TextureStripper:
-        @classmethod
-        def reset_routes(cls, reason: str) -> dict[str, int]:
-            reset_reasons.append(reason)
-            return {'pending': 1}
+    def reset_live_routes(reason: str) -> dict[str, int]:
+        reset_reasons.append(reason)
+        return {'pending': 1}
 
-    texture_module.__dict__['TextureStripper'] = _TextureStripper
+    texture_module.__dict__['reset_live_routes'] = reset_live_routes
     monkeypatch.setitem(sys.modules, 'fleasion.proxy', proxy_pkg)
     monkeypatch.setitem(sys.modules, 'fleasion.proxy.addons', addons_pkg)
     monkeypatch.setitem(sys.modules, 'fleasion.proxy.addons.texture_stripper', texture_module)
     # An already-resolved lazy import must receive the same test replacement
-    monkeypatch.setattr(module.raw, 'TextureStripper', _TextureStripper, raising=False)
+    monkeypatch.setattr(module.raw, 'reset_live_routes', reset_live_routes, raising=False)
 
     messages = module.delete_cache(terminate_running=False)
 

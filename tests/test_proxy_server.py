@@ -1031,7 +1031,6 @@ def test_cdn_head_probe_preserves_pending_local_replacement(tmp_path: Path) -> N
 
     async def run_test() -> None:
         host = 'fts.rbxcdn.com'
-        TextureStripper.reset_routes()
         config = _Config()
         stripper = TextureStripper(cast('ConfigManager', config))
         original_batch = json.dumps(
@@ -1115,6 +1114,5 @@ def test_cdn_head_probe_preserves_pending_local_replacement(tmp_path: Path) -> N
             assert len(upstream_writers) == 2
         finally:
             await proxy.stop()
-            TextureStripper.reset_routes()
 
     asyncio.run(run_test())

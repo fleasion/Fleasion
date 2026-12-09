@@ -7,17 +7,18 @@ from unittest.mock import patch
 
 import pytest
 
-from fleasion.proxy.addons import texture_stripper as texture_stripper_module
-from fleasion.proxy.addons import cache_scraper as cache_scraper_module
-from fleasion.proxy.addons.texture_stripper import TextureStripper
+from fleasion.config.manager import ANIMATION_TYPE_KEYS
+from fleasion.proxy import texpack_slots
+from fleasion.proxy.addons.texture_stripper import TextureStripper, animations, converters, textures
+from fleasion.utils.asset_types import ASSET_TYPE_IDS_BY_NAME, ASSET_TYPES
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
     from pathlib import Path
     from typing import Never
 
     from fleasion.config.manager import ConfigManager
     from fleasion.config.types import ReplacementMaps
+    from fleasion.proxy.addons.texture_stripper.scraper import CacheScraperLike
 
 
 type _JsonScalar = str | int | float | bool | None
@@ -30,56 +31,10 @@ class _ConfigLike(Protocol):
     def get_all_replacements(self) -> ReplacementMaps: ...
 
 
-class _DecodeTexpackSlotQuality(Protocol):
-    def __call__(self, entry: _JsonObject) -> tuple[int, int] | None: ...
-
-
-class _BuildTexpackRequestSlotMap(Protocol):
-    def __call__(
-        self,
-        data: list[_JsonValue],
-        slot_target_ids: set[int] | None = None,
-    ) -> dict[int, int]: ...
-
-
-class _DetectReplRig(Protocol):
-    def __call__(self, local_path: str) -> str: ...
-
-
-class _ConvertTexpackLocal(Protocol):
-    def __call__(self, local_path: str, map_index: int | None = None) -> str: ...
-
-
-class _NormalizeRgba8Ktx2(Protocol):
-    def __call__(self, path: Path, *, mipmap_mode: str = 'color') -> Path: ...
-
-
-class _BuildOrmComposite(Protocol):
-    def __call__(
-        self,
-        parent_id: int | str,
-        channel_pngs: dict[str, str | None],
-        *,
-        normal_source: str | int | None = None,
-    ) -> str | None: ...
-
-
-class _SetCacheScraper(Protocol):
-    def __call__(self, scraper: object) -> None: ...
-
-
 class _Config:
     @staticmethod
     def get_all_replacements() -> ReplacementMaps:
         return {}, set(), {}, {}
-
-
-def _attr(target: object, name: str) -> object:
-    return getattr(target, name)
-
-
-def _set_attr(target: object, name: str, value: object) -> None:
-    setattr(target, name, value)
 
 
 def _make_stripper(config: _ConfigLike) -> TextureStripper:
@@ -97,80 +52,12 @@ def _process_batch_request(
 
 
 def _set_cache_scraper(stripper: TextureStripper, scraper: object) -> None:
-    setter = cast('_SetCacheScraper', _attr(stripper, 'set_cache_scraper'))
-    setter(scraper)
+    stripper.set_cache_scraper(cast('CacheScraperLike', scraper))
 
 
-def _decode_texpack_slot_quality(entry: _JsonObject) -> tuple[int, int] | None:
-    decoder = cast(
-        '_DecodeTexpackSlotQuality',
-        _attr(texture_stripper_module, '_decode_texpack_slot_quality'),
-    )
-    return decoder(entry)
-
-
-def _build_texpack_request_slot_map(
-    stripper: TextureStripper,
-    data: list[_JsonValue],
-    slot_target_ids: set[int] | None = None,
-) -> dict[int, int]:
-    builder = cast(
-        '_BuildTexpackRequestSlotMap',
-        _attr(stripper, '_build_texpack_request_slot_map'),
-    )
-    return builder(data, slot_target_ids)
-
-
-def _detect_repl_rig(stripper: TextureStripper, local_path: str) -> str:
-    detector = cast('_DetectReplRig', _attr(stripper, 'detect_repl_rig'))
-    return detector(local_path)
-
-
-def _convert_texpack_local(local_path: str, *, map_index: int | None = None) -> str:
-    converter = cast(
-        '_ConvertTexpackLocal',
-        _attr(TextureStripper, '_convert_texpack_local'),
-    )
-    return converter(local_path, map_index)
-
-
-def _normalize_rgba8_ktx2(path: Path, *, mipmap_mode: str = 'color') -> Path:
-    normalizer = cast(
-        '_NormalizeRgba8Ktx2',
-        _attr(TextureStripper, '_normalize_rgba8_ktx2'),
-    )
-    return normalizer(path, mipmap_mode=mipmap_mode)
-
-
-def _build_orm_composite(
-    stripper: TextureStripper,
-    parent_id: int | str,
-    channel_pngs: dict[str, str | None],
-    *,
-    normal_source: str | int | None = None,
-) -> str | None:
-    builder = cast('_BuildOrmComposite', _attr(stripper, '_build_orm_composite'))
-    return builder(parent_id, channel_pngs, normal_source=normal_source)
-
-
-def _local_redirects(stripper: TextureStripper) -> dict[str, str]:
-    return cast('dict[str, str]', _attr(stripper, '_local_redirects'))
-
-
-def _precheck_pending() -> set[int]:
-    return cast('set[int]', _attr(TextureStripper, '_precheck_pending'))
-
-
-def _precheck_retry_after(stripper: TextureStripper) -> dict[int, float]:
-    return cast('dict[int, float]', _attr(stripper, '_precheck_retry_after'))
-
-
-def _precheck_network_failure_count(stripper: TextureStripper) -> int:
-    return cast('int', _attr(stripper, '_precheck_network_failure_count'))
-
-
-def setup_function() -> None:
-    TextureStripper.reset_routes()
+def _infer_slots(entries: list[_JsonValue] | list[object]) -> dict[int, int]:
+    """Slot inference as the cache scraper runs it, guessing packs from repeats."""
+    return texpack_slots.request_slot_map(entries, ASSET_TYPE_IDS_BY_NAME, infer_repeated_assets=True)
 
 
 def test_batch_request_ignores_dummy_id_replacements() -> None:
@@ -235,7 +122,7 @@ def test_cdn_replacement_takes_priority_over_type_removal(monkeypatch: pytest.Mo
     def record_route(*args: object, **kwargs: object) -> None:
         routed.append((args, kwargs))
 
-    monkeypatch.setattr(stripper, '_route_cdn', record_route)
+    monkeypatch.setattr(stripper.router, 'route_cdn', record_route)
     body = json.dumps(
         [
             {'assetId': 1234, 'assetType': 'TexturePack', 'assetTypeId': 63, 'requestId': 'a'},
@@ -265,7 +152,7 @@ def test_local_replacement_takes_priority_over_type_removal(
     def record_route(*args: object, **kwargs: object) -> None:
         routed.append((args, kwargs))
 
-    monkeypatch.setattr(stripper, '_route_local', record_route)
+    monkeypatch.setattr(stripper.router, 'route_local', record_route)
     replacement = tmp_path / 'custom.png'
     replacement.write_bytes(b'png')
     body = json.dumps(
@@ -289,6 +176,8 @@ def test_local_replacement_takes_priority_over_type_removal(
 
 def test_whole_texturepack_id_replacement_swaps_parent_without_downloading_xml() -> None:
     class _Scraper:
+        texpack_subasset_lookup: dict[int, tuple[int, int]] = {}
+
         @staticmethod
         def fetch_asset_with_place_id_retry(*_args: object, **_kwargs: object) -> Never:
             message = 'whole TexturePack must not be downloaded as a slot image'
@@ -325,7 +214,7 @@ def test_predownloaded_texturepack_xml_is_not_served_as_slot_content(tmp_path: P
     )
     with manifest.open('ab') as replacement_file:
         replacement_file.truncate(16 * 1024 * 1024)
-    _set_attr(stripper, '_predownloaded', {9999: str(manifest)})
+    stripper.precheck.predownloaded = {9999: str(manifest)}
     body = json.dumps(
         [
             _texpack_request(1234, 'color', 'color-fidelity'),
@@ -349,7 +238,7 @@ def test_predownloaded_texturepack_xml_is_not_served_as_slot_content(tmp_path: P
 
     assert peak < 2 * 1024 * 1024
     assert [entry['assetId'] for entry in json.loads(modified)] == [9999, 9999, 9999]
-    assert not _local_redirects(stripper)
+    assert not stripper.routes.local_redirects
 
 
 def test_animation_precheck_only_reads_prefix_of_non_animation_download(tmp_path: Path) -> None:
@@ -358,8 +247,8 @@ def test_animation_precheck_only_reads_prefix_of_non_animation_download(tmp_path
     with asset.open('wb') as output:
         output.write(b'not an animation')
         output.truncate(16 * 1024 * 1024)
-    _set_attr(stripper, '_predownloaded', {9999: str(asset)})
-    _set_attr(stripper, '_CONV_CACHE_DIR', tmp_path / 'converted')
+    stripper.precheck.predownloaded = {9999: str(asset)}
+    stripper.animations.cache_dir = tmp_path / 'converted'
     tracemalloc.start()
     try:
         stripper.precheck_anim_rigs()
@@ -372,22 +261,19 @@ def test_animation_precheck_only_reads_prefix_of_non_animation_download(tmp_path
 def test_animation_prefix_sniff_retains_metadata_stripping(tmp_path: Path) -> None:
     asset = tmp_path / 'replacement.bin'
     asset.write_bytes(b'header' * 20 + b'<roblox!KeyframeSequence')
-    prefix = texture_stripper_module._read_replacement_prefix(  # pyright: ignore[reportPrivateUsage]
-        asset, 64
-    )
+    prefix = animations.read_replacement_prefix(asset, 64)
     assert prefix == b'<roblox!KeyframeSequence'
 
 
 def test_animation_type_lookup_preserves_exact_name_matching() -> None:
     stripper = _make_stripper(_Config())
-    virtual = cast('dict[str, str]', _attr(stripper, '_VIRTUAL_ANIM_RIG'))
-    animation_types = cast('frozenset[int]', _attr(stripper, '_ANIM_TYPE_IDS'))
+    virtual = animations.VIRTUAL_ANIM_RIG
     expected = {
-        name for type_id, name in stripper.ASSET_TYPES.items() if type_id in animation_types
+        name for type_id, name in ASSET_TYPES.items() if type_id in ANIMATION_TYPE_KEYS
     } | set(virtual)
-    names = set(stripper.ASSET_TYPES.values()) | set(virtual)
+    names = set(ASSET_TYPES.values()) | set(virtual)
     variants = names | {name.lower() for name in names} | {name.upper() for name in names}
-    callback = cast('Callable[[object], bool]', _attr(stripper, '_is_anim_replacement_key'))
+    callback = stripper.precheck.is_animation_key
     for name in variants:
         assert callback(name) is (name in expected)
     assert not callback('123:1')
@@ -408,9 +294,8 @@ def test_animation_precheck_deduplicates_paths_in_first_seen_order(
                                    'RunAnimation': str(second)}
 
     stripper = _make_stripper(_LocalConfig())
-    _set_attr(stripper, '_predownloaded', {9999: str(first)})
-    _set_attr(stripper, '_CONV_CACHE_DIR', tmp_path / 'converted')
-    _set_attr(stripper, '_anim_repl_rig', {})
+    stripper.precheck.predownloaded = {9999: str(first)}
+    stripper.animations.cache_dir = tmp_path / 'converted'
     seen: list[tuple[str, str, str]] = []
 
     def detect(_data: bytes) -> str:
@@ -426,9 +311,9 @@ def test_animation_precheck_deduplicates_paths_in_first_seen_order(
         seen.append(('curve', path, rig))
         return None
 
-    monkeypatch.setattr(texture_stripper_module, '_detect_rig', detect)
-    monkeypatch.setattr(stripper, 'get_or_create_converted', convert)
-    monkeypatch.setattr(stripper, 'get_or_create_converted_curve', convert_curve)
+    monkeypatch.setattr(converters, 'detect_rig', detect)
+    monkeypatch.setattr(stripper.animations, 'converted', convert)
+    monkeypatch.setattr(stripper.animations, 'converted_curve', convert_curve)
     stripper.precheck_anim_rigs()
     assert seen == [
         (kind, str(path), rig)
@@ -446,7 +331,7 @@ def test_exact_local_texturepack_rule_overrides_type_id_rule(
     def record_route(*args: object, **kwargs: object) -> None:
         routed.append((args, kwargs))
 
-    monkeypatch.setattr(stripper, '_route_local', record_route)
+    monkeypatch.setattr(stripper.router, 'route_local', record_route)
     fish = tmp_path / 'fish.png'
     fish.write_bytes(b'png')
     body = json.dumps(
@@ -486,17 +371,17 @@ def _texpack_request(asset_id: int, request_id: int | str, crpl: str) -> _JsonOb
 
 
 def test_texturepack_fidelity_decodes_slot_and_quality() -> None:
-    assert _decode_texpack_slot_quality(
+    assert texpack_slots.decode_slot_quality(
         _texpack_request(
             1, 0, 'W3siZm9ybWF0Ijoia3R4MiIsIm1ham9yVmVyc2lvbiI6IjdyZG8iLCJmaWRlbGl0eSI6IkFFQT0ifV0='
         )
     ) == (0, 1)
-    assert _decode_texpack_slot_quality(
+    assert texpack_slots.decode_slot_quality(
         _texpack_request(
             1, 0, 'W3siZm9ybWF0Ijoia3R4MiIsIm1ham9yVmVyc2lvbiI6IjdyZG8iLCJmaWRlbGl0eSI6IklFQT0ifV0='
         )
     ) == (1, 1)
-    assert _decode_texpack_slot_quality(
+    assert texpack_slots.decode_slot_quality(
         _texpack_request(
             1, 0, 'W3siZm9ybWF0Ijoia3R4MiIsIm1ham9yVmVyc2lvbiI6IjdyZG8iLCJmaWRlbGl0eSI6IlFFQT0ifV0='
         )
@@ -518,7 +403,7 @@ def test_texturepack_partial_batch_uses_fidelity_before_occurrence_order() -> No
         ),
     ]
 
-    assert _build_texpack_request_slot_map(stripper, requests, {88088208586015}) == {
+    assert stripper.request_slot_map(requests, {88088208586015}) == {
         0: 2,
         1: 1,
     }
@@ -530,29 +415,19 @@ def test_slot_inference_handles_non_texture_batches_and_repeated_implicit_packs(
         {'assetId': 1, 'assetType': 'MeshPart'},
         {'assetId': 2, 'assetType': 'Audio'},
     ]
-    assert _build_texpack_request_slot_map(stripper, ordinary) == {}
-    assert cache_scraper_module._build_texpack_request_slot_map(  # pyright: ignore[reportPrivateUsage]
-        cast('list[object]', ordinary)
-    ) == {}
+    assert stripper.request_slot_map(ordinary) == {}
+    assert _infer_slots(ordinary) == {}
 
     repeated: list[_JsonValue] = [
         {'assetId': 10, 'contentRepresentationPriorityList': ''},
         {'assetId': 10, 'contentRepresentationPriorityList': ''},
     ]
-    assert stripper._build_texpack_request_slot_map(  # pyright: ignore[reportPrivateUsage]
-        repeated, infer_repeated_assets=True
-    ) == {0: 0, 1: 1}
-    assert cache_scraper_module._build_texpack_request_slot_map(  # pyright: ignore[reportPrivateUsage]
-        cast('list[object]', repeated)
-    ) == {
-        0: 0,
-        1: 1,
-    }
+    assert _infer_slots(repeated) == {0: 0, 1: 1}
     invalid_keys: list[object] = [
         {'assetId': 10, 'contentRepresentationPriorityList': ''},
         {'assetId': 10, 'contentRepresentationPriorityList': '', 1: 'invalid key'},
     ]
-    assert cache_scraper_module._build_texpack_request_slot_map(invalid_keys) == {}  # pyright: ignore[reportPrivateUsage]
+    assert _infer_slots(invalid_keys) == {}
 
 
 def test_unmodified_nested_batch_retains_original_wire_bytes() -> None:
@@ -596,8 +471,8 @@ def test_unmatched_channel_rule_still_composites_orm_slot(monkeypatch: pytest.Mo
     def route(*args: object, **kwargs: object) -> None:
         routed.append((args, kwargs))
 
-    monkeypatch.setattr(stripper, '_build_orm_composite', composite)
-    monkeypatch.setattr(stripper, '_route_local', route)
+    monkeypatch.setattr(stripper.orm, 'build', composite)
+    monkeypatch.setattr(stripper.router, 'route_local', route)
     body = json.dumps(
         [
             _texpack_request(
@@ -618,7 +493,7 @@ def test_animation_replacement_rig_detection_strips_bin_metadata(tmp_path: Path)
     stripper = _make_stripper(_Config())
 
     with patch('fleasion.utils.anim_converter.detect_rig', return_value='R15') as detect_rig:
-        assert _detect_repl_rig(stripper, str(replacement)) == 'R15'
+        assert stripper.detect_repl_rig(str(replacement)) == 'R15'
 
     detect_rig.assert_called_once_with(b'<roblox!binary animation')
 
@@ -665,13 +540,13 @@ def test_discard_batch_cleans_orphans_without_touching_other_batches(tmp_path: P
 
     stripper.discard_batch('failed')
     assert stripper.has_pending()
-    pending = cast('dict[str, object]', _attr(stripper, '_pending'))
+    pending = stripper.routes.pending
     assert all(not key.startswith('failed_') for key in pending)
     assert any(key.startswith('active_') for key in pending)
 
     stripper.discard_batch('active')
     assert not stripper.has_pending()
-    assert cast('dict[str, int]', _attr(stripper, '_batch_generations')) == {}
+    assert stripper.routes.batch_generations == {}
 
 
 def test_reset_rejects_response_from_old_batch(tmp_path: Path) -> None:
@@ -694,7 +569,7 @@ def test_reset_rejects_response_from_old_batch(tmp_path: Path) -> None:
     _process_batch_request(stripper, body, {}, config.get_all_replacements(), 'old-batch')
     assert stripper.has_pending()
 
-    TextureStripper.reset_routes('test cache clear')
+    stripper.reset_routes('test cache clear')
     stripper.process_batch_response(body, response, {}, 'old-batch')
 
     assert not stripper.has_pending()
@@ -723,12 +598,11 @@ def test_replacement_precheck_stops_and_backs_off_after_network_failure(
 
     scraper = _OfflineScraper()
     stripper = _make_stripper(_ReplacementConfig())
-    _set_attr(stripper, '_PREDOWNLOAD_DIR', tmp_path / 'predownloaded')
+    stripper.precheck.predownload_dir = tmp_path / 'predownloaded'
     _set_cache_scraper(stripper, scraper)
-    _precheck_pending().difference_update({900001, 900002})
     now: list[float] = [100.0]
     monkeypatch.setattr(
-        'fleasion.proxy.addons.texture_stripper.time.monotonic',
+        'fleasion.proxy.addons.texture_stripper.precheck.time.monotonic',
         lambda: now[0],
     )
 
@@ -738,17 +612,17 @@ def test_replacement_precheck_stops_and_backs_off_after_network_failure(
     assert scraper.calls == [
         ('assetdelivery.roblox.com', '/v1/asset/?id=900001'),
     ]
-    assert not ({900001, 900002} & _precheck_pending())
-    assert set(_precheck_retry_after(stripper)) == {900001, 900002}
-    assert _precheck_network_failure_count(stripper) == 1
-    assert set(_precheck_retry_after(stripper).values()) == {220.0}
+    assert not ({900001, 900002} & stripper.precheck.in_progress)
+    assert set(stripper.precheck.retry_after) == {900001, 900002}
+    assert stripper.precheck.network_failures == 1
+    assert set(stripper.precheck.retry_after.values()) == {220.0}
 
     now[0] = 221.0
     stripper.precheck_replacements()
 
     assert len(scraper.calls) == 2
-    assert _precheck_network_failure_count(stripper) == 2
-    assert set(_precheck_retry_after(stripper).values()) == {461.0}
+    assert stripper.precheck.network_failures == 2
+    assert set(stripper.precheck.retry_after.values()) == {461.0}
 
 
 def test_convert_texpack_local_uses_slot_specific_mipmap_modes(
@@ -769,14 +643,10 @@ def test_convert_texpack_local_uses_slot_specific_mipmap_modes(
         return path
 
     monkeypatch.setattr(image_converter, 'get_or_create_ktx2_from_image', fake_convert)
-    monkeypatch.setattr(
-        TextureStripper,
-        '_normalize_rgba8_ktx2',
-        staticmethod(preserve_normalized),
-    )
+    monkeypatch.setattr(textures, 'normalize_rgba8_ktx2', preserve_normalized)
 
     for map_index, expected_mode in ((0, 'color'), (1, 'normal'), (2, 'linear')):
-        assert _convert_texpack_local(str(source), map_index=map_index) == str(source)
+        assert textures.convert_texpack_local(str(source), map_index=map_index) == str(source)
         assert seen_modes[-1] == expected_mode
 
 
@@ -788,13 +658,13 @@ def test_rgba8_normalization_preserves_authored_mip_chain(
         write_rgba8_ktx2_levels,
     )
 
-    monkeypatch.setattr(texture_stripper_module, 'APP_CACHE_DIR', tmp_path / 'cache')
+    monkeypatch.setattr(textures, 'APP_CACHE_DIR', tmp_path / 'cache')
     source = tmp_path / 'authored.ktx2'
     base = bytes(range(16))
     tail = bytes((9, 8, 7, 6))
     write_rgba8_ktx2_levels([base, tail], 2, 2, source)
 
-    normalized = _normalize_rgba8_ktx2(source, mipmap_mode='color')
+    normalized = textures.normalize_rgba8_ktx2(source, mipmap_mode='color')
 
     assert normalized == source
     assert read_rgba8_ktx2_levels(normalized.read_bytes()) == ([base, tail], 2, 2)
@@ -808,12 +678,12 @@ def test_rgba8_normalization_generates_missing_mips(
         write_rgba8_ktx2_levels,
     )
 
-    monkeypatch.setattr(texture_stripper_module, 'APP_CACHE_DIR', tmp_path / 'cache')
+    monkeypatch.setattr(textures, 'APP_CACHE_DIR', tmp_path / 'cache')
     source = tmp_path / 'single-level.ktx2'
     base = bytes(range(16))
     write_rgba8_ktx2_levels([base], 2, 2, source)
 
-    normalized = _normalize_rgba8_ktx2(source, mipmap_mode='linear')
+    normalized = textures.normalize_rgba8_ktx2(source, mipmap_mode='linear')
     parsed = read_rgba8_ktx2_levels(normalized.read_bytes())
 
     assert parsed is not None
@@ -829,7 +699,7 @@ def test_orm_composite_resolves_normal_asset_id_for_variance_mips(
     from fleasion.cache.tools import orm_compositor
 
     cache_root = tmp_path / 'cache'
-    monkeypatch.setattr(texture_stripper_module, 'APP_CACHE_DIR', cache_root)
+    monkeypatch.setattr(textures, 'APP_CACHE_DIR', cache_root)
 
     slot_dir = tmp_path / 'slots'
     slot_dir.mkdir()
@@ -886,8 +756,8 @@ def test_orm_composite_resolves_normal_asset_id_for_variance_mips(
     stripper = _make_stripper(_Config())
     _set_cache_scraper(stripper, _Scraper())
 
-    result = _build_orm_composite(
-        stripper,
+    stripper.precheck.predownload_dir = cache_root / 'predownloaded'
+    result = stripper.orm.build(
         1234,
         {'roughness': str(roughness)},
         normal_source=98765,
@@ -933,7 +803,7 @@ def test_unbatched_exact_id_rewrite_preserves_other_query_parameters(
     path: str, expected: str
 ) -> None:
     replacements: ReplacementMaps = ({12345: 98765}, set(), {}, {})
-    assert TextureStripper.rewrite_direct_asset_id(path, replacements) == expected
+    assert _make_stripper(_Config()).rewrite_direct_asset_id(path, replacements) == expected
 
 
 _UNBATCHED_MODE_CASES: list[tuple[ReplacementMaps, str]] = [
@@ -950,16 +820,16 @@ _UNBATCHED_MODE_CASES: list[tuple[ReplacementMaps, str]] = [
 def test_unbatched_id_rewrite_does_not_override_higher_priority_modes(
     replacements: ReplacementMaps, expected: str
 ) -> None:
-    assert TextureStripper.rewrite_direct_asset_id('/v1/asset/?id=12345', replacements) == expected
+    stripper = _make_stripper(_Config())
+    assert stripper.rewrite_direct_asset_id('/v1/asset/?id=12345', replacements) == expected
 
 
-def test_unbatched_id_rewrite_does_not_forward_predownloaded_private_id(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(TextureStripper, '_predownloaded', {98765: '/tmp/private-replacement.mesh'})
+def test_unbatched_id_rewrite_does_not_forward_predownloaded_private_id() -> None:
+    stripper = _make_stripper(_Config())
+    stripper.precheck.predownloaded = {98765: '/tmp/private-replacement.mesh'}
     replacements: ReplacementMaps = ({12345: 98765}, set(), {}, {})
     assert (
-        TextureStripper.rewrite_direct_asset_id('/v1/asset/?id=12345', replacements)
+        stripper.rewrite_direct_asset_id('/v1/asset/?id=12345', replacements)
         == '/v1/asset/?id=12345'
     )
 

@@ -26,7 +26,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 from defusedxml import ElementTree as DefusedElementTree
 from defusedxml.common import DefusedXmlException
 
-lazy from fleasion.proxy.addons.texture_stripper import TextureStripper
+lazy from fleasion.proxy.addons.texture_stripper import reset_live_routes
 
 from .logging import log_buffer
 from .paths import (
@@ -2142,7 +2142,7 @@ def _delete_app_cache_contents(app_cache_dir: Path, *, automatic: bool = False) 
 
 
 def _reset_live_replacement_routes() -> dict[str, int]:
-    return TextureStripper.reset_routes('cache clear')
+    return reset_live_routes('cache clear')
 
 
 def delete_cache(*, terminate_running: bool = True) -> list[str]:

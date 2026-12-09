@@ -35,7 +35,6 @@ async def _h2_session(
     cache_enabled: bool = False,
     cache_store: list[bytes] | None = None,
 ) -> AsyncGenerator[tuple[asyncio.StreamReader, asyncio.StreamWriter]]:
-    TextureStripper.reset_routes()
 
     def mappings() -> tuple[dict[int, int], set[int], dict[int, str], dict[int, str]]:
         return {}, set(), {}, {45678: str(replacement)} if replacement else {}
@@ -44,8 +43,7 @@ async def _h2_session(
         cast('ConfigManager', SimpleNamespace(get_all_replacements=mappings))
     )
     if replacement is not None and route:
-        routes = cast('dict[str, str]', getattr(TextureStripper, '_local_redirects'))
-        routes[f'https://{_HOST}/asset'] = str(replacement)
+        stripper.routes.local_redirects[f'https://{_HOST}/asset'] = str(replacement)
 
     def scrape(_url: str, _path: str, data: bytes, _content_type: str) -> None:
         if cache_store is not None:
@@ -103,7 +101,6 @@ async def _h2_session(
         await proxy_server.wait_closed()
         await server.wait_closed()
         await proxy.stop()
-        TextureStripper.reset_routes()
 
 
 async def _request_stream(

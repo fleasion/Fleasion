@@ -341,9 +341,10 @@ def test_conflict_overlap_follows_possible_proxy_request(
 
 def test_animated_proxy_type_ids_use_shared_matching_constraints() -> None:
     from fleasion.config.manager import ANIMATION_TYPE_KEYS
-    from fleasion.proxy.addons.texture_stripper import TextureStripper
+    from fleasion.proxy.addons.texture_stripper import entries
 
-    assert TextureStripper._ANIM_TYPE_IDS == ANIMATION_TYPE_KEYS  # pyright: ignore[reportPrivateUsage]
+    assert all(entries.is_animation({'assetTypeId': type_id}) for type_id in ANIMATION_TYPE_KEYS)
+    assert not entries.is_animation({'assetTypeId': 1})
 
 
 def test_dashboard_tab_switches_keep_one_complete_frame_transition(

@@ -268,9 +268,7 @@ def test_real_tls_reuses_existing_http_rules_and_logging(
         if framing == 'local':
             local = tmp_path / 'replacement.bin'
             local.write_bytes(replacement.encode())
-            monkeypatch.setattr(
-                TextureStripper, '_local_redirects', {f'https://{host}/asset/0': str(local)}
-            )
+            texture.routes.local_redirects[f'https://{host}/asset/0'] = str(local)
         proxy = FleasionProxy(
             texture_stripper=texture,
             cache_scraper=cast(

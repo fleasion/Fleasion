@@ -7,10 +7,10 @@ from typing import TYPE_CHECKING, cast
 
 import pytest
 
-import fleasion.proxy.addons.texture_stripper as stripper_module
 from fleasion.proxy.addons.texture_stripper import TextureStripper
 from fleasion.proxy.asset_delivery import is_asset_prewarm_path
 from fleasion.proxy.asset_prewarm import PrewarmAsset, filter_prewarm_stream
+from fleasion.utils import log_buffer
 
 if TYPE_CHECKING:
     from fleasion.config.manager import ConfigManager
@@ -75,7 +75,7 @@ class _Log:
 @pytest.fixture
 def log(monkeypatch: pytest.MonkeyPatch) -> _Log:
     recorder = _Log()
-    monkeypatch.setattr(stripper_module, 'log_buffer', recorder)
+    monkeypatch.setattr(log_buffer, 'log', recorder.log)
     return recorder
 
 

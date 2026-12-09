@@ -36,10 +36,6 @@ def _ogg(seconds: float) -> bytes:
     return buffer.getvalue()
 
 
-def setup_function() -> None:
-    TextureStripper.reset_routes()
-
-
 # Filter parsing and matching
 
 

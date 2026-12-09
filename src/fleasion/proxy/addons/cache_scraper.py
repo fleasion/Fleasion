@@ -6,7 +6,6 @@ everything runs in the same process.
 """
 
 import base64
-import binascii
 import contextlib
 import gzip
 import hashlib
@@ -37,10 +36,11 @@ from defusedxml import ElementTree as DefusedElementTree
 from defusedxml.common import DefusedXmlException
 
 from fleasion.proxy.asset_delivery import batch_response_locations
+from fleasion.proxy.texpack_slots import SLOT_NAMES, decode_selected_slot_quality, request_slot_map
 from fleasion.utils import format_count, log_buffer
+from fleasion.utils.asset_types import ASSET_TYPE_IDS_BY_NAME
 from fleasion.utils.json_types import (
     ObjectDict,
-    is_object_dict,
     is_object_list,
     require_object_dict,
     require_object_list,
@@ -77,7 +77,6 @@ class CacheLogEntry(TypedDict):
 
 
 type AssetId = int | str
-type BuildType = int | str
 
 
 def _first_cached_sibling(
@@ -140,11 +139,6 @@ class _CreatorPlaceScanState:
     seen: set[int]
 
 
-_TEXPACK_SLOT_NAMES = {
-    0: 'Color',
-    1: 'Normal',
-    2: 'ORM',
-}
 _TEXPACK_GLOBAL_INDEX_BY_TAG = {
     'color': 0,
     'albedo': 0,
@@ -186,6 +180,7 @@ if TYPE_CHECKING:
         CacheManager,
     )
     from fleasion.proxy.upstream import HttpProxyConfig
+    from fleasion.utils.json_types import JsonArray
 
 
 def _int_value(value: object) -> int:
@@ -193,88 +188,6 @@ def _int_value(value: object) -> int:
         msg = 'Scraped identifier must be numeric'
         raise TypeError(msg)
     return int(value)
-
-
-def _b64decode_padded(value: object) -> bytes:
-    raw = str(value).encode('ascii', errors='ignore')
-    raw += b'=' * (-len(raw) % 4)
-    return base64.urlsafe_b64decode(raw)
-
-
-def _normalized_build_type(value: object) -> BuildType | None:
-    if value is None or isinstance(value, bool):
-        return None
-    if isinstance(value, int):
-        return value
-    text = str(value).strip()
-    if not text:
-        return None
-    if text.isdigit():
-        try:
-            return int(text)
-        except ValueError:
-            pass
-    return ''.join(ch for ch in text.lower() if ch.isalnum())
-
-
-def _texpack_slot_from_build_type(value: object) -> int | None:
-    normalized = _normalized_build_type(value)
-    if isinstance(normalized, int):
-        return normalized if 0 <= normalized <= 2 else None
-    if not isinstance(normalized, str) or not normalized:
-        return None
-    if any(token in normalized for token in ('color', 'albedo', 'diffuse', 'basecolor')):
-        return 0
-    if any(token in normalized for token in ('normal', 'bump')):
-        return 1
-    if normalized == 'orm' or any(
-        token in normalized for token in ('metal', 'rough', 'emiss', 'height', 'displace')
-    ):
-        return 2
-    return None
-
-
-def _texpack_slot_from_request(item: ObjectDict) -> int | None:
-    for key in (
-        'requestedBuildType',
-        'buildType',
-        'textureType',
-        'textureMap',
-        'mapType',
-        'contentType',
-    ):
-        slot = _texpack_slot_from_build_type(item.get(key))
-        if slot is not None:
-            return slot
-    return None
-
-
-def _texpack_build_key(item: ObjectDict) -> BuildType | None:
-    for key in (
-        'requestedBuildType',
-        'buildType',
-        'textureType',
-        'textureMap',
-        'mapType',
-        'contentType',
-    ):
-        value = _normalized_build_type(item.get(key))
-        if value is not None:
-            return value
-    return None
-
-
-def _normalize_asset_id(asset_id: object) -> object:
-    if isinstance(asset_id, bool):
-        return asset_id
-    if isinstance(asset_id, int):
-        return asset_id
-    if isinstance(asset_id, str) and asset_id.isdigit():
-        try:
-            return int(asset_id)
-        except ValueError:
-            return asset_id
-    return asset_id
 
 
 def creator_game_base_paths(creator_id: int, creator_type: int, limit: int) -> list[str]:
@@ -290,157 +203,6 @@ def creator_game_base_paths(creator_id: int, creator_type: int, limit: int) -> l
             f'/v2/groups/{creator_id}/gamesV2?accessFilter=1&limit={limit}&sortOrder=Asc',
         ]
     return []
-
-
-def _build_texpack_request_slot_map(
-    req_json: list[object], *, decoded_json: bool = False
-) -> dict[int, int]:
-    texpack_ids: set[int] = set()
-    asset_counts: dict[int, int] = {}
-    for item_value in req_json:
-        if not (isinstance(item_value, dict) if decoded_json else is_object_dict(item_value)):
-            continue
-        item = cast('ObjectDict', item_value)
-        aid = _normalize_asset_id(item.get('assetId'))
-        if not isinstance(aid, int):
-            continue
-        asset_counts[aid] = asset_counts.get(aid, 0) + 1
-        asset_type = item.get('assetTypeId')
-        asset_type_name = str(item.get('assetType', '')).lower()
-        if asset_type == 63 or asset_type_name == 'texturepack':
-            texpack_ids.add(aid)
-
-    if not texpack_ids and all(count == 1 for count in asset_counts.values()):
-        return {}
-
-    for item_value in req_json:
-        if not (isinstance(item_value, dict) if decoded_json else is_object_dict(item_value)):
-            continue
-        item = cast('ObjectDict', item_value)
-        aid = _normalize_asset_id(item.get('assetId'))
-        if not isinstance(aid, int) or aid in texpack_ids:
-            continue
-        if asset_counts.get(aid, 0) > 1 and (
-            item.get('contentRepresentationPriorityList') is not None
-            or _texpack_build_key(item) is not None
-        ):
-            texpack_ids.add(aid)
-
-    if not texpack_ids:
-        return {}
-
-    result: dict[int, int] = {}
-    build_slots: dict[int, dict[object, int]] = {}
-    next_slot: dict[int, int] = {}
-    occurrence_slot: dict[int, int] = {}
-
-    for idx, item_value in enumerate(req_json):
-        if not (isinstance(item_value, dict) if decoded_json else is_object_dict(item_value)):
-            continue
-        item = cast('ObjectDict', item_value)
-        aid = _normalize_asset_id(item.get('assetId'))
-        if not isinstance(aid, int) or aid not in texpack_ids:
-            continue
-        slot_quality = _decode_texpack_slot_quality(item)
-        slot = slot_quality[0] if slot_quality is not None else None
-        if slot is None:
-            build_key = _texpack_build_key(item)
-            if build_key is not None and asset_counts.get(aid, 0) > 1:
-                slots_for_asset = build_slots.setdefault(aid, {})
-                if build_key not in slots_for_asset:
-                    raw_slot = next_slot.get(aid, 0)
-                    slots_for_asset[build_key] = min(2, raw_slot)
-                    next_slot[aid] = raw_slot + 1
-                slot = slots_for_asset[build_key]
-            elif asset_counts.get(aid, 0) > 1:
-                raw_slot = occurrence_slot.get(aid, 0)
-                occurrence_slot[aid] = raw_slot + 1
-                slot = min(2, raw_slot)
-            else:
-                continue
-        result[idx] = slot
-
-    return result
-
-
-def _representation_matches_requested(representation: ObjectDict, requested: object) -> bool:
-    for key in (
-        'requestedBuildType',
-        'buildType',
-        'contentType',
-        'type',
-        'format',
-        'name',
-        'representationType',
-    ):
-        if _normalized_build_type(representation.get(key)) == requested:
-            return True
-    return False
-
-
-def _select_content_representation(item: ObjectDict) -> ObjectDict | None:
-    crpl = item.get('contentRepresentationPriorityList')
-    if not crpl:
-        return None
-    try:
-        decoded = _loads(_b64decode_padded(crpl))
-    except ValueError, binascii.Error:
-        return None
-    if not is_object_list(decoded) or not decoded:
-        return None
-
-    requested = _normalized_build_type(item.get('requestedBuildType'))
-    selected: object = decoded[0]
-    if requested is not None:
-        matched = next(
-            (
-                representation
-                for representation in decoded
-                if is_object_dict(representation)
-                and _representation_matches_requested(representation, requested)
-            ),
-            None,
-        )
-        if matched is not None:
-            selected = matched
-        elif isinstance(requested, int) and 0 <= requested < len(decoded):
-            selected = decoded[requested]
-
-    return selected if is_object_dict(selected) else None
-
-
-def _decode_fidelity_slot_quality(fidelity_b64: object | None) -> tuple[int, int] | None:
-    if not fidelity_b64:
-        return None
-    try:
-        fb = _b64decode_padded(fidelity_b64)
-    except ValueError, binascii.Error:
-        return None
-    if len(fb) < 2:
-        return None
-    slot = (fb[0] & 0x60) >> 5
-    if slot > 2:
-        return None
-    quality = (fb[1] & 0xC0) >> 6
-    return slot, quality
-
-
-def _decode_texpack_slot_quality(item: ObjectDict) -> tuple[int, int] | None:
-    request_slot = _texpack_slot_from_request(item)
-    if request_slot is not None:
-        return request_slot, 0
-    representation = _select_content_representation(item)
-    if not representation:
-        return None
-    return _decode_fidelity_slot_quality(representation.get('fidelity'))
-
-
-def _decode_selected_representation_slot_quality(item: ObjectDict) -> tuple[int, int] | None:
-    representation_value = item.get('contentRepresentationSpecifier')
-    if not is_object_dict(representation_value):
-        return None
-    representation = representation_value
-    return _decode_fidelity_slot_quality(representation.get('fidelity'))
 
 
 def _ktx2_kvd_value(data: bytes, requested_key: bytes) -> bytes | None:
@@ -630,7 +392,9 @@ class CacheScraper:
         # re-fetch the CDN URL, so we must copy the content ourselves.
         to_copy: list[tuple[AssetId, AssetId, int, str]] = []  # source, dest, type, URL
         # Both supported JSON decoders produce dictionaries with string keys
-        texpack_request_slots = _build_texpack_request_slot_map(req_items, decoded_json=True)
+        texpack_request_slots = request_slot_map(
+            cast('JsonArray', req_items), ASSET_TYPE_IDS_BY_NAME, infer_repeated_assets=True
+        )
 
         with self._lock:
             generation = self._work_generation
@@ -680,7 +444,7 @@ class CacheScraper:
                     # be written under the wrong slot name.
                     if asset_type == 63:
                         request_slot = texpack_request_slots.get(idx)
-                        selected_quality = _decode_selected_representation_slot_quality(res_item)
+                        selected_quality = decode_selected_slot_quality(res_item)
                         if request_slot is not None:
                             slot_quality = (
                                 request_slot,
@@ -1550,6 +1314,11 @@ class CacheScraper:
             on_error=restore_original,
         )
 
+    @property
+    def texpack_subasset_lookup(self) -> dict[int, tuple[int, int]]:
+        """TexturePack map asset IDs to their pack ID and Fleasion global index."""
+        return self._texpack_subasset_lookup
+
     def _populate_texpack_subasset_lookup(
         self, parent_id: int, xml_content: bytes, generation: int | None = None
     ) -> None:
@@ -1705,7 +1474,7 @@ class CacheScraper:
                     f'{new_w}x{new_h}, bytes changed',
                 )
 
-            slot_name = _TEXPACK_SLOT_NAMES.get(slot, f'slot{slot}')
+            slot_name = SLOT_NAMES.get(slot, f'slot{slot}')
             log_buffer.log(
                 'TexPackSlot',
                 f'Canonical {slot_name} {new_w}x{new_h} for pack {parent_id} '

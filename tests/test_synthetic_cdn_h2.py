@@ -14,6 +14,7 @@ from h2.config import H2Configuration
 from h2.connection import H2Connection
 from h2.events import DataReceived, RequestReceived, ResponseReceived, StreamEnded
 
+from fleasion.proxy.addons.texture_stripper import reset_live_routes
 from fleasion.proxy.addons.texture_stripper import TextureStripper
 from fleasion.proxy.server import FleasionProxy
 from fleasion.proxy.upstream import UpstreamConnectResult
@@ -33,7 +34,6 @@ def test_h2_repeat_get_head_and_expired_synthetic_route(
     monkeypatch.setenv('FLEASION_ASSET_SYNTHETIC_CDN', '1')
 
     async def run() -> None:
-        TextureStripper.reset_routes()
         content = tmp_path / 'replacement.audio'
         content.write_bytes(b'H2-REPLACEMENT-TEST')
 
@@ -155,7 +155,7 @@ def test_h2_repeat_get_head_and_expired_synthetic_route(
                 head = await collect_streams(streams3)
                 assert list(head.values()) == [(200, b'')]
                 assert upstream_requests == []
-                TextureStripper.reset_routes()
+                reset_live_routes()
                 streams4 = {h2.get_next_available_stream_id(): ('GET', synthetic.encode())}
                 stale = await collect_streams(streams4)
                 assert list(stale.values()) == [(200, b'H2-REPLACEMENT-TEST')]
@@ -169,6 +169,5 @@ def test_h2_repeat_get_head_and_expired_synthetic_route(
             await server.wait_closed()
             await upstream_server.wait_closed()
             await proxy.stop()
-            TextureStripper.reset_routes()
 
     asyncio.run(run())

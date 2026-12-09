@@ -15,7 +15,12 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from fleasion.proxy.addons.texture_stripper import TextureStripper, is_synthetic_cdn_request
+from fleasion.proxy.addons.texture_stripper import (
+    TextureStripper,
+    is_synthetic_cdn_request,
+    reset_live_routes,
+    routes,
+)
 from fleasion.proxy.server import FleasionProxy
 from fleasion.proxy.upstream import UpstreamConnectResult
 from fleasion.utils.certs import generate_ca, generate_host_cert, generate_multi_host_cert
@@ -76,51 +81,47 @@ def test_identical_original_hash_has_isolated_persistent_routes(
     first.write_bytes(b'FIRST-MESH')
     second.write_bytes(b'SECOND-MESH')
     config = _Config({111: str(first), 222: str(second)})
-    TextureStripper.reset_routes()
-    try:
-        stripper = TextureStripper(cast('ConfigManager', config))
-        entries = [
-            {'requestId': 'A', 'assetId': 111, 'assetType': 'Mesh'},
-            {'requestId': 'B', 'assetId': 222, 'assetType': 'Mesh'},
-        ]
-        request = json.dumps(entries).encode()
-        upstream_items: list[dict[str, object]] = []
-        for request_id in ('A', 'B'):
-            item: dict[str, object] = {'requestId': request_id}
-            if version == 'v1':
-                item['location'] = _SHARED_URL
-            else:
-                item['locations'] = [{'assetFormat': 'source', 'location': _SHARED_URL}]
-            upstream_items.append(item)
-        outbound, _ = stripper.process_batch_request(
-            request, {}, config.get_all_replacements(), f'collision-{version}'
-        )
-        upstream = json.dumps(upstream_items).encode()
-        rewritten = stripper.process_batch_response(outbound, upstream, {}, f'collision-{version}')
-        assert rewritten is not None
-        assert _SHARED_URL.encode() not in rewritten
-        assert b'do-not-copy' not in rewritten
-        items = cast('list[dict[str, object]]', json.loads(rewritten))
-        urls = [_batch_location(item, version) for item in items]
-        assert urls[0] != urls[1]
-        assert all(urlsplit(url).hostname == _CDN_HOST for url in urls)
-        assert all(is_synthetic_cdn_request(_CDN_HOST, urlsplit(url).path) for url in urls)
-        assert stripper.check_cdn_request(_CDN_HOST, '/shared-original-hash') is None
-        for _repeat in range(3):
-            for url, path in zip(urls, (first, second), strict=True):
-                assert stripper.check_cdn_request(_CDN_HOST, urlsplit(url).path) == (
-                    'local',
-                    str(path),
-                )
-        # Expired routes re-resolve per asset from the self-describing path
-        TextureStripper.reset_routes()
+    stripper = TextureStripper(cast('ConfigManager', config))
+    entries = [
+        {'requestId': 'A', 'assetId': 111, 'assetType': 'Mesh'},
+        {'requestId': 'B', 'assetId': 222, 'assetType': 'Mesh'},
+    ]
+    request = json.dumps(entries).encode()
+    upstream_items: list[dict[str, object]] = []
+    for request_id in ('A', 'B'):
+        item: dict[str, object] = {'requestId': request_id}
+        if version == 'v1':
+            item['location'] = _SHARED_URL
+        else:
+            item['locations'] = [{'assetFormat': 'source', 'location': _SHARED_URL}]
+        upstream_items.append(item)
+    outbound, _ = stripper.process_batch_request(
+        request, {}, config.get_all_replacements(), f'collision-{version}'
+    )
+    upstream = json.dumps(upstream_items).encode()
+    rewritten = stripper.process_batch_response(outbound, upstream, {}, f'collision-{version}')
+    assert rewritten is not None
+    assert _SHARED_URL.encode() not in rewritten
+    assert b'do-not-copy' not in rewritten
+    items = cast('list[dict[str, object]]', json.loads(rewritten))
+    urls = [_batch_location(item, version) for item in items]
+    assert urls[0] != urls[1]
+    assert all(urlsplit(url).hostname == _CDN_HOST for url in urls)
+    assert all(is_synthetic_cdn_request(_CDN_HOST, urlsplit(url).path) for url in urls)
+    assert stripper.check_cdn_request(_CDN_HOST, '/shared-original-hash') is None
+    for _repeat in range(3):
         for url, path in zip(urls, (first, second), strict=True):
             assert stripper.check_cdn_request(_CDN_HOST, urlsplit(url).path) == (
                 'local',
                 str(path),
             )
-    finally:
-        TextureStripper.reset_routes()
+    # Expired routes re-resolve per asset from the self-describing path
+    stripper.reset_routes()
+    for url, path in zip(urls, (first, second), strict=True):
+        assert stripper.check_cdn_request(_CDN_HOST, urlsplit(url).path) == (
+            'local',
+            str(path),
+        )
 
 
 def test_sticky_mode_disabled_keeps_original_response(
@@ -130,20 +131,16 @@ def test_sticky_mode_disabled_keeps_original_response(
     replacement = tmp_path / 'replacement.dat'
     replacement.write_bytes(b'new')
     config = _Config({111: str(replacement)})
-    TextureStripper.reset_routes()
-    try:
-        stripper = TextureStripper(cast('ConfigManager', config))
-        request = b'[{"requestId":"A","assetId":111,"assetType":"Image"}]'
-        original = json.dumps([{'requestId': 'A', 'location': _SHARED_URL}]).encode()
-        stripper.process_batch_request(request, {}, config.get_all_replacements(), 'disabled')
-        assert stripper.process_batch_response(request, original, {}, 'disabled') is None
-        assert stripper.check_cdn_request(_CDN_HOST, '/shared-original-hash') == (
-            'local',
-            str(replacement),
-        )
-        assert stripper.check_cdn_request(_CDN_HOST, '/shared-original-hash') is None
-    finally:
-        TextureStripper.reset_routes()
+    stripper = TextureStripper(cast('ConfigManager', config))
+    request = b'[{"requestId":"A","assetId":111,"assetType":"Image"}]'
+    original = json.dumps([{'requestId': 'A', 'location': _SHARED_URL}]).encode()
+    stripper.process_batch_request(request, {}, config.get_all_replacements(), 'disabled')
+    assert stripper.process_batch_response(request, original, {}, 'disabled') is None
+    assert stripper.check_cdn_request(_CDN_HOST, '/shared-original-hash') == (
+        'local',
+        str(replacement),
+    )
+    assert stripper.check_cdn_request(_CDN_HOST, '/shared-original-hash') is None
 
 
 @pytest.mark.parametrize('version', ['v1', 'v2'])
@@ -154,7 +151,6 @@ def test_synthetic_url_live_https_get_head_range_and_stale(
     monkeypatch.setenv('FLEASION_ASSET_SYNTHETIC_CDN', '1')
 
     async def run() -> None:
-        TextureStripper.reset_routes()
         replacement = tmp_path / 'replaced.audio'
         replacement.write_bytes(b'REPLACEMENT-AUDIO-BYTES')
         config = _Config({111: str(replacement)})
@@ -273,12 +269,12 @@ def test_synthetic_url_live_https_get_head_range_and_stale(
             unsupported = await exchange(_CDN_HOST, 'POST', path, body=b'no-upstream')
             assert unsupported.startswith(b'HTTP/1.1 405 Method Not Allowed')
             assert len(upstream_writes) == 1
-            TextureStripper.reset_routes()
+            reset_live_routes()
             stale = await exchange(_CDN_HOST, 'GET', path)
             assert stale.endswith(b'\r\n\r\nREPLACEMENT-AUDIO-BYTES')
             assert len(upstream_writes) == 1
             config.local = {}
-            TextureStripper.reset_routes()
+            reset_live_routes()
             unruled = await exchange(_CDN_HOST, 'GET', path)
             assert unruled.startswith(b'HTTP/1.1 302')
             assert b'assetdelivery.roblox.com/v1/asset?id=111' in unruled
@@ -290,7 +286,6 @@ def test_synthetic_url_live_https_get_head_range_and_stale(
             assert len(upstream_writes) == 1
         finally:
             await proxy.stop()
-            TextureStripper.reset_routes()
 
     asyncio.run(run())
 
@@ -302,17 +297,13 @@ def test_animation_rig_detection_keeps_upstream_route(
     replacement = tmp_path / 'replacement.anim'
     replacement.write_bytes(b'FAKE-ANIMATION')
     config = _Config({111: str(replacement)})
-    TextureStripper.reset_routes()
-    try:
-        stripper = TextureStripper(cast('ConfigManager', config))
-        request = b'[{"requestId":"A","assetId":111,"assetType":"Animation","assetTypeId":24}]'
-        original = json.dumps([{'requestId': 'A', 'location': _SHARED_URL}]).encode()
-        stripper.process_batch_request(request, {}, config.get_all_replacements(), 'animation')
-        assert stripper.process_batch_response(request, original, {}, 'animation') is None
-        action = stripper.check_cdn_request(_CDN_HOST, '/shared-original-hash')
-        assert action == ('anim_rig', (str(replacement), 'any'))
-    finally:
-        TextureStripper.reset_routes()
+    stripper = TextureStripper(cast('ConfigManager', config))
+    request = b'[{"requestId":"A","assetId":111,"assetType":"Animation","assetTypeId":24}]'
+    original = json.dumps([{'requestId': 'A', 'location': _SHARED_URL}]).encode()
+    stripper.process_batch_request(request, {}, config.get_all_replacements(), 'animation')
+    assert stripper.process_batch_response(request, original, {}, 'animation') is None
+    action = stripper.check_cdn_request(_CDN_HOST, '/shared-original-hash')
+    assert action == ('anim_rig', (str(replacement), 'any'))
 
 
 def test_multi_format_v2_response_stays_original(
@@ -322,36 +313,32 @@ def test_multi_format_v2_response_stays_original(
     replacement = tmp_path / 'replacement.ktx2'
     replacement.write_bytes(b'FAKE-TEXTURE')
     config = _Config({111: str(replacement)})
-    TextureStripper.reset_routes()
-    try:
-        stripper = TextureStripper(cast('ConfigManager', config))
-        request = b'[{"requestId":"A","assetId":111,"assetType":"Image"}]'
-        original = json.dumps(
-            [
-                {
-                    'requestId': 'A',
-                    'locations': [
-                        {'assetFormat': 'source', 'location': _SHARED_URL},
-                        {
-                            'assetFormat': 'ktx2',
-                            'location': f'https://{_CDN_HOST}/alternative-hash',
-                        },
-                    ],
-                }
-            ]
-        ).encode()
-        stripper.process_batch_request(request, {}, config.get_all_replacements(), 'multi')
-        assert stripper.process_batch_response(request, original, {}, 'multi') is None
-        assert stripper.check_cdn_request(_CDN_HOST, '/shared-original-hash') == (
-            'local',
-            str(replacement),
-        )
-        assert stripper.check_cdn_request(_CDN_HOST, '/alternative-hash') == (
-            'local',
-            str(replacement),
-        )
-    finally:
-        TextureStripper.reset_routes()
+    stripper = TextureStripper(cast('ConfigManager', config))
+    request = b'[{"requestId":"A","assetId":111,"assetType":"Image"}]'
+    original = json.dumps(
+        [
+            {
+                'requestId': 'A',
+                'locations': [
+                    {'assetFormat': 'source', 'location': _SHARED_URL},
+                    {
+                        'assetFormat': 'ktx2',
+                        'location': f'https://{_CDN_HOST}/alternative-hash',
+                    },
+                ],
+            }
+        ]
+    ).encode()
+    stripper.process_batch_request(request, {}, config.get_all_replacements(), 'multi')
+    assert stripper.process_batch_response(request, original, {}, 'multi') is None
+    assert stripper.check_cdn_request(_CDN_HOST, '/shared-original-hash') == (
+        'local',
+        str(replacement),
+    )
+    assert stripper.check_cdn_request(_CDN_HOST, '/alternative-hash') == (
+        'local',
+        str(replacement),
+    )
 
 
 def test_configuration_change_revokes_live_synthetic_routes(
@@ -361,29 +348,25 @@ def test_configuration_change_revokes_live_synthetic_routes(
     replacement = tmp_path / 'replacement.mesh'
     replacement.write_bytes(b'FAKE-MESH')
     config = _Config({111: str(replacement)})
-    TextureStripper.reset_routes()
-    try:
-        stripper = TextureStripper(cast('ConfigManager', config))
-        request = b'[{"requestId":"A","assetId":111,"assetType":"Mesh"}]'
-        original = json.dumps([{'requestId': 'A', 'location': _SHARED_URL}]).encode()
-        stripper.process_batch_request(request, {}, config.get_all_replacements(), 'config')
-        modified = stripper.process_batch_response(request, original, {}, 'config')
-        assert modified is not None
-        path = urlsplit(
-            _batch_location(cast('list[dict[str, object]]', json.loads(modified))[0], 'v1')
-        ).path
-        assert stripper.check_cdn_request(_CDN_HOST, path) == ('local', str(replacement))
-        config.replacements_generation = 1
-        config.local = {}
+    stripper = TextureStripper(cast('ConfigManager', config))
+    request = b'[{"requestId":"A","assetId":111,"assetType":"Mesh"}]'
+    original = json.dumps([{'requestId': 'A', 'location': _SHARED_URL}]).encode()
+    stripper.process_batch_request(request, {}, config.get_all_replacements(), 'config')
+    modified = stripper.process_batch_response(request, original, {}, 'config')
+    assert modified is not None
+    path = urlsplit(
+        _batch_location(cast('list[dict[str, object]]', json.loads(modified))[0], 'v1')
+    ).path
+    assert stripper.check_cdn_request(_CDN_HOST, path) == ('local', str(replacement))
+    config.replacements_generation = 1
+    config.local = {}
 
-        # A removed rule sends the client to the direct endpoint for the original
-        assert stripper.check_cdn_request(_CDN_HOST, path) == (
-            'cdn',
-            'https://assetdelivery.roblox.com/v1/asset?id=111',
-        )
-        assert stripper.check_cdn_request(_CDN_HOST, '/shared-original-hash') is None
-    finally:
-        TextureStripper.reset_routes()
+    # A removed rule sends the client to the direct endpoint for the original
+    assert stripper.check_cdn_request(_CDN_HOST, path) == (
+        'cdn',
+        'https://assetdelivery.roblox.com/v1/asset?id=111',
+    )
+    assert stripper.check_cdn_request(_CDN_HOST, '/shared-original-hash') is None
 
 
 def _issue_location(stripper: TextureStripper, config: _Config, asset_id: int, batch: str) -> str:
@@ -399,32 +382,27 @@ def _issue_location(stripper: TextureStripper, config: _Config, asset_id: int, b
 def test_sticky_routes_bound_memory_and_re_resolve_when_evicted(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    import fleasion.proxy.addons.texture_stripper as module
 
     monkeypatch.setenv('FLEASION_ASSET_SYNTHETIC_CDN', '1')
-    monkeypatch.setattr(module, '_SYNTHETIC_CDN_ROUTE_LIMIT', 2)
+    monkeypatch.setattr(routes, 'SYNTHETIC_ROUTE_LIMIT', 2)
     files = {asset_id: tmp_path / f'{asset_id}.audio' for asset_id in (111, 222, 333, 444)}
     for asset_id, file in files.items():
         file.write_bytes(str(asset_id).encode())
     config = _Config({asset_id: str(file) for asset_id, file in files.items()})
-    TextureStripper.reset_routes()
-    try:
-        stripper = TextureStripper(cast('ConfigManager', config))
-        urls = {
-            asset_id: _issue_location(stripper, config, asset_id, f'limited-{asset_id}')
-            for asset_id in files
-        }
-        assert len(set(urls.values())) == 4
-        routes = cast('dict[str, object]', getattr(TextureStripper, '_synthetic_routes'))
-        assert len(routes) <= 2
+    stripper = TextureStripper(cast('ConfigManager', config))
+    urls = {
+        asset_id: _issue_location(stripper, config, asset_id, f'limited-{asset_id}')
+        for asset_id in files
+    }
+    assert len(set(urls.values())) == 4
+    synthetic = stripper.routes.synthetic
+    assert len(synthetic) <= 2
 
-        # Evicted routes are rebuilt for their own asset, not a neighbour's
-        for asset_id, path in urls.items():
-            assert stripper.check_cdn_request(_CDN_HOST, path) == ('local', str(files[asset_id]))
-        assert len(routes) <= 2
-        assert stripper.check_cdn_request(_CDN_HOST, '/shared-original-hash') is None
-    finally:
-        TextureStripper.reset_routes()
+    # Evicted routes are rebuilt for their own asset, not a neighbour's
+    for asset_id, path in urls.items():
+        assert stripper.check_cdn_request(_CDN_HOST, path) == ('local', str(files[asset_id]))
+    assert len(synthetic) <= 2
+    assert stripper.check_cdn_request(_CDN_HOST, '/shared-original-hash') is None
 
 
 def test_repeated_batches_reuse_location_until_replacement_changes(
@@ -434,25 +412,21 @@ def test_repeated_batches_reuse_location_until_replacement_changes(
     replacement = tmp_path / 'replacement.audio'
     replacement.write_bytes(b'AUDIO')
     config = _Config({111: str(replacement), 222: str(replacement)})
-    TextureStripper.reset_routes()
-    try:
-        stripper = TextureStripper(cast('ConfigManager', config))
-        first = _issue_location(stripper, config, 111, 'repeat-1')
-        assert _issue_location(stripper, config, 111, 'repeat-2') == first
+    stripper = TextureStripper(cast('ConfigManager', config))
+    first = _issue_location(stripper, config, 111, 'repeat-1')
+    assert _issue_location(stripper, config, 111, 'repeat-2') == first
 
-        # The same file for another asset still gets its own URL
-        assert _issue_location(stripper, config, 222, 'repeat-3') != first
+    # The same file for another asset still gets its own URL
+    assert _issue_location(stripper, config, 222, 'repeat-3') != first
 
-        # Editing the file in place must not let Roblox reuse the old download
-        replacement.write_bytes(b'EDITED-AUDIO')
-        edited = _issue_location(stripper, config, 111, 'repeat-4')
-        assert edited != first
+    # Editing the file in place must not let Roblox reuse the old download
+    replacement.write_bytes(b'EDITED-AUDIO')
+    edited = _issue_location(stripper, config, 111, 'repeat-4')
+    assert edited != first
 
-        # A configuration change issues fresh URLs as well
-        config.replacements_generation = 1
-        assert _issue_location(stripper, config, 111, 'repeat-5') not in {first, edited}
-    finally:
-        TextureStripper.reset_routes()
+    # A configuration change issues fresh URLs as well
+    config.replacements_generation = 1
+    assert _issue_location(stripper, config, 111, 'repeat-5') not in {first, edited}
 
 
 def test_synthetic_location_rejects_untrusted_or_invalid_original_url(
@@ -462,24 +436,20 @@ def test_synthetic_location_rejects_untrusted_or_invalid_original_url(
     replacement = tmp_path / 'replacement.png'
     replacement.write_bytes(b'PNG')
     config = _Config({111: str(replacement)})
-    TextureStripper.reset_routes()
-    try:
-        stripper = TextureStripper(cast('ConfigManager', config))
-        request = b'[{"requestId":"A","assetId":111,"assetType":"Image"}]'
-        invalid_urls = (
-            'https://other.example.com/not-cdn',
-            'http://fts.rbxcdn.com/not-https',
-            'https://fts.rbxcdn.com:abc/bad-port',
-            'https://user:pass@fts.rbxcdn.com/bad-userinfo',
-            'https://fts.rbxcdn.com/not-allowed#fragment',
-        )
-        for iteration, location in enumerate(invalid_urls):
-            batch = f'invalid-{iteration}'
-            original = json.dumps([{'requestId': 'A', 'location': location}]).encode()
-            stripper.process_batch_request(request, {}, config.get_all_replacements(), batch)
-            assert stripper.process_batch_response(request, original, {}, batch) is None
-    finally:
-        TextureStripper.reset_routes()
+    stripper = TextureStripper(cast('ConfigManager', config))
+    request = b'[{"requestId":"A","assetId":111,"assetType":"Image"}]'
+    invalid_urls = (
+        'https://other.example.com/not-cdn',
+        'http://fts.rbxcdn.com/not-https',
+        'https://fts.rbxcdn.com:abc/bad-port',
+        'https://user:pass@fts.rbxcdn.com/bad-userinfo',
+        'https://fts.rbxcdn.com/not-allowed#fragment',
+    )
+    for iteration, location in enumerate(invalid_urls):
+        batch = f'invalid-{iteration}'
+        original = json.dumps([{'requestId': 'A', 'location': location}]).encode()
+        stripper.process_batch_request(request, {}, config.get_all_replacements(), batch)
+        assert stripper.process_batch_response(request, original, {}, batch) is None
 
 
 def test_sticky_cdn_redirect_route_survives_repeated_requests(
@@ -493,24 +463,20 @@ def test_sticky_cdn_redirect_route_survives_repeated_requests(
         def get_all_replacements() -> ReplacementMaps:
             return {}, set(), {111: destination}, {}
 
-    TextureStripper.reset_routes()
-    try:
-        config = _CdnConfig()
-        stripper = TextureStripper(cast('ConfigManager', config))
-        request = b'[{"requestId":"A","assetId":111,"assetType":"Audio"}]'
-        upstream = json.dumps([{'requestId': 'A', 'location': _SHARED_URL}]).encode()
-        stripper.process_batch_request(request, {}, config.get_all_replacements(), 'redirect')
-        modified = stripper.process_batch_response(request, upstream, {}, 'redirect')
-        assert modified is not None
-        item = cast('list[dict[str, object]]', json.loads(modified))[0]
-        path = urlsplit(_batch_location(item, 'v1')).path
-        assert path.startswith('/__fleasion__/asset/')
-        for _ in range(4):
-            assert stripper.check_cdn_request(_CDN_HOST, path) == ('cdn', destination)
-        TextureStripper.reset_routes()
+    config = _CdnConfig()
+    stripper = TextureStripper(cast('ConfigManager', config))
+    request = b'[{"requestId":"A","assetId":111,"assetType":"Audio"}]'
+    upstream = json.dumps([{'requestId': 'A', 'location': _SHARED_URL}]).encode()
+    stripper.process_batch_request(request, {}, config.get_all_replacements(), 'redirect')
+    modified = stripper.process_batch_response(request, upstream, {}, 'redirect')
+    assert modified is not None
+    item = cast('list[dict[str, object]]', json.loads(modified))[0]
+    path = urlsplit(_batch_location(item, 'v1')).path
+    assert path.startswith('/__fleasion__/asset/')
+    for _ in range(4):
         assert stripper.check_cdn_request(_CDN_HOST, path) == ('cdn', destination)
-    finally:
-        TextureStripper.reset_routes()
+    stripper.reset_routes()
+    assert stripper.check_cdn_request(_CDN_HOST, path) == ('cdn', destination)
 
 
 def test_ambiguous_v1_v2_location_payload_is_not_rewritten(
@@ -520,24 +486,20 @@ def test_ambiguous_v1_v2_location_payload_is_not_rewritten(
     replacement = tmp_path / 'replacement.mesh'
     replacement.write_bytes(b'MESH')
     config = _Config({111: str(replacement)})
-    TextureStripper.reset_routes()
-    try:
-        stripper = TextureStripper(cast('ConfigManager', config))
-        request = b'[{"requestId":"A","assetId":111,"assetType":"Mesh"}]'
-        original = json.dumps(
-            [
-                {
-                    'requestId': 'A',
-                    'location': _SHARED_URL,
-                    'locations': [{'assetFormat': 'source', 'location': _SHARED_URL}],
-                }
-            ]
-        ).encode()
-        stripper.process_batch_request(request, {}, config.get_all_replacements(), 'ambiguous')
-        assert stripper.process_batch_response(request, original, {}, 'ambiguous') is None
-        assert stripper.check_cdn_request(_CDN_HOST, '/shared-original-hash') == (
-            'local',
-            str(replacement),
-        )
-    finally:
-        TextureStripper.reset_routes()
+    stripper = TextureStripper(cast('ConfigManager', config))
+    request = b'[{"requestId":"A","assetId":111,"assetType":"Mesh"}]'
+    original = json.dumps(
+        [
+            {
+                'requestId': 'A',
+                'location': _SHARED_URL,
+                'locations': [{'assetFormat': 'source', 'location': _SHARED_URL}],
+            }
+        ]
+    ).encode()
+    stripper.process_batch_request(request, {}, config.get_all_replacements(), 'ambiguous')
+    assert stripper.process_batch_response(request, original, {}, 'ambiguous') is None
+    assert stripper.check_cdn_request(_CDN_HOST, '/shared-original-hash') == (
+        'local',
+        str(replacement),
+    )
