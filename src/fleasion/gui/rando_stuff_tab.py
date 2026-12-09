@@ -43,6 +43,7 @@ lazy import requests as _requests
 from fleasion.localization import tr, tr_count
 from fleasion.utils import windows as _platform_windows
 from fleasion.utils.json_types import require_object_dict
+from fleasion.utils.linux_client_keys import LinuxClientKey
 from fleasion.utils.logging import log_buffer
 from fleasion.utils.paths import CONFIG_DIR
 from fleasion.utils.plural import format_count
@@ -483,7 +484,7 @@ def _is_rosemary_client() -> bool:
     if not IS_LINUX:
         return False
 
-    return platform_linux.selected_linux_client_key() == 'rosemary'
+    return platform_linux.selected_linux_client_key() == LinuxClientKey.ROSEMARY
 
 
 def _recently_selected_rosemary_client() -> bool:
@@ -491,7 +492,7 @@ def _recently_selected_rosemary_client() -> bool:
     if not IS_LINUX:
         return False
 
-    return platform_linux.recent_selected_linux_client_key() == 'rosemary'
+    return platform_linux.recent_selected_linux_client_key() == LinuxClientKey.ROSEMARY
 
 
 def _build_roblox_player_uri(

@@ -20,6 +20,7 @@ from typing import Protocol, TypedDict, TypeIs
 lazy import winreg  # pyright: ignore[reportMissingModuleSource]
 
 from fleasion.proxy.roblox_hosts import INTERCEPT_HOSTS
+from fleasion.proxy.types import ProxyStartError
 from fleasion.utils import log_buffer, macos_proxy_helper
 from fleasion.utils.json_types import as_object_list
 
@@ -300,7 +301,7 @@ def _record_oversized_hosts_error(error_details: host_os.ErrorDetails | None, si
     error_details.clear()
     error_details.update(
         {
-            'error_code': 'hosts_file_too_large',
+            'error_code': ProxyStartError.HOSTS_FILE_TOO_LARGE,
             'hosts_path': str(HOSTS_FILE),
             'hosts_directory': str(HOSTS_FILE.parent),
             'hosts_size_bytes': size,
@@ -669,7 +670,7 @@ def _repair_hosts_file_with_temp(
         if error_details is not None:
             error_details.update(
                 {
-                    'error_code': 'hosts_file_repair_failed',
+                    'error_code': ProxyStartError.HOSTS_FILE_REPAIR_FAILED,
                     'repair_attempted': True,
                     'repair_output_size_bytes': output_size,
                 }
@@ -701,7 +702,7 @@ def _repair_hosts_file_with_temp(
         if error_details is not None:
             error_details.update(
                 {
-                    'error_code': 'hosts_file_repair_failed',
+                    'error_code': ProxyStartError.HOSTS_FILE_REPAIR_FAILED,
                     'repair_attempted': True,
                     'repair_output_size_bytes': repaired_size,
                 }
@@ -777,7 +778,7 @@ def repair_hosts_file(
         _record_hosts_error(error_details, exc)
         if error_details is not None:
             error_details.update(
-                {'error_code': 'hosts_file_repair_failed', 'repair_attempted': True}
+                {'error_code': ProxyStartError.HOSTS_FILE_REPAIR_FAILED, 'repair_attempted': True}
             )
         return False
     finally:
@@ -985,7 +986,7 @@ def _commit_hosts_entries(
         if error_details is not None:
             error_details.update(
                 {
-                    'error_code': 'hosts_entries_would_exceed_limit',
+                    'error_code': ProxyStartError.HOSTS_ENTRIES_WOULD_EXCEED_LIMIT,
                     'error': (
                         f'Adding Fleasion mappings would make the hosts file {candidate_size} '
                         f'bytes, above the {_HOSTS_FILE_REPAIR_THRESHOLD_BYTES}-byte safety limit.'

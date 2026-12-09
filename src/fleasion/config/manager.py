@@ -29,15 +29,17 @@ from fleasion.appearance import (
 from fleasion.utils import macos_rosemary_gate
 from fleasion.utils.asset_types import ASSET_TYPE_IDS_BY_NAME
 from fleasion.utils.json_types import JsonObject, JsonValue, as_json_object, is_json_value
+from fleasion.utils.linux_client_keys import LinuxClientKey
 from fleasion.utils.paths import CONFIG_DIR, CONFIG_FILE, CONFIGS_FOLDER
 from fleasion.utils.replacement_filters import FilteredRoute, ReplacementFilter
 lazy from fleasion.localization import normalize_language
 lazy from fleasion.utils import linux_clients
 
+from .types import ProxyMode, ReplacementMode, UpstreamMode
 from .values import bool_value, int_value, parse_int, str_value, string_list
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable, Collection, Iterator
 
     from fleasion.appearance import AppearanceStyle, Backdrop, ColorMode
 
@@ -45,7 +47,6 @@ if TYPE_CHECKING:
         FileSignature,
         ReplacementKey,
         ReplacementMaps,
-        ReplacementMode,
         ReplacementRules,
         ReplacementsSignature,
     )
@@ -101,15 +102,27 @@ _FALLBACK_JSON_ENCODINGS = (
 )
 
 
+def _proxy_mode(value: object) -> ProxyMode:
+    """Read a stored proxy mode, falling back to the env proxy for anything unknown."""
+    mode = str(value or '').lower()
+    return ProxyMode(mode) if mode in ProxyMode else ProxyMode.ENV
+
+
+def _upstream_mode(value: object) -> UpstreamMode:
+    """Read a stored upstream transport, falling back to automatic selection."""
+    mode = str(value or '').lower()
+    return UpstreamMode(mode) if mode in UpstreamMode else UpstreamMode.AUTO
+
+
 def _normalise_linux_client(value: object) -> str:
     """Return ``auto`` or a key from the live Linux client registry."""
     normalized = str(value or 'auto').casefold()
     try:
-        supported = linux_clients.LINUX_CLIENTS_BY_KEY
+        supported: Collection[str] = linux_clients.LINUX_CLIENTS_BY_KEY
     except ImportError, AttributeError:
         # Keep isolated config loading and recovery usable even when platform
         # modules are unavailable. Sober is the compatibility implementation.
-        supported = {'sober': None}
+        supported = {LinuxClientKey.SOBER}
     return normalized if normalized == 'auto' or normalized in supported else 'auto'
 
 
@@ -253,11 +266,12 @@ def _parse_replacement_keys(values: ReplacementRules) -> list[ReplacementKey]:
     return parsed_ids
 
 
-def _replacement_mode(rule: JsonObject) -> JsonValue:
-    mode = rule.get('mode', 'id')
+def _replacement_mode(rule: JsonObject) -> ReplacementMode | None:
+    """Read a rule's mode, honouring the legacy ``remove`` flag; ``None`` if unknown."""
     if 'remove' in rule and 'mode' not in rule:
-        return 'remove' if rule.get('remove') else 'id'
-    return mode
+        return ReplacementMode.REMOVE if rule.get('remove') else ReplacementMode.ID
+    mode = rule.get('mode', ReplacementMode.ID)
+    return ReplacementMode(mode) if isinstance(mode, str) and mode in ReplacementMode else None
 
 
 def _apply_replacement_rule(rule: JsonObject, targets: ReplacementMaps) -> None:
@@ -265,17 +279,17 @@ def _apply_replacement_rule(rule: JsonObject, targets: ReplacementMaps) -> None:
     parsed_ids = _parse_replacement_keys(_replacement_rules(rule.get('replace_ids', [])))
     mode = _replacement_mode(rule)
 
-    if mode == 'remove':
+    if mode is ReplacementMode.REMOVE:
         removals.update(parsed_ids)
         return
-    if mode == 'cdn':
+    if mode is ReplacementMode.CDN:
         cdn_url = rule.get('cdn_url')
         if isinstance(cdn_url, str) and cdn_url:
             cdn_replacements.update(dict.fromkeys(parsed_ids, cdn_url))
         else:
             removals.update(parsed_ids)
         return
-    if mode == 'local':
+    if mode is ReplacementMode.LOCAL:
         local_path = rule.get('local_path')
         if isinstance(local_path, str) and local_path:
             resolved_path = str(resolve_local_replacement_path(local_path))
@@ -283,7 +297,7 @@ def _apply_replacement_rule(rule: JsonObject, targets: ReplacementMaps) -> None:
         else:
             removals.update(parsed_ids)
         return
-    if mode != 'id':
+    if mode is not ReplacementMode.ID:
         return
 
     target = rule.get('with_id')
@@ -300,18 +314,18 @@ def _filtered_route(rule: JsonObject) -> tuple[bool, FilteredRoute | None]:
     """Return whether ``rule`` is a filtered local/CDN rule, and its route if usable."""
     filters = ReplacementFilter.from_config(rule.get('filters'))
     mode = _replacement_mode(rule)
-    if filters is None or mode not in {'cdn', 'local'}:
+    if filters is None or mode not in {ReplacementMode.CDN, ReplacementMode.LOCAL}:
         return False, None
-    if mode == 'cdn':
+    if mode is ReplacementMode.CDN:
         cdn_url = rule.get('cdn_url')
         if isinstance(cdn_url, str) and cdn_url:
-            return True, FilteredRoute(filters, 'cdn', cdn_url)
+            return True, FilteredRoute(filters, ReplacementMode.CDN, cdn_url)
         return True, None
     local_path = rule.get('local_path')
     if not isinstance(local_path, str) or not local_path:
         return True, None
     resolved = str(resolve_local_replacement_path(local_path))
-    return True, FilteredRoute(filters, 'local', resolved)
+    return True, FilteredRoute(filters, ReplacementMode.LOCAL, resolved)
 
 
 def replacement_rule_claims(rule: JsonObject) -> Iterator[tuple[ReplacementKey, ReplacementMode]]:
@@ -320,13 +334,13 @@ def replacement_rule_claims(rule: JsonObject) -> Iterator[tuple[ReplacementKey, 
     _apply_replacement_rule(rule, targets)
     replacements, removals, cdn, local = targets
     for key in replacements:
-        yield key, 'id'
+        yield key, ReplacementMode.ID
     for key in removals:
-        yield key, 'remove'
+        yield key, ReplacementMode.REMOVE
     for key in cdn:
-        yield key, 'cdn'
+        yield key, ReplacementMode.CDN
     for key in local:
-        yield key, 'local'
+        yield key, ReplacementMode.LOCAL
 
 
 ConfigFileStatus = Literal['valid', 'invalid', 'binary', 'unreadable']
@@ -400,7 +414,7 @@ DEFAULT_SETTINGS: JsonObject = {
     'auto_delete_cache_on_exit': True,
     'clear_cache_on_launch': True,
     'proxy_features_enabled': True,
-    'proxy_mode': 'env',
+    'proxy_mode': ProxyMode.ENV.value,
     # Linux client selection is registry-backed; auto follows a running Player or desktop handler.
     'linux_client': 'auto',
     'rosemary_app_path': '',
@@ -424,7 +438,7 @@ DEFAULT_SETTINGS: JsonObject = {
     'custom_fflag_actions': {},
     'linux_fflag_keybind_setup_prompted': False,
     'macos_auth_source': '',
-    'upstream_transport_mode': 'auto',
+    'upstream_transport_mode': UpstreamMode.AUTO.value,
     'upstream_http_connect_host': '',
     'upstream_http_connect_port': 0,
     'upstream_http_connect_username': '',
@@ -1295,15 +1309,13 @@ class ConfigManager:
         self._save_settings()
 
     @property
-    def proxy_mode(self) -> str:
+    def proxy_mode(self) -> ProxyMode:
         """How Roblox traffic is routed into Fleasion's local proxy."""
-        mode = str(self.settings.get('proxy_mode', 'env') or 'env').lower()
-        return mode if mode in {'hosts', 'env'} else 'env'
+        return _proxy_mode(self.settings.get('proxy_mode'))
 
     @proxy_mode.setter
     def proxy_mode(self, value: str) -> None:
-        value = str(value or 'env').lower()
-        self.settings['proxy_mode'] = value if value in {'hosts', 'env'} else 'env'
+        self.settings['proxy_mode'] = _proxy_mode(value).value
         self._save_settings()
 
     @property
@@ -1553,19 +1565,12 @@ class ConfigManager:
         self._save_settings()
 
     @property
-    def upstream_transport_mode(self) -> str:
-        mode = str(self.settings.get('upstream_transport_mode', 'auto') or 'auto').lower()
-        valid = {'auto', 'direct_ip', 'system_proxy', 'http_connect', 'socks5'}
-        return mode if mode in valid else 'auto'
+    def upstream_transport_mode(self) -> UpstreamMode:
+        return _upstream_mode(self.settings.get('upstream_transport_mode'))
 
     @upstream_transport_mode.setter
     def upstream_transport_mode(self, value: str) -> None:
-        value = str(value or 'auto').lower()
-        self.settings['upstream_transport_mode'] = (
-            value
-            if value in {'auto', 'direct_ip', 'system_proxy', 'http_connect', 'socks5'}
-            else 'auto'
-        )
+        self.settings['upstream_transport_mode'] = _upstream_mode(value).value
         self._save_settings()
 
     @property

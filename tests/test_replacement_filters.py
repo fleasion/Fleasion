@@ -21,6 +21,7 @@ from fleasion.utils.replacement_filters import (
     choose_route,
     describe,
 )
+from fleasion.config.types import ReplacementMode
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -68,9 +69,9 @@ def test_audio_length_is_read_from_the_original() -> None:
 
 def test_first_matching_rule_wins_and_unfiltered_fallback_comes_last() -> None:
     routes = (
-        FilteredRoute(ReplacementFilter(max_seconds=1), 'local', 'click.ogg'),
-        FilteredRoute(ReplacementFilter(min_seconds=30), 'local', 'song.ogg'),
-        FilteredRoute(ALWAYS, 'cdn', 'https://example.com/default.ogg'),
+        FilteredRoute(ReplacementFilter(max_seconds=1), ReplacementMode.LOCAL, 'click.ogg'),
+        FilteredRoute(ReplacementFilter(min_seconds=30), ReplacementMode.LOCAL, 'song.ogg'),
+        FilteredRoute(ALWAYS, ReplacementMode.CDN, 'https://example.com/default.ogg'),
     )
 
     short = choose_route(routes, _ogg(0.5))
@@ -123,7 +124,7 @@ def _stripper(config: _Config) -> TextureStripper:
 
 
 def test_type_rule_with_filters_is_decided_at_download_time() -> None:
-    short = FilteredRoute(ReplacementFilter(max_seconds=1), 'local', '/tmp/click.ogg')
+    short = FilteredRoute(ReplacementFilter(max_seconds=1), ReplacementMode.LOCAL, '/tmp/click.ogg')
     config = _Config({3: (short,)}, local={3: '/tmp/song.ogg'})
     stripper = _stripper(config)
 
@@ -132,7 +133,7 @@ def test_type_rule_with_filters_is_decided_at_download_time() -> None:
     assert match is not None
     action, routes = match
     assert action == 'filtered'
-    assert routes == (short, FilteredRoute(ALWAYS, 'local', '/tmp/song.ogg'))
+    assert routes == (short, FilteredRoute(ALWAYS, ReplacementMode.LOCAL, '/tmp/song.ogg'))
     chosen = stripper.choose_filtered_route(
         cast('tuple[FilteredRoute, ...]', routes), _ogg(3), 'https://fts.rbxcdn.com/sound'
     )
@@ -140,7 +141,7 @@ def test_type_rule_with_filters_is_decided_at_download_time() -> None:
 
 
 def test_an_unfiltered_rule_for_the_asset_itself_beats_a_filtered_type_rule() -> None:
-    short = FilteredRoute(ReplacementFilter(max_seconds=1), 'local', '/tmp/click.ogg')
+    short = FilteredRoute(ReplacementFilter(max_seconds=1), ReplacementMode.LOCAL, '/tmp/click.ogg')
     config = _Config({3: (short,)}, local={1234: '/tmp/exact.ogg'})
     stripper = _stripper(config)
 
@@ -198,7 +199,7 @@ def test_untrusted_audio_metadata_cannot_satisfy_duration_filters(
     monkeypatch.setattr(soundfile, 'info', fake_info)
     assert audio_duration_seconds(b'untrusted-audio') is None
     assert choose_route(
-        (FilteredRoute(ReplacementFilter(min_seconds=1), 'local', 'replacement.ogg'),),
+        (FilteredRoute(ReplacementFilter(min_seconds=1), ReplacementMode.LOCAL, 'replacement.ogg'),),
         b'untrusted-audio',
     ) is None
 

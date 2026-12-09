@@ -11,6 +11,9 @@ import pytest
 from tests.proxy_fakes import linux_session
 from fleasion.proxy import env_lifecycle as env_lifecycle_module
 from fleasion.proxy.env_lifecycle import EnvProxyLifecycleController
+from fleasion.config.types import ProxyMode
+from fleasion.utils.linux_client_keys import LinuxClientKey, RosemaryProxyStatus
+from fleasion.proxy.system import host_os
 
 type HealthResult = dict[str, object]
 type PlayerIdentity = tuple[int, str] | tuple[str, int] | tuple[str, int, float] | tuple[str, str]
@@ -139,7 +142,7 @@ def _controller(
 
     factory = cast('Callable[..., EnvProxyLifecycleController]', EnvProxyLifecycleController)
     controller = factory(
-        config_manager=SimpleNamespace(proxy_features_enabled=True, proxy_mode='env'),
+        config_manager=SimpleNamespace(proxy_features_enabled=True, proxy_mode=ProxyMode.ENV),
         proxy_master=proxy,
         resolve_player_exe=resolve_exe,
         relaunch_player=relaunch,
@@ -174,7 +177,8 @@ def test_env_lifecycle_converts_once_when_ca_stays_healthy() -> None:
 def test_windows_env_lifecycle_does_not_settle_before_relaunch(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr('fleasion.proxy.env_lifecycle.sys.platform', 'win32')
+    monkeypatch.setattr(host_os, 'IS_WINDOWS', True)
+    monkeypatch.setattr(host_os, 'IS_LINUX', False)
     controller, proxy, _calls, _running, _identity = _controller([{'success': True}])
 
     assert controller.handle_player_launch(Path('/Roblox/RobloxPlayerBeta.exe'))
@@ -369,9 +373,9 @@ def test_rosemary_unproxied_player_is_relaunched_before_ownership(
     controller, proxy, calls, _running, _identity = _controller(
         [{'success': True}], adopted=True
     )
-    proxy.linux_client.key = 'rosemary'
+    proxy.linux_client.key = LinuxClientKey.ROSEMARY
     def missing_proxy_status(_url: str) -> str:
-        return 'missing'
+        return RosemaryProxyStatus.MISSING
 
     # Bind the controller dependency itself: earlier tests may replace the
     # lazily imported platform module in sys.modules
@@ -393,10 +397,10 @@ def test_rosemary_unreadable_environment_does_not_relaunch(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     controller, proxy, calls, _running, _identity = _controller([], adopted=True)
-    proxy.linux_client.key = 'rosemary'
+    proxy.linux_client.key = LinuxClientKey.ROSEMARY
 
     def unreadable(_url: str) -> str:
-        return 'unreadable'
+        return RosemaryProxyStatus.UNREADABLE
 
     monkeypatch.setattr(
         env_lifecycle_module, 'platform_linux',
@@ -412,11 +416,11 @@ def test_rosemary_failed_replay_is_not_retried_for_same_generation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     controller, proxy, _calls, _running, identity = _controller([], adopted=True)
-    proxy.linux_client.key = 'rosemary'
+    proxy.linux_client.key = LinuxClientKey.ROSEMARY
     attempts: list[object] = []
 
     def missing(_url: str) -> str:
-        return 'missing'
+        return RosemaryProxyStatus.MISSING
 
     def fail(*args: object) -> bool:
         attempts.append(args)
@@ -443,9 +447,9 @@ def test_rosemary_adopted_player_with_proxy_variables_is_monitored(
     controller, proxy, _calls, _running, _identity = _controller(
         [{'success': True, 'healthy': True, 'splice': True}], adopted=False
     )
-    proxy.linux_client.key = 'rosemary'
+    proxy.linux_client.key = LinuxClientKey.ROSEMARY
     def configured_proxy_status(_url: str) -> str:
-        return 'configured'
+        return RosemaryProxyStatus.CONFIGURED
 
     monkeypatch.setattr(
         env_lifecycle_module,

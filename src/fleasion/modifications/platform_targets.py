@@ -7,6 +7,7 @@ import sys
 import zipfile
 from pathlib import Path
 
+from fleasion.utils.linux_client_keys import LinuxClientKey
 lazy from fleasion.utils import linux_clients, paths, platform_linux
 
 SOBER_TARGET_PATHS: dict[str, str] = {
@@ -87,7 +88,7 @@ def _linux_resource_client_key(resource_dir: Path) -> str | None:
         # Preserve the narrow legacy Sober adapter used by tests and existing
         # installations whose Flatpak metadata is temporarily unavailable.
         if platform_linux.is_sober_resource_dir(root):
-            return 'sober'
+            return LinuxClientKey.SOBER
     except ImportError, AttributeError, OSError:
         return None
     return None
@@ -95,7 +96,7 @@ def _linux_resource_client_key(resource_dir: Path) -> str | None:
 
 def _target_path_for_client(client_key: str | None, target_path: str | Path) -> str:
     normalised = _normalise_relative_target(target_path)
-    if client_key == 'sober':
+    if client_key == LinuxClientKey.SOBER:
         return _SOBER_TARGET_LOOKUP.get(normalised.casefold(), normalised)
     return normalised
 
@@ -249,7 +250,7 @@ def _selected_linux_client_key() -> str:
     try:
         return platform_linux.selected_linux_client_key()
     except ImportError, AttributeError, OSError, ValueError:
-        return 'sober'
+        return LinuxClientKey.SOBER
 
 
 def read_current_platform_original_asset(
@@ -265,7 +266,7 @@ def read_current_platform_original_asset(
         if resource_dir is not None
         else _selected_linux_client_key()
     )
-    if client_key == 'sober':
+    if client_key == LinuxClientKey.SOBER:
         return _read_sober_original_asset(target_path)
     return None
 
@@ -283,6 +284,6 @@ def read_current_platform_original_directory(
         if resource_dir is not None
         else _selected_linux_client_key()
     )
-    if client_key == 'sober':
+    if client_key == LinuxClientKey.SOBER:
         return _read_sober_original_asset_directory(target_dir)
     return {}

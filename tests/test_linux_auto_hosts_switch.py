@@ -21,6 +21,8 @@ from fleasion.app import roblox_monitor
 from fleasion.proxy import master
 from fleasion.proxy.system import host_os
 from fleasion.utils.sober_launch_replay import SoberLaunchSnapshot
+from fleasion.config.types import ProxyMode
+from fleasion.utils.linux_client_keys import LinuxClientKey
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -53,13 +55,13 @@ def test_splice_backend_can_switch_without_restarting_listener(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.delenv('FLEASION_SPLICE_KEYLOG', raising=False)
-    state = SpliceState(enabled=True, client_key='rosemary')
+    state = SpliceState(enabled=True, client_key=LinuxClientKey.ROSEMARY)
     original = state.keys
     assert original is not None
     state.verified_sober_identity = ('sober-session', 'old')
     state.decrypted_hosts = {'clientsettings.roblox.com'}
 
-    assert state.switch_client('sober')
+    assert state.switch_client(LinuxClientKey.SOBER)
     assert state.client_key == 'sober'
     assert state.keys is not original
     assert state.keys is not None
@@ -69,11 +71,11 @@ def test_splice_backend_can_switch_without_restarting_listener(
     assert state.verified_sober_identity is None
     assert not state.decrypted_hosts
     replacement = state.keys
-    assert state.switch_client('sober')
+    assert state.switch_client(LinuxClientKey.SOBER)
     assert state.keys is replacement
     assert not state.switch_client('invalid')
     assert state.keys is replacement
-    assert state.switch_client('rosemary')
+    assert state.switch_client(LinuxClientKey.ROSEMARY)
     assert replacement._stop.is_set()
     assert state.keys is not None
     state.keys.clear()
@@ -88,8 +90,8 @@ def test_hosts_auto_switch_arms_then_rebinds_without_helper_restart(
     owner = master.ProxyMaster.__new__(master.ProxyMaster)
     attach_runtime(owner)
     owner._running = True
-    owner.linux_client.key = 'rosemary'
-    owner.linux_client.installation = SimpleNamespace(key='rosemary')
+    owner.linux_client.key = LinuxClientKey.ROSEMARY
+    owner.linux_client.installation = SimpleNamespace(key=LinuxClientKey.ROSEMARY)
     owner.linux_client.hosts_keylog_active = False
     owner.linux_client.native_keylog_armed = False
     owner._hosts_installed = True
@@ -111,7 +113,7 @@ def test_hosts_auto_switch_arms_then_rebinds_without_helper_restart(
         return True
 
     owner.linux_client.arm_hosts_sober_keylog = arm  # type: ignore[method-assign]
-    target = SimpleNamespace(key='sober')
+    target = SimpleNamespace(key=LinuxClientKey.SOBER)
     owner._proxy = SimpleNamespace(
         switch_splice_linux_client=lambda client: events.append(f'rebind:{client}') or True
     )
@@ -132,9 +134,9 @@ def test_hosts_auto_switch_rolls_back_on_key_provider_failure(
     monkeypatch.setattr(host_os, 'IS_LINUX', True)
     owner = master.ProxyMaster.__new__(master.ProxyMaster)
     attach_runtime(owner)
-    original = SimpleNamespace(key='rosemary')
+    original = SimpleNamespace(key=LinuxClientKey.ROSEMARY)
     owner._running = True
-    owner.linux_client.key = 'rosemary'
+    owner.linux_client.key = LinuxClientKey.ROSEMARY
     owner.linux_client.installation = original
     owner.linux_client.hosts_keylog_active = False
     owner._use_env_proxy_mode = lambda: False  # type: ignore[method-assign]
@@ -147,7 +149,7 @@ def test_hosts_auto_switch_rolls_back_on_key_provider_failure(
     with _proxy_loop() as loop:
         owner._loop = loop
         assert not owner.switch_linux_hosts_splice_client(  # type: ignore[arg-type]
-            SimpleNamespace(key='sober'), replay_sober=True
+            SimpleNamespace(key=LinuxClientKey.SOBER), replay_sober=True
         )
     assert owner.linux_client.installation is original
     assert owner.linux_client.key == 'rosemary'
@@ -159,7 +161,7 @@ def _monitor(monkeypatch: pytest.MonkeyPatch, proxy: object) -> roblox_monitor.R
     monkeypatch.setattr(roblox_monitor, 'running_sober_players', lambda: ())
     monkeypatch.setattr(roblox_monitor, 'flatpak_community_scopes', lambda _installed: frozenset())
     config = SimpleNamespace(
-        linux_client='auto', proxy_mode='hosts', proxy_features_enabled=True
+        linux_client='auto', proxy_mode=ProxyMode.HOSTS, proxy_features_enabled=True
     )
     return roblox_monitor.RobloxExitMonitor(config, proxy_master=proxy)  # type: ignore[arg-type]
 
@@ -173,7 +175,7 @@ def test_hosts_auto_replays_new_sober_after_switching_key_backend(
 
     class Proxy:
         is_running = True
-        linux_client = linux_session('rosemary', hosts_keylog_active=False)
+        linux_client = linux_session(LinuxClientKey.ROSEMARY, hosts_keylog_active=False)
 
         def wait_for_hosts_proxy_ready(self, timeout: float = 0) -> bool:
             assert timeout == 0
@@ -183,7 +185,7 @@ def test_hosts_auto_replays_new_sober_after_switching_key_backend(
             self, installation: object, *, replay_sober: bool = False
         ) -> bool:
             events.append(('rebind', getattr(installation, 'key'), replay_sober))
-            self.linux_client.key = str(getattr(installation, 'key'))
+            self.linux_client.key = LinuxClientKey(getattr(installation, 'key'))
             self.linux_client.hosts_keylog_active = replay_sober
             return True
 
@@ -194,7 +196,7 @@ def test_hosts_auto_replays_new_sober_after_switching_key_backend(
     monitor = _monitor(monkeypatch, proxy)
     monkeypatch.setattr(roblox_monitor, 'capture_sober_launch', lambda: snapshot)
     monkeypatch.setattr(roblox_monitor, 'replay_sober_launch', lambda s: events.append(('replay', s)) or True)
-    selected = {'key': 'sober'}
+    selected = {'key': LinuxClientKey.SOBER}
     monkeypatch.setattr(
         roblox_monitor, 'get_selected_linux_client_installation',
         lambda: SimpleNamespace(key=selected['key'], display_name=selected['key'].capitalize()),
@@ -205,7 +207,7 @@ def test_hosts_auto_replays_new_sober_after_switching_key_backend(
     assert not monitor.was_running
     assert not monitor._player_was_running
     assert monitor._sober_handoff_until > 0
-    selected['key'] = 'rosemary'
+    selected['key'] = LinuxClientKey.ROSEMARY
     assert not monitor._sync_linux_auto_proxy_client()  # pyright: ignore[reportPrivateUsage]
     assert events == [('rebind', 'sober', True), ('replay', snapshot), 'rearm']
 
@@ -220,7 +222,7 @@ def test_hosts_auto_does_not_replay_preexisting_sober(
 
     class Proxy:
         is_running = True
-        linux_client = linux_session('rosemary', hosts_keylog_active=False)
+        linux_client = linux_session(LinuxClientKey.ROSEMARY, hosts_keylog_active=False)
 
         def wait_for_hosts_proxy_ready(self, timeout: float = 0) -> bool:
             return True
@@ -229,7 +231,7 @@ def test_hosts_auto_does_not_replay_preexisting_sober(
             self, installation: object, *, replay_sober: bool = False
         ) -> bool:
             switched.append((str(getattr(installation, 'key')), replay_sober))
-            self.linux_client.key = str(getattr(installation, 'key'))
+            self.linux_client.key = LinuxClientKey(getattr(installation, 'key'))
             return True
 
     proxy = Proxy()
@@ -242,7 +244,7 @@ def test_hosts_auto_does_not_replay_preexisting_sober(
     )
     monkeypatch.setattr(
         roblox_monitor, 'get_selected_linux_client_installation',
-        lambda: SimpleNamespace(key='sober', display_name='Sober'),
+        lambda: SimpleNamespace(key=LinuxClientKey.SOBER, display_name='Sober'),
     )
     monkeypatch.setattr(roblox_monitor, 'is_linux_client_running', lambda _selected: True)
     assert monitor._sync_linux_auto_proxy_client()  # pyright: ignore[reportPrivateUsage]
@@ -256,7 +258,7 @@ def test_hosts_auto_arms_next_sober_launch_after_preexisting_instance_exits(
 
     class Proxy:
         is_running = True
-        linux_client = linux_session('sober', hosts_keylog_active=False)
+        linux_client = linux_session(LinuxClientKey.SOBER, hosts_keylog_active=False)
 
         def arm_linux_hosts_sober_keylog_if_idle(self) -> bool:
             events.append('arm_idle')
@@ -267,7 +269,7 @@ def test_hosts_auto_arms_next_sober_launch_after_preexisting_instance_exits(
     monitor = _monitor(monkeypatch, proxy)
     monkeypatch.setattr(
         roblox_monitor, 'get_selected_linux_client_installation',
-        lambda: SimpleNamespace(key='sober', display_name='Sober'),
+        lambda: SimpleNamespace(key=LinuxClientKey.SOBER, display_name='Sober'),
     )
     monkeypatch.setattr(roblox_monitor, 'is_linux_client_running', lambda _selected: False)
     assert monitor._sync_linux_auto_proxy_client()  # pyright: ignore[reportPrivateUsage]
@@ -284,7 +286,7 @@ def test_hosts_auto_replays_late_captured_sober_without_rebinding_again(
 
     class Proxy:
         is_running = True
-        linux_client = linux_session('sober', hosts_keylog_active=False)
+        linux_client = linux_session(LinuxClientKey.SOBER, hosts_keylog_active=False)
 
         def wait_for_hosts_proxy_ready(self, timeout: float = 0) -> bool:
             return True
@@ -305,7 +307,7 @@ def test_hosts_auto_replays_late_captured_sober_without_rebinding_again(
     monkeypatch.setattr(roblox_monitor, 'replay_sober_launch', lambda s: events.append(('replay', s)) or True)
     monkeypatch.setattr(
         roblox_monitor, 'get_selected_linux_client_installation',
-        lambda: SimpleNamespace(key='sober', display_name='Sober'),
+        lambda: SimpleNamespace(key=LinuxClientKey.SOBER, display_name='Sober'),
     )
     monkeypatch.setattr(roblox_monitor, 'is_linux_client_running', lambda _selected: True)
     assert not monitor._sync_linux_auto_proxy_client()  # pyright: ignore[reportPrivateUsage]
@@ -321,7 +323,7 @@ def test_hosts_auto_does_not_replay_sober_that_inherited_existing_override(
 
     class Proxy:
         is_running = True
-        linux_client = linux_session('rosemary', hosts_keylog_active=True)
+        linux_client = linux_session(LinuxClientKey.ROSEMARY, hosts_keylog_active=True)
 
         def wait_for_hosts_proxy_ready(self, timeout: float = 0) -> bool:
             return True
@@ -330,7 +332,7 @@ def test_hosts_auto_does_not_replay_sober_that_inherited_existing_override(
             self, installation: object, *, replay_sober: bool = False
         ) -> bool:
             events.append((str(getattr(installation, 'key')), replay_sober))
-            self.linux_client.key = str(getattr(installation, 'key'))
+            self.linux_client.key = LinuxClientKey(getattr(installation, 'key'))
             return True
 
     proxy = Proxy()
@@ -342,7 +344,7 @@ def test_hosts_auto_does_not_replay_sober_that_inherited_existing_override(
     )
     monkeypatch.setattr(
         roblox_monitor, 'get_selected_linux_client_installation',
-        lambda: SimpleNamespace(key='sober', display_name='Sober'),
+        lambda: SimpleNamespace(key=LinuxClientKey.SOBER, display_name='Sober'),
     )
     monkeypatch.setattr(roblox_monitor, 'is_linux_client_running', lambda _selected: True)
     assert monitor._sync_linux_auto_proxy_client()  # pyright: ignore[reportPrivateUsage]
@@ -355,7 +357,7 @@ def test_hosts_auto_does_not_switch_to_nonrunning_client(
 ) -> None:
     class Proxy:
         is_running = True
-        linux_client = linux_session('rosemary')
+        linux_client = linux_session(LinuxClientKey.ROSEMARY)
 
         def switch_linux_hosts_splice_client(self, *_args: object, **_kwargs: object) -> bool:
             raise AssertionError('must not switch before Sober is running')
@@ -363,7 +365,7 @@ def test_hosts_auto_does_not_switch_to_nonrunning_client(
     monitor = _monitor(monkeypatch, Proxy())
     monkeypatch.setattr(
         roblox_monitor, 'get_selected_linux_client_installation',
-        lambda: SimpleNamespace(key='sober', display_name='Sober'),
+        lambda: SimpleNamespace(key=LinuxClientKey.SOBER, display_name='Sober'),
     )
     monkeypatch.setattr(roblox_monitor, 'is_linux_client_running', lambda _selected: False)
     assert monitor._sync_linux_auto_proxy_client()  # pyright: ignore[reportPrivateUsage]
@@ -378,8 +380,8 @@ def test_hosts_auto_retarget_to_rosemary_does_not_clear_live_sober_override(
     owner = master.ProxyMaster.__new__(master.ProxyMaster)
     attach_runtime(owner)
     owner._running = True
-    owner.linux_client.key = 'sober'
-    owner.linux_client.installation = SimpleNamespace(key='sober')
+    owner.linux_client.key = LinuxClientKey.SOBER
+    owner.linux_client.installation = SimpleNamespace(key=LinuxClientKey.SOBER)
     owner.linux_client.hosts_keylog_active = True
     owner.linux_client.native_keylog_armed = True
     owner._use_env_proxy_mode = lambda: False  # type: ignore[method-assign]
@@ -397,7 +399,7 @@ def test_hosts_auto_retarget_to_rosemary_does_not_clear_live_sober_override(
     )
     with _proxy_loop() as loop:
         owner._loop = loop
-        assert owner.switch_linux_hosts_splice_client(SimpleNamespace(key='rosemary'))  # type: ignore[arg-type]
+        assert owner.switch_linux_hosts_splice_client(SimpleNamespace(key=LinuxClientKey.ROSEMARY))  # type: ignore[arg-type]
     assert events == ['rebind:rosemary', 'stop_timer', 'start_timer', 'refresh']
     assert owner.linux_client.key == 'rosemary'
     assert owner.linux_client.hosts_keylog_active

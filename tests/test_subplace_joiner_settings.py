@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, cast
 
 from fleasion.gui import subplace_joiner_tab
 from fleasion.utils.verified_direct_https import VerifiedDirectHTTPSAdapter
+from fleasion.config.types import ProxyMode
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -331,7 +332,7 @@ def test_linux_subplace_uri_uses_sober_handler_without_env_proxy_relaunch(
 ) -> None:
     owner = _settings_owner()
     owner.configure_proxy(
-        _ConfigManagerStub(proxy_mode='env', proxy_features_enabled=True),
+        _ConfigManagerStub(proxy_mode=ProxyMode.ENV, proxy_features_enabled=True),
         _ProxyMasterStub(),
     )
     launches: list[str] = []

@@ -22,6 +22,8 @@ from fleasion.utils.linux_clients import (
     running_mocktail_players,
     select_linux_client,
 )
+from fleasion.utils.linux_client_keys import LinuxClientKey
+from fleasion.utils.linux_client_keys import LinuxClientRuntime
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -69,7 +71,7 @@ def test_storage_layouts_and_launch_commands(tmp_path: Path) -> None:
     assert nightcap_flatpak.launch_command('roblox-player:synthetic') == [
         '/usr/bin/flatpak', 'run', NIGHTCAP_CLIENT.app_id, 'roblox-player:synthetic',
     ]
-    native_nightcap = _installed(replace(NIGHTCAP_CLIENT, runtime='native'), tmp_path, executable=Path('/usr/bin/mocktail'))
+    native_nightcap = _installed(replace(NIGHTCAP_CLIENT, runtime=LinuxClientRuntime.NATIVE), tmp_path, executable=Path('/usr/bin/mocktail'))
     assert native_nightcap.paths.resource_roots == (
         tmp_path / '.local/share/mocktail/asset_overlay',
     )
@@ -82,7 +84,7 @@ def test_storage_layouts_and_launch_commands(tmp_path: Path) -> None:
     assert cordial_flatpak.paths.resource_roots == (cordial_root / 'config/cordial/overlay',)
     assert cordial_flatpak.paths.data_root == cordial_root / 'data/cordial'
     assert cordial_flatpak.paths.storage_db is None  # No global database: per-profile only
-    native_cordial = _installed(replace(CORDIAL_CLIENT, runtime='native'), tmp_path, executable=Path('/usr/bin/cordial-shell'))
+    native_cordial = _installed(replace(CORDIAL_CLIENT, runtime=LinuxClientRuntime.NATIVE), tmp_path, executable=Path('/usr/bin/cordial-shell'))
     assert native_cordial.launch_command('roblox-player:synthetic') == [
         '/usr/bin/cordial-shell', 'roblox-player:synthetic',
     ]
@@ -150,15 +152,15 @@ def test_tls_key_lookup_follows_the_selected_community_client(
                         lambda key: received.append(key) or (101, str(key)))
     monkeypatch.setattr(splice_keys, 'scan_android',
                         lambda _pid, **_kwargs: {'synthetic': {}})
-    for client in ('nightcap', 'cordial', 'mocktail'):
+    for client in (LinuxClientKey.NIGHTCAP, LinuxClientKey.CORDIAL, LinuxClientKey.MOCKTAIL):
         assert splice_keys.KeyProvider(linux_client_key=client)._read('aa' * 32)
-    assert received == ['nightcap', 'cordial', 'mocktail']
+    assert received == [LinuxClientKey.NIGHTCAP, LinuxClientKey.CORDIAL, LinuxClientKey.MOCKTAIL]
 
 
 def test_nightcap_local_cookie_provider_preserves_isolated_path(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    installation = _installed(replace(NIGHTCAP_CLIENT, runtime='native'), tmp_path)
+    installation = _installed(replace(NIGHTCAP_CLIENT, runtime=LinuxClientRuntime.NATIVE), tmp_path)
     provider = roblox_auth.NIGHTCAP_LOCAL_AUTH_PROVIDER
     path = provider.cookie_path(installation)
     assert path == tmp_path / '.local/share/mocktail/auth/roblox.cookie'
@@ -179,7 +181,7 @@ def test_nightcap_local_cookie_provider_preserves_isolated_path(
 def test_cordial_cache_clear_preserves_profiles_and_blocks_symlinks(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    installation = _installed(replace(CORDIAL_CLIENT, runtime='native'), tmp_path)
+    installation = _installed(replace(CORDIAL_CLIENT, runtime=LinuxClientRuntime.NATIVE), tmp_path)
     profiles = installation.paths.data_root / 'profiles'
     first = profiles / 'default'
     second = profiles / 'alt'

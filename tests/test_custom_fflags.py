@@ -34,6 +34,7 @@ from fleasion.proxy.session.features.client_settings import (
     without_internal_headers,
 )
 from fleasion.proxy.upstream import UpstreamConnectResult
+from fleasion.proxy.types import Direction, InterceptAction
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -114,7 +115,7 @@ def _run_client_settings_session(
     dictionary: bytes | None = None,
     on_connect: Callable[[], None] | None = None,
     auto_replace_rules: list[_AutoReplaceRule] | None = None,
-    intercept_response_action: str | None = None,
+    intercept_response_action: InterceptAction | None = None,
     client_drain_failure: bool = False,
     local_hold_seconds: float = 0.0,
     on_hold: Callable[[], None] | None = None,
@@ -199,13 +200,13 @@ def _run_client_settings_session(
 
         _set_test_attr(proxy, 'connect_upstream', _connect_upstream)
 
-        async def _resolve_intercepts(action: str) -> None:
-            while (0, 'request') not in proxy.inspector.held():
+        async def _resolve_intercepts(action: InterceptAction) -> None:
+            while (0, Direction.REQUEST) not in proxy.inspector.held():
                 await asyncio.sleep(0)
-            assert proxy.inspector.submit(0, 'request', 'forward')
-            while (0, 'response') not in proxy.inspector.held():
+            assert proxy.inspector.submit(0, Direction.REQUEST, InterceptAction.FORWARD)
+            while (0, Direction.RESPONSE) not in proxy.inspector.held():
                 await asyncio.sleep(0)
-            assert proxy.inspector.submit(0, 'response', action)
+            assert proxy.inspector.submit(0, Direction.RESPONSE, action)
 
         if intercept_response_action is None:
             if on_hold is None:
@@ -1136,7 +1137,7 @@ def test_dropped_intercepted_client_settings_response_keeps_freshness_armed() ->
     client_response, _upstream_request = _run_client_settings_session(
         modifier,
         response,
-        intercept_response_action='drop',
+        intercept_response_action=InterceptAction.DROP,
     )
 
     assert client_response == b''
@@ -1157,7 +1158,7 @@ def test_forwarded_intercepted_client_settings_response_acknowledges_delivery() 
     client_response, _upstream_request = _run_client_settings_session(
         modifier,
         response,
-        intercept_response_action='forward',
+        intercept_response_action=InterceptAction.FORWARD,
     )
 
     delivered = json.loads(client_response.split(b'\r\n\r\n', 1)[1])['applicationSettings']

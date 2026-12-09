@@ -6,6 +6,7 @@ import hashlib
 import time
 from dataclasses import dataclass
 from email.utils import parsedate_to_datetime
+from http import HTTPMethod
 
 type ClientSettingsKey = tuple[str, str, bytes, bytes]
 type FlagSignature = tuple[tuple[str, str], ...]
@@ -38,7 +39,7 @@ def client_settings_cache_key(
 ) -> ClientSettingsKey | None:
     """Only cache ordinary, public GET variants of dynamic ClientSettings."""
     if (
-        method.upper() != 'GET'
+        method.upper() != HTTPMethod.GET
         or body
         or any(name in headers for name in (b'authorization', b'range', b'if-range'))
     ):

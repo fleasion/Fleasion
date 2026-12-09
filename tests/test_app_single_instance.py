@@ -31,6 +31,9 @@ from fleasion.app import process_control as process_control_module
 from fleasion.app import roblox_monitor as roblox_monitor_module
 from fleasion.proxy.system import hosts_file, processes
 from fleasion.utils import macos_proxy_helper
+from fleasion.config.types import ProxyMode, UpstreamMode
+from fleasion.utils.linux_client_keys import LinuxClientKey
+from fleasion.proxy.system import host_os
 
 
 class _ArgsCallback[ResultT](Protocol):
@@ -520,8 +523,9 @@ def test_process_matching_rejects_shell_wrappers_and_incidental_paths() -> None:
 def test_process_matching_powershell_uses_executable_not_path_mention(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from fleasion.app.process_control import _parse_powershell_fleasion_pids  # pyright: ignore[reportPrivateUsage]
     import json
+
+    from fleasion.app.process_control import _parse_powershell_fleasion_pids  # pyright: ignore[reportPrivateUsage]
 
     rows = [
         {'ProcessId': 101, 'CommandLine': 'python -c "print(fleasion)"'},
@@ -650,7 +654,7 @@ def test_single_instance_launch_command_preserves_uri(monkeypatch: pytest.Monkey
 
     class _TrayStub:
         config_manager = type(
-            'Config', (), {'proxy_mode': 'hosts', 'proxy_features_enabled': False}
+            'Config', (), {'proxy_mode': ProxyMode.HOSTS, 'proxy_features_enabled': False}
         )()
         proxy_master = None
 
@@ -679,7 +683,7 @@ def test_autostart_resync_runs_without_admin_on_windows(monkeypatch: pytest.Monk
 
 def test_env_proxy_migration_silently_updates_legacy_users_once() -> None:
     config = SimpleNamespace(
-        proxy_mode='hosts',
+        proxy_mode=ProxyMode.HOSTS,
         first_time_setup_complete=True,
         env_proxy_migration_v1_complete=False,
     )
@@ -688,14 +692,14 @@ def test_env_proxy_migration_silently_updates_legacy_users_once() -> None:
     assert config.proxy_mode == 'env'
     assert config.env_proxy_migration_v1_complete is True
 
-    config.proxy_mode = 'hosts'
+    config.proxy_mode = ProxyMode.HOSTS
     assert _prepare_env_proxy_migration(config) is False
     assert config.proxy_mode == 'hosts'
 
 
 def test_env_proxy_migration_uses_first_time_guide_for_new_users() -> None:
     config = SimpleNamespace(
-        proxy_mode='hosts',
+        proxy_mode=ProxyMode.HOSTS,
         first_time_setup_complete=False,
         env_proxy_migration_v1_complete=False,
     )
@@ -707,7 +711,7 @@ def test_env_proxy_migration_uses_first_time_guide_for_new_users() -> None:
 
 def test_completed_env_proxy_migration_preserves_hosts_choice() -> None:
     config = SimpleNamespace(
-        proxy_mode='hosts',
+        proxy_mode=ProxyMode.HOSTS,
         first_time_setup_complete=True,
         env_proxy_migration_v1_complete=True,
     )
@@ -1026,7 +1030,7 @@ def test_repair_autostart_once_syncs_only_from_admin(
     monkeypatch.setattr(repairs_module, 'is_admin', lambda: True)
     monkeypatch.setattr(
         repairs_module, 'ConfigManager',
-        lambda: SimpleNamespace(proxy_mode='env'),
+        lambda: SimpleNamespace(proxy_mode=ProxyMode.ENV),
     )
     monkeypatch.setattr(
         repairs_module, 'log_buffer',
@@ -1059,7 +1063,7 @@ def test_repair_autostart_once_syncs_only_from_admin(
             tmp_path,
             {
                 'windows_user_id': 'TestDomain\\OriginalUser',
-                'proxy_mode': 'env',
+                'proxy_mode': ProxyMode.ENV,
             },
         )
     ]
@@ -1074,7 +1078,7 @@ def test_repair_autostart_once_can_remove_legacy_task(
     monkeypatch.setattr(repairs_module, 'is_admin', lambda: True)
     monkeypatch.setattr(
         repairs_module, 'ConfigManager',
-        lambda: SimpleNamespace(proxy_mode='env'),
+        lambda: SimpleNamespace(proxy_mode=ProxyMode.ENV),
     )
     monkeypatch.setattr(
         repairs_module, 'log_buffer',
@@ -1099,7 +1103,7 @@ def test_repair_autostart_once_can_remove_legacy_task(
         (
             False,
             tmp_path,
-            {'windows_user_id': None, 'proxy_mode': 'env'},
+            {'windows_user_id': None, 'proxy_mode': ProxyMode.ENV},
         )
     ]
 
@@ -1566,7 +1570,7 @@ def test_windows_upstream_dialog_requests_targeted_firewall_repair(
     )
 
     _show_windows_upstream_firewall_dialog(
-        {'host': 'assetdelivery.roblox.com', 'proxy_mode': 'env'}
+        {'host': 'assetdelivery.roblox.com', 'proxy_mode': ProxyMode.ENV}
     )
 
     informative = next(cast('str', value) for kind, value in calls if kind == 'informative')
@@ -1668,7 +1672,7 @@ def test_windows_upstream_dialog_escalates_when_firewall_rules_already_exist(
 def test_env_proxy_studio_launch_is_completely_untouched(monkeypatch: pytest.MonkeyPatch) -> None:
     qt_app = QApplication.instance() or QApplication([])
     config = SimpleNamespace(
-        proxy_mode='env',
+        proxy_mode=ProxyMode.ENV,
         proxy_features_enabled=True,
         auto_delete_cache_on_exit=False,
     )
@@ -1697,7 +1701,7 @@ def test_windows_desktop_player_launch_uses_env_lifecycle(
 ) -> None:
     qt_app = QApplication.instance() or QApplication([])
     config = SimpleNamespace(
-        proxy_mode='env',
+        proxy_mode=ProxyMode.ENV,
         proxy_features_enabled=True,
         auto_delete_cache_on_exit=False,
     )
@@ -1758,7 +1762,7 @@ def test_windows_auto_cache_clear_on_real_player_exit(
 
     qt_app = QApplication.instance() or QApplication([])
     config = SimpleNamespace(
-        proxy_mode='hosts' if scenario == 'hosts' else 'env',
+        proxy_mode=ProxyMode.HOSTS if scenario == 'hosts' else ProxyMode.ENV,
         proxy_features_enabled=True,
         auto_delete_cache_on_exit=scenario != 'disabled',
     )
@@ -1774,7 +1778,8 @@ def test_windows_auto_cache_clear_on_real_player_exit(
         is_env_proxy_relaunched_player_running=lambda: pid == 202,
     )
     monkeypatch.setattr(roblox_monitor_module, 'sys', SimpleNamespace(platform='win32'))
-    monkeypatch.setattr(lifecycle_module, 'sys', SimpleNamespace(platform='win32'))
+    monkeypatch.setattr(host_os, 'IS_WINDOWS', True)
+    monkeypatch.setattr(host_os, 'IS_LINUX', False)
     monkeypatch.setattr(roblox_monitor_module, '_platform_windows', platform)
     monkeypatch.setattr(lifecycle_module, 'platform_windows', platform)
     monkeypatch.setattr(roblox_monitor_module, 'is_roblox_running', lambda: pid is not None)
@@ -1875,7 +1880,7 @@ def test_linux_browser_sober_launch_is_always_adopted_without_relaunch(
 ) -> None:
     qt_app = QApplication.instance() or QApplication([])
     config = SimpleNamespace(
-        proxy_mode='env',
+        proxy_mode=ProxyMode.ENV,
         proxy_features_enabled=True,
         auto_delete_cache_on_exit=False,
     )
@@ -1918,7 +1923,7 @@ def test_linux_browser_sober_launch_is_always_adopted_without_relaunch(
 def test_linux_auto_cache_clear_waits_and_never_requests_player_termination(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    config = SimpleNamespace(proxy_mode='env', proxy_features_enabled=True, auto_delete_cache_on_exit=True)
+    config = SimpleNamespace(proxy_mode=ProxyMode.ENV, proxy_features_enabled=True, auto_delete_cache_on_exit=True)
     monitor = _ROBLOX_EXIT_MONITOR_FACTORY(config)
     events: list[object] = []
 
@@ -1942,7 +1947,7 @@ def test_linux_auto_replays_new_sober_after_rosemary_with_original_uri(
 
     qt_app = QApplication.instance() or QApplication([])
     config = SimpleNamespace(
-        proxy_mode='env', proxy_features_enabled=True,
+        proxy_mode=ProxyMode.ENV, proxy_features_enabled=True,
         linux_client='auto', auto_delete_cache_on_exit=True,
     )
     calls: list[object] = []
@@ -1953,7 +1958,7 @@ def test_linux_auto_replays_new_sober_after_rosemary_with_original_uri(
 
     class _Proxy:
         is_running = True
-        linux_client = linux_session('rosemary')
+        linux_client = linux_session(LinuxClientKey.ROSEMARY)
 
         def wait_for_env_proxy_ready(self, timeout: float = 15.0) -> bool:
             calls.append(('ready', timeout))
@@ -1966,8 +1971,8 @@ def test_linux_auto_replays_new_sober_after_rosemary_with_original_uri(
         def start(self) -> None:
             calls.append('start')
             self.is_running = True
-            self.linux_client.key = 'sober'
-            self.linux_client.env_proxy_override_key = 'sober'
+            self.linux_client.key = LinuxClientKey.SOBER
+            self.linux_client.env_proxy_override_key = LinuxClientKey.SOBER
 
         def rearm_custom_fflag_delivery_for_player_launch(self) -> None:
             calls.append('rearm_flags')
@@ -1996,7 +2001,7 @@ def test_linux_auto_replays_new_sober_after_rosemary_with_original_uri(
         roblox_monitor_module, 'replay_sober_launch',
         lambda capture: calls.append(('replay', capture)) or True,
     )
-    selected_client = {'key': 'sober'}
+    selected_client = {'key': LinuxClientKey.SOBER}
 
     def selected_installation() -> SimpleNamespace:
         key = selected_client['key']
@@ -2020,13 +2025,13 @@ def test_linux_auto_replays_new_sober_after_rosemary_with_original_uri(
     assert not monitor.was_running
 
     # While Sober is restarting, a still-running Rosemary must not retake Auto
-    selected_client['key'] = 'rosemary'
+    selected_client['key'] = LinuxClientKey.ROSEMARY
     _check_roblox_status_locked(monitor)
     assert proxy.linux_client.key == 'sober'
     assert calls.count('start') == 1
 
     # The replacement is adopted on the next tick after it appears
-    selected_client['key'] = 'sober'
+    selected_client['key'] = LinuxClientKey.SOBER
     _check_roblox_status_locked(monitor)
     assert ('adopt', Path('org.vinegarhq.Sober')) in calls
     assert calls.count(('replay', snapshot)) == 1
@@ -2039,7 +2044,7 @@ def test_linux_auto_does_not_relaunch_preexisting_sober(
     from fleasion.utils.sober_launch_replay import SoberLaunchSnapshot
 
     config = SimpleNamespace(
-        proxy_mode='env', proxy_features_enabled=True,
+        proxy_mode=ProxyMode.ENV, proxy_features_enabled=True,
         linux_client='auto', auto_delete_cache_on_exit=False,
     )
     snapshot = SoberLaunchSnapshot(
@@ -2049,7 +2054,7 @@ def test_linux_auto_does_not_relaunch_preexisting_sober(
 
     class _Proxy:
         is_running = True
-        linux_client = linux_session('rosemary')
+        linux_client = linux_session(LinuxClientKey.ROSEMARY)
 
         def wait_for_env_proxy_ready(self, timeout: float = 0.0) -> bool:
             return True
@@ -2059,8 +2064,8 @@ def test_linux_auto_does_not_relaunch_preexisting_sober(
 
         def start(self) -> None:
             calls.append('start')
-            self.linux_client.key = 'sober'
-            self.linux_client.env_proxy_override_key = 'sober'
+            self.linux_client.key = LinuxClientKey.SOBER
+            self.linux_client.env_proxy_override_key = LinuxClientKey.SOBER
 
         def set_roblox_player_running(self, _running: bool) -> None:
             return None
@@ -2072,7 +2077,7 @@ def test_linux_auto_does_not_relaunch_preexisting_sober(
     monkeypatch.setattr(roblox_monitor_module, 'replay_sober_launch', lambda _snapshot: calls.append('replay'))
     monkeypatch.setattr(
         roblox_monitor_module, 'get_selected_linux_client_installation',
-        lambda: SimpleNamespace(key='sober', display_name='Sober'),
+        lambda: SimpleNamespace(key=LinuxClientKey.SOBER, display_name='Sober'),
     )
     monkeypatch.setattr(roblox_monitor_module, 'is_linux_client_running', lambda _client: True)
     assert monitor._sync_linux_auto_proxy_client()  # pyright: ignore[reportPrivateUsage]
@@ -2084,7 +2089,7 @@ def test_linux_auto_rebinds_proxy_after_sober_launch_without_killing_player(
 ) -> None:
     qt_app = QApplication.instance() or QApplication([])
     config = SimpleNamespace(
-        proxy_mode='env',
+        proxy_mode=ProxyMode.ENV,
         proxy_features_enabled=True,
         linux_client='auto',
         auto_delete_cache_on_exit=True,
@@ -2093,7 +2098,7 @@ def test_linux_auto_rebinds_proxy_after_sober_launch_without_killing_player(
 
     class _Proxy:
         is_running = True
-        linux_client = linux_session('rosemary')
+        linux_client = linux_session(LinuxClientKey.ROSEMARY)
         ready = False
 
         def wait_for_env_proxy_ready(self, timeout: float = 15.0) -> bool:
@@ -2106,7 +2111,7 @@ def test_linux_auto_rebinds_proxy_after_sober_launch_without_killing_player(
 
         def start(self) -> None:
             calls.append('start')
-            self.linux_client.key = 'sober'
+            self.linux_client.key = LinuxClientKey.SOBER
             self.is_running = True
 
         def set_roblox_player_running(self, running: bool) -> None:
@@ -2128,7 +2133,7 @@ def test_linux_auto_rebinds_proxy_after_sober_launch_without_killing_player(
     monkeypatch.setattr(monitor, 'env_lifecycle', _Lifecycle())
 
     def selected() -> SimpleNamespace:
-        return SimpleNamespace(key='sober', display_name='Sober')
+        return SimpleNamespace(key=LinuxClientKey.SOBER, display_name='Sober')
 
     def linux_running(_installation: object) -> bool:
         return True
@@ -2173,7 +2178,7 @@ def test_linux_auto_rebinds_proxy_after_sober_launch_without_killing_player(
 
     # An explicit client choice must never be overridden by live detection
     config.linux_client = 'rosemary'
-    setattr(proxy.linux_client, 'key', 'rosemary')
+    setattr(proxy.linux_client, 'key', LinuxClientKey.ROSEMARY)
     _check_roblox_status_locked(monitor)
     assert calls == []
     assert redundant_scans == [True]
@@ -2184,7 +2189,7 @@ def test_linux_instance_uri_uses_sober_without_env_proxy_relaunch(
 ) -> None:
     launches: list[object] = []
     tray = SimpleNamespace(
-        config_manager=SimpleNamespace(proxy_mode='env', proxy_features_enabled=True),
+        config_manager=SimpleNamespace(proxy_mode=ProxyMode.ENV, proxy_features_enabled=True),
         proxy_master=SimpleNamespace(),
     )
     target = 'roblox://experiences/start?placeId=1'
@@ -2850,7 +2855,7 @@ def test_env_to_hosts_live_switch_avoids_process_restart(monkeypatch: pytest.Mon
         notify_proxy_mode_changed=lambda: events.append('notify'),
     )
     config = SimpleNamespace(
-        proxy_mode='env',
+        proxy_mode=ProxyMode.ENV,
         proxy_features_enabled=True,
         run_on_boot=False,
     )
@@ -2887,7 +2892,7 @@ def test_macos_env_to_hosts_installs_helper_before_live_switch(
         notify_proxy_mode_changed=lambda: events.append('notify'),
     )
     config = SimpleNamespace(
-        proxy_mode='env',
+        proxy_mode=ProxyMode.ENV,
         proxy_features_enabled=True,
         run_on_boot=False,
     )
@@ -2928,7 +2933,7 @@ def test_macos_env_to_hosts_cancelled_helper_install_never_enters_restart(
         notify_proxy_mode_changed=lambda: events.append('notify'),
     )
     config = SimpleNamespace(
-        proxy_mode='env',
+        proxy_mode=ProxyMode.ENV,
         proxy_features_enabled=True,
         run_on_boot=False,
     )
@@ -2978,7 +2983,7 @@ def test_env_to_hosts_with_proxy_disabled_only_persists_mode() -> None:
         notify_proxy_mode_changed=lambda: events.append('notify'),
     )
     config = SimpleNamespace(
-        proxy_mode='env',
+        proxy_mode=ProxyMode.ENV,
         proxy_features_enabled=False,
         run_on_boot=False,
     )
@@ -3008,7 +3013,7 @@ def test_proxy_mode_autostart_failure_message_is_platform_neutral(
     warnings: list[object] = []
     sync_modes: list[str] = []
     config = SimpleNamespace(
-        proxy_mode='env' if new_mode == 'hosts' else 'hosts',
+        proxy_mode=ProxyMode.ENV if new_mode == 'hosts' else ProxyMode.HOSTS,
         proxy_features_enabled=False,
         run_on_boot=True,
     )
@@ -3069,7 +3074,7 @@ def test_env_to_hosts_failed_replacement_rolls_back_mode_and_autostart(
         ),
     )
     config = SimpleNamespace(
-        proxy_mode='env',
+        proxy_mode=ProxyMode.ENV,
         proxy_features_enabled=True,
         run_on_boot=True,
     )
@@ -3119,7 +3124,7 @@ def test_env_to_hosts_uncertain_replacement_does_not_reclaim_or_rewrite_state(
         ),
     )
     config = SimpleNamespace(
-        proxy_mode='env',
+        proxy_mode=ProxyMode.ENV,
         proxy_features_enabled=True,
         run_on_boot=True,
     )
@@ -3166,7 +3171,7 @@ def test_windows_hosts_to_env_live_switch_rearms_gdk_after_proxy_restart(
         notify_proxy_mode_changed=lambda: events.append('notify'),
     )
     config = SimpleNamespace(
-        proxy_mode='hosts',
+        proxy_mode=ProxyMode.HOSTS,
         proxy_features_enabled=True,
         run_on_boot=False,
     )
@@ -3211,7 +3216,7 @@ def test_macos_uri_watcher_handoff_passes_target_to_special_lifecycle(
 
     monkeypatch.setattr(core_module.sys, 'platform', 'darwin')
     config = SimpleNamespace(
-        proxy_mode='env',
+        proxy_mode=ProxyMode.ENV,
         proxy_features_enabled=True,
         auto_delete_cache_on_exit=False,
     )
@@ -3264,7 +3269,7 @@ def test_linux_hosts_nix_snippet_default_includes_profile_api_host() -> None:
 def test_manual_upstream_credentials_missing_only_for_empty_selected_manual_mode() -> None:
     class _Config:
         def __init__(self) -> None:
-            self.upstream_transport_mode = 'http_connect'
+            self.upstream_transport_mode = UpstreamMode.HTTP_CONNECT
             self.upstream_http_connect_username = ''
             self.upstream_http_connect_password = ''
             self.upstream_socks5_username = ''
@@ -3275,7 +3280,7 @@ def test_manual_upstream_credentials_missing_only_for_empty_selected_manual_mode
     assert _manual_upstream_credentials_missing(config) is True
     config.upstream_http_connect_username = 'proxy-user'
     assert _manual_upstream_credentials_missing(config) is False
-    config.upstream_transport_mode = 'auto'
+    config.upstream_transport_mode = UpstreamMode.AUTO
     config.upstream_http_connect_username = ''
     assert _manual_upstream_credentials_missing(config) is False
 

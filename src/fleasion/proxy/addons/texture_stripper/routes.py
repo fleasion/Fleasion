@@ -10,11 +10,13 @@ the route and serves the replacement.
 from __future__ import annotations
 
 from collections import OrderedDict
+from enum import StrEnum
 from threading import Lock
 from typing import TYPE_CHECKING, Final, Literal
 from weakref import WeakSet
 
 from fleasion.utils import log_buffer
+from fleasion.utils.rig import Rig
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -22,29 +24,64 @@ if TYPE_CHECKING:
     from fleasion.utils.json_types import JsonValue
     from fleasion.utils.replacement_filters import FilteredRoute
 
-type RouteKind = Literal['local', 'cdn', 'solid', 'solid_obj']
-type PendingValue = tuple[str, str]
-type RequiredRig = str | frozenset[str]
+
+class RouteAction(StrEnum):
+    """How a replaced asset is served once Roblox requests it."""
+
+    LOCAL = 'local'
+    """Serve a local file in place of the download."""
+
+    CDN = 'cdn'
+    """Redirect the download to another URL."""
+
+    SOLID = 'solid'
+    """Inject an OBJ mesh into the original SolidModel."""
+
+    SOLID_V3 = 'solid_v3'
+    """Inject an OBJ mesh, forcing a version 3 SolidModel."""
+
+    SOLID_OBJ = 'solid_obj'
+    """A queued ``SOLID_V3`` injection, before the batch response ties it to a URL."""
+
+    ANIM_RIG = 'anim_rig'
+    """Read the original animation, then serve the replacement converted to its rig."""
+
+    FILTERED = 'filtered'
+    """Read the original, then serve the replacement whose filters it passes."""
+
+    REMOVE = 'remove'
+    """Answer a direct asset request as removed."""
+
+
+type PendingValue = tuple[RouteAction, str]
+type RequiredRig = frozenset[Rig]
 type AnimRoute = tuple[str, RequiredRig]
 type FilteredRoutes = tuple[FilteredRoute, ...]
-type FileAction = Literal['local', 'cdn', 'solid', 'solid_v3']
+
+ANY_RIG: Final[RequiredRig] = frozenset(Rig)
+"""Rigs for an animation replacement that applies whatever rig the original targets."""
+type FileAction = Literal[
+    RouteAction.LOCAL, RouteAction.CDN, RouteAction.SOLID, RouteAction.SOLID_V3
+]
 
 # What a CDN request is answered with: the action names the value's shape
 type CdnMatch = (
     tuple[FileAction, str]
-    | tuple[Literal['anim_rig'], AnimRoute]
-    | tuple[Literal['filtered'], FilteredRoutes]
+    | tuple[Literal[RouteAction.ANIM_RIG], AnimRoute]
+    | tuple[Literal[RouteAction.FILTERED], FilteredRoutes]
 )
-
-_FILE_ACTIONS: Final = ('local', 'cdn', 'solid', 'solid_v3')
 
 
 def as_cdn_match(value: PendingValue) -> CdnMatch | None:
     """Read a stored route as a CDN match, if its kind serves a file or URL directly."""
-    kind, target = value
-    if kind in _FILE_ACTIONS:
-        return kind, target
-    return None
+    match value:
+        case (
+            RouteAction.LOCAL | RouteAction.CDN | RouteAction.SOLID | RouteAction.SOLID_V3 as kind,
+            target,
+        ):
+            return kind, target
+        case _:
+            return None
 
 
 type RemovedRequest = tuple[JsonValue, JsonValue]
@@ -261,25 +298,25 @@ class RouteTable:
             self.remember_synthetic_locked(url, value)
 
     def commit_locked(
-        self, base_url: str, kind: str, value: str, anim_pending: AnimRoute | None
+        self, base_url: str, kind: RouteAction, value: str, anim_pending: AnimRoute | None
     ) -> None:
         """Tie a queued route to the original CDN URL Roblox will request."""
-        if kind == 'cdn':
+        if kind is RouteAction.CDN:
             self.cdn_redirects[base_url] = value
             log_buffer.log('CDN', f'Will redirect {base_url[:60]}...')
 
         # An animation must first read the original to match its rig
-        elif kind == 'local' and anim_pending is not None:
+        elif kind is RouteAction.LOCAL and anim_pending is not None:
             self.anim_rig_local[base_url] = anim_pending
             log_buffer.log('AnimConv', f'Queued rig-detect for {base_url[:60]}...')
-        elif kind == 'local':
+        elif kind is RouteAction.LOCAL:
             self.local_redirects[base_url] = value
             log_buffer.log('Local', f'Will serve local for {base_url[:60]}...')
 
         # Mesh replacements are injected into the original SolidModel
-        elif kind in {'solid', 'solid_obj'}:
+        elif kind in {RouteAction.SOLID, RouteAction.SOLID_OBJ}:
             self.solid_injections[base_url] = value
-            if kind == 'solid_obj':
+            if kind is RouteAction.SOLID_OBJ:
                 self.solid_force_v3.add(base_url)
             else:
                 self.solid_force_v3.discard(base_url)
@@ -326,20 +363,22 @@ class RouteTable:
             # Rig detection comes first so it never lands in the plain local path
             anim = _take(self.anim_rig_local, base_url, sticky=sticky)
             if anim is not None:
-                return 'anim_rig', anim
+                return RouteAction.ANIM_RIG, anim
             filtered = _take(self.filtered_cdn_routes, base_url, sticky=sticky)
             if filtered is not None:
-                return 'filtered', filtered
+                return RouteAction.FILTERED, filtered
             local = _take(self.local_redirects, base_url, sticky=sticky)
             if local is not None:
-                return 'local', local
+                return RouteAction.LOCAL, local
             redirect = _take(self.cdn_redirects, base_url, sticky=sticky)
             if redirect is not None:
-                return 'cdn', redirect
+                return RouteAction.CDN, redirect
 
             # Injections stay until the SolidModel response consumes them
             if base_url in self.solid_injections:
-                action = 'solid_v3' if base_url in self.solid_force_v3 else 'solid'
+                action = (
+                    RouteAction.SOLID_V3 if base_url in self.solid_force_v3 else RouteAction.SOLID
+                )
                 return action, self.solid_injections[base_url]
         return None
 

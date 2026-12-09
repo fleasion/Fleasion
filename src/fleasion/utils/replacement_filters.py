@@ -18,7 +18,9 @@ from typing import TYPE_CHECKING, Literal, cast
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
 
-type FilteredMode = Literal['local', 'cdn']
+    from fleasion.config.types import ReplacementMode
+
+type FilteredMode = Literal[ReplacementMode.LOCAL, ReplacementMode.CDN]
 
 FILTER_KEYS = ('min_seconds', 'max_seconds', 'min_kb', 'max_kb')
 

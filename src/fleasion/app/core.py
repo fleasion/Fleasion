@@ -90,10 +90,12 @@ from fleasion.app.startup_tasks import StartupTasks
 from fleasion.app.tray import SystemTray
 from fleasion.config import ConfigFolderWatcher, ConfigManager
 from fleasion.config.manager import SettingsLoadError
+from fleasion.config.types import ProxyDebugMode, ProxyMode, UpstreamMode
 from fleasion.localization import apply_language_direction, set_language, tr
 from fleasion.modifications import ModificationManager
 from fleasion.prejsons import download_prejsons
 from fleasion.proxy.master import ProxyMaster
+from fleasion.proxy.types import ProxyStartError
 from fleasion.utils import (
     APP_NAME,
     LOG_FILE,
@@ -104,6 +106,7 @@ from fleasion.utils import (
     start_update_check,
     time_tracker,
 )
+from fleasion.utils.linux_client_keys import LinuxClientRuntime
 from fleasion.utils.microprofiler import start_microprofiler
 from fleasion.utils.qt_diagnostics import install_qt_message_logging
 from fleasion.utils.yama_ptrace import read_ptrace_scope, set_warning_callback
@@ -410,7 +413,9 @@ def run_application() -> None:
         run_in_thread(_clear_legacy_macos_proxy_hosts)()
 
     config_manager.settings['_runtime_proxy_debug'] = bool(args.proxy_debug)
-    config_manager.settings['_runtime_proxy_debug_mode'] = args.proxy_debug_mode or 'full'
+    config_manager.settings['_runtime_proxy_debug_mode'] = (
+        args.proxy_debug_mode or ProxyDebugMode.FULL
+    )
 
     # Gate non-admin launches before opening the usable GUI. Some Windows setups
     # show UAC as a taskbar item instead of foregrounding it, so startup must
@@ -418,7 +423,7 @@ def run_application() -> None:
     admin_prompt_needed = (
         sys.platform == 'win32'
         and config_manager.proxy_features_enabled
-        and config_manager.proxy_mode != 'env'
+        and config_manager.proxy_mode is not ProxyMode.ENV
         and not is_admin()
     )
     if sys.platform == 'darwin':
@@ -426,7 +431,7 @@ def run_application() -> None:
         start_proxy = (
             config_manager.proxy_features_enabled
             and config_manager.macos_rosemary_enabled
-            and config_manager.proxy_mode == 'env'
+            and config_manager.proxy_mode is ProxyMode.ENV
         )
     else:
         start_proxy = config_manager.proxy_features_enabled and not admin_prompt_needed
@@ -474,7 +479,7 @@ def run_application() -> None:
         if not manual_upstream_credentials_missing(config_manager):
             return
         previous_mode = config_manager.upstream_transport_mode
-        config_manager.upstream_transport_mode = 'auto'
+        config_manager.upstream_transport_mode = UpstreamMode.AUTO
         log_buffer.log(
             'Proxy',
             f'Reset upstream transport from {previous_mode} to auto after '
@@ -500,32 +505,32 @@ def run_application() -> None:
 
     proxy_error_invoker.disable_proxy_features.connect(_handle_proxy_features_start_failure)
 
-    def _on_proxy_start_error(code: str, details: dict[str, object]) -> None:
-        if code == 'upstream_connect_failed':
+    def _on_proxy_start_error(code: ProxyStartError, details: dict[str, object]) -> None:
+        if code == ProxyStartError.UPSTREAM_CONNECT_FAILED:
             if sys.platform == 'win32':
                 proxy_error_invoker.show_proxy_error.emit(code, dict(details))
             return
-        if code == 'linux_hosts_read_only':
+        if code == ProxyStartError.LINUX_HOSTS_READ_ONLY:
             proxy_error_invoker.show_proxy_error.emit(code, dict(details))
             return
-        if code == 'linux_helper_unavailable':
+        if code == ProxyStartError.LINUX_HELPER_UNAVAILABLE:
             proxy_error_invoker.disable_proxy_features.emit(
                 tr('app.linux_proxy_helper.start_denied')
             )
             return
-        if code == 'tls_self_test_failed':
+        if code == ProxyStartError.TLS_SELF_TEST_FAILED:
             proxy_error_invoker.show_proxy_error.emit(code, dict(details))
             return
         if code not in {
-            'port_bind_failed',
-            'hosts_write_exhausted',
-            'hosts_entries_would_exceed_limit',
-            'hosts_file_too_large',
-            'hosts_file_repair_failed',
-            'macos_ca_patch_failed',
-            'roblox_ca_patch_failed',
-            'macos_ca_trust_failed',
-            'macos_relay_failed',
+            ProxyStartError.PORT_BIND_FAILED,
+            ProxyStartError.HOSTS_WRITE_EXHAUSTED,
+            ProxyStartError.HOSTS_ENTRIES_WOULD_EXCEED_LIMIT,
+            ProxyStartError.HOSTS_FILE_TOO_LARGE,
+            ProxyStartError.HOSTS_FILE_REPAIR_FAILED,
+            ProxyStartError.MACOS_CA_PATCH_FAILED,
+            ProxyStartError.ROBLOX_CA_PATCH_FAILED,
+            ProxyStartError.MACOS_CA_TRUST_FAILED,
+            ProxyStartError.MACOS_RELAY_FAILED,
         }:
             return
         proxy_error_invoker.show_proxy_error.emit(code, dict(details))
@@ -614,7 +619,7 @@ def run_application() -> None:
     if (
         start_proxy
         and config_manager.proxy_features_enabled
-        and config_manager.proxy_mode == 'env'
+        and config_manager.proxy_mode is ProxyMode.ENV
         and not show_env_proxy_stale_hosts_dialog()
     ):
         start_proxy = False
@@ -642,7 +647,7 @@ def run_application() -> None:
     if (
         sys.platform == 'win32'
         and start_proxy
-        and config_manager.proxy_mode == 'env'
+        and config_manager.proxy_mode is ProxyMode.ENV
         and config_manager.proxy_features_enabled
     ):
         arm_windows_gdk_env_proxy_when_ready(proxy_master)
@@ -666,7 +671,7 @@ def run_application() -> None:
     if (
         sys.platform.startswith('linux')
         and proxy_master.is_running
-        and config_manager.proxy_mode == 'env'
+        and config_manager.proxy_mode is ProxyMode.ENV
     ):
         # Client detection spawns flatpak, so keep it off the GUI thread
         @run_in_thread
@@ -675,7 +680,7 @@ def run_application() -> None:
             scope = read_ptrace_scope()
             if (
                 selection is not None
-                and selection.client.runtime == 'rosemary'
+                and selection.client.runtime is LinuxClientRuntime.ROSEMARY
                 and scope is not None
                 and scope > 0
             ):
@@ -806,7 +811,7 @@ def run_application() -> None:
         sys.platform == 'darwin'
         and config_manager.proxy_features_enabled
         and config_manager.macos_rosemary_enabled
-        and config_manager.proxy_mode == 'hosts'
+        and config_manager.proxy_mode is ProxyMode.HOSTS
         and not macos_proxy_helper.helper_is_ready()
     ):
         # Provisioning the helper is safe at startup; installing global
@@ -829,9 +834,9 @@ def run_application() -> None:
                 'Replacement could not claim the single-instance control endpoint',
             )
         if replacement_ready and config_manager.proxy_features_enabled:
-            if sys.platform == 'darwin' and config_manager.proxy_mode == 'hosts':
+            if sys.platform == 'darwin' and config_manager.proxy_mode is ProxyMode.HOSTS:
                 replacement_ready = macos_proxy_helper.helper_is_ready()
-            elif config_manager.proxy_mode == 'env':
+            elif config_manager.proxy_mode is ProxyMode.ENV:
                 replacement_ready = proxy_master.wait_for_env_proxy_ready(
                     timeout=30.0,
                     cancelled=restart_cancelled,

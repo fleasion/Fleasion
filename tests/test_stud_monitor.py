@@ -16,6 +16,8 @@ from fleasion.proxy.env_lifecycle import EnvProxyLifecycleController
 from fleasion.proxy.master import ProxyMaster
 from fleasion.utils import platform_linux
 from fleasion.utils.linux_clients import ROSEMARY_CLIENT, LinuxClientInstallation
+from fleasion.config.types import ProxyMode
+from fleasion.utils.linux_client_keys import LinuxClientKey, RosemaryProxyStatus
 
 PROXY = 'http://127.0.0.1:58443'
 
@@ -47,7 +49,7 @@ def test_external_stud_launch_is_restarted_when_unproxied(
         calls.append(('adopt', path))
         return True
 
-    config = cast('ConfigManager', SimpleNamespace(proxy_mode='env', proxy_features_enabled=True))
+    config = cast('ConfigManager', SimpleNamespace(proxy_mode=ProxyMode.ENV, proxy_features_enabled=True))
     monitor = roblox_monitor.RobloxExitMonitor(config, proxy_master=None)
     monitor._proxy_master = cast(  # pyright: ignore[reportPrivateUsage]
         'ProxyMaster', SimpleNamespace(roblox_env_proxy_url=lambda: PROXY)
@@ -61,7 +63,7 @@ def test_external_stud_launch_is_restarted_when_unproxied(
     monkeypatch.setattr(roblox_monitor, 'get_selected_linux_client_installation', lambda: installation)
     monkeypatch.setattr(roblox_monitor, 'get_roblox_player_exe_path', lambda: player_exe)
     def missing_proxy(_url: str) -> str:
-        return 'missing'
+        return RosemaryProxyStatus.MISSING
 
     monkeypatch.setattr(platform_linux, 'running_rosemary_proxy_status', missing_proxy)
     monitor._handle_player_launch_detected()  # pyright: ignore[reportPrivateUsage]
@@ -72,7 +74,7 @@ def test_external_stud_launch_is_restarted_when_unproxied(
 
     calls.clear()
     def confirmed_proxy(_url: str) -> str:
-        return 'configured'
+        return RosemaryProxyStatus.CONFIGURED
 
     monkeypatch.setattr(platform_linux, 'running_rosemary_proxy_status', confirmed_proxy)
     monitor._handle_player_launch_detected()  # pyright: ignore[reportPrivateUsage]
@@ -91,7 +93,7 @@ def test_unproxied_existing_stud_receives_fleasion_uri_after_relaunch(
         calls.append((path, uri))
         return True
 
-    config = cast('ConfigManager', SimpleNamespace(proxy_mode='env', proxy_features_enabled=True))
+    config = cast('ConfigManager', SimpleNamespace(proxy_mode=ProxyMode.ENV, proxy_features_enabled=True))
     lifecycle = cast('EnvProxyLifecycleController', SimpleNamespace(handle_player_launch=relaunch))
     tray = cast('roblox_launch.SystemTray', SimpleNamespace(
         config_manager=config,
@@ -103,7 +105,7 @@ def test_unproxied_existing_stud_receives_fleasion_uri_after_relaunch(
     monkeypatch.setattr(roblox_launch, 'is_roblox_running', lambda: True)
     monkeypatch.setattr(platform_linux, 'get_selected_linux_client_installation', lambda: installation)
     def missing_proxy(_url: str) -> str:
-        return 'missing'
+        return RosemaryProxyStatus.MISSING
 
     monkeypatch.setattr(platform_linux, 'running_rosemary_proxy_status', missing_proxy)
     def refuse_direct_launch(_target: str) -> bool:
@@ -129,7 +131,7 @@ def test_auto_switch_to_externally_launched_rosemary_relaunches_with_proxy(
 
     class Proxy:
         is_running = True
-        linux_client = linux_session('sober')
+        linux_client = linux_session(LinuxClientKey.SOBER)
 
         def wait_for_env_proxy_ready(self, timeout: float = 0.0) -> bool:
             del timeout
@@ -142,7 +144,7 @@ def test_auto_switch_to_externally_launched_rosemary_relaunches_with_proxy(
         def start(self) -> None:
             events.append('start')
             self.is_running = True
-            self.linux_client.key = 'rosemary'
+            self.linux_client.key = LinuxClientKey.ROSEMARY
 
         def roblox_env_proxy_url(self) -> str:
             return PROXY
@@ -168,14 +170,14 @@ def test_auto_switch_to_externally_launched_rosemary_relaunches_with_proxy(
             return True
 
     config = cast('ConfigManager', SimpleNamespace(
-        proxy_mode='env', proxy_features_enabled=True, linux_client='auto',
+        proxy_mode=ProxyMode.ENV, proxy_features_enabled=True, linux_client='auto',
     ))
     monitor = roblox_monitor.RobloxExitMonitor(config, proxy_master=None)
     monitor._proxy_master = cast('ProxyMaster', Proxy())  # pyright: ignore[reportPrivateUsage]
     monitor.env_lifecycle = cast('EnvProxyLifecycleController', Lifecycle())
 
     def missing(_url: str) -> str:
-        return 'missing'
+        return RosemaryProxyStatus.MISSING
 
     def running(_installation: LinuxClientInstallation) -> bool:
         return True

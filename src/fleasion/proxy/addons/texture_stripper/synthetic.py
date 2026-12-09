@@ -11,10 +11,15 @@ import hashlib
 import hmac
 import secrets
 from pathlib import Path
-from typing import Final
+from typing import TYPE_CHECKING, Final
 from urllib.parse import urlsplit
 
 from fleasion.proxy.addons.profile_picture_spoofer import is_pfp_route
+
+from .routes import RouteAction
+
+if TYPE_CHECKING:
+    from .routes import PendingValue
 
 PATH_PREFIX: Final = '/__fleasion__/asset/'
 CDN_HOSTS: Final = frozenset({'fts.rbxcdn.com', 'contentdelivery.roblox.com'})
@@ -33,9 +38,9 @@ def _path_part(value: object) -> str:
     return '-'
 
 
-def _route_fingerprint(kind: str, target: str) -> str:
+def _route_fingerprint(kind: RouteAction, target: str) -> str:
     """Identify what a route serves, including edits to a local file in place."""
-    if kind != 'local':
+    if kind is not RouteAction.LOCAL:
         return f'{kind}|{target}'
     try:
         stat = Path(target).stat()
@@ -49,7 +54,7 @@ def synthetic_cdn_path(
     map_index: object = None,
     type_id: object = None,
     *,
-    route: tuple[str, str] | None = None,
+    route: PendingValue | None = None,
     generation: int = 0,
 ) -> str:
     """Build an opaque proxy-owned CDN path that still names its asset.

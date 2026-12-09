@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 from fleasion.proxy.errors import run_isolated
 from fleasion.proxy.http.message import parse_status_code
 from fleasion.proxy.inspection.preview import PREVIEW_CAPTURE_CAP
+from fleasion.proxy.types import Direction, InterceptAction
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -129,10 +130,10 @@ class ClientWriter:
             return
 
         # Wait for the GUI without blocking the event loop
-        pending = self._inspector.hold(entry, 'response', bytes(held))
+        pending = self._inspector.hold(entry, Direction.RESPONSE, bytes(held))
         await asyncio.get_running_loop().run_in_executor(None, pending.event.wait)
-        self._inspector.release(entry, 'response')
-        if pending.action == 'drop':
+        self._inspector.release(entry, Direction.RESPONSE)
+        if pending.action is InterceptAction.DROP:
             entry['response_raw'] = bytearray(pending.data)
             entry['dropped_response'] = True
             with contextlib.suppress(Exception):

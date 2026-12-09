@@ -34,6 +34,7 @@ from fleasion.proxy.startup import proxy_certs
 from fleasion.utils import format_count, log_buffer, macos_proxy_helper
 from fleasion.utils.certs import get_ca_pem
 from fleasion.utils.json_types import as_object_list, is_object_dict
+from fleasion.utils.linux_client_keys import LinuxClientKey
 lazy from fleasion.utils import platform_linux, platform_macos
 
 from . import host_os, roblox_installs
@@ -889,13 +890,7 @@ def _splice_ca_patch_unneeded() -> bool:
         return False
     if host_os.IS_LINUX:
         installation = roblox_installs.selected_linux_client_installation()
-        return installation is not None and installation.key in {
-            'rosemary',
-            'sober',
-            'mocktail',
-            'nightcap',
-            'cordial',
-        }
+        return installation is not None and installation.key in LinuxClientKey
     return False
 
 

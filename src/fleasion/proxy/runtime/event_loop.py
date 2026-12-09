@@ -13,6 +13,7 @@ import platform
 import ssl
 from typing import TYPE_CHECKING, Final
 
+from fleasion.config.types import ProxyMode
 from fleasion.proxy.system import host_os
 from fleasion.proxy.transport.tls import PROXY_TLS_MAX_VERSION
 from fleasion.utils import log_buffer
@@ -109,7 +110,7 @@ class WindowsLoopFallback:
     ) -> None:
         """Log the loop and runtime, and capture accept failures asyncio swallows."""
         self.accept_fault = False
-        mode = 'env' if env_proxy_mode else 'hosts'
+        mode = ProxyMode.ENV if env_proxy_mode else ProxyMode.HOSTS
         tls_mode = (
             'transport=live_tls_splice; local_tls_max=not_applicable'
             if splice

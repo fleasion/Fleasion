@@ -8,20 +8,15 @@ import functools
 import socket
 import time
 from dataclasses import dataclass
-from enum import StrEnum
 from typing import TYPE_CHECKING
+
+from fleasion.config.types import UpstreamMode
 
 if TYPE_CHECKING:
     import ssl
     from collections.abc import Mapping, Sequence
 
-
-class UpstreamMode(StrEnum):
-    AUTO = 'auto'
-    DIRECT_IP = 'direct_ip'
-    SYSTEM_PROXY = 'system_proxy'
-    HTTP_CONNECT = 'http_connect'
-    SOCKS5 = 'socks5'
+__all__ = ['UpstreamMode']
 
 
 @dataclass(frozen=True)

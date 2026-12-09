@@ -31,6 +31,7 @@ from fleasion.utils.certs import (
     generate_host_cert,
     generate_multi_host_cert,
 )
+from fleasion.config.types import ReplacementMode
 
 if TYPE_CHECKING:
     from fleasion.cache.cache_manager import CacheManager
@@ -64,7 +65,7 @@ class _FilteredConfig(_Config):
     def get_filtered_replacements(self) -> dict[int | str, tuple[FilteredRoute, ...]]:
         assert self.local is not None
         return {
-            _SOURCE: (FilteredRoute(ReplacementFilter(max_kb=self.max_kb), 'local', self.local),)
+            _SOURCE: (FilteredRoute(ReplacementFilter(max_kb=self.max_kb), ReplacementMode.LOCAL, self.local),)
         }
 
 

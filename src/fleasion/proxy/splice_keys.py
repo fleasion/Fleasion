@@ -21,7 +21,9 @@ from libfleasion.keyscan import (
     scan_windows,
 )
 
+from fleasion.proxy.system import host_os
 from fleasion.utils import macos_rosemary_gate
+from fleasion.utils.linux_client_keys import LinuxClientKey
 from fleasion.utils.logging import log_buffer
 from fleasion.utils.yama_ptrace import report_memory_access_denied
 lazy from fleasion.utils import macos_rosemary_memory
@@ -72,7 +74,7 @@ class KeyProvider:
         self,
         keylog: Path | None = None,
         *,
-        linux_client_key: str | None = None,
+        linux_client_key: LinuxClientKey | None = None,
         sober_native_keylog: Path | None = None,
     ) -> None:
         self.keylog = keylog
@@ -90,29 +92,29 @@ class KeyProvider:
         if self.keylog is not None:
             return read_keylog(self.keylog)
         native_keys: SecretMap = {}
-        if sys.platform == 'linux' and self.linux_client_key == 'sober':
+        if host_os.IS_LINUX and self.linux_client_key is LinuxClientKey.SOBER:
             if self.sober_native_keylog is not None:
                 native_keys = read_keylog(self.sober_native_keylog)
             if client_random in native_keys:
                 return native_keys
         stop = self._stop
-        if sys.platform == 'darwin':
+        if host_os.IS_MACOS:
             if not macos_rosemary_gate.MACOS_ROSEMARY_AVAILABLE:
                 return {}
             return macos_rosemary_memory.scan_active(client_random=client_random, stop=stop)
-        if sys.platform == 'win32':
+        if host_os.IS_WINDOWS:
             pid = find_windows_player_pid()
             return scan_windows(pid, client_random=client_random, stop=stop) if pid else {}
-        if sys.platform == 'linux':
+        if host_os.IS_LINUX:
             # Never read another client's secrets merely because its process
             # is running. The active Fleasion selection owns this proxy.
             key = self.linux_client_key
-            if key in {'mocktail', 'nightcap', 'cordial'}:
+            if key in {LinuxClientKey.MOCKTAIL, LinuxClientKey.NIGHTCAP, LinuxClientKey.CORDIAL}:
                 match = find_android_community_pid(key)
                 return (
                     scan_android(match[0], client_random=client_random, stop=stop) if match else {}
                 )
-            if key == 'sober':
+            if key is LinuxClientKey.SOBER:
                 pid = find_sober_pid()
                 found = (
                     _scan_sober_logging_skips(pid, stop=stop, client_random=client_random)
@@ -120,7 +122,7 @@ class KeyProvider:
                     else {}
                 )
                 return {**found, **native_keys}
-            if key == 'rosemary':
+            if key is LinuxClientKey.ROSEMARY:
                 pid = find_rosemary_pid()
                 return (
                     _scan_rosemary_reporting_denial(pid, stop=stop, client_random=client_random)

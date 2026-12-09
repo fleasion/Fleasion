@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import platform
 import re
 import shutil
 import subprocess
@@ -70,13 +69,13 @@ def _read_wininet_registry() -> tuple[bool, str | None, str | None]:
 
 
 def _read_wininet() -> tuple[bool, str | None, str | None]:
-    if platform.system() != 'Windows':
+    if not host_os.IS_WINDOWS:
         return False, None, None
     return _read_wininet_registry()
 
 
 def _read_winhttp_proxy() -> str | None:
-    if platform.system() != 'Windows':
+    if not host_os.IS_WINDOWS:
         return None
 
     try:
@@ -141,7 +140,7 @@ def _parse_scutil_proxy_output(
 
 
 def _read_macos_proxies() -> tuple[bool, str | None, bool, str | None, str | None]:
-    if platform.system() != 'Darwin':
+    if not host_os.IS_MACOS:
         return False, None, False, None, None
 
     try:
@@ -153,7 +152,7 @@ def _read_macos_proxies() -> tuple[bool, str | None, bool, str | None, str | Non
 
 
 def detect_windows_proxy() -> WindowsProxyInfo:
-    if platform.system() == 'Darwin':
+    if host_os.IS_MACOS:
         http_enabled, http_proxy, https_enabled, https_proxy, auto_url = _read_macos_proxies()
         return WindowsProxyInfo(
             macos_http_enabled=http_enabled,
@@ -233,7 +232,7 @@ def parse_static_http_proxy(proxy_server: str | None) -> HttpProxyConfig | None:
 
 
 def detected_http_proxy(info: WindowsProxyInfo) -> HttpProxyConfig | None:
-    if platform.system() == 'Darwin':
+    if host_os.IS_MACOS:
         if info.macos_https_enabled:
             proxy = parse_static_http_proxy(info.macos_https_proxy_server)
             if proxy is not None:

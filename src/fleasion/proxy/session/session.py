@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 from enum import Enum, auto
+from http import HTTPMethod
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 from fleasion.proxy.http.message import (
@@ -262,7 +263,7 @@ class HttpSession:
             return _Next.CLOSE
 
         has_body = (
-            exchange.method.upper() != 'HEAD'
+            exchange.method.upper() != HTTPMethod.HEAD
             and status not in {204, 304}
             and not 100 <= status < 200
         )

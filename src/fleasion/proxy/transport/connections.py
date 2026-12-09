@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import sys
+from http import HTTPMethod
 from typing import TYPE_CHECKING
 
 from fleasion.proxy.http.message import host_header
 from fleasion.proxy.http.reader import read_head
 from fleasion.proxy.roblox_hosts import INTERCEPT_HOSTS
 from fleasion.proxy.splice import SpliceConnection, read_client_hello, read_record
+from fleasion.proxy.system import host_os
 from fleasion.utils import is_roblox_running, log_buffer, macos_rosemary_gate
 
 from .tunnel import serve_tunnel
@@ -171,7 +172,7 @@ class ConnectionHandler:
         proxy = self._proxy
         if not proxy.should_intercept(host, port):
             entry = (
-                proxy.inspector.record(host, port, 'CONNECT', '', intercepted=False)
+                proxy.inspector.record(host, port, HTTPMethod.CONNECT, '', intercepted=False)
                 if proxy.intercept_all_hosts
                 else None
             )
@@ -288,7 +289,7 @@ class ConnectionHandler:
             keys=keys,
             client_records=client_records,
             require_interception=(
-                sys.platform == 'darwin' and macos_rosemary_gate.MACOS_ROSEMARY_AVAILABLE
+                host_os.IS_MACOS and macos_rosemary_gate.MACOS_ROSEMARY_AVAILABLE
             ),
         )
         trace = self._proxy.asset_trace

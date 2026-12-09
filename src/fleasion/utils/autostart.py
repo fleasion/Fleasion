@@ -23,6 +23,7 @@ import threading
 from pathlib import Path
 from typing import TYPE_CHECKING, NotRequired, Protocol, TypedDict, cast
 
+from fleasion.config.types import ProxyMode
 from fleasion.localization import tr
 
 from .json_types import as_object_dict
@@ -329,7 +330,7 @@ def _ps_single_quote(value: str) -> str:
 
 def windows_autostart_privilege_hint(proxy_mode: str | None) -> str:
     """Describe proxy-mode elevation without conflating it with autostart."""
-    if proxy_mode == 'hosts':
+    if proxy_mode == ProxyMode.HOSTS:
         return tr('autostart.windows.hosts_privilege_hint')
     return tr('autostart.windows.env_privilege_hint')
 

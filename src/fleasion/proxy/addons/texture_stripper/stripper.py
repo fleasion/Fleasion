@@ -21,6 +21,7 @@ from fleasion.config.manager import (
     TEXTUREPACK_TYPE_KEY,
     VIRTUAL_ANIMATION_KEYS,
 )
+from fleasion.config.types import ReplacementMode
 from fleasion.proxy.addons.profile_picture_spoofer import lookup_local_image
 from fleasion.proxy.asset_delivery import (
     batch_response_locations,
@@ -33,6 +34,7 @@ from fleasion.utils import fast_json, format_count, log_buffer
 from fleasion.utils.asset_types import ASSET_TYPE_IDS_BY_NAME
 from fleasion.utils.json_types import as_json_object
 from fleasion.utils.replacement_filters import choose_route
+lazy from fleasion.utils.rig import Rig
 
 from . import meshes, textures
 from .animations import AnimationRigs
@@ -42,7 +44,7 @@ from .boundary import BEST_EFFORT_ERRORS
 from .precheck import ReplacementPrecheck
 from .removals import RemovalLog, removed_response_items
 from .router import EntryRouter
-from .routes import RouteTable, as_cdn_match
+from .routes import RouteAction, RouteTable, as_cdn_match
 from .rules import BatchRules
 from .synthetic import (
     DEFAULT_CDN_HOST,
@@ -63,7 +65,7 @@ if TYPE_CHECKING:
     from .routes import CdnMatch, FilteredRoutes, PendingValue
     from .scraper import CacheManagerLike, CacheScraperLike
 
-type DirectAction = tuple[Literal['remove', 'local', 'cdn'], str]
+type DirectAction = tuple[Literal[RouteAction.REMOVE, RouteAction.LOCAL, RouteAction.CDN], str]
 
 _DIRECT_ASSET_FALLBACK_URL = 'https://assetdelivery.roblox.com/v1/asset?id={asset_id}'
 
@@ -188,16 +190,16 @@ class TextureStripper:
         """Create rig-converted copies of every animation replacement ahead of use."""
         self.animations.preconvert(self.precheck.animation_paths())
 
-    def detect_repl_rig(self, local_path: str) -> str:
+    def detect_repl_rig(self, local_path: str) -> Rig:
         return self.animations.detect_replacement_rig(local_path)
 
     def get_or_create_converted(
-        self, local_path: str, target_rig: str, data: bytes | None = None
+        self, local_path: str, target_rig: Rig, data: bytes | None = None
     ) -> str | None:
         return self.animations.converted(local_path, target_rig, data)
 
     def get_or_create_converted_curve(
-        self, local_path: str, target_rig: str, data: bytes | None = None
+        self, local_path: str, target_rig: Rig, data: bytes | None = None
     ) -> str | None:
         return self.animations.converted_curve(local_path, target_rig, data)
 
@@ -407,9 +409,9 @@ class TextureStripper:
         return self.routes.has_route(f'https://{host}{path}'.split('?', 1)[0])
 
     def check_cdn_request(self, host: str, path: str) -> CdnMatch | None:
-        """Returns ('local'|'cdn'|'solid'|'solid_v3'|'anim_rig'|'filtered', value) or None.
+        """Return the route action and its value for a CDN request, or ``None``.
 
-        'anim_rig' means: let the upstream CDN request proceed normally so the
+        ``RouteAction.ANIM_RIG`` means: let the upstream CDN request proceed normally so the
         session can read the original response bytes, detect the rig, then
         serve the rig-matched local replacement file instead.
         """
@@ -430,16 +432,16 @@ class TextureStripper:
         # break a thumbnail Roblox already received
         pfp_file = lookup_local_image(host, path)
         if pfp_file is not None:
-            return 'local', pfp_file
+            return RouteAction.LOCAL, pfp_file
         resolved = self._resolve_stale_synthetic(host, path)
         return as_cdn_match(resolved) if resolved is not None else None
 
     @staticmethod
     def _log_cdn_match(base_url: str, match: CdnMatch) -> None:
         match match:
-            case ('anim_rig', (path, _rig)):
+            case (RouteAction.ANIM_RIG, (path, _rig)):
                 action, target = 'anim_rig', Path(path)
-            case ('local' | 'solid' | 'solid_v3' as action, path):
+            case (RouteAction.LOCAL | RouteAction.SOLID | RouteAction.SOLID_V3 as action, path):
                 target = Path(path)
             case _:
                 return
@@ -491,15 +493,15 @@ class TextureStripper:
         replacements, _, cdn_replacements, local_replacements = maps
         for key in (asset_id, *(() if type_id is None else (type_id,))):
             if key in local_replacements:
-                return 'local', local_replacements[key]
+                return RouteAction.LOCAL, local_replacements[key]
             if key in cdn_replacements:
-                return 'cdn', cdn_replacements[key]
+                return RouteAction.CDN, cdn_replacements[key]
             if key in replacements:
                 local = self.precheck.local_replacement(replacements[key])
                 if local is not None:
-                    return 'local', local
+                    return RouteAction.LOCAL, local
                 break
-        return 'cdn', _DIRECT_ASSET_FALLBACK_URL.format(asset_id=asset_id)
+        return RouteAction.CDN, _DIRECT_ASSET_FALLBACK_URL.format(asset_id=asset_id)
 
     def _resolve_stale_slot(
         self, asset_id: int, map_index: int, type_id: int | None, maps: ReplacementMaps
@@ -519,7 +521,7 @@ class TextureStripper:
                 else None
             )
             if composite:
-                return 'local', composite
+                return RouteAction.LOCAL, composite
 
         # Same specificity as batch responses: exact slot, asset, wildcard slot, type
         keys: list[AssetKey] = [
@@ -530,12 +532,12 @@ class TextureStripper:
         ]
         local_key = next((k for k in keys if k in local_replacements), None)
         if local_key is not None:
-            return 'local', textures.convert_texpack_local(
+            return RouteAction.LOCAL, textures.convert_texpack_local(
                 local_replacements[local_key], map_index=map_index
             )
         cdn_key = next((k for k in keys if k in cdn_replacements), None)
         if cdn_key is not None:
-            return 'cdn', cdn_replacements[cdn_key]
+            return RouteAction.CDN, cdn_replacements[cdn_key]
         return None
 
     @staticmethod
@@ -546,7 +548,7 @@ class TextureStripper:
         route = choose_route(routes, original)
         if route is None:
             outcome = 'no filter matched, kept original'
-        elif route.mode == 'local':
+        elif route.mode is ReplacementMode.LOCAL:
             outcome = f'serving {Path(route.value).name}'
         else:
             outcome = f'redirecting to {route.value[:60]}'
@@ -593,14 +595,14 @@ class TextureStripper:
         asset_id = int(raw_id)
         replacements, removals, cdn_replacements, local_replacements = replacements_tuple
         if asset_id in local_replacements:
-            return 'local', local_replacements[asset_id]
+            return RouteAction.LOCAL, local_replacements[asset_id]
         if asset_id in cdn_replacements:
-            return 'cdn', cdn_replacements[asset_id]
+            return RouteAction.CDN, cdn_replacements[asset_id]
         if asset_id in replacements:
             local = self.precheck.local_replacement(replacements[asset_id])
-            return ('local', local) if local is not None else None
+            return (RouteAction.LOCAL, local) if local is not None else None
         if asset_id in removals:
-            return 'remove', ''
+            return RouteAction.REMOVE, ''
         return None
 
     def rewrite_direct_asset_id(self, path: str, replacements_tuple: ReplacementMaps) -> str:
@@ -648,7 +650,7 @@ class TextureStripper:
         return f'{path[:start]}{replacement_id}{path[end:]}'
 
     def issue_direct_route(
-        self, asset_id: object, kind: str, target: str, original_location: str = ''
+        self, asset_id: object, kind: RouteAction, target: str, original_location: str = ''
     ) -> str:
         """Register a durable synthetic CDN URL for an unbatched replacement."""
         host = trusted_cdn_host(original_location) or DEFAULT_CDN_HOST
@@ -660,7 +662,7 @@ class TextureStripper:
     def rewrite_direct_asset_response(
         self,
         path: str,
-        action: tuple[str, str],
+        action: DirectAction,
         location: str,
         body: bytes,
     ) -> tuple[str | None, bytes | None]:

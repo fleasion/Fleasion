@@ -23,6 +23,8 @@ from fleasion.utils.linux_clients import (
     LinuxClientInstallation,
     running_cordial_players,
 )
+from fleasion.config.types import ProxyMode
+from fleasion.utils.linux_client_keys import LinuxClientKey, LinuxClientRuntime
 
 if TYPE_CHECKING:
     from fleasion.config import ConfigManager
@@ -86,9 +88,9 @@ def _flatpak(client: str, tmp_path: Path) -> LinuxClientInstallation:
     )
 
 
-@pytest.mark.parametrize('client', ['nightcap', 'cordial'])
+@pytest.mark.parametrize('client', [LinuxClientKey.NIGHTCAP, LinuxClientKey.CORDIAL])
 def test_flatpak_replay_preserves_invocation_and_kills_exact_instance(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, client: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, client: LinuxClientKey
 ) -> None:
     installation = _flatpak(client, tmp_path)
     binary = 'mocktail' if client == 'nightcap' else 'cordial-shell'
@@ -137,9 +139,9 @@ def test_flatpak_replay_preserves_invocation_and_kills_exact_instance(
     assert spawned == [(['/usr/bin/flatpak', 'run', app, *args], tmp_path)]
 
 
-@pytest.mark.parametrize('client', ['nightcap', 'cordial'])
+@pytest.mark.parametrize('client', [LinuxClientKey.NIGHTCAP, LinuxClientKey.CORDIAL])
 def test_flatpak_replay_refuses_stale_scope_and_multiple_profiles(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, client: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, client: LinuxClientKey
 ) -> None:
     installation = _flatpak(client, tmp_path)
     app = installation.app_id
@@ -318,9 +320,9 @@ def test_native_cordial_never_replays_unselected_executable(
     watcher.stop()
 
 
-@pytest.mark.parametrize('client', ['nightcap', 'cordial'])
+@pytest.mark.parametrize('client', [LinuxClientKey.NIGHTCAP, LinuxClientKey.CORDIAL])
 def test_linux_auto_handoff_replays_selected_community_flatpak(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, client: str,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, client: LinuxClientKey,
 ) -> None:
     from fleasion.app import roblox_monitor as monitor_module
 
@@ -332,13 +334,13 @@ def test_linux_auto_handoff_replays_selected_community_flatpak(
     )
     calls: list[object] = []
     config = SimpleNamespace(
-        proxy_mode='env', proxy_features_enabled=True, linux_client='auto',
+        proxy_mode=ProxyMode.ENV, proxy_features_enabled=True, linux_client='auto',
         auto_delete_cache_on_exit=True,
     )
 
     class Proxy:
         is_running = True
-        linux_client = linux_session('rosemary', env_proxy_override_key=None)
+        linux_client = linux_session(LinuxClientKey.ROSEMARY, env_proxy_override_key=None)
 
         def roblox_env_proxy_url(self) -> str:
             return _PROXY
@@ -392,9 +394,9 @@ def test_linux_auto_handoff_replays_selected_community_flatpak(
     assert monitor._community_handoff is None  # pyright: ignore[reportPrivateUsage]
 
 
-@pytest.mark.parametrize('client', ['nightcap', 'cordial'])
+@pytest.mark.parametrize('client', [LinuxClientKey.NIGHTCAP, LinuxClientKey.CORDIAL])
 def test_linux_auto_never_replays_preexisting_community_instance(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, client: str,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, client: LinuxClientKey,
 ) -> None:
     from fleasion.app import roblox_monitor as monitor_module
 
@@ -405,13 +407,13 @@ def test_linux_auto_never_replays_preexisting_community_instance(
     )
     calls: list[str] = []
     config = SimpleNamespace(
-        proxy_mode='env', proxy_features_enabled=True, linux_client='auto',
+        proxy_mode=ProxyMode.ENV, proxy_features_enabled=True, linux_client='auto',
         auto_delete_cache_on_exit=False,
     )
 
     class Proxy:
         is_running = True
-        linux_client = linux_session('rosemary', env_proxy_override_key=None)
+        linux_client = linux_session(LinuxClientKey.ROSEMARY, env_proxy_override_key=None)
 
         def roblox_env_proxy_url(self) -> str:
             return _PROXY
@@ -578,8 +580,8 @@ def test_native_cordial_processes_do_not_include_flatpak_or_other_installation(
     shell.chmod(0o700)
     engine.chmod(0o700)
     installation = LinuxClientInstallation(
-        replace(CORDIAL_CLIENT, runtime='native'),
-        replace(CORDIAL_CLIENT, runtime='native').paths(home=tmp_path, environ={}),
+        replace(CORDIAL_CLIENT, runtime=LinuxClientRuntime.NATIVE),
+        replace(CORDIAL_CLIENT, runtime=LinuxClientRuntime.NATIVE).paths(home=tmp_path, environ={}),
         shell,
     )
     proc, _exe = _proc(

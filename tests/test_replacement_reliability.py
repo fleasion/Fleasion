@@ -27,6 +27,9 @@ from fleasion.proxy.upstream import UpstreamConnectResult
 from fleasion.utils import log_buffer
 from fleasion.utils.replacement_filters import FilteredRoute, ReplacementFilter
 from fleasion.utils.certs import generate_ca, generate_host_cert, generate_multi_host_cert
+from fleasion.proxy.addons.texture_stripper import ANY_RIG
+from fleasion.proxy.addons.texture_stripper import RouteAction
+from fleasion.config.types import ReplacementMode
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -160,7 +163,7 @@ def test_direct_redirect_location_points_at_durable_route(tmp_path: Path) -> Non
     local.write_bytes(b'OGG')
     stripper = _stripper(_Config(local={9: str(local)}))
     location, body = stripper.rewrite_direct_asset_response(
-        '/v1/asset?id=9', ('local', str(local)), _ORIGINAL, b''
+        '/v1/asset?id=9', (RouteAction.LOCAL, str(local)), _ORIGINAL, b''
     )
     assert body is None
     assert location is not None
@@ -180,7 +183,7 @@ def test_direct_json_location_is_rewritten(plural: bool) -> None:
     else:
         item['location'] = _ORIGINAL
     location, body = stripper.rewrite_direct_asset_response(
-        '/v1/assetId/9', ('cdn', destination), '', json.dumps(item).encode()
+        '/v1/assetId/9', (RouteAction.CDN, destination), '', json.dumps(item).encode()
     )
     assert location is None
     assert body is not None
@@ -197,7 +200,7 @@ def test_direct_json_location_is_rewritten(plural: bool) -> None:
 
 def test_direct_response_without_location_is_untouched() -> None:
     stripper = _stripper(_Config(cdn={9: 'https://example.net/x'}))
-    action = ('cdn', 'https://example.net/x')
+    action = (RouteAction.CDN, 'https://example.net/x')
     assert stripper.rewrite_direct_asset_response('/v1/asset?id=9', action, '', b'') == (
         None,
         None,
@@ -604,7 +607,7 @@ def test_filtered_route_survives_repeat_requests_only_with_durable_routes(
     monkeypatch: pytest.MonkeyPatch, durable: bool
 ) -> None:
     monkeypatch.delenv('FLEASION_ASSET_SYNTHETIC_CDN', raising=False)
-    short = FilteredRoute(ReplacementFilter(max_seconds=1), 'local', '/tmp/click.ogg')
+    short = FilteredRoute(ReplacementFilter(max_seconds=1), ReplacementMode.LOCAL, '/tmp/click.ogg')
     config = _FilteredConfig({3: (short,)})
     stripper = _stripper(config)
     stripper.set_synthetic_cdn_default(durable)
@@ -634,7 +637,7 @@ def test_rig_detected_animation_route_survives_repeat_requests(tmp_path: Path) -
     for _ in range(3):
         assert stripper.check_cdn_request(_CDN_HOST, '/original-hash') == (
             'anim_rig',
-            (str(animation), 'any'),
+            (str(animation), ANY_RIG),
         )
 
 

@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 
 from fleasion.app.dialogs.common import FirstTimeSetupDialog, visible_parent_widget, window_handle
 from fleasion.app.elevation import is_admin, relaunch_as_admin
+from fleasion.config.types import ProxyMode
 from fleasion.localization import (
     apply_language_direction,
     available_languages,
@@ -69,7 +70,7 @@ def prepare_env_proxy_migration(config_manager: ConfigManager) -> bool:
 
     # Save the new default before marking migration complete so it cannot
     # silently overwrite a later manual choice of Hosts File mode
-    config_manager.proxy_mode = 'env'
+    config_manager.proxy_mode = ProxyMode.ENV
     config_manager.env_proxy_migration_v1_complete = True
 
     # Only existing users need the monitor to preserve a running Player session

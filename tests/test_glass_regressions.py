@@ -29,6 +29,7 @@ from fleasion.gui.glass import wallpaper
 from fleasion.gui.settings_tab import SettingsTab
 from fleasion.gui.theme import ThemeManager
 from fleasion.appearance.colors import contrast
+from fleasion.config.types import ReplacementMode
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -399,7 +400,7 @@ def test_palette_style_tracks_theme_changes(app: QApplication, initial: str) -> 
 @pytest.mark.parametrize('theme', ['Light', 'Dark', 'Glass'])
 def test_conflict_details_follow_theme_colors(app: QApplication, theme: str) -> None:
     ThemeManager.apply_theme(theme)
-    conflict = Conflict('1001', [Claim('a', '', 'id', 0), Claim('b', '', 'id', 1)])
+    conflict = Conflict('1001', [Claim('a', '', ReplacementMode.ID, 0), Claim('b', '', ReplacementMode.ID, 1)])
     dialog = ConflictsDialog(None, [conflict])
     try:
         tree = dialog.findChild(QTreeWidget)

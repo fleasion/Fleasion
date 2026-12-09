@@ -11,6 +11,7 @@ from fleasion.proxy.http.reader import parse_message
 from fleasion.proxy.http.responses import modified_request
 from fleasion.proxy.inspection.preview import capture_preview
 from fleasion.proxy.session.exchange import Verdict
+from fleasion.proxy.types import Direction
 
 from .base import SessionFeature
 
@@ -32,9 +33,11 @@ class AutoReplace(SessionFeature):
         # Collect every rule kind first, then rebuild the request once
         host = self.host
         path, query_changed = apply_query_rules(rules, host, exchange.path)
-        headers, header_changed = apply_header_rules(rules, 'request', host, path, exchange.headers)
+        headers, header_changed = apply_header_rules(
+            rules, Direction.REQUEST, host, path, exchange.headers
+        )
         plain = decompress_body(exchange.body.payload, headers)
-        body, body_changed = apply_body_rules(rules, 'request', host, path, plain)
+        body, body_changed = apply_body_rules(rules, Direction.REQUEST, host, path, plain)
         if not (query_changed or header_changed or body_changed):
             return Verdict.FORWARD
 
@@ -65,14 +68,14 @@ class AutoReplace(SessionFeature):
         host = self.host
         path = exchange.path
         response.headers, header_changed = apply_header_rules(
-            rules, 'response', host, path, response.headers
+            rules, Direction.RESPONSE, host, path, response.headers
         )
         plain = (
             response.payload
             if response.modified
             else decompress_body(response.payload, response.headers)
         )
-        replaced, body_changed = apply_body_rules(rules, 'response', host, path, plain)
+        replaced, body_changed = apply_body_rules(rules, Direction.RESPONSE, host, path, plain)
         if not (header_changed or body_changed):
             return
 

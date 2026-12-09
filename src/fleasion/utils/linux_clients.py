@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Literal, Protocol, TypedDict, Unpack, cast
 from libfleasion import keyscan
 
 from .flatpak_cli import flatpak_app_installed
+from .linux_client_keys import LinuxClientKey, LinuxClientRuntime
 from .proc_table import ProcEntry, proc_entries
 from .stud_linux import (
     STUD_APP_ID,
@@ -98,7 +99,7 @@ def _home_path(home: str | Path | None, environ: Mapping[str, str]) -> Path:
 class LinuxClientDescriptor:
     """Static identity and capabilities for one Linux client."""
 
-    key: str
+    key: LinuxClientKey
     display_name: str
     app_id: str
     desktop_ids: tuple[str, ...]
@@ -113,7 +114,7 @@ class LinuxClientDescriptor:
     proxy_environment_names: tuple[str, ...] = ()
     proxy_passthrough_hosts: frozenset[str] = frozenset()
     clientsettings_route_delay_seconds: float = 0.0
-    runtime: Literal['flatpak', 'rosemary', 'native'] = 'flatpak'
+    runtime: LinuxClientRuntime = LinuxClientRuntime.FLATPAK
 
     @property
     def desktop_id(self) -> str:
@@ -128,7 +129,7 @@ class LinuxClientDescriptor:
         """Resolve the host-visible native or Flatpak paths for this descriptor."""
         environment = os.environ if environ is None else environ
         resolved_home = _home_path(home, environment)
-        if self.runtime == 'native':
+        if self.runtime is LinuxClientRuntime.NATIVE:
             flatpak_root = resolved_home / '.local' / 'share' / self.xdg_namespace
             config_root = resolved_home / '.config' / self.xdg_namespace
             data_root = flatpak_root if self.key == 'cordial' else flatpak_root / 'android' / 'data'
@@ -137,7 +138,7 @@ class LinuxClientDescriptor:
             flatpak_root = resolved_home / '.var' / 'app' / self.app_id
             config_root = flatpak_root / 'config' / self.xdg_namespace
             data_root = flatpak_root / 'data' / self.xdg_namespace
-            if self.key == 'nightcap':
+            if self.key is LinuxClientKey.NIGHTCAP:
                 data_root = data_root / 'android' / 'data'
             cache_root = flatpak_root / 'cache' / self.xdg_namespace
         return LinuxClientPaths(
@@ -150,9 +151,9 @@ class LinuxClientDescriptor:
             config_file=config_root / self.config_filename,
             resource_roots=(
                 (data_root.parent.parent / 'asset_overlay',)
-                if self.key == 'nightcap'
+                if self.key is LinuxClientKey.NIGHTCAP
                 else (config_root / 'overlay',)
-                if self.key == 'cordial'
+                if self.key is LinuxClientKey.CORDIAL
                 else tuple(data_root / relative for relative in self.resource_relative_paths)
             ),
             storage_db=(
@@ -204,7 +205,7 @@ class LinuxClientInstallation:
     stud_command: tuple[str, ...] = ()
 
     @property
-    def key(self) -> str:
+    def key(self) -> LinuxClientKey:
         return self.client.key
 
     @property
@@ -222,7 +223,7 @@ class LinuxClientInstallation:
     def launch_command(  # ruff: ignore[too-many-return-statements]
         self, uri: str | None = None, *, require_inherited_environment: bool = False
     ) -> list[str] | None:
-        if self.client.runtime == 'rosemary':
+        if self.client.runtime is LinuxClientRuntime.ROSEMARY:
             if self.stud_managed:
                 if not self.stud_command:
                     return None
@@ -247,7 +248,7 @@ class LinuxClientInstallation:
             if self.executable is None or self.app_bundle is None:
                 return None
             command = [str(self.executable), 'run', str(self.app_bundle)]
-        elif self.client.runtime == 'native':
+        elif self.client.runtime is LinuxClientRuntime.NATIVE:
             if self.executable is None:
                 return None
             command = [str(self.executable)]
@@ -256,10 +257,10 @@ class LinuxClientInstallation:
                 return None
             command = [str(self.executable), 'run', self.app_id]
         if uri:
-            if self.client.runtime == 'rosemary':
+            if self.client.runtime is LinuxClientRuntime.ROSEMARY:
                 command.extend(('-protocolString', uri))
-            elif self.client.runtime == 'native':
-                if self.key == 'cordial':
+            elif self.client.runtime is LinuxClientRuntime.NATIVE:
+                if self.key is LinuxClientKey.CORDIAL:
                     command.append(uri)
                 else:
                     command.extend(('--launch-uri', uri))
@@ -275,7 +276,7 @@ class LinuxClientInstallation:
 
 
 SOBER_CLIENT = LinuxClientDescriptor(
-    key='sober',
+    key=LinuxClientKey.SOBER,
     display_name='Sober',
     app_id='org.vinegarhq.Sober',
     desktop_ids=('org.vinegarhq.Sober.desktop',),
@@ -302,7 +303,7 @@ SOBER_CLIENT = LinuxClientDescriptor(
 )
 
 MOCKTAIL_CLIENT = LinuxClientDescriptor(
-    key='mocktail',
+    key=LinuxClientKey.MOCKTAIL,
     display_name='Mocktail',
     app_id='space.bigrat.mocktail',
     desktop_ids=('space.bigrat.mocktail.desktop',),
@@ -326,12 +327,12 @@ MOCKTAIL_CLIENT = LinuxClientDescriptor(
         'NO_PROXY',
         'no_proxy',
     ),
-    runtime='native',
+    runtime=LinuxClientRuntime.NATIVE,
 )
 
 
 NIGHTCAP_CLIENT = LinuxClientDescriptor(
-    key='nightcap',
+    key=LinuxClientKey.NIGHTCAP,
     display_name='Nightcap',
     app_id='io.github.CoderDayton.nightcap',
     desktop_ids=('io.github.CoderDayton.nightcap.desktop',),
@@ -347,7 +348,7 @@ NIGHTCAP_CLIENT = LinuxClientDescriptor(
 )
 
 CORDIAL_CLIENT = LinuxClientDescriptor(
-    key='cordial',
+    key=LinuxClientKey.CORDIAL,
     display_name='Cordial',
     app_id='io.github.luohoa97.Cordial',
     desktop_ids=('io.github.luohoa97.Cordial.desktop',),
@@ -364,7 +365,7 @@ CORDIAL_CLIENT = LinuxClientDescriptor(
 
 
 ROSEMARY_CLIENT = LinuxClientDescriptor(
-    key='rosemary',
+    key=LinuxClientKey.ROSEMARY,
     display_name='Rosemary (macOS Roblox)',
     app_id='rosemary',
     desktop_ids=('io.github.frolleks.Nutmeg.desktop',),
@@ -374,7 +375,7 @@ ROSEMARY_CLIENT = LinuxClientDescriptor(
     cgroup_marker='',
     config_filename='',
     resource_relative_paths=(),
-    runtime='rosemary',
+    runtime=LinuxClientRuntime.ROSEMARY,
 )
 
 LINUX_CLIENTS = (SOBER_CLIENT, MOCKTAIL_CLIENT, NIGHTCAP_CLIENT, CORDIAL_CLIENT, ROSEMARY_CLIENT)
@@ -709,9 +710,9 @@ def running_installed_cordial_players(
     installation: LinuxClientInstallation, *, proc_root: Path = Path('/proc')
 ) -> tuple[MocktailSession, ...]:
     """Enumerate engines belonging to this exact native or Flatpak installation."""
-    if installation.key != 'cordial':
+    if installation.key is not LinuxClientKey.CORDIAL:
         return ()
-    if installation.client.runtime == 'flatpak':
+    if installation.client.runtime is LinuxClientRuntime.FLATPAK:
         return running_cordial_players(proc_root=proc_root, flatpak_id=installation.app_id)
     shell = installation.executable
     if shell is None or shell.name != 'cordial-shell':
@@ -1156,7 +1157,7 @@ def detect_installed_clients(
     detected: list[LinuxClientInstallation] = []
     resolved_home = _home_path(home, environment)
     for client in LINUX_CLIENTS:
-        if client.runtime != 'flatpak':
+        if client.runtime is not LinuxClientRuntime.FLATPAK:
             continue
         paths = client.paths(home=home, environ=environment)
         # Flatpak keeps ~/.var/app/<id> data after an uninstall unless the user
@@ -1178,7 +1179,9 @@ def detect_installed_clients(
         if binary.is_file() and os.access(binary, os.X_OK):
             native_nightcap = native_nightcap_desktop(resolved_home, environment)
             native_client = (
-                replace(NIGHTCAP_CLIENT, runtime='native') if native_nightcap else MOCKTAIL_CLIENT
+                replace(NIGHTCAP_CLIENT, runtime=LinuxClientRuntime.NATIVE)
+                if native_nightcap
+                else MOCKTAIL_CLIENT
             )
             if not any(item.key == native_client.key for item in detected):
                 detected.append(
@@ -1190,10 +1193,10 @@ def detect_installed_clients(
                 )
     # The Cordial shell, not cordial-run, is the public CLI/deep-link entry
     cordial_shell = find_executable('cordial-shell')
-    if cordial_shell and not any(item.key == 'cordial' for item in detected):
+    if cordial_shell and not any(item.key is LinuxClientKey.CORDIAL for item in detected):
         shell = Path(cordial_shell)
         if shell.is_file() and os.access(shell, os.X_OK):
-            native = replace(CORDIAL_CLIENT, runtime='native')
+            native = replace(CORDIAL_CLIENT, runtime=LinuxClientRuntime.NATIVE)
             detected.append(
                 LinuxClientInstallation(
                     client=native,
@@ -1306,7 +1309,10 @@ def select_linux_client(
             proc_root=proc_root,
         )
     )
-    by_key = {installation.key: installation for installation in installations}
+    # Keyed by plain strings since selections and start ticks arrive as text
+    by_key: dict[str, LinuxClientInstallation] = {
+        installation.key: installation for installation in installations
+    }
     if normalized != 'auto':
         return by_key.get(normalized)
     if len(installations) <= 1:
@@ -1317,64 +1323,73 @@ def select_linux_client(
         home, os.environ if environ is None else environ
     ) == _home_path(None, os.environ)
     if running_client_starts is None and (current_home or proc_root != Path('/proc')):
-        if 'rosemary' in by_key:
-            rosemary_bundle = by_key['rosemary'].app_bundle
+        if LinuxClientKey.ROSEMARY in by_key:
+            rosemary_bundle = by_key[LinuxClientKey.ROSEMARY].app_bundle
             rosemary_sessions = tuple(
                 session
                 for session in running_rosemary_players(proc_root=proc_root)
                 if rosemary_bundle is None or session.bundle == rosemary_bundle
             )
             if rosemary_sessions:
-                starts['rosemary'] = max(session.start_ticks for session in rosemary_sessions)
-        for key in ('mocktail', 'nightcap'):
+                starts[LinuxClientKey.ROSEMARY] = max(
+                    session.start_ticks for session in rosemary_sessions
+                )
+        for key in (LinuxClientKey.MOCKTAIL, LinuxClientKey.NIGHTCAP):
             if key not in by_key:
                 continue
             installation = by_key[key]
             sessions = running_mocktail_players(
                 proc_root=proc_root,
                 executable=installation.executable
-                if installation.client.runtime == 'native'
+                if installation.client.runtime is LinuxClientRuntime.NATIVE
                 else None,
                 flatpak_id=installation.app_id
-                if installation.client.runtime == 'flatpak'
+                if installation.client.runtime is LinuxClientRuntime.FLATPAK
                 else None,
             )
             launchers = running_community_launchers(
                 'mocktail',
                 proc_root=proc_root,
                 executable=installation.executable
-                if installation.client.runtime == 'native'
+                if installation.client.runtime is LinuxClientRuntime.NATIVE
                 else None,
                 flatpak_id=installation.app_id
-                if installation.client.runtime == 'flatpak'
+                if installation.client.runtime is LinuxClientRuntime.FLATPAK
                 else None,
             )
             if sessions or launchers:
                 starts[key] = max(session.start_ticks for session in (*sessions, *launchers))
-        if 'cordial' in by_key:
-            installation = by_key['cordial']
+        if LinuxClientKey.CORDIAL in by_key:
+            installation = by_key[LinuxClientKey.CORDIAL]
             sessions = running_installed_cordial_players(installation, proc_root=proc_root)
             launchers = running_community_launchers(
                 'cordial-shell',
                 proc_root=proc_root,
                 executable=installation.executable
-                if installation.client.runtime == 'native'
+                if installation.client.runtime is LinuxClientRuntime.NATIVE
                 else None,
                 flatpak_id=installation.app_id
-                if installation.client.runtime == 'flatpak'
+                if installation.client.runtime is LinuxClientRuntime.FLATPAK
                 else None,
             )
             if sessions or launchers:
-                starts['cordial'] = max(session.start_ticks for session in (*sessions, *launchers))
-        if 'sober' in by_key:
+                starts[LinuxClientKey.CORDIAL] = max(
+                    session.start_ticks for session in (*sessions, *launchers)
+                )
+        if LinuxClientKey.SOBER in by_key:
             # The native Sober window runs before its Android Main process starts
             # It still represents the most recently opened Roblox client
             sober_sessions = _running_sober_sessions(proc_root=proc_root, launcher=None)
             if sober_sessions:
-                starts['sober'] = max(session.start_ticks for session in sober_sessions)
+                starts[LinuxClientKey.SOBER] = max(
+                    session.start_ticks for session in sober_sessions
+                )
     # Preserve the existing explicit process-presence overrides for callers
     # which cannot supply start ticks
-    for key, override in (('rosemary', rosemary_running), ('mocktail', mocktail_running)):
+    for key, override in (
+        (LinuxClientKey.ROSEMARY, rosemary_running),
+        (LinuxClientKey.MOCKTAIL, mocktail_running),
+    ):
         if override is True:
             starts.setdefault(key, 0)
         elif override is False:

@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import argparse
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
+
+from fleasion.config.types import ProxyDebugMode
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
-
-
-type ProxyDebugMode = Literal['a', 'b', 'c', 'd', 'e', 'full']
 
 
 class ApplicationArguments(argparse.Namespace):
@@ -60,7 +59,8 @@ def parse_application_args(arguments: Sequence[str] | None = None) -> Applicatio
     )
     parser.add_argument(
         '--proxy-debug-mode',
-        choices=['a', 'b', 'c', 'd', 'e', 'full'],
+        type=ProxyDebugMode,
+        choices=list(ProxyDebugMode),
         help=argparse.SUPPRESS,
     )
     parser.add_argument('--fleasion-user-localappdata', help=argparse.SUPPRESS)

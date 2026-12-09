@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
+from fleasion.config.types import ProxyMode
 from fleasion.utils import (
     macos_rosemary_diagnostics,
     macos_rosemary_gate,
@@ -629,7 +630,7 @@ def launch_managed(
         config_manager.macos_rosemary_enabled = True
     proxy_url: str | None = None
     managed_hosts = bool(
-        config_manager.proxy_features_enabled and config_manager.proxy_mode == 'hosts'
+        config_manager.proxy_features_enabled and config_manager.proxy_mode is ProxyMode.HOSTS
     )
     hosts_generation: int | None = None
     if config_manager.proxy_features_enabled:

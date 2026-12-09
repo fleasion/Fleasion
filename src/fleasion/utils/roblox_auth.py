@@ -24,6 +24,8 @@ import cramjam
 from cryptography.fernet import Fernet, InvalidToken
 lazy import requests
 
+from fleasion.utils.linux_client_keys import LinuxClientKey
+
 from .json_types import JsonObject, as_json_object
 from .linux_clients import (
     MOCKTAIL_CLIENT,
@@ -828,7 +830,7 @@ def _parse_rosemary_cookie_tsv(payload: bytes) -> str | None:
 class RosemaryLocalAuthProvider:
     """Read-only access to Nutmeg's isolated macOS Player cookie store."""
 
-    client_key = 'rosemary'
+    client_key = LinuxClientKey.ROSEMARY
     source_name = 'Rosemary'
 
     def cookie_path(self, installation: LinuxClientInstallation) -> Path:

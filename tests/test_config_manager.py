@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from fleasion.utils import linux_clients
+from fleasion.config.types import ProxyMode
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _MANAGER_PATH = _REPO_ROOT / 'src' / 'fleasion' / 'config' / 'manager.py'
@@ -215,7 +216,7 @@ class ConfigManagerEncodingTests(unittest.TestCase):
             manager = config_manager_module.ConfigManager()
             self.assertEqual(manager.proxy_mode, 'env')
 
-            manager.proxy_mode = 'hosts'
+            manager.proxy_mode = ProxyMode.HOSTS
             self.assertEqual(manager.proxy_mode, 'hosts')
 
             manager.proxy_mode = 'invalid'

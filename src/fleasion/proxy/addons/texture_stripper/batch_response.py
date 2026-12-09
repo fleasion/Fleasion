@@ -17,6 +17,7 @@ from fleasion.utils import log_buffer
 from fleasion.utils.json_types import as_json_object
 
 from . import entries, textures
+from .routes import RouteAction
 from .synthetic import DEFAULT_CDN_HOST, synthetic_cdn_path, trusted_cdn_host
 
 if TYPE_CHECKING:
@@ -183,7 +184,7 @@ class BatchResponse:
             )
         elif cdn_key is not None:
             target = self.cdn[cdn_key]
-            if not self._issue_synthetic(item, 'cdn', target, request, map_index):
+            if not self._issue_synthetic(item, RouteAction.CDN, target, request, map_index):
                 self._routes.cdn_redirects.update(dict.fromkeys(base_urls, target))
             log_buffer.log(
                 'CDN', f'Will redirect {base_urls[0][:60]}... (key={cdn_key}, slot={map_index})'
@@ -197,7 +198,7 @@ class BatchResponse:
         local_path: str,
         map_index: int,
     ) -> None:
-        if not self._issue_synthetic(item, 'local', local_path, request, map_index):
+        if not self._issue_synthetic(item, RouteAction.LOCAL, local_path, request, map_index):
             self._routes.local_redirects.update(dict.fromkeys(base_urls, local_path))
 
     #
@@ -207,7 +208,7 @@ class BatchResponse:
     def _issue_synthetic(
         self,
         item: JsonObject,
-        kind: str,
+        kind: RouteAction,
         target: str,
         request: JsonObject,
         map_index: int | None,
@@ -216,7 +217,7 @@ class BatchResponse:
         if not self._synthetic:
             return False
         locations = batch_response_locations(item)
-        if len(locations) != 1 or kind not in {'local', 'cdn'}:
+        if len(locations) != 1 or kind not in {RouteAction.LOCAL, RouteAction.CDN}:
             return False
         host = trusted_cdn_host(locations[0])
         if host is None:
@@ -258,7 +259,7 @@ class BatchResponse:
         and never forward the source error.
         """
         pending = self._routes.pending.get(pending_key)
-        if pending is None or pending[0] not in {'local', 'cdn'}:
+        if pending is None or pending[0] not in {RouteAction.LOCAL, RouteAction.CDN}:
             return False
         errors = item.get('errors')
         if not isinstance(errors, list) or not any(isinstance(error, dict) for error in errors):

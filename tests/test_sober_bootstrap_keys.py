@@ -9,6 +9,7 @@ import pytest
 
 from fleasion.proxy.splice_keys import KeyProvider
 from fleasion.utils import platform_linux, sober_bootstrap_keys
+from fleasion.utils.linux_client_keys import LinuxClientKey
 
 
 def _flatpak_path(_name: str) -> str:
@@ -100,7 +101,7 @@ def test_platform_sober_native_keylog_arm_restore_and_crash_recovery(
 
     monkeypatch.setattr(platform_linux, '_standard_user_run', fake_run)
     assert platform_linux.set_linux_client_env_proxy_override(
-        'http://127.0.0.1:58443', client_key='sober', sober_native_keylog=True
+        'http://127.0.0.1:58443', client_key=LinuxClientKey.SOBER, sober_native_keylog=True
     )
     assert keylog.stat().st_mode & 0o777 == 0o600
     assert marker.exists()
@@ -136,13 +137,13 @@ def test_platform_reuses_existing_sober_keylog_without_changing_ownership(
 
     monkeypatch.setattr(platform_linux, '_standard_user_run', fake_run)
     assert platform_linux.set_linux_client_env_proxy_override(
-        'http://127.0.0.1:58443', client_key='sober', sober_native_keylog=True
+        'http://127.0.0.1:58443', client_key=LinuxClientKey.SOBER, sober_native_keylog=True
     )
     assert f'--env=SSLKEYLOGFILE={keylog}' in calls[1]
     assert keylog.read_bytes() == previous_bytes
     assert keylog.stat().st_mode & 0o777 == 0o644
     assert not marker.exists()
-    assert platform_linux.clear_linux_client_env_proxy_override(client_key='sober')
+    assert platform_linux.clear_linux_client_env_proxy_override(client_key=LinuxClientKey.SOBER)
     assert keylog.read_bytes() == previous_bytes
     assert not marker.exists()
     assert not owner_state.exists()
@@ -167,7 +168,7 @@ def test_existing_sober_keylog_requires_matching_override_and_secure_parent(
 
     monkeypatch.setattr(platform_linux, '_standard_user_run', different_override)
     assert not platform_linux.set_linux_client_env_proxy_override(
-        'http://127.0.0.1:58443', client_key='sober', sober_native_keylog=True
+        'http://127.0.0.1:58443', client_key=LinuxClientKey.SOBER, sober_native_keylog=True
     )
     assert keylog.read_text(encoding='ascii') == 'existing-user-log\n'
     assert not marker.exists()
@@ -198,7 +199,7 @@ def test_platform_sober_keylog_override_failure_cleans_private_file(
 
     monkeypatch.setattr(platform_linux, '_standard_user_run', fake_run)
     assert not platform_linux.set_linux_client_env_proxy_override(
-        'http://127.0.0.1:58443', client_key='sober', sober_native_keylog=True
+        'http://127.0.0.1:58443', client_key=LinuxClientKey.SOBER, sober_native_keylog=True
     )
     assert not keylog.exists()
     assert not marker.exists()
@@ -223,7 +224,7 @@ def test_native_keylog_splice_provider_reads_bootstrap_and_android_sources(
         return {android: {label: bytes.fromhex('d4' * 32)}}, None
 
     monkeypatch.setattr(splice_keys, 'scan_sober', read_android)
-    provider = KeyProvider(linux_client_key='sober', sober_native_keylog=path)
+    provider = KeyProvider(linux_client_key=LinuxClientKey.SOBER, sober_native_keylog=path)
     assert provider._read(native)[native][label] == bytes.fromhex('c3' * 32)  # pyright: ignore[reportPrivateUsage]
     assert calls == []
     assert provider._read(android)[android][label] == bytes.fromhex('d4' * 32)  # pyright: ignore[reportPrivateUsage]

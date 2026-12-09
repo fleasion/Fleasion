@@ -8,13 +8,14 @@ import threading
 import pytest
 
 from fleasion.proxy.splice_keys import KeyProvider, MAX_PENDING_SCANS
+from fleasion.utils.linux_client_keys import LinuxClientKey
 
 _LABEL = 'CLIENT_TRAFFIC_SECRET_0'
 
 
 def test_timeout_cancels_scan_waiting_for_a_slot(monkeypatch: pytest.MonkeyPatch) -> None:
     async def run() -> None:
-        provider = KeyProvider(linux_client_key='rosemary')
+        provider = KeyProvider(linux_client_key=LinuxClientKey.ROSEMARY)
         setattr(provider, '_scan_slots', asyncio.Semaphore(1))
         entered = threading.Event()
         release = threading.Event()
@@ -48,7 +49,7 @@ def test_timeout_cancels_scan_waiting_for_a_slot(monkeypatch: pytest.MonkeyPatch
 
 def test_one_timeout_does_not_cancel_another_waiter(monkeypatch: pytest.MonkeyPatch) -> None:
     async def run() -> None:
-        provider = KeyProvider(linux_client_key='rosemary')
+        provider = KeyProvider(linux_client_key=LinuxClientKey.ROSEMARY)
         setattr(provider, '_scan_slots', asyncio.Semaphore(1))
         entered = threading.Event()
         release = threading.Event()
@@ -84,7 +85,7 @@ def test_one_timeout_does_not_cancel_another_waiter(monkeypatch: pytest.MonkeyPa
 
 def test_scan_queue_is_bounded_even_during_bursts(monkeypatch: pytest.MonkeyPatch) -> None:
     async def run() -> None:
-        provider = KeyProvider(linux_client_key='rosemary')
+        provider = KeyProvider(linux_client_key=LinuxClientKey.ROSEMARY)
         setattr(provider, '_scan_slots', asyncio.Semaphore(1))
         running = threading.Event()
         release = threading.Event()
@@ -118,7 +119,7 @@ def test_replacement_waiter_does_not_inherit_cancelled_queued_scan(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     async def run() -> None:
-        provider = KeyProvider(linux_client_key='rosemary')
+        provider = KeyProvider(linux_client_key=LinuxClientKey.ROSEMARY)
         setattr(provider, '_scan_slots', asyncio.Semaphore(1))
         entered = threading.Event()
         release = threading.Event()

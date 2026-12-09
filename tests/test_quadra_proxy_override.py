@@ -17,6 +17,7 @@ from fleasion.utils.linux_clients import (
     detect_installed_clients,
     rosemary_guest_home,
 )
+from fleasion.utils.linux_client_keys import LinuxClientKey
 
 PROXY_A = 'http://127.0.0.1:58443'
 PROXY_B = 'http://127.0.0.1:58444'
@@ -235,11 +236,11 @@ def test_quadra_env_proxy_arms_quadra_without_writing_nutmeg(
     monkeypatch.setattr(platform_linux, '_active_linux_proxy_client_key', None)
     monkeypatch.setattr(platform_linux, '_active_rosemary_proxy_url', None)
     original = _settings(config)
-    assert platform_linux.set_linux_client_env_proxy_override(PROXY_A, client_key='rosemary')
+    assert platform_linux.set_linux_client_env_proxy_override(PROXY_A, client_key=LinuxClientKey.ROSEMARY)
     assert _variables(config)[-1]['name'] == 'ROSEMARY_ENVIRON'
     assert platform_linux._active_rosemary_proxy_url == PROXY_A  # pyright: ignore[reportPrivateUsage]
     assert not nutmeg_config.exists()
-    assert platform_linux.clear_linux_client_env_proxy_override(client_key='rosemary')
+    assert platform_linux.clear_linux_client_env_proxy_override(client_key=LinuxClientKey.ROSEMARY)
     assert _settings(config) == original
     assert not state.exists()
 

@@ -16,6 +16,7 @@ from fleasion.utils.linux_clients import (
     running_rosemary_players,
     select_linux_client,
 )
+from fleasion.utils.linux_client_keys import LinuxClientKey
 
 if TYPE_CHECKING:
     import pytest
@@ -184,7 +185,7 @@ def test_native_proxy_environment_and_launch_are_scoped(monkeypatch: pytest.Monk
     assert 'HTTPS_PROXY' in applied['extra_env']['ROSEMARY_ENVIRON'].splitlines()
     assert platform_linux.launch_as_standard_user(str(bundle / 'Contents/MacOS/RobloxPlayer'))
     assert launches[1][0] == [str(binary), 'run', str(bundle)]
-    assert platform_linux.clear_linux_client_env_proxy_override(client_key='rosemary')
+    assert platform_linux.clear_linux_client_env_proxy_override(client_key=LinuxClientKey.ROSEMARY)
     assert json.loads(config_path.read_text(encoding='utf-8'))['extra_env'] == {}
     assert not (tmp_path / 'proxy-state.json').exists()
     assert platform_linux.launch_as_standard_user('rosemary')

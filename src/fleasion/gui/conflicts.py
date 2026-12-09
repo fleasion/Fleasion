@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from itertools import chain, combinations
-from typing import TYPE_CHECKING, Final, Literal, Protocol, override
+from typing import TYPE_CHECKING, Final, Protocol, override
 
 from PySide6.QtCore import QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QPen
@@ -34,7 +34,9 @@ from fleasion.config.manager import (
     VIRTUAL_ANIMATION_KEYS,
     replacement_rule_claims,
 )
+from fleasion.config.types import ReplacementMode as Mode
 from fleasion.localization import tr
+from fleasion.utils.rig import VIRTUAL_ANIMATION_RIGS, Rig
 from fleasion.widgets.state_motion import HOVER, level
 from fleasion.widgets.text import tone_color
 
@@ -43,12 +45,10 @@ if TYPE_CHECKING:
 
     from PySide6.QtGui import QPaintEvent
 
-    from fleasion.config.types import ReplacementMode as Mode, ReplacementsSignature as Signature
+    from fleasion.config.types import ReplacementsSignature as Signature
     from fleasion.utils.json_types import JsonObject as Rule
 
-type AnimationRig = Literal['R6', 'R15', 'unknown']
-
-_RANK: Final[dict[Mode, int]] = {'remove': 0, 'id': 1, 'cdn': 2, 'local': 3}
+_RANK: Final[dict[Mode, int]] = {Mode.REMOVE: 0, Mode.ID: 1, Mode.CDN: 2, Mode.LOCAL: 3}
 _REFRESH_MS: Final = 1500
 _BADGE_RADIUS: Final = 8.0
 
@@ -94,18 +94,19 @@ class Conflict:
 
 def rule_mode(rule: Rule) -> Mode:
     """Effective mode, treating an empty target as a removal like the proxy does."""
-    mode = str(rule.get('mode', 'id'))
+    mode = str(rule.get('mode', Mode.ID))
     if 'remove' in rule and 'mode' not in rule:
-        mode = 'remove' if rule.get('remove') else 'id'
+        mode = Mode.REMOVE if rule.get('remove') else Mode.ID
     empty_target = (
-        (mode == 'cdn' and not rule.get('cdn_url'))
-        or (mode == 'local' and not rule.get('local_path'))
-        or (mode == 'id' and rule.get('with_id') is None)
+        (mode == Mode.CDN and not rule.get('cdn_url'))
+        or (mode == Mode.LOCAL and not rule.get('local_path'))
+        or (mode == Mode.ID and rule.get('with_id') is None)
     )
     if empty_target:
-        return 'remove'
-    known: dict[str, Mode] = {'remove': 'remove', 'id': 'id', 'cdn': 'cdn', 'local': 'local'}
-    return known.get(mode, 'id')
+        return Mode.REMOVE
+
+    # Unknown modes count as ID rules, the proxy's default
+    return Mode(mode) if mode in Mode else Mode.ID
 
 
 @dataclass(frozen=True)
@@ -115,7 +116,7 @@ class _RequestScope:
     asset_id: int | None = None
     asset_types: frozenset[int] | None = None
     texpack_slot: int | None = None
-    animation_rigs: frozenset[AnimationRig] | None = None
+    animation_rigs: frozenset[Rig] | None = None
 
     def overlaps(self, other: _RequestScope) -> bool:
         """Whether one request can satisfy both matching-key constraints."""
@@ -147,12 +148,7 @@ def _request_scope(key: str) -> _RequestScope | None:
     not that the request has no type or TexturePack slot.
     """
     if key in VIRTUAL_ANIMATION_KEYS:
-        rigs: dict[str, AnimationRig] = {
-            'R6Animation': 'R6',
-            'R15Animation': 'R15',
-            'NonPlayerAnimation': 'unknown',
-        }
-        rig = rigs[key]
+        rig = VIRTUAL_ANIMATION_RIGS[key]
         return _RequestScope(asset_types=ANIMATION_TYPE_KEYS, animation_rigs=frozenset({rig}))
     if key.isdigit():
         value = int(key)

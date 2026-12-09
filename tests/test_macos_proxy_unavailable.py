@@ -24,6 +24,7 @@ from fleasion.proxy.system import host_os
 from fleasion.proxy import splice_keys
 from fleasion.utils import macos_rosemary_gate
 from fleasion.utils import macos_rosemary_launcher as managed_launcher
+from fleasion.config.types import ProxyMode
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -140,7 +141,7 @@ def test_macos_skips_obsolete_env_proxy_migration(
     with monkeypatch.context() as macos:
         macos.setattr(config_module.sys, 'platform', 'darwin')
         config = config_module.ConfigManager()
-        config.proxy_mode = 'hosts'
+        config.proxy_mode = ProxyMode.HOSTS
         assert config.env_proxy_migration_v1_complete is False
 
         assert prepare_env_proxy_migration(config) is False
@@ -155,7 +156,7 @@ def test_env_proxy_migration_persists_silently_and_preserves_later_choice(
         linux.setattr(config_module.sys, 'platform', 'linux')
         config = config_module.ConfigManager()
         config.first_time_setup_complete = True
-        config.proxy_mode = 'hosts'
+        config.proxy_mode = ProxyMode.HOSTS
 
         assert prepare_env_proxy_migration(config) is True
         assert config.proxy_mode == 'env'
@@ -165,7 +166,7 @@ def test_env_proxy_migration_persists_silently_and_preserves_later_choice(
         assert reloaded.proxy_mode == 'env'
         assert reloaded.env_proxy_migration_v1_complete is True
 
-        reloaded.proxy_mode = 'hosts'
+        reloaded.proxy_mode = ProxyMode.HOSTS
         assert prepare_env_proxy_migration(reloaded) is False
         assert config_module.ConfigManager().proxy_mode == 'hosts'
 

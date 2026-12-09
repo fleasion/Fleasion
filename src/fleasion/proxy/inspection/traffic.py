@@ -7,6 +7,8 @@ import threading
 import time
 from typing import TYPE_CHECKING
 
+from fleasion.proxy.types import Direction, InterceptAction
+
 from .pending import PendingIntercept
 from .preview import format_message, rebuild_edited_message
 
@@ -32,7 +34,7 @@ class TrafficInspector:
         self._next_id = 0
         self._match_text = ''
         self._pending_lock = threading.Lock()
-        self._pending: dict[tuple[int, str], PendingIntercept] = {}
+        self._pending: dict[tuple[int, Direction], PendingIntercept] = {}
 
     #
     # Request log
@@ -108,7 +110,7 @@ class TrafficInspector:
         text = self._match_text
         return bool(text) and (text in host.lower() or text in path.lower())
 
-    def hold(self, entry: ProxyRequestLogEntry, stage: str, data: bytes) -> PendingIntercept:
+    def hold(self, entry: ProxyRequestLogEntry, stage: Direction, data: bytes) -> PendingIntercept:
         """Hold *data* for *entry* until ``submit`` is called for it."""
         pending = PendingIntercept(entry['id'], stage, data)
         with self._pending_lock:
@@ -117,26 +119,30 @@ class TrafficInspector:
         entry['was_intercepted'] = True
         return pending
 
-    def release(self, entry: ProxyRequestLogEntry, stage: str) -> None:
+    def release(self, entry: ProxyRequestLogEntry, stage: Direction) -> None:
         """Forget a held stage once the proxy has acted on the decision."""
         with self._pending_lock:
             self._pending.pop((entry['id'], stage), None)
         if entry.get('pending_stage') == stage:
             entry['pending_stage'] = None
 
-    def held(self) -> list[tuple[int, str]]:
+    def held(self) -> list[tuple[int, Direction]]:
         """Return the (entry id, stage) pairs currently awaiting a decision."""
         with self._pending_lock:
             return list(self._pending)
 
-    def held_data(self, entry_id: int, stage: str) -> bytes | None:
+    def held_data(self, entry_id: int, stage: Direction) -> bytes | None:
         """Return the bytes currently held for a stage, edits included."""
         with self._pending_lock:
             pending = self._pending.get((entry_id, stage))
         return bytes(pending.data) if pending is not None else None
 
     def submit(
-        self, entry_id: int, stage: str, action: str, edited_text: str | None = None
+        self,
+        entry_id: int,
+        stage: Direction,
+        action: InterceptAction,
+        edited_text: str | None = None,
     ) -> bool:
         """Resolve a held stage with *action*, sending *edited_text* instead when given.
 
@@ -160,5 +166,5 @@ class TrafficInspector:
             held = list(self._pending.values())
             self._pending.clear()
         for pending in held:
-            pending.action = 'drop'
+            pending.action = InterceptAction.DROP
             pending.event.set()

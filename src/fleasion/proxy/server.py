@@ -46,6 +46,8 @@ if TYPE_CHECKING:
     from concurrent.futures import Executor
     from pathlib import Path
 
+    from fleasion.utils.linux_client_keys import LinuxClientKey
+
     from .addons.cache_scraper import CacheScraper
     from .addons.custom_fflags import CustomFFlagModifier
     from .addons.texture_stripper import TextureStripper
@@ -114,7 +116,7 @@ class FleasionProxy:
         intercept_excluded_hosts: Iterable[str] | None = None,
         auto_replace_rules: Iterable[AutoReplaceRule] | None = None,
         tls_splice: bool = False,
-        splice_client_key: str | None = None,
+        splice_client_key: LinuxClientKey | None = None,
     ) -> None:
         if default_cert is None and not tls_splice:
             msg = 'default_cert is required'
@@ -339,7 +341,7 @@ class FleasionProxy:
     # TLS splice
     #
 
-    def switch_splice_linux_client(self, client_key: str) -> bool:
+    def switch_splice_linux_client(self, client_key: LinuxClientKey) -> bool:
         """Read splice keys from another Linux client without restarting the listener."""
         return self.splice.switch_client(client_key)
 

@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
-import sys
 import threading
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from fleasion.config.types import ProxyMode
+from fleasion.proxy.system import host_os
+from fleasion.utils.linux_client_keys import (
+    SOBER_SESSION_IDENTITY,
+    LinuxClientKey,
+    RosemaryProxyStatus,
+)
 from fleasion.utils.logging import log_buffer
 lazy from fleasion.utils import platform_linux, platform_windows
 
@@ -155,7 +161,7 @@ class EnvProxyLifecycleController:
             not self._shutting_down
             and not self._cancel_event.is_set()
             and self._config.proxy_features_enabled
-            and self._config.proxy_mode == 'env'
+            and self._config.proxy_mode is ProxyMode.ENV
         )
 
     def _prepare_custom_fflags_for_relaunch(self) -> None:
@@ -247,7 +253,7 @@ class EnvProxyLifecycleController:
         prepared = self._proxy_master.ensure_env_proxy_roblox_ca(
             Path(current_exe),
             settle=(
-                sys.platform != 'win32' and not player_already_stopped and self._is_player_running()
+                not host_os.IS_WINDOWS and not player_already_stopped and self._is_player_running()
             ),
         )
         if not prepared.get('success'):
@@ -326,7 +332,7 @@ class EnvProxyLifecycleController:
             return False
 
         prepared = self._proxy_master.ensure_env_proxy_roblox_ca(
-            Path(current_exe), settle=sys.platform != 'win32' and self._is_player_running()
+            Path(current_exe), settle=not host_os.IS_WINDOWS and self._is_player_running()
         )
         if not prepared.get('success'):
             log_buffer.log(
@@ -339,11 +345,11 @@ class EnvProxyLifecycleController:
         if not self._enabled():
             return False
 
-        if sys.platform.startswith('linux') and self._proxy_master.linux_client.key == 'rosemary':
+        if host_os.IS_LINUX and self._proxy_master.linux_client.key is LinuxClientKey.ROSEMARY:
             status = platform_linux.running_rosemary_proxy_status(
                 self._proxy_master.roblox_env_proxy_url()
             )
-            if status != 'configured':
+            if status is not RosemaryProxyStatus.CONFIGURED:
                 return self._relaunch_unproxied_rosemary(current_exe, status)
 
         self._mark_owned(owned=True)
@@ -366,10 +372,10 @@ class EnvProxyLifecycleController:
         gdk_repair_relaunch = _is_gdk_repair_path(Path(current_exe))
         return self._monitor_owned_player(Path(current_exe), relaunch_on_repair=gdk_repair_relaunch)
 
-    def _relaunch_unproxied_rosemary(self, current_exe: Path, status: str) -> bool:
+    def _relaunch_unproxied_rosemary(self, current_exe: Path, status: RosemaryProxyStatus) -> bool:
         self._mark_owned(owned=False)
         identity = self._get_player_identity()
-        if status != 'missing' or identity is None or not self._enabled():
+        if status is not RosemaryProxyStatus.MISSING or identity is None or not self._enabled():
             log_buffer.log(
                 'Launcher', f'Rosemary Env Proxy routing could not be verified ({status})'
             )
@@ -486,7 +492,10 @@ class EnvProxyLifecycleController:
             # launcher/engine detection gap can clear its adoption token
             # Only reclaim a scope that sent verified decrypted proxy traffic
             verified_identity = self._proxy_master.verified_sober_session_identity()
-            if current_identity[0] == 'sober-session' and current_identity == verified_identity:
+            if (
+                current_identity[0] == SOBER_SESSION_IDENTITY
+                and current_identity == verified_identity
+            ):
                 owned_identity = current_identity
                 log_buffer.log(
                     'Launcher',

@@ -55,6 +55,7 @@ from fleasion.app.elevation import (
 from fleasion.app.linux_client_mismatch import LinuxClientMismatchWatcher
 from fleasion.app.restart import restart_fleasion_normally
 from fleasion.appearance import ACCENT_KEYS, COLOR_MODES, STYLES
+from fleasion.config.types import ProxyMode
 from fleasion.gui import (
     AboutWindow,
     DeleteCacheWindow,
@@ -691,7 +692,7 @@ class SystemTray:
         enabled = self.config_manager.proxy_features_enabled
 
         if enabled:
-            if self.config_manager.proxy_mode == 'env':
+            if self.config_manager.proxy_mode is ProxyMode.ENV:
                 # Env Proxy binds only a loopback high port. Any protected
                 # macOS cacert.pem fallback is requested only if direct patching fails.
                 self.proxy_master.start()
@@ -1295,7 +1296,7 @@ class SystemTray:
         """
         lifecycle = self.roblox_monitor.env_lifecycle if self.roblox_monitor is not None else None
         preserve_player = bool(
-            self.config_manager.proxy_mode == 'env'
+            self.config_manager.proxy_mode is ProxyMode.ENV
             and lifecycle is not None
             and lifecycle.owns_player
             and self.roblox_monitor is not None
@@ -1303,7 +1304,7 @@ class SystemTray:
         )
         requires_admin = bool(
             sys.platform == 'win32'
-            and self.config_manager.proxy_mode != 'env'
+            and self.config_manager.proxy_mode is not ProxyMode.ENV
             and not _app_is_admin()
         )
         try:

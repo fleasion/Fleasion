@@ -11,6 +11,7 @@ from PySide6.QtCore import QItemSelectionModel, Qt
 from PySide6.QtWidgets import QApplication
 
 from fleasion.gui.proxy_tab import ProxyTrafficTab
+from fleasion.proxy.types import Direction
 
 if TYPE_CHECKING:
     from fleasion.gui.proxy_tab import ProxyTrafficSource
@@ -169,7 +170,7 @@ def test_hidden_traffic_update_preserves_selected_request_edits() -> None:
         tab.ui.trafficTable.selectRow(0)
         tab.ui.requestText.setPlainText('edited request')
         tab.hide()
-        source.entries[0]['pending_stage'] = 'response'
+        source.entries[0]['pending_stage'] = Direction.RESPONSE
         source.entries[0]['status'] = 200
         source.entries[0]['response_raw'] = b'HTTP/1.1 200 OK\r\n\r\n'
         tab._refresh_traffic()  # pyright: ignore[reportPrivateUsage]

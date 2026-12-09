@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import json
+from http import HTTPMethod
 from typing import TYPE_CHECKING
 
-from fleasion.proxy.addons.texture_stripper import REMOVED_ASSET_ERROR
+from fleasion.proxy.addons.texture_stripper import REMOVED_ASSET_ERROR, RouteAction
 from fleasion.proxy.asset_delivery import (
     direct_asset_id,
     is_asset_prewarm_path,
@@ -22,6 +23,7 @@ from .asset_batch import is_batch_request
 from .base import SessionFeature
 
 if TYPE_CHECKING:
+    from fleasion.proxy.addons.texture_stripper import DirectAction
     from fleasion.proxy.session.exchange import Exchange, UpstreamResponse
 
 _REMOVED_ASSET_BODY = json.dumps({'errors': [REMOVED_ASSET_ERROR]}, separators=(',', ':')).encode()
@@ -36,7 +38,7 @@ class DirectAssets(SessionFeature):
     """
 
     # What the current exchange needs once its response arrives
-    _route: tuple[str, str] | None = None
+    _route: DirectAction | None = None
     _id_rewritten = False
     _filters_prewarm = False
 
@@ -53,14 +55,14 @@ class DirectAssets(SessionFeature):
         unbatched = not is_batch_request(exchange)
         if (
             unbatched
-            and method in {'GET', 'HEAD'}
+            and method in {HTTPMethod.GET, HTTPMethod.HEAD}
             and is_direct_asset_path(path)
             and not exchange.had_trailers
         ):
             action = stripper.direct_asset_action(path, exchange.replacements)
 
             # A removed asset is answered locally, as if Roblox had none
-            if action is not None and action[0] == 'remove':
+            if action is not None and action[0] is RouteAction.REMOVE:
                 self.proxy.note_asset_traffic()
                 stripper.log_removals([direct_asset_id(path) or '?'], unbatched=True)
                 return await self.context.answer(local_response(404, _REMOVED_ASSET_BODY))
@@ -70,7 +72,7 @@ class DirectAssets(SessionFeature):
 
         self._filters_prewarm = (
             unbatched
-            and method == 'POST'
+            and method == HTTPMethod.POST
             and is_asset_prewarm_path(path)
             and (any(exchange.replacements) or stripper.has_filtered_replacements())
         )
@@ -134,9 +136,7 @@ class DirectAssets(SessionFeature):
             response.headers.get(b'content-type', b'').decode('ascii', errors='replace'),
         )
 
-    def _reroute(
-        self, exchange: Exchange, response: UpstreamResponse, route: tuple[str, str]
-    ) -> None:
+    def _reroute(self, exchange: Exchange, response: UpstreamResponse, route: DirectAction) -> None:
         location = (
             response.headers.get(b'location', b'').decode('ascii', errors='replace')
             if 300 <= response.status < 400

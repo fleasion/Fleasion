@@ -11,6 +11,7 @@ from PySide6.QtCore import QEvent, QObject, Signal
 from fleasion.app.process_control import (
     send_running_instance_command as _send_running_instance_command,
 )
+from fleasion.config.types import ProxyMode
 from fleasion.proxy.env_lifecycle import EnvProxyLifecycleController
 from fleasion.utils import (
     get_roblox_player_exe_path,
@@ -21,6 +22,7 @@ from fleasion.utils import (
     terminate_roblox,
     wait_for_roblox_exit,
 )
+from fleasion.utils.linux_client_keys import LinuxClientRuntime, RosemaryProxyStatus
 lazy from fleasion.utils import platform_linux, platform_macos, platform_windows
 
 if TYPE_CHECKING:
@@ -104,21 +106,25 @@ def launch_roblox_uri_for_instance(tray: SystemTray, target: str) -> bool:
         stud_proxy_enabled = (
             selected is not None
             and selected.stud_managed
-            and config.proxy_mode == 'env'
+            and config.proxy_mode is ProxyMode.ENV
             and config.proxy_features_enabled
         )
         if stud_proxy_enabled and lifecycle is not None and is_roblox_running():
             proxy = tray.proxy_master
             if (
                 platform_linux.running_rosemary_proxy_status(proxy.roblox_env_proxy_url())
-                != 'configured'
+                is not RosemaryProxyStatus.CONFIGURED
             ):
                 return lifecycle.handle_player_launch(get_roblox_player_exe_path(), target)
         # Other Linux clients use their own scoped proxy launch/replay mechanisms
         return launch_as_standard_user(target)
 
     config = tray.config_manager
-    if sys.platform == 'darwin' and config.proxy_mode == 'env' and config.proxy_features_enabled:
+    if (
+        sys.platform == 'darwin'
+        and config.proxy_mode is ProxyMode.ENV
+        and config.proxy_features_enabled
+    ):
         monitor = tray.roblox_monitor
         lifecycle = monitor.env_lifecycle if monitor is not None else None
         if lifecycle is not None:
@@ -216,7 +222,7 @@ def create_env_proxy_lifecycle(
                 )
             if (
                 selected is not None
-                and selected.client.runtime == 'rosemary'
+                and selected.client.runtime is LinuxClientRuntime.ROSEMARY
                 and target is None
                 and not player_already_stopped
             ):

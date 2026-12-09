@@ -11,6 +11,7 @@ from fleasion.config.manager import ANIMATION_TYPE_KEYS
 from fleasion.proxy import texpack_slots
 from fleasion.proxy.addons.texture_stripper import TextureStripper, animations, converters, textures
 from fleasion.utils.asset_types import ASSET_TYPE_IDS_BY_NAME, ASSET_TYPES
+from fleasion.utils.rig import VIRTUAL_ANIMATION_RIGS
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -267,7 +268,7 @@ def test_animation_prefix_sniff_retains_metadata_stripping(tmp_path: Path) -> No
 
 def test_animation_type_lookup_preserves_exact_name_matching() -> None:
     stripper = _make_stripper(_Config())
-    virtual = animations.VIRTUAL_ANIM_RIG
+    virtual = VIRTUAL_ANIMATION_RIGS
     expected = {
         name for type_id, name in ASSET_TYPES.items() if type_id in ANIMATION_TYPE_KEYS
     } | set(virtual)

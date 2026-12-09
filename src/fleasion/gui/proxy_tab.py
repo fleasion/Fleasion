@@ -8,7 +8,8 @@ import json
 import pathlib
 from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Literal, Protocol, cast, override
+from http import HTTPMethod
+from typing import TYPE_CHECKING, Protocol, cast, override
 
 from PySide6.QtCore import QEvent, QItemSelectionModel, QObject, QPoint, QSignalBlocker, Qt, QTimer
 from PySide6.QtGui import (
@@ -35,6 +36,7 @@ from PySide6.QtWidgets import (
 )
 
 from fleasion.localization import tr
+from fleasion.proxy.types import AutoReplaceType, Direction, InterceptAction, RuleDirection
 from fleasion.utils.paths import PROXY_TRAFFIC_FILE
 from fleasion.widgets.spacing import GAP, PANEL_MARGINS
 from fleasion.widgets.tab_footer import TabFooter
@@ -53,8 +55,8 @@ if TYPE_CHECKING:
     from fleasion.utils.json_types import JsonValue
 
 type _ShortcutHandler = Callable[[], object]
-type _PendingIntercept = tuple[int, str]
-type _PendingResponseKey = tuple[int, str]
+type _PendingIntercept = tuple[int, Direction]
+type _PendingResponseKey = tuple[int, Direction]
 type _CompletedResponseKey = tuple[int, bytes | bytearray | None]
 
 
@@ -104,7 +106,11 @@ class ProxyTrafficSource(Protocol):
     def get_env_proxy_pending_intercepts(self) -> list[_PendingIntercept]: ...
 
     def submit_env_proxy_pending(
-        self, entry_id: int, stage: str, action: str, edited_text: str | None = None
+        self,
+        entry_id: int,
+        stage: Direction,
+        action: InterceptAction,
+        edited_text: str | None = None,
     ) -> bool: ...
 
     def replay_env_proxy_request(self, entry_id: int, edited_text: str | None = None) -> bool: ...
@@ -139,19 +145,19 @@ def _table_headers() -> tuple[str, ...]:
 
 def _direction_options() -> tuple[tuple[str, str], ...]:
     return (
-        (tr('proxy.rules.direction.both'), 'both'),
-        (tr('proxy.rules.direction.request'), 'request'),
-        (tr('proxy.rules.direction.response'), 'response'),
+        (tr('proxy.rules.direction.both'), RuleDirection.BOTH),
+        (tr('proxy.rules.direction.request'), RuleDirection.REQUEST),
+        (tr('proxy.rules.direction.response'), RuleDirection.RESPONSE),
     )
 
 
 def _type_options() -> tuple[tuple[str, str], ...]:
     return (
-        (tr('proxy.rules.type.plain_text'), 'plain'),
-        (tr('proxy.rules.type.regex'), 'regex'),
-        (tr('proxy.rules.type.json_path'), 'json_path'),
-        (tr('proxy.rules.type.query_param'), 'query_param'),
-        (tr('proxy.rules.type.header'), 'header'),
+        (tr('proxy.rules.type.plain_text'), AutoReplaceType.PLAIN),
+        (tr('proxy.rules.type.regex'), AutoReplaceType.REGEX),
+        (tr('proxy.rules.type.json_path'), AutoReplaceType.JSON_PATH),
+        (tr('proxy.rules.type.query_param'), AutoReplaceType.QUERY_PARAM),
+        (tr('proxy.rules.type.header'), AutoReplaceType.HEADER),
     )
 
 
@@ -253,7 +259,7 @@ def _format_status(entry: _TrafficEntry) -> str:
     # Tunneled (non-intercepted) hosts are an opaque TLS pipe to us - we relay
     # bytes without decrypting them, so there's no HTTP status to read off the
     # wire. That's expected, not a dropped/failed request.
-    if entry.get('method') == 'CONNECT':
+    if entry.get('method') == HTTPMethod.CONNECT:
         return 'TUNNEL'
     return '-'
 
@@ -507,8 +513,8 @@ class AutoReplaceRulesDialog(QDialog):
     def _default_rule() -> _AutoReplaceRule:
         return {
             'enabled': True,
-            'direction': 'both',
-            'type': 'plain',
+            'direction': RuleDirection.BOTH,
+            'type': AutoReplaceType.PLAIN,
             'match': '',
             'replacement': '',
             'host_filter': '',
@@ -534,7 +540,7 @@ class AutoReplaceRulesDialog(QDialog):
             direction_box = CompactCellComboBox(text_inset=6, arrow_inset=12)
             for label, value in _direction_options():
                 direction_box.addItem(label, value)
-            direction_index = direction_box.findData(rule.get('direction', 'both'))
+            direction_index = direction_box.findData(rule.get('direction', RuleDirection.BOTH))
             direction_box.setCurrentIndex(max(0, direction_index))
 
             def _direction_changed(_index: int, r: int = row) -> None:
@@ -546,7 +552,7 @@ class AutoReplaceRulesDialog(QDialog):
             type_box = CompactCellComboBox(text_inset=6, arrow_inset=12)
             for label, value in _type_options():
                 type_box.addItem(label, value)
-            type_index = type_box.findData(rule.get('type', 'plain'))
+            type_index = type_box.findData(rule.get('type', AutoReplaceType.PLAIN))
             type_box.setCurrentIndex(max(0, type_index))
 
             def _type_changed(_index: int, r: int = row) -> None:
@@ -572,14 +578,14 @@ class AutoReplaceRulesDialog(QDialog):
         if self._loading or row >= len(self._rules):
             return
         widget = cast('CompactCellComboBox', self.ui.rulesTable.cellWidget(row, 1))
-        self._rules[row]['direction'] = str(widget.currentData() or 'both')
+        self._rules[row]['direction'] = str(widget.currentData() or RuleDirection.BOTH)
         self._save()
 
     def _on_type_changed(self, row: int) -> None:
         if self._loading or row >= len(self._rules):
             return
         widget = cast('CompactCellComboBox', self.ui.rulesTable.cellWidget(row, 2))
-        self._rules[row]['type'] = str(widget.currentData() or 'plain')
+        self._rules[row]['type'] = str(widget.currentData() or AutoReplaceType.PLAIN)
         self._save()
 
     def _on_item_changed(self, item: QTableWidgetItem) -> None:
@@ -776,22 +782,22 @@ class ProxyTrafficTab(QWidget):
         forward_menu = QMenu(self)
         forward_menu.addAction(
             tr('ui.gui.proxy_tab.forward_selected'),
-            lambda: self._resolve_action('forward', all_rows=False),
+            lambda: self._resolve_action(InterceptAction.FORWARD, all_rows=False),
         )
         forward_menu.addAction(
             tr('ui.gui.proxy_tab.forward_all'),
-            lambda: self._resolve_action('forward', all_rows=True),
+            lambda: self._resolve_action(InterceptAction.FORWARD, all_rows=True),
         )
         self.ui.forwardButton.setMenu(forward_menu)
 
         drop_menu = QMenu(self)
         drop_menu.addAction(
             tr('ui.gui.proxy_tab.drop_selected'),
-            lambda: self._resolve_action('drop', all_rows=False),
+            lambda: self._resolve_action(InterceptAction.DROP, all_rows=False),
         )
         drop_menu.addAction(
             tr('ui.gui.proxy_tab.drop_all'),
-            lambda: self._resolve_action('drop', all_rows=True),
+            lambda: self._resolve_action(InterceptAction.DROP, all_rows=True),
         )
         self.ui.dropButton.setMenu(drop_menu)
 
@@ -799,8 +805,10 @@ class ProxyTrafficTab(QWidget):
         # actually held, replay works on any row. Guarded so typing those
         # letters into the filter/highlight/intercept fields or the request/
         # response boxes never triggers them.
-        self._make_shortcut('A', lambda: self._resolve_action('forward', all_rows=False))
-        self._make_shortcut('D', lambda: self._resolve_action('drop', all_rows=False))
+        self._make_shortcut(
+            'A', lambda: self._resolve_action(InterceptAction.FORWARD, all_rows=False)
+        )
+        self._make_shortcut('D', lambda: self._resolve_action(InterceptAction.DROP, all_rows=False))
         self._make_shortcut('R', self._replay_selected)
 
         self._traffic: list[_TrafficEntry] = []
@@ -1107,55 +1115,59 @@ class ProxyTrafficTab(QWidget):
         # submit/replay turns it back into valid wire bytes regardless of
         # how it's formatted here.
         if self._loaded_request_entry_id != entry['id']:
-            _set_text_preserving_scroll(self.ui.requestText, self._format_preview('request', entry))
+            _set_text_preserving_scroll(
+                self.ui.requestText, self._format_preview(Direction.REQUEST, entry)
+            )
             self._loaded_request_entry_id = entry['id']
 
         # The response box only becomes editable while actually held for the
         # response stage - same "load once, then leave it alone" idea as the
         # request box used to have, scoped to just that case now.
-        pending_response_key = (entry['id'], 'response') if pending_stage == 'response' else None
+        pending_response_key = (
+            (entry['id'], Direction.RESPONSE) if pending_stage is Direction.RESPONSE else None
+        )
         if pending_response_key != self._loaded_pending_response_key:
-            if pending_stage == 'response':
+            if pending_stage is Direction.RESPONSE:
                 _set_text_preserving_scroll(
                     self.ui.responseText,
-                    self._format_preview('response', entry),
+                    self._format_preview(Direction.RESPONSE, entry),
                 )
             self._loaded_pending_response_key = pending_response_key
 
-        if pending_stage != 'response':
+        if pending_stage is not Direction.RESPONSE:
             completed_response_key = (entry['id'], entry.get('response_raw'))
             if completed_response_key != self._loaded_completed_response_key:
                 _set_text_preserving_scroll(
                     self.ui.responseText,
-                    self._format_preview('response', entry),
+                    self._format_preview(Direction.RESPONSE, entry),
                 )
                 self._loaded_completed_response_key = completed_response_key
 
-        self.ui.responseText.setReadOnly(pending_stage != 'response')
+        self.ui.responseText.setReadOnly(pending_stage is not Direction.RESPONSE)
         self.ui.requestTitle.setText(
             tr('ui.gui.proxy_tab.request_held_editable_then_forward_drop')
-            if pending_stage == 'request'
+            if pending_stage is Direction.REQUEST
             else tr('ui.gui.proxy_tab.request')
         )
         self.ui.responseTitle.setText(
             tr('ui.gui.proxy_tab.response_held_editable_then_forward_drop')
-            if pending_stage == 'response'
+            if pending_stage is Direction.RESPONSE
             else tr('ui.gui.proxy_tab.response')
         )
 
-    def _format_preview(self, stage: Literal['request', 'response'], entry: _TrafficEntry) -> str:
+    def _format_preview(self, stage: Direction, entry: _TrafficEntry) -> str:
         if self._proxy_master is None:
             return ''
         text = (
             self._proxy_master.format_env_proxy_request_preview(entry)
-            if stage == 'request'
+            if stage is Direction.REQUEST
             else self._proxy_master.format_env_proxy_response_preview(entry)
         )
-        if not text and entry.get('method') == 'CONNECT':
+        if not text and entry.get('method') == HTTPMethod.CONNECT:
             return tr('proxy.tunnel_note')
         return text
 
-    def _resolve_action(self, action: str, all_rows: bool) -> None:
+    def _resolve_action(self, action: InterceptAction, all_rows: bool) -> None:
         if self._proxy_master is None:
             return
         if all_rows:
@@ -1170,7 +1182,9 @@ class ProxyTrafficTab(QWidget):
             stage = entry.get('pending_stage') if entry is not None else None
             if entry is None or not stage:
                 return
-            text_widget = self.ui.requestText if stage == 'request' else self.ui.responseText
+            text_widget = (
+                self.ui.requestText if stage is Direction.REQUEST else self.ui.responseText
+            )
             self._proxy_master.submit_env_proxy_pending(
                 entry['id'], stage, action, text_widget.toPlainText()
             )

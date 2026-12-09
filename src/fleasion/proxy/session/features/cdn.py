@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+from http import HTTPMethod
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from fleasion.config.types import ReplacementMode
 from fleasion.proxy.addons.profile_picture_spoofer import PFP_MAX_IMAGE_BYTES, is_pfp_route
-from fleasion.proxy.addons.texture_stripper import is_synthetic_cdn_request
+from fleasion.proxy.addons.texture_stripper import ANY_RIG, RouteAction, is_synthetic_cdn_request
 from fleasion.proxy.http.encoding import decompress_body
 from fleasion.proxy.http.local_file import read_local_bytes, serve_local_file
 from fleasion.proxy.http.message import parse_status_code
@@ -17,6 +19,7 @@ from fleasion.proxy.roblox_hosts import CDN_HOSTS
 from fleasion.proxy.roblox_metadata import strip_roblox_metadata
 from fleasion.proxy.session.exchange import Verdict
 from fleasion.utils import log_buffer
+from fleasion.utils.rig import Rig
 lazy from fleasion.utils import anim_converter
 
 from .base import SessionFeature
@@ -70,7 +73,7 @@ class CdnReplacements(SessionFeature):
             return await self.context.answer(local_response(410)) if managed else Verdict.FORWARD
         return await self._apply_request_route(exchange, route, managed=managed)
 
-    def _trace(self, exchange: Exchange, action: str | None, method: str = 'GET') -> None:
+    def _trace(self, exchange: Exchange, action: str | None, method: str = HTTPMethod.GET) -> None:
         headers = exchange.headers
         self.proxy.asset_trace.cdn(
             self.host,
@@ -94,9 +97,9 @@ class CdnReplacements(SessionFeature):
         self, exchange: Exchange, route: CdnMatch, *, managed: bool
     ) -> Verdict:
         match route:
-            case ('local', path):
+            case (RouteAction.LOCAL, path):
                 return await self._serve_local(exchange, path, managed=managed)
-            case ('cdn', url):
+            case (RouteAction.CDN, url):
                 self.proxy.asset_trace.response(self.host, exchange.path, 302, 0)
                 return await self.context.answer(redirect_response(url))
             case _:
@@ -198,7 +201,7 @@ class CdnReplacements(SessionFeature):
         route = self._route
         if (
             route is not None
-            and route[0] == 'filtered'
+            and route[0] is RouteAction.FILTERED
             and (response.status != 200 or response.body.has_trailers)
         ):
             route = None
@@ -232,24 +235,24 @@ class CdnReplacements(SessionFeature):
         stripper = self.proxy.texture_stripper
         url = f'https://{self.host}{exchange.path}'
         match route:
-            case ('solid' | 'solid_v3' as action, obj_path):
+            case (RouteAction.SOLID | RouteAction.SOLID_V3 as action, obj_path):
                 plain = decompress_body(response.payload, response.headers)
                 injected = await self.context.run_blocking(
                     stripper.process_solidmodel_response,
                     plain,
                     obj_path,
                     url.partition('?')[0],
-                    action == 'solid_v3',
+                    action is RouteAction.SOLID_V3,
                 )
                 response.replace_payload(injected)
                 return None
 
-            case ('filtered', routes):
+            case (RouteAction.FILTERED, routes):
                 original = decompress_body(response.payload, response.headers)
                 chosen = await self.context.run_blocking(
                     stripper.choose_filtered_route, routes, original, url
                 )
-                if chosen is not None and chosen.mode == 'cdn':
+                if chosen is not None and chosen.mode is ReplacementMode.CDN:
                     response.redirect = redirect_response(chosen.value)
                 elif chosen is not None:
                     # A missing replacement file keeps the original
@@ -258,7 +261,7 @@ class CdnReplacements(SessionFeature):
                         response.replace_payload(replacement)
                 return original
 
-            case ('anim_rig', (replacement_path, required_rig)):
+            case (RouteAction.ANIM_RIG, (replacement_path, required_rig)):
                 original = decompress_body(response.payload, response.headers)
                 matched = await self.context.run_blocking(
                     self._rig_matched_animation, original, replacement_path, required_rig
@@ -270,7 +273,7 @@ class CdnReplacements(SessionFeature):
                 return None
 
     def _rig_matched_animation(
-        self, original: bytes, replacement_path: str, required_rig: RequiredRig = 'any'
+        self, original: bytes, replacement_path: str, required_rig: RequiredRig = ANY_RIG
     ) -> bytes:
         """Return the replacement animation converted to the rig the original targets.
 
@@ -279,10 +282,11 @@ class CdnReplacements(SessionFeature):
         """
         stripper = self.proxy.texture_stripper
         original_rig = anim_converter.detect_rig(original)
-        if required_rig != 'any' and original_rig not in required_rig:
+        if original_rig not in required_rig:
             log_buffer.log(
                 'AnimConv',
-                f'Skipping replacement: original rig={original_rig}, required={required_rig}',
+                f'Skipping replacement: original rig={original_rig}, '
+                f'required={", ".join(sorted(required_rig))}',
             )
             return original
 
@@ -290,10 +294,10 @@ class CdnReplacements(SessionFeature):
         replacement = Path(replacement_path)
         if anim_converter.is_curve_animation(original):
             target_rig = original_rig
-            if original_rig == 'unknown':
+            if original_rig is Rig.UNKNOWN:
                 target_rig = stripper.detect_repl_rig(replacement_path)
-                if target_rig == 'unknown':
-                    target_rig = 'R15'
+                if target_rig is Rig.UNKNOWN:
+                    target_rig = Rig.R15
             if not replacement.exists():
                 log_buffer.log('AnimConv', f'Replacement file not found: {replacement.name}')
                 return original
@@ -314,12 +318,12 @@ class CdnReplacements(SessionFeature):
         final = replacement
         rig = (
             original_rig
-            if original_rig != 'unknown'
+            if original_rig is not Rig.UNKNOWN
             else anim_converter.detect_player_rig(original)
         )
-        if rig != 'unknown':
+        if rig is not Rig.UNKNOWN:
             replacement_rig = stripper.detect_repl_rig(replacement_path)
-            if replacement_rig == 'unknown':
+            if replacement_rig is Rig.UNKNOWN:
                 log_buffer.log(
                     'AnimConv', f'Rig detection unknown for replacement: {replacement.name}'
                 )

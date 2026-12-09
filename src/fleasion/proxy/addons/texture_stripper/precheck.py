@@ -18,9 +18,10 @@ from fleasion.config.manager import ANIMATION_TYPE_KEYS
 from fleasion.proxy.texpack_slots import normalize_asset_id
 from fleasion.utils import APP_CACHE_DIR, format_count, log_buffer
 from fleasion.utils.asset_types import ASSET_TYPE_IDS_BY_NAME, ASSET_TYPES
+from fleasion.utils.rig import VIRTUAL_ANIMATION_RIGS
 
 from . import scraper as scraper_api
-from .animations import VIRTUAL_ANIM_RIG, looks_like_animation, read_replacement_prefix
+from .animations import looks_like_animation, read_replacement_prefix
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping
@@ -376,7 +377,7 @@ class ReplacementPrecheck:
     def is_animation_key(self, key: object) -> bool:
         """Whether a replacement key targets an animation asset."""
         if isinstance(key, str):
-            if key in VIRTUAL_ANIM_RIG:
+            if key in VIRTUAL_ANIMATION_RIGS:
                 return True
 
             # Named animation types match only their canonical spelling

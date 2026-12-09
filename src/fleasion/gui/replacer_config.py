@@ -82,6 +82,7 @@ from fleasion.config.manager import (
     resolve_local_replacement_path,
 )
 from fleasion.config.rules import is_group_rule, is_profile_rule, is_rule_entry as _is_rule_entry
+from fleasion.config.types import ProxyMode
 from fleasion.gui.appearance_controls import choice_label
 from fleasion.localization import tr, tr_count
 from fleasion.utils import format_count, log_buffer, macos_rosemary_gate, open_folder
@@ -1236,7 +1237,8 @@ class ReplacerConfigWindow(QDialog):
 
     def _env_proxy_effective_enabled(self) -> bool:
         return bool(
-            self.config_manager.proxy_features_enabled and self.config_manager.proxy_mode == 'env'
+            self.config_manager.proxy_features_enabled
+            and self.config_manager.proxy_mode is ProxyMode.ENV
         )
 
     def refresh_env_proxy_gate(self) -> None:

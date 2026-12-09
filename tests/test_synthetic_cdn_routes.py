@@ -24,6 +24,7 @@ from fleasion.proxy.addons.texture_stripper import (
 from fleasion.proxy.server import FleasionProxy
 from fleasion.proxy.upstream import UpstreamConnectResult
 from fleasion.utils.certs import generate_ca, generate_host_cert, generate_multi_host_cert
+from fleasion.proxy.addons.texture_stripper import ANY_RIG
 
 if TYPE_CHECKING:
     from fleasion.config.manager import ConfigManager
@@ -303,7 +304,7 @@ def test_animation_rig_detection_keeps_upstream_route(
     stripper.process_batch_request(request, {}, config.get_all_replacements(), 'animation')
     assert stripper.process_batch_response(request, original, {}, 'animation') is None
     action = stripper.check_cdn_request(_CDN_HOST, '/shared-original-hash')
-    assert action == ('anim_rig', (str(replacement), 'any'))
+    assert action == ('anim_rig', (str(replacement), ANY_RIG))
 
 
 def test_multi_format_v2_response_stays_original(

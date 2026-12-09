@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
 from fleasion.app.dialogs.startup import show_run_on_boot_failure
 from fleasion.app.roblox_launch import arm_windows_gdk_env_proxy_when_ready
 from fleasion.appearance import STYLES
+from fleasion.config.types import ProxyMode, UpstreamMode
 from fleasion.gui import glass
 from fleasion.gui.appearance_controls import AccentSelector, ThemeSelector, choice_label
 from fleasion.gui.theme import ThemeManager
@@ -46,6 +47,7 @@ from fleasion.utils import (
 )
 from fleasion.utils.autostart import sync_autostart
 from fleasion.utils.desktop_integration import sync_desktop_integration
+from fleasion.utils.linux_client_keys import LinuxClientKey
 from fleasion.utils.macos_proxy_helper import helper_is_ready, install_helper
 from fleasion.utils.roblox_auth import (
     notify_auth_source_changed,
@@ -362,7 +364,7 @@ class SettingsTab(QWidget):
         return section
 
     def _update_rosemary_path_visibility(self) -> None:
-        show = self._linux_client_combo.currentData() in {'auto', 'rosemary'}
+        show = self._linux_client_combo.currentData() in {'auto', LinuxClientKey.ROSEMARY}
         for row in self._rosemary_path_rows:
             row.setVisible(show)
 
@@ -410,13 +412,19 @@ class SettingsTab(QWidget):
         mode_row.setContentsMargins(0, 0, 0, 0)
         mode_row.addWidget(QLabel(tr('ui.gui.settings_tab.upstream_transport')))
         self._upstream_mode_combo = DropdownComboBox()
-        self._upstream_mode_combo.addItem(tr('ui.gui.settings_tab.auto'), 'auto')
-        self._upstream_mode_combo.addItem(tr('ui.gui.settings_tab.direct_ip'), 'direct_ip')
-        self._upstream_mode_combo.addItem(tr('ui.gui.settings_tab.system_proxy'), 'system_proxy')
+        self._upstream_mode_combo.addItem(tr('ui.gui.settings_tab.auto'), UpstreamMode.AUTO)
         self._upstream_mode_combo.addItem(
-            tr('ui.gui.settings_tab.manual_http_connect'), 'http_connect'
+            tr('ui.gui.settings_tab.direct_ip'), UpstreamMode.DIRECT_IP
         )
-        self._upstream_mode_combo.addItem(tr('ui.gui.settings_tab.manual_socks5'), 'socks5')
+        self._upstream_mode_combo.addItem(
+            tr('ui.gui.settings_tab.system_proxy'), UpstreamMode.SYSTEM_PROXY
+        )
+        self._upstream_mode_combo.addItem(
+            tr('ui.gui.settings_tab.manual_http_connect'), UpstreamMode.HTTP_CONNECT
+        )
+        self._upstream_mode_combo.addItem(
+            tr('ui.gui.settings_tab.manual_socks5'), UpstreamMode.SOCKS5
+        )
         current_mode = self._config.upstream_transport_mode
         idx = self._upstream_mode_combo.findData(current_mode)
         self._upstream_mode_combo.setCurrentIndex(max(0, idx))
@@ -431,8 +439,8 @@ class SettingsTab(QWidget):
         proxy_mode_row.setContentsMargins(0, 0, 0, 0)
         proxy_mode_row.addWidget(QLabel(tr('ui.gui.settings_tab.proxy_mode')))
         self._proxy_mode_combo = DropdownComboBox()
-        self._proxy_mode_combo.addItem(tr('ui.gui.settings_tab.hosts_file'), 'hosts')
-        self._proxy_mode_combo.addItem(tr('ui.gui.settings_tab.roblox_env_proxy'), 'env')
+        self._proxy_mode_combo.addItem(tr('ui.gui.settings_tab.hosts_file'), ProxyMode.HOSTS)
+        self._proxy_mode_combo.addItem(tr('ui.gui.settings_tab.roblox_env_proxy'), ProxyMode.ENV)
         current_proxy_mode = self._config.proxy_mode
         proxy_mode_idx = self._proxy_mode_combo.findData(current_proxy_mode)
         self._proxy_mode_combo.setCurrentIndex(max(0, proxy_mode_idx))
@@ -1214,9 +1222,9 @@ class SettingsTab(QWidget):
 
     def _selected_manual_proxy_has_credentials(self) -> bool:
         mode = self._upstream_mode_combo.currentData()
-        if mode == 'http_connect':
+        if mode == UpstreamMode.HTTP_CONNECT:
             return bool(self._http_proxy_user.text().strip() or self._http_proxy_pass.text())
-        if mode == 'socks5':
+        if mode == UpstreamMode.SOCKS5:
             return bool(self._socks5_user.text().strip() or self._socks5_pass.text())
         return True
 
@@ -1229,11 +1237,11 @@ class SettingsTab(QWidget):
     def _revert_manual_proxy_without_credentials(self) -> None:
         if self._selected_manual_proxy_has_credentials():
             return
-        auto_index = self._upstream_mode_combo.findData('auto')
+        auto_index = self._upstream_mode_combo.findData(UpstreamMode.AUTO)
         _set_signals_blocked(self._upstream_mode_combo, blocked=True)
         self._upstream_mode_combo.setCurrentIndex(auto_index)
         _set_signals_blocked(self._upstream_mode_combo, blocked=False)
-        self._config.upstream_transport_mode = 'auto'
+        self._config.upstream_transport_mode = UpstreamMode.AUTO
         proxy_master = getattr(self._tray, 'proxy_master', None)
         if proxy_master is not None and proxy_master.is_running:
 

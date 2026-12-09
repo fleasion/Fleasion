@@ -13,14 +13,15 @@ from fleasion.proxy.runtime.linux_client import LinuxClientSession
 from fleasion.proxy.system import host_os
 from fleasion.utils import platform_linux
 from fleasion.utils.linux_clients import SOBER_CLIENT
+from fleasion.utils.linux_client_keys import LinuxClientKey
 
 
 def _new_sober_owner() -> proxy_master.ProxyMaster:
     owner = proxy_master.ProxyMaster.__new__(proxy_master.ProxyMaster)
     attach_runtime(owner)
-    owner.linux_client.key = 'sober'
+    owner.linux_client.key = LinuxClientKey.SOBER
     setattr(owner.linux_client, 'installation', SimpleNamespace(
-        key='sober', client=SOBER_CLIENT
+        key=LinuxClientKey.SOBER, client=SOBER_CLIENT
     ))
     owner.linux_client.native_keylog_armed = False
     setattr(owner, 'config_manager', SimpleNamespace(settings={}))
@@ -107,7 +108,7 @@ def test_hosts_native_keylog_never_changes_non_sober_client(
 ) -> None:
     _linux_splice(monkeypatch)
     owner = _new_sober_owner()
-    owner.linux_client.key = 'mocktail'
+    owner.linux_client.key = LinuxClientKey.MOCKTAIL
     assert not owner.linux_client.arm_hosts_sober_keylog(splice=True)
     assert not owner.linux_client.hosts_keylog_active
 

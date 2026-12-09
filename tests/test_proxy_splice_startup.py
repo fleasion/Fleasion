@@ -18,6 +18,7 @@ from fleasion.proxy.server import FleasionProxy
 from fleasion.proxy.startup import self_tests
 from fleasion.proxy.system import host_os, roblox_ca, roblox_installs
 from fleasion.proxy.upstream import UpstreamEndpoint
+from fleasion.utils.linux_client_keys import LinuxClientKey
 
 if TYPE_CHECKING:
     from fleasion.proxy.addons.cache_scraper import CacheScraper
@@ -192,14 +193,14 @@ def test_rosemary_splice_is_default_before_player_process_exists(
     )
     owner = master.ProxyMaster.__new__(master.ProxyMaster)
     attach_runtime(owner)
-    owner.linux_client.key = 'rosemary'
+    owner.linux_client.key = LinuxClientKey.ROSEMARY
     assert owner._use_splice_transport() is True
-    owner.linux_client.key = 'sober'
+    owner.linux_client.key = LinuxClientKey.SOBER
     assert owner._use_splice_transport() is True
-    owner.linux_client.key = 'mocktail'
+    owner.linux_client.key = LinuxClientKey.MOCKTAIL
     assert owner._use_splice_transport() is True
     monkeypatch.setenv('FLEASION_SPLICE', '0')
-    owner.linux_client.key = 'rosemary'
+    owner.linux_client.key = LinuxClientKey.ROSEMARY
     assert owner._use_splice_transport() is False
 
 
@@ -215,7 +216,7 @@ def test_rosemary_splice_skips_all_legacy_ca_installation(
 
     owner = master.ProxyMaster.__new__(master.ProxyMaster)
     attach_runtime(owner)
-    owner.linux_client.key = 'rosemary'
+    owner.linux_client.key = LinuxClientKey.ROSEMARY
     owner.ca_guard = RobloxCaGuard(owner._use_splice_transport, lambda: None)
 
     def unexpected(*_args: object, **_kwargs: object) -> None:
@@ -253,7 +254,7 @@ def test_rosemary_running_cert_patch_guard_respects_explicit_legacy_opt_out(
     monkeypatch.setattr(host_os, 'IS_LINUX', True)
     monkeypatch.setattr(
         roblox_installs, 'selected_linux_client_installation',
-        lambda: SimpleNamespace(key='rosemary')
+        lambda: SimpleNamespace(key=LinuxClientKey.ROSEMARY)
     )
     monkeypatch.delenv('FLEASION_SPLICE', raising=False)
     assert roblox_ca._splice_ca_patch_unneeded()

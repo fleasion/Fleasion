@@ -9,6 +9,7 @@ import pytest
 
 from fleasion.proxy import splice_keys as keys
 from fleasion.proxy.splice_keys import KeyProvider
+from fleasion.utils.linux_client_keys import LinuxClientKey
 
 
 def test_slow_tls_key_diagnostics_separate_queue_and_scan_time(
@@ -19,7 +20,7 @@ def test_slow_tls_key_diagnostics_separate_queue_and_scan_time(
         messages.append(message)
 
     monkeypatch.setattr(keys.log_buffer, 'log', capture)
-    provider = KeyProvider(linux_client_key='rosemary')
+    provider = KeyProvider(linux_client_key=LinuxClientKey.ROSEMARY)
     provider._scan_slots = asyncio.Semaphore(1)  # pyright: ignore[reportPrivateUsage]
     label = 'CLIENT_TRAFFIC_SECRET_0'
     first, second = 'aa' * 32, 'bb' * 32

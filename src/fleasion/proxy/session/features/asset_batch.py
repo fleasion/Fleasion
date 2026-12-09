@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import time
 import uuid
+from http import HTTPMethod
 from typing import TYPE_CHECKING
 
 from fleasion.proxy.asset_batch import (
@@ -40,7 +41,7 @@ def is_batch_request(exchange: Exchange) -> bool:
     """Whether the request is a V1, V2 or V3 asset batch."""
     return (
         exchange.host == ASSET_DELIVERY_HOST
-        and exchange.method.upper() == 'POST'
+        and exchange.method.upper() == HTTPMethod.POST
         and is_asset_batch_path(exchange.path)
     )
 

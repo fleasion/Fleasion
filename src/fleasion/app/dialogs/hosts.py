@@ -23,6 +23,7 @@ from fleasion.app.error_details import (
 from fleasion.app.repairs import run_privileged_hosts_cleanup
 from fleasion.localization import tr
 from fleasion.proxy.roblox_hosts import INTERCEPT_HOSTS
+from fleasion.proxy.types import ProxyStartError
 from fleasion.utils import (
     APP_DISCORD,
     log_buffer,
@@ -108,7 +109,7 @@ def show_oversized_hosts_file_dialog(
         failure_details = dict(details)
         failure_details.update(
             {
-                'error_code': 'hosts_file_repair_failed',
+                'error_code': ProxyStartError.HOSTS_FILE_REPAIR_FAILED,
                 'error': tr('app.hosts.oversized.repair_failed_manual'),
             }
         )

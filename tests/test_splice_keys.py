@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from fleasion.proxy.splice_keys import KeyProvider
+from fleasion.utils.linux_client_keys import LinuxClientKey
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -85,9 +86,9 @@ def test_linux_splice_key_provider_scans_only_the_configured_client(
         lambda pid, **_kwargs: calls.append(('scan-mocktail', pid)) or {'mocktail': {}},
     )
     for selected, expected in [
-        ('sober', [('find-sober', None), ('scan-sober', 222)]),
-        ('mocktail', [('find-community', 'mocktail'), ('scan-mocktail', 333)]),
-        ('rosemary', [('find-rosemary', None), ('scan-rosemary', 111)]),
+        (LinuxClientKey.SOBER, [('find-sober', None), ('scan-sober', 222)]),
+        (LinuxClientKey.MOCKTAIL, [('find-community', 'mocktail'), ('scan-mocktail', 333)]),
+        (LinuxClientKey.ROSEMARY, [('find-rosemary', None), ('scan-rosemary', 111)]),
     ]:
         calls.clear()
         provider = KeyProvider(linux_client_key=selected)
@@ -98,7 +99,7 @@ def test_linux_splice_key_provider_scans_only_the_configured_client(
 
     calls.clear()
     monkeypatch.setattr(keys, 'find_android_community_pid', lambda _client: None)
-    assert KeyProvider(linux_client_key='mocktail')._read('aa' * 32) == {}
+    assert KeyProvider(linux_client_key=LinuxClientKey.MOCKTAIL)._read('aa' * 32) == {}
     assert calls == []
 
 
@@ -108,7 +109,7 @@ def test_slow_missing_key_does_not_starve_other_connections(
     missing, available = 'aa' * 32, 'bb' * 32
     label = 'CLIENT_TRAFFIC_SECRET_0'
     started, release = threading.Event(), threading.Event()
-    provider = KeyProvider(linux_client_key='rosemary')
+    provider = KeyProvider(linux_client_key=LinuxClientKey.ROSEMARY)
 
     def fake_scan(client_random: str) -> dict[str, dict[str, bytes]]:
         if client_random == missing:

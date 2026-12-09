@@ -57,6 +57,13 @@ if TYPE_CHECKING:
 
 import contextlib
 
+from fleasion.utils.linux_client_keys import (
+    SOBER_SESSION_IDENTITY,
+    LinuxClientKey,
+    LinuxClientRuntime,
+    RosemaryProxyStatus,
+)
+
 from . import nutmeg_proxy_override, quadra_proxy_override, sober_bootstrap_keys
 from .flatpak_cli import is_flatpak_command
 from .json_types import as_json_object
@@ -354,17 +361,17 @@ def set_rosemary_paths(
     globals()['_rosemary_prefix_path'] = prefix_path or None
 
 
-def running_rosemary_proxy_status(proxy_url: str) -> str:
+def running_rosemary_proxy_status(proxy_url: str) -> RosemaryProxyStatus:
     """Inspect inherited proxy variables without reading or logging credentials."""
     sessions = running_rosemary_players(proc_root=PROC_ROOT)
     if not sessions:
-        return 'not_running'
+        return RosemaryProxyStatus.NOT_RUNNING
     readable = False
     installation = get_selected_linux_client_installation()
     for session in sessions:
         if (
             installation is not None
-            and installation.client.runtime == 'rosemary'
+            and installation.client.runtime is LinuxClientRuntime.ROSEMARY
             and installation.app_bundle is not None
             and session.bundle != installation.app_bundle
         ):
@@ -382,7 +389,7 @@ def running_rosemary_proxy_status(proxy_url: str) -> str:
             if name.lower() in {b'https_proxy', b'http_proxy', b'all_proxy'}
         }
         if variables.get('https_proxy') == proxy_url.encode('ascii'):
-            return 'configured'
+            return RosemaryProxyStatus.CONFIGURED
         # Stud forwards guest assignments without proxying its updater
         guest_env = next(
             (
@@ -400,8 +407,8 @@ def running_rosemary_proxy_status(proxy_url: str) -> str:
             }
             for line in guest_env.split(b'\n')
         ):
-            return 'configured'
-    return 'missing' if readable else 'unreadable'
+            return RosemaryProxyStatus.CONFIGURED
+    return RosemaryProxyStatus.MISSING if readable else RosemaryProxyStatus.UNREADABLE
 
 
 def get_rosemary_prefix_path() -> str | None:
@@ -423,7 +430,7 @@ def linux_client_installations() -> tuple[LinuxClientInstallation, ...]:
     selected_prefix = Path(_rosemary_prefix_path).expanduser().resolve(strict=False)
     return tuple(
         replace(installation, desktop_launcher=False)
-        if installation.key == 'rosemary'
+        if installation.key is LinuxClientKey.ROSEMARY
         and not (
             installation.quadra_launcher
             and installation.app_bundle is not None
@@ -644,10 +651,10 @@ def linux_client_main_process(
             sessions = running_mocktail_players(
                 proc_root=PROC_ROOT,
                 executable=installation.executable
-                if installation.client.runtime == 'native'
+                if installation.client.runtime is LinuxClientRuntime.NATIVE
                 else None,
                 flatpak_id=installation.app_id
-                if installation.client.runtime == 'flatpak'
+                if installation.client.runtime is LinuxClientRuntime.FLATPAK
                 else None,
             )
         try:
@@ -663,25 +670,39 @@ def linux_client_main_process(
 
 def _client_pids(installation: LinuxClientInstallation) -> list[int]:
     """Return only selected-client PIDs, never unrelated players or Studio."""
-    if installation.client.runtime == 'rosemary':
+    if installation.client.runtime is LinuxClientRuntime.ROSEMARY:
         return [
             session.pid
             for session in running_rosemary_players(proc_root=PROC_ROOT)
             if installation.app_bundle is None or session.bundle == installation.app_bundle
         ]
     if installation.key == CORDIAL_CLIENT.key:
-        flatpak_id = installation.app_id if installation.client.runtime == 'flatpak' else None
+        flatpak_id = (
+            installation.app_id
+            if installation.client.runtime is LinuxClientRuntime.FLATPAK
+            else None
+        )
         engines = running_installed_cordial_players(installation, proc_root=PROC_ROOT)
         launchers = running_community_launchers(
             'cordial-shell',
             proc_root=PROC_ROOT,
-            executable=installation.executable if installation.client.runtime == 'native' else None,
+            executable=installation.executable
+            if installation.client.runtime is LinuxClientRuntime.NATIVE
+            else None,
             flatpak_id=flatpak_id,
         )
         return list(dict.fromkeys(session.pid for session in (*engines, *launchers)))
     if installation.key in {MOCKTAIL_CLIENT.key, NIGHTCAP_CLIENT.key}:
-        executable = installation.executable if installation.client.runtime == 'native' else None
-        flatpak_id = installation.app_id if installation.client.runtime == 'flatpak' else None
+        executable = (
+            installation.executable
+            if installation.client.runtime is LinuxClientRuntime.NATIVE
+            else None
+        )
+        flatpak_id = (
+            installation.app_id
+            if installation.client.runtime is LinuxClientRuntime.FLATPAK
+            else None
+        )
         engines = running_mocktail_players(
             proc_root=PROC_ROOT, executable=executable, flatpak_id=flatpak_id
         )
@@ -749,7 +770,7 @@ def get_roblox_process_identity() -> (
         return None
     if installation.key == SOBER_CLIENT.key:
         scope = sober_flatpak_session_identity(proc_root=PROC_ROOT)
-        return ('sober-session', scope) if scope is not None else None
+        return (SOBER_SESSION_IDENTITY, scope) if scope is not None else None
     engine = linux_client_main_process(installation)
     if engine is not None:
         return 'engine', engine[0], engine[1]
@@ -765,7 +786,7 @@ def is_studio_running() -> bool:
 def get_roblox_player_exe_path() -> Path | None:
     """Return the native macOS Player executable for Rosemary; None for Sober."""
     installation = get_selected_linux_client_installation()
-    if installation is not None and installation.client.runtime == 'rosemary':
+    if installation is not None and installation.client.runtime is LinuxClientRuntime.ROSEMARY:
         bundle = installation.app_bundle
         if bundle is not None:
             exe = bundle / 'Contents' / 'MacOS' / 'RobloxPlayer'
@@ -841,7 +862,7 @@ def terminate_roblox(  # ruff: ignore[too-many-return-statements]
     installation = installation or get_selected_linux_client_installation()
     if installation is None:
         return False
-    if installation.client.runtime == 'rosemary':
+    if installation.client.runtime is LinuxClientRuntime.ROSEMARY:
         if installation.stud_managed and installation.app_bundle is not None:
             sessions = tuple(
                 session
@@ -1065,7 +1086,7 @@ def delete_cache(*, terminate_running: bool = True) -> list[str]:
             'Cache deletion aborted',
         ]
     client_name = installation.display_name
-    if installation.client.runtime == 'rosemary':
+    if installation.client.runtime is LinuxClientRuntime.ROSEMARY:
         if running_rosemary_studios(proc_root=PROC_ROOT):
             return [
                 'Rosemary Studio is running and may share the Player storage database',
@@ -1092,7 +1113,7 @@ def delete_cache(*, terminate_running: bool = True) -> list[str]:
     else:
         messages.append(f'{client_name} was closed')
 
-    if installation.client.runtime == 'rosemary':
+    if installation.client.runtime is LinuxClientRuntime.ROSEMARY:
         _clear_rosemary_cache(installation, messages)
     elif installation.key in {MOCKTAIL_CLIENT.key, NIGHTCAP_CLIENT.key}:
         # Mocktail and Nightcap keep Android storage outside appData.
@@ -1153,7 +1174,7 @@ def find_roblox_resource_dirs(include_studio: bool = True) -> list[Path]:
     resource_roots = installation.paths.resource_roots
     if (
         (
-            installation.client.runtime == 'flatpak'
+            installation.client.runtime is LinuxClientRuntime.FLATPAK
             or installation.key in {NIGHTCAP_CLIENT.key, CORDIAL_CLIENT.key}
         )
         and installation.paths.data_root.exists()
@@ -1182,7 +1203,7 @@ def find_linux_global_settings_dirs() -> list[Path]:
     installation = get_selected_linux_client_installation()
     if installation is None:
         return []
-    if installation.client.runtime == 'rosemary':
+    if installation.client.runtime is LinuxClientRuntime.ROSEMARY:
         guest_home = rosemary_guest_home(installation, prefix_path=_rosemary_prefix_path)
         if guest_home is None:
             return []
@@ -1201,7 +1222,10 @@ def find_linux_global_settings_dirs() -> list[Path]:
             None,
         )
         return [settings_root] if settings_root is not None else []
-    if installation.client.runtime != 'flatpak' or not installation.paths.data_root.is_dir():
+    if (
+        installation.client.runtime is not LinuxClientRuntime.FLATPAK
+        or not installation.paths.data_root.is_dir()
+    ):
         return []
     return [installation.paths.data_root]
 
@@ -1443,7 +1467,7 @@ def relaunch_rosemary_with_proxy_env(  # ruff: ignore[too-many-return-statements
         return False
     if (
         installation is None
-        or installation.client.runtime != 'rosemary'
+        or installation.client.runtime is not LinuxClientRuntime.ROSEMARY
         or installation.stud_managed
         or installation.app_bundle is None
     ):
@@ -1557,7 +1581,7 @@ def _launch_roblox_uri(target: str) -> bool:
     if installation is None:
         log_buffer.log('Launch', 'Cannot launch Roblox URI: selected client not found')
         return False
-    needs_inherited_proxy = installation.client.runtime == 'rosemary' and bool(
+    needs_inherited_proxy = installation.client.runtime is LinuxClientRuntime.ROSEMARY and bool(
         _active_rosemary_proxy_url
     )
     command = installation.launch_command(
@@ -1572,9 +1596,9 @@ def _launch_roblox_uri(target: str) -> bool:
             else 'Cannot launch Roblox URI: launcher not found',
         )
         return False
-    if installation.client.runtime == 'rosemary':
+    if installation.client.runtime is LinuxClientRuntime.ROSEMARY:
         _launch_rosemary_command(installation, command)
-    elif installation.client.runtime == 'native':
+    elif installation.client.runtime is LinuxClientRuntime.NATIVE:
         _standard_user_popen(command, extra_env=native_proxy_environment(installation))
     else:
         _standard_user_popen(command)
@@ -1589,16 +1613,19 @@ def _launch_selected_linux_client_target(
     is_client_request = (
         target == installation.app_id
         or (installation.client.runtime == 'flatpak' and path.name == 'flatpak')
-        or (installation.client.runtime == 'native' and path == installation.executable)
         or (
-            installation.client.runtime == 'rosemary'
+            installation.client.runtime is LinuxClientRuntime.NATIVE
+            and path == installation.executable
+        )
+        or (
+            installation.client.runtime is LinuxClientRuntime.ROSEMARY
             and installation.app_bundle is not None
             and path == installation.app_bundle / 'Contents' / 'MacOS' / 'RobloxPlayer'
         )
     )
     if not is_client_request:
         return None
-    needs_inherited_proxy = installation.client.runtime == 'rosemary' and bool(
+    needs_inherited_proxy = installation.client.runtime is LinuxClientRuntime.ROSEMARY and bool(
         _active_rosemary_proxy_url
     )
     command = installation.launch_command(require_inherited_environment=needs_inherited_proxy)
@@ -1610,9 +1637,9 @@ def _launch_selected_linux_client_target(
                 'to inherit Fleasion proxy variables',
             )
         return False
-    if installation.client.runtime == 'rosemary':
+    if installation.client.runtime is LinuxClientRuntime.ROSEMARY:
         _launch_rosemary_command(installation, command)
-    elif installation.client.runtime == 'native':
+    elif installation.client.runtime is LinuxClientRuntime.NATIVE:
         _standard_user_popen(command, extra_env=native_proxy_environment(installation))
     else:
         _standard_user_popen(command)
@@ -1760,7 +1787,7 @@ def native_proxy_environment(
         return {}
     if installation is None:
         installation = get_selected_linux_client_installation()
-    if installation is None or installation.client.runtime != 'native':
+    if installation is None or installation.client.runtime is not LinuxClientRuntime.NATIVE:
         return {}
     return _proxy_environment_for_installation(installation, url)
 
@@ -1781,7 +1808,7 @@ def _installation_for_client_key(key: str) -> LinuxClientInstallation | None:
         client = get_linux_client(key)
     except ValueError:
         return None
-    if client.runtime in {'rosemary', 'native'}:
+    if client.runtime in {LinuxClientRuntime.ROSEMARY, LinuxClientRuntime.NATIVE}:
         return next((item for item in linux_client_installations() if item.key == key), None)
     flatpak = shutil.which('flatpak')
     return LinuxClientInstallation(
@@ -1872,8 +1899,8 @@ def set_linux_client_env_proxy_override(  # ruff: ignore[too-many-return-stateme
         )
         return False
 
-    if installation.client.runtime in {'rosemary', 'native'}:
-        if installation.client.runtime == 'rosemary':
+    if installation.client.runtime in {LinuxClientRuntime.ROSEMARY, LinuxClientRuntime.NATIVE}:
+        if installation.client.runtime is LinuxClientRuntime.ROSEMARY:
             if not nutmeg_proxy_override.clear(NUTMEG_CONFIG_PATH, NUTMEG_PROXY_OVERRIDE_STATE):
                 return False
             if not quadra_proxy_override.clear(QUADRA_CONFIG_PATH, QUADRA_PROXY_OVERRIDE_STATE):
@@ -2006,16 +2033,16 @@ def clear_linux_client_env_proxy_override(  # ruff: ignore[too-many-return-state
     installation = _installation_for_client_key(key) if key is not None else None
     if (
         key is None
-        or key == 'rosemary'
-        or (installation is not None and installation.client.runtime == 'native')
+        or key == LinuxClientKey.ROSEMARY
+        or (installation is not None and installation.client.runtime is LinuxClientRuntime.NATIVE)
     ):
-        if key == 'rosemary':
+        if key == LinuxClientKey.ROSEMARY:
             if not nutmeg_proxy_override.clear(NUTMEG_CONFIG_PATH, NUTMEG_PROXY_OVERRIDE_STATE):
                 return False
             if not quadra_proxy_override.clear(QUADRA_CONFIG_PATH, QUADRA_PROXY_OVERRIDE_STATE):
                 return False
             globals()['_active_rosemary_proxy_url'] = None
-        elif installation is not None and installation.client.runtime == 'native':
+        elif installation is not None and installation.client.runtime is LinuxClientRuntime.NATIVE:
             globals()['_active_native_proxy_url'] = None
         if key is not None and _active_linux_proxy_client_key == key:
             _set_active_linux_proxy_client_key(None)
@@ -2024,7 +2051,7 @@ def clear_linux_client_env_proxy_override(  # ruff: ignore[too-many-return-state
         return False
     names = installation.client.proxy_environment_names
     restoration: str | None = None
-    if key == 'sober':
+    if key == LinuxClientKey.SOBER:
         try:
             restoration = sober_bootstrap_keys.restore_option(SOBER_NATIVE_KEYLOG_OVERRIDE_STATE)
         except (ValueError, TypeError) as exc:
@@ -2062,7 +2089,7 @@ def clear_linux_client_env_proxy_override(  # ruff: ignore[too-many-return-state
             + (f': {detail}' if detail else ''),
         )
         return False
-    if key == 'sober' and not sober_bootstrap_keys.clear(
+    if key == LinuxClientKey.SOBER and not sober_bootstrap_keys.clear(
         sober_bootstrap_keys.native_keylog_path(), SOBER_NATIVE_KEYLOG_OVERRIDE_STATE
     ):
         log_buffer.log('Launcher', 'Sober private TLS key log could not be cleaned up')
@@ -2205,12 +2232,12 @@ def recover_stale_linux_client_env_proxy_override() -> bool:
 
 def set_sober_env_proxy_override(proxy_url: str) -> bool:
     """Backward-compatible explicit Sober override helper."""
-    return set_linux_client_env_proxy_override(proxy_url, client_key='sober')
+    return set_linux_client_env_proxy_override(proxy_url, client_key=LinuxClientKey.SOBER)
 
 
 def clear_sober_env_proxy_override() -> bool:
     """Backward-compatible explicit Sober override cleanup helper."""
-    return clear_linux_client_env_proxy_override(client_key='sober')
+    return clear_linux_client_env_proxy_override(client_key=LinuxClientKey.SOBER)
 
 
 def _set_default_roblox_uri_handler(desktop_id: str) -> bool:

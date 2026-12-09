@@ -11,6 +11,7 @@ import ipaddress
 import json
 import ssl
 from contextlib import closing
+from http import HTTPMethod
 from typing import TYPE_CHECKING
 from urllib.parse import urlencode, urlsplit
 
@@ -52,7 +53,7 @@ def _read_direct_upstream(endpoint: UpstreamEndpoint, path: str) -> bytes | None
             ) as pool,
             closing(
                 pool.urlopen(
-                    'GET',
+                    HTTPMethod.GET,
                     path,
                     headers={'Host': THUMBNAIL_ORIGIN, 'Accept-Encoding': 'identity'},
                     retries=False,

@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, cast
 import pytest
 
 from fleasion.utils import macos_rosemary_launcher as launcher
+from fleasion.config.types import ProxyMode
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -180,7 +181,7 @@ def _managed_fixture(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[P
     app = _installed_app(tmp_path)
     runtime = tmp_path / 'Rosemary/bin/rosemary'
     events: list[str] = []
-    config = SimpleNamespace(macos_rosemary_enabled=False, macos_auth_source='', proxy_mode='env', proxy_features_enabled=True)
+    config = SimpleNamespace(macos_rosemary_enabled=False, macos_auth_source='', proxy_mode=ProxyMode.ENV, proxy_features_enabled=True)
     monkeypatch.setattr(launcher.sys, 'platform', 'darwin')
     monkeypatch.setattr(launcher, '_ROBLOX_APP', app)
     monkeypatch.setattr(launcher.macos_rosemary_installer, 'install_pinned_runtime', lambda: runtime)
@@ -355,7 +356,7 @@ def test_disabled_proxy_still_launches_rosemary_without_interception(
 ) -> None:
     _app, events, proxy, config = _managed_fixture(monkeypatch, tmp_path)
     config.proxy_features_enabled = False
-    config.proxy_mode = 'hosts'
+    config.proxy_mode = ProxyMode.HOSTS
     # Unrelated host settings must never accidentally inject another proxy
     monkeypatch.setenv('HTTPS_PROXY', 'http://unrelated:1234')
     monkeypatch.setenv('http_proxy', 'http://unrelated:1234')
@@ -413,7 +414,7 @@ def test_proxy_disabled_keeps_off_during_official_roblox_update_handoff(
 ) -> None:
     _app, events, proxy, config = _managed_fixture(monkeypatch, tmp_path)
     config.proxy_features_enabled = False
-    config.proxy_mode = 'hosts'
+    config.proxy_mode = ProxyMode.HOSTS
     decisions = iter((True, False))
     monkeypatch.setattr(launcher, '_check_managed_session', lambda *_args: next(decisions))
     monkeypatch.setattr(
@@ -437,7 +438,7 @@ def test_macos_hosts_mode_reuses_privileged_helper_without_env_proxy(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     _app, events, proxy, config = _managed_fixture(monkeypatch, tmp_path)
-    config.proxy_mode = 'hosts'
+    config.proxy_mode = ProxyMode.HOSTS
     monkeypatch.setattr(launcher, '_check_managed_session', lambda *_args: False)
     assert launcher.launch_managed(cast('object', config), cast('object', proxy)).running
     assert config.proxy_mode == 'hosts'
@@ -451,7 +452,7 @@ def test_macos_hosts_mode_refuses_guest_when_helper_not_ready(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     _app, events, proxy, config = _managed_fixture(monkeypatch, tmp_path)
-    config.proxy_mode = 'hosts'
+    config.proxy_mode = ProxyMode.HOSTS
     monkeypatch.setattr(proxy, 'wait_for_hosts_proxy_ready', lambda timeout: False)
     with pytest.raises(launcher.ManagedLaunchError, match='Hosts File proxy did not become ready'):
         launcher.launch_managed(cast('object', config), cast('object', proxy))
@@ -462,7 +463,7 @@ def test_macos_hosts_proxy_is_released_after_readiness_failure(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     _app, events, proxy, config = _managed_fixture(monkeypatch, tmp_path)
-    config.proxy_mode = 'hosts'
+    config.proxy_mode = ProxyMode.HOSTS
     monkeypatch.setattr(proxy, 'wait_for_hosts_proxy_ready', lambda timeout: False)
     with pytest.raises(launcher.ManagedLaunchError, match='Hosts File proxy did not become ready'):
         launcher.launch_managed(cast('object', config), cast('object', proxy))
@@ -498,7 +499,7 @@ def test_macos_hosts_proxy_released_when_guest_closes_during_probe(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     _app, events, proxy, config = _managed_fixture(monkeypatch, tmp_path)
-    config.proxy_mode = 'hosts'
+    config.proxy_mode = ProxyMode.HOSTS
     monkeypatch.setattr(launcher, '_check_managed_session', lambda *_args: False)
     closed = SimpleNamespace(running=False, process=SimpleNamespace(pid=2146))
     monkeypatch.setattr(launcher.macos_rosemary_memory, 'launch_managed_process',
@@ -512,7 +513,7 @@ def test_macos_hosts_proxy_pauses_during_native_update_and_rearms_for_guest(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     _app, events, proxy, config = _managed_fixture(monkeypatch, tmp_path)
-    config.proxy_mode = 'hosts'
+    config.proxy_mode = ProxyMode.HOSTS
     decisions = iter((True, False))
     monkeypatch.setattr(launcher, '_check_managed_session', lambda *_args: next(decisions))
     monkeypatch.setattr(launcher, '_stop_owned_updating_guest', lambda *_args: events.append('stop-guest'))

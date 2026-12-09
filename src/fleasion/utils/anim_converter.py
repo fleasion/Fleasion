@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Literal, TypedDict, cast
 
 from defusedxml import ElementTree
 
+from fleasion.utils.rig import Rig
 lazy from fleasion.cache import animation_viewer
 lazy from fleasion.cache.tools.solidmodel_converter.rbxm import deserializer, xml_writer
 
@@ -130,13 +131,13 @@ _ALL_PLAYER_PARTS: frozenset[str] = frozenset(
 _R15_BYTES = (b'LeftUpperArm', b'LowerTorso', b'UpperTorso', b'LeftUpperLeg')
 
 
-def detect_rig_fast(data: bytes) -> str:
+def detect_rig_fast(data: bytes) -> Rig:
     if any(b in data for b in _R15_BYTES):
-        return 'R15'
+        return Rig.R15
     # After the R15 check, b'Torso' can only match the standalone R6 'Torso' part.
     if b'Torso' in data:
-        return 'R6'
-    return 'unknown'
+        return Rig.R6
+    return Rig.UNKNOWN
 
 
 def is_curve_animation(data: bytes) -> bool:
@@ -161,10 +162,10 @@ def _animation_pose_names(data: bytes) -> set[str] | None:
     return names
 
 
-def detect_rig(data: bytes) -> str:
-    """Return 'R6', 'R15', or 'unknown' by fully parsing the animation.
+def detect_rig(data: bytes) -> Rig:
+    """Return the animation's rig by fully parsing it.
 
-    Conservative: returns 'unknown' if any pose name falls outside the standard
+    Conservative: returns ``Rig.UNKNOWN`` if any pose name falls outside the standard
     player body part set.  This keeps mixed/tool animations (e.g. a gun that
     also moves Left Arm) from matching R6Animation / R15Animation virtual
     replacement filters.  Use detect_player_rig() when you need rig info for
@@ -173,35 +174,35 @@ def detect_rig(data: bytes) -> str:
     try:
         names = _animation_pose_names(data)
     except _AnimationProbeError:
-        return 'unknown'
+        return Rig.UNKNOWN
     if not names or names - _ALL_PLAYER_PARTS:
-        return 'unknown'
+        return Rig.UNKNOWN
     if names & _R6_SIGNS:
-        return 'R6'
+        return Rig.R6
     if names & _R15_SIGNS:
-        return 'R15'
-    return 'unknown'
+        return Rig.R15
+    return Rig.UNKNOWN
 
 
-def detect_player_rig(data: bytes) -> str:
+def detect_player_rig(data: bytes) -> Rig:
     """Like detect_rig but returns R6/R15 even for mixed animations.
 
     Use this when you need to know which player rig a non-player animation
     targets (e.g. a gun animation that moves Left Arm -> R6) so the correct
-    version of a replacement can be served.  Returns 'unknown' only when no
+    version of a replacement can be served.  Returns ``Rig.UNKNOWN`` only when no
     player body part names are present at all.
     """
     try:
         names = _animation_pose_names(data)
     except _AnimationProbeError:
-        return 'unknown'
+        return Rig.UNKNOWN
     if not names:
-        return 'unknown'
+        return Rig.UNKNOWN
     if names & _R6_SIGNS:
-        return 'R6'
+        return Rig.R6
     if names & _R15_SIGNS:
-        return 'R15'
-    return 'unknown'
+        return Rig.R15
+    return Rig.UNKNOWN
 
 
 def rbxm_to_rbxmx(data: bytes) -> bytes:

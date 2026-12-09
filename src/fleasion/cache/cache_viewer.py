@@ -89,6 +89,7 @@ from fleasion.utils import format_count, log_buffer, open_folder
 from fleasion.utils.clipboard import copy_pixmap_to_clipboard
 from fleasion.utils.gui_work import GuiWork
 from fleasion.utils.json_types import JsonValue
+from fleasion.utils.rig import Rig
 from fleasion.utils.roblox_auth import get_roblosecurity as _get_roblosecurity
 from fleasion.widgets.image_preview import ImagePreviewLabel
 from fleasion.widgets.menu_items import sync_widget_menu_surface
@@ -4217,7 +4218,7 @@ class CacheViewerTab(QWidget):
         # Convert animation rig - only when exactly one Animation is selected
         convert_anim_action: QAction | None = None
         convert_anim_asset: _AssetRecord | None = None
-        target_rig: str | None = None
+        target_rig: Rig | None = None
         if len(selected_rows) == 1 and asset_types == {24}:
             row = selected_rows[0].row()
             item = self.table.item(row, 1)
@@ -4232,9 +4233,9 @@ class CacheViewerTab(QWidget):
                         )
                         if anim_data:
                             rig = anim_converter.detect_rig(anim_data)
-                            target_rig = 'R6' if rig == 'R15' else 'R15'
+                            target_rig = Rig.R6 if rig is Rig.R15 else Rig.R15
                             target_rig_label = (
-                                tr('cache.rig.r6') if target_rig == 'R6' else tr('cache.rig.r15')
+                                tr('cache.rig.r6') if target_rig is Rig.R6 else tr('cache.rig.r15')
                             )
                             convert_anim_action = menu.addAction(
                                 tr(
@@ -4306,7 +4307,7 @@ class CacheViewerTab(QWidget):
             message,
         )
 
-    def _convert_animation_rig(self, asset: _AssetRecord, target: str) -> None:
+    def _convert_animation_rig(self, asset: _AssetRecord, target: Rig) -> None:
         """Convert an animation between R6 and R15 and save to a user-chosen path."""
 
         asset_id = asset.get('id', 'animation')
@@ -4377,7 +4378,7 @@ class CacheViewerTab(QWidget):
                     )
                     return
                 for keyframe in keyframes:
-                    if target == 'R6':
+                    if target is Rig.R6:
                         convert_keyframe_r15_to_r6(
                             keyframe, R6_PARTS, R6_JOINTS, R15_PARTS, R15_JOINTS
                         )

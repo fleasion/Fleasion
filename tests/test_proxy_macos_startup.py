@@ -35,6 +35,8 @@ from fleasion.proxy.system import trust_store
 from fleasion.proxy.inspection.traffic import TrafficInspector
 from fleasion.config.manager import ConfigManager
 from fleasion.utils import linux_proxy_helper, log_buffer, macos_proxy_helper, platform_macos
+from fleasion.config.types import ProxyMode, UpstreamMode
+from fleasion.utils.linux_client_keys import LinuxClientKey
 
 pytestmark = pytest.mark.skipif(sys.platform == 'win32', reason='Linux/macOS proxy startup tests')
 
@@ -245,8 +247,8 @@ def test_linux_proxy_stop_clears_exact_owned_flatpak_env_override(
     attach_runtime(proxy)
     setattr(proxy, '_env_proxy_ready', threading.Event())
     getattr(proxy, '_env_proxy_ready').set()
-    setattr(proxy.linux_client, 'env_proxy_override_key', 'sober')
-    setattr(proxy.linux_client, 'env_proxy_override_key', 'sober')
+    setattr(proxy.linux_client, 'env_proxy_override_key', LinuxClientKey.SOBER)
+    setattr(proxy.linux_client, 'env_proxy_override_key', LinuxClientKey.SOBER)
     setattr(proxy.linux_client, 'stop_clientsettings_timer', _callback0(lambda: None))
     setattr(proxy, '_lock', threading.Lock())
     setattr(proxy, '_running', False)
@@ -655,11 +657,11 @@ def test_macos_relay_failure_emits_health_diagnostics_before_hosts_write(
         proxy,
         'config_manager',
         fake_config(
-            proxy_mode='hosts', macos_rosemary_enabled=False,
+            proxy_mode=ProxyMode.HOSTS, macos_rosemary_enabled=False,
             custom_fflags_enabled=False,
             clear_cache_on_launch=False,
             settings={},
-            upstream_transport_mode='auto',
+            upstream_transport_mode=UpstreamMode.AUTO,
             vpn_compat_max_assetdelivery_connections=16,
             vpn_compat_max_cdn_connections=32,
         ),
@@ -1049,10 +1051,10 @@ def test_linux_proxy_start_emits_read_only_hosts_error(
         proxy,
         'config_manager',
         fake_config(
-            proxy_mode='hosts', macos_rosemary_enabled=False, custom_fflags_enabled=False,
+            proxy_mode=ProxyMode.HOSTS, macos_rosemary_enabled=False, custom_fflags_enabled=False,
             clear_cache_on_launch=False,
             settings={},
-            upstream_transport_mode='direct',
+            upstream_transport_mode=UpstreamMode.DIRECT_IP,
             vpn_compat_max_assetdelivery_connections=0,
             vpn_compat_max_cdn_connections=0,
         ),
@@ -1110,11 +1112,11 @@ def test_linux_custom_fflags_wait_for_sober_engine_bootstrap_window(
     setattr(proxy, 'username_spoofer', SimpleNamespace(is_enabled=_callback0(lambda: False)))
     setattr(proxy, 'custom_fflag_modifier', SimpleNamespace(is_enabled=_callback0(lambda: True)))
     installation = SimpleNamespace(
-        key='sober',
+        key=LinuxClientKey.SOBER,
         client=SimpleNamespace(clientsettings_route_delay_seconds=30.0),
     )
     setattr(proxy.linux_client, 'installation', installation)
-    setattr(proxy.linux_client, 'key', 'sober')
+    setattr(proxy.linux_client, 'key', LinuxClientKey.SOBER)
 
     monkeypatch.setattr(
         platform_linux,
@@ -1161,14 +1163,14 @@ def test_sober_native_keylog_arms_first_request_without_engine_delay(
     setattr(proxy, 'custom_fflag_modifier', SimpleNamespace(is_enabled=_callback0(lambda: True)))
     setattr(proxy.linux_client, 'installation',
         SimpleNamespace(
-            key='sober',
+            key=LinuxClientKey.SOBER,
             client=SimpleNamespace(
                 proxy_passthrough_hosts=frozenset({'sober.vinegarhq.org'}),
                 clientsettings_route_delay_seconds=30.0,
             ),
         ),
     )
-    setattr(proxy.linux_client, 'key', 'sober')
+    setattr(proxy.linux_client, 'key', LinuxClientKey.SOBER)
     setattr(proxy.linux_client, 'native_keylog_armed', True)
 
     assert getattr(proxy, '_desired_intercept_hosts')() == (
@@ -1192,9 +1194,9 @@ def test_sober_native_keylog_failure_retries_safe_delayed_routing(
 
     attach_runtime(proxy)
     setattr(proxy.linux_client, 'installation',
-        SimpleNamespace(key='sober', client=SOBER_CLIENT),
+        SimpleNamespace(key=LinuxClientKey.SOBER, client=SOBER_CLIENT),
     )
-    setattr(proxy.linux_client, 'key', 'sober')
+    setattr(proxy.linux_client, 'key', LinuxClientKey.SOBER)
     setattr(proxy, '_active_proxy_port', 58443)
     monkeypatch.setattr(
         proxy_master.ProxyMaster, '_use_splice_transport', _callback1(lambda _self: True)
@@ -1224,10 +1226,10 @@ def test_sober_native_keylog_failure_retries_safe_delayed_routing(
 def test_linux_env_proxy_exclusions_come_from_selected_descriptor() -> None:
     proxy = proxy_master.ProxyMaster.__new__(proxy_master.ProxyMaster)
     attach_runtime(proxy)
-    setattr(proxy.linux_client, 'key', 'sober')
+    setattr(proxy.linux_client, 'key', LinuxClientKey.SOBER)
     setattr(proxy.linux_client, 'installation',
         SimpleNamespace(
-            key='sober',
+            key=LinuxClientKey.SOBER,
             client=SimpleNamespace(
                 proxy_passthrough_hosts=frozenset({'bootstrap.example'}),
                 clientsettings_route_delay_seconds=30.0,
@@ -1333,7 +1335,7 @@ def test_proxy_startup_self_tests_only_active_intercept_routes(
     monkeypatch.setattr(host_os, 'IS_LINUX', True)
     monkeypatch.setattr(
         roblox_installs, 'selected_linux_client_installation',
-        _callback0(lambda: SimpleNamespace(key='sober', display_name='Sober', client=SOBER_CLIENT)),
+        _callback0(lambda: SimpleNamespace(key=LinuxClientKey.SOBER, display_name='Sober', client=SOBER_CLIENT)),
     )
     monkeypatch.setattr(host_os, 'use_linux_privileged_helper', _callback0(lambda: False))
     monkeypatch.setattr(proxy_master, 'generate_ca', _callback1(lambda _dir: (ca_cert, ca_key)))
@@ -1405,11 +1407,11 @@ def test_proxy_startup_self_tests_only_active_intercept_routes(
         proxy,
         'config_manager',
         fake_config(
-            proxy_mode='env',
+            proxy_mode=ProxyMode.ENV,
             custom_fflags_enabled=True,
             clear_cache_on_launch=False,
             settings={},
-            upstream_transport_mode='direct',
+            upstream_transport_mode=UpstreamMode.DIRECT_IP,
             vpn_compat_max_assetdelivery_connections=0,
             vpn_compat_max_cdn_connections=0,
             wire_preserving_passthrough=False,

@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Final
 from fleasion.proxy.roblox_hosts import CUSTOM_FFLAGS_INTERCEPT_HOSTS
 from fleasion.proxy.system import host_os, roblox_installs
 from fleasion.utils import log_buffer
+from fleasion.utils.linux_client_keys import LinuxClientKey
 lazy from fleasion.utils import linux_clients, platform_linux
 
 if TYPE_CHECKING:
@@ -51,10 +52,10 @@ class LinuxClientSession:
 
     def __init__(self, installation: LinuxClientInstallation | None) -> None:
         self.installation = installation
-        self.key: str | None = installation.key if installation is not None else None
+        self.key: LinuxClientKey | None = installation.key if installation is not None else None
 
         # Overrides this session armed, so shutdown clears exactly those
-        self.env_proxy_override_key: str | None = None
+        self.env_proxy_override_key: LinuxClientKey | None = None
         self.hosts_keylog_active = False
 
         # Whether Sober writes its TLS secrets, making ClientSettings safe at once
@@ -73,7 +74,7 @@ class LinuxClientSession:
 
     @property
     def sober_env_proxy_override_active(self) -> bool:
-        return self.env_proxy_override_key == 'sober'
+        return self.env_proxy_override_key is LinuxClientKey.SOBER
 
     def select(self, installation: LinuxClientInstallation) -> None:
         self.installation = installation
@@ -135,7 +136,9 @@ class LinuxClientSession:
             log_buffer.log('Launcher', 'Cannot arm Linux Env Proxy: no client is selected')
             return False
         native_keylog = (
-            client_key == 'sober' and splice and not os.environ.get('FLEASION_SPLICE_KEYLOG')
+            client_key is LinuxClientKey.SOBER
+            and splice
+            and not os.environ.get('FLEASION_SPLICE_KEYLOG')
         )
         if native_keylog:
             armed = platform_linux.set_linux_client_env_proxy_override(
@@ -192,13 +195,13 @@ class LinuxClientSession:
         during the later dynamic reload.
         """
         if installation is None:
-            if self.key != 'sober':
+            if self.key is not LinuxClientKey.SOBER:
                 return False
             installation = self.installation
         if (
             not host_os.IS_LINUX
             or installation is None
-            or installation.key != 'sober'
+            or installation.key is not LinuxClientKey.SOBER
             or not splice
             or os.environ.get('FLEASION_SPLICE_KEYLOG')
         ):

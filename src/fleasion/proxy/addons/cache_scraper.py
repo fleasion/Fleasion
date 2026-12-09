@@ -20,6 +20,8 @@ from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import dataclass
+from enum import StrEnum
+from http import HTTPMethod
 from threading import Lock
 from typing import (
     TYPE_CHECKING,
@@ -104,6 +106,19 @@ def _best_effort[T](
         if on_error is not None:
             on_error(exc)
         return fallback
+
+
+class _CanonicalWrite(StrEnum):
+    """Why a TexturePack slot's canonical KTX2 was written."""
+
+    CREATED = 'created'
+    """No canonical file existed yet."""
+
+    UPGRADED = 'upgraded'
+    """A higher resolution or quality replaced it."""
+
+    REPLACED = 'replaced'
+    """The same resolution with different bytes replaced it."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -780,7 +795,7 @@ class CacheScraper:
             }
             if extra_headers:
                 headers.update(extra_headers)
-            conn.request('GET', path, headers=headers)
+            conn.request(HTTPMethod.GET, path, headers=headers)
             response = conn.getresponse()
             status = response.status
             location = response.headers.get('Location', '')
@@ -1417,7 +1432,7 @@ class CacheScraper:
         # simultaneous 1024/512 responses could both observe "no canonical"
         # and let the smaller response win the final write by racing later.
         archived_pack = False
-        canonical_action: tuple[str, int, int] | None = None
+        canonical_action: tuple[_CanonicalWrite, int, int] | None = None
         new_rank = (new_w * new_h, max(new_w, new_h), new_w, new_h)
         with self._lock:
             if generation is not None and generation != self._work_generation:
@@ -1444,11 +1459,19 @@ class CacheScraper:
 
             if (existing is None or existing_rank <= new_rank) and existing != ktx2_bytes:
                 if existing is None:
-                    canonical_action = ('created', 0, 0)
+                    canonical_action = (_CanonicalWrite.CREATED, 0, 0)
                 elif existing_rank < new_rank:
-                    canonical_action = ('upgraded', existing_rank[2], existing_rank[3])
+                    canonical_action = (
+                        _CanonicalWrite.UPGRADED,
+                        existing_rank[2],
+                        existing_rank[3],
+                    )
                 else:
-                    canonical_action = ('replaced', existing_rank[2], existing_rank[3])
+                    canonical_action = (
+                        _CanonicalWrite.REPLACED,
+                        existing_rank[2],
+                        existing_rank[3],
+                    )
                 slot_path.write_bytes(ktx2_bytes)
 
         if archived_pack:
@@ -1461,13 +1484,13 @@ class CacheScraper:
 
         if canonical_action is not None:
             action, old_w, old_h = canonical_action
-            if action == 'upgraded':
+            if action is _CanonicalWrite.UPGRADED:
                 log_buffer.log(
                     'TexPackSlot',
                     f'Upgrading canonical {parent_id} slot{slot}: '
                     f'{old_w}x{old_h} -> {new_w}x{new_h}',
                 )
-            elif action == 'replaced':
+            elif action is _CanonicalWrite.REPLACED:
                 log_buffer.log(
                     'TexPackSlot',
                     f'Replacing equal-resolution canonical {parent_id} slot{slot}: '

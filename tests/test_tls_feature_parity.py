@@ -22,6 +22,7 @@ from fleasion.proxy.types import AutoReplaceRule, ModuleInterceptor
 from fleasion.proxy.upstream import UpstreamConnectResult
 from fleasion.utils.certs import generate_ca, generate_multi_host_cert
 from fleasion.utils.logging import log_buffer
+from fleasion.proxy.types import Direction, InterceptAction
 
 if TYPE_CHECKING:
     from fleasion.proxy.addons.cache_scraper import CacheScraper
@@ -187,7 +188,7 @@ async def _exchange(
     upstream_body: bytes = b'upstream-original',
     method: str = 'POST',
     interactive_edit: bool = False,
-    drop_stage: str | None = None,
+    drop_stage: Direction | None = None,
 ) -> tuple[bytes, list[tuple[bytes, bytes, bytes]]]:
     async def upstream_http1(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:
@@ -285,9 +286,9 @@ async def _exchange(
         reader, writer = await asyncio.open_connection('127.0.0.1', bridge_port)
 
         async def edit_pending() -> None:
-            for stage in ('request', 'response'):
+            for stage in (Direction.REQUEST, Direction.RESPONSE):
 
-                async def await_pending(target_stage: str = stage) -> bytes:
+                async def await_pending(target_stage: Direction = stage) -> bytes:
                     while True:
                         data = proxy.inspector.held_data(0, target_stage)
                         if data is not None:
@@ -296,20 +297,20 @@ async def _exchange(
 
                 raw = await asyncio.wait_for(await_pending(), timeout=5)
                 if stage == drop_stage:
-                    assert proxy.inspector.submit(0, stage, 'drop')
+                    assert proxy.inspector.submit(0, stage, InterceptAction.DROP)
                     return
                 if interactive_edit:
-                    if stage == 'request':
+                    if stage == Direction.REQUEST:
                         assert b'original' in raw
                         edited = raw.replace(b'original', b'edited!!')
                     else:
                         assert b'upstream' in raw
                         edited = raw.replace(b'upstream', b'changed!')
                     assert proxy.inspector.submit(
-                        0, stage, 'forward', edited.decode('utf-8').replace('\r\n', '\n')
+                        0, stage, InterceptAction.FORWARD, edited.decode('utf-8').replace('\r\n', '\n')
                     )
                 else:
-                    assert proxy.inspector.submit(0, stage, 'forward')
+                    assert proxy.inspector.submit(0, stage, InterceptAction.FORWARD)
 
         edit_task = (
             asyncio.create_task(edit_pending()) if (interactive_edit or drop_stage) else None
@@ -788,9 +789,9 @@ def test_proxy_tab_manual_request_and_response_edit_parity(tmp_path: Path, proto
 
 
 @pytest.mark.parametrize('protocol', ['http/1.1', 'h2'])
-@pytest.mark.parametrize('drop_stage', ['request', 'response'])
+@pytest.mark.parametrize('drop_stage', [Direction.REQUEST, Direction.RESPONSE])
 def test_proxy_tab_drop_closes_stream_without_sending_dropped_content(
-    tmp_path: Path, protocol: str, drop_stage: str
+    tmp_path: Path, protocol: str, drop_stage: Direction
 ) -> None:
     async def run() -> None:
         calls = AddonCalls()
@@ -807,7 +808,7 @@ def test_proxy_tab_drop_closes_stream_without_sending_dropped_content(
             drop_stage=drop_stage,
         )
         assert response == b''
-        assert len(upstream) == (0 if drop_stage == 'request' else 1)
+        assert len(upstream) == (0 if drop_stage == Direction.REQUEST else 1)
         log = proxy.inspector.entries()
         assert len(log) == 1
         assert log[0]['was_intercepted'] is True

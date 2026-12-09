@@ -47,6 +47,8 @@ if TYPE_CHECKING:
     )
 
 from fleasion.cache.cache_manager import CacheManager
+from fleasion.config.types import ProxyDebugMode, ProxyMode
+from fleasion.proxy.types import Direction, InterceptAction, ProxyStartError
 from fleasion.utils import (
     MACOS_PROXY_BACKEND_PORT,
     PROXY_PORT,
@@ -65,6 +67,7 @@ from fleasion.utils.certs import (
     get_ca_pem,
 )
 from fleasion.utils.json_types import JsonObject, JsonValue, as_object_list, is_object_dict
+from fleasion.utils.linux_client_keys import LinuxClientKey
 lazy from fleasion.gui import json_viewer
 lazy from fleasion.utils import linux_proxy_helper, platform_linux
 lazy from libfleasion import keyscan
@@ -114,7 +117,6 @@ logger = logging.getLogger(__name__)
 type _CancelCheck = Callable[[], bool]
 
 # Linux clients whose TLS keys the proxy can read, so it can splice their TLS
-_SPLICE_LINUX_CLIENTS = frozenset({'rosemary', 'sober', 'mocktail', 'nightcap', 'cordial'})
 
 
 class _ProxyCertificateState(TypedDict):
@@ -127,7 +129,7 @@ class _ProxyCertificateState(TypedDict):
 
 class _ProxyStartupState(_ProxyCertificateState):
     ca_pem: str
-    selected_linux_client_key: str | None
+    selected_linux_client_key: LinuxClientKey | None
     ca_patch_ok: bool
 
 
@@ -148,13 +150,21 @@ def _is_auto_replace_rule(value: object) -> TypeIs[AutoReplaceRule]:
     return all(field not in value or isinstance(value[field], str) for field in string_fields)
 
 
+def _hosts_start_error(details: host_os.ErrorDetails) -> ProxyStartError:
+    """The start error a failed hosts file write reported, by default an exhausted write."""
+    code = details.get('error_code')
+    if isinstance(code, str) and code in ProxyStartError:
+        return ProxyStartError(code)
+    return ProxyStartError.HOSTS_WRITE_EXHAUSTED
+
+
 class ProxyMaster:
     """Manages the Fleasion proxy lifecycle."""
 
     def __init__(
         self,
         config_manager: ConfigManager,
-        on_proxy_start_error: Callable[[str, host_os.ErrorDetails], None] | None = None,
+        on_proxy_start_error: Callable[[ProxyStartError, host_os.ErrorDetails], None] | None = None,
     ) -> None:
         self.config_manager = config_manager
         self._on_proxy_start_error = on_proxy_start_error
@@ -237,7 +247,7 @@ class ProxyMaster:
         """Return the Sober instance that actually sent decrypted proxy traffic."""
         if (
             not host_os.IS_LINUX
-            or self.linux_client.key != 'sober'
+            or self.linux_client.key is not LinuxClientKey.SOBER
             or not self.linux_client.sober_env_proxy_override_active
         ):
             return None
@@ -291,24 +301,22 @@ class ProxyMaster:
     def _proxy_debug_enabled(self) -> bool:
         return bool(self.config_manager.settings.get('_runtime_proxy_debug', False))
 
-    def _proxy_debug_mode(self) -> str:
-        mode = str(
-            self.config_manager.settings.get('_runtime_proxy_debug_mode', 'full') or 'full'
-        ).lower()
-        return mode if mode in {'a', 'b', 'c', 'd', 'e', 'full'} else 'full'
+    def _proxy_debug_mode(self) -> ProxyDebugMode:
+        mode = str(self.config_manager.settings.get('_runtime_proxy_debug_mode') or '').lower()
+        return ProxyDebugMode(mode) if mode in ProxyDebugMode else ProxyDebugMode.FULL
 
-    def _effective_upstream_mode(self) -> str:
-        if self._proxy_debug_enabled() and self._proxy_debug_mode() == 'e':
-            return UpstreamMode.SYSTEM_PROXY.value
+    def _effective_upstream_mode(self) -> UpstreamMode:
+        if self._proxy_debug_enabled() and self._proxy_debug_mode() is ProxyDebugMode.SYSTEM_PROXY:
+            return UpstreamMode.SYSTEM_PROXY
         return self.config_manager.upstream_transport_mode
 
     def _use_env_proxy_mode(self) -> bool:
-        return (self.config_manager.proxy_mode or 'hosts') == 'env'
+        return self.config_manager.proxy_mode is ProxyMode.ENV
 
     @staticmethod
     def _has_active_linux_splice_target(splice_env: str) -> bool:
         backend_env = os.environ.get('FLEASION_SPLICE_BACKEND', '').strip().lower()
-        if splice_env in _SPLICE_LINUX_CLIENTS or backend_env:
+        if splice_env in LinuxClientKey or backend_env:
             return True
         if keyscan.find_rosemary_pid() is not None:
             return True
@@ -343,7 +351,7 @@ class ProxyMaster:
         if key is None:
             selected = roblox_installs.selected_linux_client_installation()
             key = selected.key if selected is not None else None
-        return key in _SPLICE_LINUX_CLIENTS
+        return key in LinuxClientKey
 
     def can_live_switch_to_hosts(self) -> bool:
         """Return whether this process has a safe hosts-mode privilege path."""
@@ -402,7 +410,11 @@ class ProxyMaster:
         if key == previous:
             # Auto may have identified Sober before its launch arguments were
             # observable. Retry arming only for a later verified generation.
-            if key == 'sober' and replay_sober and not self.linux_client.hosts_keylog_active:
+            if (
+                key is LinuxClientKey.SOBER
+                and replay_sober
+                and not self.linux_client.hosts_keylog_active
+            ):
                 if not self.linux_client.arm_hosts_sober_keylog(
                     splice=self._use_splice_transport(),
                     installation=installation,
@@ -417,7 +429,7 @@ class ProxyMaster:
             return False
 
         armed_new = False
-        if key == 'sober' and replay_sober:
+        if key is LinuxClientKey.SOBER and replay_sober:
             was_armed = self.linux_client.hosts_keylog_active
             armed = self.linux_client.arm_hosts_sober_keylog(
                 splice=self._use_splice_transport(),
@@ -459,7 +471,9 @@ class ProxyMaster:
         return True
 
     @staticmethod
-    async def _switch_hosts_splice_client_on_loop(proxy: FleasionProxy, key: str) -> bool:
+    async def _switch_hosts_splice_client_on_loop(
+        proxy: FleasionProxy, key: LinuxClientKey
+    ) -> bool:
         """Serialize provider replacement with incoming TLS handshakes."""
         return proxy.switch_splice_linux_client(key)
 
@@ -468,7 +482,7 @@ class ProxyMaster:
         if (
             not host_os.IS_LINUX
             or self._use_env_proxy_mode()
-            or self.linux_client.key != 'sober'
+            or self.linux_client.key is not LinuxClientKey.SOBER
             or not self.wait_for_hosts_proxy_ready(timeout=0.0)
         ):
             return False
@@ -609,18 +623,22 @@ class ProxyMaster:
         if self._proxy is not None:
             self._proxy.set_auto_replace_rules(rules)
 
-    def get_env_proxy_pending_intercepts(self) -> list[tuple[int, str]]:
+    def get_env_proxy_pending_intercepts(self) -> list[tuple[int, Direction]]:
         if self._proxy is None:
             return []
         return self._proxy.inspector.held()
 
-    def get_env_proxy_pending_data(self, entry_id: int, stage: str) -> bytes | None:
+    def get_env_proxy_pending_data(self, entry_id: int, stage: Direction) -> bytes | None:
         if self._proxy is None:
             return None
         return self._proxy.inspector.held_data(entry_id, stage)
 
     def submit_env_proxy_pending(
-        self, entry_id: int, stage: str, action: str, edited_text: str | None = None
+        self,
+        entry_id: int,
+        stage: Direction,
+        action: InterceptAction,
+        edited_text: str | None = None,
     ) -> bool:
         if self._proxy is None:
             return False
@@ -653,7 +671,7 @@ class ProxyMaster:
         return True
 
     def _effective_wire_preserving_passthrough(self) -> bool:
-        if self._proxy_debug_enabled() and self._proxy_debug_mode() == 'd':
+        if self._proxy_debug_enabled() and self._proxy_debug_mode() is ProxyDebugMode.PASSTHROUGH:
             return True
         if host_os.IS_MACOS or host_os.use_linux_privileged_helper():
             # Helper/relay platforms keep their existing passthrough behavior.
@@ -699,15 +717,15 @@ class ProxyMaster:
 
     def _desired_intercept_hosts(self) -> set[str]:
         if self._proxy_debug_enabled():
-            mode = self._proxy_debug_mode()
-            if mode == 'a':
-                hosts = {GAMEJOIN_HOST}
-            elif mode == 'b':
-                hosts = {GAMEJOIN_HOST, ASSET_DELIVERY_HOST}
-            elif mode == 'c':
-                hosts = {GAMEJOIN_HOST, ASSET_DELIVERY_HOST, *CDN_HOSTS}
-            else:
-                hosts = set(BASE_INTERCEPT_HOSTS)
+            match self._proxy_debug_mode():
+                case ProxyDebugMode.GAMEJOIN:
+                    hosts = {GAMEJOIN_HOST}
+                case ProxyDebugMode.ASSET_DELIVERY:
+                    hosts = {GAMEJOIN_HOST, ASSET_DELIVERY_HOST}
+                case ProxyDebugMode.CDN:
+                    hosts = {GAMEJOIN_HOST, ASSET_DELIVERY_HOST, *CDN_HOSTS}
+                case _:
+                    hosts = set(BASE_INTERCEPT_HOSTS)
         else:
             hosts = set(BASE_INTERCEPT_HOSTS)
         if self.username_spoofer.is_enabled():
@@ -955,7 +973,7 @@ class ProxyMaster:
             raise RuntimeError(msg)
         return self._proxy
 
-    def _emit_proxy_start_error(self, code: str, details: host_os.ErrorDetails) -> None:
+    def _emit_proxy_start_error(self, code: ProxyStartError, details: host_os.ErrorDetails) -> None:
         """Forward startup failures to the app layer for user-facing dialogs."""
         callback = self._on_proxy_start_error
         if callback is None:
@@ -1332,7 +1350,7 @@ class ProxyMaster:
         if not env_proxy_mode and host_os.IS_MACOS:
             if not macos_proxy_helper.helper_is_ready():
                 log_buffer.log('Error', 'The macOS proxy helper is not installed or not running')
-                self._emit_proxy_start_error('macos_helper_unavailable', {})
+                self._emit_proxy_start_error(ProxyStartError.MACOS_HELPER_UNAVAILABLE, {})
                 self._running = False
                 return False
         elif (
@@ -1454,7 +1472,7 @@ class ProxyMaster:
                 'Certificate',
                 'macOS Roblox CA patch verification failed; proxy startup aborted before writing hosts entries',
             )
-            self._emit_proxy_start_error('macos_ca_patch_failed', ca_patch_details)
+            self._emit_proxy_start_error(ProxyStartError.MACOS_CA_PATCH_FAILED, ca_patch_details)
             self._running = False
             return None
         if env_proxy_mode and not ca_patch_ok:
@@ -1471,7 +1489,9 @@ class ProxyMaster:
                     'Certificate',
                     'Roblox CA patch verification failed; Env Proxy startup aborted before relaunch',
                 )
-                self._emit_proxy_start_error('roblox_ca_patch_failed', ca_patch_details)
+                self._emit_proxy_start_error(
+                    ProxyStartError.ROBLOX_CA_PATCH_FAILED, ca_patch_details
+                )
                 self._running = False
                 return None
         if host_os.IS_MACOS:
@@ -1485,7 +1505,7 @@ class ProxyMaster:
                     'Certificate',
                     'macOS CA trust verification failed; proxy startup aborted before writing hosts entries',
                 )
-                self._emit_proxy_start_error('macos_ca_trust_failed', details)
+                self._emit_proxy_start_error(ProxyStartError.MACOS_CA_TRUST_FAILED, details)
                 self._running = False
                 return None
             log_buffer.log(
@@ -1519,7 +1539,9 @@ class ProxyMaster:
                         'Hosts file is still too large after Env Proxy startup checks; '
                         'aborting to avoid leaving unsafe stale redirects in place',
                     )
-                    self._emit_proxy_start_error('hosts_file_too_large', oversized_hosts_details)
+                    self._emit_proxy_start_error(
+                        ProxyStartError.HOSTS_FILE_TOO_LARGE, oversized_hosts_details
+                    )
                     self._running = False
                     return False
                 if hosts_file.has_stale_hosts_entries(set(INTERCEPT_HOSTS)):
@@ -1554,9 +1576,8 @@ class ProxyMaster:
                     f'lines from {hosts_file.HOSTS_FILE} and restart.',
                 )
                 if stale_hosts_error_details.get('notify_user'):
-                    error_code = stale_hosts_error_details.get('error_code')
                     self._emit_proxy_start_error(
-                        error_code if isinstance(error_code, str) else 'hosts_write_exhausted',
+                        _hosts_start_error(stale_hosts_error_details),
                         stale_hosts_error_details,
                     )
                 self._running = False
@@ -1621,7 +1642,7 @@ class ProxyMaster:
                         f'{fallback_exc}',
                     )
                     self._emit_proxy_start_error(
-                        'port_bind_failed',
+                        ProxyStartError.PORT_BIND_FAILED,
                         {
                             'port': fixed_port,
                             'owners': owners,
@@ -1644,7 +1665,7 @@ class ProxyMaster:
                     )
                     log_buffer.log('Error', f'Port {listen_port} listeners: {owners_summary}')
                 self._emit_proxy_start_error(
-                    'port_bind_failed',
+                    ProxyStartError.PORT_BIND_FAILED,
                     {
                         'port': listen_port,
                         'owners': owners,
@@ -1709,11 +1730,11 @@ class ProxyMaster:
         scraper_ips = upstream_setup.endpoint_ip_candidates(real_endpoints)
         upstream_setup.set_cache_scraper_real_ips(self.cache_scraper, scraper_ips)
         scraper_http_proxy: HttpProxyConfig | None = None
-        if effective_upstream_mode == UpstreamMode.SYSTEM_PROXY.value:
+        if effective_upstream_mode is UpstreamMode.SYSTEM_PROXY:
             scraper_http_proxy = system_http_proxy
-        elif effective_upstream_mode == UpstreamMode.HTTP_CONNECT.value:
+        elif effective_upstream_mode is UpstreamMode.HTTP_CONNECT:
             scraper_http_proxy = manual_http_proxy
-        elif effective_upstream_mode == UpstreamMode.AUTO.value:
+        elif effective_upstream_mode is UpstreamMode.AUTO:
             scraper_http_proxy = system_http_proxy or manual_http_proxy
         upstream_setup.set_cache_scraper_http_proxy_fallback(self.cache_scraper, scraper_http_proxy)
 
@@ -1744,11 +1765,11 @@ class ProxyMaster:
 
         def on_upstream_connect_failure(host: str, error: str) -> None:
             self._emit_proxy_start_error(
-                'upstream_connect_failed',
+                ProxyStartError.UPSTREAM_CONNECT_FAILED,
                 {
                     'host': host,
                     'error': error,
-                    'proxy_mode': 'env' if env_proxy_mode else 'hosts',
+                    'proxy_mode': ProxyMode.ENV if env_proxy_mode else ProxyMode.HOSTS,
                     'listen_port': listen_port,
                 },
             )
@@ -1829,10 +1850,10 @@ class ProxyMaster:
                 'Proxy startup aborted: TLS splice upstream transport probe failed',
             )
             self._emit_proxy_start_error(
-                'tls_self_test_failed',
+                ProxyStartError.TLS_SELF_TEST_FAILED,
                 {
                     'hosts': sorted(active_hosts),
-                    'proxy_mode': 'env' if env_proxy_mode else 'hosts',
+                    'proxy_mode': ProxyMode.ENV if env_proxy_mode else ProxyMode.HOSTS,
                     'tls_attempts': attempts,
                     'error': 'TLS splice could not establish the upstream transport connection',
                 },
@@ -1927,10 +1948,10 @@ class ProxyMaster:
             'Proxy startup aborted: TLS self-test failed for active intercept hosts',
         )
         self._emit_proxy_start_error(
-            'tls_self_test_failed',
+            ProxyStartError.TLS_SELF_TEST_FAILED,
             {
                 'hosts': sorted(active_hosts),
-                'proxy_mode': 'env' if env_proxy_mode else 'hosts',
+                'proxy_mode': ProxyMode.ENV if env_proxy_mode else ProxyMode.HOSTS,
                 'event_loop': type(self._loop).__name__,
                 'python': platform.python_version(),
                 'selector_fallback_attempted': self._loop_fallback.selector_attempted,
@@ -1965,7 +1986,7 @@ class ProxyMaster:
                 'Linux Env Proxy startup aborted because the selected client override could not be armed',
             )
             self._emit_proxy_start_error(
-                'linux_env_proxy_override_failed',
+                ProxyStartError.LINUX_ENV_PROXY_OVERRIDE_FAILED,
                 {'client': startup['selected_linux_client_key'] or 'unknown'},
             )
             await proxy.stop()
@@ -2044,10 +2065,10 @@ class ProxyMaster:
                 await proxy.stop()
                 hosts_file.set_active_hosts_loopbacks(None)
                 details: host_os.ErrorDetails = dict(linux_proxy_helper.last_start_error_details())
-                if details.get('code') == 'linux_hosts_read_only':
-                    self._emit_proxy_start_error('linux_hosts_read_only', details)
+                if details.get('code') == ProxyStartError.LINUX_HOSTS_READ_ONLY:
+                    self._emit_proxy_start_error(ProxyStartError.LINUX_HOSTS_READ_ONLY, details)
                 else:
-                    self._emit_proxy_start_error('linux_helper_unavailable', details)
+                    self._emit_proxy_start_error(ProxyStartError.LINUX_HELPER_UNAVAILABLE, details)
                 self._running = False
                 return
             if not ca_patch_ok:
@@ -2106,7 +2127,7 @@ class ProxyMaster:
                 linux_proxy_helper.stop_helper()
             self._running = False
             if host_os.IS_MACOS:
-                self._emit_proxy_start_error('macos_relay_failed', relay_details)
+                self._emit_proxy_start_error(ProxyStartError.MACOS_RELAY_FAILED, relay_details)
             return
 
         hosts_error_details: host_os.ErrorDetails = {}
@@ -2114,9 +2135,8 @@ class ProxyMaster:
             self._hosts_installed = True
         elif not hosts_file.add_hosts_entries(active_hosts, error_details=hosts_error_details):
             if hosts_error_details.get('notify_user'):
-                error_code = hosts_error_details.get('error_code')
                 self._emit_proxy_start_error(
-                    error_code if isinstance(error_code, str) else 'hosts_write_exhausted',
+                    _hosts_start_error(hosts_error_details),
                     hosts_error_details,
                 )
             await proxy.stop()

@@ -32,7 +32,9 @@ from fleasion.app.error_details import (
     is_error_details as _is_error_details,
     is_object_list as _is_object_list,
 )
+from fleasion.config.types import UpstreamMode
 from fleasion.localization import tr
+from fleasion.proxy.types import ProxyStartError
 from fleasion.utils import (
     APP_DISCORD,
     log_buffer,
@@ -363,17 +365,20 @@ class ProxyErrorInvoker(QObject):
 
     @Slot(str, dict)
     def handle_proxy_error(self, code: str, details: dict[str, object]) -> None:
-        if code == 'port_bind_failed':
+        if code == ProxyStartError.PORT_BIND_FAILED:
             show_proxy_bind_error_dialog(details)
-        elif code == 'hosts_write_exhausted':
+        elif code == ProxyStartError.HOSTS_WRITE_EXHAUSTED:
             show_hosts_write_exhausted_dialog(details)
-        elif code == 'hosts_entries_would_exceed_limit':
+        elif code == ProxyStartError.HOSTS_ENTRIES_WOULD_EXCEED_LIMIT:
             show_hosts_capacity_dialog(details)
-        elif code in {'hosts_file_too_large', 'hosts_file_repair_failed'}:
+        elif code in {
+            ProxyStartError.HOSTS_FILE_TOO_LARGE,
+            ProxyStartError.HOSTS_FILE_REPAIR_FAILED,
+        }:
             show_oversized_hosts_file_dialog(details, on_repaired=self.retry_proxy.emit)
-        elif code == 'linux_hosts_read_only':
+        elif code == ProxyStartError.LINUX_HOSTS_READ_ONLY:
             show_linux_hosts_read_only_dialog(details)
-        elif code == 'macos_ca_patch_failed':
+        elif code == ProxyStartError.MACOS_CA_PATCH_FAILED:
             if show_macos_ca_patch_failed_dialog(details) == 'install_helper':
                 ok, detail = macos_proxy_helper.install_helper()
                 if ok:
@@ -389,9 +394,9 @@ class ProxyErrorInvoker(QObject):
                         tr('app.fleasion_proxy_helper_installation_failed'),
                         tr('app.fleasion_could_not_install_or_start_the', value0=detail),
                     )
-        elif code == 'macos_ca_trust_failed':
+        elif code == ProxyStartError.MACOS_CA_TRUST_FAILED:
             show_macos_ca_trust_failed_dialog(details)
-        elif code == 'roblox_ca_patch_failed':
+        elif code == ProxyStartError.ROBLOX_CA_PATCH_FAILED:
             denied_dirs = windows_ca_permission_denied_dirs(details)
             if denied_dirs:
                 show_roblox_permission_failure(
@@ -402,7 +407,7 @@ class ProxyErrorInvoker(QObject):
                 )
             else:
                 show_roblox_ca_patch_failed_dialog(details)
-        elif code == 'macos_relay_failed':
+        elif code == ProxyStartError.MACOS_RELAY_FAILED:
             action = show_macos_relay_failed_dialog(details)
             if action == 'retry':
                 self.retry_proxy.emit()
@@ -424,20 +429,20 @@ class ProxyErrorInvoker(QObject):
                         tr('app.fleasion_proxy_helper_reinstall_failed'),
                         tr('app.fleasion_could_not_reinstall_or_restart_the', value0=detail),
                     )
-        elif code == 'upstream_connect_failed':
+        elif code == ProxyStartError.UPSTREAM_CONNECT_FAILED:
             show_windows_upstream_firewall_dialog(details)
-        elif code == 'tls_self_test_failed':
+        elif code == ProxyStartError.TLS_SELF_TEST_FAILED:
             show_tls_self_test_failed_dialog(details)
 
 
 def manual_upstream_credentials_missing(config_manager: ConfigManager) -> bool:
     mode = config_manager.upstream_transport_mode
-    if mode == 'http_connect':
+    if mode is UpstreamMode.HTTP_CONNECT:
         return not bool(
             config_manager.upstream_http_connect_username.strip()
             or config_manager.upstream_http_connect_password
         )
-    if mode == 'socks5':
+    if mode is UpstreamMode.SOCKS5:
         return not bool(
             config_manager.upstream_socks5_username.strip()
             or config_manager.upstream_socks5_password

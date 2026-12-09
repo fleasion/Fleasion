@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, NotRequired, Protocol, Self, TypedDict, cast
 import pytest
 
 from fleasion.utils import autostart
+from fleasion.config.types import ProxyMode
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -341,7 +342,7 @@ def test_windows_autostart_refreshes_when_proxy_mode_changes(
                 'path': r'C:\Tools\uv.exe',
                 'project': r'C:\Fleasion',
                 '_fmt': TASK_FORMAT_VERSION,
-                'proxy_mode': 'hosts',
+                'proxy_mode': ProxyMode.HOSTS,
             }
         ),
         encoding='utf-8',
@@ -354,7 +355,7 @@ def test_windows_autostart_refreshes_when_proxy_mode_changes(
 
     monkeypatch.setattr(autostart, '_create_task', record_created)
 
-    assert autostart.sync_autostart(True, tmp_path, proxy_mode='env')
+    assert autostart.sync_autostart(True, tmp_path, proxy_mode=ProxyMode.ENV)
     assert created == [
         (
             {
@@ -363,7 +364,7 @@ def test_windows_autostart_refreshes_when_proxy_mode_changes(
                 'project': r'C:\Fleasion',
                 '_fmt': TASK_FORMAT_VERSION,
                 'log': str(tmp_path / 'autostart_launch_error.log'),
-                'proxy_mode': 'env',
+                'proxy_mode': ProxyMode.ENV,
             },
             {'windows_user_id': None},
         )

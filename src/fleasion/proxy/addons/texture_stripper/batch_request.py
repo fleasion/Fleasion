@@ -9,12 +9,14 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from fleasion.config.types import ReplacementMode
 from fleasion.proxy.texpack_slots import AssetKey, decode_slot, normalize_asset_id
 from fleasion.utils import log_buffer
 from fleasion.utils.replacement_filters import ALWAYS, FilteredRoute
+from fleasion.utils.rig import VIRTUAL_ANIMATION_RIGS
 
 from . import entries, textures
-from .animations import VIRTUAL_ANIM_RIG
+from .routes import ANY_RIG
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -25,9 +27,6 @@ if TYPE_CHECKING:
     from .rules import BatchRules
     from .stripper import TextureStripper
     from .textures import NormalOverrides, OrmOverrides
-
-# Every rig a virtual animation key can require, which together match any rig
-_ALL_RIGS = frozenset({'R6', 'R15', 'unknown'})
 
 
 @dataclass(slots=True)
@@ -99,9 +98,9 @@ def filtered_candidates(
     ]
     if winning_level == filtered_level:
         if unconditional_local is not None:
-            candidates.append(FilteredRoute(ALWAYS, 'local', unconditional_local))
+            candidates.append(FilteredRoute(ALWAYS, ReplacementMode.LOCAL, unconditional_local))
         elif unconditional_cdn is not None:
-            candidates.append(FilteredRoute(ALWAYS, 'cdn', unconditional_cdn))
+            candidates.append(FilteredRoute(ALWAYS, ReplacementMode.CDN, unconditional_cdn))
     return tuple(candidates)
 
 
@@ -194,7 +193,7 @@ class BatchRequest:
             )
             keys = [key for group in entry.key_groups() for key in group]
             if entry.is_animation:
-                keys += list(VIRTUAL_ANIM_RIG)
+                keys += list(VIRTUAL_ANIMATION_RIGS)
             has_replacement = self.rules.has_replacement(keys)
             any_replacement |= has_replacement
 
@@ -364,7 +363,7 @@ class BatchRequest:
         rules = self.rules
         local_key = winning_local if winning_local not in rules.blank_slots else None
         if local_key is None and matched is None and cdn_key is None:
-            candidates = [*winning, *(VIRTUAL_ANIM_RIG if entry.is_animation else ())]
+            candidates = [*winning, *(VIRTUAL_ANIMATION_RIGS if entry.is_animation else ())]
             local_key = next(
                 (k for k in candidates if k in rules.local and k in rules.blank_slots), None
             )
@@ -400,9 +399,10 @@ class BatchRequest:
         One rule may list several virtual rig keys, such as R6Animation and
         R15Animation, for the same file. A plain animation rule applies to any.
         """
-        if str(local_key) not in VIRTUAL_ANIM_RIG:
-            return 'any'
-        covered = frozenset(
-            rig for key, rig in VIRTUAL_ANIM_RIG.items() if self.rules.local.get(key) == local_path
+        if str(local_key) not in VIRTUAL_ANIMATION_RIGS:
+            return ANY_RIG
+        return frozenset(
+            rig
+            for key, rig in VIRTUAL_ANIMATION_RIGS.items()
+            if self.rules.local.get(key) == local_path
         )
-        return 'any' if covered >= _ALL_RIGS else covered

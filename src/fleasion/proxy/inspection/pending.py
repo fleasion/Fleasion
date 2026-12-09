@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 import threading
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from fleasion.proxy.types import Direction, InterceptAction
 
 
 class PendingIntercept:
@@ -12,21 +16,21 @@ class PendingIntercept:
     ----------
     entry_id : int
         The Proxy tab row the traffic belongs to.
-    stage : str
-        ``'request'`` or ``'response'``.
+    stage : Direction
+        Whether the request or the response is held.
     data : bytearray
         The wire bytes to send, replaced when the user edits them.
     event : threading.Event
         Set once the GUI has decided.
-    action : str | None
-        The decision, ``'drop'`` or a forward.
+    action : InterceptAction | None
+        The decision, once made.
     """
 
     __slots__ = ('action', 'data', 'entry_id', 'event', 'stage')
 
-    def __init__(self, entry_id: int, stage: str, data: bytes) -> None:
+    def __init__(self, entry_id: int, stage: Direction, data: bytes) -> None:
         self.entry_id = entry_id
         self.stage = stage
         self.data = bytearray(data)
         self.event = threading.Event()
-        self.action: str | None = None
+        self.action: InterceptAction | None = None

@@ -11,6 +11,7 @@ lazy import xml.etree.ElementTree as ET  # ruff: ignore[suspicious-xml-etree-imp
 
 lazy from defusedxml.ElementTree import fromstring as defused_fromstring
 
+from fleasion.utils.rig import Rig
 lazy from fleasion.cache.tools import orm_compositor, rgba_ktx2
 lazy from fleasion.cache.tools.image_to_ktx2 import converter as image_to_ktx2
 lazy from fleasion.cache.tools.solidmodel_converter import (
@@ -102,7 +103,7 @@ def is_binary_rbxm(data: bytes) -> bool:
 #
 
 
-def detect_rig(data: bytes) -> str:
+def detect_rig(data: bytes) -> Rig:
     with dynamic_boundary:
         return anim_converter.detect_rig(data)
 
@@ -142,13 +143,13 @@ def rig_maps() -> tuple[PartMap, JointMap, PartMap, JointMap]:
         return rig_data.R6_PARTS, rig_data.R6_JOINTS, rig_data.R15_PARTS, rig_data.R15_JOINTS
 
 
-def convert_keyframe(keyframe: ET.Element, target_rig: str) -> None:
+def convert_keyframe(keyframe: ET.Element, target_rig: Rig) -> None:
     """Retarget one Keyframe between the R6 and R15 rigs in place."""
     with dynamic_boundary:
         r6_parts, r6_joints, r15_parts, r15_joints = rig_maps()
         convert = (
             r15_to_r6.convert_keyframe_r15_to_r6
-            if target_rig == 'R6'
+            if target_rig is Rig.R6
             else r15_to_r6.convert_keyframe_r6_to_r15
         )
         convert(keyframe, r6_parts, r6_joints, r15_parts, r15_joints)

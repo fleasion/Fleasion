@@ -14,6 +14,8 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from fleasion.utils import log_buffer
 
+from .types import AutoReplaceType, Direction, RuleDirection
+
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
@@ -24,7 +26,9 @@ if TYPE_CHECKING:
 
 type _JsonPathTarget = tuple[list[JsonValue], int] | tuple[dict[str, JsonValue], str]
 
-_BODY_RULE_TYPES = frozenset({'plain', 'regex', 'json_path'})
+_BODY_RULE_TYPES = frozenset(
+    {AutoReplaceType.PLAIN, AutoReplaceType.REGEX, AutoReplaceType.JSON_PATH}
+)
 _JSON_PATH_TOKEN_RE = re.compile(r'[^.\[\]]+|\[\d+\]')
 _BODY_RULE_ERRORS = (IndexError, KeyError, TypeError, ValueError, re.error, json.JSONDecodeError)
 
@@ -51,10 +55,16 @@ def _filter_matches(value: str, filter_text: str) -> bool:
     return not contains if negate else contains
 
 
-def _rule_applies(rule: AutoReplaceRule, direction: str, host: str, path: str) -> bool:
+def _rule_type(rule: AutoReplaceRule) -> AutoReplaceType | None:
+    """A rule's type, plain text when unset; ``None`` for a type this version does not know."""
+    stored = rule.get('type') or AutoReplaceType.PLAIN
+    return AutoReplaceType(stored) if stored in AutoReplaceType else None
+
+
+def _rule_applies(rule: AutoReplaceRule, direction: Direction, host: str, path: str) -> bool:
     if not rule.get('enabled', True):
         return False
-    if (rule.get('direction') or 'both') not in {'both', direction}:
+    if (rule.get('direction') or RuleDirection.BOTH) not in {RuleDirection.BOTH, direction}:
         return False
     if not _filter_matches(host, rule.get('host_filter', '')):
         return False
@@ -64,12 +74,16 @@ def _rule_applies(rule: AutoReplaceRule, direction: str, host: str, path: str) -
 
 
 def _rules_of_type(
-    rules: Iterable[AutoReplaceRule], rule_type: str, direction: str, host: str, path: str
+    rules: Iterable[AutoReplaceRule],
+    rule_type: AutoReplaceType,
+    direction: Direction,
+    host: str,
+    path: str,
 ) -> list[AutoReplaceRule]:
     return [
         rule
         for rule in rules
-        if (rule.get('type') or 'plain') == rule_type and _rule_applies(rule, direction, host, path)
+        if _rule_type(rule) == rule_type and _rule_applies(rule, direction, host, path)
     ]
 
 
@@ -133,12 +147,14 @@ def _coerce_replacement_value(replacement: str) -> JsonValue:
 #
 
 
-def apply_body_rule(rule_type: str, match: str, replacement: str, body: bytes) -> bytes | None:
+def apply_body_rule(
+    rule_type: AutoReplaceType, match: str, replacement: str, body: bytes
+) -> bytes | None:
     """Apply one plain, regex or JSON path rule. None means the JSON path did not resolve."""
-    if rule_type == 'regex':
+    if rule_type is AutoReplaceType.REGEX:
         return re.sub(match, replacement, body.decode('utf-8', errors='replace')).encode('utf-8')
 
-    if rule_type == 'json_path':
+    if rule_type is AutoReplaceType.JSON_PATH:
         # The JSON decoder creates only JSON-compatible builtins
         data = cast('JsonValue', json.loads(body))
         resolved = _resolve_json_path(data, match)
@@ -162,7 +178,7 @@ def apply_body_rule(rule_type: str, match: str, replacement: str, body: bytes) -
 
 
 def apply_body_rules(
-    rules: Iterable[AutoReplaceRule], direction: str, host: str, path: str, body: bytes
+    rules: Iterable[AutoReplaceRule], direction: Direction, host: str, path: str, body: bytes
 ) -> tuple[bytes, bool]:
     """Run the body rules against a decompressed request or response body.
 
@@ -177,8 +193,10 @@ def apply_body_rules(
     changed = False
     result = body
     for rule in rules:
-        rule_type = rule.get('type') or 'plain'
-        if rule_type not in _BODY_RULE_TYPES or not _rule_applies(rule, direction, host, path):
+        rule_type = _rule_type(rule)
+        if rule_type is None or rule_type not in _BODY_RULE_TYPES:
+            continue
+        if not _rule_applies(rule, direction, host, path):
             continue
 
         match = rule.get('match') or ''
@@ -196,7 +214,7 @@ def apply_body_rules(
 
 
 def apply_header_rules(
-    rules: Iterable[AutoReplaceRule], direction: str, host: str, path: str, headers: Headers
+    rules: Iterable[AutoReplaceRule], direction: Direction, host: str, path: str, headers: Headers
 ) -> tuple[Headers, bool]:
     """Set the header each header rule names, adding it when it is missing."""
     if not rules:
@@ -204,7 +222,7 @@ def apply_header_rules(
 
     changed = False
     result = dict(headers)
-    for rule in _rules_of_type(rules, 'header', direction, host, path):
+    for rule in _rules_of_type(rules, AutoReplaceType.HEADER, direction, host, path):
         name = (rule.get('match') or '').strip().lower().encode('ascii', errors='replace')
         if not name:
             continue
@@ -224,9 +242,9 @@ def apply_query_rules(rules: Iterable[AutoReplaceRule], host: str, path: str) ->
     result_path = path
     for rule in rules:
         # Filters see the path as earlier rules left it
-        if (rule.get('type') or 'plain') != 'query_param':
+        if _rule_type(rule) is not AutoReplaceType.QUERY_PARAM:
             continue
-        if not _rule_applies(rule, 'request', host, result_path):
+        if not _rule_applies(rule, Direction.REQUEST, host, result_path):
             continue
         name = (rule.get('match') or '').strip()
         if not name:

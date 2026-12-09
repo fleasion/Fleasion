@@ -17,6 +17,7 @@ from fleasion.proxy.runtime.event_loop import RetryWithSelectorError
 from fleasion.proxy.server import FleasionProxy
 from fleasion.utils import log_buffer
 from fleasion.utils.certs import generate_ca, generate_multi_host_cert
+from fleasion.utils.linux_client_keys import LinuxClientKey
 
 type _ExceptionContext = dict[str, object]
 type _ExceptionHandler = Callable[[asyncio.AbstractEventLoop, _ExceptionContext], object]
@@ -145,7 +146,7 @@ class _ProxyMasterHarness(proxy_master.ProxyMaster):
     def running(self) -> bool:
         return self._running
 
-    def set_linux_env_proxy_override_client_key(self, value: str | None) -> None:
+    def set_linux_env_proxy_override_client_key(self, value: LinuxClientKey | None) -> None:
         self.linux_client.env_proxy_override_key = value
 
     @property
@@ -370,7 +371,7 @@ def test_proxy_worker_cleans_exact_owned_linux_override_after_failure(
     proxy = _new_proxy_master()
     proxy.override_run_proxy(fake_run_proxy)
     proxy.set_running(value=True)
-    proxy.set_linux_env_proxy_override_client_key('sober')
+    proxy.set_linux_env_proxy_override_client_key(LinuxClientKey.SOBER)
 
     proxy.run_proxy_worker()
 

@@ -6,12 +6,13 @@ import pytest
 
 from fleasion.proxy.auto_replace import apply_body_rule
 from fleasion.proxy.flow import FlowResponse
+from fleasion.proxy.types import AutoReplaceType
 
 
 def test_json_path_replacement_preserves_nested_values_and_types() -> None:
     body = b'{"items": [{"id": 4, "values": [true, null, {"name": "asset"}]}]}'
     result = apply_body_rule(
-        'json_path', 'items[0].id', '42', body
+        AutoReplaceType.JSON_PATH, 'items[0].id', '42', body
     )
     assert result is not None
     assert json.loads(result) == {'items': [{'id': 42, 'values': [True, None, {'name': 'asset'}]}]}

@@ -17,10 +17,11 @@ from fleasion.utils import APP_CACHE_DIR, log_buffer
 
 from . import converters, meshes, textures
 from .boundary import BEST_EFFORT_ERRORS
+from .routes import RouteAction
 from .scraper import download_remote_file
 
 if TYPE_CHECKING:
-    from .routes import RouteTable
+    from .routes import PendingValue, RouteTable
 
 
 class EntryRouter:
@@ -65,9 +66,11 @@ class EntryRouter:
                 if download_remote_file(cdn_url, local_cache, '.mesh')
                 else None
             )
-            self._routes.queue(request_key, ('solid', str(obj)) if obj else ('cdn', cdn_url))
+            self._routes.queue(
+                request_key, (RouteAction.SOLID, str(obj)) if obj else (RouteAction.CDN, cdn_url)
+            )
         elif ext == '.mesh':
-            self._routes.queue(request_key, ('cdn', cdn_url))
+            self._routes.queue(request_key, (RouteAction.CDN, cdn_url))
             log_buffer.log('CDN', f'Queued direct .mesh redirect for {asset_id}')
         elif ext == '.bin':
             self._route_downloaded_bin(
@@ -85,16 +88,16 @@ class EntryRouter:
                 map_index=map_index,
             )
         else:
-            self._routes.queue(request_key, ('cdn', cdn_url))
+            self._routes.queue(request_key, (RouteAction.CDN, cdn_url))
             log_buffer.log('CDN', f'Queued CDN redirect for {asset_id}')
 
     def _route_downloaded_obj(
         self, request_key: str, cdn_url: str, local_cache: Path, *, is_solidmodel: bool
     ) -> None:
         if not download_remote_file(cdn_url, local_cache, '.obj'):
-            self._routes.queue(request_key, ('cdn', cdn_url))
+            self._routes.queue(request_key, (RouteAction.CDN, cdn_url))
             return
-        kind = 'solid_obj' if is_solidmodel else 'local'
+        kind = RouteAction.SOLID_OBJ if is_solidmodel else RouteAction.LOCAL
         self._routes.queue(request_key, (kind, str(local_cache)))
 
     def _route_downloaded_bin(
@@ -106,16 +109,16 @@ class EntryRouter:
         *,
         is_solidmodel: bool,
     ) -> None:
-        kind = 'solid' if is_solidmodel else 'local'
+        kind = RouteAction.SOLID if is_solidmodel else RouteAction.LOCAL
         if not download_remote_file(cdn_url, local_cache, '.bin'):
-            self._routes.queue(request_key, ('cdn', cdn_url))
+            self._routes.queue(request_key, (RouteAction.CDN, cdn_url))
         elif not meshes.is_csgmdl_bin(local_cache):
             self._routes.queue(request_key, (kind, str(local_cache)))
         elif obj := meshes.bin_to_obj(local_cache, f'CDN {asset_id}'):
             self._routes.queue(request_key, (kind, str(obj)))
         else:
             log_buffer.log('CDN', f'{asset_id}: CSGMDL conversion failed, redirecting to CDN')
-            self._routes.queue(request_key, ('cdn', cdn_url))
+            self._routes.queue(request_key, (RouteAction.CDN, cdn_url))
 
     def _route_downloaded_map(
         self,
@@ -133,7 +136,7 @@ class EntryRouter:
                 f'CDN TexturePack map download failed for aid={asset_id}; '
                 'falling back to CDN redirect',
             )
-            self._routes.queue(request_key, ('cdn', cdn_url))
+            self._routes.queue(request_key, (RouteAction.CDN, cdn_url))
             log_buffer.log('CDN', f'Queued CDN redirect for {asset_id}')
             return
         log_buffer.log(
@@ -196,21 +199,21 @@ class EntryRouter:
             obj = meshes.bin_to_obj(path, f'Mesh {asset_id}')
             if obj is None:
                 log_queued('Failed to convert CSGMDL; serving .bin as-is')
-            self._routes.queue(request_key, ('local', str(obj or path)))
+            self._routes.queue(request_key, (RouteAction.LOCAL, str(obj or path)))
         elif ext == '.bin':
             log_queued('Queued local .bin (not CSGMDL)')
-            self._routes.queue(request_key, ('local', str(path)))
+            self._routes.queue(request_key, (RouteAction.LOCAL, str(path)))
         else:
-            self._routes.queue(request_key, ('local', str(path)))
+            self._routes.queue(request_key, (RouteAction.LOCAL, str(path)))
             log_queued()
 
     @staticmethod
-    def _solidmodel_route(path: Path, asset_id: object) -> tuple[str, str]:
+    def _solidmodel_route(path: Path, asset_id: object) -> PendingValue:
         """Pick how a SolidModel serves a local file: inject an OBJ, or the file itself."""
         ext = path.suffix.lower()
         context = f'SolidModel {asset_id}'
         if ext == '.obj':
-            return 'solid_obj', str(path)
+            return RouteAction.SOLID_OBJ, str(path)
         if ext == '.mesh':
             obj = meshes.mesh_to_obj(path, context)
         elif ext == '.bin' and meshes.is_csgmdl_bin(path):
@@ -219,7 +222,7 @@ class EntryRouter:
             obj = meshes.rbxmx_to_obj(path, context)
         else:
             obj = None
-        return ('solid', str(obj)) if obj else ('local', str(path))
+        return (RouteAction.SOLID, str(obj)) if obj else (RouteAction.LOCAL, str(path))
 
     @staticmethod
     def _texpack_ktx2(path: Path, map_index: int | None) -> Path:

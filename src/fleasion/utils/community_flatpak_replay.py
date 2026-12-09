@@ -13,6 +13,8 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from fleasion.utils.linux_client_keys import LinuxClientKey, LinuxClientRuntime
+
 from . import platform_linux
 from .linux_clients import (
     CORDIAL_CLIENT,
@@ -46,7 +48,7 @@ class CommunityFlatpakSnapshot:
 def _sessions(
     installation: LinuxClientInstallation, *, proc_root: Path
 ) -> tuple[MocktailSession, ...]:
-    if installation.key == 'cordial':
+    if installation.key is LinuxClientKey.CORDIAL:
         return running_community_launchers(
             'cordial-shell', proc_root=proc_root, flatpak_id=installation.app_id
         )
@@ -76,10 +78,13 @@ def flatpak_community_scopes(
     installation: LinuxClientInstallation, *, proc_root: Path = Path('/proc')
 ) -> frozenset[str]:
     """Return verified scopes, also used to exclude preexisting instances."""
-    if installation.client.runtime != 'flatpak' or installation.key not in {'nightcap', 'cordial'}:
+    if installation.client.runtime is not LinuxClientRuntime.FLATPAK or installation.key not in {
+        LinuxClientKey.NIGHTCAP,
+        LinuxClientKey.CORDIAL,
+    }:
         return frozenset()
     sessions = _sessions(installation, proc_root=proc_root)
-    if installation.key == 'cordial':
+    if installation.key is LinuxClientKey.CORDIAL:
         # The detached game process can survive its GTK shell
         sessions = (
             *sessions,
@@ -150,7 +155,10 @@ def capture_community_flatpak_launches(
     proc_root: Path = Path('/proc'),
 ) -> tuple[CommunityFlatpakSnapshot, ...]:
     """Capture distinct profile instances, rejecting any ambiguous shared scope."""
-    if installation.client.runtime != 'flatpak' or installation.key not in {'nightcap', 'cordial'}:
+    if installation.client.runtime is not LinuxClientRuntime.FLATPAK or installation.key not in {
+        LinuxClientKey.NIGHTCAP,
+        LinuxClientKey.CORDIAL,
+    }:
         return ()
     sessions = _sessions(installation, proc_root=proc_root)
     if not sessions:
@@ -209,7 +217,7 @@ def replay_community_flatpak_launch(  # ruff: ignore[too-many-return-statements]
 ) -> bool:
     """Replace the captured Flatpak instance only after its override is armed."""
     if (
-        installation.client.runtime != 'flatpak'
+        installation.client.runtime is not LinuxClientRuntime.FLATPAK
         or installation.key != snapshot.key
         or installation.app_id != snapshot.app_id
         or snapshot.already_proxied

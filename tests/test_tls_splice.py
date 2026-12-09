@@ -24,6 +24,7 @@ from libfleasion.tls import (
 )
 from fleasion.proxy.upstream import UpstreamEndpoint
 from fleasion.utils.certs import generate_ca, generate_host_cert
+from fleasion.utils.linux_client_keys import LinuxClientKey
 
 if TYPE_CHECKING:
     from fleasion.config.manager import ConfigManager
@@ -61,7 +62,7 @@ def test_verified_sober_splice_traffic_records_exact_flatpak_scope(
 
     monkeypatch.setattr(linux_clients, 'sober_flatpak_session_identity', verify_scope)
     proxy = FleasionProxy.__new__(FleasionProxy)
-    setattr(proxy, 'splice', SpliceState(enabled=False, client_key='sober'))
+    setattr(proxy, 'splice', SpliceState(enabled=False, client_key=LinuxClientKey.SOBER))
     assert proxy.verified_sober_session_identity() is None
     assert proxy.mark_splice_decrypted('apis.roblox.com')
     assert proxy.verified_sober_session_identity() == ('sober-session', scope)
@@ -75,15 +76,15 @@ def test_verified_sober_splice_traffic_records_exact_flatpak_scope(
     master = ProxyMaster.__new__(ProxyMaster)
 
     attach_runtime(master)
-    master.linux_client.key = 'sober'
-    master.linux_client.env_proxy_override_key = 'sober'
+    master.linux_client.key = LinuxClientKey.SOBER
+    master.linux_client.env_proxy_override_key = LinuxClientKey.SOBER
     setattr(master, '_proxy', proxy)
     assert master.verified_sober_session_identity() == ('sober-session', scope)
     master.linux_client.env_proxy_override_key = None
     assert master.verified_sober_session_identity() is None
 
     # Decryption on another client cannot provide Sober exit ownership
-    proxy.splice.client_key = 'rosemary'
+    proxy.splice.client_key = LinuxClientKey.ROSEMARY
     proxy.splice.verified_sober_identity = None
     assert proxy.mark_splice_decrypted('assetdelivery.roblox.com')
     assert proxy.verified_sober_session_identity() is None

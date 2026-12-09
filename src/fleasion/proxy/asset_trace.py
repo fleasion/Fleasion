@@ -7,6 +7,7 @@ import json
 import os
 import time
 from collections import OrderedDict
+from http import HTTPMethod
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
@@ -208,7 +209,7 @@ class AssetTrace:
         path: str,
         action: str | None,
         *,
-        method: str = 'GET',
+        method: str = HTTPMethod.GET,
         has_range: bool = False,
         conditional: bool = False,
     ) -> None:

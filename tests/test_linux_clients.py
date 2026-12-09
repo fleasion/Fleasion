@@ -24,6 +24,7 @@ from fleasion.utils.linux_clients import (
     select_linux_client,
 )
 from fleasion.utils.stud_linux import STUD_APP_ID
+from fleasion.utils.linux_client_keys import LinuxClientKey
 
 
 def _installation(client: LinuxClientDescriptor, tmp_path: Path) -> LinuxClientInstallation:
@@ -552,12 +553,12 @@ def test_auto_selection_keeps_last_detected_client_after_exit(tmp_path: Path) ->
 
     assert select_linux_client(
         installed=(sober, rosemary), home=tmp_path,
-        running_client_starts={}, recent_client_key='sober',
+        running_client_starts={}, recent_client_key=LinuxClientKey.SOBER,
         which=_xdg_which, run=cast('CommandRunner', nutmeg_handler),
     ) is sober
     assert select_linux_client(
         installed=(sober, rosemary), home=tmp_path,
-        running_client_starts={'rosemary': 900}, recent_client_key='sober',
+        running_client_starts={'rosemary': 900}, recent_client_key=LinuxClientKey.SOBER,
         which=_xdg_which, run=cast('CommandRunner', nutmeg_handler),
     ) is rosemary
 

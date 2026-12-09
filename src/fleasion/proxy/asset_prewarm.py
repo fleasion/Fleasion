@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import TYPE_CHECKING
 
 from fleasion.utils.json_types import as_json_object
@@ -25,6 +26,16 @@ if TYPE_CHECKING:
 
 # Events end with a blank line; the captured group keeps each separator
 _EVENT_BOUNDARY = re.compile(rb'(\r?\n\r?\n)')
+
+
+class _PrewarmEvent(StrEnum):
+    """Stream events this filter reads; any other event passes through untouched."""
+
+    BUNDLE = 'bundle'
+    """Names the place the stream prewarms."""
+
+    ASSET = 'asset'
+    """One asset to prewarm."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,9 +128,9 @@ def filter_prewarm_stream(
         block = pieces[index]
         separator = pieces[index + 1] if index + 1 < len(pieces) else b''
         event, data = _event_fields(block)
-        if event == 'bundle':
+        if event == _PrewarmEvent.BUNDLE:
             place_id = _bundle_place_id(data)
-        elif event == 'asset' and (asset := _prewarm_asset(data)) is not None:
+        elif event == _PrewarmEvent.ASSET and (asset := _prewarm_asset(data)) is not None:
             asset_count += 1
             if has_rule(asset):
                 held_back.append(asset.asset_id)

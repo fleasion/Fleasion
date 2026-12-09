@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from fleasion.proxy.http.reader import parse_message
 from fleasion.proxy.inspection.preview import capture_preview
 from fleasion.proxy.session.exchange import Verdict
+from fleasion.proxy.types import Direction, InterceptAction
 
 from .base import SessionFeature
 
@@ -36,12 +37,12 @@ class TrafficInspection(SessionFeature):
             return Verdict.FORWARD
 
         # Hold the request until the GUI forwards, edits or drops it
-        pending = inspector.hold(entry, 'request', bytes(entry['request_raw']))
+        pending = inspector.hold(entry, Direction.REQUEST, bytes(entry['request_raw']))
         await asyncio.get_running_loop().run_in_executor(None, pending.event.wait)
-        inspector.release(entry, 'request')
+        inspector.release(entry, Direction.REQUEST)
         edited = bytes(pending.data)
         entry['request_raw'] = edited
-        if pending.action == 'drop':
+        if pending.action is InterceptAction.DROP:
             entry['dropped_request'] = True
             entry['status'] = None
             with contextlib.suppress(Exception):
