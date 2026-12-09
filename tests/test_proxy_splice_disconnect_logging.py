@@ -9,24 +9,24 @@ import asyncio
 
 import pytest
 
-from fleasion.proxy import server
+from fleasion.proxy.transport import connections
 
 @pytest.mark.parametrize('exc', [ConnectionResetError('Connection lost'), BrokenPipeError(32, 'broken pipe'), ConnectionAbortedError(103, 'aborted')])
 def test_normal_player_exit_suppresses_connection_teardown(
     exc: OSError, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(server, '_roblox_player_running_for_disconnect', lambda: False)
-    monkeypatch.setattr(server.asyncio, 'sleep', _no_sleep)
-    assert asyncio.run(server._was_splice_disconnected_by_player_exit(exc))
+    monkeypatch.setattr(connections, 'player_is_running', lambda: False)
+    monkeypatch.setattr(connections.asyncio, 'sleep', _no_sleep)
+    assert asyncio.run(connections.closed_by_player_exit(exc))
 
 
 def test_disconnect_while_player_still_running_is_reported(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(server, '_roblox_player_running_for_disconnect', lambda: True)
-    monkeypatch.setattr(server.asyncio, 'sleep', _no_sleep)
+    monkeypatch.setattr(connections, 'player_is_running', lambda: True)
+    monkeypatch.setattr(connections.asyncio, 'sleep', _no_sleep)
     assert not asyncio.run(
-        server._was_splice_disconnected_by_player_exit(ConnectionResetError(104, 'reset'))
+        connections.closed_by_player_exit(ConnectionResetError(104, 'reset'))
     )
 
 
@@ -37,8 +37,8 @@ def test_real_splice_failures_still_report_without_process_probe(
     def forbidden() -> bool:
         raise AssertionError('No process probe required for protocol or timeout errors')
 
-    monkeypatch.setattr(server, '_roblox_player_running_for_disconnect', forbidden)
-    assert not asyncio.run(server._was_splice_disconnected_by_player_exit(exc))
+    monkeypatch.setattr(connections, 'player_is_running', forbidden)
+    assert not asyncio.run(connections.closed_by_player_exit(exc))
 
 
 def test_process_query_failure_preserves_original_error(
@@ -47,9 +47,9 @@ def test_process_query_failure_preserves_original_error(
     def unavailable() -> bool:
         raise OSError('process query unavailable')
 
-    monkeypatch.setattr(server, '_roblox_player_running_for_disconnect', unavailable)
-    monkeypatch.setattr(server.asyncio, 'sleep', _no_sleep)
-    assert not asyncio.run(server._was_splice_disconnected_by_player_exit(ConnectionResetError()))
+    monkeypatch.setattr(connections, 'player_is_running', unavailable)
+    monkeypatch.setattr(connections.asyncio, 'sleep', _no_sleep)
+    assert not asyncio.run(connections.closed_by_player_exit(ConnectionResetError()))
 
 
 async def _no_sleep(_duration: float) -> None:

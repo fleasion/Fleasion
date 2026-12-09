@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, cast
 
 import pytest
 
+from fleasion.proxy.transport import connections as connections_module
 from fleasion.proxy.server import FleasionProxy
 
 if TYPE_CHECKING:
@@ -50,7 +51,7 @@ def test_all_additional_hosts_remain_intercepted_during_scan_overload(
             host_certs={}, explicit_proxy=True, tls_splice=True,
             intercept_hosts={'assetdelivery.roblox.com'}, intercept_all_hosts=True,
         )
-        setattr(proxy, '_splice_keys', SimpleNamespace(pending_scan_count=1000))
+        setattr(proxy.splice, 'keys', SimpleNamespace(pending_scan_count=1000))
         spliced: list[str] = []
         tunneled: list[str] = []
 
@@ -67,11 +68,11 @@ def test_all_additional_hosts_remain_intercepted_during_scan_overload(
         ) -> None:
             tunneled.append(host)
 
-        monkeypatch.setattr(proxy, '_serve_splice', splice)
-        monkeypatch.setattr(proxy, '_tunnel_explicit_proxy_connection', tunnel)
+        monkeypatch.setattr(proxy.connections, 'serve_splice', splice)
+        monkeypatch.setattr(connections_module, 'serve_tunnel', tunnel)
         invoke = cast(
             'Callable[[asyncio.StreamReader, asyncio.StreamWriter], Awaitable[None]]',
-            getattr(proxy, '_handle_explicit_proxy_client'),
+            proxy.connections.handle,
         )
         for host in (
             'telemetry.roblox.com',

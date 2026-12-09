@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 
 import pytest
@@ -35,6 +36,8 @@ class _MemoryWire:
 
 
 class _IdleProxy:
+    splice = SimpleNamespace(keys=None)
+
     def mark_splice_decrypted(self, _host: str) -> bool:
         return False
 
@@ -75,6 +78,7 @@ def test_active_splice_ends_after_bounded_drain_or_completed_http(
             self.started = asyncio.Event()
             self.finished = asyncio.Event()
             self.cancelled = asyncio.Event()
+            self.splice = SimpleNamespace(keys=None)
 
         def mark_splice_decrypted(self, _host: str) -> bool:
             return False

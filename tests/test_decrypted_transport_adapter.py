@@ -144,7 +144,7 @@ def test_decrypted_http_session_reuses_existing_replacement_engine(
             assert response.endswith(b'client-original')
             assert b'\r\ncontent-length: 15\r\n' in response.lower()
             assert upstream_requests == [b'modified']
-            requests = proxy.get_request_log()
+            requests = proxy.inspector.entries()
             assert len(requests) == 1
             assert requests[0]['host'] == 'apis.roblox.com'
         finally:

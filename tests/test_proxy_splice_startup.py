@@ -135,7 +135,7 @@ def test_splice_startup_checks_real_connect_route_without_synthetic_tls() -> Non
             # CONNECT-only probes must not create 20-second TLS key waiters
             # or misleading "TLS splice failed" events.
             await asyncio.sleep(0.1)
-            assert not proxy._splice_tasks
+            assert not proxy.splice.tasks
         finally:
             await proxy.stop()
             target.close()

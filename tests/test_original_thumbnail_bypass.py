@@ -10,11 +10,10 @@ from typing import cast
 
 import pytest
 
+from fleasion.proxy.flow import FlowResponse, ProxyFlow
 from fleasion.gui.modifications_tab import ModificationsTab
 from fleasion.proxy.addons.profile_picture_spoofer import ProfilePictureSpoofer
 from fleasion.proxy.original_thumbnail import fetch_original_avatar_url
-from fleasion.proxy import server as proxy_server
-from fleasion.proxy.server import ProxyFlow
 from fleasion.proxy.upstream import UpstreamEndpoint
 
 REAL_IMAGE = 'https://tr.rbxcdn.com/unspoofed-original.png'
@@ -70,7 +69,7 @@ def test_original_avatar_bypasses_enabled_spoofer_and_preserves_tls(
         b'',
         'thumbnails.roblox.com',
     )
-    flow.response = proxy_server._FlowResponse(b'HTTP/1.1 200 OK', json.dumps(original).encode())
+    flow.response = FlowResponse(b'HTTP/1.1 200 OK', json.dumps(original).encode())
     spoofer = ProfilePictureSpoofer()
     spoofer.set_entries([{'enabled': True, 'target': '5', 'image_url': SPOOFED_IMAGE}])
     spoofer.response(flow)

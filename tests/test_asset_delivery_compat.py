@@ -140,9 +140,9 @@ def test_batch_response_registers_all_locations(version: str, tmp_path: Path) ->
                 {'assetFormat': 'source', 'location': locations[0]},
                 {'assetFormat': 'alternative', 'location': locations[1]},
             ]
-        outbound, _ = cast('tuple[bytes, bytes]', stripper.process_batch_request(
+        outbound, _ = stripper.process_batch_request(
             request, {}, config.get_all_replacements(), version
-        ))
+        )
         stripper.process_batch_response(outbound, json.dumps([response_entry]).encode(), {}, version)
         for i, location in enumerate(locations[: 1 if version == 'v1' else 2]):
             p = urlsplit(location)
@@ -291,7 +291,7 @@ def test_proxy_batch_transport_compat(
                 endpoint='test', method='fake-upstream',
             )
 
-        proxy.__dict__['_connect_upstream'] = connect
+        proxy.__dict__['connect_upstream'] = connect
         await proxy.start()
         ctx = ssl.create_default_context(cafile=str(ca))
         sockets = cast('list[socket.socket]', getattr(proxy.__dict__['_server'], 'sockets'))

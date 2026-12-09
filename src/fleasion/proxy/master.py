@@ -116,7 +116,8 @@ from .addons import (
     TextureStripper,
     UsernameSpoofer,
 )
-from .server import (
+from .inspection.preview import rebuild_edited_message
+from .roblox_hosts import (
     ASSET_DELIVERY_HOST,
     BASE_INTERCEPT_HOSTS,
     CDN_HOSTS,
@@ -125,12 +126,11 @@ from .server import (
     INTERCEPT_HOSTS,
     MODULE_INTERCEPT_HOSTS,
     PROFILE_PICTURE_SPOOFER_INTERCEPT_HOSTS,
-    PROXY_TLS_MAX_VERSION,
     THUMBNAILS_API_HOST,
     USERNAME_SPOOFER_INTERCEPT_HOSTS,
-    FleasionProxy,
-    rebuild_edited_message,
 )
+from .server import FleasionProxy
+from .transport.tls import PROXY_TLS_MAX_VERSION
 from .upstream import HttpProxyConfig, Socks5ProxyConfig, UpstreamEndpoint, UpstreamMode
 from .windows_proxy import WindowsProxyInfo, detect_windows_proxy, detected_http_proxy
 
@@ -845,7 +845,7 @@ def _endpoint_ip_candidates(
 def _set_proxy_upstream_endpoints(
     proxy: FleasionProxy, endpoints: dict[str, list[UpstreamEndpoint]]
 ) -> None:
-    proxy.set_upstream_endpoints(endpoints)
+    proxy.upstreams.set_endpoints(endpoints)
 
 
 def _set_cache_scraper_real_ips(
@@ -4475,7 +4475,7 @@ class ProxyMaster:
             proxy = self._proxy
         if proxy is None:
             return None
-        endpoints = proxy.upstream_endpoints_for_hosts([normalized]).get(normalized, [])
+        endpoints = proxy.upstreams.endpoints_for_hosts([normalized]).get(normalized, [])
         for endpoint in endpoints:
             if endpoint.ip is None:
                 continue
@@ -4976,22 +4976,22 @@ class ProxyMaster:
         """Every request/tunnel the explicit proxy has logged, intercepted or not."""
         if self._proxy is None:
             return []
-        return self._proxy.get_request_log()
+        return self._proxy.inspector.entries()
 
     def clear_env_proxy_traffic(self) -> None:
         if self._proxy is None:
             return
-        self._proxy.clear_request_log()
+        self._proxy.inspector.clear()
 
     def format_env_proxy_request_preview(self, entry: ProxyRequestLogEntry) -> str:
         if self._proxy is None:
             return ''
-        return self._proxy.format_request_preview(entry)
+        return self._proxy.inspector.request_preview(entry)
 
     def format_env_proxy_response_preview(self, entry: ProxyRequestLogEntry) -> str:
         if self._proxy is None:
             return ''
-        return self._proxy.format_response_preview(entry)
+        return self._proxy.inspector.response_preview(entry)
 
     def get_env_proxy_intercept_match(self) -> str:
         """Return the session's active request/URL auto-intercept filter."""
@@ -5002,7 +5002,7 @@ class ProxyMaster:
         previous = self.get_env_proxy_intercept_match()
         self._env_proxy_intercept_match = text
         if self._proxy is not None:
-            self._proxy.set_intercept_match(text)
+            self._proxy.inspector.set_match(text)
         if bool(previous) != bool(text):
             log_buffer.log(
                 'Proxy',
@@ -5056,19 +5056,19 @@ class ProxyMaster:
     def get_env_proxy_pending_intercepts(self) -> list[tuple[int, str]]:
         if self._proxy is None:
             return []
-        return self._proxy.get_pending_intercepts()
+        return self._proxy.inspector.held()
 
     def get_env_proxy_pending_data(self, entry_id: int, stage: str) -> bytes | None:
         if self._proxy is None:
             return None
-        return self._proxy.get_pending_data(entry_id, stage)
+        return self._proxy.inspector.held_data(entry_id, stage)
 
     def submit_env_proxy_pending(
         self, entry_id: int, stage: str, action: str, edited_text: str | None = None
     ) -> bool:
         if self._proxy is None:
             return False
-        return self._proxy.submit_pending(entry_id, stage, action, edited_text)
+        return self._proxy.inspector.submit(entry_id, stage, action, edited_text)
 
     def replay_env_proxy_request(self, entry_id: int, edited_text: str | None = None) -> bool:
         """Resend a captured/edited request fresh, overwriting that SAME
@@ -5078,7 +5078,7 @@ class ProxyMaster:
         """
         if self._proxy is None or self._loop is None or not self._loop.is_running():
             return False
-        entries = {e['id']: e for e in self._proxy.get_request_log()}
+        entries = {e['id']: e for e in self._proxy.inspector.entries()}
         entry = entries.get(entry_id)
         if entry is None:
             return False
@@ -5110,7 +5110,7 @@ class ProxyMaster:
         with self._lock:
             proxy = self._proxy
         if proxy is not None:
-            endpoints = proxy.upstream_endpoints_for_hosts([THUMBNAILS_API_HOST]).get(
+            endpoints = proxy.upstreams.endpoints_for_hosts([THUMBNAILS_API_HOST]).get(
                 THUMBNAILS_API_HOST, []
             )
             if endpoints:
@@ -5351,7 +5351,7 @@ class ProxyMaster:
         previous_hosts = set(self._active_intercept_hosts)
         added_hosts = desired_hosts - previous_hosts
         retained_hosts = previous_hosts & desired_hosts
-        real_endpoints = env_proxy.upstream_endpoints_for_hosts(
+        real_endpoints = env_proxy.upstreams.endpoints_for_hosts(
             cast('Sequence[str]', retained_hosts)
         )
         added_endpoints = _resolve_real_endpoints(added_hosts) if added_hosts else {}
@@ -5387,7 +5387,7 @@ class ProxyMaster:
         # Resolve only routes that are about to be added, and do so before
         # the hosts update. Re-resolving retained hosts here is unsafe because
         # they already point at the loopback proxy.
-        real_endpoints = proxy.upstream_endpoints_for_hosts(cast('Sequence[str]', retained_hosts))
+        real_endpoints = proxy.upstreams.endpoints_for_hosts(cast('Sequence[str]', retained_hosts))
         missing_retained_hosts = retained_hosts - set(real_endpoints)
         if missing_retained_hosts:
             log_buffer.log(
@@ -6635,8 +6635,8 @@ class ProxyMaster:
             interceptors = list(self._module_interceptors)
         proxy.set_module_interceptors(interceptors)
         if hasattr(proxy, 'set_intercept_match'):
-            proxy.set_intercept_match(self._env_proxy_intercept_match)
-        await proxy.log_upstream_self_test(active_hosts)
+            proxy.inspector.set_match(self._env_proxy_intercept_match)
+        await proxy.upstreams.self_test(active_hosts)
         if not await self._start_proxy_server(proxy, env_proxy_mode, listen_port):
             return None
 
@@ -6849,7 +6849,7 @@ class ProxyMaster:
                 'intercept-all is enabled: '
                 f'{", ".join(sorted(env_proxy_intercept_excluded_hosts))}',
             )
-        proxy.clear_request_log()
+        proxy.inspector.clear()
         self._start_linux_sober_custom_fflag_timer()
 
         log_buffer.log('Info', '=' * 50)

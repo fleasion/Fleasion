@@ -13,8 +13,8 @@ from urllib.parse import unquote
 import pytest
 import requests
 
+from fleasion.proxy.flow import ProxyFlow
 from fleasion.gui import rando_stuff_tab
-from fleasion.proxy.server import ProxyFlow
 from fleasion.utils import roblox_auth
 
 type JsonObject = dict[str, object]

@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, NotRequired, Protocol, TypedDict
 
 if TYPE_CHECKING:
-    from .server import ProxyFlow
+    from .flow import ProxyFlow
 
 
 class AutoReplaceRule(TypedDict, total=False):

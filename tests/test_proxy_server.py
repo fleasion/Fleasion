@@ -10,19 +10,21 @@ from typing import TYPE_CHECKING, cast
 
 import pytest
 
-from fleasion.proxy import server as proxy_server
-from fleasion.proxy.server import (
-    ASSET_DELIVERY_HOST,
-    PROFILE_API_HOST,
-    FleasionProxy,
-    RawBody,
-    RawHeaders,
-)
+from fleasion.proxy.http.local_file import serve_local_file
+from fleasion.proxy.http.message import HttpBody, HttpHead
+from fleasion.proxy.http.reader import read_body, read_head
+from fleasion.proxy.http.responses import modified_request
+from fleasion.proxy.roblox_hosts import ASSET_DELIVERY_HOST, PROFILE_API_HOST
+from fleasion.proxy.transport.tunnel import open_tunnel
+from fleasion.proxy.transport.upstream_pool import UpstreamPool, UpstreamSettings
+from fleasion.proxy.server import FleasionProxy
+from fleasion.proxy.session.features.asset_batch import is_empty_json_array
 from fleasion.proxy.upstream import (
     AutoConnector,
     BaseUpstreamConnector,
     UpstreamConnectResult,
     UpstreamEndpoint,
+    UpstreamMode,
 )
 from fleasion.utils.certs import generate_ca, generate_host_cert, generate_multi_host_cert
 
@@ -40,95 +42,6 @@ def _cache_stub(**values: object) -> CacheScraper:
     return cast('CacheScraper', SimpleNamespace(**values))
 
 
-def _build_modified_request(req_line: bytes, headers: dict[bytes, bytes], body: bytes) -> bytes:
-    callback = cast(
-        'Callable[[bytes, dict[bytes, bytes], bytes], bytes]',
-        proxy_server.__dict__['_build_modified_request'],
-    )
-    return callback(req_line, headers, body)
-
-
-def _is_empty_json_array(body: bytes) -> bool:
-    callback = cast('Callable[[bytes], bool]', proxy_server.__dict__['_is_empty_json_array'])
-    return callback(body)
-
-
-async def _open_explicit_proxy_tunnel(
-    host: str, port: int, *, timeout: float = 10.0
-) -> UpstreamConnectResult:
-    callback = cast(
-        'Callable[..., Awaitable[UpstreamConnectResult]]',
-        proxy_server.__dict__['_open_explicit_proxy_tunnel'],
-    )
-    return await callback(host, port, timeout=timeout)
-
-
-async def _read_headers_raw(reader: asyncio.StreamReader) -> RawHeaders | None:
-    callback = cast(
-        'Callable[[asyncio.StreamReader], Awaitable[RawHeaders | None]]',
-        proxy_server.__dict__['_read_headers_raw'],
-    )
-    return await callback(reader)
-
-
-async def _read_body_wire(reader: asyncio.StreamReader, headers: dict[bytes, bytes]) -> RawBody:
-    callback = cast(
-        'Callable[[asyncio.StreamReader, dict[bytes, bytes]], Awaitable[RawBody]]',
-        proxy_server.__dict__['_read_body_wire'],
-    )
-    return await callback(reader, headers)
-
-
-def _serve_local_file(
-    path: str, range_header: bytes | None = None, if_range: bytes | None = None
-) -> bytes:
-    callback = cast(
-        'Callable[[str, bytes | None, bytes | None], bytes]',
-        proxy_server.__dict__['_serve_local_file'],
-    )
-    return callback(path, range_header, if_range)
-
-
-def _preserve_wire(proxy: FleasionProxy, host: str) -> bool:
-    callback = cast(
-        'Callable[[FleasionProxy, str], bool]',
-        FleasionProxy.__dict__['_preserve_unmodified_wire_for_host'],
-    )
-    return callback(proxy, host)
-
-
-def _notify_upstream_failure(proxy: FleasionProxy, host: str, error: str) -> None:
-    callback = cast(
-        'Callable[[FleasionProxy, str, str], None]',
-        FleasionProxy.__dict__['_notify_upstream_connect_failure_once'],
-    )
-    callback(proxy, host, error)
-
-
-async def _connect_upstream(
-    proxy: FleasionProxy, host: str, *, timeout: float = 10.0
-) -> UpstreamConnectResult:
-    callback = cast(
-        'Callable[..., Awaitable[UpstreamConnectResult]]',
-        FleasionProxy.__dict__['_connect_upstream'],
-    )
-    return await callback(proxy, host, timeout=timeout)
-
-
-def _host_context(proxy: FleasionProxy, host: str) -> ssl.SSLContext | None:
-    callback = cast(
-        'Callable[[FleasionProxy, str], ssl.SSLContext | None]',
-        FleasionProxy.__dict__['_get_or_generate_host_ctx'],
-    )
-    return callback(proxy, host)
-
-
-def _should_intercept(proxy: FleasionProxy, host: str, port: int) -> bool:
-    callback = cast(
-        'Callable[[FleasionProxy, str, int], bool]',
-        FleasionProxy.__dict__['_should_intercept_explicit_host'],
-    )
-    return callback(proxy, host, port)
 
 
 def _server_port(server: object) -> int:
@@ -169,13 +82,13 @@ def _record_real_ips(
     return record
 
 
-async def _read_message(data: bytes) -> tuple[RawHeaders, RawBody]:
+async def _read_message(data: bytes) -> tuple[HttpHead, HttpBody]:
     reader = asyncio.StreamReader()
     reader.feed_data(data)
     reader.feed_eof()
-    headers = await _read_headers_raw(reader)
+    headers = await read_head(reader)
     assert headers is not None
-    body = await _read_body_wire(reader, headers.headers)
+    body = await read_body(reader, headers.headers)
     return headers, body
 
 
@@ -231,20 +144,19 @@ def test_upstream_self_test_serializes_and_fully_closes_probes() -> None:
                 endpoint='192.0.2.1',
             )
 
-    proxy = FleasionProxy.__new__(FleasionProxy)
+    pool = UpstreamPool(
+        {
+            'a.example': [UpstreamEndpoint(host='a.example', ip='192.0.2.1')],
+            'b.example': [UpstreamEndpoint(host='b.example', ip='192.0.2.2')],
+        },
+        UpstreamSettings(mode=UpstreamMode.DIRECT_IP),
+    )
     direct = _ProbeConnector()
-    proxy.__dict__['_upstream_endpoints'] = {
-        'a.example': [UpstreamEndpoint(host='a.example', ip='192.0.2.1')],
-        'b.example': [UpstreamEndpoint(host='b.example', ip='192.0.2.2')],
-    }
-    proxy.__dict__['_direct_connector'] = direct
-    proxy.__dict__['_system_http_connector'] = None
-    proxy.__dict__['_manual_http_connector'] = None
-    proxy.__dict__['_manual_socks5_connector'] = None
-    proxy.__dict__['_upstream_ssl_ctx'] = None
-    proxy.__dict__['_connector'] = direct
+    pool.direct = cast('BaseUpstreamConnector', direct)
+    pool.connector = cast('BaseUpstreamConnector', direct)
+    pool.ssl_context = None
 
-    asyncio.run(proxy.log_upstream_self_test({'b.example', 'a.example'}))
+    asyncio.run(pool.self_test({'b.example', 'a.example'}))
 
     assert events == [
         ('connect', 'a.example'),
@@ -268,20 +180,20 @@ class ProxyServerRawHttpTests(unittest.TestCase):
 
         headers, body = asyncio.run(_read_message(data))
 
-        self.assertEqual(headers.raw_header_block, data)
+        self.assertEqual(headers.wire, data)
         self.assertEqual(headers.first_line, b'GET /asset HTTP/1.1')
         self.assertEqual(headers.headers[b'x-dupe'], b'two')
-        self.assertEqual(headers.raw_header_block.count(b'X-Dupe'), 1)
-        self.assertEqual(headers.raw_header_block.count(b'x-dupe'), 1)
+        self.assertEqual(headers.wire.count(b'X-Dupe'), 1)
+        self.assertEqual(headers.wire.count(b'x-dupe'), 1)
         self.assertEqual(body.wire, b'')
-        self.assertEqual(headers.raw_header_block + body.wire, data)
+        self.assertEqual(headers.wire + body.wire, data)
 
     def test_bodyless_get_passthrough_does_not_inject_content_length(self) -> None:
         data = b'GET /v1/assets/batch HTTP/1.1\r\nHost: assetdelivery.roblox.com\r\n\r\n'
 
         headers, body = asyncio.run(_read_message(data))
 
-        forwarded = headers.raw_header_block + body.wire
+        forwarded = headers.wire + body.wire
         self.assertEqual(forwarded, data)
         self.assertNotIn(b'content-length', forwarded.lower())
 
@@ -297,7 +209,7 @@ class ProxyServerRawHttpTests(unittest.TestCase):
         headers, body = asyncio.run(_read_message(data))
 
         self.assertEqual(body.payload, b'hello world')
-        self.assertEqual(headers.raw_header_block + body.wire, data)
+        self.assertEqual(headers.wire + body.wire, data)
 
     def test_chunked_request_exact_wire_preservation(self) -> None:
         data = (
@@ -314,7 +226,7 @@ class ProxyServerRawHttpTests(unittest.TestCase):
 
         self.assertTrue(body.was_chunked)
         self.assertEqual(body.payload, b'hello world')
-        self.assertEqual(headers.raw_header_block + body.wire, data)
+        self.assertEqual(headers.wire + body.wire, data)
 
     def test_chunked_response_exact_wire_preservation(self) -> None:
         data = b'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n'
@@ -323,10 +235,10 @@ class ProxyServerRawHttpTests(unittest.TestCase):
 
         self.assertTrue(body.was_chunked)
         self.assertEqual(body.payload, b'abc')
-        self.assertEqual(headers.raw_header_block + body.wire, data)
+        self.assertEqual(headers.wire + body.wire, data)
 
     def test_modified_request_strips_transfer_encoding_and_sets_content_length(self) -> None:
-        request = _build_modified_request(
+        request = modified_request(
             b'POST /v1/assets/batch HTTP/1.1',
             {
                 b'host': b'assetdelivery.roblox.com',
@@ -345,9 +257,9 @@ class ProxyServerRawHttpTests(unittest.TestCase):
         self.assertTrue(request.endswith(b'\r\n\r\n{}'))
 
     def test_empty_json_array_detection_for_filtered_batches(self) -> None:
-        self.assertTrue(_is_empty_json_array(b' [] \r\n'))
-        self.assertFalse(_is_empty_json_array(b'[{"assetId":1}]'))
-        self.assertFalse(_is_empty_json_array(b''))
+        self.assertTrue(is_empty_json_array(b' [] \r\n'))
+        self.assertFalse(is_empty_json_array(b'[{"assetId":1}]'))
+        self.assertFalse(is_empty_json_array(b''))
 
     def test_local_extensionless_roblox_file_strips_metadata_prefix(self) -> None:
         expected = b'<roblox version="4"></roblox>'
@@ -355,7 +267,7 @@ class ProxyServerRawHttpTests(unittest.TestCase):
             path = Path(tmp) / 'asset_hash'
             path.write_bytes(b'RBXH metadata bytes\r\n' + expected)
 
-            response = _serve_local_file(str(path))
+            response = serve_local_file(str(path))
 
         self.assertIn(f'Content-Length: {len(expected)}'.encode(), response)
         self.assertEqual(_response_body(response), expected)
@@ -365,7 +277,7 @@ class ProxyServerRawHttpTests(unittest.TestCase):
             path = Path(tmp) / 'asset.bin'
             path.write_bytes(b'metadata\n\n<roblox><Item /></roblox>')
 
-            response = _serve_local_file(str(path))
+            response = serve_local_file(str(path))
 
         self.assertEqual(_response_body(response), b'<roblox><Item /></roblox>')
 
@@ -375,7 +287,7 @@ class ProxyServerRawHttpTests(unittest.TestCase):
             content = b'metadata\n<roblox><Item /></roblox>'
             path.write_bytes(content)
 
-            response = _serve_local_file(str(path))
+            response = serve_local_file(str(path))
 
         self.assertEqual(_response_body(response), content)
 
@@ -385,7 +297,7 @@ class ProxyServerRawHttpTests(unittest.TestCase):
                 with self.subTest(extension=extension):
                     path = Path(tmp) / f'asset.{extension}'
                     path.write_bytes(b'0123456789')
-                    response = _serve_local_file(str(path), b'bytes=3-6')
+                    response = serve_local_file(str(path), b'bytes=3-6')
                     self.assertTrue(response.startswith(b'HTTP/1.1 206 Partial Content\r\n'))
                     self.assertIn(b'Content-Range: bytes 3-6/10\r\n', response)
                     self.assertIn(b'Content-Length: 4\r\n', response)
@@ -396,12 +308,12 @@ class ProxyServerRawHttpTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'asset.ogg'
             path.write_bytes(b'0123456789')
-            suffix = _serve_local_file(str(path), b'bytes=-3')
-            open_end = _serve_local_file(str(path), b'bytes=8-')
-            unsatisfiable = _serve_local_file(str(path), b'bytes=10-')
-            uppercase = _serve_local_file(str(path), b'BYTES=0-1')
-            ignored_multi = _serve_local_file(str(path), b'bytes=0-2,5-8')
-            ignored_if_range = _serve_local_file(str(path), b'bytes=0-2', b'"unmatched"')
+            suffix = serve_local_file(str(path), b'bytes=-3')
+            open_end = serve_local_file(str(path), b'bytes=8-')
+            unsatisfiable = serve_local_file(str(path), b'bytes=10-')
+            uppercase = serve_local_file(str(path), b'BYTES=0-1')
+            ignored_multi = serve_local_file(str(path), b'bytes=0-2,5-8')
+            ignored_if_range = serve_local_file(str(path), b'bytes=0-2', b'"unmatched"')
         self.assertEqual(_response_body(suffix), b'789')
         self.assertEqual(_response_body(open_end), b'89')
         self.assertEqual(_response_body(uppercase), b'01')
@@ -420,7 +332,7 @@ class ProxyServerRawHttpTests(unittest.TestCase):
             content = b'not a roblox document'
             path.write_bytes(content)
 
-            response = _serve_local_file(str(path))
+            response = serve_local_file(str(path))
 
         self.assertEqual(_response_body(response), content)
 
@@ -444,9 +356,9 @@ def test_profile_api_has_upstream_connection_limit(
         def set_servername_callback(self, *_args: object, **_kwargs: object) -> None:
             pass
 
-    monkeypatch.setattr('fleasion.proxy.server.ssl.SSLContext', FakeSSLContext)
+    monkeypatch.setattr('fleasion.proxy.transport.tls.ssl.SSLContext', FakeSSLContext)
     monkeypatch.setattr(
-        'fleasion.proxy.server.ssl.create_default_context', lambda: FakeSSLContext()
+        'fleasion.proxy.transport.tls.ssl.create_default_context', lambda: FakeSSLContext()
     )
 
     proxy = FleasionProxy(
@@ -457,8 +369,7 @@ def test_profile_api_has_upstream_connection_limit(
         upstream_endpoints={},
     )
 
-    limits = cast('dict[str, int]', proxy.__dict__['_upstream_host_limits'])
-    assert PROFILE_API_HOST in limits
+    assert PROFILE_API_HOST in proxy.upstreams.host_limits
 
 
 def test_upstream_tls_context_preserves_default_certificate_verification(
@@ -483,8 +394,8 @@ def test_upstream_tls_context_preserves_default_certificate_verification(
             pass
 
     upstream_ctx = FakeSSLContext()
-    monkeypatch.setattr('fleasion.proxy.server.ssl.SSLContext', FakeSSLContext)
-    monkeypatch.setattr('fleasion.proxy.server.ssl.create_default_context', lambda: upstream_ctx)
+    monkeypatch.setattr('fleasion.proxy.transport.tls.ssl.SSLContext', FakeSSLContext)
+    monkeypatch.setattr('fleasion.proxy.transport.tls.ssl.create_default_context', lambda: upstream_ctx)
 
     proxy = FleasionProxy(
         texture_stripper=_texture_stub(),
@@ -494,7 +405,7 @@ def test_upstream_tls_context_preserves_default_certificate_verification(
         upstream_endpoints={},
     )
 
-    assert proxy.__dict__['_upstream_ssl_ctx'] is upstream_ctx
+    assert proxy.upstreams.ssl_context is upstream_ctx
     assert upstream_ctx.check_hostname is True
     assert upstream_ctx.verify_mode == ssl.CERT_REQUIRED
 
@@ -518,9 +429,9 @@ def test_profile_api_preserves_unmodified_browser_wire(
         def set_servername_callback(self, *_args: object, **_kwargs: object) -> None:
             pass
 
-    monkeypatch.setattr('fleasion.proxy.server.ssl.SSLContext', FakeSSLContext)
+    monkeypatch.setattr('fleasion.proxy.transport.tls.ssl.SSLContext', FakeSSLContext)
     monkeypatch.setattr(
-        'fleasion.proxy.server.ssl.create_default_context', lambda: FakeSSLContext()
+        'fleasion.proxy.transport.tls.ssl.create_default_context', lambda: FakeSSLContext()
     )
 
     proxy = FleasionProxy(
@@ -532,8 +443,8 @@ def test_profile_api_preserves_unmodified_browser_wire(
         wire_preserving_passthrough=False,
     )
 
-    assert _preserve_wire(proxy, PROFILE_API_HOST) is True
-    assert _preserve_wire(proxy, 'assetdelivery.roblox.com') is False
+    assert proxy.preserve_unmodified_wire(PROFILE_API_HOST) is True
+    assert proxy.preserve_unmodified_wire('assetdelivery.roblox.com') is False
 
 
 def test_upstream_failure_notification_is_emitted_only_once(
@@ -555,9 +466,9 @@ def test_upstream_failure_notification_is_emitted_only_once(
         def set_servername_callback(self, *_args: object, **_kwargs: object) -> None:
             pass
 
-    monkeypatch.setattr('fleasion.proxy.server.ssl.SSLContext', FakeSSLContext)
+    monkeypatch.setattr('fleasion.proxy.transport.tls.ssl.SSLContext', FakeSSLContext)
     monkeypatch.setattr(
-        'fleasion.proxy.server.ssl.create_default_context', lambda: FakeSSLContext()
+        'fleasion.proxy.transport.tls.ssl.create_default_context', lambda: FakeSSLContext()
     )
     notifications: list[tuple[str, str]] = []
     proxy = FleasionProxy(
@@ -569,8 +480,8 @@ def test_upstream_failure_notification_is_emitted_only_once(
         on_upstream_connect_failure=_record_failure(notifications),
     )
 
-    _notify_upstream_failure(proxy, 'contentdelivery.roblox.com', 'blocked')
-    _notify_upstream_failure(proxy, 'fts.rbxcdn.com', 'also blocked')
+    proxy.upstreams.report_failure('contentdelivery.roblox.com', 'blocked')
+    proxy.upstreams.report_failure('fts.rbxcdn.com', 'also blocked')
 
     assert notifications == [('contentdelivery.roblox.com', 'blocked')]
 
@@ -595,9 +506,9 @@ def test_direct_upstream_refresh_retries_a_fresh_endpoint(
         def set_servername_callback(self, *_args: object, **_kwargs: object) -> None:
             pass
 
-    monkeypatch.setattr('fleasion.proxy.server.ssl.SSLContext', FakeSSLContext)
+    monkeypatch.setattr('fleasion.proxy.transport.tls.ssl.SSLContext', FakeSSLContext)
     monkeypatch.setattr(
-        'fleasion.proxy.server.ssl.create_default_context', lambda: FakeSSLContext()
+        'fleasion.proxy.transport.tls.ssl.create_default_context', lambda: FakeSSLContext()
     )
 
     host = 'gamejoin.roblox.com'
@@ -641,18 +552,18 @@ def test_direct_upstream_refresh_retries_a_fresh_endpoint(
         upstream_endpoints={host: [UpstreamEndpoint(host=host, ip='93.184.216.34')]},
         upstream_endpoint_refresher=refresh_endpoints,
     )
-    direct = _RefreshAwareDirectConnector()
-    proxy.__dict__['_direct_connector'] = direct
-    proxy.__dict__['_connector'] = AutoConnector(direct=cast('BaseUpstreamConnector', direct))
+    direct = cast('BaseUpstreamConnector', _RefreshAwareDirectConnector())
+    connector = AutoConnector(direct=direct)
+    proxy.upstreams.direct = direct
+    proxy.upstreams.connector = connector
 
-    result = asyncio.run(_connect_upstream(proxy, host, timeout=1.0))
+    result = asyncio.run(proxy.upstreams.connect(host, timeout=1.0))
 
     assert result.writer is not None
     assert result.endpoint == refreshed_ip
-    endpoint_map = cast('dict[str, list[UpstreamEndpoint]]', proxy.__dict__['_upstream_endpoints'])
-    assert [endpoint.ip for endpoint in endpoint_map[host]] == [refreshed_ip]
+    endpoints = proxy.upstreams.endpoints_for_hosts([host])[host]
+    assert [endpoint.ip for endpoint in endpoints] == [refreshed_ip]
     assert bypass_updates == [{host: [refreshed_ip]}]
-    connector = proxy.__dict__['_connector']
     assert connector.state_for(host).direct_ip_unhealthy_until == 0.0
 
 
@@ -680,12 +591,14 @@ def test_local_tls_max_version_can_be_relaxed(tmp_path: Path) -> None:
     )
 
     proxy.set_local_tls_max_version(ssl.TLSVersion.MAXIMUM_SUPPORTED)
-    generated_ctx = _host_context(proxy, 'dynamic.example')
-    server_ctx = cast('ssl.SSLContext', proxy.__dict__['_server_ssl_ctx'])
-    host_contexts = cast('dict[str, ssl.SSLContext]', proxy.__dict__['_host_ssl_ctxs'])
+    generated_ctx = proxy.tls.for_host('dynamic.example')
+    server_ctx = proxy.tls.default
+    host_ctx = proxy.tls.for_host(ASSET_DELIVERY_HOST)
 
+    assert server_ctx is not None
     assert server_ctx.maximum_version is ssl.TLSVersion.MAXIMUM_SUPPORTED
-    assert host_contexts[ASSET_DELIVERY_HOST].maximum_version is ssl.TLSVersion.MAXIMUM_SUPPORTED
+    assert host_ctx is not None
+    assert host_ctx.maximum_version is ssl.TLSVersion.MAXIMUM_SUPPORTED
     assert generated_ctx is not None
     assert generated_ctx.maximum_version is ssl.TLSVersion.MAXIMUM_SUPPORTED
 
@@ -734,7 +647,7 @@ def test_explicit_proxy_connect_upgrades_to_tls_and_serves_http(tmp_path: Path) 
                 method='direct_ip',
             )
 
-        proxy.__dict__['_connect_upstream'] = fake_connect_upstream
+        proxy.__dict__['connect_upstream'] = fake_connect_upstream
         await proxy.start()
         port = _server_port(cast('object', proxy.__dict__['_server']))
         try:
@@ -849,7 +762,7 @@ def test_explicit_tunnel_dialer_prefers_ipv4_and_falls_back(
         monkeypatch.setattr(loop, 'getaddrinfo', fake_getaddrinfo)
         monkeypatch.setattr(asyncio, 'open_connection', fake_open_connection)
 
-        result = await _open_explicit_proxy_tunnel('silver.roblox.com', 443)
+        result = await open_tunnel('silver.roblox.com', 443)
 
         assert result.writer is not None
         assert result.endpoint == 'IPv4 192.0.2.2'
@@ -888,7 +801,7 @@ def test_explicit_tunnel_single_candidate_receives_full_connection_budget(
         monkeypatch.setattr(asyncio, 'open_connection', fake_open_connection)
         monkeypatch.setattr(asyncio, 'wait_for', recording_wait_for)
 
-        result = await _open_explicit_proxy_tunnel(
+        result = await open_tunnel(
             'silver.roblox.com',
             443,
             timeout=10.0,
@@ -925,7 +838,7 @@ def test_explicit_tunnel_dialer_falls_back_to_ipv6(monkeypatch: pytest.MonkeyPat
         monkeypatch.setattr(loop, 'getaddrinfo', fake_getaddrinfo)
         monkeypatch.setattr(asyncio, 'open_connection', fake_open_connection)
 
-        result = await _open_explicit_proxy_tunnel('silver.roblox.com', 443)
+        result = await open_tunnel('silver.roblox.com', 443)
 
         assert result.writer is not None
         assert result.endpoint == 'IPv6 2001:db8::1'
@@ -966,7 +879,7 @@ def test_explicit_tunnel_dialer_reserves_an_ipv6_attempt_after_many_ipv4_failure
         monkeypatch.setattr(loop, 'getaddrinfo', fake_getaddrinfo)
         monkeypatch.setattr(asyncio, 'open_connection', fake_open_connection)
 
-        result = await _open_explicit_proxy_tunnel('silver.roblox.com', 443)
+        result = await open_tunnel('silver.roblox.com', 443)
 
         assert result.writer is not None
         assert result.endpoint == 'IPv6 2001:db8::1'
@@ -999,9 +912,9 @@ def test_explicit_proxy_excludes_pinned_bootstrap_hosts_from_intercept_all(tmp_p
         intercept_excluded_hosts={'SOBER.VINEGARHQ.ORG.'},
     )
 
-    assert not _should_intercept(proxy, 'sober.vinegarhq.org', 443)
-    assert _should_intercept(proxy, 'api.example.test', 443)
-    assert not _should_intercept(proxy, 'sober.vinegarhq.org', 80)
+    assert not proxy.should_intercept('sober.vinegarhq.org', 443)
+    assert proxy.should_intercept('api.example.test', 443)
+    assert not proxy.should_intercept('sober.vinegarhq.org', 80)
 
 
 if __name__ == '__main__':
@@ -1059,7 +972,7 @@ def test_explicit_proxy_rewrites_unbatched_asset_id_upstream(tmp_path: Path) -> 
                 method='direct_ip',
             )
 
-        proxy.__dict__['_connect_upstream'] = fake_connect_upstream
+        proxy.__dict__['connect_upstream'] = fake_connect_upstream
         await proxy.start()
         port = _server_port(cast('object', proxy.__dict__['_server']))
         ctx = ssl.create_default_context(cafile=str(ca_cert))
@@ -1168,7 +1081,7 @@ def test_cdn_head_probe_preserves_pending_local_replacement(tmp_path: Path) -> N
                 method='direct_ip',
             )
 
-        proxy.__dict__['_connect_upstream'] = fake_connect_upstream
+        proxy.__dict__['connect_upstream'] = fake_connect_upstream
         await proxy.start()
         port = _server_port(cast('object', proxy.__dict__['_server']))
         ctx = ssl.create_default_context(cafile=str(ca))

@@ -38,7 +38,7 @@ from fleasion.utils.json_types import JsonObject, JsonValue, as_json_object
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
 
-    from fleasion.proxy.server import ProxyFlow
+    from fleasion.proxy.flow import ProxyFlow
 
 THUMBNAILS_HOST = 'thumbnails.roblox.com'
 SELF_TARGET = '__self__'

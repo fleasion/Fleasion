@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from fleasion.proxy.flow import FlowResponse, ProxyFlow
 from fleasion.proxy import master as proxy_module
 from fleasion.proxy.addons.profile_picture_spoofer import (
     PFP_ROUTE_HOST,
@@ -17,7 +18,6 @@ from fleasion.proxy.addons.profile_picture_spoofer import (
     lookup_local_image,
     register_local_image,
 )
-from fleasion.proxy.server import ProxyFlow, _FlowResponse  # pyright: ignore[reportPrivateUsage]
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -58,7 +58,7 @@ def _thumbnail_for(user_id: int) -> ProxyFlow:
         'thumbnails.roblox.com',
     )
     payload = {'data': [{'targetId': user_id, 'imageUrl': 'upstream'}]}
-    flow.response = _FlowResponse(b'HTTP/1.1 200 OK', json.dumps(payload).encode())
+    flow.response = FlowResponse(b'HTTP/1.1 200 OK', json.dumps(payload).encode())
     return flow
 
 

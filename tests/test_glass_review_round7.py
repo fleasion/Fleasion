@@ -60,8 +60,7 @@ def _process(
     batch: str,
 ) -> dict[str, JsonValue]:
     body = json.dumps([entry]).encode()
-    modified = stripper.process_batch_request(body, {}, replacements, batch_id=batch)
-    changed = modified[0] if isinstance(modified, tuple) else modified
+    changed, _ = stripper.process_batch_request(body, {}, replacements, batch_id=batch)
     return cast('dict[str, JsonValue]', json.loads(changed)[0])
 
 

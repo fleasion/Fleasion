@@ -76,8 +76,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Generator
 
     from fleasion.config.manager import ConfigManager
+    from fleasion.proxy.flow import ProxyFlow
     from fleasion.proxy.master import ProxyMaster
-    from fleasion.proxy.server import ProxyFlow
 
 
 class Account(TypedDict):

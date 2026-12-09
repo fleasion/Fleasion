@@ -75,10 +75,10 @@ if TYPE_CHECKING:
 
 type _BuildType = int | str | None
 type _ReplacementKey = int | str
-type _AnimRequiredRig = str | frozenset[str]
+type RequiredRig = str | frozenset[str]
 type _PendingValue = tuple[str, str]
-type _AnimPendingValue = tuple[str, _AnimRequiredRig]
-type _CdnMatch = tuple[str, str | _AnimPendingValue | tuple[FilteredRoute, ...]]
+type AnimRoute = tuple[str, RequiredRig]
+type CdnMatch = tuple[str, str | AnimRoute | tuple[FilteredRoute, ...]]
 type _MipmapMode = Literal['color', 'normal', 'linear']
 
 _SYNTHETIC_CDN_PATH_PREFIX = '/__fleasion__/asset/'
@@ -1214,7 +1214,7 @@ class TextureStripper:
             self._filtered_pending[req_id] = routes
             return True
 
-    def _queue_anim_pending(self, req_id: str, value: _AnimPendingValue) -> bool:
+    def _queue_anim_pending(self, req_id: str, value: AnimRoute) -> bool:
         batch_id = req_id.split('_', 1)[0]
         with self._lock:
             generation = self._batch_generations.get(batch_id)
@@ -1552,10 +1552,10 @@ class TextureStripper:
     # These do NOT short-circuit - upstream response is read to detect original rig.
     # Value: (local_path, required_rig) where required_rig is 'R6'|'R15'|'unknown'|'any'
     _anim_rig_local: ClassVar[
-        dict[str, _AnimPendingValue]
+        dict[str, AnimRoute]
     ] = {}  # base_cdn_url -> (local_path, required_rig)
     # pending_key -> (local_path, required_rig)
-    _anim_local_pending: ClassVar[dict[str, _AnimPendingValue]] = {}
+    _anim_local_pending: ClassVar[dict[str, AnimRoute]] = {}
     # requestId -> candidate routes decided from the original's bytes
     _filtered_pending: ClassVar[dict[str, tuple[FilteredRoute, ...]]] = {}
     # base_cdn_url -> candidate routes decided from the original's bytes
@@ -2891,7 +2891,7 @@ class TextureStripper:
         base_loc: str,
         url_type: str,
         url_value: str,
-        anim_pending: _AnimPendingValue | None,
+        anim_pending: AnimRoute | None,
     ) -> None:
         if url_type == 'cdn':
             self._cdn_redirects[base_loc] = url_value
@@ -3092,7 +3092,7 @@ class TextureStripper:
 
     # CDN request check (called from server MITM thread for Roblox CDN hosts)
 
-    def check_cdn_request(self, host: str, path: str) -> _CdnMatch | None:
+    def check_cdn_request(self, host: str, path: str) -> CdnMatch | None:
         """Returns ('local'|'cdn'|'solid'|'solid_v3'|'anim_rig', value) or None.
 
         'anim_rig' means: let the upstream CDN request proceed normally so server.py
@@ -3139,8 +3139,8 @@ class TextureStripper:
         with self._anim_lock:
             return base_url in self._anim_rig_local
 
-    def _check_legacy_cdn_request(self, base_url: str) -> _CdnMatch | None:
-        def _log_cdn_match(action: str, value: str | _AnimPendingValue) -> None:
+    def _check_legacy_cdn_request(self, base_url: str) -> CdnMatch | None:
+        def _log_cdn_match(action: str, value: str | AnimRoute) -> None:
             target = value[0] if action == 'anim_rig' and isinstance(value, tuple) else value
             try:
                 display, exists, size, ext = _cdn_target_diagnostics(target)
@@ -3170,7 +3170,7 @@ class TextureStripper:
             _log_cdn_match(match[0], cast('str', match[1]))
         return match
 
-    def _pop_cdn_route_locked(self, base_url: str) -> _CdnMatch | None:
+    def _pop_cdn_route_locked(self, base_url: str) -> CdnMatch | None:
         """Take the route registered for a CDN URL. Called with ``self._lock`` held.
 
         With durable routes on, original-URL routes are the ones that depend on

@@ -6,7 +6,8 @@ import asyncio
 
 import pytest
 
-from fleasion.proxy import server as proxy_server
+from fleasion.proxy.http import reader as http_reader
+from fleasion.proxy.http.reader import read_body, read_body_bytes, read_head
 
 
 @pytest.mark.parametrize(
@@ -32,7 +33,7 @@ def test_malformed_body_is_rejected(headers: dict[bytes, bytes], wire: bytes) ->
         reader.feed_eof()
         with pytest.raises(ValueError, match='HTTP|body|chunk|length|encoding'):
             await asyncio.wait_for(
-                proxy_server._read_body_wire(reader, headers), 1  # pyright: ignore[reportPrivateUsage]
+                read_body(reader, headers), 1
             )
 
     asyncio.run(run())
@@ -54,7 +55,7 @@ def test_malformed_or_incomplete_header_block_is_rejected(data: bytes) -> None:
         reader.feed_eof()
         with pytest.raises(ValueError, match='HTTP|header|length|encoding'):
             await asyncio.wait_for(
-                proxy_server._read_headers_raw(reader), 1  # pyright: ignore[reportPrivateUsage]
+                read_head(reader), 1
             )
 
     asyncio.run(run())
@@ -65,14 +66,14 @@ def test_stalled_header_preserves_empty_and_partial_timeout_behavior(
     monkeypatch: pytest.MonkeyPatch, partial: bytes,
 ) -> None:
     async def run() -> None:
-        monkeypatch.setattr(proxy_server, '_HTTP_HEADER_IDLE_TIMEOUT', 0.05)
+        monkeypatch.setattr(http_reader, 'HEADER_IDLE_TIMEOUT', 0.05)
         reader = asyncio.StreamReader()
         reader.feed_data(partial)
         if partial:
             with pytest.raises(ValueError, match='Incomplete HTTP header'):
-                await proxy_server._read_headers_raw(reader)  # pyright: ignore[reportPrivateUsage]
+                await read_head(reader)
         else:
-            assert await proxy_server._read_headers_raw(reader) is None  # pyright: ignore[reportPrivateUsage]
+            assert await read_head(reader) is None
 
     asyncio.run(run())
 
@@ -81,7 +82,7 @@ def test_progressing_header_can_exceed_one_idle_interval(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     async def run() -> None:
-        monkeypatch.setattr(proxy_server, '_HTTP_HEADER_IDLE_TIMEOUT', 0.1)
+        monkeypatch.setattr(http_reader, 'HEADER_IDLE_TIMEOUT', 0.1)
         reader = asyncio.StreamReader()
         lines = [b'GET / HTTP/1.1\r\n', b'Host: example.test\r\n', b'X: y\r\n', b'\r\n']
 
@@ -92,11 +93,11 @@ def test_progressing_header_can_exceed_one_idle_interval(
 
         sender = asyncio.create_task(supply())
         parsed = await asyncio.wait_for(
-            proxy_server._read_headers_raw(reader), 1  # pyright: ignore[reportPrivateUsage]
+            read_head(reader), 1
         )
         await sender
         assert parsed is not None
-        assert parsed.raw_header_block == b''.join(lines)
+        assert parsed.wire == b''.join(lines)
 
     asyncio.run(run())
 
@@ -105,7 +106,7 @@ def test_header_read_propagates_external_cancellation() -> None:
     async def run() -> None:
         reader = asyncio.StreamReader()
         task = asyncio.create_task(
-            proxy_server._read_headers_raw(reader)  # pyright: ignore[reportPrivateUsage]
+            read_head(reader)
         )
         await asyncio.sleep(0)
         task.cancel()
@@ -121,7 +122,7 @@ def test_valid_chunked_message_retains_trailers() -> None:
         wire = b'2;foo=bar\r\nAB\r\n0\r\nx-proof: valid\r\n\r\n'
         reader.feed_data(wire)
         reader.feed_eof()
-        parsed = await proxy_server._read_body_wire(  # pyright: ignore[reportPrivateUsage]
+        parsed = await read_body(
             reader, {b'transfer-encoding': b'chunked'}
         )
         assert parsed.payload == b'AB'
@@ -145,12 +146,12 @@ def test_stalled_http_body_expires_without_peer_eof(
     monkeypatch: pytest.MonkeyPatch, headers: dict[bytes, bytes], partial_wire: bytes
 ) -> None:
     async def run() -> None:
-        monkeypatch.setattr(proxy_server, '_HTTP_BODY_IDLE_TIMEOUT', 0.05, raising=False)
+        monkeypatch.setattr(http_reader, 'BODY_IDLE_TIMEOUT', 0.05)
         reader = asyncio.StreamReader()
         reader.feed_data(partial_wire)
         with pytest.raises(TimeoutError, match='HTTP body read stalled'):
             await asyncio.wait_for(
-                proxy_server._read_body_wire(reader, headers), 0.5  # pyright: ignore[reportPrivateUsage]
+                read_body(reader, headers), 0.5
             )
 
     asyncio.run(run())
@@ -160,7 +161,7 @@ def test_progressing_body_may_exceed_one_idle_interval(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     async def run() -> None:
-        monkeypatch.setattr(proxy_server, '_HTTP_BODY_IDLE_TIMEOUT', 0.07, raising=False)
+        monkeypatch.setattr(http_reader, 'BODY_IDLE_TIMEOUT', 0.07)
         reader = asyncio.StreamReader()
 
         async def supply() -> None:
@@ -170,7 +171,7 @@ def test_progressing_body_may_exceed_one_idle_interval(
 
         sender = asyncio.create_task(supply())
         body = await asyncio.wait_for(
-            proxy_server._read_body_wire(  # pyright: ignore[reportPrivateUsage]
+            read_body(
                 reader, {b'content-length': b'8'}
             ), 1
         )
@@ -185,7 +186,7 @@ def test_body_read_propagates_external_cancellation() -> None:
         reader = asyncio.StreamReader()
         reader.feed_data(b'part')
         task = asyncio.create_task(
-            proxy_server._read_http_body_bytes(  # pyright: ignore[reportPrivateUsage]
+            read_body_bytes(
                 reader, 8, context='test body'
             )
         )

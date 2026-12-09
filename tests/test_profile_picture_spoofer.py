@@ -10,6 +10,8 @@ from typing import TYPE_CHECKING, cast
 import pytest
 import requests
 
+from fleasion.proxy.flow import ProxyFlow
+from fleasion.proxy.http.local_file import serve_local_file
 from fleasion.proxy.addons import profile_picture_spoofer as pfp_module
 from fleasion.proxy.addons.profile_picture_spoofer import (
     PFP_ROUTE_HOST,
@@ -24,7 +26,6 @@ from fleasion.proxy.addons.profile_picture_spoofer import (
 )
 
 if TYPE_CHECKING:
-    from fleasion.proxy.server import ProxyFlow
     from fleasion.utils.json_types import JsonObject
 
 REMOTE = 'https://example.com/me.png'
@@ -441,11 +442,9 @@ def test_local_image_size_limit_applies_at_registration_and_after_growth(
 def test_profile_image_serving_bounds_actual_file_bytes(
     tmp_path: Path, method: str
 ) -> None:
-    from fleasion.proxy import server
-
     image = tmp_path / 'image.png'
     image.write_bytes(b'123456')
-    response = server._serve_local_file(  # pyright: ignore[reportPrivateUsage]
+    response = serve_local_file(
         str(image),
         range_header=b'bytes=0-2' if method == 'RANGE' else None,
         head_only=method == 'HEAD',
@@ -454,7 +453,7 @@ def test_profile_image_serving_bounds_actual_file_bytes(
     assert response.startswith(b'HTTP/1.1 413 ')
     assert response.endswith(b'\r\n\r\n')
     image.write_bytes(b'1234')
-    response = server._serve_local_file(  # pyright: ignore[reportPrivateUsage]
+    response = serve_local_file(
         str(image),
         range_header=b'bytes=0-2' if method == 'RANGE' else None,
         head_only=method == 'HEAD',

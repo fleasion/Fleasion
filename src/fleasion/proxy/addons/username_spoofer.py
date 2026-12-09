@@ -13,7 +13,7 @@ from fleasion.utils.json_types import JsonObject, JsonValue, as_json_object
 lazy from fleasion.utils import roblox_auth
 
 if TYPE_CHECKING:
-    from fleasion.proxy.server import ProxyFlow
+    from fleasion.proxy.flow import ProxyFlow
 
 PROFILE_ENDPOINT_FRAGMENT = '/v1/user/profiles/get-profiles'
 GAMEJOIN_ENDPOINT_FRAGMENTS = (

@@ -17,20 +17,25 @@ if TYPE_CHECKING:
     from fleasion.proxy.server import FleasionProxy
 
 
-class _Backend:
+class _Inspector:
     def __init__(self) -> None:
-        self.enabled = False
         self.match = ''
 
-    def set_intercept_all_hosts(self, enabled: bool) -> None:
-        self.enabled = enabled
-
-    def set_intercept_match(self, value: str) -> None:
+    def set_match(self, value: str) -> None:
         self.match = value
 
     @staticmethod
-    def get_request_log() -> list[object]:
+    def entries() -> list[object]:
         return []
+
+
+class _Backend:
+    def __init__(self) -> None:
+        self.enabled = False
+        self.inspector = _Inspector()
+
+    def set_intercept_all_hosts(self, enabled: bool) -> None:
+        self.enabled = enabled
 
 
 _app: QApplication | None = None
@@ -58,7 +63,7 @@ def test_dashboard_recreation_reflects_current_backend_intercept_all() -> None:
         first.ui.interceptEdit.setText('assetdelivery.roblox.com')
         assert master.get_env_proxy_intercept_all() is True
         assert master.get_env_proxy_intercept_match() == 'assetdelivery.roblox.com'
-        assert backend.match == 'assetdelivery.roblox.com'
+        assert backend.inspector.match == 'assetdelivery.roblox.com'
         assert backend.enabled is True
     finally:
         first.close()
@@ -73,7 +78,7 @@ def test_dashboard_recreation_reflects_current_backend_intercept_all() -> None:
         second.ui.enableCheckBox.setChecked(False)
         second.ui.interceptEdit.clear()
         assert master.get_env_proxy_intercept_match() == ''
-        assert backend.match == ''
+        assert backend.inspector.match == ''
         assert master.get_env_proxy_intercept_all() is False
         assert backend.enabled is False
     finally:

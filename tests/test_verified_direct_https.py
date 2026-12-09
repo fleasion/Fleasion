@@ -96,7 +96,11 @@ def test_upstream_ip_only_reveals_pre_hosts_routable_address() -> None:
     state['_active_intercept_hosts'] = {'gamejoin.roblox.com'}
 
     class UpstreamStub:
-        def upstream_endpoints_for_hosts(self, hosts: list[str]) -> dict[str, list[UpstreamEndpoint]]:
+        @property
+        def upstreams(self) -> UpstreamStub:
+            return self
+
+        def endpoints_for_hosts(self, hosts: list[str]) -> dict[str, list[UpstreamEndpoint]]:
             return {hosts[0]: [
                 UpstreamEndpoint('gamejoin.roblox.com', ip='127.0.0.1'),
                 UpstreamEndpoint('gamejoin.roblox.com', ip='128.116.13.3'),

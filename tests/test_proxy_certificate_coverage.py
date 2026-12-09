@@ -5,8 +5,8 @@ from pathlib import Path
 from cryptography import x509
 from cryptography.x509.oid import ExtensionOID
 
+from fleasion.proxy.roblox_hosts import CLIENT_SETTINGS_HOSTS, INTERCEPT_HOSTS
 from fleasion import linux_proxy_helper_daemon, macos_proxy_helper_daemon
-from fleasion.proxy.server import CLIENT_SETTINGS_HOSTS, INTERCEPT_HOSTS
 from fleasion.utils.certs import generate_ca, generate_host_cert, generate_multi_host_cert
 
 

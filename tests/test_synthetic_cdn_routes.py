@@ -92,11 +92,8 @@ def test_identical_original_hash_has_isolated_persistent_routes(
             else:
                 item['locations'] = [{'assetFormat': 'source', 'location': _SHARED_URL}]
             upstream_items.append(item)
-        outbound, _ = cast(
-            'tuple[bytes, bytes]',
-            stripper.process_batch_request(
-                request, {}, config.get_all_replacements(), f'collision-{version}'
-            ),
+        outbound, _ = stripper.process_batch_request(
+            request, {}, config.get_all_replacements(), f'collision-{version}'
         )
         upstream = json.dumps(upstream_items).encode()
         rewritten = stripper.process_batch_response(outbound, upstream, {}, f'collision-{version}')
@@ -214,7 +211,7 @@ def test_synthetic_url_live_https_get_head_range_and_stale(
                 method='stub',
             )
 
-        proxy.__dict__['_connect_upstream'] = connect
+        proxy.__dict__['connect_upstream'] = connect
         await proxy.start()
         sockets = cast('list[socket.socket]', getattr(proxy.__dict__['_server'], 'sockets'))
         port = sockets[0].getsockname()[1]

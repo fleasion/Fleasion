@@ -9,7 +9,9 @@ from typing import TYPE_CHECKING, cast
 
 import pytest
 
-from fleasion.proxy.server import GAMEJOIN_HOST, FleasionProxy
+from fleasion.proxy.flow import ProxyFlow
+from fleasion.proxy.roblox_hosts import GAMEJOIN_HOST
+from fleasion.proxy.server import FleasionProxy
 from fleasion.proxy.upstream import UpstreamConnectResult
 
 if TYPE_CHECKING:
@@ -63,7 +65,6 @@ async def _round_trip_gamejoin(
         class NoOpInterceptor:
             def request(self, flow: object) -> None:
                 if header_only:
-                    from fleasion.proxy.server import ProxyFlow
 
                     assert isinstance(flow, ProxyFlow)
                     flow.request.headers['X-Modified'] = 'yes'
@@ -218,7 +219,7 @@ def test_hosts_direct_tls_splice_gamejoin_round_trip(
                 assert payload == b'ok'
                 assert len(seen) == 1
                 assert seen[0].count(b'X-Join-Token:') == 2
-                assert GAMEJOIN_HOST in cast('set[str]', getattr(proxy, '_splice_decrypted_hosts'))
+                assert GAMEJOIN_HOST in proxy.splice.decrypted_hosts
             finally:
                 writer.close()
                 await writer.wait_closed()

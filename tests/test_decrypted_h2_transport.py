@@ -207,7 +207,7 @@ def test_h2_bridge_reuses_feature_engine_for_multiplexed_streams(
             assert set(streams) <= ended
             await asyncio.wait_for(completed.wait(), timeout=3)
             assert received == [b"modified"] * parallel
-            assert len(proxy.get_request_log()) == parallel
+            assert len(proxy.inspector.entries()) == parallel
             writer.close()
             await writer.wait_closed()
         finally:
@@ -605,7 +605,7 @@ def test_h2_bridge_rejects_cross_authority_stream(tmp_path: Path, invalid_type: 
 
             await asyncio.wait_for(collect(), timeout=6)
             assert upstream_paths == [b"/accepted"]
-            assert len(proxy.get_request_log()) == 1
+            assert len(proxy.inspector.entries()) == 1
             writer.close()
             await writer.wait_closed()
         finally:

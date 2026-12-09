@@ -266,7 +266,7 @@ class _Harness:
         )
 
     async def start(self) -> None:
-        self.proxy.__dict__['_connect_upstream'] = self._connect
+        self.proxy.__dict__['connect_upstream'] = self._connect
         await self.proxy.start()
         sockets = cast('list[socket.socket]', getattr(self.proxy.__dict__['_server'], 'sockets'))
         self.port = sockets[0].getsockname()[1]
@@ -510,10 +510,9 @@ def test_removed_batch_entries_receive_permanent_errors() -> None:
             {'requestId': 'arm-right', 'assetId': 11, 'assetType': 'Mesh'},
         ]
     ).encode()
-    outbound = stripper.process_batch_request(
+    sent, _ = stripper.process_batch_request(
         request, {}, config.get_all_replacements(), 'removal'
     )
-    sent = outbound[0] if isinstance(outbound, tuple) else outbound
     assert [item['requestId'] for item in json.loads(sent)] == ['keep']
     upstream = json.dumps([{'requestId': 'keep', 'location': _ORIGINAL}]).encode()
     response = stripper.process_batch_response(sent, upstream, {}, 'removal')
@@ -601,8 +600,7 @@ def _route_original(
     stripper: TextureStripper, config: _Config, entry: dict[str, object], response: object
 ) -> None:
     request = json.dumps([{'requestId': 'a', **entry}]).encode()
-    outbound = stripper.process_batch_request(request, {}, config.get_all_replacements(), 'b')
-    sent = outbound[0] if isinstance(outbound, tuple) else outbound
+    sent, _ = stripper.process_batch_request(request, {}, config.get_all_replacements(), 'b')
     stripper.process_batch_response(sent, json.dumps(response).encode(), {}, 'b')
 
 

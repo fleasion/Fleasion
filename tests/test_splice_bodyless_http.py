@@ -10,7 +10,9 @@ from typing import TYPE_CHECKING, Literal, cast
 
 import pytest
 
-from fleasion.proxy.server import FleasionProxy, _read_headers_raw  # pyright: ignore[reportPrivateUsage]
+from fleasion.proxy.http import reader as http_reader
+from fleasion.proxy.http.reader import read_head
+from fleasion.proxy.server import FleasionProxy
 from fleasion.proxy.upstream import UpstreamConnectResult
 
 if TYPE_CHECKING:
@@ -68,9 +70,9 @@ async def _proxy_session(
             if authenticated_upstream:
                 await proxy.serve_decrypted_http_session(reader, writer, host, await connect(host))
             else:
-                first = await _read_headers_raw(reader)
+                first = await read_head(reader)
                 assert first is not None
-                await proxy._http_session(  # pyright: ignore[reportPrivateUsage]
+                await proxy.run_http_session(
                     first, reader, writer, host
                 )
         except (TimeoutError, ValueError) as exc:
@@ -84,7 +86,7 @@ async def _proxy_session(
                 sessions.discard(task)
 
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(proxy, '_connect_upstream', connect)
+        patch.setattr(proxy, 'connect_upstream', connect)
         proxy_server = await asyncio.start_server(downstream, '127.0.0.1', 0)
         proxy_port = proxy_server.sockets[0].getsockname()[1]
         try:
@@ -475,9 +477,7 @@ def test_stalled_upstream_body_closes_proxy_session(
     monkeypatch: pytest.MonkeyPatch, upstream_response: bytes,
 ) -> None:
     async def run() -> None:
-        from fleasion.proxy import server as proxy_server
-
-        monkeypatch.setattr(proxy_server, '_HTTP_BODY_IDLE_TIMEOUT', 0.05, raising=False)
+        monkeypatch.setattr(http_reader, 'BODY_IDLE_TIMEOUT', 0.05)
         release = asyncio.Event()
         failures: list[str] = []
 
@@ -507,9 +507,7 @@ def test_progressing_unframed_upstream_response_survives_idle_intervals(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     async def run() -> None:
-        from fleasion.proxy import server as proxy_server
-
-        monkeypatch.setattr(proxy_server, '_HTTP_BODY_IDLE_TIMEOUT', 0.09)
+        monkeypatch.setattr(http_reader, 'BODY_IDLE_TIMEOUT', 0.09)
 
         async def upstream(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
             try:

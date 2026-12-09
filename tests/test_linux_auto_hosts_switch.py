@@ -15,8 +15,9 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from fleasion.proxy.transport.splice_state import SpliceState
 from fleasion.app import roblox_monitor
-from fleasion.proxy import master, server
+from fleasion.proxy import master
 from fleasion.utils.sober_launch_replay import SoberLaunchSnapshot
 
 if TYPE_CHECKING:
@@ -50,32 +51,30 @@ def test_splice_backend_can_switch_without_restarting_listener(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.delenv('FLEASION_SPLICE_KEYLOG', raising=False)
-    proxy = server.FleasionProxy.__new__(server.FleasionProxy)
-    proxy._tls_splice = True
-    proxy._splice_client_key = 'rosemary'
-    original = server.FleasionProxy._new_splice_key_provider('rosemary')
-    proxy._splice_keys = original
-    proxy._verified_sober_session_identity = ('sober-session', 'old')
-    proxy._splice_decrypted_hosts = {'clientsettings.roblox.com'}
+    state = SpliceState(enabled=True, client_key='rosemary')
+    original = state.keys
+    assert original is not None
+    state.verified_sober_identity = ('sober-session', 'old')
+    state.decrypted_hosts = {'clientsettings.roblox.com'}
 
-    assert proxy.switch_splice_linux_client('sober')
-    assert proxy._splice_client_key == 'sober'
-    assert proxy._splice_keys is not original
-    assert proxy._splice_keys is not None
-    assert proxy._splice_keys.linux_client_key == 'sober'
-    assert proxy._splice_keys.sober_native_keylog is not None
+    assert state.switch_client('sober')
+    assert state.client_key == 'sober'
+    assert state.keys is not original
+    assert state.keys is not None
+    assert state.keys.linux_client_key == 'sober'
+    assert state.keys.sober_native_keylog is not None
     assert original._stop.is_set()
-    assert proxy._verified_sober_session_identity is None
-    assert not proxy._splice_decrypted_hosts
-    replacement = proxy._splice_keys
-    assert proxy.switch_splice_linux_client('sober')
-    assert proxy._splice_keys is replacement
-    assert not proxy.switch_splice_linux_client('invalid')
-    assert proxy._splice_keys is replacement
-    assert proxy.switch_splice_linux_client('rosemary')
+    assert state.verified_sober_identity is None
+    assert not state.decrypted_hosts
+    replacement = state.keys
+    assert state.switch_client('sober')
+    assert state.keys is replacement
+    assert not state.switch_client('invalid')
+    assert state.keys is replacement
+    assert state.switch_client('rosemary')
     assert replacement._stop.is_set()
-    assert proxy._splice_keys is not None
-    proxy._splice_keys.clear()
+    assert state.keys is not None
+    state.keys.clear()
 
 
 @pytest.mark.skipif(sys.platform != 'linux', reason='Linux client switch only')
@@ -431,7 +430,7 @@ def test_old_splice_session_cannot_claim_new_sober_decryption(
             return False
 
     class Proxy:
-        _splice_keys = sober_provider
+        splice = SimpleNamespace(keys=sober_provider)
 
         def mark_splice_decrypted(self, host: str) -> bool:
             marked.append(host)

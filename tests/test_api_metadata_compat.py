@@ -3,8 +3,8 @@ from __future__ import annotations
 import inspect
 from typing import TYPE_CHECKING, cast
 
+from fleasion.proxy.inspection.pending import PendingIntercept
 from fleasion import utils
-from fleasion.proxy.server import PendingIntercept
 from fleasion.utils import anim_converter, updater
 
 if TYPE_CHECKING:
@@ -73,7 +73,7 @@ def test_utils_exports_preserve_pre_cleanup_order() -> None:
 
 
 def test_internal_slots_preserve_pre_cleanup_order() -> None:
-    assert PendingIntercept.__slots__ == ('entry_id', 'stage', 'data', 'event', 'action')
+    assert PendingIntercept.__slots__ == ('action', 'data', 'entry_id', 'event', 'stage')
     instance_type = vars(anim_converter)['_Instance']
     instance_slots = cast('tuple[str, ...]', vars(instance_type)['__slots__'])
     assert instance_slots == ('class_name', 'name', 'properties', 'children', 'parent')

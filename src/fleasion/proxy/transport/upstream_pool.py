@@ -1,0 +1,368 @@
+"""Connections from the proxy to the real Roblox servers."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import time
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+from fleasion.proxy.errors import best_effort_log, run_isolated
+from fleasion.proxy.roblox_hosts import ASSET_DELIVERY_HOST, PROFILE_API_HOST, THUMBNAILS_API_HOST
+from fleasion.proxy.upstream import (
+    AutoConnector,
+    DirectIpConnector,
+    HttpConnectConnector,
+    Socks5Connector,
+    UnavailableConnector,
+    UpstreamEndpoint,
+    UpstreamMode,
+    normalize_endpoints,
+)
+from fleasion.utils import log_buffer
+
+from .tls import upstream_context
+
+if TYPE_CHECKING:
+    import ssl
+    from collections.abc import Callable, Mapping, Sequence
+
+    from fleasion.proxy.upstream import (
+        BaseUpstreamConnector,
+        HttpProxyConfig,
+        Socks5ProxyConfig,
+        UpstreamConnectResult,
+    )
+
+    type EndpointRefresher = Callable[[str], Sequence[UpstreamEndpoint | str]]
+
+# A burst of client retries refreshes DNS at most this often per host
+ENDPOINT_REFRESH_COOLDOWN_SECONDS = 5.0
+ENDPOINT_REFRESH_RETRY_TIMEOUT = 3.0
+
+# Startup probes use a short timeout and a few addresses per host
+_PROBE_TIMEOUT = 3.0
+_PROBE_TARGETS = 3
+
+
+@dataclass(frozen=True, slots=True)
+class UpstreamSettings:
+    """How the proxy reaches Roblox, from the user's network settings.
+
+    Attributes
+    ----------
+    mode : UpstreamMode
+        Direct IPs, a proxy, or ``AUTO`` to fall back between them.
+    system_http_proxy, manual_http_proxy, manual_socks5_proxy
+        The proxies available as transports, if any.
+    max_api_connections, max_cdn_connections : int
+        Concurrent connection caps per host, for VPNs that drop bursts.
+    """
+
+    mode: UpstreamMode = UpstreamMode.AUTO
+    system_http_proxy: HttpProxyConfig | None = None
+    manual_http_proxy: HttpProxyConfig | None = None
+    manual_socks5_proxy: Socks5ProxyConfig | None = None
+    max_api_connections: int = 16
+    max_cdn_connections: int = 32
+
+
+class UpstreamPool:
+    """Opens verified TLS connections to Roblox through the configured transport.
+
+    Intercepted hosts resolve to loopback while Fleasion runs, so connections
+    use endpoints resolved beforehand. When the only transport is direct IPs
+    and they fail, the endpoints are refreshed once and the connection retried.
+
+    Parameters
+    ----------
+    endpoints : Mapping[str, Sequence[UpstreamEndpoint | str]]
+        The real addresses of each host.
+    settings : UpstreamSettings
+        The transport configuration.
+    refresher : EndpointRefresher | None
+        Resolves fresh endpoints for a host, bypassing the hosts file.
+    on_refreshed : Callable[[str, list[str]], None] | None
+        Told the new IPs of a refreshed host.
+    on_failure : Callable[[str, str], None] | None
+        Told about the first connection failure, to warn the user once.
+    """
+
+    def __init__(
+        self,
+        endpoints: Mapping[str, Sequence[UpstreamEndpoint | str]],
+        settings: UpstreamSettings,
+        *,
+        refresher: EndpointRefresher | None = None,
+        on_refreshed: Callable[[str, list[str]], None] | None = None,
+        on_failure: Callable[[str, str], None] | None = None,
+    ) -> None:
+        self._endpoints = normalize_endpoints(endpoints)
+        self._refresher = refresher
+        self._on_refreshed = on_refreshed
+        self._on_failure = on_failure
+        self._failure_reported = False
+        self._fallbacks_reported: set[tuple[str, str]] = set()
+        self._last_refresh: dict[str, float] = {}
+        self.ssl_context: ssl.SSLContext | None = upstream_context()
+
+        # Per-host caps keep VPN tunnels from seeing connection bursts
+        api_limit = max(1, settings.max_api_connections or 16)
+        cdn_limit = max(1, settings.max_cdn_connections or 32)
+        self._host_limits = {
+            ASSET_DELIVERY_HOST: asyncio.Semaphore(api_limit),
+            PROFILE_API_HOST: asyncio.Semaphore(api_limit),
+            THUMBNAILS_API_HOST: asyncio.Semaphore(api_limit),
+            'clientsettingscdn.roblox.com': asyncio.Semaphore(api_limit),
+            'clientsettings.roblox.com': asyncio.Semaphore(api_limit),
+            'contentdelivery.roblox.com': asyncio.Semaphore(api_limit),
+            'fts.rbxcdn.com': asyncio.Semaphore(cdn_limit),
+        }
+
+        # Every transport, and the one chosen by the mode
+        self.mode = settings.mode
+        self.direct: BaseUpstreamConnector = DirectIpConnector()
+        self.system_http: BaseUpstreamConnector | None = (
+            HttpConnectConnector(settings.system_http_proxy, method='system_http_connect')
+            if settings.system_http_proxy is not None
+            else None
+        )
+        self.manual_http: BaseUpstreamConnector | None = (
+            HttpConnectConnector(settings.manual_http_proxy)
+            if settings.manual_http_proxy is not None
+            else None
+        )
+        self.manual_socks5: BaseUpstreamConnector | None = (
+            Socks5Connector(settings.manual_socks5_proxy)
+            if settings.manual_socks5_proxy is not None
+            else None
+        )
+        self.connector = self._select_connector()
+
+    @property
+    def host_limits(self) -> Mapping[str, asyncio.Semaphore]:
+        """The concurrency cap of each capped host."""
+        return self._host_limits
+
+    def _select_connector(self) -> BaseUpstreamConnector:
+        match self.mode:
+            case UpstreamMode.DIRECT_IP:
+                return self.direct
+            case UpstreamMode.SYSTEM_PROXY:
+                return self.system_http or UnavailableConnector(
+                    'system_http_connect', 'no system HTTP proxy detected'
+                )
+            case UpstreamMode.HTTP_CONNECT:
+                return self.manual_http or UnavailableConnector(
+                    UpstreamMode.HTTP_CONNECT.value, 'manual HTTP CONNECT proxy is not configured'
+                )
+            case UpstreamMode.SOCKS5:
+                return self.manual_socks5 or UnavailableConnector(
+                    UpstreamMode.SOCKS5.value, 'manual SOCKS5 proxy is not configured'
+                )
+            case _:
+                return AutoConnector(
+                    direct=self.direct,
+                    system_http_proxy=self.system_http,
+                    manual_http_proxy=self.manual_http,
+                    manual_socks5=self.manual_socks5,
+                )
+
+    #
+    # Endpoints
+    #
+
+    def set_endpoints(self, endpoints: Mapping[str, Sequence[UpstreamEndpoint | str]]) -> None:
+        self._endpoints = normalize_endpoints(endpoints)
+
+    def endpoints_for_hosts(self, hosts: Sequence[str]) -> dict[str, list[UpstreamEndpoint]]:
+        """Return a copy of the resolved routes for *hosts*.
+
+        These hosts cannot be resolved again through the OS while they point
+        at loopback, so keeping their routes lets optional intercepts be added
+        without falling back to public DNS.
+        """
+        return {host: list(self._endpoints[host]) for host in hosts if host in self._endpoints}
+
+    def endpoints_for(self, host: str, max_targets: int | None = None) -> list[UpstreamEndpoint]:
+        endpoints = self._endpoints.get(host, []) or [UpstreamEndpoint(host=host)]
+        return endpoints[:max_targets] if max_targets is not None else endpoints
+
+    def known_hosts(self) -> list[str]:
+        return sorted(self._endpoints)
+
+    #
+    # Connecting
+    #
+
+    async def connect(
+        self, host: str, *, timeout: float = 10.0, max_targets: int | None = None
+    ) -> UpstreamConnectResult:
+        """Open a verified connection to *host*, within its concurrency cap."""
+        endpoints = self.endpoints_for(host, max_targets)
+        limit = self._host_limits.get(host)
+        if limit is None:
+            return await self._connect_with_recovery(host, endpoints, timeout)
+        async with limit:
+            return await self._connect_with_recovery(host, endpoints, timeout)
+
+    def _direct_only(self) -> bool:
+        """Whether a failed connection has no transport to fall back to."""
+        if self.mode == UpstreamMode.DIRECT_IP:
+            return True
+        return self.mode == UpstreamMode.AUTO and not (
+            self.system_http or self.manual_http or self.manual_socks5
+        )
+
+    async def _connect_with_recovery(
+        self, host: str, endpoints: Sequence[UpstreamEndpoint], timeout: float
+    ) -> UpstreamConnectResult:
+        result = await self.connector.connect(host, endpoints, self.ssl_context, timeout)
+        if result.writer is not None or not self._direct_only():
+            return result
+
+        # Roblox may have moved the host, so retry once on fresh addresses
+        refreshed = await self._refresh_endpoints(host)
+        if not refreshed:
+            return result
+        retry = await self.direct.connect(
+            host,
+            refreshed,
+            self.ssl_context,
+            timeout=min(timeout, ENDPOINT_REFRESH_RETRY_TIMEOUT),
+        )
+        if retry.writer is None:
+            if retry.error:
+                result.error = (
+                    f'{result.error or "direct path failed"} | refreshed direct_ip: {retry.error}'
+                )
+            return result
+
+        if isinstance(self.connector, AutoConnector):
+            self.connector.note_direct_success(host)
+        log_buffer.log(
+            'Proxy', f'Upstream recovered for {host} after endpoint refresh via {retry.endpoint}'
+        )
+        return retry
+
+    async def _refresh_endpoints(self, host: str) -> list[UpstreamEndpoint]:
+        """Resolve fresh endpoints for *host*, at most once per cooldown."""
+        refresher = self._refresher
+        if refresher is None:
+            return []
+        now = time.monotonic()
+        if now - self._last_refresh.get(host, 0.0) < ENDPOINT_REFRESH_COOLDOWN_SECONDS:
+            return []
+        self._last_refresh[host] = now
+
+        try:
+            raw = await asyncio.to_thread(refresher, host)
+        except Exception as exc:  # ruff: ignore[blind-except]
+            log_buffer.log('Proxy', f'Runtime endpoint refresh failed for {host}: {exc}')
+            return []
+        refreshed = normalize_endpoints({host: raw}).get(host, [])
+        if not refreshed:
+            return []
+
+        previous = self._endpoints.get(host, [])
+        self._endpoints[host] = refreshed
+        ips = [endpoint.ip for endpoint in refreshed if endpoint.ip]
+        callback = self._on_refreshed
+        if callback is not None and ips:
+            run_isolated(
+                lambda: callback(host, ips),
+                lambda exc: log_buffer.log(
+                    'Cache', f'Could not refresh API bypass endpoints for {host}: {exc}'
+                ),
+            )
+
+        old_ips = ', '.join(endpoint.ip or endpoint.host for endpoint in previous)
+        new_ips = ', '.join(endpoint.ip or endpoint.host for endpoint in refreshed)
+        log_buffer.log(
+            'Proxy', f'Refreshed upstream endpoints for {host}: {old_ips or "none"} -> {new_ips}'
+        )
+        return refreshed
+
+    #
+    # Diagnostics
+    #
+
+    def note_fallback(self, host: str, result: UpstreamConnectResult) -> None:
+        """Log once per host and transport when a connection fell back from direct IPs."""
+        if result.method == UpstreamMode.DIRECT_IP.value or not result.prior_errors:
+            return
+        key = (host, result.method)
+        if key in self._fallbacks_reported:
+            return
+        self._fallbacks_reported.add(key)
+        log_buffer.log(
+            'Proxy',
+            f'Upstream direct_ip failed for {host}; using {result.method} via {result.endpoint}',
+        )
+
+    def report_failure(self, host: str, error: str) -> None:
+        """Tell the user about the first failed connection only."""
+        callback = self._on_failure
+        if self._failure_reported or callback is None:
+            return
+        self._failure_reported = True
+        run_isolated(
+            lambda: callback(host, error),
+            lambda exc: best_effort_log(
+                'Proxy', f'Failed to report upstream connection failure: {exc}'
+            ),
+        )
+
+    async def self_test(self, hosts: set[str] | None = None) -> None:
+        """Probe every transport for each host and log which ones work.
+
+        Hosts often share edge IPs, so they are probed one at a time to avoid
+        looking like a connection flood to fragile router protection.
+        """
+        transports = [
+            connector
+            for connector in (self.direct, self.system_http, self.manual_http, self.manual_socks5)
+            if connector is not None
+        ]
+        for host in sorted(hosts or self._endpoints):
+            await self._probe(host, transports)
+
+    async def _probe(self, host: str, transports: list[BaseUpstreamConnector]) -> None:
+        endpoints = self.endpoints_for(host, _PROBE_TARGETS)
+        first_working: str | None = None
+        direct_failed = False
+        for connector in transports:
+            result = await connector.connect(
+                host, endpoints, self.ssl_context, timeout=_PROBE_TIMEOUT
+            )
+            if result.writer is None:
+                log_buffer.log(
+                    'ProxyDiag', f'{host} {result.method}: FAILED {result.error or "unknown error"}'
+                )
+                direct_failed = direct_failed or result.method == UpstreamMode.DIRECT_IP.value
+                continue
+
+            log_buffer.log('ProxyDiag', f'{host} {result.method}: OK via {result.endpoint}')
+            first_working = first_working or result.method
+            with contextlib.suppress(Exception):
+                result.writer.close()
+                await result.writer.wait_closed()
+
+        if first_working is None:
+            if len(transports) == 1:
+                log_buffer.log(
+                    'ProxyDiag',
+                    'No proxy-capable upstream transport is configured. '
+                    'VPN may not route Fleasion direct-IP sockets.',
+                )
+            return
+
+        # Start AUTO on the transport that worked when direct IPs did not
+        log_buffer.log('ProxyDiag', f'selected upstream mode for {host}: {first_working}')
+        if (
+            first_working != UpstreamMode.DIRECT_IP.value
+            and direct_failed
+            and isinstance(self.connector, AutoConnector)
+        ):
+            self.connector.prime_host(host, first_working)

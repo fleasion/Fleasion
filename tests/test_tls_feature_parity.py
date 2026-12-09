@@ -16,7 +16,8 @@ from h2.config import H2Configuration
 from h2.connection import H2Connection
 from h2.events import DataReceived, RequestReceived, StreamEnded, StreamReset
 
-from fleasion.proxy.server import FleasionProxy, ProxyFlow
+from fleasion.proxy.flow import ProxyFlow
+from fleasion.proxy.server import FleasionProxy
 from fleasion.proxy.types import AutoReplaceRule, ModuleInterceptor
 from fleasion.proxy.upstream import UpstreamConnectResult
 from fleasion.utils.certs import generate_ca, generate_multi_host_cert
@@ -288,14 +289,14 @@ async def _exchange(
 
                 async def await_pending(target_stage: str = stage) -> bytes:
                     while True:
-                        data = proxy.get_pending_data(0, target_stage)
+                        data = proxy.inspector.held_data(0, target_stage)
                         if data is not None:
                             return data
                         await asyncio.sleep(0.01)
 
                 raw = await asyncio.wait_for(await_pending(), timeout=5)
                 if stage == drop_stage:
-                    assert proxy.submit_pending(0, stage, 'drop')
+                    assert proxy.inspector.submit(0, stage, 'drop')
                     return
                 if interactive_edit:
                     if stage == 'request':
@@ -304,11 +305,11 @@ async def _exchange(
                     else:
                         assert b'upstream' in raw
                         edited = raw.replace(b'upstream', b'changed!')
-                    assert proxy.submit_pending(
+                    assert proxy.inspector.submit(
                         0, stage, 'forward', edited.decode('utf-8').replace('\r\n', '\n')
                     )
                 else:
-                    assert proxy.submit_pending(0, stage, 'forward')
+                    assert proxy.inspector.submit(0, stage, 'forward')
 
         edit_task = (
             asyncio.create_task(edit_pending()) if (interactive_edit or drop_stage) else None
@@ -394,7 +395,7 @@ def test_auto_replace_and_proxy_request_log_parity(tmp_path: Path, protocol: str
         )
         assert response == b'client-original'
         assert len(upstream) == 1 and upstream[0][2] == b'modified'
-        logged = proxy.get_request_log()
+        logged = proxy.inspector.entries()
         assert len(logged) == 1
         assert logged[0]['host'] == 'apis.roblox.com'
         assert logged[0]['path'] == '/example'
@@ -659,7 +660,7 @@ def test_query_and_request_header_replacement_parity(tmp_path: Path, protocol: s
         assert len(upstream) == 1
         assert b'/resource?id=200' in upstream[0][0]
         assert b'x-fixture-header: new-value' in upstream[0][1].lower()
-        assert proxy.get_request_log()[0]['path'] == '/resource?id=200'
+        assert proxy.inspector.entries()[0]['path'] == '/resource?id=200'
 
     asyncio.run(run())
 
@@ -718,7 +719,7 @@ def test_feature_replacement_with_proxy_tab_logging_disabled(tmp_path: Path, pro
         )
         assert response == b'replaced-original'
         assert len(upstream) == 1
-        assert proxy.get_request_log() == []
+        assert proxy.inspector.entries() == []
 
     asyncio.run(run())
 
@@ -765,7 +766,7 @@ def test_proxy_tab_manual_request_and_response_edit_parity(tmp_path: Path, proto
         calls = AddonCalls()
         host = 'apis.roblox.com'
         proxy = _proxy(tmp_path, host, calls)
-        proxy.set_intercept_match('/interactive-edit')
+        proxy.inspector.set_match('/interactive-edit')
         response, upstream = await _exchange(
             proxy,
             calls,
@@ -777,8 +778,8 @@ def test_proxy_tab_manual_request_and_response_edit_parity(tmp_path: Path, proto
         )
         assert response == b'changed!-original'
         assert len(upstream) == 1 and upstream[0][2] == b'edited!!'
-        assert proxy.get_pending_intercepts() == []
-        logged = proxy.get_request_log()
+        assert proxy.inspector.held() == []
+        logged = proxy.inspector.entries()
         assert len(logged) == 1
         assert logged[0]['was_intercepted'] is True
         assert logged[0]['status'] == 200
@@ -795,7 +796,7 @@ def test_proxy_tab_drop_closes_stream_without_sending_dropped_content(
         calls = AddonCalls()
         host = 'apis.roblox.com'
         proxy = _proxy(tmp_path, host, calls)
-        proxy.set_intercept_match('/interactive-drop')
+        proxy.inspector.set_match('/interactive-drop')
         response, upstream = await _exchange(
             proxy,
             calls,
@@ -807,10 +808,10 @@ def test_proxy_tab_drop_closes_stream_without_sending_dropped_content(
         )
         assert response == b''
         assert len(upstream) == (0 if drop_stage == 'request' else 1)
-        log = proxy.get_request_log()
+        log = proxy.inspector.entries()
         assert len(log) == 1
         assert log[0]['was_intercepted'] is True
         assert log[0][f'dropped_{drop_stage}'] is True
-        assert proxy.get_pending_intercepts() == []
+        assert proxy.inspector.held() == []
 
     asyncio.run(run())

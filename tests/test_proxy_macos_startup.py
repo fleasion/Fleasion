@@ -18,6 +18,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 
 import fleasion.proxy.master as proxy_master
+from fleasion.proxy.inspection.traffic import TrafficInspector
 from fleasion.config.manager import ConfigManager
 from fleasion.utils import linux_proxy_helper, macos_proxy_helper, platform_macos
 
@@ -530,7 +531,13 @@ def test_macos_relay_failure_emits_health_diagnostics_before_hosts_write(
         path.write_text('x', encoding='utf-8')
 
     class _ProxyStub:
-        async def log_upstream_self_test(self, _hosts: object) -> None:
+        inspector = TrafficInspector()
+
+        @property
+        def upstreams(self) -> _ProxyStub:
+            return self
+
+        async def self_test(self, _hosts: object) -> None:
             return None
 
         def set_module_interceptors(self, _interceptors: object) -> None:
@@ -983,7 +990,13 @@ def test_linux_proxy_start_emits_read_only_hosts_error(
         path.write_text('x', encoding='utf-8')
 
     class _ProxyStub:
-        async def log_upstream_self_test(self, _hosts: object) -> None:
+        inspector = TrafficInspector()
+
+        @property
+        def upstreams(self) -> _ProxyStub:
+            return self
+
+        async def self_test(self, _hosts: object) -> None:
             return None
 
         def set_module_interceptors(self, _interceptors: object) -> None:
@@ -1295,8 +1308,13 @@ def test_proxy_startup_self_tests_only_active_intercept_routes(
 
     class _ProxyStub:
         port = proxy_master.MACOS_PROXY_BACKEND_PORT
+        inspector = TrafficInspector()
 
-        async def log_upstream_self_test(self, _hosts: object) -> None:
+        @property
+        def upstreams(self) -> _ProxyStub:
+            return self
+
+        async def self_test(self, _hosts: object) -> None:
             pass
 
         def set_module_interceptors(self, _interceptors: object) -> None:
@@ -1551,10 +1569,14 @@ def test_linux_helper_refresh_requests_helper_update_without_direct_hosts_write(
                 for host in proxy_master.BASE_INTERCEPT_HOSTS
             }
 
-        def upstream_endpoints_for_hosts(self, hosts: Iterable[str]) -> _EndpointMap:
+        @property
+        def upstreams(self) -> ProxyStub:
+            return self
+
+        def endpoints_for_hosts(self, hosts: Iterable[str]) -> _EndpointMap:
             return {host: self.endpoints[host] for host in hosts if host in self.endpoints}
 
-        def set_upstream_endpoints(self, endpoints: _EndpointMap) -> None:
+        def set_endpoints(self, endpoints: _EndpointMap) -> None:
             self.endpoints = endpoints
             endpoint_hosts.append(set(endpoints))
 
@@ -1647,10 +1669,14 @@ def test_linux_helper_custom_fflags_adds_only_clientsettings_endpoints(
                 for host in proxy_master.BASE_INTERCEPT_HOSTS
             }
 
-        def upstream_endpoints_for_hosts(self, hosts: Iterable[str]) -> _EndpointMap:
+        @property
+        def upstreams(self) -> ProxyStub:
+            return self
+
+        def endpoints_for_hosts(self, hosts: Iterable[str]) -> _EndpointMap:
             return {host: self.endpoints[host] for host in hosts if host in self.endpoints}
 
-        def set_upstream_endpoints(self, endpoints: _EndpointMap) -> None:
+        def set_endpoints(self, endpoints: _EndpointMap) -> None:
             self.endpoints = endpoints
 
         def set_intercept_hosts(self, hosts: Iterable[str]) -> None:

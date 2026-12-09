@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, cast
 
 import pytest
 
+from fleasion.proxy.transport.splice_state import SpliceState
 from fleasion.proxy.addons.texture_stripper import TextureStripper
 from fleasion.proxy.server import FleasionProxy
 from fleasion.proxy.splice_keys import KeyProvider
@@ -59,9 +60,7 @@ def test_verified_sober_splice_traffic_records_exact_flatpak_scope(
 
     monkeypatch.setattr(linux_clients, 'sober_flatpak_session_identity', verify_scope)
     proxy = FleasionProxy.__new__(FleasionProxy)
-    setattr(proxy, '_splice_client_key', 'sober')
-    setattr(proxy, '_verified_sober_session_identity', None)
-    setattr(proxy, '_splice_decrypted_hosts', set[str]())
+    setattr(proxy, 'splice', SpliceState(enabled=False, client_key='sober'))
     assert proxy.verified_sober_session_identity() is None
     assert proxy.mark_splice_decrypted('apis.roblox.com')
     assert proxy.verified_sober_session_identity() == ('sober-session', scope)
@@ -81,8 +80,8 @@ def test_verified_sober_splice_traffic_records_exact_flatpak_scope(
     assert master.verified_sober_session_identity() is None
 
     # Decryption on another client cannot provide Sober exit ownership
-    setattr(proxy, '_splice_client_key', 'rosemary')
-    setattr(proxy, '_verified_sober_session_identity', None)
+    proxy.splice.client_key = 'rosemary'
+    proxy.splice.verified_sober_identity = None
     assert proxy.mark_splice_decrypted('assetdelivery.roblox.com')
     assert proxy.verified_sober_session_identity() is None
 
@@ -302,7 +301,7 @@ def test_real_tls_reuses_existing_http_rules_and_logging(
                 assert received[0] == b'request-rewritten'
             if framing not in {'eof', 'local'}:
                 assert result[1] == b'second'
-                assert len(proxy.get_request_log()) == 2
+                assert len(proxy.inspector.entries()) == 2
         finally:
             await proxy.stop()
             server.close()
@@ -335,6 +334,8 @@ def test_splice_closes_both_tls_directions_with_notify() -> None:
             pass
 
     class Session:
+        splice = SimpleNamespace(keys=None)
+
         def mark_splice_decrypted(self, _host: str) -> bool:
             return False
 

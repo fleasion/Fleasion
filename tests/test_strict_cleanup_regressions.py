@@ -4,7 +4,7 @@ import asyncio
 import os
 import signal
 import struct
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Never, cast
@@ -15,6 +15,8 @@ from PySide6.QtWidgets import QApplication
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
+from fleasion.proxy.http.encoding import decompress_body
+from fleasion.proxy.http.reader import read_head
 from fleasion.app import qt_runtime as qt_runtime_module
 from fleasion.app.dialogs import proxy as dialogs_proxy_module
 from fleasion.app import elevation as elevation_module
@@ -23,7 +25,6 @@ from fleasion.cache.roblox_document import classify_roblox_document
 from fleasion.cache.tools.solidmodel_converter import converter as solidmodel_converter
 from fleasion.gui import json_viewer, prejsons_dialog
 from fleasion.proxy import master as proxy_master
-from fleasion.proxy import server as proxy_server
 from fleasion.utils import autostart, macos_proxy_helper, roblox_auth
 from fleasion.utils.json_types import as_object_dict
 from fleasion.utils.logging import log_buffer
@@ -99,11 +100,6 @@ def test_hosts_direct_write_does_not_run_atomic_fallback(
 
 
 def test_invalid_gzip_remains_opaque_for_proxy_and_document_detection() -> None:
-    decompress_body = cast(
-        'Callable[[bytes, dict[bytes, bytes]], bytes]',
-        vars(proxy_server)['_decompress_body'],
-    )
-
     assert decompress_body(_BAD_GZIP, {b'content-encoding': b'gzip'}) == _BAD_GZIP
     assert classify_roblox_document(_BAD_GZIP) is None
 
@@ -118,16 +114,11 @@ def test_json_viewer_invalid_gzip_detection_does_not_raise() -> None:
 
 
 def test_oversized_header_line_returns_none() -> None:
-    read_headers = cast(
-        'Callable[[asyncio.StreamReader], Awaitable[bytes | None]]',
-        vars(proxy_server)['_read_headers_raw'],
-    )
-
-    async def read() -> bytes | None:
+    async def read() -> object:
         reader = asyncio.StreamReader(limit=64 * 1024)
         reader.feed_data(b'A' * (70 * 1024) + b'\n')
         reader.feed_eof()
-        return await read_headers(reader)
+        return await read_head(reader)
 
     assert asyncio.run(read()) is None
 

@@ -4,7 +4,7 @@ import tracemalloc
 
 import pytest
 
-from fleasion.proxy import server
+from fleasion.proxy.inspection.preview import capture_preview
 
 
 @pytest.mark.parametrize('header_size', [0, 100, 512 * 1024, 512 * 1024 + 1])
@@ -17,7 +17,7 @@ def test_request_preview_preserves_truncated_bytes_with_bounded_allocation(
     expected = (header + body)[:limit]
     tracemalloc.start()
     try:
-        actual = server._capture_request_preview(header, body)  # pyright: ignore[reportPrivateUsage]
+        actual = capture_preview(header, body)
         _, peak = tracemalloc.get_traced_memory()
     finally:
         tracemalloc.stop()

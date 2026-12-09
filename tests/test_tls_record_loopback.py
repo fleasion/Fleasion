@@ -205,7 +205,7 @@ def test_synthetic_tls_records_drive_http_feature_engine(
             session.finish()
             assert b''.join(response_parts).endswith(b'client-original')
             assert upstream_requests == [b'modified']
-            assert len(proxy.get_request_log()) == 1
+            assert len(proxy.inspector.entries()) == 1
             writer.close()
             await writer.wait_closed()
         finally:
@@ -398,7 +398,7 @@ def test_synthetic_tls_records_drive_http2_feature_engine(
             assert response_status == b'200'
             assert bytes(response) == b'client-original'
             assert received_upstream == [b'modified']
-            assert len(proxy.get_request_log()) == 1
+            assert len(proxy.inspector.entries()) == 1
             writer.write(session.send_close_notify())
             await writer.drain()
             await asyncio.wait_for(handler_finished.wait(), timeout=2)

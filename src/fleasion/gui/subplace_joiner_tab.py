@@ -68,7 +68,7 @@ if TYPE_CHECKING:
     from PySide6.QtGui import QAction, QMouseEvent, QResizeEvent, QShowEvent
     from PySide6.QtWidgets import QLayoutItem
 
-    from fleasion.proxy.server import ProxyFlow
+    from fleasion.proxy.flow import ProxyFlow
 
 
 type _MainCallback = Callable[[], object]

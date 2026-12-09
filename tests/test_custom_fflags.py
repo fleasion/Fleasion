@@ -8,7 +8,11 @@ from compression.zstd import compress as zstd_compress
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 
-from fleasion.proxy import master as proxy_master, server as proxy_server
+from fleasion.proxy.http.encoding import compress_dcz, dcz_dictionary_sha256, decompress_body, decompress_dcz
+from fleasion.proxy.http.message import HttpHead
+from fleasion.proxy.http.responses import modified_response
+from fleasion.proxy.roblox_hosts import BASE_INTERCEPT_HOSTS, CUSTOM_FFLAGS_INTERCEPT_HOSTS
+from fleasion.proxy import master as proxy_master
 from fleasion.proxy.asset_trace import AssetTrace
 from fleasion.proxy.client_settings_cache import (
     ClientSettingsLocalCache,
@@ -20,11 +24,12 @@ from fleasion.proxy.addons.custom_fflags import (
     CustomFFlagModifier,
     normalize_custom_fflags,
 )
-from fleasion.proxy.server import (
-    BASE_INTERCEPT_HOSTS,
-    CUSTOM_FFLAGS_INTERCEPT_HOSTS,
-    FleasionProxy,
-    RawHeaders,
+from fleasion.proxy.inspection.traffic import TrafficInspector
+from fleasion.proxy.server import FleasionProxy
+from fleasion.proxy.transport.upstream_pool import UpstreamPool, UpstreamSettings
+from fleasion.proxy.session.features.client_settings import (
+    without_conditional_headers,
+    without_internal_headers,
 )
 from fleasion.proxy.upstream import UpstreamConnectResult
 
@@ -45,67 +50,6 @@ type _AutoReplaceRule = dict[str, str | bool]
 
 def _private_attr(target: object, name: str) -> object:
     return getattr(target, name)
-
-
-def _build_modified_response(
-    status_line: bytes,
-    headers: _Headers,
-    body: bytes,
-    content_encoding: bytes | None = None,
-) -> bytes:
-    function = cast(
-        'Callable[[bytes, _Headers, bytes, bytes | None], bytes]',
-        _private_attr(proxy_server, '_build_modified_response'),
-    )
-    return function(status_line, headers, body, content_encoding)
-
-
-def _compress_dcz(body: bytes, dictionary: bytes) -> bytes | None:
-    function = cast(
-        'Callable[[bytes, bytes], bytes | None]',
-        _private_attr(proxy_server, '_compress_dcz'),
-    )
-    return function(body, dictionary)
-
-
-def _dcz_dictionary_sha256(path: str) -> str | None:
-    function = cast(
-        'Callable[[str], str | None]',
-        _private_attr(proxy_server, '_dcz_dictionary_sha256'),
-    )
-    return function(path)
-
-
-def _decompress_body(body: bytes, headers: _Headers) -> bytes:
-    function = cast(
-        'Callable[[bytes, _Headers], bytes]',
-        _private_attr(proxy_server, '_decompress_body'),
-    )
-    return function(body, headers)
-
-
-def _decompress_dcz(body: bytes, dictionary: bytes) -> bytes | None:
-    function = cast(
-        'Callable[[bytes, bytes], bytes | None]',
-        _private_attr(proxy_server, '_decompress_dcz'),
-    )
-    return function(body, dictionary)
-
-
-def _without_conditional_client_settings_headers(headers: _Headers) -> _Headers:
-    function = cast(
-        'Callable[[_Headers], _Headers]',
-        _private_attr(proxy_server, '_without_conditional_client_settings_headers'),
-    )
-    return function(headers)
-
-
-def _without_internal_client_settings_headers(headers: _Headers) -> _Headers:
-    function = cast(
-        'Callable[[_Headers], _Headers]',
-        _private_attr(proxy_server, '_without_internal_client_settings_headers'),
-    )
-    return function(headers)
 
 
 def _modifier_flag_signature(
@@ -148,14 +92,7 @@ class _BufferWriter(asyncio.StreamWriter):
 
 
 class _TestFleasionProxy(FleasionProxy):
-    async def run_http_session(
-        self,
-        first_request: RawHeaders,
-        reader: asyncio.StreamReader,
-        writer: asyncio.StreamWriter,
-        host: str,
-    ) -> None:
-        await self._http_session(first_request, reader, writer, host)
+    """A proxy assembled attribute by attribute, without starting listeners."""
 
 
 class _TestProxyMaster(proxy_master.ProxyMaster):
@@ -203,10 +140,10 @@ def _run_client_settings_session(
         if extra_headers:
             request_lines.extend(name + b': ' + value for name, value in extra_headers.items())
         request_block = b'\r\n'.join(request_lines) + b'\r\n\r\n'
-        first_request = RawHeaders(
+        first_request = HttpHead(
             first_line=request_lines[0],
             headers=headers,
-            raw_header_block=request_block,
+            wire=request_block,
         )
 
         client_reader = asyncio.StreamReader()
@@ -233,8 +170,8 @@ def _run_client_settings_session(
         _set_test_attr(proxy, '_asset_trace', AssetTrace(enabled=False))
         _set_test_attr(proxy, '_wire_preserving_passthrough', value=False)
         _set_test_attr(proxy, '_intercept_all_hosts', intercept_response_action is not None)
-        _set_test_attr(proxy, '_fallback_diagnostics_seen', set[tuple[str, str]]())
-        dictionary_hash = _dcz_dictionary_sha256(path)
+        _set_test_attr(proxy, 'upstreams', UpstreamPool({}, UpstreamSettings()))
+        dictionary_hash = dcz_dictionary_sha256(path)
         _set_test_attr(
             proxy, '_client_settings_dictionary_cache',
             {dictionary_hash: dictionary} if dictionary_hash and dictionary is not None else {},
@@ -243,33 +180,10 @@ def _run_client_settings_session(
         _set_test_attr(proxy, '_client_settings_max_hold_seconds', local_hold_seconds)
         _set_test_attr(proxy, '_executor', None)
 
+        inspector = TrafficInspector()
+        _set_test_attr(proxy, 'inspector', inspector)
         if intercept_response_action is not None:
-            entry: dict[str, int | bool | None] = {
-                'id': 1,
-                'status': None,
-                'size': 0,
-                'ms': None,
-                'request_raw': None,
-                'response_raw': None,
-                'pending_stage': None,
-                'was_intercepted': False,
-            }
-
-            def _record_request(
-                _host: str,
-                _port: int,
-                _method: str,
-                _path: str,
-                *,
-                intercepted: bool,
-            ) -> dict[str, int | bool | None]:
-                del intercepted
-                return entry
-
-            _set_test_attr(proxy, '_intercept_match_text', 'clientsettings')
-            _set_test_attr(proxy, '_pending', {})
-            _set_test_attr(proxy, '_pending_lock', threading.Lock())
-            _set_test_attr(proxy, '_record_request', _record_request)
+            inspector.set_match('clientsettings')
 
         async def _connect_upstream(_host: str) -> UpstreamConnectResult:
             if on_connect is not None:
@@ -281,15 +195,15 @@ def _run_client_settings_session(
                 endpoint='192.0.2.1',
             )
 
-        _set_test_attr(proxy, '_connect_upstream', _connect_upstream)
+        _set_test_attr(proxy, 'connect_upstream', _connect_upstream)
 
         async def _resolve_intercepts(action: str) -> None:
-            while (1, 'request') not in proxy.get_pending_intercepts():
+            while (0, 'request') not in proxy.inspector.held():
                 await asyncio.sleep(0)
-            assert proxy.submit_pending(1, 'request', 'forward')
-            while (1, 'response') not in proxy.get_pending_intercepts():
+            assert proxy.inspector.submit(0, 'request', 'forward')
+            while (0, 'response') not in proxy.inspector.held():
                 await asyncio.sleep(0)
-            assert proxy.submit_pending(1, 'response', action)
+            assert proxy.inspector.submit(0, 'response', action)
 
         if intercept_response_action is None:
             if on_hold is None:
@@ -320,7 +234,7 @@ def test_local_dynamic_fastflag_cache_rewrites_dictionary_compressed_android_set
     modifier = CustomFFlagModifier(config)
     cache = ClientSettingsLocalCache()
     original = b'{"applicationSettings":{"FFlagExample":"Original"}}'
-    compressed = _compress_dcz(original, dictionary)
+    compressed = compress_dcz(original, dictionary)
     assert compressed is not None
     upstream = (
         b'HTTP/1.1 200 OK\r\nContent-Encoding: dcz\r\n'
@@ -333,7 +247,7 @@ def test_local_dynamic_fastflag_cache_rewrites_dictionary_compressed_android_set
     assert b'GET ' + path.encode('ascii') in forwarded
     first_header, _, first_body = first.partition(b'\r\n\r\n')
     assert b'content-encoding: dcz' in first_header.lower()
-    decoded = _decompress_dcz(first_body, dictionary)
+    decoded = decompress_dcz(first_body, dictionary)
     assert decoded is not None
     assert json.loads(decoded)['applicationSettings']['FFlagExample'] == 'True'
     etag = next(
@@ -350,7 +264,7 @@ def test_local_dynamic_fastflag_cache_rewrites_dictionary_compressed_android_set
     toggled_header, _, toggled_body = toggled.partition(b'\r\n\r\n')
     assert b'HTTP/1.1 200 OK' in toggled_header
     assert b'content-encoding: dcz' in toggled_header.lower()
-    decoded = _decompress_dcz(toggled_body, dictionary)
+    decoded = decompress_dcz(toggled_body, dictionary)
     assert decoded is not None
     assert json.loads(decoded)['applicationSettings']['FFlagExample'] == 'False'
 
@@ -408,8 +322,6 @@ def test_local_dynamic_fastflag_cache_uses_304_and_updates_on_toggle() -> None:
     )
     assert disabled == b''
     assert forwarded != b''
-
-
 
 
 def test_clientsettings_cache_cookie_isolation_and_response_vary() -> None:
@@ -528,7 +440,6 @@ def test_live_shaped_signed_200_avoids_unsigned_304_and_updates_flags() -> None:
     )[0]
 
 
-
 def test_long_poll_completes_with_changed_full_response_before_timeout() -> None:
     config = SimpleNamespace(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'A'})
     modifier = CustomFFlagModifier(config)
@@ -640,8 +551,6 @@ def test_local_dynamic_fastflag_cache_does_not_commit_on_failed_delivery() -> No
     assert forwarded == b''
     assert json.loads(delivered.partition(b'\r\n\r\n')[2])['applicationSettings']['FFlagExample'] == 'False'
     assert not modifier.requires_fresh_response()
-
-
 
 
 def test_parsed_clientsettings_cache_reuses_pristine_document_across_toggles(
@@ -1335,7 +1244,7 @@ def test_fresh_client_settings_request_strips_only_conditional_headers() -> None
         b'if-modified-since': b'last week',
     }
 
-    assert _without_conditional_client_settings_headers(original) == {
+    assert without_conditional_headers(original) == {
         b'accept-encoding': b'dcz',
     }
     assert b'if-none-match' in original
@@ -1347,7 +1256,7 @@ def test_browser_bypass_header_is_never_sent_upstream() -> None:
         b'x-fleasion-bypass-custom-fflags': b'1',
     }
 
-    assert _without_internal_client_settings_headers(original) == {b'accept-encoding': b'dcz'}
+    assert without_internal_headers(original) == {b'accept-encoding': b'dcz'}
     assert b'x-fleasion-bypass-custom-fflags' in original
 
 
@@ -1405,7 +1314,7 @@ def test_proxy_preserves_upstream_certificate_flag_with_custom_flags_off() -> No
 
 
 def test_modified_response_removes_body_integrity_headers() -> None:
-    response = _build_modified_response(
+    response = modified_response(
         b'HTTP/1.1 200 OK',
         {
             b'content-type': b'application/json',
@@ -1426,7 +1335,7 @@ def test_modified_response_removes_body_integrity_headers() -> None:
 
 
 def test_modified_dcz_response_retains_only_the_required_content_encoding() -> None:
-    response = _build_modified_response(
+    response = modified_response(
         b'HTTP/1.1 200 OK',
         {
             b'content-type': b'application/json',
@@ -1447,7 +1356,7 @@ def test_modified_dcz_response_retains_only_the_required_content_encoding() -> N
 def test_current_zstd_response_shape_can_be_decompressed_and_modified() -> None:
     plain = b'{"applicationSettings":{"Existing":"True"}}'
     compressed = zstd_compress(plain)
-    decoded = _decompress_body(compressed, {b'content-encoding': b'zstd'})
+    decoded = decompress_body(compressed, {b'content-encoding': b'zstd'})
 
     assert decoded == plain
 
@@ -1456,18 +1365,18 @@ def test_dcz_round_trip_uses_the_client_dictionary_and_extracts_its_hash() -> No
     dictionary = b'custom fast flag dictionary ' * 100
     plain = b'{"applicationSettings":{"FFlagDebugSkyGray":"True"}}'
 
-    compressed = _compress_dcz(plain, dictionary)
+    compressed = compress_dcz(plain, dictionary)
 
     assert compressed is not None
-    assert _decompress_dcz(compressed, dictionary) == plain
+    assert decompress_dcz(compressed, dictionary) == plain
     assert (
-        _dcz_dictionary_sha256(
+        dcz_dictionary_sha256(
             '/v2/settings-compressed/application/GoogleAndroidApp/'
             '69341cc9f35ea6437489227f58455ee226e77c469204ec273eb3e4a05e2f947b.dcz?x=1'
         )
         == '69341cc9f35ea6437489227f58455ee226e77c469204ec273eb3e4a05e2f947b'
     )
-    assert _dcz_dictionary_sha256('/v2/client-version/WindowsPlayer') is None
+    assert dcz_dictionary_sha256('/v2/client-version/WindowsPlayer') is None
 
 
 def test_windows_custom_fflags_intercept_clientsettings_before_player_starts(
@@ -1677,7 +1586,7 @@ def test_cached_unconditional_zstd_requests_are_rate_limited() -> None:
         assert reply.startswith(b'HTTP/1.1 200 OK')
         assert forwarded == b''
         response_body = reply.partition(b'\r\n\r\n')[2]
-        decoded = _decompress_body(response_body, {b'content-encoding': b'zstd'})
+        decoded = decompress_body(response_body, {b'content-encoding': b'zstd'})
         assert json.loads(decoded)['applicationSettings']['FFlagExample'] == 'True'
 
 

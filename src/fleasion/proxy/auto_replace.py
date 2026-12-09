@@ -1,0 +1,242 @@
+"""Auto Replace: user rules that rewrite bodies, headers and query strings in flight.
+
+Rules run in order, each on the output of the previous one. A rule that
+fails, such as a bad regex or a JSON path that does not resolve, is logged
+and skipped, so one broken rule never blocks the others or the traffic.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from typing import TYPE_CHECKING, cast
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+from fleasion.utils import log_buffer
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+
+    from fleasion.utils.json_types import JsonValue
+
+    from .http.message import Headers
+    from .types import AutoReplaceRule
+
+type _JsonPathTarget = tuple[list[JsonValue], int] | tuple[dict[str, JsonValue], str]
+
+_BODY_RULE_TYPES = frozenset({'plain', 'regex', 'json_path'})
+_JSON_PATH_TOKEN_RE = re.compile(r'[^.\[\]]+|\[\d+\]')
+_BODY_RULE_ERRORS = (IndexError, KeyError, TypeError, ValueError, re.error, json.JSONDecodeError)
+
+
+#
+# Rule selection
+#
+
+
+def _filter_matches(value: str, filter_text: str) -> bool:
+    """Match a host or path filter, where empty means unrestricted.
+
+    A ``!=needle`` filter applies when the value does not contain the needle.
+    Both forms are case-insensitive substring matches.
+    """
+    filter_text = (filter_text or '').strip()
+    if not filter_text:
+        return True
+    negate = filter_text.startswith('!=')
+    needle = (filter_text[2:] if negate else filter_text).strip().lower()
+    if not needle:
+        return True
+    contains = needle in (value or '').lower()
+    return not contains if negate else contains
+
+
+def _rule_applies(rule: AutoReplaceRule, direction: str, host: str, path: str) -> bool:
+    if not rule.get('enabled', True):
+        return False
+    if (rule.get('direction') or 'both') not in {'both', direction}:
+        return False
+    if not _filter_matches(host, rule.get('host_filter', '')):
+        return False
+    if not _filter_matches(path, rule.get('path_filter', '')):
+        return False
+    return bool(rule.get('match'))
+
+
+def _rules_of_type(
+    rules: Iterable[AutoReplaceRule], rule_type: str, direction: str, host: str, path: str
+) -> list[AutoReplaceRule]:
+    return [
+        rule
+        for rule in rules
+        if (rule.get('type') or 'plain') == rule_type and _rule_applies(rule, direction, host, path)
+    ]
+
+
+#
+# JSON paths
+#
+
+
+def _json_path_child(container: JsonValue, token: str) -> JsonValue | None:
+    if token.startswith('['):
+        index = int(token[1:-1])
+        if isinstance(container, list) and index < len(container):
+            return container[index]
+        return None
+    if isinstance(container, dict):
+        return container.get(token)
+    return None
+
+
+def _json_path_target(container: JsonValue, token: str) -> _JsonPathTarget | None:
+    if token.startswith('['):
+        index = int(token[1:-1])
+        if isinstance(container, list) and index < len(container):
+            return container, index
+        return None
+    if isinstance(container, dict):
+        return container, token
+    return None
+
+
+def _resolve_json_path(data: JsonValue, path_expr: str) -> _JsonPathTarget | None:
+    """Walk a dot and bracket path such as ``data[0].id`` to its writable slot."""
+    tokens = _JSON_PATH_TOKEN_RE.findall(path_expr)
+    if not tokens:
+        return None
+    container = data
+    for token in tokens[:-1]:
+        child = _json_path_child(container, token)
+        if child is None:
+            return None
+        container = child
+    return _json_path_target(container, tokens[-1])
+
+
+def _coerce_replacement_value(replacement: str) -> JsonValue:
+    """Type a replacement typed as plain text, so a numeric id stays a number."""
+    stripped = replacement.strip()
+    if re.fullmatch(r'-?\d+', stripped):
+        return int(stripped)
+    if re.fullmatch(r'-?\d+\.\d+', stripped):
+        return float(stripped)
+    if stripped.lower() in {'true', 'false'}:
+        return stripped.lower() == 'true'
+    if stripped.lower() == 'null':
+        return None
+    return replacement
+
+
+#
+# Applying rules
+#
+
+
+def apply_body_rule(rule_type: str, match: str, replacement: str, body: bytes) -> bytes | None:
+    """Apply one plain, regex or JSON path rule. None means the JSON path did not resolve."""
+    if rule_type == 'regex':
+        return re.sub(match, replacement, body.decode('utf-8', errors='replace')).encode('utf-8')
+
+    if rule_type == 'json_path':
+        # The JSON decoder creates only JSON-compatible builtins
+        data = cast('JsonValue', json.loads(body))
+        resolved = _resolve_json_path(data, match)
+        if resolved is None:
+            return None
+        container, key = resolved
+        value = _coerce_replacement_value(replacement)
+        if isinstance(container, list):
+            container[cast('int', key)] = value
+        else:
+            container[cast('str', key)] = value
+        return json.dumps(data).encode('utf-8')
+
+    return body.replace(
+        match.encode('utf-8', errors='replace'),
+        replacement.encode('utf-8', errors='replace'),
+    )
+
+
+def apply_body_rules(
+    rules: Iterable[AutoReplaceRule], direction: str, host: str, path: str, body: bytes
+) -> tuple[bytes, bool]:
+    """Run the body rules against a decompressed request or response body.
+
+    Returns
+    -------
+    tuple[bytes, bool]
+        The resulting body and whether any rule changed it.
+    """
+    if not rules or not body:
+        return body, False
+
+    changed = False
+    result = body
+    for rule in rules:
+        rule_type = rule.get('type') or 'plain'
+        if rule_type not in _BODY_RULE_TYPES or not _rule_applies(rule, direction, host, path):
+            continue
+
+        match = rule.get('match') or ''
+        replacement = rule.get('replacement') or ''
+        try:
+            new_result = apply_body_rule(rule_type, match, replacement, result)
+        except _BODY_RULE_ERRORS as exc:
+            log_buffer.log('AutoReplace', f'Rule {match!r} -> {replacement!r} failed: {exc}')
+            continue
+
+        if new_result is not None and new_result != result:
+            changed = True
+            result = new_result
+    return result, changed
+
+
+def apply_header_rules(
+    rules: Iterable[AutoReplaceRule], direction: str, host: str, path: str, headers: Headers
+) -> tuple[Headers, bool]:
+    """Set the header each header rule names, adding it when it is missing."""
+    if not rules:
+        return headers, False
+
+    changed = False
+    result = dict(headers)
+    for rule in _rules_of_type(rules, 'header', direction, host, path):
+        name = (rule.get('match') or '').strip().lower().encode('ascii', errors='replace')
+        if not name:
+            continue
+        value = (rule.get('replacement') or '').encode('utf-8', errors='replace')
+        if result.get(name) != value:
+            result[name] = value
+            changed = True
+    return result, changed
+
+
+def apply_query_rules(rules: Iterable[AutoReplaceRule], host: str, path: str) -> tuple[str, bool]:
+    """Set the query parameter each rule names in a request path, appending it when missing."""
+    if not rules:
+        return path, False
+
+    changed = False
+    result_path = path
+    for rule in rules:
+        # Filters see the path as earlier rules left it
+        if (rule.get('type') or 'plain') != 'query_param':
+            continue
+        if not _rule_applies(rule, 'request', host, result_path):
+            continue
+        name = (rule.get('match') or '').strip()
+        if not name:
+            continue
+
+        value = rule.get('replacement') or ''
+        split = urlsplit(result_path)
+        pairs = parse_qsl(split.query, keep_blank_values=True)
+        new_pairs = [(key, value if key == name else old) for key, old in pairs]
+        if not any(key == name for key, _ in pairs):
+            new_pairs.append((name, value))
+
+        if new_pairs != pairs:
+            result_path = urlunsplit(('', '', split.path, urlencode(new_pairs), split.fragment))
+            changed = True
+    return result_path, changed
