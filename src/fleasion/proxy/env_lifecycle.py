@@ -345,10 +345,7 @@ class EnvProxyLifecycleController:
         if not self._enabled():
             return False
 
-        if (
-            sys.platform.startswith('linux')
-            and getattr(self._proxy_master, '_active_linux_client_key', None) == 'rosemary'
-        ):
+        if sys.platform.startswith('linux') and self._proxy_master.linux_client.key == 'rosemary':
             status = platform_linux.running_rosemary_proxy_status(
                 self._proxy_master.roblox_env_proxy_url()
             )

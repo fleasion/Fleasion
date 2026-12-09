@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 import pytest
 
+from tests.proxy_fakes import linux_session
 from fleasion.proxy import env_lifecycle as env_lifecycle_module
 from fleasion.proxy.env_lifecycle import EnvProxyLifecycleController
 
@@ -68,6 +69,7 @@ class _ProxyStub:
         self.prepares: list[tuple[Path, bool]] = []
         self.monitors = 0
         self.fflag_launch_preparations = 0
+        self.linux_client = linux_session()
 
     def wait_for_env_proxy_ready(self, timeout: float = 15.0) -> bool:
         return True
@@ -367,7 +369,7 @@ def test_rosemary_unproxied_player_is_relaunched_before_ownership(
     controller, proxy, calls, _running, _identity = _controller(
         [{'success': True}], adopted=True
     )
-    setattr(proxy, '_active_linux_client_key', 'rosemary')
+    proxy.linux_client.key = 'rosemary'
     def missing_proxy_status(_url: str) -> str:
         return 'missing'
 
@@ -391,7 +393,7 @@ def test_rosemary_unreadable_environment_does_not_relaunch(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     controller, proxy, calls, _running, _identity = _controller([], adopted=True)
-    setattr(proxy, '_active_linux_client_key', 'rosemary')
+    proxy.linux_client.key = 'rosemary'
 
     def unreadable(_url: str) -> str:
         return 'unreadable'
@@ -410,7 +412,7 @@ def test_rosemary_failed_replay_is_not_retried_for_same_generation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     controller, proxy, _calls, _running, identity = _controller([], adopted=True)
-    setattr(proxy, '_active_linux_client_key', 'rosemary')
+    proxy.linux_client.key = 'rosemary'
     attempts: list[object] = []
 
     def missing(_url: str) -> str:
@@ -441,7 +443,7 @@ def test_rosemary_adopted_player_with_proxy_variables_is_monitored(
     controller, proxy, _calls, _running, _identity = _controller(
         [{'success': True, 'healthy': True, 'splice': True}], adopted=False
     )
-    setattr(proxy, '_active_linux_client_key', 'rosemary')
+    proxy.linux_client.key = 'rosemary'
     def configured_proxy_status(_url: str) -> str:
         return 'configured'
 

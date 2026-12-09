@@ -16,10 +16,11 @@ import base64
 import contextlib
 import os
 import subprocess
+import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from fleasion.utils import log_buffer
+from fleasion.utils import log_buffer, macos_proxy_helper
 
 from . import host_os, processes
 
@@ -159,3 +160,43 @@ def delete_watchdog_task() -> None:
             log_buffer.log('Watchdog', 'Task deleted (clean exit)')
     with contextlib.suppress(OSError):
         _WATCHDOG_TASK_XML.unlink(missing_ok=True)
+
+
+#
+# Heartbeat
+#
+
+
+class Heartbeat:
+    """Keep the crash guard armed while the proxy runs.
+
+    Windows pushes the scheduled task forward; macOS pings its privileged
+    helper, which restores the hosts file itself once the pings stop.
+    """
+
+    def __init__(self) -> None:
+        self._stop: threading.Event | None = None
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> None:
+        stop = self._stop = threading.Event()
+        self._thread = threading.Thread(
+            target=self._run, args=(stop,), daemon=True, name='fleasion-watchdog'
+        )
+        self._thread.start()
+
+    def stop(self) -> None:
+        """Stop the heartbeat and delete the scheduled task."""
+        if self._stop is not None:
+            self._stop.set()
+        if self._thread is not None and self._thread.is_alive():
+            self._thread.join(timeout=2.0)
+        delete_watchdog_task()
+
+    @staticmethod
+    def _run(stop: threading.Event) -> None:
+        while not stop.wait(WATCHDOG_INTERVAL):
+            if host_os.IS_MACOS and not macos_proxy_helper.helper_heartbeat():
+                log_buffer.log('ProxyHelper', 'macOS proxy helper heartbeat failed')
+            elif not host_os.IS_MACOS:
+                upsert_watchdog_task()

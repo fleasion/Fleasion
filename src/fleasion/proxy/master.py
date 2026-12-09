@@ -31,14 +31,14 @@ import ssl
 import threading
 import time
 from collections.abc import Callable, Sequence
-from concurrent.futures import ThreadPoolExecutor
 from functools import partial
-from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict, TypeIs, cast
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from fleasion.config.manager import ConfigManager
-    from fleasion.utils.linux_clients import LinuxClientDescriptor, LinuxClientInstallation
+    from fleasion.utils.linux_clients import LinuxClientInstallation
 
     from .types import (
         AutoReplaceRule as AutoReplaceRule,
@@ -53,14 +53,10 @@ from fleasion.utils import (
     delete_cache,
     format_count,
     is_roblox_running,
-    launch_as_standard_user,
     log_buffer,
     macos_proxy_helper,
     macos_rosemary_gate,
     run_in_thread,
-    terminate_roblox,
-    wait_for_roblox_exit,
-    wait_for_roblox_window,
 )
 from fleasion.utils.certs import (
     generate_ca,
@@ -70,7 +66,7 @@ from fleasion.utils.certs import (
 )
 from fleasion.utils.json_types import JsonObject, JsonValue, is_object_dict
 lazy from fleasion.gui import json_viewer
-lazy from fleasion.utils import linux_clients, linux_proxy_helper, platform_linux, platform_macos
+lazy from fleasion.utils import linux_proxy_helper, platform_linux
 lazy from libfleasion import keyscan
 
 from .addons import (
@@ -93,6 +89,9 @@ from .roblox_hosts import (
     THUMBNAILS_API_HOST,
     USERNAME_SPOOFER_INTERCEPT_HOSTS,
 )
+from .runtime.ca_guard import RobloxCaGuard
+from .runtime.event_loop import RetryWithSelectorError, WindowsLoopFallback
+from .runtime.linux_client import LinuxClientSession
 from .server import FleasionProxy
 from .startup import proxy_certs, self_tests, upstream_setup
 from .system import (
@@ -112,19 +111,6 @@ from .windows_proxy import detect_windows_proxy, detected_http_proxy
 logger = logging.getLogger(__name__)
 
 type _CancelCheck = Callable[[], bool]
-
-_WINDOWS_PROACTOR_ACCEPT_WINERROR = 10014
-
-# How long Sober's custom FFlag route waits before arming, and how often it polls
-SOBER_CUSTOM_FFLAG_ROUTE_ARM_DELAY_SECONDS = 30.0
-_SOBER_CUSTOM_FFLAG_POLL_SECONDS = 0.25
-
-
-class _RetryProxyWithWindowsSelectorError(RuntimeError):
-    """Signal the proxy worker to replace a broken Windows Proactor loop."""
-
-
-_RetryProxyWithWindowsSelector = _RetryProxyWithWindowsSelectorError
 
 
 class _ProxyCertificateState(TypedDict):
@@ -146,19 +132,6 @@ class _ProxyServerState(TypedDict):
     use_linux_helper: bool
     env_proxy_intercept_excluded_hosts: set[str]
     listen_port: int
-
-
-def _socket_local_address(socket_obj: object | None) -> object | None:
-    if socket_obj is None:
-        return None
-    getsockname_value = getattr(socket_obj, 'getsockname', None)
-    if not callable(getsockname_value):
-        return None
-    getsockname = cast('Callable[[], object]', getsockname_value)
-    try:
-        return getsockname()
-    except OSError:
-        return None
 
 
 def _is_auto_replace_rule(value: object) -> TypeIs[AutoReplaceRule]:
@@ -215,39 +188,28 @@ class ProxyMaster:
         self._lock = threading.Lock()
         self._env_proxy_ready = threading.Event()
         self._hosts_proxy_ready = threading.Event()
-        self._windows_proactor_accept_fault = False
-        self._windows_selector_fallback_attempted = False
+        self._loop_fallback = WindowsLoopFallback()
         self._hosts_installed: bool = False
         self._active_env_proxy_mode: bool = False
         # macOS Hosts File routing is global: authorize it only for an owned guest
         self._macos_managed_hosts_armed = False
         self._macos_managed_hosts_generation = 0
         self._macos_managed_hosts_lock = threading.RLock()
-        self._active_linux_client_installation = (
-            roblox_installs.selected_linux_client_installation() if host_os.IS_LINUX else None
-        )
-        self._active_linux_client_key: str | None = getattr(
-            self._active_linux_client_installation, 'key', None
-        )
-        self._linux_env_proxy_override_client_key: str | None = None
-        # Compatibility alias retained for callers/tests that only knew Sober.
-        self._sober_env_proxy_override_active: bool = False
+        self.linux_client = LinuxClientSession.for_platform()
         self._active_intercept_hosts: set[str] = set(BASE_INTERCEPT_HOSTS)
         self._env_proxy_intercept_match: str = ''
         # In-memory only, on purpose - never read from or written to
         # config_manager, so it always resets to False on every app launch.
         self._env_proxy_intercept_all: bool = False
         self._roblox_player_running: bool = False
-        self._watchdog_stop: threading.Event | None = None
-        self._watchdog_thread: threading.Thread | None = None
-        self._sober_fflag_timer_stop: threading.Event | None = None
-        self._sober_fflag_timer_thread: threading.Thread | None = None
+        self._heartbeat = hosts_watchdog.Heartbeat()
         self._module_interceptors: list[_ModuleInterceptor] = [
             self.username_spoofer,
             self.profile_picture_spoofer,
         ]
-        self._cert_refresh_lock = threading.Lock()
-        self._last_cert_refresh_by_exe: dict[Path, tuple[float, str]] = {}
+        self.ca_guard = RobloxCaGuard(
+            self._use_splice_transport, self._refresh_proxy_ips_for_cert_repair
+        )
 
     @property
     def is_running(self) -> bool:
@@ -257,8 +219,8 @@ class ProxyMaster:
         """Return the Sober instance that actually sent decrypted proxy traffic."""
         if (
             not host_os.IS_LINUX
-            or getattr(self, '_active_linux_client_key', None) != 'sober'
-            or not getattr(self, '_sober_env_proxy_override_active', False)
+            or self.linux_client.key != 'sober'
+            or not self.linux_client.sober_env_proxy_override_active
         ):
             return None
         proxy = getattr(self, '_proxy', None)
@@ -349,7 +311,7 @@ class ProxyMaster:
         if host_os.IS_LINUX:
             # Proxy startup normally precedes Player startup. Select the splice
             # backend from the configured client, not only a running process.
-            active_client_key = getattr(self, '_active_linux_client_key', None)
+            active_client_key = self.linux_client.key
             if active_client_key in {'rosemary', 'sober', 'mocktail', 'nightcap', 'cordial'}:
                 return True
             if active_client_key is None:
@@ -381,15 +343,6 @@ class ProxyMaster:
         url_host = f'[{host}]' if ':' in host else host
         return f'http://{url_host}:{port}'
 
-    def _linux_client_installation(self) -> LinuxClientInstallation | None:
-        installation = getattr(self, '_active_linux_client_installation', None)
-        if installation is not None:
-            return installation
-        # Raw ``__new__`` test doubles predate selected-client state. Resolve
-        # the configured client when possible and otherwise retain Sober's
-        # historical behavior.
-        return roblox_installs.selected_linux_client_installation()
-
     def _apply_synthetic_cdn_default(self) -> None:
         """Use durable per-asset CDN routes whenever the CDN hosts are intercepted.
 
@@ -406,146 +359,6 @@ class ProxyMaster:
         texture_stripper.set_synthetic_cdn_default(enabled)
         if texture_stripper.synthetic_cdn_enabled:
             log_buffer.log('Replacer', 'Durable per-asset replacement routes enabled')
-
-    def _linux_client_key(self) -> str | None:
-        if hasattr(self, '_active_linux_client_key'):
-            return self._active_linux_client_key
-        installation = self._linux_client_installation()
-        return getattr(installation, 'key', None) or ('sober' if host_os.IS_LINUX else None)
-
-    def _linux_client_descriptor(self) -> LinuxClientDescriptor | None:
-        installation = self._linux_client_installation()
-        descriptor = getattr(installation, 'client', None)
-        if descriptor is not None:
-            return descriptor
-        client_key = self._linux_client_key()
-        if client_key is None:
-            return None
-        try:
-            return linux_clients.get_linux_client(client_key)
-        except ValueError:
-            return None
-
-    def _linux_proxy_passthrough_hosts(self) -> set[str]:
-        """Return bootstrap hosts that the selected client must tunnel."""
-        descriptor = self._linux_client_descriptor()
-        return set(getattr(descriptor, 'proxy_passthrough_hosts', ()))
-
-    def _linux_env_proxy_excluded_hosts(self) -> set[str]:
-        """Return selected-client hosts that explicit mode must tunnel."""
-        hosts = self._linux_proxy_passthrough_hosts()
-        descriptor = self._linux_client_descriptor()
-        route_delay = getattr(descriptor, 'clientsettings_route_delay_seconds', 0.0)
-        if route_delay > 0 and not getattr(self, '_sober_native_keylog_armed', False):
-            # The first ClientSettings request is made by Sober's pinned
-            # bootstrap client, so keep it tunneled until the descriptor's
-            # route-arm delay has elapsed.
-            hosts.update(CUSTOM_FFLAGS_INTERCEPT_HOSTS)
-        return hosts
-
-    def _arm_linux_env_proxy_override(self) -> bool:
-        """Arm the explicit proxy for exactly the selected Linux client."""
-        client_key = self._linux_client_key()
-        if client_key is None:
-            log_buffer.log('Launcher', 'Cannot arm Linux Env Proxy: no client is selected')
-            return False
-        native_sober_keylog = (
-            client_key == 'sober'
-            and self._use_splice_transport()
-            and not os.environ.get('FLEASION_SPLICE_KEYLOG')
-        )
-        if native_sober_keylog:
-            armed = platform_linux.set_linux_client_env_proxy_override(
-                self.roblox_env_proxy_url(), client_key=client_key, sober_native_keylog=True
-            )
-        else:
-            armed = platform_linux.set_linux_client_env_proxy_override(
-                self.roblox_env_proxy_url(), client_key=client_key
-            )
-        if not armed and native_sober_keylog:
-            # Native key logging can be unavailable on older Flatpak runtimes
-            # Keep the original safe ClientSettings startup bypass in that case
-            log_buffer.log(
-                'Launcher',
-                'Sober native TLS key logging unavailable; using delayed ClientSettings routing',
-            )
-            armed = platform_linux.set_linux_client_env_proxy_override(
-                self.roblox_env_proxy_url(), client_key=client_key
-            )
-            native_sober_keylog = False
-        if armed:
-            self._linux_env_proxy_override_client_key = client_key
-            self._sober_env_proxy_override_active = client_key == 'sober'
-            self._sober_native_keylog_armed = native_sober_keylog
-        return bool(armed)
-
-    def _clear_linux_env_proxy_override(self) -> bool:
-        """Clear only the client override armed by this proxy instance."""
-        client_key = getattr(self, '_linux_env_proxy_override_client_key', None)
-        if client_key is None and getattr(self, '_sober_env_proxy_override_active', False):
-            client_key = 'sober'
-        if client_key is None:
-            return True
-        cleared = platform_linux.clear_linux_client_env_proxy_override(client_key=client_key)
-        if cleared:
-            self._linux_env_proxy_override_client_key = None
-            self._sober_env_proxy_override_active = False
-            self._sober_native_keylog_armed = False
-        return bool(cleared)
-
-    def _arm_linux_hosts_sober_native_keylog(
-        self,
-        *,
-        installation: LinuxClientInstallation | None = None,
-        allow_running_for_replay: bool = False,
-    ) -> bool:
-        """Prepare Sober's native TLS secrets before its initial settings fetch.
-
-        Env mode already does this in its Flatpak proxy override. Hosts File
-        mode must arm SSLKEYLOGFILE independently; otherwise it misses the
-        initial ClientSettings response and relies on unreliable memory scans
-        during the later dynamic reload.
-        """
-        if installation is None:
-            if self._linux_client_key() != 'sober':
-                return False
-            installation = self._linux_client_installation()
-        if (
-            not host_os.IS_LINUX
-            or installation is None
-            or installation.key != 'sober'
-            or not self._use_splice_transport()
-            or os.environ.get('FLEASION_SPLICE_KEYLOG')
-        ):
-            return False
-        if getattr(self, '_hosts_sober_native_keylog_active', False):
-            return True
-        if (
-            platform_linux.linux_client_main_process(installation) is not None
-            and not allow_running_for_replay
-        ):
-            # Changes to Flatpak overrides affect only future launches. Do not
-            # claim immediate decryption of an already-running Sober instance.
-            log_buffer.log(
-                'CustomFFlags',
-                'Sober is already running; native TLS key logging needs a fresh launch',
-            )
-            return False
-        if not platform_linux.arm_sober_native_keylog_override():
-            log_buffer.log(
-                'CustomFFlags',
-                'Sober native TLS key logging unavailable in Hosts mode; '
-                'retaining delayed ClientSettings routing',
-            )
-            return False
-        self._hosts_sober_native_keylog_active = True
-        self._sober_native_keylog_armed = True
-        log_buffer.log(
-            'CustomFFlags',
-            'Sober native TLS key logging armed in Hosts mode; '
-            'initial ClientSettings response can be intercepted',
-        )
-        return True
 
     def switch_linux_hosts_splice_client(
         self,
@@ -567,17 +380,15 @@ class ProxyMaster:
         ):
             return False
         key = installation.key
-        previous = self._linux_client_key()
+        previous = self.linux_client.key
         if key == previous:
             # Auto may have identified Sober before its launch arguments were
             # observable. Retry arming only for a later verified generation.
-            if (
-                key == 'sober'
-                and replay_sober
-                and not getattr(self, '_hosts_sober_native_keylog_active', False)
-            ):
-                if not self._arm_linux_hosts_sober_native_keylog(
-                    installation=installation, allow_running_for_replay=True
+            if key == 'sober' and replay_sober and not self.linux_client.hosts_keylog_active:
+                if not self.linux_client.arm_hosts_sober_keylog(
+                    splice=self._use_splice_transport(),
+                    installation=installation,
+                    allow_running_for_replay=True,
                 ):
                     return False
                 self.refresh_username_spoofer_interception()
@@ -589,9 +400,11 @@ class ProxyMaster:
 
         armed_new = False
         if key == 'sober' and replay_sober:
-            was_armed = bool(getattr(self, '_hosts_sober_native_keylog_active', False))
-            armed = self._arm_linux_hosts_sober_native_keylog(
-                installation=installation, allow_running_for_replay=True
+            was_armed = self.linux_client.hosts_keylog_active
+            armed = self.linux_client.arm_hosts_sober_keylog(
+                splice=self._use_splice_transport(),
+                installation=installation,
+                allow_running_for_replay=True,
             )
             armed_new = armed and not was_armed
             if not armed:
@@ -610,14 +423,13 @@ class ProxyMaster:
             switched = False
         if not switched:
             if armed_new:
-                self._clear_linux_hosts_sober_native_keylog()
+                self.linux_client.clear_hosts_sober_keylog()
             return False
-        self._active_linux_client_installation = installation
-        self._active_linux_client_key = key
+        self.linux_client.select(installation)
         # The fallback ClientSettings arm timer is tied to a specific client
         # generation. Rebuild it after an Auto switch (or stop it for Rosemary).
-        self._stop_linux_sober_custom_fflag_timer()
-        self._start_linux_sober_custom_fflag_timer()
+        self.linux_client.stop_clientsettings_timer()
+        self.linux_client.start_clientsettings_timer(self._on_clientsettings_ready)
         # Sober's override stays owned until shutdown when switching away:
         # other still-running Sober sessions may depend on its keylog file.
         self.refresh_username_spoofer_interception()
@@ -638,31 +450,16 @@ class ProxyMaster:
         if (
             not host_os.IS_LINUX
             or self._use_env_proxy_mode()
-            or self._linux_client_key() != 'sober'
+            or self.linux_client.key != 'sober'
             or not self.wait_for_hosts_proxy_ready(timeout=0.0)
         ):
             return False
-        if getattr(self, '_hosts_sober_native_keylog_active', False):
+        if self.linux_client.hosts_keylog_active:
             return True
-        if not self._arm_linux_hosts_sober_native_keylog():
+        if not self.linux_client.arm_hosts_sober_keylog(splice=self._use_splice_transport()):
             return False
         self.refresh_username_spoofer_interception()
         return True
-
-    def _clear_linux_hosts_sober_native_keylog(self) -> bool:
-        if not getattr(self, '_hosts_sober_native_keylog_active', False):
-            return True
-        if not platform_linux.clear_sober_native_keylog_override():
-            return False
-        self._hosts_sober_native_keylog_active = False
-        self._sober_native_keylog_armed = False
-        return True
-
-    def _cleanup_linux_client_proxy_state(self) -> None:
-        """Restore selected-client state after any proxy shutdown path."""
-        if host_os.IS_LINUX:
-            self._clear_linux_env_proxy_override()
-            self._clear_linux_hosts_sober_native_keylog()
 
     def wait_for_env_proxy_ready(
         self, timeout: float = 15.0, *, cancelled: _CancelCheck | None = None
@@ -694,56 +491,16 @@ class ProxyMaster:
                 return False
         return self._hosts_proxy_ready.is_set()
 
-    def _roblox_ca_target(self, exe_path: Path) -> tuple[Path, str] | None:
-        ca_cert_path = proxy_certs.current_proxy_ca_dir() / 'ca.crt'
-        if not ca_cert_path.exists():
-            return None
-        exe_path = Path(exe_path)
-        if roblox_installs.is_macos_studio_bundle_path(exe_path):
-            return None
-        ca_pem = get_ca_pem(ca_cert_path)
-        if host_os.IS_MACOS:
-            roblox_dir = platform_macos.resource_root_from_executable(exe_path) or exe_path.parent
-        elif host_os.IS_LINUX:
-            dirs = platform_linux.find_roblox_resource_dirs(include_studio=False)
-            roblox_dir = dirs[0] if dirs else exe_path.parent
-        else:
-            roblox_dir = exe_path.parent
-        return roblox_dir / 'ssl' / 'cacert.pem', ca_pem
-
     def inspect_env_proxy_roblox_ca(
         self, exe_path: Path, reason: str
     ) -> roblox_ca.CacertInspection:
-        target = self._roblox_ca_target(exe_path)
-        if target is None:
-            return {'healthy': False, 'error': 'Roblox CA target is unavailable'}
-        ca_file, ca_pem = target
-        return roblox_ca.log_cacert_state(ca_file, ca_pem, reason)
+        return self.ca_guard.inspect(exe_path, reason)
 
     def ensure_env_proxy_roblox_ca(
         self, exe_path: Path, *, settle: bool = False
     ) -> host_os.ErrorDetails:
         """Settle, directly repair, and fully verify Player's CA bundle."""
-        if self._use_splice_transport():
-            return {'success': True, 'healthy': True, 'changed': False, 'splice': True}
-        if settle:
-            time.sleep(roblox_ca.CACERT_LAUNCH_SETTLE_SECONDS)
-        before = self.inspect_env_proxy_roblox_ca(
-            exe_path, f'Env Proxy cacert.pem before launch preparation for {Path(exe_path).name}'
-        )
-        if not before.get('healthy'):
-            roblox_ca.check_and_patch_running_roblox_ca(Path(exe_path))
-        after = self.inspect_env_proxy_roblox_ca(
-            exe_path, f'Env Proxy cacert.pem after launch preparation for {Path(exe_path).name}'
-        )
-        return {
-            'success': bool(after.get('healthy')),
-            'healthy': bool(after.get('healthy')),
-            'changed': before.get('sha256') != after.get('sha256'),
-            'path': after.get('path'),
-            'error': after.get('error'),
-            'state': after,
-        }
+        return self.ca_guard.ensure(exe_path, settle=settle)
 
     def monitor_env_proxy_roblox_ca(
         self,
@@ -753,37 +510,7 @@ class ProxyMaster:
         duration: float = roblox_ca.CACERT_LAUNCH_POLL_SECONDS,
     ) -> host_os.ErrorDetails:
         """Require CA health for the complete post-launch observation window."""
-        if self._use_splice_transport():
-            return {'success': True, 'healthy': True, 'changed': False, 'splice': True}
-        deadline = time.monotonic() + max(0.0, duration)
-        unhealthy_samples = 0
-        last_state: roblox_ca.CacertInspection = {}
-        while time.monotonic() < deadline:
-            if cancel_event.is_set():
-                return {'success': False, 'cancelled': True, 'state': last_state}
-            last_state = self.inspect_env_proxy_roblox_ca(
-                exe_path, f'Env Proxy post-launch cacert.pem health for {Path(exe_path).name}'
-            )
-            if last_state.get('healthy'):
-                unhealthy_samples = 0
-            else:
-                unhealthy_samples += 1
-                if unhealthy_samples >= 2:
-                    return {
-                        'success': False,
-                        'healthy': False,
-                        'path': last_state.get('path'),
-                        'error': last_state.get('error') or 'cacert.pem became unhealthy',
-                        'state': last_state,
-                    }
-            cancel_event.wait(roblox_ca.CACERT_LAUNCH_POLL_INTERVAL_SECONDS)
-        return {
-            'success': bool(last_state.get('healthy')),
-            'healthy': bool(last_state.get('healthy')),
-            'path': last_state.get('path'),
-            'error': last_state.get('error'),
-            'state': last_state,
-        }
+        return self.ca_guard.monitor(exe_path, cancel_event, duration=duration)
 
     def get_env_proxy_traffic(self) -> list[ProxyRequestLogEntry]:
         """Every request/tunnel the explicit proxy has logged, intercepted or not."""
@@ -978,7 +705,7 @@ class ProxyMaster:
         if (
             custom_modifier is not None
             and custom_modifier.is_enabled()
-            and self._linux_sober_custom_fflag_routes_ready()
+            and self.linux_client.clientsettings_routes_ready()
         ):
             hosts.update(CUSTOM_FFLAGS_INTERCEPT_HOSTS)
         return hosts
@@ -1008,40 +735,10 @@ class ProxyMaster:
             f'hosts={", ".join(sorted(hosts))}',
         )
 
-    @staticmethod
-    def _sober_boottime() -> float:
-        clock_id = getattr(time, 'CLOCK_BOOTTIME', None)
-        if clock_id is None:
-            return time.monotonic()
-        return time.clock_gettime(clock_id)
-
-    def _linux_sober_custom_fflag_routes_ready(self) -> bool:
-        """Return when selected-client ClientSettings interception is safe."""
-        # Tests (and platform-specific callers) can override one platform flag
-        # without clearing the host platform flag.  Treat the Linux delay as
-        # active only when Linux is the selected platform.
-        if not host_os.IS_LINUX or host_os.IS_WINDOWS or host_os.IS_MACOS:
-            return True
-        installation = self._linux_client_installation()
-        descriptor = self._linux_client_descriptor()
-        route_delay = float(
-            getattr(
-                descriptor,
-                'clientsettings_route_delay_seconds',
-                SOBER_CUSTOM_FFLAG_ROUTE_ARM_DELAY_SECONDS,
-            )
-        )
-        if getattr(self, '_sober_native_keylog_armed', False):
-            return True
-        if route_delay <= 0:
-            return True
-        if installation is None:
-            return False
-        process = platform_linux.linux_client_main_process(installation)
-        if process is None:
-            return False
-        _pid, started_at = process
-        return self._sober_boottime() - started_at >= route_delay
+    def _on_clientsettings_ready(self, ready: bool) -> None:
+        """Route ClientSettings through interception once the bootstrap fetch passed."""
+        self._set_linux_sober_clientsettings_passthrough(enabled=not ready)
+        self.refresh_username_spoofer_interception()
 
     def _set_linux_sober_clientsettings_passthrough(self, enabled: bool) -> None:
         """Keep Sober's pinned ClientSettings bootstrap outside TLS interception."""
@@ -1056,85 +753,6 @@ class ProxyMaster:
             excluded_hosts.difference_update(CUSTOM_FFLAGS_INTERCEPT_HOSTS)
         self._env_proxy_intercept_excluded_hosts = excluded_hosts
         self._proxy.set_intercept_excluded_hosts(excluded_hosts)
-
-    def _start_linux_sober_custom_fflag_timer(self) -> None:
-        """Arm Linux ClientSettings interception after Sober's bootstrap window."""
-        installation = self._linux_client_installation()
-        descriptor = self._linux_client_descriptor()
-        client_name = getattr(installation, 'display_name', 'Linux Roblox client')
-        route_delay = float(
-            getattr(
-                descriptor,
-                'clientsettings_route_delay_seconds',
-                SOBER_CUSTOM_FFLAG_ROUTE_ARM_DELAY_SECONDS,
-            )
-        )
-        if getattr(self, '_sober_native_keylog_armed', False):
-            return
-        if (
-            not host_os.IS_LINUX
-            or installation is None
-            or route_delay <= 0
-            or (self._sober_fflag_timer_thread and self._sober_fflag_timer_thread.is_alive())
-        ):
-            return
-
-        stop_event = threading.Event()
-        self._sober_fflag_timer_stop = stop_event
-
-        def _poll() -> None:
-            previous_process: tuple[int, float] | None = None
-            previous_ready: bool | None = None
-            while not stop_event.is_set():
-                process = platform_linux.linux_client_main_process(installation)
-                ready = False
-                if process is not None:
-                    _pid, started_at = process
-                    ready = self._sober_boottime() - started_at >= route_delay
-
-                if process != previous_process:
-                    if process is None and previous_process is not None:
-                        log_buffer.log(
-                            'CustomFFlags',
-                            f'{client_name} closed; Linux ClientSettings interception timer reset',
-                        )
-                    elif process is not None:
-                        remaining = max(
-                            0.0,
-                            route_delay - (self._sober_boottime() - process[1]),
-                        )
-                        log_buffer.log(
-                            'CustomFFlags',
-                            f'Detected {client_name} engine; delaying Linux ClientSettings interception '
-                            f'for {remaining:.0f} seconds to pass the pinned bootstrap fetch',
-                        )
-                    previous_process = process
-
-                if ready != previous_ready:
-                    if ready:
-                        log_buffer.log(
-                            'CustomFFlags',
-                            'Linux ClientSettings interception armed; compatibility and custom '
-                            'FastFlags will '
-                            f"arrive on {client_name}'s 120-second dynamic refresh",
-                        )
-                    self._set_linux_sober_clientsettings_passthrough(not ready)
-                    self.refresh_username_spoofer_interception()
-                    previous_ready = ready
-                stop_event.wait(_SOBER_CUSTOM_FFLAG_POLL_SECONDS)
-
-        self._sober_fflag_timer_thread = threading.Thread(
-            target=_poll, daemon=True, name='fleasion-linux-clientsettings-timer'
-        )
-        self._sober_fflag_timer_thread.start()
-
-    def _stop_linux_sober_custom_fflag_timer(self) -> None:
-        if self._sober_fflag_timer_stop is not None:
-            self._sober_fflag_timer_stop.set()
-        if self._sober_fflag_timer_thread is not None and self._sober_fflag_timer_thread.is_alive():
-            self._sober_fflag_timer_thread.join(timeout=2.0)
-        self._sober_fflag_timer_stop = None
-        self._sober_fflag_timer_thread = None
 
     def _startup_intercept_hosts(self) -> set[str]:
         hosts = self._desired_intercept_hosts()
@@ -1348,32 +966,6 @@ class ProxyMaster:
         except Exception as exc:  # ruff: ignore[blind-except]
             log_buffer.log('Error', f'Failed to dispatch proxy startup error callback: {exc}')
 
-    def _start_watchdog(self) -> None:
-        """Start the platform crash guard/heartbeat thread."""
-        self._watchdog_stop = threading.Event()
-        stop_event = self._watchdog_stop
-
-        def _loop() -> None:
-            while not stop_event.wait(hosts_watchdog.WATCHDOG_INTERVAL):
-                if host_os.IS_MACOS:
-                    if not macos_proxy_helper.helper_heartbeat():
-                        log_buffer.log('ProxyHelper', 'macOS proxy helper heartbeat failed')
-                else:
-                    hosts_watchdog.upsert_watchdog_task()
-
-        self._watchdog_thread = threading.Thread(
-            target=_loop, daemon=True, name='fleasion-watchdog'
-        )
-        self._watchdog_thread.start()
-
-    def _stop_watchdog(self) -> None:
-        """Signal the watchdog thread to stop and delete the scheduled task."""
-        if self._watchdog_stop:
-            self._watchdog_stop.set()
-        if self._watchdog_thread and self._watchdog_thread.is_alive():
-            self._watchdog_thread.join(timeout=2.0)
-        hosts_watchdog.delete_watchdog_task()
-
     def _refresh_proxy_ips_for_cert_repair(self) -> None:
         if not self._hosts_installed:
             return
@@ -1420,267 +1012,13 @@ class ProxyMaster:
         if scraper_ips:
             upstream_setup.set_cache_scraper_real_ips(self.cache_scraper, scraper_ips)
 
-    def _repair_cert_refresh_ips_and_restart_roblox(
-        self, exe_path: Path, ca_pem: str, ca_file: Path, reason: str
-    ) -> None:
-        log_buffer.log('Certificate', f'{reason} — refreshing hosts and restarting...')
-
-        def _patch_cert() -> None:
-            roblox_ca.check_and_patch_running_roblox_ca(exe_path)
-
-        def _refresh_ips() -> None:
-            self._refresh_proxy_ips_for_cert_repair()
-
-        with ThreadPoolExecutor(max_workers=2, thread_name_prefix='fleasion-cert-refresh') as pool:
-            f_cert = pool.submit(_patch_cert)
-            f_ips = pool.submit(_refresh_ips)
-        # Both futures are done after the with block (shutdown waits for them).
-
-        for label, fut in (('cert patch', f_cert), ('IP refresh', f_ips)):
-            if fut.exception():
-                log_buffer.log('Certificate', f'Error during {label}: {fut.exception()}')
-
-        roblox_ca.log_cacert_state(
-            ca_file,
-            ca_pem,
-            f'cacert.pem before Roblox restart for {exe_path.parent.name}',
-        )
-        log_buffer.log(
-            'Certificate',
-            'Cert injected and IPs refreshed — waiting for Roblox to finish launching...',
-        )
-        if not wait_for_roblox_window(timeout=60.0):
-            log_buffer.log(
-                'Certificate',
-                'Warning: Roblox window did not appear within 60 s — restarting anyway',
-            )
-        time.sleep(2)
-
-        log_buffer.log('Certificate', 'Restarting Roblox...')
-        terminate_roblox()
-        if not wait_for_roblox_exit(timeout=15.0):
-            log_buffer.log(
-                'Certificate',
-                'Warning: Roblox did not exit within 15 s — skipping restart',
-            )
-            return
-
-        try:
-            if not launch_as_standard_user(exe_path):
-                msg = 'launch failed'
-                raise OSError(msg)
-            log_buffer.log('Certificate', f'Roblox restarted: {exe_path.name}')
-        except OSError as exc:
-            log_buffer.log('Certificate', f'Failed to restart Roblox: {exc}')
-
     def refresh_and_restart_roblox(self, exe_path: Path) -> None:
-        """Validate launch-time Roblox CA state, repair it, and restart once if needed.
-
-        Roblox/Fishstrap can rewrite ssl/cacert.pem after the first process is
-        observed. A single immediate "already patched" check is therefore not
-        enough. This method records the initial state, waits briefly for launch
-        file churn to settle, then polls the active bundle. If the bundle is
-        overwritten or incomplete, it patches certs, refreshes hosts/upstream IPs,
-        and restarts Roblox exactly once for that launch window.
-        """
-        if self._use_splice_transport():
-            return
-        ca_cert_path = proxy_certs.current_proxy_ca_dir() / 'ca.crt'
-        if not ca_cert_path.exists():
-            return
-
-        exe_path = Path(exe_path)
-        if roblox_installs.is_macos_studio_bundle_path(exe_path):
-            log_buffer.log(
-                'Certificate',
-                f'Skipping macOS Roblox Studio CA refresh for {exe_path.name}',
-            )
-            return
-        ca_pem = get_ca_pem(ca_cert_path)
-        if host_os.IS_MACOS:
-            roblox_dir = platform_macos.resource_root_from_executable(exe_path) or exe_path.parent
-        elif host_os.IS_LINUX:
-            dirs = platform_linux.find_roblox_resource_dirs(include_studio=False)
-            roblox_dir = dirs[0] if dirs else exe_path.parent
-        else:
-            roblox_dir = exe_path.parent
-        ca_file = roblox_dir / 'ssl' / 'cacert.pem'
-
-        if not self._cert_refresh_lock.acquire(blocking=False):
-            log_buffer.log(
-                'Certificate',
-                f'Roblox launch CA refresh already in progress for {exe_path.parent.name}; skipping duplicate trigger',
-            )
-            return
-
-        try:
-            initial_state = roblox_ca.log_cacert_state(
-                ca_file,
-                ca_pem,
-                f'Roblox launch initial cacert.pem state for {exe_path.parent.name}',
-            )
-            now = time.monotonic()
-            last_refresh = self._last_cert_refresh_by_exe.get(exe_path)
-            initial_sha = str(initial_state.get('sha256') or '')
-            if last_refresh is not None:
-                last_time, last_sha = last_refresh
-                if (
-                    now - last_time < roblox_ca.CACERT_RESTART_DEDUP_SECONDS
-                    and initial_sha == last_sha
-                ):
-                    log_buffer.log(
-                        'Certificate',
-                        f'Roblox launch CA repair recently ran for {exe_path.parent.name}; '
-                        'skipping duplicate restart because cacert.pem hash is unchanged',
-                    )
-                    return
-
-            time.sleep(roblox_ca.CACERT_LAUNCH_SETTLE_SECONDS)
-            stable_state = roblox_ca.log_cacert_state(
-                ca_file,
-                ca_pem,
-                f'Roblox launch settled cacert.pem state for {exe_path.parent.name}',
-            )
-            if stable_state.get('sha256') != initial_state.get('sha256'):
-                log_buffer.log(
-                    'Certificate',
-                    f'cacert.pem changed during Roblox launch for {exe_path.parent.name}: '
-                    f'{str(initial_state.get("sha256") or "none")[:12]} -> '
-                    f'{str(stable_state.get("sha256") or "none")[:12]}',
-                )
-
-            deadline = time.monotonic() + roblox_ca.CACERT_LAUNCH_POLL_SECONDS
-            last_state = stable_state
-            last_sha = str(stable_state.get('sha256') or '')
-            stable_unhealthy_samples = 0
-            while time.monotonic() < deadline:
-                if bool(last_state.get('healthy')):
-                    log_buffer.log(
-                        'Certificate',
-                        f'Roblox launch detected: stable patched cert confirmed for {exe_path.parent.name}',
-                    )
-                    return
-
-                time.sleep(roblox_ca.CACERT_LAUNCH_POLL_INTERVAL_SECONDS)
-                next_state = roblox_ca.log_cacert_state(
-                    ca_file,
-                    ca_pem,
-                    f'Roblox launch polling cacert.pem state for {exe_path.parent.name}',
-                )
-                next_sha = str(next_state.get('sha256') or '')
-                if next_sha and next_sha != last_sha:
-                    log_buffer.log(
-                        'Certificate',
-                        f'cacert.pem overwritten after Roblox launch for {exe_path.parent.name}: '
-                        f'{last_sha[:12] if last_sha else "none"} -> {next_sha[:12]}',
-                    )
-                    stable_unhealthy_samples = 0
-                else:
-                    stable_unhealthy_samples += 1
-                    if stable_unhealthy_samples >= 2:
-                        break
-                last_state = next_state
-                last_sha = next_sha
-
-            self._last_cert_refresh_by_exe[exe_path] = (time.monotonic(), last_sha)
-            self._repair_cert_refresh_ips_and_restart_roblox(
-                exe_path,
-                ca_pem,
-                ca_file,
-                'Roblox missing or unstable CA cert',
-            )
-        finally:
-            self._cert_refresh_lock.release()
-
-    @staticmethod
-    def _is_windows_proactor_accept_fault(
-        loop: asyncio.AbstractEventLoop, context: dict[str, object]
-    ) -> bool:
-        exc = context.get('exception')
-        return bool(
-            host_os.IS_WINDOWS
-            and 'proactor' in type(loop).__name__.lower()
-            and context.get('message') == 'Accept failed on a socket'
-            and isinstance(exc, OSError)
-            and getattr(exc, 'winerror', None) == _WINDOWS_PROACTOR_ACCEPT_WINERROR
-        )
-
-    def _install_proxy_loop_diagnostics(
-        self,
-        loop: asyncio.AbstractEventLoop,
-        env_proxy_mode: bool,
-    ) -> None:
-        """Capture accept failures swallowed by asyncio's Proactor server loop."""
-        self._windows_proactor_accept_fault = False
-        loop_name = type(loop).__name__
-        mode = 'env' if env_proxy_mode else 'hosts'
-        splice = self._use_splice_transport()
-        tls_mode = (
-            'transport=live_tls_splice; local_tls_max=not_applicable'
-            if splice
-            else f'transport=legacy_ca_mitm; local_tls_max={PROXY_TLS_MAX_VERSION.name}'
-        )
-        runtime = (
-            f'Python {platform.python_version()} ({platform.python_implementation()}); '
-            f'OpenSSL={ssl.OPENSSL_VERSION}; {tls_mode}; '
-            f'OS={platform.platform()}; machine={platform.machine() or "unknown"}'
-        )
-        log_buffer.log(
-            'ProxyDiag',
-            f'Proxy event loop: {loop_name}; mode={mode}; '
-            f'selector_fallback={"yes" if getattr(self, "_windows_selector_fallback_attempted", False) else "no"}; '
-            f'{runtime}',
-        )
-
-        previous_handler = loop.get_exception_handler()
-
-        def _handle_loop_exception(
-            active_loop: asyncio.AbstractEventLoop, context: dict[str, object]
-        ) -> None:
-            if self._is_windows_proactor_accept_fault(active_loop, context):
-                exc = context['exception']
-                socket_obj = context.get('socket')
-                local_address = _socket_local_address(socket_obj)
-                if not self._windows_proactor_accept_fault:
-                    self._windows_proactor_accept_fault = True
-                    log_buffer.log(
-                        'ProxyDiag',
-                        'Windows Proactor accept failed after bind: '
-                        f'winerror={getattr(exc, "winerror", None)}; '
-                        f'errno={getattr(exc, "errno", None)}; '
-                        f'loop={type(active_loop).__name__}; mode={mode}; '
-                        f'local_address={local_address}; {runtime}; exception={exc!r}. '
-                        'The listener may be closed by asyncio; '
-                        'a scoped SelectorEventLoop retry will be attempted.',
-                    )
-
-            if previous_handler is not None:
-                previous_handler(active_loop, context)
-            else:
-                active_loop.default_exception_handler(context)
-
-        loop.set_exception_handler(_handle_loop_exception)
-
-    def _run_proxy_with_windows_selector_fallback(self) -> None:
-        try:
-            asyncio.run(self._run_proxy())
-        except _RetryProxyWithWindowsSelectorError:
-            self._windows_selector_fallback_attempted = True
-            reason = (
-                f'Proactor accept WinError {_WINDOWS_PROACTOR_ACCEPT_WINERROR}'
-                if getattr(self, '_windows_proactor_accept_fault', False)
-                else 'Proactor TLS listener failure with healthy blocking TLS'
-            )
-            log_buffer.log(
-                'Proxy',
-                'Retrying proxy startup with Windows SelectorEventLoop after ' + reason,
-            )
-            asyncio.run(self._run_proxy(), loop_factory=asyncio.SelectorEventLoop)
+        """Repair a launching client's CA bundle and restart it once if needed."""
+        self.ca_guard.refresh_and_restart(exe_path)
 
     def _run_proxy_worker(self) -> None:
-        self._windows_selector_fallback_attempted = False
         try:
-            self._run_proxy_with_windows_selector_fallback()
+            self._loop_fallback.run(self._run_proxy)
         except Exception as exc:  # ruff: ignore[blind-except]
             log_buffer.log('Error', f'Proxy failed: {exc}')
             self._running = False
@@ -1688,7 +1026,7 @@ class ProxyMaster:
             # Flatpak overrides outlive this process.  Always disarm the exact
             # client captured by this worker, including when serve_forever()
             # returns unexpectedly or startup aborts after flags were primed.
-            self._cleanup_linux_client_proxy_state()
+            self.linux_client.cleanup()
 
     async def _run_startup_tls_self_test(
         self,
@@ -1836,20 +1174,10 @@ class ProxyMaster:
     async def _raise_selector_retry_for_proactor_tls_failure(
         self, *, raw_tls_probe_ok: bool = False
     ) -> None:
-        loop = getattr(self, '_loop', None)
-        accept_fault = bool(getattr(self, '_windows_proactor_accept_fault', False))
-        if not host_os.IS_WINDOWS or loop is None:
+        """Tear down a listener a broken Proactor loop failed, then ask for a retry."""
+        reason = self._loop_fallback.retry_reason(self._loop, raw_tls_probe_ok=raw_tls_probe_ok)
+        if reason is None:
             return
-        is_proactor = 'proactor' in type(loop).__name__.lower()
-        has_retry_signal = accept_fault or raw_tls_probe_ok
-        fallback_attempted = bool(getattr(self, '_windows_selector_fallback_attempted', False))
-        if not is_proactor or not has_retry_signal or fallback_attempted:
-            return
-        reason = (
-            f'Windows Proactor accept WinError {_WINDOWS_PROACTOR_ACCEPT_WINERROR}'
-            if accept_fault
-            else 'asyncio TLS failed while the blocking raw TLS probe passed'
-        )
         log_buffer.log(
             'ProxyDiag',
             f'TLS startup self-test failed after {reason}; cleaning up the failed '
@@ -1865,7 +1193,7 @@ class ProxyMaster:
         self._env_proxy_ready.clear()
         hosts_file.set_active_hosts_loopbacks(None)
         self._running = False
-        raise _RetryProxyWithWindowsSelectorError
+        raise RetryWithSelectorError
 
     def start_for_macos_managed_rosemary(self) -> int:
         """Enable global Hosts redirects for the lifetime of one managed guest."""
@@ -1959,8 +1287,8 @@ class ProxyMaster:
         # Profile pictures are application-scoped, not bound to a proxy listener
         # Preserve selected-account identity and already-advertised CDN routes
         # across mode switches; final application teardown calls shutdown()
-        self._stop_linux_sober_custom_fflag_timer()
-        self._cleanup_linux_client_proxy_state()
+        self.linux_client.stop_clientsettings_timer()
+        self.linux_client.cleanup()
         with self._lock:
             if not self._running and not (self._thread and self._thread.is_alive()):
                 return
@@ -1969,7 +1297,7 @@ class ProxyMaster:
 
             # Clean up hosts file first so Roblox stops routing to us immediately
             if self._hosts_installed:
-                self._stop_watchdog()  # Cancel the force-kill guard task first
+                self._heartbeat.stop()  # Cancel the force-kill guard task first
                 if host_os.use_linux_privileged_helper():
                     hosts_cleaned = linux_proxy_helper.stop_helper()
                 else:
@@ -2108,7 +1436,7 @@ class ProxyMaster:
         certificates: _ProxyCertificateState,
     ) -> _ProxyStartupState | None:
         ca_cert_path = certificates['ca_cert_path']
-        selected_linux_client_key = self._linux_client_key()
+        selected_linux_client_key = self.linux_client.key
         if self._use_splice_transport():
             log_buffer.log(
                 'TLS',
@@ -2400,7 +1728,7 @@ class ProxyMaster:
         use_linux_helper = (not env_proxy_mode) and host_os.use_linux_privileged_helper()
         env_proxy_intercept_excluded_hosts: set[str] = set()
         if env_proxy_mode and host_os.IS_LINUX:
-            env_proxy_intercept_excluded_hosts.update(self._linux_env_proxy_excluded_hosts())
+            env_proxy_intercept_excluded_hosts.update(self.linux_client.env_proxy_excluded_hosts())
         self._env_proxy_intercept_excluded_hosts = set(env_proxy_intercept_excluded_hosts)
         listen_port = (
             MACOS_PROXY_BACKEND_PORT
@@ -2444,7 +1772,7 @@ class ProxyMaster:
             wire_preserving_passthrough=self._effective_wire_preserving_passthrough(),
             explicit_proxy=env_proxy_mode,
             tls_splice=self._use_splice_transport(),
-            splice_client_key=self._linux_client_key() if host_os.IS_LINUX else None,
+            splice_client_key=self.linux_client.key if host_os.IS_LINUX else None,
             intercept_hosts=active_hosts,
             intercept_all_hosts=getattr(self, '_env_proxy_intercept_all', False),
             intercept_excluded_hosts=env_proxy_intercept_excluded_hosts,
@@ -2619,9 +1947,7 @@ class ProxyMaster:
                 'proxy_mode': 'env' if env_proxy_mode else 'hosts',
                 'event_loop': type(self._loop).__name__,
                 'python': platform.python_version(),
-                'selector_fallback_attempted': getattr(
-                    self, '_windows_selector_fallback_attempted', False
-                ),
+                'selector_fallback_attempted': self._loop_fallback.selector_attempted,
                 'tls_attempts': tls_attempts,
                 'raw_tls_attempts': raw_tls_attempts,
                 'memory_tls_attempts': memory_tls_attempts,
@@ -2645,7 +1971,9 @@ class ProxyMaster:
         listen_port = server['listen_port']
         env_proxy_intercept_excluded_hosts = server['env_proxy_intercept_excluded_hosts']
         hosts_file.set_active_hosts_loopbacks(None)
-        if host_os.IS_LINUX and not self._arm_linux_env_proxy_override():
+        if host_os.IS_LINUX and not self.linux_client.arm_env_proxy_override(
+            self.roblox_env_proxy_url(), splice=self._use_splice_transport()
+        ):
             log_buffer.log(
                 'Error',
                 'Linux Env Proxy startup aborted because the selected client override could not be armed',
@@ -2658,7 +1986,7 @@ class ProxyMaster:
             self._running = False
             return
         self._active_env_proxy_mode = True
-        if host_os.IS_LINUX and getattr(self, '_sober_native_keylog_armed', False):
+        if host_os.IS_LINUX and self.linux_client.native_keylog_armed:
             # The native Sober libcurl keylog permits the pinned bootstrap
             # ClientSettings response to be intercepted on its first fetch.
             self._set_linux_sober_clientsettings_passthrough(enabled=False)
@@ -2669,7 +1997,7 @@ class ProxyMaster:
             ready_event.set()
         if env_proxy_intercept_excluded_hosts:
             client_name = getattr(
-                self._linux_client_installation(),
+                self.linux_client.installation,
                 'display_name',
                 'Linux Roblox client',
             )
@@ -2680,7 +2008,7 @@ class ProxyMaster:
                 f'{", ".join(sorted(env_proxy_intercept_excluded_hosts))}',
             )
         proxy.inspector.clear()
-        self._start_linux_sober_custom_fflag_timer()
+        self.linux_client.start_clientsettings_timer(self._on_clientsettings_ready)
 
         log_buffer.log('Info', '=' * 50)
         log_buffer.log('Info', 'Fleasion Proxy Active')
@@ -2707,7 +2035,7 @@ class ProxyMaster:
             ready_event = getattr(self, '_env_proxy_ready', None)
             if ready_event is not None:
                 ready_event.clear()
-            self._stop_linux_sober_custom_fflag_timer()
+            self.linux_client.stop_clientsettings_timer()
             self._running = False
 
     async def _serve_hosts_proxy(
@@ -2839,8 +2167,8 @@ class ProxyMaster:
             processes.PROXY_OWNER_PID_FILE.write_text(str(os.getpid()))
         hosts_file.schedule_hosts_cleanup_on_reboot()
         hosts_watchdog.upsert_watchdog_task()
-        self._start_watchdog()
-        self._start_linux_sober_custom_fflag_timer()
+        self._heartbeat.start()
+        self.linux_client.start_clientsettings_timer(self._on_clientsettings_ready)
         hosts_ready_event = getattr(self, '_hosts_proxy_ready', None)
         if hosts_ready_event is not None:
             hosts_ready_event.set()
@@ -2875,9 +2203,9 @@ class ProxyMaster:
             hosts_ready_event = getattr(self, '_hosts_proxy_ready', None)
             if hosts_ready_event is not None:
                 hosts_ready_event.clear()
-            self._stop_linux_sober_custom_fflag_timer()
+            self.linux_client.stop_clientsettings_timer()
             if self._hosts_installed:
-                self._stop_watchdog()
+                self._heartbeat.stop()
                 cleanup_details: host_os.ErrorDetails = {}
                 hosts_cleaned = hosts_file.remove_hosts_entries(
                     set(INTERCEPT_HOSTS), error_details=cleanup_details
@@ -2905,15 +2233,10 @@ class ProxyMaster:
         self._loop = asyncio.get_running_loop()
         env_proxy_mode = self._use_env_proxy_mode()
         if host_os.IS_LINUX:
-            self._active_linux_client_installation = (
-                roblox_installs.selected_linux_client_installation()
-            )
-            self._active_linux_client_key = getattr(
-                self._active_linux_client_installation,
-                'key',
-                None,
-            )
-        self._install_proxy_loop_diagnostics(self._loop, env_proxy_mode)
+            self.linux_client.reselect()
+        self._loop_fallback.install_diagnostics(
+            self._loop, env_proxy_mode=env_proxy_mode, splice=self._use_splice_transport()
+        )
 
         startup = self._prepare_proxy_startup(env_proxy_mode)
         if startup is None:
@@ -2924,7 +2247,7 @@ class ProxyMaster:
             # the privileged helper installs /etc/hosts. ClientSettings is then
             # part of the initially verified host set, avoiding a race between
             # proxy readiness and the helper's asynchronous route updates.
-            self._arm_linux_hosts_sober_native_keylog()
+            self.linux_client.arm_hosts_sober_keylog(splice=self._use_splice_transport())
 
         server = await self._create_and_start_proxy_server(env_proxy_mode, startup)
         if server is None:

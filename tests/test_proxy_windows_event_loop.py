@@ -12,7 +12,10 @@ import fleasion.proxy.master as proxy_master
 from fleasion.proxy.system import host_os
 from fleasion.proxy.system import hosts_file
 from fleasion.proxy.startup import self_tests
+from fleasion.proxy.runtime.event_loop import RetryWithSelectorError, WindowsLoopFallback
+from fleasion.proxy.runtime.linux_client import LinuxClientSession
 from fleasion.proxy.server import FleasionProxy
+from fleasion.utils import log_buffer
 from fleasion.utils.certs import generate_ca, generate_multi_host_cert
 
 type _ExceptionContext = dict[str, object]
@@ -94,7 +97,7 @@ class _ProxyMasterHarness(proxy_master.ProxyMaster):
         loop: asyncio.AbstractEventLoop,
         context: _ExceptionContext,
     ) -> bool:
-        return self._is_windows_proactor_accept_fault(loop, context)
+        return self._loop_fallback.is_accept_fault(loop, context)
 
     def install_proxy_loop_diagnostics(
         self,
@@ -102,21 +105,21 @@ class _ProxyMasterHarness(proxy_master.ProxyMaster):
         *,
         env_proxy_mode: bool,
     ) -> None:
-        self._install_proxy_loop_diagnostics(loop, env_proxy_mode=env_proxy_mode)
+        self._loop_fallback.install_diagnostics(loop, env_proxy_mode=env_proxy_mode, splice=False)
 
     def set_windows_selector_fallback_attempted(self, *, value: bool) -> None:
-        self._windows_selector_fallback_attempted = value
+        self._loop_fallback.selector_attempted = value
 
     @property
     def windows_selector_fallback_attempted(self) -> bool:
-        return self._windows_selector_fallback_attempted
+        return self._loop_fallback.selector_attempted
 
     def set_windows_proactor_accept_fault(self, *, value: bool) -> None:
-        self._windows_proactor_accept_fault = value
+        self._loop_fallback.accept_fault = value
 
     @property
     def windows_proactor_accept_fault(self) -> bool:
-        return self._windows_proactor_accept_fault
+        return self._loop_fallback.accept_fault
 
     def set_hosts_proxy_ready(self, event: threading.Event) -> None:
         self._hosts_proxy_ready = event
@@ -142,18 +145,15 @@ class _ProxyMasterHarness(proxy_master.ProxyMaster):
         return self._running
 
     def set_linux_env_proxy_override_client_key(self, value: str | None) -> None:
-        self._linux_env_proxy_override_client_key = value
+        self.linux_client.env_proxy_override_key = value
 
     @property
     def linux_env_proxy_override_client_key(self) -> str | None:
-        return self._linux_env_proxy_override_client_key
-
-    def set_sober_env_proxy_override_active(self, *, value: bool) -> None:
-        self._sober_env_proxy_override_active = value
+        return self.linux_client.env_proxy_override_key
 
     @property
     def sober_env_proxy_override_active(self) -> bool:
-        return self._sober_env_proxy_override_active
+        return self.linux_client.sober_env_proxy_override_active
 
     def set_loop(self, loop: asyncio.AbstractEventLoop) -> None:
         self._loop = loop
@@ -214,15 +214,14 @@ class _ProxyMasterHarness(proxy_master.ProxyMaster):
 
 
 def _new_proxy_master() -> _ProxyMasterHarness:
-    return _ProxyMasterHarness.__new__(_ProxyMasterHarness)
+    proxy = _ProxyMasterHarness.__new__(_ProxyMasterHarness)
+    proxy.linux_client = LinuxClientSession(None)
+    vars(proxy)['_loop_fallback'] = WindowsLoopFallback()
+    return proxy
 
 
 def _retry_signal_type() -> type[RuntimeError]:
-    candidate: object = vars(proxy_master)['_RetryProxyWithWindowsSelector']
-    if not isinstance(candidate, type) or not issubclass(candidate, RuntimeError):
-        message = 'proxy retry signal must remain a RuntimeError subclass'
-        raise TypeError(message)
-    return candidate
+    return RetryWithSelectorError
 
 
 def _raw_tls_probe() -> _RawTlsProbe:
@@ -282,11 +281,7 @@ def test_proxy_loop_diagnostics_capture_proactor_accept_fault(
     ) -> None:
         delegated.append((active_loop, context))
 
-    monkeypatch.setattr(
-        proxy_master,
-        'log_buffer',
-        SimpleNamespace(log=record_log),
-    )
+    monkeypatch.setattr(log_buffer, 'log', record_log)
     loop = FakeProactorEventLoop(previous_handler=previous_handler)
     proxy = _new_proxy_master()
     proxy.set_windows_selector_fallback_attempted(value=False)
@@ -335,11 +330,7 @@ def test_proxy_worker_retries_once_with_selector_loop(monkeypatch: pytest.Monkey
         logs.append((category, message))
 
     monkeypatch.setattr(proxy_master.asyncio, 'run', fake_run)
-    monkeypatch.setattr(
-        proxy_master,
-        'log_buffer',
-        SimpleNamespace(log=record_log),
-    )
+    monkeypatch.setattr(log_buffer, 'log', record_log)
     proxy = _new_proxy_master()
     proxy.override_run_proxy(fake_run_proxy)
     proxy.set_running(value=True)
@@ -371,7 +362,7 @@ def test_proxy_worker_cleans_exact_owned_linux_override_after_failure(
 
     monkeypatch.setattr(host_os, 'IS_LINUX', True)
     monkeypatch.setattr(proxy_master.asyncio, 'run', fail_run)
-    monkeypatch.setattr(proxy_master, 'log_buffer', SimpleNamespace(log=_discard_log))
+    monkeypatch.setattr(log_buffer, 'log', _discard_log)
     monkeypatch.setattr(
         'fleasion.utils.platform_linux.clear_linux_client_env_proxy_override',
         clear_override,
@@ -380,7 +371,6 @@ def test_proxy_worker_cleans_exact_owned_linux_override_after_failure(
     proxy.override_run_proxy(fake_run_proxy)
     proxy.set_running(value=True)
     proxy.set_linux_env_proxy_override_client_key('sober')
-    proxy.set_sober_env_proxy_override_active(value=True)
 
     proxy.run_proxy_worker()
 
@@ -401,7 +391,7 @@ def test_proactor_accept_fault_cleanup_raises_retry_signal(monkeypatch: pytest.M
         hosts_file, 'set_active_hosts_loopbacks',
         record_loopbacks,
     )
-    monkeypatch.setattr(proxy_master, 'log_buffer', SimpleNamespace(log=_discard_log))
+    monkeypatch.setattr(log_buffer, 'log', _discard_log)
     proxy = _new_proxy_master()
     proxy.set_windows_proactor_accept_fault(value=True)
     proxy.set_windows_selector_fallback_attempted(value=False)
@@ -507,7 +497,7 @@ def test_proactor_tls_failure_retries_when_blocking_tls_is_healthy(
         hosts_file, 'set_active_hosts_loopbacks',
         record_loopbacks,
     )
-    monkeypatch.setattr(proxy_master, 'log_buffer', SimpleNamespace(log=_discard_log))
+    monkeypatch.setattr(log_buffer, 'log', _discard_log)
     proxy = _new_proxy_master()
     proxy.set_windows_proactor_accept_fault(value=False)
     proxy.set_windows_selector_fallback_attempted(value=False)
@@ -557,7 +547,7 @@ def test_windows_startup_tls_relaxes_cap_before_switching_loopback(
     monkeypatch.setattr(host_os, 'IS_WINDOWS', True)
     calls: list[tuple[set[str], bool, str, ssl.TLSVersion]] = []
     tls_changes: list[ssl.TLSVersion] = []
-    monkeypatch.setattr(proxy_master, 'log_buffer', SimpleNamespace(log=_discard_log))
+    monkeypatch.setattr(log_buffer, 'log', _discard_log)
 
     async def fake_self_test(
         hosts: set[str],
@@ -602,7 +592,7 @@ def test_windows_env_proxy_startup_tls_can_switch_to_ipv6_loopback(
 ) -> None:
     monkeypatch.setattr(host_os, 'IS_WINDOWS', True)
     tls_changes: list[ssl.TLSVersion] = []
-    monkeypatch.setattr(proxy_master, 'log_buffer', SimpleNamespace(log=_discard_log))
+    monkeypatch.setattr(log_buffer, 'log', _discard_log)
 
     async def fake_self_test(
         _hosts: set[str],

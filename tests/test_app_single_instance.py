@@ -12,6 +12,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 from PySide6.QtCore import QByteArray, QEvent, QSharedMemory, QUrl
 from PySide6.QtWidgets import QApplication
 
+from tests.proxy_fakes import linux_session
 from fleasion import __version__
 from fleasion.app import kill_other_fleasion_instances
 from fleasion.app import compatibility as compatibility_module
@@ -1891,7 +1892,7 @@ def test_linux_browser_sober_launch_is_always_adopted_without_relaunch(
 
     proxy_master = SimpleNamespace(
         set_roblox_player_running=_bool_callback(lambda _running: None),
-        _sober_env_proxy_override_active=False,
+        linux_client=linux_session(),
     )
     monitor = _ROBLOX_EXIT_MONITOR_FACTORY(
         config,
@@ -1950,8 +1951,7 @@ def test_linux_auto_replays_new_sober_after_rosemary_with_original_uri(
 
     class _Proxy:
         is_running = True
-        _active_linux_client_key = 'rosemary'
-        _sober_env_proxy_override_active = False
+        linux_client = linux_session('rosemary')
 
         def wait_for_env_proxy_ready(self, timeout: float = 15.0) -> bool:
             calls.append(('ready', timeout))
@@ -1964,8 +1964,8 @@ def test_linux_auto_replays_new_sober_after_rosemary_with_original_uri(
         def start(self) -> None:
             calls.append('start')
             self.is_running = True
-            self._active_linux_client_key = 'sober'
-            self._sober_env_proxy_override_active = True
+            self.linux_client.key = 'sober'
+            self.linux_client.env_proxy_override_key = 'sober'
 
         def rearm_custom_fflag_delivery_for_player_launch(self) -> None:
             calls.append('rearm_flags')
@@ -2020,7 +2020,7 @@ def test_linux_auto_replays_new_sober_after_rosemary_with_original_uri(
     # While Sober is restarting, a still-running Rosemary must not retake Auto
     selected_client['key'] = 'rosemary'
     _check_roblox_status_locked(monitor)
-    assert proxy._active_linux_client_key == 'sober'
+    assert proxy.linux_client.key == 'sober'
     assert calls.count('start') == 1
 
     # The replacement is adopted on the next tick after it appears
@@ -2047,8 +2047,7 @@ def test_linux_auto_does_not_relaunch_preexisting_sober(
 
     class _Proxy:
         is_running = True
-        _active_linux_client_key = 'rosemary'
-        _sober_env_proxy_override_active = False
+        linux_client = linux_session('rosemary')
 
         def wait_for_env_proxy_ready(self, timeout: float = 0.0) -> bool:
             return True
@@ -2058,8 +2057,8 @@ def test_linux_auto_does_not_relaunch_preexisting_sober(
 
         def start(self) -> None:
             calls.append('start')
-            self._active_linux_client_key = 'sober'
-            self._sober_env_proxy_override_active = True
+            self.linux_client.key = 'sober'
+            self.linux_client.env_proxy_override_key = 'sober'
 
         def set_roblox_player_running(self, _running: bool) -> None:
             return None
@@ -2092,7 +2091,7 @@ def test_linux_auto_rebinds_proxy_after_sober_launch_without_killing_player(
 
     class _Proxy:
         is_running = True
-        _active_linux_client_key = 'rosemary'
+        linux_client = linux_session('rosemary')
         ready = False
 
         def wait_for_env_proxy_ready(self, timeout: float = 15.0) -> bool:
@@ -2105,7 +2104,7 @@ def test_linux_auto_rebinds_proxy_after_sober_launch_without_killing_player(
 
         def start(self) -> None:
             calls.append('start')
-            self._active_linux_client_key = 'sober'
+            self.linux_client.key = 'sober'
             self.is_running = True
 
         def set_roblox_player_running(self, running: bool) -> None:
@@ -2172,7 +2171,7 @@ def test_linux_auto_rebinds_proxy_after_sober_launch_without_killing_player(
 
     # An explicit client choice must never be overridden by live detection
     config.linux_client = 'rosemary'
-    setattr(proxy, '_active_linux_client_key', 'rosemary')
+    setattr(proxy.linux_client, 'key', 'rosemary')
     _check_roblox_status_locked(monitor)
     assert calls == []
     assert redundant_scans == [True]

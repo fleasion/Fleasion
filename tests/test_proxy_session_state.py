@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, cast
 
 from PySide6.QtWidgets import QApplication
 
+from fleasion.proxy.runtime.linux_client import LinuxClientSession
 from fleasion.gui.proxy_tab import ProxyTrafficTab
 from fleasion.proxy.master import ProxyMaster
 
@@ -51,6 +52,7 @@ def _qapp() -> QApplication:
 def test_dashboard_recreation_reflects_current_backend_intercept_all() -> None:
     app = _qapp()
     master = ProxyMaster.__new__(ProxyMaster)
+    master.linux_client = LinuxClientSession(None)
     setattr(master, '_env_proxy_intercept_all', False)
     setattr(master, '_env_proxy_intercept_match', '')
     backend = _Backend()

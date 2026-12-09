@@ -11,6 +11,8 @@ from typing import TYPE_CHECKING, cast
 
 import pytest
 
+from fleasion.proxy.runtime.ca_guard import RobloxCaGuard
+from fleasion.proxy.runtime.linux_client import LinuxClientSession
 from fleasion.proxy.master import ProxyMaster
 from fleasion.proxy.server import FleasionProxy
 from fleasion.proxy.startup import self_tests
@@ -75,6 +77,7 @@ def test_direct_hosts_splice_probe_requires_upstream_tls_handshake(tmp_path: Pat
             # A failed direct splice probe must not enter the unrelated local
             # TLS certificate fallback; it must report upstream failure
             owner = ProxyMaster.__new__(ProxyMaster)
+            owner.linux_client = LinuxClientSession(None)
             owner._proxy = proxy
             owner._running = True
             reported: list[tuple[str, object]] = []
@@ -124,6 +127,7 @@ def test_splice_startup_checks_real_connect_route_without_synthetic_tls() -> Non
         try:
             await proxy.start()
             owner = ProxyMaster.__new__(ProxyMaster)
+            owner.linux_client = LinuxClientSession(None)
             owner._proxy = proxy
             ok = await owner._run_startup_tls_self_test(
                 {'probe.test'},
@@ -187,14 +191,15 @@ def test_rosemary_splice_is_default_before_player_process_exists(
         master.ProxyMaster, '_has_active_linux_splice_target', staticmethod(no_active_target)
     )
     owner = master.ProxyMaster.__new__(master.ProxyMaster)
-    owner._active_linux_client_key = 'rosemary'
+    owner.linux_client = LinuxClientSession(None)
+    owner.linux_client.key = 'rosemary'
     assert owner._use_splice_transport() is True
-    owner._active_linux_client_key = 'sober'
+    owner.linux_client.key = 'sober'
     assert owner._use_splice_transport() is True
-    owner._active_linux_client_key = 'mocktail'
+    owner.linux_client.key = 'mocktail'
     assert owner._use_splice_transport() is True
     monkeypatch.setenv('FLEASION_SPLICE', '0')
-    owner._active_linux_client_key = 'rosemary'
+    owner.linux_client.key = 'rosemary'
     assert owner._use_splice_transport() is False
 
 
@@ -209,7 +214,9 @@ def test_rosemary_splice_skips_all_legacy_ca_installation(
     monkeypatch.delenv('FLEASION_SPLICE', raising=False)
 
     owner = master.ProxyMaster.__new__(master.ProxyMaster)
-    owner._active_linux_client_key = 'rosemary'
+    owner.linux_client = LinuxClientSession(None)
+    owner.linux_client.key = 'rosemary'
+    owner.ca_guard = RobloxCaGuard(owner._use_splice_transport, lambda: None)
 
     def unexpected(*_args: object, **_kwargs: object) -> None:
         raise AssertionError('Splice must not access a legacy CA installation path')

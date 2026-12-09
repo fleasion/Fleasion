@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, cast
 
 import pytest
 
+from fleasion.proxy.runtime.linux_client import LinuxClientSession
 from fleasion.proxy.transport.splice_state import SpliceState
 from fleasion.proxy.addons.texture_stripper import TextureStripper
 from fleasion.proxy.server import FleasionProxy
@@ -72,11 +73,13 @@ def test_verified_sober_splice_traffic_records_exact_flatpak_scope(
     from fleasion.proxy.master import ProxyMaster  # ruff: ignore[import-outside-top-level]
 
     master = ProxyMaster.__new__(ProxyMaster)
-    setattr(master, '_active_linux_client_key', 'sober')
-    setattr(master, '_sober_env_proxy_override_active', True)
+
+    master.linux_client = LinuxClientSession(None)
+    master.linux_client.key = 'sober'
+    master.linux_client.env_proxy_override_key = 'sober'
     setattr(master, '_proxy', proxy)
     assert master.verified_sober_session_identity() == ('sober-session', scope)
-    setattr(master, '_sober_env_proxy_override_active', False)
+    master.linux_client.env_proxy_override_key = None
     assert master.verified_sober_session_identity() is None
 
     # Decryption on another client cannot provide Sober exit ownership

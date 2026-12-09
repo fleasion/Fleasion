@@ -11,6 +11,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from fleasion.proxy.runtime import linux_client as linux_client_module
+from fleasion.proxy.runtime.linux_client import LinuxClientSession
 from fleasion.proxy import master as proxy_master
 from fleasion.proxy.system import host_os
 from fleasion.proxy.addons import custom_fflags as custom_fflags_module
@@ -206,6 +208,7 @@ def test_windows_does_not_route_clientsettings_with_user_flags_off(
 
     monkeypatch.setattr(proxy_master, 'log_buffer', SimpleNamespace(log=record_log))
     proxy = proxy_master.ProxyMaster.__new__(proxy_master.ProxyMaster)
+    proxy.linux_client = LinuxClientSession(None)
     setattr(proxy, 'config_manager', SimpleNamespace(settings={}))
     proxy.custom_fflag_modifier = CustomFFlagModifier(
         SimpleNamespace(custom_fflags_enabled=False, custom_fflags={}),
@@ -231,15 +234,12 @@ def test_sober_arms_delayed_interception_with_custom_flags_off(
     monkeypatch.setattr(host_os, 'IS_MACOS', False)
     monkeypatch.setattr(platform_linux, 'linux_client_main_process', running_process)
     proxy = proxy_master.ProxyMaster.__new__(proxy_master.ProxyMaster)
+    proxy.linux_client = LinuxClientSession(None)
     setattr(proxy, 'config_manager', SimpleNamespace(custom_fflags_enabled=False))
-    monkeypatch.setattr(
-        proxy,
-        '_active_linux_client_installation',
-        SimpleNamespace(client=SOBER_CLIENT),
-        raising=False,
+    proxy.linux_client.installation = SimpleNamespace(  # pyright: ignore[reportAttributeAccessIssue]
+        client=SOBER_CLIENT, display_name=SOBER_CLIENT.display_name
     )
-    monkeypatch.setattr(proxy, '_sober_fflag_timer_thread', None, raising=False)
-    monkeypatch.setattr(proxy, '_sober_boottime', lambda: 130.0)
+    monkeypatch.setattr(linux_client_module, '_boottime', lambda: 130.0)
     armed = threading.Event()
 
     def record_passthrough(enabled: object) -> None:
@@ -248,8 +248,10 @@ def test_sober_arms_delayed_interception_with_custom_flags_off(
 
     monkeypatch.setattr(proxy, '_set_linux_sober_clientsettings_passthrough', record_passthrough)
     monkeypatch.setattr(proxy, 'refresh_username_spoofer_interception', lambda: None)
-    proxy._start_linux_sober_custom_fflag_timer()  # pyright: ignore[reportPrivateUsage]
+    proxy.linux_client.start_clientsettings_timer(
+        proxy._on_clientsettings_ready  # pyright: ignore[reportPrivateUsage]
+    )
     try:
         assert armed.wait(timeout=1.0)
     finally:
-        proxy._stop_linux_sober_custom_fflag_timer()  # pyright: ignore[reportPrivateUsage]
+        proxy.linux_client.stop_clientsettings_timer()

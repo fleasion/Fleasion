@@ -7,6 +7,8 @@ from types import SimpleNamespace
 import pytest
 
 from fleasion.proxy import master as proxy_master
+from fleasion.proxy.runtime.event_loop import WindowsLoopFallback
+from fleasion.proxy.runtime.linux_client import LinuxClientSession
 from fleasion.proxy.system import host_os
 from fleasion.utils import platform_linux
 from fleasion.utils.linux_clients import SOBER_CLIENT
@@ -14,13 +16,15 @@ from fleasion.utils.linux_clients import SOBER_CLIENT
 
 def _new_sober_owner() -> proxy_master.ProxyMaster:
     owner = proxy_master.ProxyMaster.__new__(proxy_master.ProxyMaster)
-    setattr(owner, '_active_linux_client_key', 'sober')
-    setattr(owner, '_active_linux_client_installation', SimpleNamespace(
+    owner.linux_client = LinuxClientSession(None)
+    owner.linux_client.key = 'sober'
+    setattr(owner.linux_client, 'installation', SimpleNamespace(
         key='sober', client=SOBER_CLIENT
     ))
-    setattr(owner, '_sober_native_keylog_armed', False)
+    owner.linux_client.native_keylog_armed = False
     setattr(owner, 'config_manager', SimpleNamespace(settings={}))
     setattr(owner, 'custom_fflag_modifier', SimpleNamespace(is_enabled=lambda: True))
+    setattr(owner, '_loop_fallback', WindowsLoopFallback())
     return owner
 
 
@@ -54,14 +58,14 @@ def test_hosts_native_keylog_arms_first_clientsettings_intercept_and_cleans_up(
         lambda: calls.append('clear') or True,
     )
 
-    assert not getattr(owner, '_linux_sober_custom_fflag_routes_ready')()
-    assert getattr(owner, '_arm_linux_hosts_sober_native_keylog')()
-    assert getattr(owner, '_linux_sober_custom_fflag_routes_ready')()
+    assert not owner.linux_client.clientsettings_routes_ready()
+    assert owner.linux_client.arm_hosts_sober_keylog(splice=True)
+    assert owner.linux_client.clientsettings_routes_ready()
     assert calls == ['arm']
     assert getattr(owner, '_desired_intercept_hosts')() >= set(proxy_master.CUSTOM_FFLAGS_INTERCEPT_HOSTS)
-    assert getattr(owner, '_clear_linux_hosts_sober_native_keylog')()
+    assert owner.linux_client.clear_hosts_sober_keylog()
     assert calls == ['arm', 'clear']
-    assert not getattr(owner, '_sober_native_keylog_armed')
+    assert not owner.linux_client.native_keylog_armed
 
 
 def test_hosts_native_keylog_never_claims_existing_sober_process(
@@ -78,8 +82,8 @@ def test_hosts_native_keylog_never_claims_existing_sober_process(
         raise AssertionError('must not alter keylog for a running Sober session')
 
     monkeypatch.setattr(platform_linux, 'arm_sober_native_keylog_override', unexpected)
-    assert not getattr(owner, '_arm_linux_hosts_sober_native_keylog')()
-    assert not getattr(owner, '_sober_native_keylog_armed')
+    assert not owner.linux_client.arm_hosts_sober_keylog(splice=True)
+    assert not owner.linux_client.native_keylog_armed
 
 
 def test_hosts_native_keylog_failed_arm_keeps_delayed_routing(
@@ -92,9 +96,9 @@ def test_hosts_native_keylog_failed_arm_keeps_delayed_routing(
 
     monkeypatch.setattr(platform_linux, 'linux_client_main_process', not_running)
     monkeypatch.setattr(platform_linux, 'arm_sober_native_keylog_override', lambda: False)
-    assert not getattr(owner, '_arm_linux_hosts_sober_native_keylog')()
-    assert not getattr(owner, '_sober_native_keylog_armed')
-    assert not getattr(owner, '_linux_sober_custom_fflag_routes_ready')()
+    assert not owner.linux_client.arm_hosts_sober_keylog(splice=True)
+    assert not owner.linux_client.native_keylog_armed
+    assert not owner.linux_client.clientsettings_routes_ready()
 
 
 def test_hosts_native_keylog_never_changes_non_sober_client(
@@ -102,9 +106,9 @@ def test_hosts_native_keylog_never_changes_non_sober_client(
 ) -> None:
     _linux_splice(monkeypatch)
     owner = _new_sober_owner()
-    setattr(owner, '_active_linux_client_key', 'mocktail')
-    assert not getattr(owner, '_arm_linux_hosts_sober_native_keylog')()
-    assert not getattr(owner, '_hosts_sober_native_keylog_active', False)
+    owner.linux_client.key = 'mocktail'
+    assert not owner.linux_client.arm_hosts_sober_keylog(splice=True)
+    assert not owner.linux_client.hosts_keylog_active
 
 @pytest.mark.parametrize('env_mode', [False, True])
 def test_hosts_keylog_is_armed_before_initial_route_selection(
@@ -121,13 +125,14 @@ def test_hosts_keylog_is_armed_before_initial_route_selection(
     def env_mode_selection(_owner: object) -> bool:
         return env_mode
 
-    def arm(_owner: object) -> bool:
+    def arm(_session: object, *, splice: bool) -> bool:
+        assert splice
         sequence.append('arm')
-        setattr(owner, '_sober_native_keylog_armed', True)
+        owner.linux_client.native_keylog_armed = True
         return True
 
-    def diagnostics(_owner: object, _loop: object, _env: bool) -> None:
-        return None
+    def diagnostics(_fallback: object, _loop: object, *, env_proxy_mode: bool, splice: bool) -> None:
+        del env_proxy_mode, splice
 
     def prepare(_owner: object, _env: bool) -> dict[str, object]:
         sequence.append('prepare')
@@ -147,8 +152,8 @@ def test_hosts_keylog_is_armed_before_initial_route_selection(
         return False
 
     monkeypatch.setattr(proxy_master.ProxyMaster, '_use_env_proxy_mode', env_mode_selection)
-    monkeypatch.setattr(proxy_master.ProxyMaster, '_arm_linux_hosts_sober_native_keylog', arm)
-    monkeypatch.setattr(proxy_master.ProxyMaster, '_install_proxy_loop_diagnostics', diagnostics)
+    monkeypatch.setattr(LinuxClientSession, 'arm_hosts_sober_keylog', arm)
+    monkeypatch.setattr(WindowsLoopFallback, 'install_diagnostics', diagnostics)
     monkeypatch.setattr(proxy_master.ProxyMaster, '_prepare_proxy_startup', prepare)
     monkeypatch.setattr(proxy_master.ProxyMaster, '_create_and_start_proxy_server', create)
     monkeypatch.setattr(proxy_master.ProxyMaster, '_verify_proxy_startup_tls', verify)

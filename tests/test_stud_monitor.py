@@ -9,6 +9,7 @@ from typing import Callable, cast
 
 import pytest
 
+from tests.proxy_fakes import linux_session
 from fleasion.app import roblox_launch, roblox_monitor
 from fleasion.config.manager import ConfigManager
 from fleasion.proxy.env_lifecycle import EnvProxyLifecycleController
@@ -128,7 +129,7 @@ def test_auto_switch_to_externally_launched_rosemary_relaunches_with_proxy(
 
     class Proxy:
         is_running = True
-        _active_linux_client_key = 'sober'
+        linux_client = linux_session('sober')
 
         def wait_for_env_proxy_ready(self, timeout: float = 0.0) -> bool:
             del timeout
@@ -141,7 +142,7 @@ def test_auto_switch_to_externally_launched_rosemary_relaunches_with_proxy(
         def start(self) -> None:
             events.append('start')
             self.is_running = True
-            self._active_linux_client_key = 'rosemary'
+            self.linux_client.key = 'rosemary'
 
         def roblox_env_proxy_url(self) -> str:
             return PROXY

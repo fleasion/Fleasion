@@ -13,6 +13,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 from PySide6.QtWidgets import QApplication, QCheckBox, QLabel, QWidget
 
+from fleasion.proxy.runtime.linux_client import LinuxClientSession
 from fleasion.app import tray as tray_module
 from fleasion.app.dialogs.startup import prepare_env_proxy_migration
 from fleasion.config import manager as config_module
@@ -68,6 +69,7 @@ def test_macos_proxy_cannot_be_enabled_even_with_stale_settings(
 
 def test_macos_proxy_master_does_not_start(monkeypatch: pytest.MonkeyPatch) -> None:
     proxy = proxy_module.ProxyMaster.__new__(proxy_module.ProxyMaster)
+    proxy.linux_client = LinuxClientSession(None)
     monkeypatch.setattr(host_os, 'IS_MACOS', True)
 
     proxy.start()
@@ -203,6 +205,7 @@ def test_dormant_macos_proxy_rejects_direct_stale_opt_in(
     assert macos_rosemary_gate.MACOS_ROSEMARY_AVAILABLE is False
     monkeypatch.setattr(host_os, 'IS_MACOS', True)
     proxy = proxy_module.ProxyMaster.__new__(proxy_module.ProxyMaster)
+    proxy.linux_client = LinuxClientSession(None)
     proxy.config_manager = cast('object', SimpleNamespace(macos_rosemary_enabled=True))
     proxy.start()
     assert not hasattr(proxy, '_thread')

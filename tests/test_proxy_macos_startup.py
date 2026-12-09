@@ -18,6 +18,10 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 
 import fleasion.proxy.master as proxy_master
+from fleasion.proxy.runtime import linux_client as linux_client_module
+from fleasion.proxy.runtime.linux_client import LinuxClientSession
+from fleasion.proxy.system.hosts_watchdog import Heartbeat
+from tests.proxy_fakes import attach_runtime
 from fleasion.proxy.system import dns
 from fleasion.proxy.system import host_os
 from fleasion.proxy.system import hosts_file as hosts_file_module
@@ -206,11 +210,12 @@ def test_linux_proxy_constructor_recovers_stale_flatpak_env_override(
     proxy = proxy_master.ProxyMaster(config_manager)
 
     assert recovered == [True]
-    assert getattr(proxy, '_linux_env_proxy_override_client_key') is None
+    assert getattr(proxy.linux_client, 'env_proxy_override_key') is None
 
 
 def test_mode_switch_restart_clears_proxy_readiness_before_worker_runs() -> None:
     proxy = proxy_master.ProxyMaster.__new__(proxy_master.ProxyMaster)
+    attach_runtime(proxy)
     setattr(proxy, '_env_proxy_ready', threading.Event())
     getattr(proxy, '_env_proxy_ready').set()
     stop_entered = threading.Event()
@@ -237,11 +242,12 @@ def test_linux_proxy_stop_clears_exact_owned_flatpak_env_override(
 ) -> None:
     calls: list[str] = []
     proxy = proxy_master.ProxyMaster.__new__(proxy_master.ProxyMaster)
+    attach_runtime(proxy)
     setattr(proxy, '_env_proxy_ready', threading.Event())
     getattr(proxy, '_env_proxy_ready').set()
-    setattr(proxy, '_linux_env_proxy_override_client_key', 'sober')
-    setattr(proxy, '_sober_env_proxy_override_active', True)
-    setattr(proxy, '_stop_linux_sober_custom_fflag_timer', _callback0(lambda: None))
+    setattr(proxy.linux_client, 'env_proxy_override_key', 'sober')
+    setattr(proxy.linux_client, 'env_proxy_override_key', 'sober')
+    setattr(proxy.linux_client, 'stop_clientsettings_timer', _callback0(lambda: None))
     setattr(proxy, '_lock', threading.Lock())
     setattr(proxy, '_running', False)
     setattr(proxy, '_thread', None)
@@ -261,8 +267,8 @@ def test_linux_proxy_stop_clears_exact_owned_flatpak_env_override(
     proxy.stop()
 
     assert calls == ['sober']
-    assert getattr(proxy, '_linux_env_proxy_override_client_key') is None
-    assert getattr(proxy, '_sober_env_proxy_override_active') is False
+    assert getattr(proxy.linux_client, 'env_proxy_override_key') is None
+    assert proxy.linux_client.sober_env_proxy_override_active is False
     assert not getattr(proxy, '_env_proxy_ready').is_set()
 
 
@@ -494,6 +500,8 @@ def test_macos_proxy_start_blocks_when_ca_patch_verification_fails(
     )
 
     proxy = proxy_master.ProxyMaster.__new__(proxy_master.ProxyMaster)
+
+    attach_runtime(proxy)
     setattr(proxy, 'config_manager', SimpleNamespace(clear_cache_on_launch=False))
     setattr(proxy, '_on_proxy_start_error', _collect_proxy_errors(errors))
     setattr(proxy, '_running', False)
@@ -640,6 +648,8 @@ def test_macos_relay_failure_emits_health_diagnostics_before_hosts_write(
     )
 
     proxy = proxy_master.ProxyMaster.__new__(proxy_master.ProxyMaster)
+
+    attach_runtime(proxy)
     setattr(
         proxy,
         'config_manager',
@@ -1031,6 +1041,8 @@ def test_linux_proxy_start_emits_read_only_hosts_error(
     )
 
     proxy = proxy_master.ProxyMaster.__new__(proxy_master.ProxyMaster)
+
+    attach_runtime(proxy)
     setattr(
         proxy,
         'config_manager',
@@ -1070,6 +1082,8 @@ def test_linux_helper_does_not_intercept_profile_api_when_spoofer_disabled(
     monkeypatch.setattr(host_os, 'use_linux_privileged_helper', _callback0(lambda: True))
 
     proxy = proxy_master.ProxyMaster.__new__(proxy_master.ProxyMaster)
+
+    attach_runtime(proxy)
     setattr(proxy, 'config_manager', SimpleNamespace(settings={}))
     setattr(proxy, 'username_spoofer', SimpleNamespace(is_enabled=_callback0(lambda: False)))
     setattr(proxy, '_roblox_player_running', True)
@@ -1084,13 +1098,11 @@ def test_linux_custom_fflags_wait_for_sober_engine_bootstrap_window(
 
     monkeypatch.setattr(host_os, 'IS_LINUX', True)
     monkeypatch.setattr(host_os, 'IS_MACOS', False)
-    monkeypatch.setattr(
-        proxy_master.ProxyMaster,
-        '_sober_boottime',
-        staticmethod(_callback0(lambda: 130.0)),
-    )
+    monkeypatch.setattr(linux_client_module, '_boottime', _callback0(lambda: 130.0))
 
     proxy = proxy_master.ProxyMaster.__new__(proxy_master.ProxyMaster)
+
+    attach_runtime(proxy)
     setattr(proxy, 'config_manager', SimpleNamespace(settings={}))
     setattr(proxy, 'username_spoofer', SimpleNamespace(is_enabled=_callback0(lambda: False)))
     setattr(proxy, 'custom_fflag_modifier', SimpleNamespace(is_enabled=_callback0(lambda: True)))
@@ -1098,8 +1110,8 @@ def test_linux_custom_fflags_wait_for_sober_engine_bootstrap_window(
         key='sober',
         client=SimpleNamespace(clientsettings_route_delay_seconds=30.0),
     )
-    setattr(proxy, '_active_linux_client_installation', installation)
-    setattr(proxy, '_active_linux_client_key', 'sober')
+    setattr(proxy.linux_client, 'installation', installation)
+    setattr(proxy.linux_client, 'key', 'sober')
 
     monkeypatch.setattr(
         platform_linux,
@@ -1139,11 +1151,12 @@ def test_sober_native_keylog_arms_first_request_without_engine_delay(
     monkeypatch.setattr(host_os, 'IS_WINDOWS', False)
 
     proxy = proxy_master.ProxyMaster.__new__(proxy_master.ProxyMaster)
+
+    attach_runtime(proxy)
     setattr(proxy, 'config_manager', SimpleNamespace(settings={}))
     setattr(proxy, 'username_spoofer', SimpleNamespace(is_enabled=_callback0(lambda: False)))
     setattr(proxy, 'custom_fflag_modifier', SimpleNamespace(is_enabled=_callback0(lambda: True)))
-    setattr(
-        proxy, '_active_linux_client_installation',
+    setattr(proxy.linux_client, 'installation',
         SimpleNamespace(
             key='sober',
             client=SimpleNamespace(
@@ -1152,17 +1165,17 @@ def test_sober_native_keylog_arms_first_request_without_engine_delay(
             ),
         ),
     )
-    setattr(proxy, '_active_linux_client_key', 'sober')
-    setattr(proxy, '_sober_native_keylog_armed', True)
+    setattr(proxy.linux_client, 'key', 'sober')
+    setattr(proxy.linux_client, 'native_keylog_armed', True)
 
     assert getattr(proxy, '_desired_intercept_hosts')() == (
         set(proxy_master.BASE_INTERCEPT_HOSTS) | set(proxy_master.CUSTOM_FFLAGS_INTERCEPT_HOSTS)
     )
-    assert getattr(proxy, '_linux_env_proxy_excluded_hosts')() == {'sober.vinegarhq.org'}
+    assert getattr(proxy.linux_client, 'env_proxy_excluded_hosts')() == {'sober.vinegarhq.org'}
 
-    setattr(proxy, '_sober_native_keylog_armed', False)
+    setattr(proxy.linux_client, 'native_keylog_armed', False)
     assert getattr(proxy, '_desired_intercept_hosts')() == set(proxy_master.BASE_INTERCEPT_HOSTS)
-    assert getattr(proxy, '_linux_env_proxy_excluded_hosts')() == (
+    assert getattr(proxy.linux_client, 'env_proxy_excluded_hosts')() == (
         {'sober.vinegarhq.org'} | set(proxy_master.CUSTOM_FFLAGS_INTERCEPT_HOSTS)
     )
 
@@ -1173,11 +1186,12 @@ def test_sober_native_keylog_failure_retries_safe_delayed_routing(
     from fleasion.utils.linux_clients import SOBER_CLIENT
 
     proxy = proxy_master.ProxyMaster.__new__(proxy_master.ProxyMaster)
-    setattr(
-        proxy, '_active_linux_client_installation',
+
+    attach_runtime(proxy)
+    setattr(proxy.linux_client, 'installation',
         SimpleNamespace(key='sober', client=SOBER_CLIENT),
     )
-    setattr(proxy, '_active_linux_client_key', 'sober')
+    setattr(proxy.linux_client, 'key', 'sober')
     setattr(proxy, '_active_proxy_port', 58443)
     monkeypatch.setattr(
         proxy_master.ProxyMaster, '_use_splice_transport', _callback1(lambda _self: True)
@@ -1192,23 +1206,23 @@ def test_sober_native_keylog_failure_retries_safe_delayed_routing(
     monkeypatch.setattr(
         'fleasion.utils.platform_linux.set_linux_client_env_proxy_override', apply
     )
-    assert getattr(proxy, '_arm_linux_env_proxy_override')()
+    assert proxy.linux_client.arm_env_proxy_override(
+        proxy.roblox_env_proxy_url(), splice=proxy._use_splice_transport()  # pyright: ignore[reportPrivateUsage]
+    )
     assert calls == [
         {'client_key': 'sober', 'sober_native_keylog': True},
         {'client_key': 'sober'},
     ]
-    assert getattr(proxy, '_sober_native_keylog_armed') is False
-    assert set(proxy_master.CUSTOM_FFLAGS_INTERCEPT_HOSTS) <= getattr(
-        proxy, '_linux_env_proxy_excluded_hosts'
+    assert getattr(proxy.linux_client, 'native_keylog_armed') is False
+    assert set(proxy_master.CUSTOM_FFLAGS_INTERCEPT_HOSTS) <= getattr(proxy.linux_client, 'env_proxy_excluded_hosts'
     )()
 
 
 def test_linux_env_proxy_exclusions_come_from_selected_descriptor() -> None:
     proxy = proxy_master.ProxyMaster.__new__(proxy_master.ProxyMaster)
-    setattr(proxy, '_active_linux_client_key', 'sober')
-    setattr(
-        proxy,
-        '_active_linux_client_installation',
+    attach_runtime(proxy)
+    setattr(proxy.linux_client, 'key', 'sober')
+    setattr(proxy.linux_client, 'installation',
         SimpleNamespace(
             key='sober',
             client=SimpleNamespace(
@@ -1218,7 +1232,7 @@ def test_linux_env_proxy_exclusions_come_from_selected_descriptor() -> None:
         ),
     )
 
-    assert getattr(proxy, '_linux_env_proxy_excluded_hosts')() == (
+    assert getattr(proxy.linux_client, 'env_proxy_excluded_hosts')() == (
         {'bootstrap.example'} | set(proxy_master.CUSTOM_FFLAGS_INTERCEPT_HOSTS)
     )
 
@@ -1226,6 +1240,7 @@ def test_linux_env_proxy_exclusions_come_from_selected_descriptor() -> None:
 def test_linux_sober_clientsettings_stays_tunneled_until_route_is_armed() -> None:
     excluded_updates: list[set[str]] = []
     proxy = proxy_master.ProxyMaster.__new__(proxy_master.ProxyMaster)
+    attach_runtime(proxy)
     setattr(
         proxy,
         '_proxy',
@@ -1368,12 +1383,11 @@ def test_proxy_startup_self_tests_only_active_intercept_routes(
         proxy_master, 'FleasionProxy', _callback_kwargs(lambda **_kwargs: _ProxyStub())
     )
     monkeypatch.setattr(self_tests, 'run_tls_self_test', tls_self_test)
-    monkeypatch.setattr(proxy_master.ProxyMaster, '_start_watchdog', _callback1(lambda _self: None))
-    monkeypatch.setattr(
-        proxy_master.ProxyMaster,
-        '_start_linux_sober_custom_fflag_timer',
-        _callback1(lambda _self: None),
-    )
+    monkeypatch.setattr(Heartbeat, 'start', _callback1(lambda _self: None))
+    def no_timer(_session: LinuxClientSession, _on_ready: object) -> None:
+        return None
+
+    monkeypatch.setattr(LinuxClientSession, 'start_clientsettings_timer', no_timer)
     monkeypatch.setattr(
         'fleasion.utils.platform_linux.set_linux_client_env_proxy_override',
         _collect_env_overrides(override_calls),
@@ -1381,6 +1395,8 @@ def test_proxy_startup_self_tests_only_active_intercept_routes(
     monkeypatch.setattr(log_buffer, 'log', _collect_log(logs))
 
     proxy = proxy_master.ProxyMaster.__new__(proxy_master.ProxyMaster)
+
+    attach_runtime(proxy)
     setattr(
         proxy,
         'config_manager',
@@ -1423,9 +1439,7 @@ def test_proxy_startup_self_tests_only_active_intercept_routes(
     setattr(proxy, '_active_intercept_hosts', set())
     setattr(proxy, '_hosts_installed', False)
     setattr(proxy, '_active_env_proxy_mode', False)
-    setattr(proxy, '_sober_env_proxy_override_active', False)
-    setattr(proxy, '_sober_fflag_timer_stop', None)
-    setattr(proxy, '_sober_fflag_timer_thread', None)
+    setattr(proxy.linux_client, 'env_proxy_override_key', None)
     monkeypatch.setattr(
         proxy_master.ProxyMaster,
         '_startup_intercept_hosts',
@@ -1437,7 +1451,7 @@ def test_proxy_startup_self_tests_only_active_intercept_routes(
     assert self_test_hosts == [set(proxy_master.BASE_INTERCEPT_HOSTS)]
     assert override_calls == [('http://127.0.0.1:58443', 'sober')]
     assert getattr(proxy, '_active_env_proxy_mode') is True
-    assert getattr(proxy, '_sober_env_proxy_override_active') is True
+    assert proxy.linux_client.sober_env_proxy_override_active is True
 
 
 def test_linux_startup_treats_manual_profile_api_hosts_entry_as_active(
@@ -1455,6 +1469,8 @@ def test_linux_startup_treats_manual_profile_api_hosts_entry_as_active(
     monkeypatch.setattr(log_buffer, 'log', _collect_log(logs))
 
     proxy = proxy_master.ProxyMaster.__new__(proxy_master.ProxyMaster)
+
+    attach_runtime(proxy)
     setattr(proxy, 'config_manager', SimpleNamespace(settings={}))
     setattr(proxy, 'username_spoofer', SimpleNamespace(is_enabled=_callback0(lambda: False)))
     setattr(proxy, '_roblox_player_running', True)
@@ -1502,6 +1518,8 @@ def test_linux_helper_intercepts_profile_api_when_spoofer_enabled(
     monkeypatch.setattr(host_os, 'use_linux_privileged_helper', _callback0(lambda: True))
 
     proxy = proxy_master.ProxyMaster.__new__(proxy_master.ProxyMaster)
+
+    attach_runtime(proxy)
     setattr(proxy, 'config_manager', SimpleNamespace(settings={}))
     setattr(proxy, 'username_spoofer', SimpleNamespace(is_enabled=_callback0(lambda: True)))
     setattr(proxy, '_roblox_player_running', True)
@@ -1576,6 +1594,8 @@ def test_linux_helper_refresh_requests_helper_update_without_direct_hosts_write(
     )
 
     proxy = proxy_master.ProxyMaster.__new__(proxy_master.ProxyMaster)
+
+    attach_runtime(proxy)
     setattr(proxy, 'config_manager', SimpleNamespace(settings={}))
     setattr(proxy, 'username_spoofer', SimpleNamespace(is_enabled=_callback0(lambda: True)))
     setattr(proxy, '_roblox_player_running', False)
@@ -1646,6 +1666,8 @@ def test_linux_helper_custom_fflags_adds_only_clientsettings_endpoints(
     )
 
     proxy = proxy_master.ProxyMaster.__new__(proxy_master.ProxyMaster)
+
+    attach_runtime(proxy)
     setattr(proxy, 'config_manager', SimpleNamespace(settings={}))
     setattr(proxy, 'username_spoofer', SimpleNamespace(is_enabled=_callback0(lambda: False)))
     setattr(
@@ -1657,7 +1679,7 @@ def test_linux_helper_custom_fflags_adds_only_clientsettings_endpoints(
             prime_windows_flag_cache=_callback0(lambda: False),
         ),
     )
-    setattr(proxy, '_linux_sober_custom_fflag_routes_ready', _callback0(lambda: True))
+    setattr(proxy.linux_client, 'clientsettings_routes_ready', _callback0(lambda: True))
     setattr(proxy, '_roblox_player_running', False)
     setattr(proxy, '_active_intercept_hosts', set(proxy_master.BASE_INTERCEPT_HOSTS))
     setattr(proxy, '_hosts_installed', True)
@@ -1689,6 +1711,7 @@ def test_intercept_configuration_log_distinguishes_tls_coverage_from_active_rout
     logs: list[tuple[str, str]] = []
     monkeypatch.setattr(log_buffer, 'log', _collect_log(logs))
     proxy = proxy_master.ProxyMaster.__new__(proxy_master.ProxyMaster)
+    attach_runtime(proxy)
     setattr(
         proxy,
         'custom_fflag_modifier',
@@ -1739,6 +1762,8 @@ def test_linux_helper_refresh_skips_profile_api_when_webview_trust_fails(
     )
 
     proxy = proxy_master.ProxyMaster.__new__(proxy_master.ProxyMaster)
+
+    attach_runtime(proxy)
     setattr(proxy, 'config_manager', SimpleNamespace(settings={}))
     setattr(proxy, 'username_spoofer', SimpleNamespace(is_enabled=_callback0(lambda: True)))
     setattr(proxy, '_roblox_player_running', False)
@@ -1877,7 +1902,7 @@ def test_macos_running_player_ca_repair_requests_full_strip_when_pre_read_fails(
     exe_path.write_text('stub', encoding='utf-8')
     (ssl_dir / 'cacert.pem').write_text('MOZILLA ROOTS\n', encoding='utf-8')
     helper_calls: list[tuple[str, list[dict[str, object]]]] = []
-    original_read_text = proxy_master.Path.read_text
+    original_read_text = Path.read_text
 
     def fake_helper_patch(ca_pem: str, installs: list[dict[str, object]]) -> dict[str, object]:
         helper_calls.append((ca_pem, installs))
@@ -1907,7 +1932,7 @@ def test_macos_running_player_ca_repair_requests_full_strip_when_pre_read_fails(
         'fleasion.utils.platform_macos.resource_root_from_executable',
         _callback1(lambda _path: resources),
     )
-    monkeypatch.setattr(proxy_master.Path, 'read_text', fake_read_text)
+    monkeypatch.setattr(Path, 'read_text', fake_read_text)
     monkeypatch.setattr(macos_proxy_helper, 'helper_patch_ca', fake_helper_patch)
 
     request_ok, changed, details = vars(roblox_ca)['_patch_roblox_ca_with_macos_helper'](

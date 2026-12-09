@@ -15,6 +15,7 @@ from PySide6.QtWidgets import QApplication
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
+from fleasion.proxy.runtime.linux_client import LinuxClientSession
 from fleasion.proxy.http.encoding import decompress_body
 from fleasion.proxy.http.reader import read_head
 from fleasion.app import qt_runtime as qt_runtime_module
@@ -61,6 +62,7 @@ def test_pending_rename_entries_validate_registry_value(
 
 def test_auto_replace_rules_drop_invalid_config_entries() -> None:
     master = proxy_master.ProxyMaster.__new__(proxy_master.ProxyMaster)
+    master.linux_client = LinuxClientSession(None)
     setattr(
         master,
         'config_manager',

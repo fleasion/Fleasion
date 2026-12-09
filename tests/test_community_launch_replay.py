@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, cast
 
 import pytest
 
+from tests.proxy_fakes import linux_session
 from fleasion.utils import community_flatpak_replay as flatpak_replay
 from fleasion.utils import cordial_launch_interceptor as cordial_replay
 from fleasion.utils import platform_linux
@@ -337,8 +338,7 @@ def test_linux_auto_handoff_replays_selected_community_flatpak(
 
     class Proxy:
         is_running = True
-        _active_linux_client_key = 'rosemary'
-        _linux_env_proxy_override_client_key: str | None = None
+        linux_client = linux_session('rosemary', env_proxy_override_key=None)
 
         def roblox_env_proxy_url(self) -> str:
             return _PROXY
@@ -353,8 +353,8 @@ def test_linux_auto_handoff_replays_selected_community_flatpak(
         def start(self) -> None:
             calls.append('start')
             self.is_running = True
-            self._active_linux_client_key = client
-            self._linux_env_proxy_override_client_key = client
+            self.linux_client.key = client
+            self.linux_client.env_proxy_override_key = client
 
         def rearm_custom_fflag_delivery_for_player_launch(self) -> None:
             calls.append('rearm')
@@ -411,8 +411,7 @@ def test_linux_auto_never_replays_preexisting_community_instance(
 
     class Proxy:
         is_running = True
-        _active_linux_client_key = 'rosemary'
-        _linux_env_proxy_override_client_key = None
+        linux_client = linux_session('rosemary', env_proxy_override_key=None)
 
         def roblox_env_proxy_url(self) -> str:
             return _PROXY
@@ -425,8 +424,8 @@ def test_linux_auto_never_replays_preexisting_community_instance(
 
         def start(self) -> None:
             calls.append('start')
-            self._active_linux_client_key = client
-            self._linux_env_proxy_override_client_key = client
+            self.linux_client.key = client
+            self.linux_client.env_proxy_override_key = client
 
         def set_roblox_player_running(self, _running: bool) -> None:
             pass

@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, cast
 
 import pytest
 
+from fleasion.proxy.runtime.linux_client import LinuxClientSession
 from fleasion.proxy import master
 from fleasion.proxy.system import host_os
 from fleasion.utils import macos_rosemary_gate
@@ -35,6 +36,7 @@ def test_proxy_starts_hosts_only_when_managed_guest_is_armed(
     monkeypatch.setattr(macos_rosemary_gate, 'MACOS_ROSEMARY_AVAILABLE', True)
     monkeypatch.setattr(master.threading, 'Thread', _FakeThread)
     proxy = master.ProxyMaster.__new__(master.ProxyMaster)
+    proxy.linux_client = LinuxClientSession(None)
     proxy.config_manager = cast('ConfigManager', SimpleNamespace(
         macos_rosemary_enabled=True, proxy_mode='hosts' if hosts else 'env'
     ))
