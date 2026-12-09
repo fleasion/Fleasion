@@ -12,7 +12,7 @@ from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtWidgets import QApplication, QDialog, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
 
 from fleasion.localization import tr
-from fleasion.proxy.master import check_and_patch_running_roblox_ca
+from fleasion.proxy.system.roblox_ca import check_and_patch_running_roblox_ca
 from fleasion.utils import (
     delete_cache,
     get_roblox_player_exe_path,

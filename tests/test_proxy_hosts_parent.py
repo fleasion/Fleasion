@@ -6,19 +6,21 @@ from typing import Never, cast
 import pytest
 
 from fleasion.proxy import master as proxy_master
+from fleasion.proxy.system import host_os
+from fleasion.proxy.system import hosts_file as hosts_file_module
 
 type ErrorDetails = dict[str, object]
 
 
 def _write_hosts_file(content: str) -> None:
-    callback = cast('Callable[[str], None]', proxy_master.__dict__['_write_hosts_file'])
+    callback = cast('Callable[[str], None]', hosts_file_module.__dict__['_write_hosts_file'])
     callback(content)
 
 
 def _add_hosts_entries(hosts: set[str], details: ErrorDetails | None = None) -> bool:
     callback = cast(
         'Callable[[set[str], ErrorDetails | None], bool]',
-        proxy_master.__dict__['_add_hosts_entries'],
+        hosts_file_module.__dict__['add_hosts_entries'],
     )
     return callback(hosts, details)
 
@@ -26,7 +28,7 @@ def _add_hosts_entries(hosts: set[str], details: ErrorDetails | None = None) -> 
 def _verify_hosts_entries(hosts: set[str], details: ErrorDetails | None = None) -> bool:
     callback = cast(
         'Callable[[set[str], ErrorDetails | None], bool]',
-        proxy_master.__dict__['_verify_hosts_entries'],
+        hosts_file_module.__dict__['verify_hosts_entries'],
     )
     return callback(hosts, details)
 
@@ -34,7 +36,7 @@ def _verify_hosts_entries(hosts: set[str], details: ErrorDetails | None = None) 
 def _remove_hosts_entries(hosts: set[str], details: ErrorDetails | None = None) -> bool:
     callback = cast(
         'Callable[[set[str], ErrorDetails | None], bool]',
-        proxy_master.__dict__['_remove_hosts_entries'],
+        hosts_file_module.__dict__['remove_hosts_entries'],
     )
     return callback(hosts, details)
 
@@ -78,7 +80,7 @@ def test_windows_hosts_writer_creates_missing_immediate_parent(
     drivers_dir.mkdir(parents=True)
     hosts_file = drivers_dir / 'etc' / 'hosts'
 
-    monkeypatch.setattr(proxy_master, 'HOSTS_FILE', hosts_file)
+    monkeypatch.setattr(hosts_file_module, 'HOSTS_FILE', hosts_file)
 
     _write_hosts_file('127.0.0.1 assetdelivery.roblox.com\n')
 
@@ -93,10 +95,10 @@ def test_windows_hosts_entries_include_ipv4_and_ipv6_loopback(
     hosts_file.write_text('127.0.0.1 localhost\n', encoding='utf-8')
     logs: list[tuple[str, str]] = []
 
-    monkeypatch.setattr(proxy_master, 'HOSTS_FILE', hosts_file)
-    monkeypatch.setattr(proxy_master, 'IS_WINDOWS', True)
-    monkeypatch.setattr(proxy_master, 'IS_MACOS', False)
-    monkeypatch.setattr(proxy_master, '_HOSTS_ACTIVE_LOOPBACK_IPS', None)
+    monkeypatch.setattr(hosts_file_module, 'HOSTS_FILE', hosts_file)
+    monkeypatch.setattr(host_os, 'IS_WINDOWS', True)
+    monkeypatch.setattr(host_os, 'IS_MACOS', False)
+    monkeypatch.setattr(hosts_file_module, '_HOSTS_ACTIVE_LOOPBACK_IPS', None)
     monkeypatch.setattr(proxy_master.log_buffer, 'log', _record_log(logs))
 
     assert _add_hosts_entries({'assetdelivery.roblox.com'})
@@ -119,8 +121,8 @@ def test_hosts_cleanup_removes_ipv4_and_ipv6_loopback_entries(
         encoding='utf-8',
     )
 
-    monkeypatch.setattr(proxy_master, 'HOSTS_FILE', hosts_file)
-    monkeypatch.setattr(proxy_master, 'IS_MACOS', False)
+    monkeypatch.setattr(hosts_file_module, 'HOSTS_FILE', hosts_file)
+    monkeypatch.setattr(host_os, 'IS_MACOS', False)
 
     assert _remove_hosts_entries({'assetdelivery.roblox.com', 'gamejoin.roblox.com'})
     content = hosts_file.read_text(encoding='utf-8')
@@ -141,9 +143,9 @@ def test_stale_hosts_detection_is_read_only_and_scoped_to_fleasion_routes(
         encoding='utf-8',
     )
 
-    monkeypatch.setattr(proxy_master, 'HOSTS_FILE', hosts_file)
+    monkeypatch.setattr(hosts_file_module, 'HOSTS_FILE', hosts_file)
 
-    assert proxy_master.has_stale_hosts_entries({'assetdelivery.roblox.com'})
+    assert hosts_file_module.has_stale_hosts_entries({'assetdelivery.roblox.com'})
     assert hosts_file.read_text(encoding='utf-8').count('Fleasion proxy entry') == 1
 
 
@@ -153,9 +155,9 @@ def test_stale_hosts_detection_ignores_unrelated_loopback_entries(
     hosts_file = tmp_path / 'hosts'
     hosts_file.write_text('127.0.0.1 unrelated.example\n', encoding='utf-8')
 
-    monkeypatch.setattr(proxy_master, 'HOSTS_FILE', hosts_file)
+    monkeypatch.setattr(hosts_file_module, 'HOSTS_FILE', hosts_file)
 
-    assert not proxy_master.has_stale_hosts_entries({'assetdelivery.roblox.com'})
+    assert not hosts_file_module.has_stale_hosts_entries({'assetdelivery.roblox.com'})
 
 
 def test_hosts_writer_removes_only_voidstrap_gu_acc_entries_for_requested_hosts(
@@ -169,10 +171,10 @@ def test_hosts_writer_removes_only_voidstrap_gu_acc_entries_for_requested_hosts(
         encoding='utf-8',
     )
 
-    monkeypatch.setattr(proxy_master, 'HOSTS_FILE', hosts_file)
-    monkeypatch.setattr(proxy_master, 'IS_WINDOWS', True)
-    monkeypatch.setattr(proxy_master, 'IS_MACOS', False)
-    monkeypatch.setattr(proxy_master, '_HOSTS_ACTIVE_LOOPBACK_IPS', None)
+    monkeypatch.setattr(hosts_file_module, 'HOSTS_FILE', hosts_file)
+    monkeypatch.setattr(host_os, 'IS_WINDOWS', True)
+    monkeypatch.setattr(host_os, 'IS_MACOS', False)
+    monkeypatch.setattr(hosts_file_module, '_HOSTS_ACTIVE_LOOPBACK_IPS', None)
 
     assert _add_hosts_entries({'assetdelivery.roblox.com'})
     content = hosts_file.read_text(encoding='utf-8')
@@ -190,8 +192,8 @@ def test_oversized_hosts_file_is_rejected_before_whole_file_read(
     hosts_file = tmp_path / 'hosts'
     hosts_file.write_bytes(b'\n' * 64)
 
-    monkeypatch.setattr(proxy_master, 'HOSTS_FILE', hosts_file)
-    monkeypatch.setattr(proxy_master, '_HOSTS_FILE_REPAIR_THRESHOLD_BYTES', 16)
+    monkeypatch.setattr(hosts_file_module, 'HOSTS_FILE', hosts_file)
+    monkeypatch.setattr(hosts_file_module, '_HOSTS_FILE_REPAIR_THRESHOLD_BYTES', 16)
     monkeypatch.setattr(
         Path,
         'read_text',
@@ -218,11 +220,11 @@ def test_repair_hosts_file_streams_blank_lines_and_preserves_user_mappings(
         + b'128.116.54.3 unrelated.example #gu_acc\r\n'
     )
 
-    monkeypatch.setattr(proxy_master, 'HOSTS_FILE', hosts_file)
-    monkeypatch.setattr(proxy_master, '_HOSTS_FILE_REPAIR_THRESHOLD_BYTES', 100)
+    monkeypatch.setattr(hosts_file_module, 'HOSTS_FILE', hosts_file)
+    monkeypatch.setattr(hosts_file_module, '_HOSTS_FILE_REPAIR_THRESHOLD_BYTES', 100)
 
     details: ErrorDetails = {}
-    assert proxy_master.repair_hosts_file({'assetdelivery.roblox.com'}, details)
+    assert hosts_file_module.repair_hosts_file({'assetdelivery.roblox.com'}, details)
     repaired = hosts_file.read_bytes()
 
     assert b'\r\n\r\n' not in repaired
@@ -248,10 +250,10 @@ def test_repair_hosts_file_preserves_original_permissions(
     hosts_file.chmod(0o644)
     original_mode = hosts_file.stat().st_mode & 0o777
 
-    monkeypatch.setattr(proxy_master, 'HOSTS_FILE', hosts_file)
-    monkeypatch.setattr(proxy_master, '_HOSTS_FILE_REPAIR_THRESHOLD_BYTES', 100)
+    monkeypatch.setattr(hosts_file_module, 'HOSTS_FILE', hosts_file)
+    monkeypatch.setattr(hosts_file_module, '_HOSTS_FILE_REPAIR_THRESHOLD_BYTES', 100)
 
-    assert proxy_master.repair_hosts_file({'assetdelivery.roblox.com'})
+    assert hosts_file_module.repair_hosts_file({'assetdelivery.roblox.com'})
     assert hosts_file.stat().st_mode & 0o777 == original_mode
 
 
@@ -264,8 +266,8 @@ def test_remove_hosts_entries_repairs_oversized_file_even_if_user_content_remain
         b'127.0.0.1 assetdelivery.roblox.com # Fleasion proxy entry\n'
     )
 
-    monkeypatch.setattr(proxy_master, 'HOSTS_FILE', hosts_file)
-    monkeypatch.setattr(proxy_master, '_HOSTS_FILE_REPAIR_THRESHOLD_BYTES', 16)
+    monkeypatch.setattr(hosts_file_module, 'HOSTS_FILE', hosts_file)
+    monkeypatch.setattr(hosts_file_module, '_HOSTS_FILE_REPAIR_THRESHOLD_BYTES', 16)
 
     assert _remove_hosts_entries({'assetdelivery.roblox.com'})
     content = hosts_file.read_bytes()
@@ -279,11 +281,11 @@ def test_hosts_writer_rejects_append_that_would_cross_safety_threshold(
     hosts_file = tmp_path / 'hosts'
     hosts_file.write_text('10.0.0.2 vm-host\n', encoding='utf-8')
 
-    monkeypatch.setattr(proxy_master, 'HOSTS_FILE', hosts_file)
-    monkeypatch.setattr(proxy_master, 'IS_WINDOWS', True)
-    monkeypatch.setattr(proxy_master, 'IS_MACOS', False)
-    monkeypatch.setattr(proxy_master, '_HOSTS_ACTIVE_LOOPBACK_IPS', None)
-    monkeypatch.setattr(proxy_master, '_HOSTS_FILE_REPAIR_THRESHOLD_BYTES', 40)
+    monkeypatch.setattr(hosts_file_module, 'HOSTS_FILE', hosts_file)
+    monkeypatch.setattr(host_os, 'IS_WINDOWS', True)
+    monkeypatch.setattr(host_os, 'IS_MACOS', False)
+    monkeypatch.setattr(hosts_file_module, '_HOSTS_ACTIVE_LOOPBACK_IPS', None)
+    monkeypatch.setattr(hosts_file_module, '_HOSTS_FILE_REPAIR_THRESHOLD_BYTES', 40)
 
     details: ErrorDetails = {}
     assert not _add_hosts_entries({'assetdelivery.roblox.com'}, details)
@@ -297,11 +299,11 @@ def test_repair_hosts_file_refuses_output_that_remains_too_large(
     hosts_file = tmp_path / 'hosts'
     hosts_file.write_bytes(b'10.0.0.2 vm-host\n')
 
-    monkeypatch.setattr(proxy_master, 'HOSTS_FILE', hosts_file)
-    monkeypatch.setattr(proxy_master, '_HOSTS_FILE_REPAIR_THRESHOLD_BYTES', 8)
+    monkeypatch.setattr(hosts_file_module, 'HOSTS_FILE', hosts_file)
+    monkeypatch.setattr(hosts_file_module, '_HOSTS_FILE_REPAIR_THRESHOLD_BYTES', 8)
 
     details: ErrorDetails = {}
-    assert not proxy_master.repair_hosts_file({'assetdelivery.roblox.com'}, details)
+    assert not hosts_file_module.repair_hosts_file({'assetdelivery.roblox.com'}, details)
     assert details['error_code'] == 'hosts_file_repair_failed'
     assert hosts_file.read_bytes() == b'10.0.0.2 vm-host\n'
 
@@ -313,11 +315,11 @@ def test_repair_hosts_file_spills_unterminated_long_lines_to_disk(
     long_line = b'legitimate-entry-' + (b'x' * (3 * 1024 * 1024))
     hosts_file.write_bytes(long_line)
 
-    monkeypatch.setattr(proxy_master, 'HOSTS_FILE', hosts_file)
-    monkeypatch.setattr(proxy_master, '_HOSTS_FILE_REPAIR_THRESHOLD_BYTES', 16)
+    monkeypatch.setattr(hosts_file_module, 'HOSTS_FILE', hosts_file)
+    monkeypatch.setattr(hosts_file_module, '_HOSTS_FILE_REPAIR_THRESHOLD_BYTES', 16)
 
     details: ErrorDetails = {}
-    assert proxy_master.repair_hosts_file(
+    assert hosts_file_module.repair_hosts_file(
         {'assetdelivery.roblox.com'}, details, require_safe_size=False
     )
     assert hosts_file.read_bytes() == long_line
@@ -330,11 +332,11 @@ def test_candidate_hosts_overflow_is_not_reported_as_repairable_oversized_file(
     hosts_file = tmp_path / 'hosts'
     hosts_file.write_text('10.0.0.2 vm-host\n', encoding='utf-8')
 
-    monkeypatch.setattr(proxy_master, 'HOSTS_FILE', hosts_file)
-    monkeypatch.setattr(proxy_master, 'IS_WINDOWS', True)
-    monkeypatch.setattr(proxy_master, 'IS_MACOS', False)
-    monkeypatch.setattr(proxy_master, '_HOSTS_ACTIVE_LOOPBACK_IPS', None)
-    monkeypatch.setattr(proxy_master, '_HOSTS_FILE_REPAIR_THRESHOLD_BYTES', 40)
+    monkeypatch.setattr(hosts_file_module, 'HOSTS_FILE', hosts_file)
+    monkeypatch.setattr(host_os, 'IS_WINDOWS', True)
+    monkeypatch.setattr(host_os, 'IS_MACOS', False)
+    monkeypatch.setattr(hosts_file_module, '_HOSTS_ACTIVE_LOOPBACK_IPS', None)
+    monkeypatch.setattr(hosts_file_module, '_HOSTS_FILE_REPAIR_THRESHOLD_BYTES', 40)
 
     details: ErrorDetails = {}
     assert not _add_hosts_entries({'assetdelivery.roblox.com'}, details)

@@ -2,8 +2,10 @@ import socket
 from collections.abc import Callable
 from typing import Protocol, cast
 
-from fleasion.proxy import master as proxy_master
+from fleasion.proxy.startup import upstream_setup
+from fleasion.proxy.system import dns as dns_module
 from fleasion.proxy.upstream import UpstreamEndpoint
+from fleasion.utils import log_buffer
 
 _HTTPS_PORT = 443
 _DNS_A = 1
@@ -37,14 +39,14 @@ class _LogBufferStub:
 
 
 def _resolve_real_endpoints(hosts: set[str]) -> dict[str, list[UpstreamEndpoint]]:
-    resolver = cast('_ResolveRealEndpoints', vars(proxy_master)['_resolve_real_endpoints'])
+    resolver = cast('_ResolveRealEndpoints', dns_module.resolve_real_endpoints)
     return resolver(hosts)
 
 
 def _refresh_real_upstream_endpoints(host: str) -> list[UpstreamEndpoint]:
     refresher = cast(
         '_RefreshRealUpstreamEndpoints',
-        vars(proxy_master)['_refresh_real_upstream_endpoints'],
+        upstream_setup.refresh_real_upstream_endpoints,
     )
     return refresher(host)
 
@@ -71,7 +73,7 @@ def test_resolve_real_endpoints_prefers_ipv4_when_os_returns_ipv6_first(
         ]
 
     monkeypatch.setattr(socket, 'getaddrinfo', fake_getaddrinfo)
-    monkeypatch.setattr(proxy_master, 'log_buffer', _LogBufferStub(logs))
+    monkeypatch.setattr(log_buffer, 'log', _LogBufferStub(logs).log)
 
     endpoints = _resolve_real_endpoints({'assetdelivery.roblox.com'})
 
@@ -106,9 +108,9 @@ def test_public_dns_fallback_prefers_ipv4_before_ipv6(monkeypatch: _MonkeyPatch)
         return []
 
     monkeypatch.setattr(socket, 'getaddrinfo', fake_getaddrinfo)
-    monkeypatch.setattr(proxy_master, '_DNS_FALLBACK_SERVERS', ['dns.test'])
-    monkeypatch.setattr(proxy_master, '_dns_query_udp', fake_dns_query)
-    monkeypatch.setattr(proxy_master, 'log_buffer', _LogBufferStub())
+    monkeypatch.setattr(dns_module, '_DNS_FALLBACK_SERVERS', ['dns.test'])
+    monkeypatch.setattr(dns_module, '_dns_query_udp', fake_dns_query)
+    monkeypatch.setattr(log_buffer, 'log', _LogBufferStub().log)
 
     endpoints = _resolve_real_endpoints({'assetdelivery.roblox.com'})
 
@@ -148,9 +150,9 @@ def test_runtime_endpoint_refresh_collects_candidates_from_all_public_resolvers(
         }[server]
 
     monkeypatch.setattr(socket, 'getaddrinfo', fake_getaddrinfo)
-    monkeypatch.setattr(proxy_master, '_DNS_FALLBACK_SERVERS', ['dns-one.test', 'dns-two.test'])
-    monkeypatch.setattr(proxy_master, '_dns_query_udp', fake_dns_query)
-    monkeypatch.setattr(proxy_master, 'log_buffer', _LogBufferStub())
+    monkeypatch.setattr(dns_module, '_DNS_FALLBACK_SERVERS', ['dns-one.test', 'dns-two.test'])
+    monkeypatch.setattr(dns_module, '_dns_query_udp', fake_dns_query)
+    monkeypatch.setattr(log_buffer, 'log', _LogBufferStub().log)
 
     endpoints = _refresh_real_upstream_endpoints('assetdelivery.roblox.com')
 

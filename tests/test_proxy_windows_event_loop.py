@@ -9,6 +9,9 @@ from typing import Never, Protocol, cast, override
 import pytest
 
 import fleasion.proxy.master as proxy_master
+from fleasion.proxy.system import host_os
+from fleasion.proxy.system import hosts_file
+from fleasion.proxy.startup import self_tests
 from fleasion.proxy.server import FleasionProxy
 from fleasion.utils.certs import generate_ca, generate_multi_host_cert
 
@@ -223,7 +226,7 @@ def _retry_signal_type() -> type[RuntimeError]:
 
 
 def _raw_tls_probe() -> _RawTlsProbe:
-    candidate: object = vars(proxy_master)['_run_raw_tls_loopback_probe_sync']
+    candidate: object = vars(self_tests)['_run_raw_tls_loopback_probe_sync']
     if not callable(candidate):
         message = 'raw TLS probe must remain callable'
         raise TypeError(message)
@@ -231,7 +234,7 @@ def _raw_tls_probe() -> _RawTlsProbe:
 
 
 def _in_memory_tls_probe() -> _InMemoryTlsProbe:
-    candidate: object = vars(proxy_master)['_run_in_memory_tls_probe_sync']
+    candidate: object = vars(self_tests)['_run_in_memory_tls_probe_sync']
     if not callable(candidate):
         message = 'in-memory TLS probe must remain callable'
         raise TypeError(message)
@@ -243,7 +246,7 @@ def _discard_log(*_args: object) -> None:
 
 
 def test_proactor_accept_fault_detection_is_exact(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(proxy_master, 'IS_WINDOWS', True)
+    monkeypatch.setattr(host_os, 'IS_WINDOWS', True)
     loop = FakeProactorEventLoop()
     error = WinAcceptError(14, 'bad address')
     context: _ExceptionContext = {
@@ -266,7 +269,7 @@ def test_proactor_accept_fault_detection_is_exact(monkeypatch: pytest.MonkeyPatc
 def test_proxy_loop_diagnostics_capture_proactor_accept_fault(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(proxy_master, 'IS_WINDOWS', True)
+    monkeypatch.setattr(host_os, 'IS_WINDOWS', True)
     logs: list[tuple[str, str]] = []
     delegated: list[tuple[asyncio.AbstractEventLoop, _ExceptionContext]] = []
 
@@ -366,7 +369,7 @@ def test_proxy_worker_cleans_exact_owned_linux_override_after_failure(
         cleared.append(client_key)
         return True
 
-    monkeypatch.setattr(proxy_master, 'IS_LINUX', True)
+    monkeypatch.setattr(host_os, 'IS_LINUX', True)
     monkeypatch.setattr(proxy_master.asyncio, 'run', fail_run)
     monkeypatch.setattr(proxy_master, 'log_buffer', SimpleNamespace(log=_discard_log))
     monkeypatch.setattr(
@@ -387,7 +390,7 @@ def test_proxy_worker_cleans_exact_owned_linux_override_after_failure(
 
 
 def test_proactor_accept_fault_cleanup_raises_retry_signal(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(proxy_master, 'IS_WINDOWS', True)
+    monkeypatch.setattr(host_os, 'IS_WINDOWS', True)
     stopped: list[bool] = []
     loopbacks: list[tuple[str, ...] | list[str] | set[str] | None] = []
 
@@ -395,8 +398,7 @@ def test_proactor_accept_fault_cleanup_raises_retry_signal(monkeypatch: pytest.M
         loopbacks.append(value)
 
     monkeypatch.setattr(
-        proxy_master,
-        '_set_active_hosts_loopbacks',
+        hosts_file, 'set_active_hosts_loopbacks',
         record_loopbacks,
     )
     monkeypatch.setattr(proxy_master, 'log_buffer', SimpleNamespace(log=_discard_log))
@@ -423,7 +425,7 @@ def test_proactor_accept_fault_cleanup_raises_retry_signal(monkeypatch: pytest.M
 
 
 def test_proactor_tls_timeout_does_not_retry_with_selector(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(proxy_master, 'IS_WINDOWS', True)
+    monkeypatch.setattr(host_os, 'IS_WINDOWS', True)
     stopped: list[bool] = []
 
     proxy = _new_proxy_master()
@@ -438,7 +440,7 @@ def test_proactor_tls_timeout_does_not_retry_with_selector(monkeypatch: pytest.M
 
 
 def test_proactor_accept_fault_does_not_retry_twice(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(proxy_master, 'IS_WINDOWS', True)
+    monkeypatch.setattr(host_os, 'IS_WINDOWS', True)
     proxy = _new_proxy_master()
     proxy.set_loop(FakeProactorEventLoop())
     proxy.set_windows_selector_fallback_attempted(value=True)
@@ -494,7 +496,7 @@ def test_raw_tls_loopback_probe_can_negotiate_tls13(tmp_path: Path) -> None:
 def test_proactor_tls_failure_retries_when_blocking_tls_is_healthy(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(proxy_master, 'IS_WINDOWS', True)
+    monkeypatch.setattr(host_os, 'IS_WINDOWS', True)
     stopped: list[bool] = []
     loopbacks: list[tuple[str, ...] | list[str] | set[str] | None] = []
 
@@ -502,8 +504,7 @@ def test_proactor_tls_failure_retries_when_blocking_tls_is_healthy(
         loopbacks.append(value)
 
     monkeypatch.setattr(
-        proxy_master,
-        '_set_active_hosts_loopbacks',
+        hosts_file, 'set_active_hosts_loopbacks',
         record_loopbacks,
     )
     monkeypatch.setattr(proxy_master, 'log_buffer', SimpleNamespace(log=_discard_log))
@@ -553,7 +554,7 @@ def test_in_memory_tls_probe_bypasses_socket_layer(tmp_path: Path) -> None:
 def test_windows_startup_tls_relaxes_cap_before_switching_loopback(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(proxy_master, 'IS_WINDOWS', True)
+    monkeypatch.setattr(host_os, 'IS_WINDOWS', True)
     calls: list[tuple[set[str], bool, str, ssl.TLSVersion]] = []
     tls_changes: list[ssl.TLSVersion] = []
     monkeypatch.setattr(proxy_master, 'log_buffer', SimpleNamespace(log=_discard_log))
@@ -571,7 +572,7 @@ def test_windows_startup_tls_relaxes_cap_before_switching_loopback(
             return True, []
         return False, ['timed out']
 
-    monkeypatch.setattr(proxy_master, '_tls_self_test_result', fake_self_test)
+    monkeypatch.setattr(self_tests, 'tls_self_test_result', fake_self_test)
     proxy = _new_proxy_master()
     proxy.set_proxy(_TlsRecordingProxy(tls_changes))
     proxy.set_env_proxy_loopback_host('127.0.0.1')
@@ -599,7 +600,7 @@ def test_windows_startup_tls_relaxes_cap_before_switching_loopback(
 def test_windows_env_proxy_startup_tls_can_switch_to_ipv6_loopback(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(proxy_master, 'IS_WINDOWS', True)
+    monkeypatch.setattr(host_os, 'IS_WINDOWS', True)
     tls_changes: list[ssl.TLSVersion] = []
     monkeypatch.setattr(proxy_master, 'log_buffer', SimpleNamespace(log=_discard_log))
 
@@ -615,7 +616,7 @@ def test_windows_env_proxy_startup_tls_can_switch_to_ipv6_loopback(
             return True, []
         return False, ['timed out']
 
-    monkeypatch.setattr(proxy_master, '_tls_self_test_result', fake_self_test)
+    monkeypatch.setattr(self_tests, 'tls_self_test_result', fake_self_test)
     proxy = _new_proxy_master()
     proxy.set_proxy(_TlsRecordingProxy(tls_changes))
     proxy.set_env_proxy_loopback_host('127.0.0.1')

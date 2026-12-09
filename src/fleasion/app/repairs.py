@@ -14,11 +14,12 @@ from fleasion.app.dialogs.common import window_handle
 from fleasion.app.elevation import WINDOWS_WAIT_TIMEOUT, is_admin, relaunch_as_admin
 from fleasion.config import ConfigManager
 from fleasion.localization import tr
+from fleasion.proxy.roblox_hosts import INTERCEPT_HOSTS
 from fleasion.utils import (
     CONFIG_DIR,
     log_buffer,
 )
-lazy from fleasion.proxy import master as proxy_master
+lazy from fleasion.proxy.system import hosts_file
 lazy from fleasion.utils import autostart, linux_proxy_helper, windows_firewall, windows_permissions
 
 if TYPE_CHECKING:
@@ -54,9 +55,7 @@ def cleanup_hosts_once() -> int:
     error_details: ErrorDetails = {}
 
     def _perform_cleanup() -> int:
-        if not proxy_master.cleanup_hosts_entries(
-            set(proxy_master.INTERCEPT_HOSTS), error_details=error_details
-        ):
+        if not hosts_file.cleanup_hosts_entries(set(INTERCEPT_HOSTS), error_details=error_details):
             detail = error_details.get('error') or tr('app.hosts.unknown_write_failure')
             log_buffer.log(
                 'Hosts', f'Elevated hosts cleanup child could not update the hosts file: {detail}'

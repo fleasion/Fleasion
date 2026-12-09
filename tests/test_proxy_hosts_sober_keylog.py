@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from fleasion.proxy import master as proxy_master
+from fleasion.proxy.system import host_os
 from fleasion.utils import platform_linux
 from fleasion.utils.linux_clients import SOBER_CLIENT
 
@@ -24,9 +25,9 @@ def _new_sober_owner() -> proxy_master.ProxyMaster:
 
 
 def _linux_splice(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(proxy_master, 'IS_LINUX', True)
-    monkeypatch.setattr(proxy_master, 'IS_WINDOWS', False)
-    monkeypatch.setattr(proxy_master, 'IS_MACOS', False)
+    monkeypatch.setattr(host_os, 'IS_LINUX', True)
+    monkeypatch.setattr(host_os, 'IS_WINDOWS', False)
+    monkeypatch.setattr(host_os, 'IS_MACOS', False)
     def splice_transport(_owner: object) -> bool:
         return True
 

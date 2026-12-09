@@ -25,6 +25,7 @@ from fleasion.cache.roblox_document import classify_roblox_document
 from fleasion.cache.tools.solidmodel_converter import converter as solidmodel_converter
 from fleasion.gui import json_viewer, prejsons_dialog
 from fleasion.proxy import master as proxy_master
+from fleasion.proxy.system import hosts_file as hosts_file_module
 from fleasion.utils import autostart, macos_proxy_helper, roblox_auth
 from fleasion.utils.json_types import as_object_dict
 from fleasion.utils.logging import log_buffer
@@ -37,10 +38,10 @@ def test_pending_rename_entries_validate_registry_value(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     registry = SimpleNamespace(REG_MULTI_SZ=7)
-    monkeypatch.setattr(proxy_master, 'winreg', registry)
+    monkeypatch.setattr(hosts_file_module, 'winreg', registry)
     pending_entries = cast(
         'Callable[[object], list[str] | None]',
-        vars(proxy_master)['_pending_rename_entries'],
+        vars(hosts_file_module)['_pending_rename_entries'],
     )
 
     response: tuple[object, int] = (['source', 'target'], 7)
@@ -85,14 +86,14 @@ def test_hosts_direct_write_does_not_run_atomic_fallback(
 ) -> None:
     hosts_file = tmp_path / 'hosts'
     hosts_file.write_text('old', encoding='utf-8')
-    monkeypatch.setattr(proxy_master, 'HOSTS_FILE', hosts_file)
+    monkeypatch.setattr(hosts_file_module, 'HOSTS_FILE', hosts_file)
 
     def fail_atomic_replace(_content: str) -> Never:
         msg = 'atomic fallback ran after a successful direct write'
         raise AssertionError(msg)
 
-    monkeypatch.setattr(proxy_master, '_atomic_replace_hosts_file', fail_atomic_replace)
-    write_hosts = cast('Callable[[str], None]', vars(proxy_master)['_write_hosts_file'])
+    monkeypatch.setattr(hosts_file_module, '_atomic_replace_hosts_file', fail_atomic_replace)
+    write_hosts = cast('Callable[[str], None]', vars(hosts_file_module)['_write_hosts_file'])
 
     write_hosts('new')
 

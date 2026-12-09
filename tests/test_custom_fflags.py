@@ -13,6 +13,7 @@ from fleasion.proxy.http.message import HttpHead
 from fleasion.proxy.http.responses import modified_response
 from fleasion.proxy.roblox_hosts import BASE_INTERCEPT_HOSTS, CUSTOM_FFLAGS_INTERCEPT_HOSTS
 from fleasion.proxy import master as proxy_master
+from fleasion.proxy.system import host_os
 from fleasion.proxy.asset_trace import AssetTrace
 from fleasion.proxy.client_settings_cache import (
     ClientSettingsLocalCache,
@@ -1382,7 +1383,7 @@ def test_dcz_round_trip_uses_the_client_dictionary_and_extracts_its_hash() -> No
 def test_windows_custom_fflags_intercept_clientsettings_before_player_starts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(proxy_master, 'IS_WINDOWS', True)
+    monkeypatch.setattr(host_os, 'IS_WINDOWS', True)
 
     proxy = _TestProxyMaster.__new__(_TestProxyMaster)
     settings: dict[str, object] = {}

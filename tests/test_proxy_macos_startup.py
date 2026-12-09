@@ -18,9 +18,19 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 
 import fleasion.proxy.master as proxy_master
+from fleasion.proxy.system import dns
+from fleasion.proxy.system import host_os
+from fleasion.proxy.system import hosts_file as hosts_file_module
+from fleasion.proxy.system import hosts_watchdog
+from fleasion.proxy.system import processes
+from fleasion.proxy.startup import proxy_certs
+from fleasion.proxy.system import roblox_ca
+from fleasion.proxy.system import roblox_installs
+from fleasion.proxy.startup import self_tests
+from fleasion.proxy.system import trust_store
 from fleasion.proxy.inspection.traffic import TrafficInspector
 from fleasion.config.manager import ConfigManager
-from fleasion.utils import linux_proxy_helper, macos_proxy_helper, platform_macos
+from fleasion.utils import linux_proxy_helper, log_buffer, macos_proxy_helper, platform_macos
 
 pytestmark = pytest.mark.skipif(sys.platform == 'win32', reason='Linux/macOS proxy startup tests')
 
@@ -173,7 +183,7 @@ def test_linux_proxy_constructor_recovers_stale_flatpak_env_override(
         def set_enabled(self, _enabled: object) -> None:
             pass
 
-    monkeypatch.setattr(proxy_master, 'IS_LINUX', True)
+    monkeypatch.setattr(host_os, 'IS_LINUX', True)
     monkeypatch.setattr(proxy_master, 'CacheManager', CacheManagerStub)
     monkeypatch.setattr(proxy_master, 'CacheScraper', CacheScraperStub)
     monkeypatch.setattr(
@@ -185,7 +195,7 @@ def test_linux_proxy_constructor_recovers_stale_flatpak_env_override(
         _callback1_kwargs(lambda _config_manager, **_kwargs: object()),
     )
     monkeypatch.setattr(
-        proxy_master, '_selected_linux_client_installation', _callback0(lambda: None)
+        roblox_installs, 'selected_linux_client_installation', _callback0(lambda: None)
     )
     monkeypatch.setattr(
         'fleasion.utils.platform_linux.recover_stale_linux_client_env_proxy_override',
@@ -237,7 +247,7 @@ def test_linux_proxy_stop_clears_exact_owned_flatpak_env_override(
     setattr(proxy, '_thread', None)
     setattr(proxy, '_texture_stripper', None)
 
-    monkeypatch.setattr(proxy_master, 'IS_LINUX', True)
+    monkeypatch.setattr(host_os, 'IS_LINUX', True)
 
     def clear_override(*, client_key: str) -> bool:
         calls.append(client_key)
@@ -264,25 +274,21 @@ def test_linux_resource_discovery_keeps_saved_resource_dirs(
     discovered = tmp_path / 'discovered'
     saved = tmp_path / 'saved'
     persisted: list[list[Path]] = []
-    monkeypatch.setattr(proxy_master, 'IS_MACOS', False)
-    monkeypatch.setattr(proxy_master, 'IS_LINUX', True)
+    monkeypatch.setattr(host_os, 'IS_MACOS', False)
+    monkeypatch.setattr(host_os, 'IS_LINUX', True)
     monkeypatch.setattr(
         platform_linux,
         'find_roblox_resource_dirs',
         _callback_kwargs(lambda **_kwargs: [discovered]),
     )
-    monkeypatch.setattr(proxy_master, 'load_saved_roblox_dirs', _callback0(lambda: [saved]))
+    monkeypatch.setattr(roblox_installs, 'load_saved_roblox_dirs', _callback0(lambda: [saved]))
 
     def save_dirs(paths: Iterable[Path]) -> None:
         persisted.append(list(paths))
 
-    monkeypatch.setattr(
-        proxy_master,
-        'save_saved_roblox_dirs',
-        save_dirs,
-    )
+    monkeypatch.setattr(roblox_installs, 'save_saved_roblox_dirs', save_dirs)
 
-    assert getattr(proxy_master, '_find_roblox_dirs')() == [discovered, saved]
+    assert roblox_installs.find_roblox_dirs() == [discovered, saved]
     assert persisted == [[discovered, saved]]
 
 
@@ -309,16 +315,12 @@ def test_privileged_relay_tls_self_test_retries_representative_host(
     async def no_sleep(_delay: object) -> None:
         return None
 
-    monkeypatch.setattr(proxy_master, '_tls_self_test_result', fake_result)
+    monkeypatch.setattr(self_tests, 'tls_self_test_result', fake_result)
     monkeypatch.setattr(proxy_master.asyncio, 'sleep', no_sleep)
-    monkeypatch.setattr(
-        proxy_master,
-        'log_buffer',
-        SimpleNamespace(log=_collect_log(logs)),
-    )
+    monkeypatch.setattr(log_buffer, 'log', _collect_log(logs))
 
     ok, failures = asyncio.run(
-        getattr(proxy_master, '_run_privileged_relay_tls_self_test')(
+        self_tests.run_privileged_relay_tls_self_test(
             hosts,
             Path('ca.crt'),
             443,
@@ -359,16 +361,12 @@ def test_privileged_relay_tls_self_test_runs_full_validation_after_recovery(
     async def no_sleep(_delay: object) -> None:
         return None
 
-    monkeypatch.setattr(proxy_master, '_tls_self_test_result', fake_result)
+    monkeypatch.setattr(self_tests, 'tls_self_test_result', fake_result)
     monkeypatch.setattr(proxy_master.asyncio, 'sleep', no_sleep)
-    monkeypatch.setattr(
-        proxy_master,
-        'log_buffer',
-        SimpleNamespace(log=_ignore_log),
-    )
+    monkeypatch.setattr(log_buffer, 'log', _ignore_log)
 
     ok, failures = asyncio.run(
-        getattr(proxy_master, '_run_privileged_relay_tls_self_test')(
+        self_tests.run_privileged_relay_tls_self_test(
             hosts,
             Path('ca.crt'),
             443,
@@ -394,28 +392,23 @@ def test_proxy_ca_dir_falls_back_when_configured_dir_is_not_writable(
     checked: list[Path] = []
     logs: list[tuple[str, str]] = []
 
-    monkeypatch.setattr(proxy_master, 'PROXY_CA_DIR', configured)
-    monkeypatch.setattr(proxy_master, '_ACTIVE_PROXY_CA_DIR', configured)
-    monkeypatch.setattr(
-        proxy_master,
-        'log_buffer',
-        SimpleNamespace(log=_collect_log(logs)),
-    )
+    monkeypatch.setattr(proxy_certs, 'PROXY_CA_DIR', configured)
+    monkeypatch.setattr(proxy_certs, '_ACTIVE_PROXY_CA_DIR', configured)
+    monkeypatch.setattr(log_buffer, 'log', _collect_log(logs))
 
     def directory_is_writable(path: Path) -> bool:
         checked.append(path)
         return path == fallback
 
     monkeypatch.setattr(
-        proxy_master,
-        '_directory_is_writable',
+        proxy_certs, '_directory_is_writable',
         directory_is_writable,
     )
 
-    selected = getattr(proxy_master, '_select_proxy_ca_dir')()
+    selected = proxy_certs.select_proxy_ca_dir()
 
     assert selected == fallback
-    assert getattr(proxy_master, '_current_proxy_ca_dir')() == fallback
+    assert proxy_certs.current_proxy_ca_dir() == fallback
     assert checked == [configured, fallback]
     assert logs == [
         (
@@ -463,8 +456,8 @@ def test_macos_proxy_start_blocks_when_ca_patch_verification_fails(
     for path in (ca_cert, ca_key, leaf_cert, leaf_key, *default_cert):
         path.write_text('x', encoding='utf-8')
 
-    monkeypatch.setattr(proxy_master, 'IS_MACOS', True)
-    monkeypatch.setattr(proxy_master, 'IS_WINDOWS', False)
+    monkeypatch.setattr(host_os, 'IS_MACOS', True)
+    monkeypatch.setattr(host_os, 'IS_WINDOWS', False)
     monkeypatch.setattr(macos_proxy_helper, 'helper_is_ready', _callback0(lambda: True))
     monkeypatch.setattr(proxy_master, 'generate_ca', _callback1(lambda _dir: (ca_cert, ca_key)))
     monkeypatch.setattr(
@@ -483,8 +476,7 @@ def test_macos_proxy_start_blocks_when_ca_patch_verification_fails(
         _callback1(lambda _path: '-----BEGIN CERTIFICATE-----\nCA\n-----END CERTIFICATE-----\n'),
     )
     monkeypatch.setattr(
-        proxy_master,
-        '_install_ca_into_roblox',
+        roblox_ca, 'install_ca_into_roblox',
         _callback1_kwargs(
             lambda _pem, **_kwargs: (
                 False,
@@ -493,13 +485,11 @@ def test_macos_proxy_start_blocks_when_ca_patch_verification_fails(
         ),
     )
     monkeypatch.setattr(
-        proxy_master,
-        '_add_hosts_entries',
+        hosts_file_module, 'add_hosts_entries',
         _callback_args_kwargs(lambda *args, **kwargs: hosts_calls.append('add') or True),
     )
     monkeypatch.setattr(
-        proxy_master,
-        '_remove_hosts_entries',
+        hosts_file_module, 'remove_hosts_entries',
         _callback_args_kwargs(lambda *args, **kwargs: hosts_calls.append('remove') or True),
     )
 
@@ -555,10 +545,10 @@ def test_macos_relay_failure_emits_health_diagnostics_before_hosts_write(
         relay_calls.append(None)
         return False, ['assetdelivery.roblox.com: SSLEOFError']
 
-    monkeypatch.setattr(proxy_master, 'IS_MACOS', True)
-    monkeypatch.setattr(proxy_master, 'IS_WINDOWS', False)
-    monkeypatch.setattr(proxy_master, 'IS_LINUX', False)
-    monkeypatch.setattr(proxy_master, '_use_linux_privileged_helper', _callback0(lambda: False))
+    monkeypatch.setattr(host_os, 'IS_MACOS', True)
+    monkeypatch.setattr(host_os, 'IS_WINDOWS', False)
+    monkeypatch.setattr(host_os, 'IS_LINUX', False)
+    monkeypatch.setattr(host_os, 'use_linux_privileged_helper', _callback0(lambda: False))
     monkeypatch.setattr(macos_proxy_helper, 'helper_is_ready', _callback0(lambda: True))
     monkeypatch.setattr(
         macos_proxy_helper,
@@ -599,29 +589,25 @@ def test_macos_relay_failure_emits_health_diagnostics_before_hosts_write(
     )
     monkeypatch.setattr(proxy_master, 'get_ca_pem', _callback1(lambda _path: 'ca'))
     monkeypatch.setattr(
-        proxy_master,
-        '_install_ca_into_roblox',
+        roblox_ca, 'install_ca_into_roblox',
         _callback1_kwargs(lambda _pem, **_kwargs: (True, dict[str, object]())),
     )
     monkeypatch.setattr(
-        proxy_master,
-        '_install_ca_into_macos_login_keychain',
+        trust_store, 'install_ca_into_macos_login_keychain',
         _callback2(lambda _path, _pem: (True, {'trusted': True, 'changed': False})),
     )
-    monkeypatch.setattr(proxy_master, '_other_proxy_owner_alive', _callback0(lambda: False))
-    monkeypatch.setattr(proxy_master, '_delete_watchdog_task', _callback0(lambda: None))
+    monkeypatch.setattr(processes, 'other_proxy_owner_alive', _callback0(lambda: False))
+    monkeypatch.setattr(hosts_watchdog, 'delete_watchdog_task', _callback0(lambda: None))
     monkeypatch.setattr(
-        proxy_master,
-        '_remove_hosts_entries',
+        hosts_file_module, 'remove_hosts_entries',
         _callback_args_kwargs(lambda *_args, **_kwargs: hosts_calls.append('remove') or True),
     )
     monkeypatch.setattr(
-        proxy_master,
-        '_add_hosts_entries',
+        hosts_file_module, 'add_hosts_entries',
         _callback_args_kwargs(lambda *_args, **_kwargs: hosts_calls.append('add') or True),
     )
-    monkeypatch.setattr(proxy_master, '_flush_dns', _callback0(lambda: None))
-    monkeypatch.setattr(proxy_master, '_resolve_real_endpoints', _callback1(lambda _hosts: {}))
+    monkeypatch.setattr(dns, 'flush_dns', _callback0(lambda: None))
+    monkeypatch.setattr(dns, 'resolve_real_endpoints', _callback1(lambda _hosts: {}))
     monkeypatch.setattr(
         proxy_master,
         'detect_windows_proxy',
@@ -637,13 +623,11 @@ def test_macos_relay_failure_emits_health_diagnostics_before_hosts_write(
     )
     monkeypatch.setattr(proxy_master, 'detected_http_proxy', _callback1(lambda _info: None))
     monkeypatch.setattr(
-        proxy_master,
-        '_run_tls_self_test',
+        self_tests, 'run_tls_self_test',
         _callback_args_kwargs(lambda *_args, **_kwargs: asyncio.sleep(0, result=True)),
     )
     monkeypatch.setattr(
-        proxy_master,
-        '_run_privileged_relay_tls_self_test',
+        self_tests, 'run_privileged_relay_tls_self_test',
         relay_failure,
     )
     monkeypatch.setattr(
@@ -714,7 +698,7 @@ def test_linux_roblox_ca_patch_reseeds_truncated_bundle_even_when_current_ca_exi
     ca_pem = _make_self_signed_ca_pem()
     other_ca = _make_self_signed_ca_pem(common_name='Other Root', organization='Other')
     ca_file.write_text(f'{other_ca}\n{ca_pem}', encoding='utf-8')
-    assert ca_file.stat().st_size < getattr(proxy_master, '_CACERT_MIN_HEALTHY_SIZE_BYTES')
+    assert ca_file.stat().st_size < vars(roblox_ca)['_CACERT_MIN_HEALTHY_SIZE_BYTES']
 
     mozilla_bundle = tmp_path / 'mozilla-cacert.pem'
     mozilla_bundle.write_text(
@@ -728,11 +712,10 @@ def test_linux_roblox_ca_patch_reseeds_truncated_bundle_even_when_current_ca_exi
         mozilla_bundle.read_text(encoding='utf-8') + ca_pem, encoding='utf-8'
     )
 
-    monkeypatch.setattr(proxy_master, 'IS_MACOS', False)
-    monkeypatch.setattr(proxy_master, 'IS_LINUX', True)
+    monkeypatch.setattr(host_os, 'IS_MACOS', False)
+    monkeypatch.setattr(host_os, 'IS_LINUX', True)
     monkeypatch.setattr(
-        proxy_master,
-        '_find_roblox_dirs',
+        roblox_installs, 'find_roblox_dirs',
         _callback_kwargs(lambda **_kwargs: [roblox_dir, healthy_dir]),
     )
     monkeypatch.setattr(
@@ -742,24 +725,22 @@ def test_linux_roblox_ca_patch_reseeds_truncated_bundle_even_when_current_ca_exi
             lambda: (_ for _ in ()).throw(AssertionError('should prefer local healthy bundle'))
         ),
     )
-    monkeypatch.setattr(
-        proxy_master,
-        'log_buffer',
-        SimpleNamespace(log=_collect_log(logs)),
-    )
+    monkeypatch.setattr(log_buffer, 'log', _collect_log(logs))
 
-    ok, details = getattr(proxy_master, '_install_ca_into_roblox')(ca_pem)
+    ok, details = roblox_ca.install_ca_into_roblox(ca_pem)
 
     patched_text = ca_file.read_text(encoding='utf-8')
+    verified = cast('list[dict[str, object]]', details['verified'])
+    patched = cast('list[dict[str, object]]', details['patched'])
     assert ok is True
-    assert details['verified'][0]['healthy'] is True
+    assert verified[0]['healthy'] is True
     assert patched_text.startswith('## Bundle of CA Root Certificates')
-    _, fleasion_count, current_count = getattr(proxy_master, '_analyze_and_strip_fleasion_cas')(
+    _, fleasion_count, current_count = vars(roblox_ca)['_analyze_and_strip_fleasion_cas'](
         patched_text, ca_pem
     )
     assert fleasion_count == 1
     assert current_count == 1
-    assert details['patched'][0] == {
+    assert patched[0] == {
         'resource_dir': str(roblox_dir),
         'ca_file': str(ca_file),
         'changed': True,
@@ -773,11 +754,11 @@ def test_linux_roblox_ca_patch_reseeds_truncated_bundle_even_when_current_ca_exi
 def test_windows_env_global_ca_failure_defers_to_resolved_launch_target(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(proxy_master, 'IS_WINDOWS', True)
-    assert getattr(proxy_master, '_env_proxy_global_ca_patch_failure_is_fatal')() is False
+    monkeypatch.setattr(host_os, 'IS_WINDOWS', True)
+    assert roblox_ca.env_proxy_global_ca_patch_failure_is_fatal() is False
 
-    monkeypatch.setattr(proxy_master, 'IS_WINDOWS', False)
-    assert getattr(proxy_master, '_env_proxy_global_ca_patch_failure_is_fatal')() is True
+    monkeypatch.setattr(host_os, 'IS_WINDOWS', False)
+    assert roblox_ca.env_proxy_global_ca_patch_failure_is_fatal() is True
 
 
 def test_windows_roblox_ca_patch_reseeds_fleasion_only_bundle(
@@ -797,18 +778,17 @@ def test_windows_roblox_ca_patch_reseeds_fleasion_only_bundle(
     ca_file.write_text(ca_pem, encoding='utf-8')
     healthy_ca_file.write_text(base_root + base_root_2 + ('# padding\n' * 600), encoding='utf-8')
 
-    pre_state = getattr(proxy_master, '_describe_cacert_state')(ca_file, ca_pem)
+    pre_state = vars(roblox_ca)['_describe_cacert_state'](ca_file, ca_pem)
     assert pre_state['healthy'] is False
     assert pre_state['health_reason'] == 'bundle_too_small'
     assert pre_state['total_certs'] == 1
     assert pre_state['current_fleasion_certs'] == 1
 
-    monkeypatch.setattr(proxy_master, 'IS_MACOS', False)
-    monkeypatch.setattr(proxy_master, 'IS_LINUX', False)
-    monkeypatch.setattr(proxy_master, 'IS_WINDOWS', True)
+    monkeypatch.setattr(host_os, 'IS_MACOS', False)
+    monkeypatch.setattr(host_os, 'IS_LINUX', False)
+    monkeypatch.setattr(host_os, 'IS_WINDOWS', True)
     monkeypatch.setattr(
-        proxy_master,
-        '_find_roblox_dirs',
+        roblox_installs, 'find_roblox_dirs',
         _callback_kwargs(lambda **_kwargs: [roblox_dir, healthy_dir]),
     )
     monkeypatch.setattr(
@@ -818,15 +798,11 @@ def test_windows_roblox_ca_patch_reseeds_fleasion_only_bundle(
             lambda: (_ for _ in ()).throw(AssertionError('should prefer local healthy bundle'))
         ),
     )
-    monkeypatch.setattr(
-        proxy_master,
-        'log_buffer',
-        SimpleNamespace(log=_collect_log(logs)),
-    )
+    monkeypatch.setattr(log_buffer, 'log', _collect_log(logs))
 
-    ok, details = getattr(proxy_master, '_install_ca_into_roblox')(ca_pem, include_studio=False)
+    ok, details = roblox_ca.install_ca_into_roblox(ca_pem, include_studio=False)
 
-    state = getattr(proxy_master, '_describe_cacert_state')(ca_file, ca_pem)
+    state = vars(roblox_ca)['_describe_cacert_state'](ca_file, ca_pem)
     assert ok is True
     assert state['healthy'] is True
     assert state['health_reason'] == 'healthy'
@@ -859,14 +835,14 @@ def test_windows_resolved_launch_target_reseeds_even_if_not_discovered_at_startu
     target_ca.write_text(ca_pem, encoding='utf-8')
     healthy_ca.write_text(base_root + base_root_2 + ('# padding\n' * 600), encoding='utf-8')
 
-    monkeypatch.setattr(proxy_master, 'IS_MACOS', False)
-    monkeypatch.setattr(proxy_master, 'IS_LINUX', False)
-    monkeypatch.setattr(proxy_master, 'IS_WINDOWS', True)
+    monkeypatch.setattr(host_os, 'IS_MACOS', False)
+    monkeypatch.setattr(host_os, 'IS_LINUX', False)
+    monkeypatch.setattr(host_os, 'IS_WINDOWS', True)
     monkeypatch.setenv('FLEASION_SPLICE', '0')  # Exercise legacy CA fallback explicitly
-    monkeypatch.setattr(proxy_master, '_current_proxy_ca_dir', _callback0(lambda: proxy_ca_dir))
-    monkeypatch.setattr(proxy_master, 'get_ca_pem', _callback1(lambda _path: ca_pem))
+    monkeypatch.setattr(proxy_certs, 'current_proxy_ca_dir', _callback0(lambda: proxy_ca_dir))
+    monkeypatch.setattr(roblox_ca, 'get_ca_pem', _callback1(lambda _path: ca_pem))
     monkeypatch.setattr(
-        proxy_master, '_find_roblox_dirs', _callback_kwargs(lambda **_kwargs: [healthy_dir])
+        roblox_installs, 'find_roblox_dirs', _callback_kwargs(lambda **_kwargs: [healthy_dir])
     )
     monkeypatch.setattr(
         certifi,
@@ -875,11 +851,11 @@ def test_windows_resolved_launch_target_reseeds_even_if_not_discovered_at_startu
             lambda: (_ for _ in ()).throw(AssertionError('should prefer local healthy bundle'))
         ),
     )
-    monkeypatch.setattr(proxy_master, 'log_buffer', SimpleNamespace(log=_constant_callback(None)))
+    monkeypatch.setattr(log_buffer, 'log', _constant_callback(None))
 
-    changed = proxy_master.check_and_patch_running_roblox_ca(target_dir / 'RobloxPlayerBeta.exe')
+    changed = roblox_ca.check_and_patch_running_roblox_ca(target_dir / 'RobloxPlayerBeta.exe')
 
-    state = getattr(proxy_master, '_describe_cacert_state')(target_ca, ca_pem)
+    state = vars(roblox_ca)['_describe_cacert_state'](target_ca, ca_pem)
     assert changed is True
     assert state['healthy'] is True
     assert state['current_fleasion_certs'] == 1
@@ -892,7 +868,7 @@ def test_direct_cacert_upsert_clears_read_only_before_write(tmp_path: Path) -> N
     ca_file.chmod(0o444)
     ca_pem = '-----BEGIN CERTIFICATE-----\nCURRENT\n-----END CERTIFICATE-----\n'
 
-    changed, fleasion_count, current_count = getattr(proxy_master, '_upsert_fleasion_ca_in_cacert')(
+    changed, fleasion_count, current_count = vars(roblox_ca)['_upsert_fleasion_ca_in_cacert'](
         ca_file, ca_pem
     )
 
@@ -921,17 +897,17 @@ def test_cacert_write_barrier_clear_removes_immutable_flags(
             self.mode = mode
 
     fake_path = FakePath()
-    monkeypatch.setattr(proxy_master.stat, 'UF_IMMUTABLE', 0b0001, raising=False)
-    monkeypatch.setattr(proxy_master.stat, 'UF_APPEND', 0b0010, raising=False)
-    monkeypatch.setattr(proxy_master.stat, 'SF_IMMUTABLE', 0b0100, raising=False)
-    monkeypatch.setattr(proxy_master.stat, 'SF_APPEND', 0b1000, raising=False)
+    monkeypatch.setattr(roblox_ca.stat, 'UF_IMMUTABLE', 0b0001, raising=False)
+    monkeypatch.setattr(roblox_ca.stat, 'UF_APPEND', 0b0010, raising=False)
+    monkeypatch.setattr(roblox_ca.stat, 'SF_IMMUTABLE', 0b0100, raising=False)
+    monkeypatch.setattr(roblox_ca.stat, 'SF_APPEND', 0b1000, raising=False)
 
     def record_chflags(path: object, flags: int) -> None:
         calls.append((path, flags))
 
-    monkeypatch.setattr(proxy_master.os, 'chflags', record_chflags, raising=False)
+    monkeypatch.setattr(roblox_ca.os, 'chflags', record_chflags, raising=False)
 
-    getattr(proxy_master, '_clear_cacert_write_barriers')(fake_path)
+    vars(roblox_ca)['_clear_cacert_write_barriers'](fake_path)
 
     assert calls == [(fake_path, 0)]
     assert fake_path.mode & stat.S_IWRITE
@@ -949,18 +925,14 @@ def test_cacert_seed_clears_read_only_before_copy(
     source.write_text('replacement bundle', encoding='utf-8')
     ca_file.chmod(0o444)
 
-    monkeypatch.setattr(proxy_master, 'IS_LINUX', True)
-    monkeypatch.setattr(proxy_master, 'IS_WINDOWS', False)
+    monkeypatch.setattr(host_os, 'IS_LINUX', True)
+    monkeypatch.setattr(host_os, 'IS_WINDOWS', False)
     monkeypatch.setattr(
-        proxy_master, '_healthy_cacert_source', _callback_args(lambda *_args: source)
+        roblox_ca, '_healthy_cacert_source', _callback_args(lambda *_args: source)
     )
-    monkeypatch.setattr(
-        proxy_master,
-        'log_buffer',
-        SimpleNamespace(log=_collect_log(logs)),
-    )
+    monkeypatch.setattr(log_buffer, 'log', _collect_log(logs))
 
-    seeded = getattr(proxy_master, '_seed_cacert_if_needed')(
+    seeded = vars(roblox_ca)['_seed_cacert_if_needed'](
         ca_file,
         {'exists': True, 'size': 9, 'total_certs': 0, 'error': ''},
         'asset_overlay',
@@ -1015,10 +987,10 @@ def test_linux_proxy_start_emits_read_only_hosts_error(
         'hosts': ['assetdelivery.roblox.com', 'gamejoin.roblox.com'],
     }
 
-    monkeypatch.setattr(proxy_master, 'IS_MACOS', False)
-    monkeypatch.setattr(proxy_master, 'IS_WINDOWS', False)
-    monkeypatch.setattr(proxy_master, 'IS_LINUX', True)
-    monkeypatch.setattr(proxy_master, '_use_linux_privileged_helper', _callback0(lambda: True))
+    monkeypatch.setattr(host_os, 'IS_MACOS', False)
+    monkeypatch.setattr(host_os, 'IS_WINDOWS', False)
+    monkeypatch.setattr(host_os, 'IS_LINUX', True)
+    monkeypatch.setattr(host_os, 'use_linux_privileged_helper', _callback0(lambda: True))
     monkeypatch.setattr(proxy_master, 'generate_ca', _callback1(lambda _dir: (ca_cert, ca_key)))
     monkeypatch.setattr(
         proxy_master,
@@ -1032,14 +1004,12 @@ def test_linux_proxy_start_emits_read_only_hosts_error(
     )
     monkeypatch.setattr(proxy_master, 'get_ca_pem', _callback1(lambda _path: 'ca'))
     monkeypatch.setattr(
-        proxy_master,
-        '_install_ca_into_roblox',
+        roblox_ca, 'install_ca_into_roblox',
         _callback1_kwargs(lambda _pem, **_kwargs: (True, dict[str, object]())),
     )
-    monkeypatch.setattr(proxy_master, '_resolve_real_endpoints', _callback1(lambda _hosts: {}))
+    monkeypatch.setattr(dns, 'resolve_real_endpoints', _callback1(lambda _hosts: {}))
     monkeypatch.setattr(
-        proxy_master,
-        '_run_tls_self_test',
+        self_tests, 'run_tls_self_test',
         _callback_args_kwargs(lambda *_args, **_kwargs: asyncio.sleep(0, result=True)),
     )
     monkeypatch.setattr(
@@ -1097,7 +1067,7 @@ def test_linux_proxy_start_emits_read_only_hosts_error(
 def test_linux_helper_does_not_intercept_profile_api_when_spoofer_disabled(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(proxy_master, '_use_linux_privileged_helper', _callback0(lambda: True))
+    monkeypatch.setattr(host_os, 'use_linux_privileged_helper', _callback0(lambda: True))
 
     proxy = proxy_master.ProxyMaster.__new__(proxy_master.ProxyMaster)
     setattr(proxy, 'config_manager', SimpleNamespace(settings={}))
@@ -1112,8 +1082,8 @@ def test_linux_custom_fflags_wait_for_sober_engine_bootstrap_window(
 ) -> None:
     from fleasion.utils import platform_linux
 
-    monkeypatch.setattr(proxy_master, 'IS_LINUX', True)
-    monkeypatch.setattr(proxy_master, 'IS_MACOS', False)
+    monkeypatch.setattr(host_os, 'IS_LINUX', True)
+    monkeypatch.setattr(host_os, 'IS_MACOS', False)
     monkeypatch.setattr(
         proxy_master.ProxyMaster,
         '_sober_boottime',
@@ -1164,9 +1134,9 @@ def test_sober_native_keylog_arms_first_request_without_engine_delay(
 
     # The test must not inherit the real Sober engine's uptime on Linux
     monkeypatch.setattr(platform_linux, 'linux_client_main_process', _callback1(lambda _i: None))
-    monkeypatch.setattr(proxy_master, 'IS_LINUX', True)
-    monkeypatch.setattr(proxy_master, 'IS_MACOS', False)
-    monkeypatch.setattr(proxy_master, 'IS_WINDOWS', False)
+    monkeypatch.setattr(host_os, 'IS_LINUX', True)
+    monkeypatch.setattr(host_os, 'IS_MACOS', False)
+    monkeypatch.setattr(host_os, 'IS_WINDOWS', False)
 
     proxy = proxy_master.ProxyMaster.__new__(proxy_master.ProxyMaster)
     setattr(proxy, 'config_manager', SimpleNamespace(settings={}))
@@ -1339,15 +1309,14 @@ def test_proxy_startup_self_tests_only_active_intercept_routes(
         self_test_hosts.append(set(hosts))
         return True
 
-    monkeypatch.setattr(proxy_master, 'IS_MACOS', False)
-    monkeypatch.setattr(proxy_master, 'IS_WINDOWS', False)
-    monkeypatch.setattr(proxy_master, 'IS_LINUX', True)
+    monkeypatch.setattr(host_os, 'IS_MACOS', False)
+    monkeypatch.setattr(host_os, 'IS_WINDOWS', False)
+    monkeypatch.setattr(host_os, 'IS_LINUX', True)
     monkeypatch.setattr(
-        proxy_master,
-        '_selected_linux_client_installation',
+        roblox_installs, 'selected_linux_client_installation',
         _callback0(lambda: SimpleNamespace(key='sober', display_name='Sober', client=SOBER_CLIENT)),
     )
-    monkeypatch.setattr(proxy_master, '_use_linux_privileged_helper', _callback0(lambda: False))
+    monkeypatch.setattr(host_os, 'use_linux_privileged_helper', _callback0(lambda: False))
     monkeypatch.setattr(proxy_master, 'generate_ca', _callback1(lambda _dir: (ca_cert, ca_key)))
     monkeypatch.setattr(
         proxy_master,
@@ -1361,22 +1330,21 @@ def test_proxy_startup_self_tests_only_active_intercept_routes(
     )
     monkeypatch.setattr(proxy_master, 'get_ca_pem', _callback1(lambda _path: 'ca'))
     monkeypatch.setattr(
-        proxy_master,
-        '_install_ca_into_roblox',
+        roblox_ca, 'install_ca_into_roblox',
         _callback1_kwargs(lambda _pem, **_kwargs: (True, dict[str, object]())),
     )
-    monkeypatch.setattr(proxy_master, '_other_proxy_owner_alive', _callback0(lambda: False))
+    monkeypatch.setattr(processes, 'other_proxy_owner_alive', _callback0(lambda: False))
     monkeypatch.setattr(
-        proxy_master, '_remove_hosts_entries', _callback_args_kwargs(lambda *_args, **_kwargs: True)
+        hosts_file_module, 'remove_hosts_entries', _callback_args_kwargs(lambda *_args, **_kwargs: True)
     )
     monkeypatch.setattr(
-        proxy_master, '_add_hosts_entries', _callback_args_kwargs(lambda *_args, **_kwargs: True)
+        hosts_file_module, 'add_hosts_entries', _callback_args_kwargs(lambda *_args, **_kwargs: True)
     )
     monkeypatch.setattr(
-        proxy_master, '_verify_hosts_entries', _callback_args_kwargs(lambda *_args, **_kwargs: True)
+        hosts_file_module, 'verify_hosts_entries', _callback_args_kwargs(lambda *_args, **_kwargs: True)
     )
-    monkeypatch.setattr(proxy_master, '_flush_dns', _callback0(lambda: None))
-    monkeypatch.setattr(proxy_master, '_resolve_real_endpoints', _callback1(lambda _hosts: {}))
+    monkeypatch.setattr(dns, 'flush_dns', _callback0(lambda: None))
+    monkeypatch.setattr(dns, 'resolve_real_endpoints', _callback1(lambda _hosts: {}))
     monkeypatch.setattr(
         proxy_master,
         'detect_windows_proxy',
@@ -1399,7 +1367,7 @@ def test_proxy_startup_self_tests_only_active_intercept_routes(
     monkeypatch.setattr(
         proxy_master, 'FleasionProxy', _callback_kwargs(lambda **_kwargs: _ProxyStub())
     )
-    monkeypatch.setattr(proxy_master, '_run_tls_self_test', tls_self_test)
+    monkeypatch.setattr(self_tests, 'run_tls_self_test', tls_self_test)
     monkeypatch.setattr(proxy_master.ProxyMaster, '_start_watchdog', _callback1(lambda _self: None))
     monkeypatch.setattr(
         proxy_master.ProxyMaster,
@@ -1410,11 +1378,7 @@ def test_proxy_startup_self_tests_only_active_intercept_routes(
         'fleasion.utils.platform_linux.set_linux_client_env_proxy_override',
         _collect_env_overrides(override_calls),
     )
-    monkeypatch.setattr(
-        proxy_master,
-        'log_buffer',
-        SimpleNamespace(log=_collect_log(logs)),
-    )
+    monkeypatch.setattr(log_buffer, 'log', _collect_log(logs))
 
     proxy = proxy_master.ProxyMaster.__new__(proxy_master.ProxyMaster)
     setattr(
@@ -1486,13 +1450,9 @@ def test_linux_startup_treats_manual_profile_api_hosts_entry_as_active(
     )
     logs: list[tuple[str, str]] = []
 
-    monkeypatch.setattr(proxy_master, 'IS_LINUX', True)
-    monkeypatch.setattr(proxy_master, 'HOSTS_FILE', hosts_file)
-    monkeypatch.setattr(
-        proxy_master,
-        'log_buffer',
-        SimpleNamespace(log=_collect_log(logs)),
-    )
+    monkeypatch.setattr(host_os, 'IS_LINUX', True)
+    monkeypatch.setattr(hosts_file_module, 'HOSTS_FILE', hosts_file)
+    monkeypatch.setattr(log_buffer, 'log', _collect_log(logs))
 
     proxy = proxy_master.ProxyMaster.__new__(proxy_master.ProxyMaster)
     setattr(proxy, 'config_manager', SimpleNamespace(settings={}))
@@ -1512,12 +1472,8 @@ def test_linux_system_trust_unsupported_does_not_block_profile_api(
     ca.write_text('ca', encoding='utf-8')
     logs: list[tuple[str, str]] = []
 
-    monkeypatch.setattr(proxy_master, 'IS_LINUX', True)
-    monkeypatch.setattr(
-        proxy_master,
-        'log_buffer',
-        SimpleNamespace(log=_collect_log(logs)),
-    )
+    monkeypatch.setattr(host_os, 'IS_LINUX', True)
+    monkeypatch.setattr(log_buffer, 'log', _collect_log(logs))
     monkeypatch.setattr(
         linux_proxy_helper,
         'install_ca_into_linux_trust',
@@ -1531,7 +1487,7 @@ def test_linux_system_trust_unsupported_does_not_block_profile_api(
     )
 
     assert (
-        getattr(proxy_master, '_ensure_linux_system_trust_for_hosts')(
+        trust_store.ensure_linux_system_trust_for_hosts(
             set(proxy_master.USERNAME_SPOOFER_INTERCEPT_HOSTS),
             ca,
         )
@@ -1543,7 +1499,7 @@ def test_linux_system_trust_unsupported_does_not_block_profile_api(
 def test_linux_helper_intercepts_profile_api_when_spoofer_enabled(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(proxy_master, '_use_linux_privileged_helper', _callback0(lambda: True))
+    monkeypatch.setattr(host_os, 'use_linux_privileged_helper', _callback0(lambda: True))
 
     proxy = proxy_master.ProxyMaster.__new__(proxy_master.ProxyMaster)
     setattr(proxy, 'config_manager', SimpleNamespace(settings={}))
@@ -1583,10 +1539,9 @@ def test_linux_helper_refresh_requests_helper_update_without_direct_hosts_write(
         def set_intercept_hosts(self, hosts: Iterable[str]) -> None:
             self.intercept_hosts = set(hosts)
 
-    monkeypatch.setattr(proxy_master, '_use_linux_privileged_helper', _callback0(lambda: True))
+    monkeypatch.setattr(host_os, 'use_linux_privileged_helper', _callback0(lambda: True))
     monkeypatch.setattr(
-        proxy_master,
-        '_add_hosts_entries',
+        hosts_file_module, 'add_hosts_entries',
         _callback_args_kwargs(
             lambda *_args, **_kwargs: (_ for _ in ()).throw(
                 AssertionError('direct add should not run')
@@ -1594,8 +1549,7 @@ def test_linux_helper_refresh_requests_helper_update_without_direct_hosts_write(
         ),
     )
     monkeypatch.setattr(
-        proxy_master,
-        '_remove_hosts_entries',
+        hosts_file_module, 'remove_hosts_entries',
         _callback_args_kwargs(
             lambda *_args, **_kwargs: (_ for _ in ()).throw(
                 AssertionError('direct remove should not run')
@@ -1604,20 +1558,14 @@ def test_linux_helper_refresh_requests_helper_update_without_direct_hosts_write(
     )
     resolved_host_sets: list[set[str]] = []
     monkeypatch.setattr(
-        proxy_master,
-        '_resolve_real_endpoints',
+        dns, 'resolve_real_endpoints',
         _resolve_empty_endpoints(resolved_host_sets),
     )
     monkeypatch.setattr(
-        proxy_master,
-        '_ensure_linux_system_trust_for_hosts',
+        trust_store, 'ensure_linux_system_trust_for_hosts',
         _callback_args_kwargs(lambda *_args, **_kwargs: True),
     )
-    monkeypatch.setattr(
-        proxy_master,
-        'log_buffer',
-        SimpleNamespace(log=_collect_log(logs)),
-    )
+    monkeypatch.setattr(log_buffer, 'log', _collect_log(logs))
 
     from fleasion.utils import linux_proxy_helper
 
@@ -1682,13 +1630,12 @@ def test_linux_helper_custom_fflags_adds_only_clientsettings_endpoints(
         def set_intercept_hosts(self, hosts: Iterable[str]) -> None:
             self.intercept_hosts = set(hosts)
 
-    monkeypatch.setattr(proxy_master, '_use_linux_privileged_helper', _callback0(lambda: True))
+    monkeypatch.setattr(host_os, 'use_linux_privileged_helper', _callback0(lambda: True))
     monkeypatch.setattr(
-        proxy_master,
-        '_resolve_real_endpoints',
+        dns, 'resolve_real_endpoints',
         _resolve_empty_endpoints(resolved_host_sets),
     )
-    monkeypatch.setattr(proxy_master, 'log_buffer', SimpleNamespace(log=_constant_callback(None)))
+    monkeypatch.setattr(log_buffer, 'log', _constant_callback(None))
 
     from fleasion.utils import linux_proxy_helper
 
@@ -1740,11 +1687,7 @@ def test_intercept_configuration_log_distinguishes_tls_coverage_from_active_rout
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     logs: list[tuple[str, str]] = []
-    monkeypatch.setattr(
-        proxy_master,
-        'log_buffer',
-        SimpleNamespace(log=_collect_log(logs)),
-    )
+    monkeypatch.setattr(log_buffer, 'log', _collect_log(logs))
     proxy = proxy_master.ProxyMaster.__new__(proxy_master.ProxyMaster)
     setattr(
         proxy,
@@ -1779,18 +1722,13 @@ def test_linux_helper_refresh_skips_profile_api_when_webview_trust_fails(
     logs: list[tuple[str, str]] = []
     helper_updates: list[set[str]] = []
 
-    monkeypatch.setattr(proxy_master, 'IS_LINUX', True)
-    monkeypatch.setattr(proxy_master, '_use_linux_privileged_helper', _callback0(lambda: True))
+    monkeypatch.setattr(host_os, 'IS_LINUX', True)
+    monkeypatch.setattr(host_os, 'use_linux_privileged_helper', _callback0(lambda: True))
     monkeypatch.setattr(
-        proxy_master,
-        '_ensure_linux_system_trust_for_hosts',
+        trust_store, 'ensure_linux_system_trust_for_hosts',
         _callback_args_kwargs(lambda *_args, **_kwargs: False),
     )
-    monkeypatch.setattr(
-        proxy_master,
-        'log_buffer',
-        SimpleNamespace(log=_collect_log(logs)),
-    )
+    monkeypatch.setattr(log_buffer, 'log', _collect_log(logs))
 
     from fleasion.utils import linux_proxy_helper
 
@@ -1830,16 +1768,11 @@ def test_macos_studio_launch_skips_ca_patch(
     studio_exe.write_text('stub', encoding='utf-8')
     logs: list[tuple[str, str]] = []
 
-    monkeypatch.setattr(proxy_master, 'IS_MACOS', True)
-    monkeypatch.setattr(proxy_master, '_current_proxy_ca_dir', _callback0(lambda: ca_dir))
+    monkeypatch.setattr(host_os, 'IS_MACOS', True)
+    monkeypatch.setattr(proxy_certs, 'current_proxy_ca_dir', _callback0(lambda: ca_dir))
+    monkeypatch.setattr(log_buffer, 'log', _collect_log(logs))
     monkeypatch.setattr(
-        proxy_master,
-        'log_buffer',
-        SimpleNamespace(log=_collect_log(logs)),
-    )
-    monkeypatch.setattr(
-        proxy_master,
-        '_log_cacert_state',
+        roblox_ca, 'log_cacert_state',
         _callback_args_kwargs(
             lambda *args, **kwargs: (_ for _ in ()).throw(
                 AssertionError('should not inspect Studio certs')
@@ -1847,8 +1780,7 @@ def test_macos_studio_launch_skips_ca_patch(
         ),
     )
     monkeypatch.setattr(
-        proxy_master,
-        '_upsert_fleasion_ca_in_cacert',
+        roblox_ca, '_upsert_fleasion_ca_in_cacert',
         _callback_args_kwargs(
             lambda *args, **kwargs: (_ for _ in ()).throw(
                 AssertionError('should not patch Studio certs')
@@ -1856,7 +1788,7 @@ def test_macos_studio_launch_skips_ca_patch(
         ),
     )
 
-    assert proxy_master.check_and_patch_running_roblox_ca(studio_exe) is False
+    assert roblox_ca.check_and_patch_running_roblox_ca(studio_exe) is False
     assert any('Skipping macOS Roblox Studio CA patch' in message for _category, message in logs)
 
 
@@ -1902,10 +1834,10 @@ def test_macos_running_player_ca_repair_uses_direct_write_first(
             'failed': [],
         }
 
-    monkeypatch.setattr(proxy_master, 'IS_MACOS', True)
-    monkeypatch.setattr(proxy_master, 'IS_LINUX', False)
-    monkeypatch.setattr(proxy_master, '_is_admin', _callback0(lambda: False))
-    monkeypatch.setattr(proxy_master, '_current_proxy_ca_dir', _callback0(lambda: ca_dir))
+    monkeypatch.setattr(host_os, 'IS_MACOS', True)
+    monkeypatch.setattr(host_os, 'IS_LINUX', False)
+    monkeypatch.setattr(host_os, 'is_admin', _callback0(lambda: False))
+    monkeypatch.setattr(proxy_certs, 'current_proxy_ca_dir', _callback0(lambda: ca_dir))
     monkeypatch.setattr(
         proxy_master,
         'get_ca_pem',
@@ -1918,17 +1850,15 @@ def test_macos_running_player_ca_repair_uses_direct_write_first(
     monkeypatch.setattr(platform_macos, 'find_bootstrapper_restore_resource_dirs', _callback0(list))
     monkeypatch.setattr(macos_proxy_helper, 'helper_patch_ca', fake_helper_patch)
     monkeypatch.setattr(
-        proxy_master,
-        '_log_cacert_state',
+        roblox_ca, 'log_cacert_state',
         _callback_args_kwargs(lambda *_args, **_kwargs: states.pop(0)),
     )
     monkeypatch.setattr(
-        proxy_master,
-        '_upsert_fleasion_ca_in_cacert',
+        roblox_ca, '_upsert_fleasion_ca_in_cacert',
         _callback_args_kwargs(lambda *_args, **_kwargs: (True, 0, 0)),
     )
 
-    assert proxy_master.check_and_patch_running_roblox_ca(exe_path) is True
+    assert roblox_ca.check_and_patch_running_roblox_ca(exe_path) is True
     assert helper_calls == []
 
 
@@ -1964,10 +1894,10 @@ def test_macos_running_player_ca_repair_requests_full_strip_when_pre_read_fails(
             raise OSError(msg)
         return original_read_text(self, encoding=encoding, errors=errors, newline=newline)
 
-    monkeypatch.setattr(proxy_master, 'IS_MACOS', True)
-    monkeypatch.setattr(proxy_master, 'IS_LINUX', False)
-    monkeypatch.setattr(proxy_master, '_is_admin', _callback0(lambda: False))
-    monkeypatch.setattr(proxy_master, '_current_proxy_ca_dir', _callback0(lambda: ca_dir))
+    monkeypatch.setattr(host_os, 'IS_MACOS', True)
+    monkeypatch.setattr(host_os, 'IS_LINUX', False)
+    monkeypatch.setattr(host_os, 'is_admin', _callback0(lambda: False))
+    monkeypatch.setattr(proxy_certs, 'current_proxy_ca_dir', _callback0(lambda: ca_dir))
     monkeypatch.setattr(
         proxy_master,
         'get_ca_pem',
@@ -1980,7 +1910,7 @@ def test_macos_running_player_ca_repair_requests_full_strip_when_pre_read_fails(
     monkeypatch.setattr(proxy_master.Path, 'read_text', fake_read_text)
     monkeypatch.setattr(macos_proxy_helper, 'helper_patch_ca', fake_helper_patch)
 
-    request_ok, changed, details = getattr(proxy_master, '_patch_roblox_ca_with_macos_helper')(
+    request_ok, changed, details = vars(roblox_ca)['_patch_roblox_ca_with_macos_helper'](
         '-----BEGIN CERTIFICATE-----\nCA\n-----END CERTIFICATE-----\n',
         resources,
     )
@@ -2010,7 +1940,7 @@ def test_proxy_find_roblox_dirs_ignores_invalid_registry_key_and_keeps_scanning(
     software_key = _Key()
     valid_key = _Key()
     valid_dir = Path('C:/ValidRoblox')
-    valid_exe = str(valid_dir / proxy_master.ROBLOX_PROCESS)
+    valid_exe = str(valid_dir / roblox_installs.ROBLOX_PROCESS)
 
     def open_key(root: object, name: str) -> _Key:
         if root is fake_winreg.HKEY_CURRENT_USER and name == r'Software':
@@ -2032,25 +1962,25 @@ def test_proxy_find_roblox_dirs_ignores_invalid_registry_key_and_keeps_scanning(
 
     def query_value_ex(key: _Key, name: str) -> tuple[str, int]:
         if key is valid_key and name == 'PlayerPath':
-            return str(valid_dir / proxy_master.ROBLOX_PROCESS), fake_winreg.REG_SZ
+            return str(valid_dir / roblox_installs.ROBLOX_PROCESS), fake_winreg.REG_SZ
         raise OSError
 
     fake_winreg.OpenKey = open_key
     fake_winreg.EnumKey = enum_key
     fake_winreg.QueryValueEx = query_value_ex
 
-    monkeypatch.setattr(proxy_master, 'winreg', fake_winreg)
-    monkeypatch.setattr(proxy_master, 'IS_MACOS', False)
-    monkeypatch.setattr(proxy_master, 'IS_LINUX', False)
-    monkeypatch.setattr(proxy_master, 'LOCAL_APPDATA', tmp_path)
+    monkeypatch.setattr(roblox_installs, 'winreg', fake_winreg)
+    monkeypatch.setattr(host_os, 'IS_MACOS', False)
+    monkeypatch.setattr(host_os, 'IS_LINUX', False)
+    monkeypatch.setattr(roblox_installs, 'LOCAL_APPDATA', tmp_path)
 
     def isfile(value: object) -> bool:
         return value == valid_exe
 
-    monkeypatch.setattr(proxy_master.os.path, 'isfile', isfile)
-    monkeypatch.setattr(proxy_master, 'load_saved_roblox_dirs', _callback0(list))
-    monkeypatch.setattr(proxy_master, 'get_roblox_player_exe_path', _callback0(lambda: None))
-    monkeypatch.setattr(proxy_master, 'get_roblox_studio_exe_path', _callback0(lambda: None))
-    monkeypatch.setattr(proxy_master.log_buffer, 'log', _callback_args(lambda *_args: None))
+    monkeypatch.setattr(roblox_installs.os.path, 'isfile', isfile)
+    monkeypatch.setattr(roblox_installs, 'load_saved_roblox_dirs', _callback0(list))
+    monkeypatch.setattr(roblox_installs, 'get_roblox_player_exe_path', _callback0(lambda: None))
+    monkeypatch.setattr(roblox_installs, 'get_roblox_studio_exe_path', _callback0(lambda: None))
+    monkeypatch.setattr(log_buffer, 'log', _callback_args(lambda *_args: None))
 
-    assert getattr(proxy_master, '_find_roblox_dirs')() == [valid_dir]
+    assert roblox_installs.find_roblox_dirs() == [valid_dir]

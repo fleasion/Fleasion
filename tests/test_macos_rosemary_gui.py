@@ -15,6 +15,7 @@ from fleasion.config import manager as config_module
 from fleasion.gui import replacer_config as replacer_module
 from fleasion.gui.settings_tab import SettingsTab
 from fleasion.proxy import master as proxy_module
+from fleasion.proxy.system import host_os
 from fleasion.utils import macos_rosemary_gate
 from fleasion.gui.replacer_config import ReplacerConfigWindow
 from fleasion.localization import tr
@@ -92,7 +93,7 @@ def test_production_mac_proxy_remains_unstarted_before_managed_launch(
         config = config_module.ConfigManager()
         assert config.settings['proxy_features_enabled'] is True
         assert not config.macos_rosemary_enabled
-        macos.setattr(proxy_module, 'IS_MACOS', True)
+        macos.setattr(host_os, 'IS_MACOS', True)
         proxy = proxy_module.ProxyMaster.__new__(proxy_module.ProxyMaster)
         proxy.config_manager = config
         proxy.start()

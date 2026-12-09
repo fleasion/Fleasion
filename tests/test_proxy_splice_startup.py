@@ -13,6 +13,8 @@ import pytest
 
 from fleasion.proxy.master import ProxyMaster
 from fleasion.proxy.server import FleasionProxy
+from fleasion.proxy.startup import self_tests
+from fleasion.proxy.system import host_os, roblox_ca, roblox_installs
 from fleasion.proxy.upstream import UpstreamEndpoint
 
 if TYPE_CHECKING:
@@ -24,7 +26,6 @@ def test_direct_hosts_splice_probe_requires_upstream_tls_handshake(tmp_path: Pat
     """Hosts mode must not report ready based on its bare TCP listener alone."""
     import ssl
 
-    from fleasion.proxy import master
     from fleasion.utils.certs import generate_ca, generate_host_cert
 
     host = 'gamejoin.roblox.com'
@@ -58,14 +59,14 @@ def test_direct_hosts_splice_probe_requires_upstream_tls_handshake(tmp_path: Pat
         )
         try:
             await proxy.start()
-            ok, failures = await master._splice_connect_probe_result(
+            ok, failures = await self_tests.splice_connect_probe_result(
                 {host}, proxy.port, explicit_proxy=False
             )
             assert ok, failures
             assert names == [host]
             listener.close()
             await listener.wait_closed()
-            ok, failures = await master._splice_connect_probe_result(
+            ok, failures = await self_tests.splice_connect_probe_result(
                 {host}, proxy.port, explicit_proxy=False
             )
             assert not ok
@@ -145,7 +146,6 @@ def test_splice_startup_checks_real_connect_route_without_synthetic_tls() -> Non
 
 
 def test_splice_transport_probe_reports_bad_connect_response() -> None:
-    import fleasion.proxy.master as master
 
     async def reject(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         await reader.readuntil(b'\r\n\r\n')
@@ -157,7 +157,7 @@ def test_splice_transport_probe_reports_bad_connect_response() -> None:
         listener = await asyncio.start_server(reject, '127.0.0.1', 0)
         port = listener.sockets[0].getsockname()[1]
         try:
-            ok, failures = await master._splice_connect_probe_result(
+            ok, failures = await self_tests.splice_connect_probe_result(
                 {'probe.test'}, port, explicit_proxy=True
             )
             assert not ok
@@ -175,9 +175,9 @@ def test_rosemary_splice_is_default_before_player_process_exists(
 ) -> None:
     import fleasion.proxy.master as master
 
-    monkeypatch.setattr(master, 'IS_WINDOWS', False)
-    monkeypatch.setattr(master, 'IS_MACOS', False)
-    monkeypatch.setattr(master, 'IS_LINUX', True)
+    monkeypatch.setattr(host_os, 'IS_WINDOWS', False)
+    monkeypatch.setattr(host_os, 'IS_MACOS', False)
+    monkeypatch.setattr(host_os, 'IS_LINUX', True)
     monkeypatch.delenv('FLEASION_SPLICE', raising=False)
     monkeypatch.delenv('FLEASION_SPLICE_BACKEND', raising=False)
     def no_active_target(_mode: str) -> bool:
@@ -203,9 +203,9 @@ def test_rosemary_splice_skips_all_legacy_ca_installation(
 ) -> None:
     import fleasion.proxy.master as master
 
-    monkeypatch.setattr(master, 'IS_WINDOWS', False)
-    monkeypatch.setattr(master, 'IS_MACOS', False)
-    monkeypatch.setattr(master, 'IS_LINUX', True)
+    monkeypatch.setattr(host_os, 'IS_WINDOWS', False)
+    monkeypatch.setattr(host_os, 'IS_MACOS', False)
+    monkeypatch.setattr(host_os, 'IS_LINUX', True)
     monkeypatch.delenv('FLEASION_SPLICE', raising=False)
 
     owner = master.ProxyMaster.__new__(master.ProxyMaster)
@@ -214,7 +214,7 @@ def test_rosemary_splice_skips_all_legacy_ca_installation(
     def unexpected(*_args: object, **_kwargs: object) -> None:
         raise AssertionError('Splice must not access a legacy CA installation path')
 
-    monkeypatch.setattr(master, '_install_ca_into_roblox', unexpected)
+    monkeypatch.setattr(roblox_ca, 'install_ca_into_roblox', unexpected)
     monkeypatch.setattr(master, 'get_ca_pem', unexpected)
     certificates: master._ProxyCertificateState = {  # pyright: ignore[reportPrivateUsage]
         'ca_cert_path': tmp_path / 'missing-ca.crt',
@@ -239,17 +239,16 @@ def test_rosemary_splice_skips_all_legacy_ca_installation(
 def test_rosemary_running_cert_patch_guard_respects_explicit_legacy_opt_out(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import fleasion.proxy.master as master
     from types import SimpleNamespace
 
-    monkeypatch.setattr(master, 'IS_WINDOWS', False)
-    monkeypatch.setattr(master, 'IS_MACOS', False)
-    monkeypatch.setattr(master, 'IS_LINUX', True)
+    monkeypatch.setattr(host_os, 'IS_WINDOWS', False)
+    monkeypatch.setattr(host_os, 'IS_MACOS', False)
+    monkeypatch.setattr(host_os, 'IS_LINUX', True)
     monkeypatch.setattr(
-        master, '_selected_linux_client_installation',
+        roblox_installs, 'selected_linux_client_installation',
         lambda: SimpleNamespace(key='rosemary')
     )
     monkeypatch.delenv('FLEASION_SPLICE', raising=False)
-    assert master._splice_ca_patch_unneeded()
+    assert roblox_ca._splice_ca_patch_unneeded()
     monkeypatch.setenv('FLEASION_SPLICE', '0')
-    assert not master._splice_ca_patch_unneeded()
+    assert not roblox_ca._splice_ca_patch_unneeded()

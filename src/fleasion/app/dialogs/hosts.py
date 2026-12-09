@@ -22,12 +22,13 @@ from fleasion.app.error_details import (
 )
 from fleasion.app.repairs import run_privileged_hosts_cleanup
 from fleasion.localization import tr
+from fleasion.proxy.roblox_hosts import INTERCEPT_HOSTS
 from fleasion.utils import (
     APP_DISCORD,
     log_buffer,
     open_folder,
 )
-lazy from fleasion.proxy import master as proxy_master
+lazy from fleasion.proxy.system import hosts_file, processes
 
 if TYPE_CHECKING:
     from fleasion.app.compatibility import VoidCallback
@@ -93,11 +94,11 @@ def show_oversized_hosts_file_dialog(
             msg.hide()
 
         if repaired:
-            repaired_size = proxy_master.hosts_file_size()
+            repaired_size = hosts_file.hosts_file_size()
             if (
                 repaired_size is not None
                 and repaired_size <= limit
-                and not proxy_master.has_stale_hosts_entries()
+                and not hosts_file.has_stale_hosts_entries()
             ):
                 log_buffer.log('Hosts', 'Verified oversized hosts file was repaired successfully')
                 if on_repaired is not None:
@@ -153,16 +154,16 @@ def show_hosts_capacity_dialog(details: ErrorDetails) -> None:
 
 def show_env_proxy_stale_hosts_dialog() -> bool:
     """Offer a one-shot privileged repair for oversized or stale Env Proxy hosts entries."""
-    if proxy_master.other_proxy_owner_alive():
+    if processes.other_proxy_owner_alive():
         log_buffer.log(
             'Hosts',
             'Skipped Env Proxy stale hosts prompt because another proxy owns the hosts file',
         )
         return True
     oversized_details: ErrorDetails = {}
-    if proxy_master.hosts_file_is_oversized(oversized_details):
+    if hosts_file.hosts_file_is_oversized(oversized_details):
         return show_oversized_hosts_file_dialog(oversized_details)
-    if not proxy_master.has_stale_hosts_entries(set(proxy_master.INTERCEPT_HOSTS)):
+    if not hosts_file.has_stale_hosts_entries(set(INTERCEPT_HOSTS)):
         return True
 
     parent = visible_parent_widget()
@@ -202,7 +203,7 @@ def show_env_proxy_stale_hosts_dialog() -> bool:
         msg.hide()
 
     if repaired:
-        if not proxy_master.has_stale_hosts_entries(set(proxy_master.INTERCEPT_HOSTS)):
+        if not hosts_file.has_stale_hosts_entries(set(INTERCEPT_HOSTS)):
             log_buffer.log('Hosts', 'Verified stale Env Proxy hosts entries were removed')
             return True
         detail = tr('app.hosts.stale.cleanup_still_present')

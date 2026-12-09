@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 from PySide6.QtCore import QObject, Signal, Slot
 
 from fleasion.app.qt_runtime import linux_gui_dependency_packages
-from fleasion.proxy.master import find_roblox_dirs
+from fleasion.proxy.system.roblox_installs import find_roblox_dirs
 from fleasion.utils.autostart import sync_autostart
 from fleasion.utils.desktop_integration import sync_desktop_integration
 from fleasion.utils.fflag_resolution import warm_known_names

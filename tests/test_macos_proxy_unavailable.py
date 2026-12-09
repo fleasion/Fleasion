@@ -19,6 +19,7 @@ from fleasion.config import manager as config_module
 from fleasion.gui.settings_tab import SettingsTab
 from fleasion.localization import tr
 from fleasion.proxy import master as proxy_module
+from fleasion.proxy.system import host_os
 from fleasion.proxy import splice_keys
 from fleasion.utils import macos_rosemary_gate
 from fleasion.utils import macos_rosemary_launcher as managed_launcher
@@ -67,7 +68,7 @@ def test_macos_proxy_cannot_be_enabled_even_with_stale_settings(
 
 def test_macos_proxy_master_does_not_start(monkeypatch: pytest.MonkeyPatch) -> None:
     proxy = proxy_module.ProxyMaster.__new__(proxy_module.ProxyMaster)
-    monkeypatch.setattr(proxy_module, 'IS_MACOS', True)
+    monkeypatch.setattr(host_os, 'IS_MACOS', True)
 
     proxy.start()
 
@@ -200,7 +201,7 @@ def test_dormant_macos_proxy_rejects_direct_stale_opt_in(
     from types import SimpleNamespace
 
     assert macos_rosemary_gate.MACOS_ROSEMARY_AVAILABLE is False
-    monkeypatch.setattr(proxy_module, 'IS_MACOS', True)
+    monkeypatch.setattr(host_os, 'IS_MACOS', True)
     proxy = proxy_module.ProxyMaster.__new__(proxy_module.ProxyMaster)
     proxy.config_manager = cast('object', SimpleNamespace(macos_rosemary_enabled=True))
     proxy.start()

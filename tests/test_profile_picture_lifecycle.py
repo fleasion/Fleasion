@@ -11,6 +11,7 @@ import pytest
 
 from fleasion.proxy.flow import FlowResponse, ProxyFlow
 from fleasion.proxy import master as proxy_module
+from fleasion.proxy.system import host_os
 from fleasion.proxy.addons.profile_picture_spoofer import (
     PFP_ROUTE_HOST,
     ProfilePictureSpoofer,
@@ -65,7 +66,7 @@ def _thumbnail_for(user_id: int) -> ProxyFlow:
 def test_selected_me_identity_survives_proxy_stop_and_start(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(proxy_module, 'IS_MACOS', False)
+    monkeypatch.setattr(host_os, 'IS_MACOS', False)
     spoofer = ProfilePictureSpoofer()
     spoofer.set_entries(
         [{'enabled': True, 'target': 'me', 'image_url': 'https://example.com/profile.png'}]
@@ -95,7 +96,7 @@ def test_advertised_local_image_survives_proxy_restart_but_not_final_exit(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(proxy_module, 'IS_MACOS', False)
+    monkeypatch.setattr(host_os, 'IS_MACOS', False)
     file = tmp_path / 'picture.png'
     file.write_bytes(b'png')
     url = register_local_image(file)

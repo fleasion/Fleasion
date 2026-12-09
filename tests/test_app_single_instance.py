@@ -28,6 +28,7 @@ from fleasion.app import roblox_launch as roblox_launch_module
 from fleasion.app import single_instance as single_instance_module
 from fleasion.app import process_control as process_control_module
 from fleasion.app import roblox_monitor as roblox_monitor_module
+from fleasion.proxy.system import hosts_file, processes
 from fleasion.utils import macos_proxy_helper
 
 
@@ -1366,7 +1367,6 @@ def test_privileged_hosts_cleanup_classifies_still_active_timeout(
 
 
 def test_elevated_hosts_cleanup_reports_write_failure(monkeypatch: pytest.MonkeyPatch) -> None:
-    from fleasion.proxy import master as proxy_master
 
     monkeypatch.setattr(repairs_module, 'is_admin', lambda: True)
 
@@ -1374,7 +1374,7 @@ def test_elevated_hosts_cleanup_reports_write_failure(monkeypatch: pytest.Monkey
         error_details['error'] = 'access denied by host protection'
         return False
 
-    monkeypatch.setattr(proxy_master, '_remove_hosts_entries', _remove)
+    monkeypatch.setattr(hosts_file, 'remove_hosts_entries', _remove)
 
     assert _cleanup_hosts_once() == _HOSTS_CLEANUP_WRITE_FAILED_EXIT
 
@@ -1382,12 +1382,10 @@ def test_elevated_hosts_cleanup_reports_write_failure(monkeypatch: pytest.Monkey
 def test_elevated_hosts_cleanup_reports_unexpected_exception(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from fleasion.proxy import master as proxy_master
 
     monkeypatch.setattr(repairs_module, 'is_admin', lambda: True)
     monkeypatch.setattr(
-        proxy_master,
-        '_remove_hosts_entries',
+        hosts_file, 'remove_hosts_entries',
         _args_kwargs_callback(
             lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError('boom'))
         ),
@@ -1397,17 +1395,16 @@ def test_elevated_hosts_cleanup_reports_unexpected_exception(
 
 
 def test_stale_env_hosts_dialog_runs_privileged_repair(monkeypatch: pytest.MonkeyPatch) -> None:
-    from fleasion.proxy import master as proxy_master
 
     # A live Fleasion instance in the developer's session must not redirect
     # this isolated dialog test into the unrelated proxy-owner guard.
-    monkeypatch.setattr(proxy_master, 'other_proxy_owner_alive', lambda: False)
+    monkeypatch.setattr(processes, 'other_proxy_owner_alive', lambda: False)
     stale = iter([True, False])
     calls: list[tuple[_VisibleOwner, bool]] = []
     monkeypatch.setattr(
-        proxy_master, 'has_stale_hosts_entries', _object_callback(lambda _hosts: next(stale))
+        hosts_file, 'has_stale_hosts_entries', _object_callback(lambda _hosts: next(stale))
     )
-    monkeypatch.setattr(proxy_master, 'INTERCEPT_HOSTS', frozenset({'assetdelivery.roblox.com'}))
+    monkeypatch.setattr(dialogs_hosts_module, 'INTERCEPT_HOSTS', frozenset({'assetdelivery.roblox.com'}))
     monkeypatch.setattr(dialogs_hosts_module, 'visible_parent_widget', lambda: None)
     monkeypatch.setattr(
         dialogs_hosts_module, 'run_privileged_hosts_cleanup',

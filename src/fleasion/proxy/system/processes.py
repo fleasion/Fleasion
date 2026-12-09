@@ -1,0 +1,304 @@
+"""Processes the proxy needs to know about: its owner, and what holds a port."""
+
+from __future__ import annotations
+
+import contextlib
+import csv
+import ctypes
+import ipaddress
+import json
+import os
+import re
+import shlex
+import subprocess
+from pathlib import Path
+from typing import TypedDict, cast
+
+from fleasion.utils.json_types import is_object_dict
+
+from . import host_os
+
+_UNSPECIFIED_IPV4 = str(ipaddress.IPv4Address(0))
+
+
+class _PortListener(TypedDict):
+    pid: int
+    process_name: str
+    local_address: str
+
+
+# Tracks which elevated Fleasion PID currently owns the proxy/hosts/watchdog.
+# Other instances check this on startup to avoid disturbing a live proxy.
+PROXY_OWNER_PID_FILE = host_os.PLATFORM_TEMP_DIR / 'fleasion_proxy_owner.pid'
+
+
+#
+# Proxy owner
+#
+
+
+def _pid_is_alive(pid: int) -> bool:
+    """Return True if the process with *pid* is still running."""
+    if not host_os.IS_WINDOWS:
+        try:
+            os.kill(pid, 0)
+        except OSError:
+            return False
+        else:
+            return True
+
+    process_query_limited_information = 0x1000
+    still_active = 259
+    inherit_handle = False
+    handle = host_os.windows_ctypes.windll.kernel32.OpenProcess(
+        process_query_limited_information,
+        inherit_handle,
+        pid,
+    )
+    if not handle:
+        return False
+    try:
+        code = ctypes.c_ulong(0)
+        host_os.windows_ctypes.windll.kernel32.GetExitCodeProcess(handle, ctypes.byref(code))
+        return code.value == still_active
+    finally:
+        host_os.windows_ctypes.windll.kernel32.CloseHandle(handle)
+
+
+def other_proxy_owner_alive() -> bool:
+    """Return True if another elevated Fleasion instance currently owns the proxy.
+
+    Checked at startup so we never delete another instance's watchdog or
+    hosts entries while it is still running.
+    """
+    try:
+        pid = int(PROXY_OWNER_PID_FILE.read_text().strip())
+        return pid != os.getpid() and _pid_is_alive(pid)
+    except OSError, ValueError:
+        return False
+
+
+#
+# Port listeners
+#
+
+
+def extract_exe_from_command(command: str) -> Path | None:
+    """Extract an executable path from a registry shell/open command string."""
+    if not command:
+        return None
+
+    cmd = command.replace('\x00', '').strip()
+    if not cmd:
+        return None
+
+    match = re.match(r'(.+?\.exe)(?:["\s]|$)', cmd, re.IGNORECASE)
+    if match:
+        exe_path = match.group(1).strip('"')
+    else:
+        try:
+            parts = shlex.split(cmd, posix=False)
+        except ValueError:
+            parts = []
+        exe_path = parts[0].strip('"') if parts else cmd.split()[0]
+
+    if not exe_path:
+        return None
+    return Path(exe_path)
+
+
+def _get_process_name_from_pid(pid: int) -> str:
+    """Resolve a PID to process name using tasklist."""
+    try:
+        result = host_os.run_text_command(
+            ['tasklist', '/FI', f'PID eq {pid}', '/FO', 'CSV', '/NH'],
+            creationflags=host_os.windows_subprocess.CREATE_NO_WINDOW,
+            timeout=5,
+        )
+    except OSError, subprocess.SubprocessError:
+        return 'Unknown'
+
+    for raw_line in result.stdout.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if line.upper().startswith('INFO:'):
+            return 'Unknown'
+        with contextlib.suppress(csv.Error, StopIteration):
+            row = next(csv.reader([line]))
+            if row and row[0]:
+                return row[0].strip()
+    return 'Unknown'
+
+
+def _list_port_listeners_powershell(port: int) -> list[_PortListener]:
+    """Return listening process info for a TCP port via Get-NetTCPConnection."""
+    ps_cmd = (
+        f'$rows=Get-NetTCPConnection -State Listen -LocalPort {port} -ErrorAction SilentlyContinue | '
+        'ForEach-Object { '
+        '$p=Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue; '
+        '[PSCustomObject]@{ '
+        'LocalAddress=$_.LocalAddress; '
+        'PID=$_.OwningProcess; '
+        "ProcessName=$(if($p){$p.ProcessName}else{'Unknown'}) "
+        '} '
+        '}; '
+        'if($rows){$rows | ConvertTo-Json -Compress}'
+    )
+    try:
+        result = host_os.run_text_command(
+            ['powershell', '-NoProfile', '-Command', ps_cmd],
+            creationflags=host_os.windows_subprocess.CREATE_NO_WINDOW,
+            timeout=6,
+        )
+    except OSError, subprocess.SubprocessError:
+        return []
+
+    if result.returncode != 0:
+        return []
+
+    payload = (result.stdout or '').strip()
+    if not payload:
+        return []
+
+    try:
+        parsed = cast('object', json.loads(payload))
+    except json.JSONDecodeError:
+        return []
+
+    rows: list[object] = cast('list[object]', parsed) if isinstance(parsed, list) else [parsed]
+    listeners: list[_PortListener] = []
+    for row_value in rows:
+        if not is_object_dict(row_value):
+            continue
+        row = row_value
+        try:
+            pid = int(cast('int | str | bytes', row.get('PID', 0)))
+        except TypeError, ValueError:
+            pid = 0
+        if pid <= 0:
+            continue
+
+        process_name = str(row.get('ProcessName') or 'Unknown').strip() or 'Unknown'
+        local_address = (
+            str(row.get('LocalAddress') or _UNSPECIFIED_IPV4).strip() or _UNSPECIFIED_IPV4
+        )
+        listeners.append(
+            {
+                'pid': pid,
+                'process_name': process_name,
+                'local_address': local_address,
+            }
+        )
+    return listeners
+
+
+def _list_port_listeners_netstat(port: int) -> list[_PortListener]:
+    """Fallback listener lookup using netstat + tasklist."""
+    try:
+        result = host_os.run_text_command(
+            ['netstat', '-aon', '-p', 'tcp'],
+            creationflags=host_os.windows_subprocess.CREATE_NO_WINDOW,
+            timeout=6,
+        )
+    except OSError, subprocess.SubprocessError:
+        return []
+
+    listeners: list[_PortListener] = []
+    suffix = f':{port}'
+    for raw_line in result.stdout.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        parts = line.split()
+        if len(parts) < 5:
+            continue
+
+        proto, local_addr, _, state, pid_text = parts[:5]
+        if proto.upper() != 'TCP' or state.upper() != 'LISTENING':
+            continue
+        if not (local_addr.endswith((suffix, f']{suffix}'))):
+            continue
+
+        try:
+            pid = int(pid_text)
+        except ValueError:
+            continue
+
+        local_address = local_addr
+        if local_addr.startswith('['):
+            # [::]:443 -> [::]
+            local_address = local_addr.rsplit(']:', 1)[0] + ']'
+        elif ':' in local_addr:
+            # 0.0.0.0:443 -> 0.0.0.0
+            local_address = local_addr.rsplit(':', 1)[0]
+
+        listeners.append(
+            {
+                'pid': pid,
+                'process_name': _get_process_name_from_pid(pid),
+                'local_address': local_address,
+            }
+        )
+
+    return listeners
+
+
+def list_port_listeners(port: int) -> list[_PortListener]:
+    """Return unique listener records for a TCP port."""
+    if host_os.IS_MACOS or host_os.IS_LINUX:
+        try:
+            result = host_os.run_text_command(
+                ['lsof', '-nP', f'-iTCP:{port}', '-sTCP:LISTEN'],
+                timeout=6,
+            )
+        except OSError, subprocess.SubprocessError:
+            result = None
+
+        listeners: list[_PortListener] = []
+        if result is not None and result.returncode == 0:
+            for raw_line in result.stdout.splitlines()[1:]:
+                parts = raw_line.split()
+                if len(parts) < 9:
+                    continue
+                try:
+                    pid = int(parts[1])
+                except ValueError:
+                    continue
+                local_address = parts[8].rsplit('->', 1)[0]
+                if ':' in local_address:
+                    local_address = local_address.rsplit(':', 1)[0]
+                listeners.append(
+                    {
+                        'pid': pid,
+                        'process_name': parts[0],
+                        'local_address': local_address or _UNSPECIFIED_IPV4,
+                    }
+                )
+    else:
+        listeners = _list_port_listeners_powershell(port)
+        if not listeners:
+            listeners = _list_port_listeners_netstat(port)
+
+    unique: list[_PortListener] = []
+    seen: set[tuple[int, str, str]] = set()
+    for entry in listeners:
+        pid = int(entry.get('pid', 0) or 0)
+        process_name = str(entry.get('process_name') or 'Unknown').strip() or 'Unknown'
+        local_address = (
+            str(entry.get('local_address') or _UNSPECIFIED_IPV4).strip() or _UNSPECIFIED_IPV4
+        )
+        key = (pid, process_name.lower(), local_address)
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(
+            {
+                'pid': pid,
+                'process_name': process_name,
+                'local_address': local_address,
+            }
+        )
+
+    unique.sort(key=lambda x: (x['pid'], x['process_name'].lower(), x['local_address']))
+    return unique
