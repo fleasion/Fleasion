@@ -26,7 +26,7 @@ from .tls import upstream_context
 
 if TYPE_CHECKING:
     import ssl
-    from collections.abc import Callable, Mapping, Sequence
+    from collections.abc import Callable, Iterable, Mapping, Sequence
 
     from fleasion.proxy.upstream import (
         BaseUpstreamConnector,
@@ -176,7 +176,7 @@ class UpstreamPool:
     def set_endpoints(self, endpoints: Mapping[str, Sequence[UpstreamEndpoint | str]]) -> None:
         self._endpoints = normalize_endpoints(endpoints)
 
-    def endpoints_for_hosts(self, hosts: Sequence[str]) -> dict[str, list[UpstreamEndpoint]]:
+    def endpoints_for_hosts(self, hosts: Iterable[str]) -> dict[str, list[UpstreamEndpoint]]:
         """Return a copy of the resolved routes for *hosts*.
 
         These hosts cannot be resolved again through the OS while they point
@@ -258,7 +258,7 @@ class UpstreamPool:
 
         try:
             raw = await asyncio.to_thread(refresher, host)
-        except Exception as exc:  # ruff: ignore[blind-except]
+        except Exception as exc:  # ruff: ignore[blind-except] - The refresher is a pluggable callback
             log_buffer.log('Proxy', f'Runtime endpoint refresh failed for {host}: {exc}')
             return []
         refreshed = normalize_endpoints({host: raw}).get(host, [])

@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 from fleasion.proxy.addons.profile_picture_spoofer import PFP_MAX_IMAGE_BYTES, is_pfp_route
 from fleasion.proxy.addons.texture_stripper import is_synthetic_cdn_request
@@ -22,9 +22,8 @@ lazy from fleasion.utils import anim_converter
 from .base import SessionFeature
 
 if TYPE_CHECKING:
-    from fleasion.proxy.addons.texture_stripper import AnimRoute, CdnMatch, RequiredRig
+    from fleasion.proxy.addons.texture_stripper import CdnMatch, RequiredRig
     from fleasion.proxy.session.exchange import Exchange, UpstreamResponse
-    from fleasion.utils.replacement_filters import FilteredRoute
 
 # A batch still in flight may be about to publish the route for a CDN request
 _BATCH_WAIT_SECONDS = 0.6
@@ -94,16 +93,16 @@ class CdnReplacements(SessionFeature):
     async def _apply_request_route(
         self, exchange: Exchange, route: CdnMatch, *, managed: bool
     ) -> Verdict:
-        action, value = route
-        if action == 'local':
-            return await self._serve_local(exchange, cast('str', value), managed=managed)
-        if action == 'cdn':
-            self.proxy.asset_trace.response(self.host, exchange.path, 302, 0)
-            return await self.context.answer(redirect_response(cast('str', value)))
-
-        # Solid models, filtered routes and animations need the original response
-        self._route = route
-        return Verdict.FORWARD
+        match route:
+            case ('local', path):
+                return await self._serve_local(exchange, path, managed=managed)
+            case ('cdn', url):
+                self.proxy.asset_trace.response(self.host, exchange.path, 302, 0)
+                return await self.context.answer(redirect_response(url))
+            case _:
+                # Solid models, filtered routes and animations need the original response
+                self._route = route
+                return Verdict.FORWARD
 
     async def _wait_for_batch_route(self, path: str) -> CdnMatch | None:
         """Wait, bounded, for in-flight batches to publish a route for *path*.
@@ -230,47 +229,45 @@ class CdnReplacements(SessionFeature):
         """
         if route is None:
             return None
-        action, value = route
         stripper = self.proxy.texture_stripper
         url = f'https://{self.host}{exchange.path}'
+        match route:
+            case ('solid' | 'solid_v3' as action, obj_path):
+                plain = decompress_body(response.payload, response.headers)
+                injected = await self.context.run_blocking(
+                    stripper.process_solidmodel_response,
+                    plain,
+                    obj_path,
+                    url.partition('?')[0],
+                    action == 'solid_v3',
+                )
+                response.replace_payload(injected)
+                return None
 
-        if action in {'solid', 'solid_v3'}:
-            plain = decompress_body(response.payload, response.headers)
-            injected = await self.context.run_blocking(
-                stripper.process_solidmodel_response,
-                plain,
-                cast('str', value),
-                url.partition('?')[0],
-                action == 'solid_v3',
-            )
-            response.replace_payload(injected)
-            return None
+            case ('filtered', routes):
+                original = decompress_body(response.payload, response.headers)
+                chosen = await self.context.run_blocking(
+                    stripper.choose_filtered_route, routes, original, url
+                )
+                if chosen is not None and chosen.mode == 'cdn':
+                    response.redirect = redirect_response(chosen.value)
+                elif chosen is not None:
+                    # A missing replacement file keeps the original
+                    replacement = await self.context.run_blocking(read_local_bytes, chosen.value)
+                    if replacement:
+                        response.replace_payload(replacement)
+                return original
 
-        if action == 'filtered':
-            original = decompress_body(response.payload, response.headers)
-            chosen = await self.context.run_blocking(
-                stripper.choose_filtered_route,
-                cast('tuple[FilteredRoute, ...]', value),
-                original,
-                url,
-            )
-            if chosen is not None and chosen.mode == 'cdn':
-                response.redirect = redirect_response(chosen.value)
-            elif chosen is not None:
-                # A missing replacement file keeps the original
-                replacement = await self.context.run_blocking(read_local_bytes, chosen.value)
-                if replacement:
-                    response.replace_payload(replacement)
-            return original
+            case ('anim_rig', (replacement_path, required_rig)):
+                original = decompress_body(response.payload, response.headers)
+                matched = await self.context.run_blocking(
+                    self._rig_matched_animation, original, replacement_path, required_rig
+                )
+                response.replace_payload(matched)
+                return None
 
-        if action == 'anim_rig':
-            replacement_path, required_rig = cast('AnimRoute', value)
-            original = decompress_body(response.payload, response.headers)
-            matched = await self.context.run_blocking(
-                self._rig_matched_animation, original, replacement_path, required_rig
-            )
-            response.replace_payload(matched)
-        return None
+            case _:
+                return None
 
     def _rig_matched_animation(
         self, original: bytes, replacement_path: str, required_rig: RequiredRig = 'any'

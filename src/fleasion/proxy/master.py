@@ -30,9 +30,9 @@ import platform
 import ssl
 import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from functools import partial
-from typing import TYPE_CHECKING, TypedDict, TypeIs, cast
+from typing import TYPE_CHECKING, TypedDict, TypeIs
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -64,7 +64,7 @@ from fleasion.utils.certs import (
     generate_multi_host_cert,
     get_ca_pem,
 )
-from fleasion.utils.json_types import JsonObject, JsonValue, is_object_dict
+from fleasion.utils.json_types import JsonObject, JsonValue, as_object_list, is_object_dict
 lazy from fleasion.gui import json_viewer
 lazy from fleasion.utils import linux_proxy_helper, platform_linux
 lazy from libfleasion import keyscan
@@ -76,6 +76,7 @@ from .addons import (
     TextureStripper,
     UsernameSpoofer,
 )
+from .errors import run_isolated
 from .inspection.preview import rebuild_edited_message
 from .roblox_hosts import (
     ASSET_DELIVERY_HOST,
@@ -111,6 +112,9 @@ from .windows_proxy import detect_windows_proxy, detected_http_proxy
 logger = logging.getLogger(__name__)
 
 type _CancelCheck = Callable[[], bool]
+
+# Linux clients whose TLS keys the proxy can read, so it can splice their TLS
+_SPLICE_LINUX_CLIENTS = frozenset({'rosemary', 'sober', 'mocktail', 'nightcap', 'cordial'})
 
 
 class _ProxyCertificateState(TypedDict):
@@ -160,8 +164,7 @@ class ProxyMaster:
                 'Could not recover a stale Linux Env Proxy override during startup; '
                 'the persisted ownership marker was kept for a later retry',
             )
-        cache_manager_factory = cast('Callable[[ConfigManager], CacheManager]', CacheManager)
-        self.cache_manager = cache_manager_factory(config_manager)
+        self.cache_manager = CacheManager(config_manager)
 
         # Singleton addon instances - GUI holds references to these directly
         self.cache_scraper = CacheScraper(self.cache_manager)
@@ -175,38 +178,53 @@ class ProxyMaster:
             config_manager, reload_settings_from_disk=True
         )
 
-        self._texture_stripper: TextureStripper | None = None
-
-        self._proxy: FleasionProxy | None = None
-        self._loop: asyncio.AbstractEventLoop | None = None
-        self._thread: threading.Thread | None = None
-        self._running = False
-        self._active_proxy_port: int | None = None
-        self._env_proxy_loopback_host = '127.0.0.1'
-        self._active_local_tls_max_version = PROXY_TLS_MAX_VERSION
-        self._tls_startup_attempts: list[host_os.ErrorDetails] = []
-        self._lock = threading.Lock()
-        self._env_proxy_ready = threading.Event()
-        self._hosts_proxy_ready = threading.Event()
-        self._loop_fallback = WindowsLoopFallback()
-        self._hosts_installed: bool = False
-        self._active_env_proxy_mode: bool = False
-        # macOS Hosts File routing is global: authorize it only for an owned guest
-        self._macos_managed_hosts_armed = False
-        self._macos_managed_hosts_generation = 0
-        self._macos_managed_hosts_lock = threading.RLock()
-        self.linux_client = LinuxClientSession.for_platform()
-        self._active_intercept_hosts: set[str] = set(BASE_INTERCEPT_HOSTS)
-        self._env_proxy_intercept_match: str = ''
-        # In-memory only, on purpose - never read from or written to
-        # config_manager, so it always resets to False on every app launch.
-        self._env_proxy_intercept_all: bool = False
-        self._roblox_player_running: bool = False
-        self._heartbeat = hosts_watchdog.Heartbeat()
         self._module_interceptors: list[_ModuleInterceptor] = [
             self.username_spoofer,
             self.profile_picture_spoofer,
         ]
+        self._init_runtime_state()
+
+    def _init_runtime_state(self, linux_client: LinuxClientSession | None = None) -> None:
+        """Set the per-run state and collaborators, separate from the addons.
+
+        Tests that build a proxy without its addons call this directly.
+        """
+        self._texture_stripper: TextureStripper | None = None
+        self._proxy: FleasionProxy | None = None
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._thread: threading.Thread | None = None
+        self._running = False
+        self._lock = threading.Lock()
+
+        # Listener and its startup checks
+        self._active_proxy_port: int | None = None
+        self._env_proxy_loopback_host = '127.0.0.1'
+        self._active_local_tls_max_version = PROXY_TLS_MAX_VERSION
+        self._tls_startup_attempts: list[host_os.ErrorDetails] = []
+        self._env_proxy_ready = threading.Event()
+        self._hosts_proxy_ready = threading.Event()
+        self._loop_fallback = WindowsLoopFallback()
+
+        # Routing mode and the hosts it intercepts
+        self._hosts_installed = False
+        self._active_env_proxy_mode = False
+        self._active_intercept_hosts: set[str] = set(BASE_INTERCEPT_HOSTS)
+        self._env_proxy_intercept_excluded_hosts: set[str] = set()
+        self._env_proxy_intercept_match = ''
+        self._roblox_player_running = False
+
+        # In-memory only, on purpose - never read from or written to
+        # config_manager, so it always resets to False on every app launch
+        self._env_proxy_intercept_all = False
+
+        # macOS Hosts File routing is global: authorize it only for an owned guest
+        self._macos_managed_hosts_armed = False
+        self._macos_managed_hosts_generation = 0
+        self._macos_managed_hosts_lock = threading.RLock()
+
+        # Collaborators
+        self.linux_client = linux_client or LinuxClientSession.for_platform()
+        self._heartbeat = hosts_watchdog.Heartbeat()
         self.ca_guard = RobloxCaGuard(
             self._use_splice_transport, self._refresh_proxy_ips_for_cert_repair
         )
@@ -223,7 +241,7 @@ class ProxyMaster:
             or not self.linux_client.sober_env_proxy_override_active
         ):
             return None
-        proxy = getattr(self, '_proxy', None)
+        proxy = self._proxy
         if proxy is None:
             return None
         return proxy.verified_sober_session_identity()
@@ -285,12 +303,12 @@ class ProxyMaster:
         return self.config_manager.upstream_transport_mode
 
     def _use_env_proxy_mode(self) -> bool:
-        return str(getattr(self.config_manager, 'proxy_mode', 'hosts') or 'hosts') == 'env'
+        return (self.config_manager.proxy_mode or 'hosts') == 'env'
 
     @staticmethod
     def _has_active_linux_splice_target(splice_env: str) -> bool:
         backend_env = os.environ.get('FLEASION_SPLICE_BACKEND', '').strip().lower()
-        if splice_env in {'rosemary', 'cordial', 'nightcap', 'mocktail', 'sober'} or backend_env:
+        if splice_env in _SPLICE_LINUX_CLIENTS or backend_env:
             return True
         if keyscan.find_rosemary_pid() is not None:
             return True
@@ -298,7 +316,8 @@ class ProxyMaster:
             return True
         return keyscan.find_sober_pid() is not None
 
-    def _use_splice_transport(self) -> bool:  # ruff: ignore[too-many-return-statements]
+    def _use_splice_transport(self) -> bool:
+        """Whether TLS is spliced to the client's own keys rather than re-encrypted."""
         splice_env = os.environ.get('FLEASION_SPLICE', '1').strip().lower()
         if splice_env in {'0', 'false', 'no', 'off'}:
             return False
@@ -306,26 +325,25 @@ class ProxyMaster:
             return True
         if host_os.IS_MACOS:
             return macos_rosemary_gate.MACOS_ROSEMARY_AVAILABLE and bool(
-                getattr(self.config_manager, 'macos_rosemary_enabled', False)
+                self.config_manager.macos_rosemary_enabled
             )
-        if host_os.IS_LINUX:
-            # Proxy startup normally precedes Player startup. Select the splice
-            # backend from the configured client, not only a running process.
-            active_client_key = self.linux_client.key
-            if active_client_key in {'rosemary', 'sober', 'mocktail', 'nightcap', 'cordial'}:
-                return True
-            if active_client_key is None:
-                selected = roblox_installs.selected_linux_client_installation()
-                if selected is not None and selected.key in {
-                    'rosemary',
-                    'sober',
-                    'mocktail',
-                    'nightcap',
-                    'cordial',
-                }:
-                    return True
-            return self._has_active_linux_splice_target(splice_env)
-        return False
+        if not host_os.IS_LINUX:
+            return False
+        return self._linux_splice_client_selected() or self._has_active_linux_splice_target(
+            splice_env
+        )
+
+    def _linux_splice_client_selected(self) -> bool:
+        """Whether the configured Linux client supports splicing.
+
+        Proxy startup normally precedes Player startup, so the backend follows
+        the configured client rather than only a running process.
+        """
+        key = self.linux_client.key
+        if key is None:
+            selected = roblox_installs.selected_linux_client_installation()
+            key = selected.key if selected is not None else None
+        return key in _SPLICE_LINUX_CLIENTS
 
     def can_live_switch_to_hosts(self) -> bool:
         """Return whether this process has a safe hosts-mode privilege path."""
@@ -339,7 +357,7 @@ class ProxyMaster:
 
     def roblox_env_proxy_url(self) -> str:
         port = self._active_proxy_port or MACOS_PROXY_BACKEND_PORT
-        host = getattr(self, '_env_proxy_loopback_host', '127.0.0.1')
+        host = self._env_proxy_loopback_host
         url_host = f'[{host}]' if ':' in host else host
         return f'http://{url_host}:{port}'
 
@@ -375,7 +393,7 @@ class ProxyMaster:
         if (
             not host_os.IS_LINUX
             or self._use_env_proxy_mode()
-            or not getattr(self, '_running', False)
+            or not self._running
             or not self.wait_for_hosts_proxy_ready(timeout=0.0)
         ):
             return False
@@ -393,8 +411,8 @@ class ProxyMaster:
                     return False
                 self.refresh_username_spoofer_interception()
             return True
-        proxy = getattr(self, '_proxy', None)
-        loop = getattr(self, '_loop', None)
+        proxy = self._proxy
+        loop = self._loop
         if proxy is None or loop is None or not loop.is_running():
             return False
 
@@ -535,7 +553,7 @@ class ProxyMaster:
 
     def get_env_proxy_intercept_match(self) -> str:
         """Return the session's active request/URL auto-intercept filter."""
-        return str(getattr(self, '_env_proxy_intercept_match', ''))
+        return str(self._env_proxy_intercept_match)
 
     def set_env_proxy_intercept_match(self, text: str) -> None:
         """Interception is armed purely by this being non-empty text - nothing else gates it."""
@@ -552,7 +570,7 @@ class ProxyMaster:
 
     def get_env_proxy_intercept_all(self) -> bool:
         """Return the current session's Intercept All setting for UI synchronization."""
-        return bool(getattr(self, '_env_proxy_intercept_all', False))
+        return bool(self._env_proxy_intercept_all)
 
     def set_env_proxy_intercept_all(self, enabled: bool) -> None:
         """Toggle whether hosts outside Fleasion's own feature set also get
@@ -575,10 +593,8 @@ class ProxyMaster:
         toggles above) so they survive a restart without the dialog needing
         to have been opened.
         """
-        stored = self.config_manager.settings.get('auto_replace_rules', [])
-        if not isinstance(stored, list):
-            return []
-        return [value for value in cast('list[object]', stored) if _is_auto_replace_rule(value)]
+        stored = as_object_list(self.config_manager.settings.get('auto_replace_rules', []))
+        return [value for value in stored or [] if _is_auto_replace_rule(value)]
 
     def set_auto_replace_rules(self, rules: list[AutoReplaceRule]) -> None:
         stored_rules: list[JsonValue] = []
@@ -694,17 +710,12 @@ class ProxyMaster:
                 hosts = set(BASE_INTERCEPT_HOSTS)
         else:
             hosts = set(BASE_INTERCEPT_HOSTS)
-        spoofer = getattr(self, 'username_spoofer', None)
-        spoofer_enabled = spoofer is not None and spoofer.is_enabled()
-        if spoofer_enabled:
+        if self.username_spoofer.is_enabled():
             hosts.update(USERNAME_SPOOFER_INTERCEPT_HOSTS)
-        pfp_spoofer = getattr(self, 'profile_picture_spoofer', None)
-        if pfp_spoofer is not None and pfp_spoofer.is_enabled():
+        if self.profile_picture_spoofer.is_enabled():
             hosts.update(PROFILE_PICTURE_SPOOFER_INTERCEPT_HOSTS)
-        custom_modifier = getattr(self, 'custom_fflag_modifier', None)
         if (
-            custom_modifier is not None
-            and custom_modifier.is_enabled()
+            self.custom_fflag_modifier.is_enabled()
             and self.linux_client.clientsettings_routes_ready()
         ):
             hosts.update(CUSTOM_FFLAGS_INTERCEPT_HOSTS)
@@ -716,12 +727,8 @@ class ProxyMaster:
         The startup TLS self-test covers this same active route set, so the
         log reports the routes that were actually tested and selected.
         """
-        custom_modifier = getattr(self, 'custom_fflag_modifier', None)
-        custom_fflags_enabled = (
-            custom_modifier is not None and custom_modifier.custom_flags_enabled()
-        )
-        spoofer = getattr(self, 'username_spoofer', None)
-        username_spoofer_enabled = spoofer is not None and spoofer.is_enabled()
+        custom_fflags_enabled = self.custom_fflag_modifier.custom_flags_enabled()
+        username_spoofer_enabled = self.username_spoofer.is_enabled()
         log_buffer.log(
             'InterceptConfig',
             f'{reason}: custom_fflags={"enabled" if custom_fflags_enabled else "disabled"}; '
@@ -744,9 +751,7 @@ class ProxyMaster:
         """Keep Sober's pinned ClientSettings bootstrap outside TLS interception."""
         if self._proxy is None:
             return
-        excluded_hosts = set(
-            cast('set[str]', getattr(self, '_env_proxy_intercept_excluded_hosts', set[str]()))
-        )
+        excluded_hosts = set(self._env_proxy_intercept_excluded_hosts)
         if enabled:
             excluded_hosts.update(CUSTOM_FFLAGS_INTERCEPT_HOSTS)
         else:
@@ -784,9 +789,7 @@ class ProxyMaster:
         previous_hosts = set(self._active_intercept_hosts)
         added_hosts = desired_hosts - previous_hosts
         retained_hosts = previous_hosts & desired_hosts
-        real_endpoints = env_proxy.upstreams.endpoints_for_hosts(
-            cast('Sequence[str]', retained_hosts)
-        )
+        real_endpoints = env_proxy.upstreams.endpoints_for_hosts(retained_hosts)
         added_endpoints = dns.resolve_real_endpoints(added_hosts) if added_hosts else {}
         real_endpoints.update(added_endpoints)
         upstream_setup.set_proxy_upstream_endpoints(env_proxy, real_endpoints)
@@ -820,7 +823,7 @@ class ProxyMaster:
         # Resolve only routes that are about to be added, and do so before
         # the hosts update. Re-resolving retained hosts here is unsafe because
         # they already point at the loopback proxy.
-        real_endpoints = proxy.upstreams.endpoints_for_hosts(cast('Sequence[str]', retained_hosts))
+        real_endpoints = proxy.upstreams.endpoints_for_hosts(retained_hosts)
         missing_retained_hosts = retained_hosts - set(real_endpoints)
         if missing_retained_hosts:
             log_buffer.log(
@@ -888,7 +891,7 @@ class ProxyMaster:
             if desired_hosts == self._active_intercept_hosts:
                 return
             env_proxy = self._proxy
-            if getattr(self, '_active_env_proxy_mode', False) and env_proxy is not None:
+            if self._active_env_proxy_mode and env_proxy is not None:
                 self._refresh_env_proxy_interception_locked(desired_hosts, env_proxy)
                 return
             if not self._hosts_installed or self._proxy is None:
@@ -909,6 +912,7 @@ class ProxyMaster:
                 return
             proxy = self._proxy
             # Another thread can stop the proxy while system trust is updated
+            # pyright cannot see the other thread clearing the proxy under this lock
             if not self._hosts_installed or proxy is None:  # pyright: ignore[reportUnnecessaryComparison]
                 self._active_intercept_hosts = set(desired_hosts)
                 return
@@ -922,17 +926,11 @@ class ProxyMaster:
 
     def prepare_custom_fflags_for_player_launch(self) -> None:
         """Arm one fresh custom-FFlag response for the next Player launch."""
-        custom_modifier = getattr(self, 'custom_fflag_modifier', None)
-        if custom_modifier is None:
-            return
+        custom_modifier = self.custom_fflag_modifier
         enabled = custom_modifier.is_enabled()
         if enabled:
             custom_modifier.prepare_for_player_launch()
-        seed_startup_flags = getattr(custom_modifier, 'prime_startup_flag_cache', None)
-        if not callable(seed_startup_flags):
-            seed_startup_flags = getattr(custom_modifier, 'prime_windows_flag_cache', None)
-        if callable(seed_startup_flags):
-            seed_startup_flags()
+        custom_modifier.prime_startup_flag_cache()
         if enabled:
             log_buffer.log(
                 'CustomFFlags',
@@ -941,30 +939,33 @@ class ProxyMaster:
 
     def rearm_custom_fflag_delivery_for_player_launch(self) -> None:
         """Re-arm network delivery after the outgoing Player is fully stopped."""
-        custom_modifier = getattr(self, 'custom_fflag_modifier', None)
-        if custom_modifier is not None and custom_modifier.is_enabled():
-            custom_modifier.prepare_for_player_launch()
+        if self.custom_fflag_modifier.is_enabled():
+            self.custom_fflag_modifier.prepare_for_player_launch()
 
     def prime_custom_fflag_cache(self, *, allow_running: bool = False) -> bool:
         """Preload startup-only custom FastFlags for the next Player launch."""
-        custom_modifier = getattr(self, 'custom_fflag_modifier', None)
-        if custom_modifier is None or (is_roblox_running() and not allow_running):
+        if is_roblox_running() and not allow_running:
             return False
-        seed_startup_flags = getattr(custom_modifier, 'prime_startup_flag_cache', None)
-        if not callable(seed_startup_flags):
-            seed_startup_flags = getattr(custom_modifier, 'prime_windows_flag_cache', None)
-        if not callable(seed_startup_flags):
-            return False
-        return bool(seed_startup_flags())
+        return self.custom_fflag_modifier.prime_startup_flag_cache()
+
+    def _require_proxy(self) -> FleasionProxy:
+        """The listener of the current run, which startup creates before serving."""
+        if self._proxy is None:
+            msg = 'Proxy listener has not been created'
+            raise RuntimeError(msg)
+        return self._proxy
 
     def _emit_proxy_start_error(self, code: str, details: host_os.ErrorDetails) -> None:
         """Forward startup failures to the app layer for user-facing dialogs."""
-        if self._on_proxy_start_error is None:
+        callback = self._on_proxy_start_error
+        if callback is None:
             return
-        try:
-            self._on_proxy_start_error(code, details)
-        except Exception as exc:  # ruff: ignore[blind-except]
-            log_buffer.log('Error', f'Failed to dispatch proxy startup error callback: {exc}')
+        run_isolated(
+            lambda: callback(code, details),
+            lambda exc: log_buffer.log(
+                'Error', f'Failed to dispatch proxy startup error callback: {exc}'
+            ),
+        )
 
     def _refresh_proxy_ips_for_cert_repair(self) -> None:
         if not self._hosts_installed:
@@ -1019,7 +1020,7 @@ class ProxyMaster:
     def _run_proxy_worker(self) -> None:
         try:
             self._loop_fallback.run(self._run_proxy)
-        except Exception as exc:  # ruff: ignore[blind-except]
+        except Exception as exc:  # ruff: ignore[blind-except] - Thread boundary, nothing above reports it
             log_buffer.log('Error', f'Proxy failed: {exc}')
             self._running = False
         finally:
@@ -1049,7 +1050,7 @@ class ProxyMaster:
             self._tls_startup_attempts = []
             return True
 
-        if getattr(self._proxy, '_tls_splice', False):
+        if self._proxy is not None and self._proxy.tls_splice:
             ok, failures = await self_tests.splice_connect_probe_result(
                 hosts, port, explicit_proxy=explicit_proxy
             )
@@ -1184,9 +1185,9 @@ class ProxyMaster:
             'listener before Selector retry',
         )
         try:
-            proxy = cast('FleasionProxy', self._proxy)
-            await proxy.stop()
-        except Exception as exc:  # ruff: ignore[blind-except]
+            if self._proxy is not None:
+                await self._proxy.stop()
+        except Exception as exc:  # ruff: ignore[blind-except] - The retry must run regardless
             log_buffer.log('ProxyDiag', f'Failed listener cleanup reported: {exc}')
         self._proxy = None
         self._active_proxy_port = None
@@ -1222,15 +1223,13 @@ class ProxyMaster:
         if host_os.IS_MACOS and not macos_rosemary_gate.MACOS_ROSEMARY_AVAILABLE:
             log_buffer.log('Proxy', 'Native macOS proxy support is disabled; skipping startup')
             return
-        if host_os.IS_MACOS and not bool(
-            getattr(getattr(self, 'config_manager', None), 'macos_rosemary_enabled', False)
-        ):
+        if host_os.IS_MACOS and not bool(self.config_manager.macos_rosemary_enabled):
             log_buffer.log('Proxy', 'macOS proxy requires an opted-in managed Rosemary launch')
             return
         if (
             host_os.IS_MACOS
             and not self._use_env_proxy_mode()
-            and not getattr(self, '_macos_managed_hosts_armed', False)
+            and not self._macos_managed_hosts_armed
         ):
             log_buffer.log('Proxy', 'macOS Hosts File routing deferred until managed Roblox launch')
             return
@@ -1276,12 +1275,8 @@ class ProxyMaster:
     def stop(self) -> None:
         if host_os.IS_MACOS:
             self._macos_managed_hosts_armed = False
-        ready_event = getattr(self, '_env_proxy_ready', None)
-        if ready_event is not None:
-            ready_event.clear()
-        hosts_ready_event = getattr(self, '_hosts_proxy_ready', None)
-        if hosts_ready_event is not None:
-            hosts_ready_event.clear()
+        self._env_proxy_ready.clear()
+        self._hosts_proxy_ready.clear()
         if self._texture_stripper is not None:
             self._texture_stripper.reset_routes('proxy stop')
         # Profile pictures are application-scoped, not bound to a proxy listener
@@ -1357,7 +1352,7 @@ class ProxyMaster:
         return True
 
     def _handle_proxy_startup_cache_clear(self, env_proxy_mode: bool) -> None:
-        custom_fflags_active = bool(getattr(self.config_manager, 'custom_fflags_enabled', False))
+        custom_fflags_active = bool(self.config_manager.custom_fflags_enabled)
         if env_proxy_mode and is_roblox_running():
             log_buffer.log(
                 'Cleanup',
@@ -1596,7 +1591,7 @@ class ProxyMaster:
             await proxy.start()
         except OSError as exc:
             err_text = str(exc).lower()
-            native_error = getattr(exc, 'winerror', None)
+            native_error: object = getattr(exc, 'winerror', None)
             bind_error = (
                 exc.errno in {10013, 10048}
                 or native_error in {10013, 10048}
@@ -1667,7 +1662,7 @@ class ProxyMaster:
                 log_buffer.log('Error', f'Failed to start proxy: {exc}')
                 self._running = False
                 return False
-        except Exception as exc:  # ruff: ignore[blind-except]
+        except Exception as exc:  # ruff: ignore[blind-except] - Any listener failure aborts startup
             log_buffer.log('Error', f'Failed to start proxy: {exc}')
             self._running = False
             return False
@@ -1774,7 +1769,7 @@ class ProxyMaster:
             tls_splice=self._use_splice_transport(),
             splice_client_key=self.linux_client.key if host_os.IS_LINUX else None,
             intercept_hosts=active_hosts,
-            intercept_all_hosts=getattr(self, '_env_proxy_intercept_all', False),
+            intercept_all_hosts=self._env_proxy_intercept_all,
             intercept_excluded_hosts=env_proxy_intercept_excluded_hosts,
             auto_replace_rules=self.get_auto_replace_rules(),
             ca_cert_path=startup['ca_cert_path'],
@@ -1782,7 +1777,7 @@ class ProxyMaster:
             cert_cache_dir=startup['proxy_ca_dir'],
             vpn_compat_max_assetdelivery_connections=asset_connection_limit,
             vpn_compat_max_cdn_connections=cdn_connection_limit,
-            custom_fflag_modifier=getattr(self, 'custom_fflag_modifier', None),
+            custom_fflag_modifier=self.custom_fflag_modifier,
             on_upstream_connect_failure=on_upstream_connect_failure,
             upstream_endpoint_refresher=upstream_setup.refresh_real_upstream_endpoints,
         )
@@ -1825,10 +1820,10 @@ class ProxyMaster:
         ):
             return True
 
-        if getattr(self._proxy, '_tls_splice', False):
+        if self._proxy is not None and self._proxy.tls_splice:
             # The splice listener never terminates TLS locally, so synthetic
             # certificate and loopback TLS fallbacks cannot repair this failure
-            attempts = list(getattr(self, '_tls_startup_attempts', []))
+            attempts = list(self._tls_startup_attempts)
             log_buffer.log(
                 'Error',
                 'Proxy startup aborted: TLS splice upstream transport probe failed',
@@ -1842,24 +1837,19 @@ class ProxyMaster:
                     'error': 'TLS splice could not establish the upstream transport connection',
                 },
             )
-            proxy = cast('FleasionProxy', self._proxy)
-            await proxy.stop()
+            await self._proxy.stop()
             hosts_file.set_active_hosts_loopbacks(None)
             self._running = False
             return False
 
         probe_host = min(active_hosts)
-        tls_attempts = list(getattr(self, '_tls_startup_attempts', []))
+        tls_attempts = list(self._tls_startup_attempts)
         raw_tls_attempts: list[host_os.ErrorDetails] = []
         raw_probe_ok = False
         for attempt in tls_attempts:
             loopback_host = str(attempt.get('loopback') or '127.0.0.1')
             tls_max_name = str(attempt.get('tls_max') or PROXY_TLS_MAX_VERSION.name)
-            tls_max_version = getattr(
-                ssl.TLSVersion,
-                tls_max_name,
-                PROXY_TLS_MAX_VERSION,
-            )
+            tls_max_version = ssl.TLSVersion.__members__.get(tls_max_name, PROXY_TLS_MAX_VERSION)
             try:
                 candidate_ok, candidate_detail = await self_tests.run_raw_tls_loopback_probe(
                     probe_host,
@@ -1898,11 +1888,7 @@ class ProxyMaster:
             if tls_max_name in seen_tls_max:
                 continue
             seen_tls_max.add(tls_max_name)
-            tls_max_version = getattr(
-                ssl.TLSVersion,
-                tls_max_name,
-                PROXY_TLS_MAX_VERSION,
-            )
+            tls_max_version = ssl.TLSVersion.__members__.get(tls_max_name, PROXY_TLS_MAX_VERSION)
             try:
                 candidate_ok, candidate_detail = await self_tests.run_in_memory_tls_probe(
                     probe_host,
@@ -1955,7 +1941,7 @@ class ProxyMaster:
                 'raw_tls_loopback_ok': raw_probe_ok,
             },
         )
-        proxy = cast('FleasionProxy', self._proxy)
+        proxy = self._require_proxy()
         await proxy.stop()
         hosts_file.set_active_hosts_loopbacks(None)
         self._running = False
@@ -1966,7 +1952,7 @@ class ProxyMaster:
         startup: _ProxyStartupState,
         server: _ProxyServerState,
     ) -> None:
-        proxy = cast('FleasionProxy', self._proxy)
+        proxy = self._require_proxy()
         active_hosts = server['active_hosts']
         listen_port = server['listen_port']
         env_proxy_intercept_excluded_hosts = server['env_proxy_intercept_excluded_hosts']
@@ -1992,14 +1978,12 @@ class ProxyMaster:
             self._set_linux_sober_clientsettings_passthrough(enabled=False)
             self.refresh_username_spoofer_interception()
             env_proxy_intercept_excluded_hosts -= CUSTOM_FFLAGS_INTERCEPT_HOSTS
-        ready_event = getattr(self, '_env_proxy_ready', None)
-        if ready_event is not None:
-            ready_event.set()
+        self._env_proxy_ready.set()
         if env_proxy_intercept_excluded_hosts:
-            client_name = getattr(
-                self.linux_client.installation,
-                'display_name',
-                'Linux Roblox client',
+            client_name = (
+                self.linux_client.installation.display_name
+                if self.linux_client.installation is not None
+                else 'Linux Roblox client'
             )
             log_buffer.log(
                 'Proxy',
@@ -2032,9 +2016,7 @@ class ProxyMaster:
         except asyncio.CancelledError:
             pass
         finally:
-            ready_event = getattr(self, '_env_proxy_ready', None)
-            if ready_event is not None:
-                ready_event.clear()
+            self._env_proxy_ready.clear()
             self.linux_client.stop_clientsettings_timer()
             self._running = False
 
@@ -2043,7 +2025,7 @@ class ProxyMaster:
         startup: _ProxyStartupState,
         server: _ProxyServerState,
     ) -> None:
-        proxy = cast('FleasionProxy', self._proxy)
+        proxy = self._require_proxy()
         active_hosts = server['active_hosts']
         use_linux_helper = server['use_linux_helper']
         listen_port = server['listen_port']
@@ -2169,9 +2151,7 @@ class ProxyMaster:
         hosts_watchdog.upsert_watchdog_task()
         self._heartbeat.start()
         self.linux_client.start_clientsettings_timer(self._on_clientsettings_ready)
-        hosts_ready_event = getattr(self, '_hosts_proxy_ready', None)
-        if hosts_ready_event is not None:
-            hosts_ready_event.set()
+        self._hosts_proxy_ready.set()
 
         log_buffer.log('Info', '=' * 50)
         log_buffer.log('Info', 'Fleasion Proxy Active')
@@ -2200,9 +2180,7 @@ class ProxyMaster:
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await proxy.serve_forever()
         finally:
-            hosts_ready_event = getattr(self, '_hosts_proxy_ready', None)
-            if hosts_ready_event is not None:
-                hosts_ready_event.clear()
+            self._hosts_proxy_ready.clear()
             self.linux_client.stop_clientsettings_timer()
             if self._hosts_installed:
                 self._heartbeat.stop()

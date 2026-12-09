@@ -42,7 +42,7 @@ from .boundary import BEST_EFFORT_ERRORS
 from .precheck import ReplacementPrecheck
 from .removals import RemovalLog, removed_response_items
 from .router import EntryRouter
-from .routes import RouteTable
+from .routes import RouteTable, as_cdn_match
 from .rules import BatchRules
 from .synthetic import (
     DEFAULT_CDN_HOST,
@@ -423,7 +423,7 @@ class TextureStripper:
 
         entry = self.routes.synthetic_route(base_url)
         if entry is not None:
-            return entry
+            return as_cdn_match(entry)
 
         # Profile Picture spoofer images live in their own registry so a
         # replacement-config change (which clears the routes above) can't
@@ -431,14 +431,18 @@ class TextureStripper:
         pfp_file = lookup_local_image(host, path)
         if pfp_file is not None:
             return 'local', pfp_file
-        return self._resolve_stale_synthetic(host, path)
+        resolved = self._resolve_stale_synthetic(host, path)
+        return as_cdn_match(resolved) if resolved is not None else None
 
     @staticmethod
     def _log_cdn_match(base_url: str, match: CdnMatch) -> None:
-        action, value = match
-        if action not in {'anim_rig', 'local', 'solid', 'solid_v3'}:
-            return
-        target = Path(str(value[0] if isinstance(value, tuple) else value))
+        match match:
+            case ('anim_rig', (path, _rig)):
+                action, target = 'anim_rig', Path(path)
+            case ('local' | 'solid' | 'solid_v3' as action, path):
+                target = Path(path)
+            case _:
+                return
         try:
             exists = target.exists()
             size = target.stat().st_size if exists else 0

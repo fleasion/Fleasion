@@ -11,6 +11,7 @@ from typing import cast
 from urllib.parse import urlparse
 lazy import winreg  # pyright: ignore[reportMissingModuleSource]
 
+from .system import host_os
 from .upstream import HttpProxyConfig
 
 
@@ -79,7 +80,7 @@ def _read_winhttp_proxy() -> str | None:
         return None
 
     try:
-        creationflags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+        creationflags = host_os.windows_subprocess.CREATE_NO_WINDOW
         result = _run_text_command(
             ['netsh', 'winhttp', 'show', 'proxy'],
             timeout=5,

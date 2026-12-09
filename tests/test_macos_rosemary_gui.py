@@ -11,7 +11,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 from PySide6.QtWidgets import QApplication, QPushButton
 
-from fleasion.proxy.runtime.linux_client import LinuxClientSession
+from tests.proxy_fakes import attach_runtime
 from fleasion.config import manager as config_module
 from fleasion.gui import replacer_config as replacer_module
 from fleasion.gui.settings_tab import SettingsTab
@@ -96,10 +96,10 @@ def test_production_mac_proxy_remains_unstarted_before_managed_launch(
         assert not config.macos_rosemary_enabled
         macos.setattr(host_os, 'IS_MACOS', True)
         proxy = proxy_module.ProxyMaster.__new__(proxy_module.ProxyMaster)
-        proxy.linux_client = LinuxClientSession(None)
+        attach_runtime(proxy)
         proxy.config_manager = config
         proxy.start()
-        assert not hasattr(proxy, '_thread')
+        assert vars(proxy)['_thread'] is None
 
 
 def test_production_macos_settings_enable_after_managed_launch_opt_in(

@@ -5,7 +5,7 @@ from typing import Never, cast
 
 import pytest
 
-from fleasion.proxy.runtime.linux_client import LinuxClientSession
+from tests.proxy_fakes import attach_runtime
 from fleasion.proxy import master as proxy_master
 from fleasion.proxy.system import host_os
 from fleasion.proxy.system import hosts_file as hosts_file_module
@@ -56,7 +56,7 @@ def _fail_read_text(*_args: object, **_kwargs: object) -> Never:
 
 def test_proxy_master_reports_only_active_managed_hosts_intercepts() -> None:
     proxy = proxy_master.ProxyMaster.__new__(proxy_master.ProxyMaster)
-    proxy.linux_client = LinuxClientSession(None)
+    attach_runtime(proxy)
     state = vars(proxy)
     state['_lock'] = threading.Lock()
     state['_running'] = True

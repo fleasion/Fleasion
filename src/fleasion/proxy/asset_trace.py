@@ -7,10 +7,11 @@ import json
 import os
 import time
 from collections import OrderedDict
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 from fleasion.utils import log_buffer
+from fleasion.utils.json_types import as_object_list, is_object_dict
 
 from .asset_delivery import direct_asset_id, is_asset_batch_path, is_direct_asset_path
 
@@ -145,11 +146,13 @@ class AssetTrace:
         except UnicodeError, ValueError, TypeError:
             self._emit('batch_decode_failed')
             return
-        if not isinstance(before, list) or not isinstance(after, list):
+        before_list = as_object_list(before)
+        after_list = as_object_list(after)
+        if before_list is None or after_list is None:
             self._emit('batch_non_array')
             return
-        before_items = cast('list[object]', before)
-        after_items = cast('list[object]', after)
+        before_items = [item for item in before_list if is_object_dict(item)]
+        after_items = [item for item in after_list if is_object_dict(item)]
         all_keys = (
             set(replacements[0]) | replacements[1] | set(replacements[2]) | set(replacements[3])
         )
@@ -157,10 +160,7 @@ class AssetTrace:
         observed_ids: list[str] = []
         observed_set: set[str] = set()
         audio_ids: list[str] = []
-        for entry in before_items:
-            if not isinstance(entry, dict):
-                continue
-            item = cast('dict[str, object]', entry)
+        for item in before_items:
             aid = item.get('assetId')
             if not isinstance(aid, int | str) or isinstance(aid, bool):
                 continue
@@ -191,16 +191,8 @@ class AssetTrace:
                 and str(aid).isdigit()
             ):
                 targets.append(str(aid))
-        original_ids = [
-            cast('dict[str, object]', entry).get('assetId')
-            for entry in before_items
-            if isinstance(entry, dict)
-        ]
-        modified_ids = [
-            cast('dict[str, object]', entry).get('assetId')
-            for entry in after_items
-            if isinstance(entry, dict)
-        ]
+        original_ids = [entry.get('assetId') for entry in before_items]
+        modified_ids = [entry.get('assetId') for entry in after_items]
         swaps = sum(a != b for a, b in zip(original_ids, modified_ids, strict=False))
         self._emit(
             f'batch_request items={len(before_items)} forwarded_items={len(after_items)} '

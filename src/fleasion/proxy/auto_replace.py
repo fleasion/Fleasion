@@ -146,10 +146,13 @@ def apply_body_rule(rule_type: str, match: str, replacement: str, body: bytes) -
             return None
         container, key = resolved
         value = _coerce_replacement_value(replacement)
-        if isinstance(container, list):
-            container[cast('int', key)] = value
-        else:
-            container[cast('str', key)] = value
+        match container, key:
+            case list(), int():
+                container[key] = value
+            case dict(), str():
+                container[key] = value
+            case _:
+                pass
         return json.dumps(data).encode('utf-8')
 
     return body.replace(

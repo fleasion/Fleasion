@@ -309,6 +309,11 @@ class FleasionProxy:
         self._intercept_excluded_hosts = _normalized_hosts(hosts)
 
     @property
+    def tls_splice(self) -> bool:
+        """Whether TLS is spliced to the client's own keys instead of re-encrypted."""
+        return self._tls_splice
+
+    @property
     def intercept_hosts(self) -> frozenset[str]:
         """Fleasion's own feature hosts, decrypted whatever the Proxy tab says."""
         return self._intercept_hosts

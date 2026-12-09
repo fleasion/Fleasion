@@ -15,8 +15,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from tests.proxy_fakes import linux_session
-from fleasion.proxy.runtime.linux_client import LinuxClientSession
+from tests.proxy_fakes import attach_runtime, linux_session
 from fleasion.proxy.transport.splice_state import SpliceState
 from fleasion.app import roblox_monitor
 from fleasion.proxy import master
@@ -87,7 +86,7 @@ def test_hosts_auto_switch_arms_then_rebinds_without_helper_restart(
     monkeypatch.setattr(host_os, 'IS_LINUX', True)
     events: list[str] = []
     owner = master.ProxyMaster.__new__(master.ProxyMaster)
-    owner.linux_client = LinuxClientSession(None)
+    attach_runtime(owner)
     owner._running = True
     owner.linux_client.key = 'rosemary'
     owner.linux_client.installation = SimpleNamespace(key='rosemary')
@@ -132,7 +131,7 @@ def test_hosts_auto_switch_rolls_back_on_key_provider_failure(
 ) -> None:
     monkeypatch.setattr(host_os, 'IS_LINUX', True)
     owner = master.ProxyMaster.__new__(master.ProxyMaster)
-    owner.linux_client = LinuxClientSession(None)
+    attach_runtime(owner)
     original = SimpleNamespace(key='rosemary')
     owner._running = True
     owner.linux_client.key = 'rosemary'
@@ -377,7 +376,7 @@ def test_hosts_auto_retarget_to_rosemary_does_not_clear_live_sober_override(
     monkeypatch.setattr(host_os, 'IS_LINUX', True)
     events: list[str] = []
     owner = master.ProxyMaster.__new__(master.ProxyMaster)
-    owner.linux_client = LinuxClientSession(None)
+    attach_runtime(owner)
     owner._running = True
     owner.linux_client.key = 'sober'
     owner.linux_client.installation = SimpleNamespace(key='sober')

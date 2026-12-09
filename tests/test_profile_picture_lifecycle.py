@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from fleasion.proxy.runtime.linux_client import LinuxClientSession
+from tests.proxy_fakes import attach_runtime
 from fleasion.proxy.flow import FlowResponse, ProxyFlow
 from fleasion.proxy import master as proxy_module
 from fleasion.proxy.system import host_os
@@ -39,7 +39,7 @@ def _restartable_master(
 ) -> proxy_module.ProxyMaster:
     """Build a proxy whose actual lifecycle methods run without changing system routing."""
     master = proxy_module.ProxyMaster.__new__(proxy_module.ProxyMaster)
-    master.linux_client = LinuxClientSession(None)
+    attach_runtime(master)
     master._lock = threading.Lock()  # pyright: ignore[reportPrivateUsage]
     master._running = False  # pyright: ignore[reportPrivateUsage]
     master._thread = None  # pyright: ignore[reportPrivateUsage]

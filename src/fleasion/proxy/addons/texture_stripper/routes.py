@@ -27,7 +27,26 @@ type PendingValue = tuple[str, str]
 type RequiredRig = str | frozenset[str]
 type AnimRoute = tuple[str, RequiredRig]
 type FilteredRoutes = tuple[FilteredRoute, ...]
-type CdnMatch = tuple[str, str | AnimRoute | FilteredRoutes]
+type FileAction = Literal['local', 'cdn', 'solid', 'solid_v3']
+
+# What a CDN request is answered with: the action names the value's shape
+type CdnMatch = (
+    tuple[FileAction, str]
+    | tuple[Literal['anim_rig'], AnimRoute]
+    | tuple[Literal['filtered'], FilteredRoutes]
+)
+
+_FILE_ACTIONS: Final = ('local', 'cdn', 'solid', 'solid_v3')
+
+
+def as_cdn_match(value: PendingValue) -> CdnMatch | None:
+    """Read a stored route as a CDN match, if its kind serves a file or URL directly."""
+    kind, target = value
+    if kind in _FILE_ACTIONS:
+        return kind, target
+    return None
+
+
 type RemovedRequest = tuple[JsonValue, JsonValue]
 
 SYNTHETIC_ROUTE_LIMIT: Final = 8192

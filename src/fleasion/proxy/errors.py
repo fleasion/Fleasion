@@ -23,7 +23,7 @@ def run_isolated(action: Callable[[], object], on_error: Callable[[Exception], N
     """Run an extension or callback without letting its failure break the proxy."""
     try:
         action()
-    except Exception as exc:  # ruff: ignore[blind-except]
+    except Exception as exc:  # ruff: ignore[blind-except] - Callbacks are isolated by design
         on_error(exc)
 
 

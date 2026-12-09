@@ -35,9 +35,15 @@ class _CustomFFlagConfig(Protocol):
 
 
 def _is_custom_fflag_config(value: object) -> TypeGuard[_CustomFFlagConfig]:
-    return isinstance(getattr(value, 'custom_fflags_enabled', None), bool) and isinstance(
-        getattr(value, 'custom_fflags', None), dict
-    )
+    enabled: object = getattr(value, 'custom_fflags_enabled', None)
+    flags: object = getattr(value, 'custom_fflags', None)
+    return isinstance(enabled, bool) and isinstance(flags, dict)
+
+
+def _config_value(config: object, name: str) -> object:
+    """Read an optional config member that older or test configs may lack."""
+    value: object = getattr(config, name, None)
+    return value
 
 
 CLIENT_SETTINGS_APPLICATION_PATH = '/settings/application/'
@@ -115,7 +121,7 @@ class CustomFFlagModifier:
         # Cache pristine decoded documents; never store a mutated flag overlay
         self._parsed_response_cache: OrderedDict[bytes, tuple[JsonObject, bool]] = OrderedDict()
         self.change_signal = ClientSettingsChangeSignal()
-        subscribe = getattr(config_manager, 'subscribe_custom_fflag_changes', None)
+        subscribe = _config_value(config_manager, 'subscribe_custom_fflag_changes')
         self._use_live_config = callable(subscribe)
         self._external_settings_active = False
         if callable(subscribe):
@@ -130,14 +136,14 @@ class CustomFFlagModifier:
         """Import out-of-process file edits at a held request's timeout."""
         if not self._use_live_config or self._settings_path is None:
             return
-        if getattr(self.config_manager, 'has_pending_custom_fflag_save', False):
+        if _config_value(self.config_manager, 'has_pending_custom_fflag_save'):
             return
         try:
             stat_result = self._settings_path.stat()
         except OSError:
             return
         signature = (stat_result.st_mtime_ns, stat_result.st_size)
-        persisted = getattr(self.config_manager, 'last_written_settings_signature', None)
+        persisted = _config_value(self.config_manager, 'last_written_settings_signature')
         if signature == persisted:
             self._external_settings_active = False
             return
@@ -290,18 +296,19 @@ class CustomFFlagModifier:
         disabled = (
             self._disk_disabled
             if use_external and self._disk_disabled is not None
-            else getattr(self.config_manager, 'custom_fflag_disabled', [])
+            else as_json_array(_config_value(self.config_manager, 'custom_fflag_disabled')) or []
         )
         disabled_names = {str(name).strip() for name in disabled}
         folders = (
             self._disk_folders
             if use_external and self._disk_folders is not None
-            else getattr(self.config_manager, 'custom_fflag_folders', {})
+            else _config_value(self.config_manager, 'custom_fflag_folders')
         )
         disabled_folders = (
             self._disk_disabled_folders
             if use_external and self._disk_disabled_folders is not None
-            else getattr(self.config_manager, 'custom_fflag_disabled_folders', [])
+            else as_json_array(_config_value(self.config_manager, 'custom_fflag_disabled_folders'))
+            or []
         )
         folder_mapping = as_json_object(folders) or {}
         disabled_folder_names = {str(name).strip() for name in disabled_folders}

@@ -4,37 +4,51 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from typing import cast
+
+from fleasion.utils.json_types import ObjectDict, as_object_dict, as_object_list, is_object_dict
 
 
 @dataclass(frozen=True)
 class V3BatchRequest:
     """Validated V3 request with its original per-asset metadata."""
 
-    envelope: dict[str, object]
-    by_request_id: dict[str, dict[str, object]]
+    envelope: ObjectDict
+    by_request_id: dict[str, ObjectDict]
 
 
 def _dump(value: object) -> bytes:
     return json.dumps(value, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
 
 
-def _items(body: bytes) -> tuple[dict[str, object], list[dict[str, object]]] | None:
+def _load(body: bytes) -> object:
     try:
         decoded: object = json.loads(body)
     except ValueError, UnicodeError:
         return None
-    if not isinstance(decoded, dict):
+    return decoded
+
+
+def _object_dicts(value: object) -> list[ObjectDict] | None:
+    """The value as a list of JSON objects, or None if anything else is in it."""
+    items = as_object_list(value)
+    if items is None or not all(is_object_dict(item) for item in items):
         return None
-    envelope = cast('dict[str, object]', decoded)
-    assets = envelope.get('assets')
-    if not isinstance(assets, list):
+    return [item for item in items if is_object_dict(item)]
+
+
+def _items(body: bytes) -> tuple[ObjectDict, list[ObjectDict]] | None:
+    envelope = as_object_dict(_load(body))
+    if envelope is None:
         return None
-    raw_assets = cast('list[object]', assets)
-    if not all(isinstance(value, dict) for value in raw_assets):
+    entries = _object_dicts(envelope.get('assets'))
+    return (envelope, entries) if entries is not None else None
+
+
+def _request_key(item: ObjectDict) -> str | None:
+    request_id = item.get('requestId')
+    if not isinstance(request_id, str | int) or isinstance(request_id, bool):
         return None
-    entries = [cast('dict[str, object]', value) for value in raw_assets]
-    return envelope, entries
+    return str(request_id)
 
 
 def decode_v3_request(body: bytes) -> tuple[bytes, V3BatchRequest] | None:
@@ -47,66 +61,56 @@ def decode_v3_request(body: bytes) -> tuple[bytes, V3BatchRequest] | None:
     if decoded is None:
         return None
     envelope, entries = decoded
-    flattened: list[dict[str, object]] = []
-    originals: dict[str, dict[str, object]] = {}
+    flattened: list[ObjectDict] = []
+    originals: dict[str, ObjectDict] = {}
     for entry in entries:
-        request_id = entry.get('requestId')
-        asset = entry.get('asset')
-        if not isinstance(request_id, str | int) or isinstance(request_id, bool):
-            return None
-        if not isinstance(asset, dict):
-            return None
-        key = str(request_id)
-        if key in originals:
+        key = _request_key(entry)
+        asset = as_object_dict(entry.get('asset'))
+        if key is None or asset is None or key in originals:
             return None
         originals[key] = entry
         item = {k: v for k, v in entry.items() if k != 'asset'}
-        asset_value = cast('dict[str, object]', asset)
-        if 'assetId' in asset_value:
-            item['assetId'] = asset_value['assetId']
+        if 'assetId' in asset:
+            item['assetId'] = asset['assetId']
         flattened.append(item)
     return _dump(flattened), V3BatchRequest(envelope, originals)
 
 
-def encode_v3_request(  # ruff: ignore[too-many-return-statements]
-    body: bytes, original: V3BatchRequest
-) -> bytes | None:
+def encode_v3_request(body: bytes, original: V3BatchRequest) -> bytes | None:
     """Rebuild nested asset IDs without discarding unknown V3 envelope fields."""
-    try:
-        decoded: object = json.loads(body)
-    except ValueError, UnicodeError:
+    items = _object_dicts(_load(body))
+    if items is None:
         return None
-    if not isinstance(decoded, list):
-        return None
-    entries: list[dict[str, object]] = []
+    entries: list[ObjectDict] = []
     seen: set[str] = set()
-    for raw_item in cast('list[object]', decoded):
-        if not isinstance(raw_item, dict):
-            return None
-        item = cast('dict[str, object]', raw_item)
-        request_id = item.get('requestId')
-        if not isinstance(request_id, str | int) or isinstance(request_id, bool):
-            return None
-        key = str(request_id)
-        if key in seen or key not in original.by_request_id:
+    for item in items:
+        key = _request_key(item)
+        if key is None or key in seen:
             return None
         seen.add(key)
-        previous = original.by_request_id[key]
-        previous_asset = previous.get('asset')
-        if not isinstance(previous_asset, dict):
+        rebuilt = _rebuild_entry(item, original.by_request_id.get(key))
+        if rebuilt is None:
             return None
-        asset = dict(cast('dict[str, object]', previous_asset))
-        if 'assetId' in item:
-            asset['assetId'] = item['assetId']
-        rebuilt = {k: v for k, v in item.items() if k != 'assetId'}
-        rebuilt['asset'] = asset
         entries.append(rebuilt)
     envelope = dict(original.envelope)
     envelope['assets'] = entries
     return _dump(envelope)
 
 
-def decode_v3_response(body: bytes) -> tuple[bytes, dict[str, object]] | None:
+def _rebuild_entry(item: ObjectDict, previous: ObjectDict | None) -> ObjectDict | None:
+    """Nest a flattened entry's asset ID back into its original V3 asset object."""
+    previous_asset = as_object_dict(previous.get('asset')) if previous is not None else None
+    if previous_asset is None:
+        return None
+    asset = dict(previous_asset)
+    if 'assetId' in item:
+        asset['assetId'] = item['assetId']
+    rebuilt = {k: v for k, v in item.items() if k != 'assetId'}
+    rebuilt['asset'] = asset
+    return rebuilt
+
+
+def decode_v3_response(body: bytes) -> tuple[bytes, ObjectDict] | None:
     """Expose V3 result entries while retaining response envelope metadata."""
     decoded = _items(body)
     if decoded is None:
@@ -115,16 +119,11 @@ def decode_v3_response(body: bytes) -> tuple[bytes, dict[str, object]] | None:
     return _dump(entries), envelope
 
 
-def encode_v3_response(body: bytes, envelope: dict[str, object]) -> bytes | None:
+def encode_v3_response(body: bytes, envelope: ObjectDict) -> bytes | None:
     """Restore the V3 response schema after replacement URLs are rewritten."""
-    try:
-        decoded: object = json.loads(body)
-    except ValueError, UnicodeError:
-        return None
-    if not isinstance(decoded, list) or not all(
-        isinstance(entry, dict) for entry in cast('list[object]', decoded)
-    ):
+    entries = _object_dicts(_load(body))
+    if entries is None:
         return None
     response = dict(envelope)
-    response['assets'] = decoded
+    response['assets'] = entries
     return _dump(response)

@@ -181,20 +181,28 @@ def log_upstream_transport_settings(
 
 
 def manual_http_proxy_from_settings(config_manager: ConfigManager) -> HttpProxyConfig | None:
-    host = str(getattr(config_manager, 'upstream_http_connect_host', '') or '').strip()
-    port = int(getattr(config_manager, 'upstream_http_connect_port', 0) or 0)
+    """The configured HTTP CONNECT upstream proxy, or None when unset."""
+    host = config_manager.upstream_http_connect_host.strip()
+    port = config_manager.upstream_http_connect_port
     if not host or port <= 0:
         return None
-    username = str(getattr(config_manager, 'upstream_http_connect_username', '') or '') or None
-    password = str(getattr(config_manager, 'upstream_http_connect_password', '') or '') or None
-    return HttpProxyConfig(host=host, port=port, username=username, password=password)
+    return HttpProxyConfig(
+        host=host,
+        port=port,
+        username=config_manager.upstream_http_connect_username or None,
+        password=config_manager.upstream_http_connect_password or None,
+    )
 
 
 def manual_socks5_proxy_from_settings(config_manager: ConfigManager) -> Socks5ProxyConfig | None:
-    host = str(getattr(config_manager, 'upstream_socks5_host', '') or '').strip()
-    port = int(getattr(config_manager, 'upstream_socks5_port', 0) or 0)
+    """The configured SOCKS5 upstream proxy, or None when unset."""
+    host = config_manager.upstream_socks5_host.strip()
+    port = config_manager.upstream_socks5_port
     if not host or port <= 0:
         return None
-    username = str(getattr(config_manager, 'upstream_socks5_username', '') or '') or None
-    password = str(getattr(config_manager, 'upstream_socks5_password', '') or '') or None
-    return Socks5ProxyConfig(host=host, port=port, username=username, password=password)
+    return Socks5ProxyConfig(
+        host=host,
+        port=port,
+        username=config_manager.upstream_socks5_username or None,
+        password=config_manager.upstream_socks5_password or None,
+    )

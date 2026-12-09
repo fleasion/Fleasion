@@ -8,7 +8,7 @@ from compression.zstd import compress as zstd_compress
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 
-from fleasion.proxy.runtime.linux_client import LinuxClientSession
+from tests.proxy_fakes import attach_runtime
 from fleasion.proxy.http.encoding import compress_dcz, dcz_dictionary_sha256, decompress_body, decompress_dcz
 from fleasion.proxy.http.message import HttpHead
 from fleasion.proxy.http.responses import modified_response
@@ -1387,7 +1387,7 @@ def test_windows_custom_fflags_intercept_clientsettings_before_player_starts(
     monkeypatch.setattr(host_os, 'IS_WINDOWS', True)
 
     proxy = _TestProxyMaster.__new__(_TestProxyMaster)
-    proxy.linux_client = LinuxClientSession(None)
+    attach_runtime(proxy)
     settings: dict[str, object] = {}
     _set_test_attr(proxy, 'config_manager', SimpleNamespace(settings=settings))
     _set_test_attr(proxy, 'username_spoofer', SimpleNamespace(is_enabled=lambda: False))
@@ -1404,10 +1404,10 @@ def test_master_primes_custom_flag_cache_only_while_player_is_closed(
 ) -> None:
     calls: list[str] = []
     proxy = _TestProxyMaster.__new__(_TestProxyMaster)
-    proxy.linux_client = LinuxClientSession(None)
+    attach_runtime(proxy)
     modifier = SimpleNamespace(
         is_enabled=lambda: True,
-        prime_windows_flag_cache=lambda: calls.append('primed') or True,
+        prime_startup_flag_cache=lambda: calls.append('primed') or True,
     )
     _set_test_attr(proxy, 'custom_fflag_modifier', modifier)
 
@@ -1425,7 +1425,7 @@ def test_master_launch_preparation_seeds_startup_flags_before_relaunch(
 ) -> None:
     calls: list[str] = []
     proxy = _TestProxyMaster.__new__(_TestProxyMaster)
-    proxy.linux_client = LinuxClientSession(None)
+    attach_runtime(proxy)
     modifier = SimpleNamespace(
         is_enabled=lambda: True,
         prepare_for_player_launch=lambda: calls.append('armed'),
@@ -1448,7 +1448,7 @@ def test_master_launch_preparation_cleans_startup_cache_when_custom_flags_are_of
 ) -> None:
     calls: list[str] = []
     proxy = _TestProxyMaster.__new__(_TestProxyMaster)
-    proxy.linux_client = LinuxClientSession(None)
+    attach_runtime(proxy)
     modifier = SimpleNamespace(
         is_enabled=lambda: False,
         prepare_for_player_launch=lambda: calls.append('armed'),
@@ -1464,7 +1464,7 @@ def test_master_launch_preparation_cleans_startup_cache_when_custom_flags_are_of
 def test_master_rearms_delivery_after_outgoing_player_stops() -> None:
     calls: list[str] = []
     proxy = _TestProxyMaster.__new__(_TestProxyMaster)
-    proxy.linux_client = LinuxClientSession(None)
+    attach_runtime(proxy)
     modifier = SimpleNamespace(
         is_enabled=lambda: True,
         prepare_for_player_launch=lambda: calls.append('rearmed'),

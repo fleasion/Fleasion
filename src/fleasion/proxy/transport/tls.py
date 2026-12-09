@@ -110,7 +110,7 @@ class LocalTlsContexts:
                 host, authority.cert_path, authority.key_path, authority.cache_dir
             )
             context = server_context(cert_path, key_path, self._max_version)
-        except Exception as exc:  # ruff: ignore[blind-except]
+        except Exception as exc:  # ruff: ignore[blind-except] - Raising here aborts the handshake
             best_effort_log('TLS', f'Could not generate a certificate for {host}: {exc}')
             return None
         self._hosts[host] = context

@@ -53,7 +53,8 @@ def _export_boundary[T](action: Callable[[], T], *, category: str, message: str,
 
 
 class _ExportConfig(Protocol):
-    export_naming: list[str]
+    @property
+    def export_naming(self) -> list[str]: ...
 
 
 def _solidmodel_rbxmx_bytes(data: bytes) -> bytes:

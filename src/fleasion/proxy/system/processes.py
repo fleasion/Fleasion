@@ -12,9 +12,9 @@ import re
 import shlex
 import subprocess
 from pathlib import Path
-from typing import TypedDict, cast
+from typing import TypedDict
 
-from fleasion.utils.json_types import is_object_dict
+from fleasion.utils.json_types import as_object_list, is_object_dict
 
 from . import host_os
 
@@ -162,19 +162,21 @@ def _list_port_listeners_powershell(port: int) -> list[_PortListener]:
         return []
 
     try:
-        parsed = cast('object', json.loads(payload))
+        parsed: object = json.loads(payload)
     except json.JSONDecodeError:
         return []
 
-    rows: list[object] = cast('list[object]', parsed) if isinstance(parsed, list) else [parsed]
+    # PowerShell prints a lone object instead of a one-element list
+    rows = as_object_list(parsed) or [parsed]
     listeners: list[_PortListener] = []
     for row_value in rows:
         if not is_object_dict(row_value):
             continue
         row = row_value
         try:
-            pid = int(cast('int | str | bytes', row.get('PID', 0)))
-        except TypeError, ValueError:
+            raw_pid = row.get('PID', 0)
+            pid = int(raw_pid) if isinstance(raw_pid, int | str | bytes) else 0
+        except ValueError:
             pid = 0
         if pid <= 0:
             continue

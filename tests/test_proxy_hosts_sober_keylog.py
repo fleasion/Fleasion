@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.proxy_fakes import attach_runtime
 from fleasion.proxy import master as proxy_master
 from fleasion.proxy.runtime.event_loop import WindowsLoopFallback
 from fleasion.proxy.runtime.linux_client import LinuxClientSession
@@ -16,7 +17,7 @@ from fleasion.utils.linux_clients import SOBER_CLIENT
 
 def _new_sober_owner() -> proxy_master.ProxyMaster:
     owner = proxy_master.ProxyMaster.__new__(proxy_master.ProxyMaster)
-    owner.linux_client = LinuxClientSession(None)
+    attach_runtime(owner)
     owner.linux_client.key = 'sober'
     setattr(owner.linux_client, 'installation', SimpleNamespace(
         key='sober', client=SOBER_CLIENT

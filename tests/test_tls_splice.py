@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, cast
 
 import pytest
 
-from fleasion.proxy.runtime.linux_client import LinuxClientSession
+from tests.proxy_fakes import attach_runtime
 from fleasion.proxy.transport.splice_state import SpliceState
 from fleasion.proxy.addons.texture_stripper import TextureStripper
 from fleasion.proxy.server import FleasionProxy
@@ -74,7 +74,7 @@ def test_verified_sober_splice_traffic_records_exact_flatpak_scope(
 
     master = ProxyMaster.__new__(ProxyMaster)
 
-    master.linux_client = LinuxClientSession(None)
+    attach_runtime(master)
     master.linux_client.key = 'sober'
     master.linux_client.env_proxy_override_key = 'sober'
     setattr(master, '_proxy', proxy)

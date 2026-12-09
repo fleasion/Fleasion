@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, cast
 import pytest
 import requests
 
-from fleasion.proxy.runtime.linux_client import LinuxClientSession
+from tests.proxy_fakes import attach_runtime
 from fleasion.proxy.master import ProxyMaster
 from fleasion.proxy.upstream import UpstreamEndpoint
 from fleasion.utils.certs import generate_ca, generate_host_cert
@@ -90,7 +90,7 @@ def test_verified_pinned_https_refuses_untrusted_peer(
 
 def test_upstream_ip_only_reveals_pre_hosts_routable_address() -> None:
     proxy = ProxyMaster.__new__(ProxyMaster)
-    proxy.linux_client = LinuxClientSession(None)
+    attach_runtime(proxy)
     state = vars(proxy)
     state['_lock'] = threading.Lock()
     state['_running'] = True

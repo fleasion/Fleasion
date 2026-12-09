@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import re
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 from urllib.parse import parse_qs, urlsplit
+
+from fleasion.utils.json_types import as_object_dict, as_object_list
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -56,15 +58,10 @@ def batch_response_locations(item: Mapping[str, object]) -> tuple[str, ...]:
     singular = item.get('location')
     if isinstance(singular, str) and singular:
         return (singular,)
-    plural = item.get('locations')
-    if not isinstance(plural, list):
-        return ()
     urls: list[str] = []
-    for raw_entry in cast('list[object]', plural):
-        if not isinstance(raw_entry, dict):
-            continue
-        entry = cast('dict[str, object]', raw_entry)
-        url = entry.get('location')
+    for raw_entry in as_object_list(item.get('locations')) or []:
+        entry = as_object_dict(raw_entry)
+        url = entry.get('location') if entry is not None else None
         if isinstance(url, str) and url and url not in urls:
             urls.append(url)
     return tuple(urls)

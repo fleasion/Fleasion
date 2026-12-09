@@ -9,11 +9,11 @@ from typing import Never, Protocol, cast, override
 import pytest
 
 import fleasion.proxy.master as proxy_master
+from tests.proxy_fakes import attach_runtime
 from fleasion.proxy.system import host_os
 from fleasion.proxy.system import hosts_file
 from fleasion.proxy.startup import self_tests
-from fleasion.proxy.runtime.event_loop import RetryWithSelectorError, WindowsLoopFallback
-from fleasion.proxy.runtime.linux_client import LinuxClientSession
+from fleasion.proxy.runtime.event_loop import RetryWithSelectorError
 from fleasion.proxy.server import FleasionProxy
 from fleasion.utils import log_buffer
 from fleasion.utils.certs import generate_ca, generate_multi_host_cert
@@ -81,6 +81,7 @@ class _StoppingProxy(FleasionProxy):
 class _TlsRecordingProxy(FleasionProxy):
     def __init__(self, tls_changes: list[ssl.TLSVersion]) -> None:
         self._tls_changes = tls_changes
+        self._tls_splice = False
 
     @override
     def set_local_tls_max_version(self, version: ssl.TLSVersion) -> None:
@@ -215,8 +216,7 @@ class _ProxyMasterHarness(proxy_master.ProxyMaster):
 
 def _new_proxy_master() -> _ProxyMasterHarness:
     proxy = _ProxyMasterHarness.__new__(_ProxyMasterHarness)
-    proxy.linux_client = LinuxClientSession(None)
-    vars(proxy)['_loop_fallback'] = WindowsLoopFallback()
+    attach_runtime(proxy)
     return proxy
 
 

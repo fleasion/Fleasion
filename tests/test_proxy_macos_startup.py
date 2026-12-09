@@ -21,7 +21,7 @@ import fleasion.proxy.master as proxy_master
 from fleasion.proxy.runtime import linux_client as linux_client_module
 from fleasion.proxy.runtime.linux_client import LinuxClientSession
 from fleasion.proxy.system.hosts_watchdog import Heartbeat
-from tests.proxy_fakes import attach_runtime
+from tests.proxy_fakes import attach_runtime, fake_config
 from fleasion.proxy.system import dns
 from fleasion.proxy.system import host_os
 from fleasion.proxy.system import hosts_file as hosts_file_module
@@ -502,7 +502,7 @@ def test_macos_proxy_start_blocks_when_ca_patch_verification_fails(
     proxy = proxy_master.ProxyMaster.__new__(proxy_master.ProxyMaster)
 
     attach_runtime(proxy)
-    setattr(proxy, 'config_manager', SimpleNamespace(clear_cache_on_launch=False))
+    setattr(proxy, 'config_manager', fake_config())
     setattr(proxy, '_on_proxy_start_error', _collect_proxy_errors(errors))
     setattr(proxy, '_running', False)
     setattr(proxy, '_loop', None)
@@ -530,6 +530,7 @@ def test_macos_relay_failure_emits_health_diagnostics_before_hosts_write(
 
     class _ProxyStub:
         inspector = TrafficInspector()
+        tls_splice = False
 
         @property
         def upstreams(self) -> _ProxyStub:
@@ -653,7 +654,8 @@ def test_macos_relay_failure_emits_health_diagnostics_before_hosts_write(
     setattr(
         proxy,
         'config_manager',
-        SimpleNamespace(
+        fake_config(
+            proxy_mode='hosts', macos_rosemary_enabled=False,
             custom_fflags_enabled=False,
             clear_cache_on_launch=False,
             settings={},
@@ -670,7 +672,6 @@ def test_macos_relay_failure_emits_health_diagnostics_before_hosts_write(
             set_http_proxy_fallback=_callback1(lambda _proxy: None),
         ),
     )
-    setattr(proxy, 'custom_fflag_modifier', None)
     setattr(proxy, '_module_interceptors', [])
     setattr(proxy, '_on_proxy_start_error', _collect_proxy_errors(errors))
     setattr(proxy, '_running', False)
@@ -973,6 +974,7 @@ def test_linux_proxy_start_emits_read_only_hosts_error(
 
     class _ProxyStub:
         inspector = TrafficInspector()
+        tls_splice = False
 
         @property
         def upstreams(self) -> _ProxyStub:
@@ -1046,7 +1048,8 @@ def test_linux_proxy_start_emits_read_only_hosts_error(
     setattr(
         proxy,
         'config_manager',
-        SimpleNamespace(
+        fake_config(
+            proxy_mode='hosts', macos_rosemary_enabled=False, custom_fflags_enabled=False,
             clear_cache_on_launch=False,
             settings={},
             upstream_transport_mode='direct',
@@ -1084,7 +1087,7 @@ def test_linux_helper_does_not_intercept_profile_api_when_spoofer_disabled(
     proxy = proxy_master.ProxyMaster.__new__(proxy_master.ProxyMaster)
 
     attach_runtime(proxy)
-    setattr(proxy, 'config_manager', SimpleNamespace(settings={}))
+    setattr(proxy, 'config_manager', fake_config())
     setattr(proxy, 'username_spoofer', SimpleNamespace(is_enabled=_callback0(lambda: False)))
     setattr(proxy, '_roblox_player_running', True)
 
@@ -1103,7 +1106,7 @@ def test_linux_custom_fflags_wait_for_sober_engine_bootstrap_window(
     proxy = proxy_master.ProxyMaster.__new__(proxy_master.ProxyMaster)
 
     attach_runtime(proxy)
-    setattr(proxy, 'config_manager', SimpleNamespace(settings={}))
+    setattr(proxy, 'config_manager', fake_config())
     setattr(proxy, 'username_spoofer', SimpleNamespace(is_enabled=_callback0(lambda: False)))
     setattr(proxy, 'custom_fflag_modifier', SimpleNamespace(is_enabled=_callback0(lambda: True)))
     installation = SimpleNamespace(
@@ -1153,7 +1156,7 @@ def test_sober_native_keylog_arms_first_request_without_engine_delay(
     proxy = proxy_master.ProxyMaster.__new__(proxy_master.ProxyMaster)
 
     attach_runtime(proxy)
-    setattr(proxy, 'config_manager', SimpleNamespace(settings={}))
+    setattr(proxy, 'config_manager', fake_config())
     setattr(proxy, 'username_spoofer', SimpleNamespace(is_enabled=_callback0(lambda: False)))
     setattr(proxy, 'custom_fflag_modifier', SimpleNamespace(is_enabled=_callback0(lambda: True)))
     setattr(proxy.linux_client, 'installation',
@@ -1294,6 +1297,7 @@ def test_proxy_startup_self_tests_only_active_intercept_routes(
     class _ProxyStub:
         port = proxy_master.MACOS_PROXY_BACKEND_PORT
         inspector = TrafficInspector()
+        tls_splice = False
 
         @property
         def upstreams(self) -> _ProxyStub:
@@ -1400,7 +1404,7 @@ def test_proxy_startup_self_tests_only_active_intercept_routes(
     setattr(
         proxy,
         'config_manager',
-        SimpleNamespace(
+        fake_config(
             proxy_mode='env',
             custom_fflags_enabled=True,
             clear_cache_on_launch=False,
@@ -1426,7 +1430,7 @@ def test_proxy_startup_self_tests_only_active_intercept_routes(
         SimpleNamespace(
             is_enabled=_callback0(lambda: True),
             custom_flags_enabled=_callback0(lambda: True),
-            prime_windows_flag_cache=_callback0(lambda: False),
+            prime_startup_flag_cache=_callback0(lambda: False),
         ),
     )
     setattr(proxy, '_module_interceptors', [])
@@ -1471,7 +1475,7 @@ def test_linux_startup_treats_manual_profile_api_hosts_entry_as_active(
     proxy = proxy_master.ProxyMaster.__new__(proxy_master.ProxyMaster)
 
     attach_runtime(proxy)
-    setattr(proxy, 'config_manager', SimpleNamespace(settings={}))
+    setattr(proxy, 'config_manager', fake_config())
     setattr(proxy, 'username_spoofer', SimpleNamespace(is_enabled=_callback0(lambda: False)))
     setattr(proxy, '_roblox_player_running', True)
 
@@ -1520,7 +1524,7 @@ def test_linux_helper_intercepts_profile_api_when_spoofer_enabled(
     proxy = proxy_master.ProxyMaster.__new__(proxy_master.ProxyMaster)
 
     attach_runtime(proxy)
-    setattr(proxy, 'config_manager', SimpleNamespace(settings={}))
+    setattr(proxy, 'config_manager', fake_config())
     setattr(proxy, 'username_spoofer', SimpleNamespace(is_enabled=_callback0(lambda: True)))
     setattr(proxy, '_roblox_player_running', True)
 
@@ -1596,7 +1600,7 @@ def test_linux_helper_refresh_requests_helper_update_without_direct_hosts_write(
     proxy = proxy_master.ProxyMaster.__new__(proxy_master.ProxyMaster)
 
     attach_runtime(proxy)
-    setattr(proxy, 'config_manager', SimpleNamespace(settings={}))
+    setattr(proxy, 'config_manager', fake_config())
     setattr(proxy, 'username_spoofer', SimpleNamespace(is_enabled=_callback0(lambda: True)))
     setattr(proxy, '_roblox_player_running', False)
     setattr(proxy, '_active_intercept_hosts', set(proxy_master.BASE_INTERCEPT_HOSTS))
@@ -1668,7 +1672,7 @@ def test_linux_helper_custom_fflags_adds_only_clientsettings_endpoints(
     proxy = proxy_master.ProxyMaster.__new__(proxy_master.ProxyMaster)
 
     attach_runtime(proxy)
-    setattr(proxy, 'config_manager', SimpleNamespace(settings={}))
+    setattr(proxy, 'config_manager', fake_config())
     setattr(proxy, 'username_spoofer', SimpleNamespace(is_enabled=_callback0(lambda: False)))
     setattr(
         proxy,
@@ -1676,7 +1680,7 @@ def test_linux_helper_custom_fflags_adds_only_clientsettings_endpoints(
         SimpleNamespace(
             is_enabled=_callback0(lambda: True),
             custom_flags_enabled=_callback0(lambda: True),
-            prime_windows_flag_cache=_callback0(lambda: False),
+            prime_startup_flag_cache=_callback0(lambda: False),
         ),
     )
     setattr(proxy.linux_client, 'clientsettings_routes_ready', _callback0(lambda: True))
@@ -1764,7 +1768,7 @@ def test_linux_helper_refresh_skips_profile_api_when_webview_trust_fails(
     proxy = proxy_master.ProxyMaster.__new__(proxy_master.ProxyMaster)
 
     attach_runtime(proxy)
-    setattr(proxy, 'config_manager', SimpleNamespace(settings={}))
+    setattr(proxy, 'config_manager', fake_config())
     setattr(proxy, 'username_spoofer', SimpleNamespace(is_enabled=_callback0(lambda: True)))
     setattr(proxy, '_roblox_player_running', False)
     setattr(proxy, '_active_intercept_hosts', set(proxy_master.BASE_INTERCEPT_HOSTS))

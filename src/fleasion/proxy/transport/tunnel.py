@@ -7,14 +7,25 @@ import contextlib
 import socket
 import time
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 from fleasion.proxy.errors import describe_exception
 from fleasion.proxy.http.relay import copy_stream
 from fleasion.utils import log_buffer
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from fleasion.proxy.types import ProxyRequestLogEntry
+
+# One getaddrinfo result: family, type, protocol, canonical name and address
+type _AddrInfo = tuple[
+    socket.AddressFamily,
+    socket.SocketKind,
+    int,
+    str,
+    tuple[str, int] | tuple[str, int, int, int] | tuple[int, bytes],
+]
 
 CONNECT_TIMEOUT = 10.0
 
@@ -36,13 +47,16 @@ def _elapsed_ms(started: float) -> int:
     return round((time.monotonic() - started) * 1000)
 
 
-def _stream_candidates(addr_info: list[tuple[object, ...]]) -> list[tuple[int, str]]:
+def _stream_candidates(addr_info: Iterable[_AddrInfo]) -> list[tuple[int, str]]:
     """Return unique (family, address) pairs, IPv4 first."""
     candidates: list[tuple[int, str]] = []
     for family, socktype, _protocol, _canonname, sockaddr in addr_info:
         if family not in {socket.AF_INET, socket.AF_INET6} or socktype != socket.SOCK_STREAM:
             continue
-        key = (cast('int', family), cast('str', cast('tuple[object, ...]', sockaddr)[0]))
+        address = sockaddr[0]
+        if not isinstance(address, str):
+            continue
+        key = (int(family), address)
         if key not in candidates:
             candidates.append(key)
     candidates.sort(key=lambda candidate: candidate[0] != socket.AF_INET)
@@ -90,7 +104,7 @@ async def open_tunnel(
                 f'exception={describe_exception(exc)} repr={exc!r}'
             ),
         )
-    candidates = _stream_candidates(cast('list[tuple[object, ...]]', addr_info))
+    candidates = _stream_candidates(addr_info)
     if not candidates:
         return TunnelConnectResult(
             reader=None,

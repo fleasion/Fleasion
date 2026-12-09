@@ -99,7 +99,7 @@ def _best_effort[T](
 ) -> T:
     try:
         return action()
-    except Exception as exc:  # ruff: ignore[blind-except]
+    except Exception as exc:  # ruff: ignore[blind-except] - This helper exists to isolate failures
         log_buffer.log(category, f'{failure_prefix}: {exc}')
         if on_error is not None:
             on_error(exc)

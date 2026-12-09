@@ -16,11 +16,12 @@ import tempfile
 import time
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Protocol, TypedDict, TypeIs, cast
+from typing import Protocol, TypedDict, TypeIs
 lazy import winreg  # pyright: ignore[reportMissingModuleSource]
 
 from fleasion.proxy.roblox_hosts import INTERCEPT_HOSTS
 from fleasion.utils import log_buffer, macos_proxy_helper
+from fleasion.utils.json_types import as_object_list
 
 from . import dns, host_os
 
@@ -38,10 +39,8 @@ class _BinaryLineFile(Protocol):
 
 
 def _is_str_list(value: object) -> TypeIs[list[str]]:
-    if not isinstance(value, list):
-        return False
-    values = cast('list[object]', value)
-    return all(isinstance(item, str) for item in values)
+    values = as_object_list(value)
+    return values is not None and all(isinstance(item, str) for item in values)
 
 
 HOSTS_FILE: Path = (

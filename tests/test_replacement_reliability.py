@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 
 import pytest
 
+from tests.proxy_fakes import attach_runtime
 from fleasion.proxy.addons.texture_stripper import removals, routes, textures
 from fleasion.proxy.addons.texture_stripper import (
     REMOVED_ASSET_ERROR,
@@ -570,7 +571,7 @@ def test_durable_routes_follow_cdn_interception(
     from fleasion.proxy.master import ProxyMaster
 
     monkeypatch.delenv('FLEASION_ASSET_SYNTHETIC_CDN', raising=False)
-    master = object.__new__(ProxyMaster)
+    master = attach_runtime(object.__new__(ProxyMaster))
     master.__dict__['config_manager'] = SimpleNamespace(settings=settings)
     stripper = _stripper(_Config())
     master.__dict__['_texture_stripper'] = stripper

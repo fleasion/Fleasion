@@ -154,18 +154,12 @@ class EnvProxyLifecycleController:
         return (
             not self._shutting_down
             and not self._cancel_event.is_set()
-            and bool(getattr(self._config, 'proxy_features_enabled', False))
-            and getattr(self._config, 'proxy_mode', 'hosts') == 'env'
+            and self._config.proxy_features_enabled
+            and self._config.proxy_mode == 'env'
         )
 
     def _prepare_custom_fflags_for_relaunch(self) -> None:
-        prepare = getattr(
-            self._proxy_master,
-            'prepare_custom_fflags_for_player_launch',
-            None,
-        )
-        if callable(prepare):
-            prepare()
+        self._proxy_master.prepare_custom_fflags_for_player_launch()
 
     def _run_serialized_operation(
         self,
@@ -491,8 +485,7 @@ class EnvProxyLifecycleController:
             # Sober can already be running when Fleasion starts, or a brief
             # launcher/engine detection gap can clear its adoption token
             # Only reclaim a scope that sent verified decrypted proxy traffic
-            verified = getattr(self._proxy_master, 'verified_sober_session_identity', None)
-            verified_identity = verified() if callable(verified) else None
+            verified_identity = self._proxy_master.verified_sober_session_identity()
             if current_identity[0] == 'sober-session' and current_identity == verified_identity:
                 owned_identity = current_identity
                 log_buffer.log(

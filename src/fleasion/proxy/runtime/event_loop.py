@@ -93,12 +93,15 @@ class WindowsLoopFallback:
     @staticmethod
     def is_accept_fault(loop: asyncio.AbstractEventLoop, context: dict[str, object]) -> bool:
         exc = context.get('exception')
-        return bool(
+        if not isinstance(exc, OSError) or context.get('message') != 'Accept failed on a socket':
+            return False
+
+        # OSError.winerror only exists on Windows
+        winerror: object = getattr(exc, 'winerror', None)
+        return (
             host_os.IS_WINDOWS
             and _is_proactor(loop)
-            and context.get('message') == 'Accept failed on a socket'
-            and isinstance(exc, OSError)
-            and getattr(exc, 'winerror', None) == WINDOWS_PROACTOR_ACCEPT_WINERROR
+            and winerror == WINDOWS_PROACTOR_ACCEPT_WINERROR
         )
 
     def install_diagnostics(

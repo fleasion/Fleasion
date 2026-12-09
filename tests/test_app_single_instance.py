@@ -1806,6 +1806,8 @@ def test_windows_auto_cache_clear_on_real_player_exit(
         roblox_env_proxy_url=lambda: 'http://127.0.0.1:58443',
         monitor_env_proxy_roblox_ca=_args_callback(lambda *_args: {'success': True}),
         refresh_and_restart_roblox=_path_callback(lambda _path: None),
+        prepare_custom_fflags_for_player_launch=lambda: None,
+        verified_sober_session_identity=lambda: None,
     )
 
     def relaunch(*_args: object) -> bool:

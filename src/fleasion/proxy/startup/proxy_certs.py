@@ -58,6 +58,6 @@ def generate_proxy_certificate(
 ) -> tuple[Path, Path] | None:
     try:
         return operation()
-    except Exception as exc:  # ruff: ignore[blind-except]
+    except Exception as exc:  # ruff: ignore[blind-except] - Startup reports and stops cleanly instead
         log_buffer.log('Certificate', f'{failure_label}: {exc}')
         return None

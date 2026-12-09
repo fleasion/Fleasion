@@ -11,13 +11,13 @@ import ipaddress
 import json
 import ssl
 from contextlib import closing
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 from urllib.parse import urlencode, urlsplit
 
 import certifi
 import urllib3
 
-from fleasion.utils.json_types import as_json_object
+from fleasion.utils.json_types import as_json_object, as_object_list
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -86,10 +86,7 @@ def fetch_original_avatar_url(user_id: str, endpoints: Sequence[UpstreamEndpoint
             continue
         if payload is None:
             continue
-        entries = payload.get('data')
-        if not isinstance(entries, list):
-            continue
-        for item in cast('list[object]', entries):
+        for item in as_object_list(payload.get('data')) or []:
             entry = as_json_object(item)
             if entry is None or str(entry.get('targetId')) != user_id:
                 continue

@@ -33,7 +33,7 @@ lazy from cryptography.x509.oid import NameOID
 from fleasion.proxy.startup import proxy_certs
 from fleasion.utils import format_count, log_buffer, macos_proxy_helper
 from fleasion.utils.certs import get_ca_pem
-from fleasion.utils.json_types import is_object_dict
+from fleasion.utils.json_types import as_object_list, is_object_dict
 lazy from fleasion.utils import platform_linux, platform_macos
 
 from . import host_os, roblox_installs
@@ -58,9 +58,7 @@ type CacertInspection = _CacertState | host_os.ErrorDetails
 
 
 def object_dict_list(value: object) -> list[dict[str, object]]:
-    if not isinstance(value, list):
-        return []
-    return [item for item in cast('list[object]', value) if is_object_dict(item)]
+    return [item for item in as_object_list(value) or [] if is_object_dict(item)]
 
 
 def _is_cacert_state(value: object) -> TypeIs[_CacertState]:
@@ -312,16 +310,18 @@ def _cacert_needs_seed(state: _CacertState) -> bool:
 
 def _clear_cacert_write_barriers(path: Path) -> None:
     """Clear OS write barriers that would block rewriting Roblox cacert.pem."""
+    # File flags and chflags exist only on macOS and the BSDs
     try:
-        current_flags = getattr(path.stat(), 'st_flags', 0)
+        flags: object = getattr(path.stat(), 'st_flags', 0)
     except OSError:
-        current_flags = 0
-
-    chflags_value = getattr(os, 'chflags', None)
+        flags = 0
+    current_flags = flags if isinstance(flags, int) else 0
+    chflags_value: object = getattr(os, 'chflags', None)
     if current_flags and callable(chflags_value):
         immutable_mask = 0
         for name in ('UF_IMMUTABLE', 'UF_APPEND', 'SF_IMMUTABLE', 'SF_APPEND'):
-            immutable_mask |= getattr(stat, name, 0)
+            bit: object = getattr(stat, name, 0)
+            immutable_mask |= bit if isinstance(bit, int) else 0
         if immutable_mask:
             try:
                 chflags = cast('Callable[[Path, int], None]', chflags_value)
