@@ -2143,10 +2143,10 @@ class TextureStripper:
     def process_batch_request(
         self,
         body: bytes,
-        req_headers: dict[str, str],
+        req_headers: dict[bytes, bytes],
         replacements_tuple: ReplacementMaps,
         batch_id: str = '',
-    ) -> tuple[bytes, bytes] | bytes:
+    ) -> tuple[bytes, bytes]:
         """Modify batch JSON: removals, ID replacements, CDN/local routing.
 
         Returns ``(modified_body, scraper_body)`` where *scraper_body* has
@@ -2154,14 +2154,16 @@ class TextureStripper:
         response) so the cache scraper stores content under original IDs.
         """
         del req_headers
+
+        # Anything but a JSON list is forwarded untouched
         if not body:
             return body, body
         try:
             data = _loads(body)
         except TypeError, ValueError:
-            return body
+            return body, body
         if not isinstance(data, list):
-            return body
+            return body, body
         self._register_batch(batch_id)
         # The server's tuple may have been read just before a UI config toggle.
         # Resolve it again after synchronizing the generation so this batch is
@@ -2985,7 +2987,7 @@ class TextureStripper:
         self,
         req_body: bytes,
         resp_body: bytes,
-        req_headers: dict[str, str],
+        req_headers: dict[bytes, bytes],
         batch_id: str = '',
     ) -> bytes | None:
         """Commit replacement routes and answer requests dropped by removal rules.

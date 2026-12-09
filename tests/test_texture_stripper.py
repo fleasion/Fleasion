@@ -89,14 +89,11 @@ def _make_stripper(config: _ConfigLike) -> TextureStripper:
 def _process_batch_request(
     stripper: TextureStripper,
     body: bytes,
-    req_headers: dict[str, str],
+    req_headers: dict[bytes, bytes],
     replacements: ReplacementMaps,
     batch_id: str,
 ) -> tuple[bytes, bytes]:
-    return cast(
-        'tuple[bytes, bytes]',
-        stripper.process_batch_request(body, req_headers, replacements, batch_id),
-    )
+    return stripper.process_batch_request(body, req_headers, replacements, batch_id)
 
 
 def _set_cache_scraper(stripper: TextureStripper, scraper: object) -> None:
@@ -566,7 +563,10 @@ def test_unmodified_nested_batch_retains_original_wire_bytes() -> None:
     )
     result = stripper.process_batch_request(body, {}, ({999: 1000}, set(), {}, {}), 'nested')
     assert result == (body, body)
-    assert stripper.process_batch_request(b'[{}', {}, ({999: 1000}, set(), {}, {}), 'bad') == b'[{}'
+
+    # Malformed JSON is forwarded untouched instead of breaking the session
+    malformed = stripper.process_batch_request(b'[{}', {}, ({999: 1000}, set(), {}, {}), 'bad')
+    assert malformed == (b'[{}', b'[{}')
 
 
 def test_removing_batch_entry_keeps_original_request_ids() -> None:
