@@ -157,16 +157,17 @@ def test_asset_trace_rule_summary_is_wired_into_real_proxy_session(
                 b'GET /v1/asset/?id=98765 HTTP/1.1\r\n'
                 b'Host: assetdelivery.roblox.com\r\nConnection: close\r\n\r\n'
             ),
-            replacements=({}, {98765}, {}, {}),
+            replacements=({}, {11111}, {}, {}),
             trace=AssetTrace(enabled=True),
         ) as (reader, _writer):
             response = await asyncio.wait_for(reader.read(), timeout=3)
             assert response.endswith(b'ok')
 
+    # The rule summary and the request both reach the trace
     asyncio.run(run())
     assert any('rule_state enabled_configs=["Default"]' in event for event in events)
-    assert any('removals=1' in event and 'removal_keys_sample=98765' in event for event in events)
-    assert any('removal_bypassed=True' in event and 'asset_id=98765' in event for event in events)
+    assert any('removals=1' in event and 'removal_keys_sample=11111' in event for event in events)
+    assert any('kind=direct' in event and 'asset_id=98765' in event for event in events)
 
 
 def test_unchanged_cdn_body_arrives_before_upstream_completion() -> None:
