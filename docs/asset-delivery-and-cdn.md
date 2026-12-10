@@ -58,7 +58,7 @@ Removed batch entries are answered with asset delivery's not-found error in the 
 
 ### Prewarm filter
 
-When any enabled rule exists, Fleasion buffers the prewarm response (about half a second), drops the `asset` events of every asset a rule covers, and forwards the rest unchanged (`src/fleasion/proxy/asset_prewarm.py`). An asset counts as covered by its ID, an `id:slot` rule, its asset type (by ID or name, including `TexturePack:slot` and the virtual animation types) or a filtered rule. The client then looks those assets up in batches, where every rule applies. Everything else keeps Roblox's preloading. Each prewarm is logged with how many events were held back. Without rules the stream is relayed untouched.
+When any enabled rule exists, Fleasion buffers the prewarm response (about half a second), drops the `asset` events of every asset a rule covers, and forwards the rest unchanged (`src/fleasion/proxy/assets/prewarm.py`). An asset counts as covered by its ID, an `id:slot` rule, its asset type (by ID or name, including `TexturePack:slot` and the virtual animation types) or a filtered rule. The client then looks those assets up in batches, where every rule applies. Everything else keeps Roblox's preloading. Each prewarm is logged with how many events were held back. Without rules the stream is relayed untouched.
 
 ## Known limits and open questions
 

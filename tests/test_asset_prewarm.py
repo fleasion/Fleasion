@@ -8,8 +8,8 @@ from typing import TYPE_CHECKING, cast
 import pytest
 
 from fleasion.proxy.addons.texture_stripper import TextureStripper
-from fleasion.proxy.asset_delivery import is_asset_prewarm_path
-from fleasion.proxy.asset_prewarm import PrewarmAsset, filter_prewarm_stream
+from fleasion.proxy.assets.delivery import is_asset_prewarm_path
+from fleasion.proxy.assets.prewarm import PrewarmAsset, filter_prewarm_stream
 from fleasion.utils import log_buffer
 
 if TYPE_CHECKING:

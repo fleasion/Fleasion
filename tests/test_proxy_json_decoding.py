@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from fleasion.proxy.auto_replace import apply_body_rule
+from fleasion.proxy.inspection.auto_replace import apply_body_rule
 from fleasion.proxy.flow import FlowResponse
 from fleasion.proxy.types import AutoReplaceType
 

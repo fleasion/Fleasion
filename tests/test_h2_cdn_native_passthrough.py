@@ -16,7 +16,7 @@ from h2.events import DataReceived, RequestReceived, ResponseReceived, StreamEnd
 
 from fleasion.proxy.addons.texture_stripper import TextureStripper
 from fleasion.proxy.server import FleasionProxy
-from fleasion.proxy.upstream import UpstreamConnectResult
+from fleasion.proxy.transport.upstream import UpstreamConnectResult
 
 if TYPE_CHECKING:
     from fleasion.config.manager import ConfigManager
@@ -330,8 +330,8 @@ def test_concurrent_large_cdn_streams_respect_http2_flow_control() -> None:
 
 def test_h2_peer_advertises_large_receive_windows() -> None:
     """Each incoming stream and the aggregate connection need sufficient credit."""
-    from fleasion.proxy import h2_transport
-    from fleasion.proxy.h2_transport import _Peer  # pyright: ignore[reportPrivateUsage]
+    from fleasion.proxy.session import h2_bridge
+    from fleasion.proxy.session.h2_bridge import _Peer  # pyright: ignore[reportPrivateUsage]
 
     class _Wire:
         def __init__(self) -> None:
@@ -350,8 +350,8 @@ def test_h2_peer_advertises_large_receive_windows() -> None:
         client = H2Connection()
         client.initiate_connection()
         client.receive_data(bytes(wire.data))
-        assert client.outbound_flow_control_window == h2_transport._H2_CONNECTION_RECV_WINDOW  # pyright: ignore[reportPrivateUsage]
-        assert client.remote_settings.initial_window_size == h2_transport._H2_STREAM_RECV_WINDOW  # pyright: ignore[reportPrivateUsage]
+        assert client.outbound_flow_control_window == h2_bridge._H2_CONNECTION_RECV_WINDOW  # pyright: ignore[reportPrivateUsage]
+        assert client.remote_settings.initial_window_size == h2_bridge._H2_STREAM_RECV_WINDOW  # pyright: ignore[reportPrivateUsage]
 
     asyncio.run(run())
 
@@ -360,7 +360,7 @@ def test_blocked_cdn_stream_does_not_block_unrelated_streams(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """One slow downstream writer must not hold the shared upstream receive loop."""
-    from fleasion.proxy.h2_transport import _Peer  # pyright: ignore[reportPrivateUsage]
+    from fleasion.proxy.session.h2_bridge import _Peer  # pyright: ignore[reportPrivateUsage]
 
     async def run() -> None:
         blocked = asyncio.Event()
@@ -458,10 +458,10 @@ def test_abusive_h2_direct_stream_queue_overflow_is_isolated(
     """A burst of tiny DATA frames cannot grow an unbounded per-stream queue."""
     from h2.events import StreamReset
 
-    from fleasion.proxy import h2_transport
+    from fleasion.proxy.session import h2_bridge
 
     async def run() -> None:
-        monkeypatch.setattr(h2_transport, '_MAX_PENDING_DIRECT_EVENTS', 4)
+        monkeypatch.setattr(h2_bridge, '_MAX_PENDING_DIRECT_EVENTS', 4)
 
         async def upstream(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
             conn = H2Connection(H2Configuration(client_side=False))
@@ -527,7 +527,7 @@ def test_reset_upstream_stream_aborts_blocked_downstream_immediately(
     """An upstream RST_STREAM must cancel a blocked downstream send promptly."""
     from h2.events import StreamReset
 
-    from fleasion.proxy.h2_transport import _Peer  # pyright: ignore[reportPrivateUsage]
+    from fleasion.proxy.session.h2_bridge import _Peer  # pyright: ignore[reportPrivateUsage]
 
     async def run() -> None:
         blocked = asyncio.Event()

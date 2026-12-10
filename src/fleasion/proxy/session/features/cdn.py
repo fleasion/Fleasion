@@ -12,11 +12,10 @@ from fleasion.config.types import ReplacementMode
 from fleasion.proxy.addons.profile_picture_spoofer import PFP_MAX_IMAGE_BYTES, is_pfp_route
 from fleasion.proxy.addons.texture_stripper import ANY_RIG, RouteAction, is_synthetic_cdn_request
 from fleasion.proxy.http.encoding import decompress_body
-from fleasion.proxy.http.local_file import read_local_bytes, serve_local_file
+from fleasion.proxy.http.local_file import read_local_bytes, serve_local_file, strip_roblox_metadata
 from fleasion.proxy.http.message import parse_status_code
 from fleasion.proxy.http.responses import local_response, redirect_response
 from fleasion.proxy.roblox_hosts import CDN_HOSTS
-from fleasion.proxy.roblox_metadata import strip_roblox_metadata
 from fleasion.proxy.session.exchange import Verdict
 from fleasion.utils import log_buffer
 from fleasion.utils.rig import Rig

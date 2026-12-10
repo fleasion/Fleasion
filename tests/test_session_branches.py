@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Self, cast
 from fleasion.proxy.flow import ProxyFlow
 from fleasion.proxy.addons.texture_stripper import TextureStripper
 from fleasion.proxy.server import FleasionProxy
-from fleasion.proxy.upstream import UpstreamConnectResult
+from fleasion.proxy.transport.upstream import UpstreamConnectResult
 from fleasion.utils.certs import generate_ca, generate_host_cert, generate_multi_host_cert
 
 if TYPE_CHECKING:

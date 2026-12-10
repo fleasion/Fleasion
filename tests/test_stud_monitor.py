@@ -12,7 +12,7 @@ import pytest
 from tests.proxy_fakes import linux_session
 from fleasion.app import roblox_launch, roblox_monitor
 from fleasion.config.manager import ConfigManager
-from fleasion.proxy.env_lifecycle import EnvProxyLifecycleController
+from fleasion.proxy.runtime.env_lifecycle import EnvProxyLifecycleController
 from fleasion.proxy.master import ProxyMaster
 from fleasion.utils import platform_linux
 from fleasion.utils.linux_clients import ROSEMARY_CLIENT, LinuxClientInstallation

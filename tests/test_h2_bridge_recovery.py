@@ -7,9 +7,9 @@ from typing import cast
 
 from h2.connection import H2Connection
 
-from fleasion.proxy.h2_transport import H2FeatureBridge
+from fleasion.proxy.session.h2_bridge import H2FeatureBridge
 from fleasion.proxy.server import FleasionProxy
-from fleasion.proxy.upstream import UpstreamConnectResult
+from fleasion.proxy.transport.upstream import UpstreamConnectResult
 
 
 class _MemoryWriter:

@@ -9,9 +9,9 @@ import pytest
 from h2.connection import H2Connection
 from h2.events import StreamReset
 
-from fleasion.proxy import h2_transport
-from fleasion.proxy.h2_transport import H2FeatureBridge
-from fleasion.proxy.upstream import UpstreamConnectResult
+from fleasion.proxy.session import h2_bridge
+from fleasion.proxy.session.h2_bridge import H2FeatureBridge
+from fleasion.proxy.transport.upstream import UpstreamConnectResult
 
 if TYPE_CHECKING:
     from fleasion.proxy.server import FleasionProxy
@@ -65,7 +65,7 @@ def test_abandoned_http2_upload_expires_and_frees_buffer(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     async def run() -> None:
-        monkeypatch.setattr(h2_transport, '_H2_UPLOAD_IDLE_TIMEOUT', 0.05, raising=False)
+        monkeypatch.setattr(h2_bridge, '_H2_UPLOAD_IDLE_TIMEOUT', 0.05, raising=False)
         bridge, peer, writer = await _bridge()
         peer.send_headers(1, _headers(), end_stream=False)
         peer.send_data(1, b'PARTIAL', end_stream=False)
@@ -85,7 +85,7 @@ def test_active_http2_upload_progress_prevents_premature_expiry(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     async def run() -> None:
-        monkeypatch.setattr(h2_transport, '_H2_UPLOAD_IDLE_TIMEOUT', 0.08, raising=False)
+        monkeypatch.setattr(h2_bridge, '_H2_UPLOAD_IDLE_TIMEOUT', 0.08, raising=False)
         bridge, peer, writer = await _bridge()
         peer.send_headers(1, _headers(), end_stream=False)
         await bridge._receive_client(peer.data_to_send())  # pyright: ignore[reportPrivateUsage]
@@ -107,7 +107,7 @@ def test_expiring_many_abandoned_uploads_restores_stream_capacity(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     async def run() -> None:
-        monkeypatch.setattr(h2_transport, '_H2_UPLOAD_IDLE_TIMEOUT', 0.055)
+        monkeypatch.setattr(h2_bridge, '_H2_UPLOAD_IDLE_TIMEOUT', 0.055)
         bridge, peer, writer = await _bridge()
         expired: list[int] = []
         for _ in range(64):
@@ -137,7 +137,7 @@ def test_peer_reset_cancels_upload_timeout_without_later_expiry(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     async def run() -> None:
-        monkeypatch.setattr(h2_transport, '_H2_UPLOAD_IDLE_TIMEOUT', 0.05)
+        monkeypatch.setattr(h2_bridge, '_H2_UPLOAD_IDLE_TIMEOUT', 0.05)
         bridge, peer, writer = await _bridge()
         peer.send_headers(1, _headers(), end_stream=False)
         peer.send_data(1, b'X')

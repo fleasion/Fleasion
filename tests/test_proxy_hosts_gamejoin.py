@@ -12,7 +12,7 @@ import pytest
 from fleasion.proxy.flow import ProxyFlow
 from fleasion.proxy.roblox_hosts import GAMEJOIN_HOST
 from fleasion.proxy.server import FleasionProxy
-from fleasion.proxy.upstream import UpstreamConnectResult
+from fleasion.proxy.transport.upstream import UpstreamConnectResult
 
 if TYPE_CHECKING:
     from fleasion.proxy.addons.cache_scraper import CacheScraper
@@ -142,7 +142,7 @@ def test_hosts_direct_tls_splice_gamejoin_round_trip(
     """Pass a game-join HTTP request through the real direct TLS splice."""
     import ssl
 
-    from fleasion.proxy.upstream import UpstreamEndpoint
+    from fleasion.proxy.transport.upstream import UpstreamEndpoint
     from fleasion.utils.certs import generate_ca, generate_host_cert
 
     keylog_file = tmp_path / 'client-keys.log'

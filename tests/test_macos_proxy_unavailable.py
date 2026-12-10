@@ -21,7 +21,7 @@ from fleasion.gui.settings_tab import SettingsTab
 from fleasion.localization import tr
 from fleasion.proxy import master as proxy_module
 from fleasion.proxy.system import host_os
-from fleasion.proxy import splice_keys
+from fleasion.proxy.transport import splice_keys
 from fleasion.utils import macos_rosemary_gate
 from fleasion.utils import macos_rosemary_launcher as managed_launcher
 from fleasion.config.types import ProxyMode

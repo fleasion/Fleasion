@@ -10,11 +10,11 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 
-from fleasion.proxy import asset_trace
+from fleasion.proxy.diagnostics import asset_trace
 from fleasion.proxy.addons.texture_stripper import TextureStripper
-from fleasion.proxy.asset_trace import AssetTrace
+from fleasion.proxy.diagnostics.asset_trace import AssetTrace
 from fleasion.proxy.server import FleasionProxy
-from fleasion.proxy.upstream import UpstreamConnectResult
+from fleasion.proxy.transport.upstream import UpstreamConnectResult
 
 if TYPE_CHECKING:
     import pytest

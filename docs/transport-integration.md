@@ -4,7 +4,7 @@ The existing Fleasion feature engine can be driven by streams for which another
 component has **already established authenticated TLS**. The adapters do not
 acquire TLS traffic secrets, access client process memory, change a CA bundle,
 or intercept the Roblox client by themselves. The splice proxy in
-`proxy/splice.py` does that, then hands both decrypted streams to
+`proxy/transport/splice.py` does that, then hands both decrypted streams to
 `FleasionProxy.serve_spliced_session()`, which picks an adapter by ALPN.
 
 The two transport-independent entry points are:
@@ -36,7 +36,7 @@ Proxy-tab request logging. The certificate-proxy transport does not use them.
 
 ## HTTP/2 adapter
 
-`h2_transport.py` uses `hyper-h2` to adapt each complete HTTP/2 request to an
+`proxy/session/h2_bridge.py` uses `hyper-h2` to adapt each complete HTTP/2 request to an
 isolated HTTP/1 feature-engine session and translate the output back to HTTP/2.
 It preserves multiplexing and HTTP/2 stream IDs, applies flow-control to
 outbound bodies, and handles stream resets and connection termination.

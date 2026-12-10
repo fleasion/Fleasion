@@ -9,9 +9,9 @@ import pytest
 from h2.connection import H2Connection
 from h2.events import StreamReset
 
-from fleasion.proxy import h2_transport
-from fleasion.proxy.h2_transport import H2FeatureBridge
-from fleasion.proxy.upstream import UpstreamConnectResult
+from fleasion.proxy.session import h2_bridge
+from fleasion.proxy.session.h2_bridge import H2FeatureBridge
+from fleasion.proxy.transport.upstream import UpstreamConnectResult
 
 if TYPE_CHECKING:
     from fleasion.proxy.server import FleasionProxy
@@ -63,7 +63,7 @@ def test_feature_output_from_two_streams_respects_shared_budget(
     direction: Literal['request', 'response'],
 ) -> None:
     async def run() -> None:
-        monkeypatch.setattr(h2_transport, '_MAX_BUFFERED_BODY', 250)
+        monkeypatch.setattr(h2_bridge, '_MAX_BUFFERED_BODY', 250)
         proxy = _BlockedFeatureProxy(direction=direction)
         downstream_writer = _MemoryWriter()
         bridge = H2FeatureBridge(
@@ -115,7 +115,7 @@ def test_feature_message_reservation_survives_drain_cancellation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     async def run() -> None:
-        monkeypatch.setattr(h2_transport, '_MAX_BUFFERED_BODY', 90)
+        monkeypatch.setattr(h2_bridge, '_MAX_BUFFERED_BODY', 90)
         started = asyncio.Event()
         release = asyncio.Event()
         held = 0
@@ -134,7 +134,7 @@ def test_feature_message_reservation_survives_drain_cancellation(
             started.set()
             await release.wait()
 
-        writer = h2_transport._MessageWriter(  # pyright: ignore[reportPrivateUsage]
+        writer = h2_bridge._MessageWriter(  # pyright: ignore[reportPrivateUsage]
             callback, reserve=reserve, release=unreserve
         )
         writer.write(b'A' * 70)
@@ -156,7 +156,7 @@ def test_feature_message_rejection_and_close_restore_exact_reservation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     async def run() -> None:
-        monkeypatch.setattr(h2_transport, '_MAX_BUFFERED_BODY', 90)
+        monkeypatch.setattr(h2_bridge, '_MAX_BUFFERED_BODY', 90)
         held = 0
 
         def reserve(size: int) -> None:
@@ -172,7 +172,7 @@ def test_feature_message_rejection_and_close_restore_exact_reservation(
         async def callback(_message: bytes) -> None:
             pass
 
-        writer = h2_transport._MessageWriter(  # pyright: ignore[reportPrivateUsage]
+        writer = h2_bridge._MessageWriter(  # pyright: ignore[reportPrivateUsage]
             callback, reserve=reserve, release=unreserve
         )
         writer.write(memoryview(b'A' * 50))
@@ -200,7 +200,7 @@ def test_burst_of_sixty_four_generated_responses_recovers_after_cancellation(
 ) -> None:
     async def run() -> None:
         message = b'HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n' + b'X' * 100
-        monkeypatch.setattr(h2_transport, '_MAX_BUFFERED_BODY', len(message) * 8)
+        monkeypatch.setattr(h2_bridge, '_MAX_BUFFERED_BODY', len(message) * 8)
         proxy = _BlockedFeatureProxy()
         downstream_writer = _MemoryWriter()
         bridge = H2FeatureBridge(

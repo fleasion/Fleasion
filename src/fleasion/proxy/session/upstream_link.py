@@ -12,7 +12,7 @@ from fleasion.utils import log_buffer
 if TYPE_CHECKING:
     import asyncio
 
-    from fleasion.proxy.upstream import UpstreamConnectResult
+    from fleasion.proxy.transport.upstream import UpstreamConnectResult
 
     from .client_writer import ClientWriter
     from .host import SessionHost

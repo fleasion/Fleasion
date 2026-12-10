@@ -19,14 +19,14 @@ from libfleasion.tls import TrafficKeys
 
 from fleasion.proxy.addons.cache_scraper import CacheScraper
 from fleasion.proxy.addons.texture_stripper import TextureStripper
-from fleasion.proxy.h2_transport import (
-    _valid_h2_request_target,  # pyright: ignore[reportPrivateUsage]
-)
 from fleasion.proxy.server import (
     _FlowResponse,  # pyright: ignore[reportPrivateUsage]
     _read_headers_raw,  # pyright: ignore[reportPrivateUsage]
     _read_http_body_bytes,  # pyright: ignore[reportPrivateUsage]
     _serve_local_file,  # pyright: ignore[reportPrivateUsage]
+)
+from fleasion.proxy.session.h2_bridge import (
+    _valid_h2_request_target,  # pyright: ignore[reportPrivateUsage]
 )
 from fleasion.utils import log_buffer
 

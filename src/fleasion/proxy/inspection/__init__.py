@@ -1,1 +1,1 @@
-"""What the Proxy tab shows: request previews and traffic held for a forward or drop decision."""
+"""The Proxy tab's tools: the request log, held traffic and Auto Replace rules."""

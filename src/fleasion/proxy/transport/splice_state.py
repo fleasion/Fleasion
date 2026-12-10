@@ -6,8 +6,8 @@ import os
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from fleasion.proxy.splice_keys import KeyProvider
 from fleasion.proxy.system import host_os
+from fleasion.proxy.transport.splice_keys import KeyProvider
 from fleasion.utils.linux_client_keys import SOBER_SESSION_IDENTITY, LinuxClientKey
 from fleasion.utils.sober_bootstrap_keys import native_keylog_path
 lazy from fleasion.utils import linux_clients

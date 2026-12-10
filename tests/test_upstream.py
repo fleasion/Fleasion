@@ -8,15 +8,17 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import cast
 
-from fleasion.proxy import upstream as upstream_module, windows_proxy as windows_proxy_module
-from fleasion.proxy.upstream import (
+from fleasion.proxy.transport import upstream as upstream_module
+
+from fleasion.proxy.system import windows_proxy as windows_proxy_module
+from fleasion.proxy.transport.upstream import (
     AutoConnector,
     BaseUpstreamConnector,
     DirectIpConnector,
     UpstreamConnectResult,
     UpstreamEndpoint,
 )
-from fleasion.proxy.windows_proxy import parse_static_http_proxy
+from fleasion.proxy.system.windows_proxy import parse_static_http_proxy
 from fleasion.utils.certs import generate_ca, generate_host_cert
 
 

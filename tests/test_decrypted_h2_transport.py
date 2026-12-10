@@ -18,7 +18,7 @@ from h2.events import (
 from h2.exceptions import ProtocolError
 
 from fleasion.proxy.server import FleasionProxy
-from fleasion.proxy.upstream import UpstreamConnectResult
+from fleasion.proxy.transport.upstream import UpstreamConnectResult
 from fleasion.utils.certs import generate_ca, generate_host_cert, generate_multi_host_cert
 
 if TYPE_CHECKING:
@@ -850,7 +850,7 @@ def test_h2_bridge_preserves_informationals_and_guards_trailers(tmp_path: Path, 
 
 
 def test_h2_bridge_connection_wide_buffer_budget() -> None:
-    from fleasion.proxy.h2_transport import H2FeatureBridge, _Request  # pyright: ignore[reportPrivateUsage]
+    from fleasion.proxy.session.h2_bridge import H2FeatureBridge, _Request  # pyright: ignore[reportPrivateUsage]
 
     async def run() -> None:
         bridge = object.__new__(H2FeatureBridge)
@@ -875,7 +875,7 @@ def test_rejected_h2_request_restores_connection_flow_control(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Discarded HTTP/2 DATA must explicitly return flow-control credit."""
-    from fleasion.proxy.h2_transport import _Peer  # pyright: ignore[reportPrivateUsage]
+    from fleasion.proxy.session.h2_bridge import _Peer  # pyright: ignore[reportPrivateUsage]
 
     original = _Peer.acknowledge
     discarded_credits: list[int] = []

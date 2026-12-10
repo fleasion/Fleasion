@@ -22,7 +22,7 @@ from fleasion.proxy.addons.texture_stripper import (
     routes,
 )
 from fleasion.proxy.server import FleasionProxy
-from fleasion.proxy.upstream import UpstreamConnectResult
+from fleasion.proxy.transport.upstream import UpstreamConnectResult
 from fleasion.utils.certs import generate_ca, generate_host_cert, generate_multi_host_cert
 from fleasion.proxy.addons.texture_stripper import ANY_RIG
 

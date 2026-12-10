@@ -1,1 +1,1 @@
-"""Operating system integration for the proxy: hosts file, certificates and DNS."""
+"""Operating system integration for the proxy: hosts file, certificates, DNS and the system proxy."""

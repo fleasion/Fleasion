@@ -9,8 +9,8 @@ from unittest.mock import patch
 import pytest
 
 from tests.proxy_fakes import linux_session
-from fleasion.proxy import env_lifecycle as env_lifecycle_module
-from fleasion.proxy.env_lifecycle import EnvProxyLifecycleController
+from fleasion.proxy.runtime import env_lifecycle as env_lifecycle_module
+from fleasion.proxy.runtime.env_lifecycle import EnvProxyLifecycleController
 from fleasion.config.types import ProxyMode
 from fleasion.utils.linux_client_keys import LinuxClientKey, RosemaryProxyStatus
 from fleasion.proxy.system import host_os
@@ -275,7 +275,7 @@ def test_env_lifecycle_relaunches_gdk_player_after_ca_repair(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
-        'fleasion.proxy.env_lifecycle._is_gdk_repair_path',
+        'fleasion.proxy.runtime.env_lifecycle._is_gdk_repair_path',
         _is_gdk_path,
     )
     controller, proxy, calls, _running, _identity = _controller(
@@ -361,7 +361,7 @@ def test_sober_exit_does_not_recover_old_owned_session_after_replacement() -> No
 def test_intentional_exit_uses_sample_time_not_delayed_monitor_processing() -> None:
     controller, _proxy, _calls, _running, _identity = _controller([], adopted=True)
 
-    with patch('fleasion.proxy.env_lifecycle.time.monotonic', side_effect=[10.0, 12.0]):
+    with patch('fleasion.proxy.runtime.env_lifecycle.time.monotonic', side_effect=[10.0, 12.0]):
         _mark_intentional(controller)
         _finish_intentional(controller)
 

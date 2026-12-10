@@ -15,7 +15,7 @@ from threading import Lock
 from typing import TYPE_CHECKING, Final
 
 from fleasion.config.manager import ANIMATION_TYPE_KEYS
-from fleasion.proxy.texpack_slots import normalize_asset_id
+from fleasion.proxy.assets.texpack_slots import normalize_asset_id
 from fleasion.utils import APP_CACHE_DIR, format_count, log_buffer
 from fleasion.utils.asset_types import ASSET_TYPE_IDS_BY_NAME, ASSET_TYPES
 from fleasion.utils.rig import VIRTUAL_ANIMATION_RIGS
@@ -27,7 +27,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping
 
     from fleasion.config.types import ReplacementMaps
-    from fleasion.proxy.texpack_slots import AssetKey
+    from fleasion.proxy.assets.texpack_slots import AssetKey
 
     from .scraper import CacheScraperLike
 

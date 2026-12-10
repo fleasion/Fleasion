@@ -10,7 +10,7 @@ import time
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
-from fleasion.proxy.client_settings_cache import (
+from fleasion.proxy.client_settings.cache import (
     CLIENT_SETTINGS_MAX_SNAPSHOT_BYTES,
     ClientSettingsSnapshot,
     client_settings_cache_key,
@@ -19,7 +19,7 @@ from fleasion.proxy.client_settings_cache import (
     make_local_client_settings_response,
     may_cache_client_settings_response,
 )
-from fleasion.proxy.client_settings_long_poll import (
+from fleasion.proxy.client_settings.long_poll import (
     ClientSettingsHoldOutcome,
     wait_for_client_settings_change,
 )
@@ -39,7 +39,7 @@ from .base import SessionFeature
 
 if TYPE_CHECKING:
     from fleasion.proxy.addons.custom_fflags import CustomFFlagModifier
-    from fleasion.proxy.client_settings_cache import ClientSettingsKey, ClientSettingsLocalCache
+    from fleasion.proxy.client_settings.cache import ClientSettingsKey, ClientSettingsLocalCache
     from fleasion.proxy.http.message import Headers, HttpHead
     from fleasion.proxy.session.exchange import Exchange
 

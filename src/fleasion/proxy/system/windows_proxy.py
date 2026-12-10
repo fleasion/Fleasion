@@ -10,8 +10,9 @@ from typing import cast
 from urllib.parse import urlparse
 lazy import winreg  # pyright: ignore[reportMissingModuleSource]
 
-from .system import host_os
-from .upstream import HttpProxyConfig
+from fleasion.proxy.transport.upstream import HttpProxyConfig
+
+from . import host_os
 
 
 def _run_text_command(

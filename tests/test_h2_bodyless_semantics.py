@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from fleasion.proxy.h2_transport import _as_http2  # pyright: ignore[reportPrivateUsage]
+from fleasion.proxy.session.h2_bridge import _as_http2  # pyright: ignore[reportPrivateUsage]
 
 
 @pytest.mark.parametrize('status', [204, 304])

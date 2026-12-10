@@ -6,7 +6,7 @@ import asyncio
 import time
 from typing import Final
 
-from .errors import best_effort_log
+from fleasion.proxy.errors import best_effort_log
 
 ASSET_TRAFFIC_MISSING_DIAGNOSTIC_SECONDS: Final = 20.0
 """A join followed by no asset traffic for this long suggests assets bypass the proxy."""

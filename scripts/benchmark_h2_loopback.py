@@ -13,8 +13,8 @@ from h2.config import H2Configuration
 from h2.connection import H2Connection
 from h2.events import DataReceived, RequestReceived, ResponseReceived, StreamEnded
 
-from fleasion.proxy.h2_transport import H2FeatureBridge
-from fleasion.proxy.upstream import UpstreamConnectResult
+from fleasion.proxy.session.h2_bridge import H2FeatureBridge
+from fleasion.proxy.transport.upstream import UpstreamConnectResult
 
 if TYPE_CHECKING:
     from fleasion.proxy.server import FleasionProxy

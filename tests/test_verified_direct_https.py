@@ -13,7 +13,7 @@ import requests
 
 from tests.proxy_fakes import attach_runtime
 from fleasion.proxy.master import ProxyMaster
-from fleasion.proxy.upstream import UpstreamEndpoint
+from fleasion.proxy.transport.upstream import UpstreamEndpoint
 from fleasion.utils.certs import generate_ca, generate_host_cert
 from fleasion.utils.verified_direct_https import VerifiedDirectHTTPSAdapter
 

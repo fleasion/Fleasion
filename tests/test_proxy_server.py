@@ -19,7 +19,7 @@ from fleasion.proxy.transport.tunnel import open_tunnel
 from fleasion.proxy.transport.upstream_pool import UpstreamPool, UpstreamSettings
 from fleasion.proxy.server import FleasionProxy
 from fleasion.proxy.session.features.asset_batch import is_empty_json_array
-from fleasion.proxy.upstream import (
+from fleasion.proxy.transport.upstream import (
     AutoConnector,
     BaseUpstreamConnector,
     UpstreamConnectResult,

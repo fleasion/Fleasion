@@ -1757,8 +1757,8 @@ def test_windows_desktop_player_launch_uses_env_lifecycle(
 def test_windows_auto_cache_clear_on_real_player_exit(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, scenario: str
 ) -> None:
-    from fleasion.proxy import env_lifecycle as lifecycle_module
-    from fleasion.proxy.env_lifecycle import EnvProxyLifecycleController
+    from fleasion.proxy.runtime import env_lifecycle as lifecycle_module
+    from fleasion.proxy.runtime.env_lifecycle import EnvProxyLifecycleController
 
     qt_app = QApplication.instance() or QApplication([])
     config = SimpleNamespace(

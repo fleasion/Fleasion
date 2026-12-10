@@ -6,7 +6,7 @@ import asyncio
 import tracemalloc
 from typing import TYPE_CHECKING
 
-from fleasion.proxy import h2_transport
+from fleasion.proxy.session import h2_bridge
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -14,7 +14,7 @@ if TYPE_CHECKING:
 
 def _writer(
     callback: Callable[[bytes], Awaitable[None]],
-) -> tuple[h2_transport._MessageWriter, list[int]]:  # pyright: ignore[reportPrivateUsage]
+) -> tuple[h2_bridge._MessageWriter, list[int]]:  # pyright: ignore[reportPrivateUsage]
     held = [0]
 
     def reserve(amount: int) -> None:
@@ -23,7 +23,7 @@ def _writer(
     def release(amount: int) -> None:
         held[0] -= amount
 
-    return h2_transport._MessageWriter(  # pyright: ignore[reportPrivateUsage]
+    return h2_bridge._MessageWriter(  # pyright: ignore[reportPrivateUsage]
         callback, reserve=reserve, release=release
     ), held
 
@@ -132,7 +132,7 @@ def test_upstream_response_envelope_avoids_intermediate_body_copy() -> None:
     headers = [(b':status', b'200'), (b'content-type', b'application/octet-stream')]
     tracemalloc.start()
     try:
-        message = h2_transport._as_http1(  # pyright: ignore[reportPrivateUsage]
+        message = h2_bridge._as_http1(  # pyright: ignore[reportPrivateUsage]
             headers, body, request=False
         )
         _, peak = tracemalloc.get_traced_memory()
@@ -148,7 +148,7 @@ def test_large_http1_message_conversion_keeps_body_without_a_full_copy() -> None
     message = b'HTTP/1.1 200 OK\r\ncontent-type: application/octet-stream\r\n\r\n' + payload
     tracemalloc.start()
     try:
-        headers, body = h2_transport._as_http2(  # pyright: ignore[reportPrivateUsage]
+        headers, body = h2_bridge._as_http2(  # pyright: ignore[reportPrivateUsage]
             message, request=False, host='example.test'
         )
         _, peak = tracemalloc.get_traced_memory()

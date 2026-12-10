@@ -10,9 +10,9 @@ from h2.config import H2Configuration
 from h2.connection import H2Connection
 from h2.events import StreamReset
 
-from fleasion.proxy import h2_transport
-from fleasion.proxy.h2_transport import H2FeatureBridge
-from fleasion.proxy.upstream import UpstreamConnectResult
+from fleasion.proxy.session import h2_bridge
+from fleasion.proxy.session.h2_bridge import H2FeatureBridge
+from fleasion.proxy.transport.upstream import UpstreamConnectResult
 
 if TYPE_CHECKING:
     from fleasion.proxy.server import FleasionProxy
@@ -50,7 +50,7 @@ def test_completed_but_unprocessed_upload_keeps_aggregate_buffer_reservation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     async def run() -> None:
-        monkeypatch.setattr(h2_transport, '_MAX_BUFFERED_BODY', 90)
+        monkeypatch.setattr(h2_bridge, '_MAX_BUFFERED_BODY', 90)
         proxy = _WaitingProxy()
         writer = _MemoryWriter()
         bridge = H2FeatureBridge(
@@ -96,7 +96,7 @@ def test_upstream_response_buffer_remains_reserved_until_feature_processing_fini
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     async def run() -> None:
-        monkeypatch.setattr(h2_transport, '_MAX_BUFFERED_BODY', 90)
+        monkeypatch.setattr(h2_bridge, '_MAX_BUFFERED_BODY', 90)
         upstream_writer = _MemoryWriter()
         bridge = H2FeatureBridge(
             cast('FleasionProxy', object()), 'apis.roblox.com',
@@ -117,7 +117,7 @@ def test_upstream_response_buffer_remains_reserved_until_feature_processing_fini
             (b':method', b'GET'), (b':scheme', b'https'),
             (b':authority', b'apis.roblox.com'), (b':path', b'/downstream'),
         ]
-        request = h2_transport._Request(headers)  # pyright: ignore[reportPrivateUsage]
+        request = h2_bridge._Request(headers)  # pyright: ignore[reportPrivateUsage]
 
         def register(stream: int) -> None:
             request.upstream_id = stream

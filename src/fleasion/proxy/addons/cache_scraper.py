@@ -37,8 +37,12 @@ from urllib.parse import urlparse
 from defusedxml import ElementTree as DefusedElementTree
 from defusedxml.common import DefusedXmlException
 
-from fleasion.proxy.asset_delivery import batch_response_locations
-from fleasion.proxy.texpack_slots import SLOT_NAMES, decode_selected_slot_quality, request_slot_map
+from fleasion.proxy.assets.delivery import batch_response_locations
+from fleasion.proxy.assets.texpack_slots import (
+    SLOT_NAMES,
+    decode_selected_slot_quality,
+    request_slot_map,
+)
 from fleasion.utils import format_count, log_buffer
 from fleasion.utils.asset_types import ASSET_TYPE_IDS_BY_NAME
 from fleasion.utils.json_types import (
@@ -194,7 +198,7 @@ if TYPE_CHECKING:
     from fleasion.cache.cache_manager import (
         CacheManager,
     )
-    from fleasion.proxy.upstream import HttpProxyConfig
+    from fleasion.proxy.transport.upstream import HttpProxyConfig
     from fleasion.utils.json_types import JsonArray
 
 

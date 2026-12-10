@@ -11,11 +11,11 @@ if TYPE_CHECKING:
     from fleasion.proxy.addons.cache_scraper import CacheScraper
     from fleasion.proxy.addons.custom_fflags import CustomFFlagModifier
     from fleasion.proxy.addons.texture_stripper import TextureStripper
-    from fleasion.proxy.asset_trace import AssetTrace
-    from fleasion.proxy.batch_routes import BatchRouteSignal
-    from fleasion.proxy.client_settings_cache import ClientSettingsCaches
+    from fleasion.proxy.client_settings.cache import ClientSettingsCaches
+    from fleasion.proxy.diagnostics.asset_trace import AssetTrace
+    from fleasion.proxy.diagnostics.traffic_watch import AssetTrafficWatch
     from fleasion.proxy.inspection.traffic import TrafficInspector
-    from fleasion.proxy.traffic_watch import AssetTrafficWatch
+    from fleasion.proxy.session.batch_routes import BatchRouteSignal
     from fleasion.proxy.transport.intercept_scope import InterceptScope
     from fleasion.proxy.transport.upstream_pool import UpstreamPool
     from fleasion.proxy.types import AutoReplaceRule, ModuleInterceptor

@@ -11,7 +11,7 @@ import pytest
 if TYPE_CHECKING:
     from pathlib import Path
 
-from fleasion.proxy.client_settings_long_poll import (
+from fleasion.proxy.client_settings.long_poll import (
     CLIENT_SETTINGS_MAX_HOLD_SECONDS,
     ClientSettingsHoldOutcome,
     wait_for_client_settings_change,
@@ -110,7 +110,7 @@ def test_hold_can_be_cancelled_while_pending() -> None:
 
 
 def test_pushed_event_wakes_all_waiters_without_periodic_state_checks() -> None:
-    from fleasion.proxy.client_settings_long_poll import ClientSettingsChangeSignal
+    from fleasion.proxy.client_settings.long_poll import ClientSettingsChangeSignal
 
     async def run() -> None:
         signal = ClientSettingsChangeSignal()
@@ -142,7 +142,7 @@ def test_pushed_event_wakes_all_waiters_without_periodic_state_checks() -> None:
 
 
 def test_push_notification_from_another_thread() -> None:
-    from fleasion.proxy.client_settings_long_poll import ClientSettingsChangeSignal
+    from fleasion.proxy.client_settings.long_poll import ClientSettingsChangeSignal
 
     async def run() -> None:
         signal = ClientSettingsChangeSignal()
@@ -171,7 +171,7 @@ def test_push_notification_from_another_thread() -> None:
 
 
 def test_signal_wait_cleans_up_on_timeout_and_cancellation() -> None:
-    from fleasion.proxy.client_settings_long_poll import ClientSettingsChangeSignal
+    from fleasion.proxy.client_settings.long_poll import ClientSettingsChangeSignal
 
     async def run() -> None:
         signal = ClientSettingsChangeSignal()

@@ -8,8 +8,8 @@ from typing import TYPE_CHECKING, cast
 
 import pytest
 
-from fleasion.proxy.splice import SpliceConnection
-from fleasion.proxy.splice_keys import KeyProvider
+from fleasion.proxy.transport.splice import SpliceConnection
+from fleasion.proxy.transport.splice_keys import KeyProvider
 
 if TYPE_CHECKING:
     from fleasion.proxy.server import FleasionProxy

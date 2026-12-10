@@ -13,7 +13,7 @@ import socket
 import struct
 import subprocess
 
-from fleasion.proxy.upstream import UpstreamEndpoint
+from fleasion.proxy.transport.upstream import UpstreamEndpoint
 from fleasion.utils import log_buffer
 
 from . import host_os

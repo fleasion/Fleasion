@@ -5,8 +5,8 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING
 
-from fleasion.proxy import asset_trace
-from fleasion.proxy.asset_trace import AssetTrace
+from fleasion.proxy.diagnostics import asset_trace
+from fleasion.proxy.diagnostics.asset_trace import AssetTrace
 
 if TYPE_CHECKING:
     import pytest

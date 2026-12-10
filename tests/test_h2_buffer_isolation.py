@@ -10,9 +10,9 @@ from h2.config import H2Configuration
 from h2.connection import H2Connection
 from h2.events import StreamReset
 
-from fleasion.proxy import h2_transport
-from fleasion.proxy.h2_transport import H2FeatureBridge
-from fleasion.proxy.upstream import UpstreamConnectResult
+from fleasion.proxy.session import h2_bridge
+from fleasion.proxy.session.h2_bridge import H2FeatureBridge
+from fleasion.proxy.transport.upstream import UpstreamConnectResult
 
 if TYPE_CHECKING:
     from fleasion.proxy.server import FleasionProxy
@@ -64,7 +64,7 @@ def test_oversized_request_resets_only_offending_stream(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     async def run() -> None:
-        monkeypatch.setattr(h2_transport, '_MAX_BUFFERED_BODY', 90)
+        monkeypatch.setattr(h2_bridge, '_MAX_BUFFERED_BODY', 90)
         bridge, writer, _ = _bridge()
         peer = H2Connection()
         await bridge.client.start()
@@ -90,7 +90,7 @@ def test_oversized_upstream_response_resets_only_offending_stream(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     async def run() -> None:
-        monkeypatch.setattr(h2_transport, '_MAX_BUFFERED_BODY', 90)
+        monkeypatch.setattr(h2_bridge, '_MAX_BUFFERED_BODY', 90)
         bridge, _, writer = _bridge()
         peer = H2Connection(H2Configuration(client_side=False))
         await bridge.server.start()
@@ -99,14 +99,14 @@ def test_oversized_upstream_response_resets_only_offending_stream(
         await bridge.server.receive(peer.data_to_send())
         peer.receive_data(writer.take())
 
-        requests: list[h2_transport._Request] = []  # pyright: ignore[reportPrivateUsage]
+        requests: list[h2_bridge._Request] = []  # pyright: ignore[reportPrivateUsage]
         for stream in (1, 3):
-            req = h2_transport._Request(_HEADERS)  # pyright: ignore[reportPrivateUsage]
+            req = h2_bridge._Request(_HEADERS)  # pyright: ignore[reportPrivateUsage]
             requests.append(req)
 
             def register(
                 stream_id: int,
-                request: h2_transport._Request = req,  # pyright: ignore[reportPrivateUsage]
+                request: h2_bridge._Request = req,  # pyright: ignore[reportPrivateUsage]
                 expected_stream: int = stream,
             ) -> None:
                 assert stream_id == expected_stream
@@ -140,7 +140,7 @@ def test_connection_budget_exhaustion_keeps_previously_buffered_stream(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     async def run() -> None:
-        monkeypatch.setattr(h2_transport, '_MAX_BUFFERED_BODY', 90)
+        monkeypatch.setattr(h2_bridge, '_MAX_BUFFERED_BODY', 90)
         bridge, writer, _ = _bridge()
         peer = H2Connection()
         await bridge.client.start()
@@ -232,7 +232,7 @@ def test_valid_h2_request_targets_still_pass(method: bytes, path: bytes) -> None
 
 
 def test_h2_request_target_visible_ascii_boundaries() -> None:
-    from fleasion.proxy.h2_transport import _valid_h2_request_target  # pyright: ignore[reportPrivateUsage]
+    from fleasion.proxy.session.h2_bridge import _valid_h2_request_target  # pyright: ignore[reportPrivateUsage]
 
     for value in range(256):
         path = b'/' + bytes([value])

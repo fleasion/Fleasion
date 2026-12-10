@@ -86,8 +86,8 @@ if TYPE_CHECKING:
     from fleasion.gui.hotkeys.types import CustomFFlagHotkeyController
     from fleasion.modifications.manager import ModificationManager
     from fleasion.proxy.addons.cache_scraper import CacheScraper
-    from fleasion.proxy.env_lifecycle import EnvProxyLifecycleController
     from fleasion.proxy.master import ProxyMaster
+    from fleasion.proxy.runtime.env_lifecycle import EnvProxyLifecycleController
 
 
 def _register_notification_app_id(app_id: str, icon_path: Path | None) -> bool:

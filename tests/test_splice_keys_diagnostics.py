@@ -7,8 +7,8 @@ import time
 
 import pytest
 
-from fleasion.proxy import splice_keys as keys
-from fleasion.proxy.splice_keys import KeyProvider
+from fleasion.proxy.transport import splice_keys as keys
+from fleasion.proxy.transport.splice_keys import KeyProvider
 from fleasion.utils.linux_client_keys import LinuxClientKey
 
 

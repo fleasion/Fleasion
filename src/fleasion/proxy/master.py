@@ -109,9 +109,9 @@ from .system import (
     roblox_installs,
     trust_store,
 )
+from .system.windows_proxy import detect_windows_proxy, detected_http_proxy
 from .transport.tls import PROXY_TLS_MAX_VERSION
-from .upstream import HttpProxyConfig, UpstreamEndpoint, UpstreamMode
-from .windows_proxy import detect_windows_proxy, detected_http_proxy
+from .transport.upstream import HttpProxyConfig, UpstreamEndpoint, UpstreamMode
 
 logger = logging.getLogger(__name__)
 

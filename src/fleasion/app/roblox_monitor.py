@@ -78,8 +78,8 @@ else:
 if TYPE_CHECKING:
     from fleasion.config import ConfigManager
     from fleasion.modifications import ModificationManager
-    from fleasion.proxy.env_lifecycle import EnvProxyLifecycleController
     from fleasion.proxy.master import ProxyMaster
+    from fleasion.proxy.runtime.env_lifecycle import EnvProxyLifecycleController
     from fleasion.utils.platform_macos import (
         MacOSRobloxPlayerLaunch,
         MacOSRobloxUriInterceptor,

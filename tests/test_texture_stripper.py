@@ -8,7 +8,7 @@ from unittest.mock import patch
 import pytest
 
 from fleasion.config.manager import ANIMATION_TYPE_KEYS
-from fleasion.proxy import texpack_slots
+from fleasion.proxy.assets import texpack_slots
 from fleasion.proxy.addons.texture_stripper import TextureStripper, animations, converters, textures
 from fleasion.utils.asset_types import ASSET_TYPE_IDS_BY_NAME, ASSET_TYPES
 from fleasion.utils.rig import VIRTUAL_ANIMATION_RIGS
@@ -925,7 +925,7 @@ def test_unavailable_asset_with_v2_location_list_uses_proxy_route(tmp_path: Path
 
 
 def test_unavailable_asset_v3_envelope_roundtrip_preserves_metadata(tmp_path: Path) -> None:
-    from fleasion.proxy.asset_batch import (
+    from fleasion.proxy.assets.v3_batch import (
         decode_v3_request,
         decode_v3_response,
         encode_v3_response,

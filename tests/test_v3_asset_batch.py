@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, cast
 import pytest
 
 from fleasion.proxy.addons.cache_scraper import CacheScraper
-from fleasion.proxy.asset_batch import (
+from fleasion.proxy.assets.v3_batch import (
     decode_v3_request,
     decode_v3_response,
     encode_v3_request,

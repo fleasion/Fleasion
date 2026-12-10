@@ -14,7 +14,7 @@ from tests.proxy_fakes import attach_runtime
 from fleasion.proxy.transport.splice_state import SpliceState
 from fleasion.proxy.addons.texture_stripper import TextureStripper
 from fleasion.proxy.server import FleasionProxy
-from fleasion.proxy.splice_keys import KeyProvider
+from fleasion.proxy.transport.splice_keys import KeyProvider
 from libfleasion.tls import (
     MAX_PLAINTEXT,
     AuthenticationError,
@@ -22,7 +22,7 @@ from libfleasion.tls import (
     TrafficKeys,
     expand_label,
 )
-from fleasion.proxy.upstream import UpstreamEndpoint
+from fleasion.proxy.transport.upstream import UpstreamEndpoint
 from fleasion.utils.certs import generate_ca, generate_host_cert
 from fleasion.utils.linux_client_keys import LinuxClientKey
 
@@ -313,7 +313,7 @@ def test_real_tls_reuses_existing_http_rules_and_logging(
 
 
 def test_splice_closes_both_tls_directions_with_notify() -> None:
-    from fleasion.proxy.splice import SpliceConnection
+    from fleasion.proxy.transport.splice import SpliceConnection
 
     class MemoryWire:
         def __init__(self) -> None:

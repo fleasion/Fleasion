@@ -11,8 +11,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from fleasion.proxy.asset_delivery import batch_response_locations
-from fleasion.proxy.texpack_slots import normalize_asset_id
+from fleasion.proxy.assets.delivery import batch_response_locations
+from fleasion.proxy.assets.texpack_slots import normalize_asset_id
 from fleasion.utils import log_buffer
 from fleasion.utils.json_types import as_json_object
 
@@ -23,7 +23,7 @@ from .synthetic import DEFAULT_CDN_HOST, synthetic_cdn_path, trusted_cdn_host
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-    from fleasion.proxy.texpack_slots import AssetKey
+    from fleasion.proxy.assets.texpack_slots import AssetKey
     from fleasion.utils.json_types import JsonArray, JsonObject
 
     from .routes import RouteTable

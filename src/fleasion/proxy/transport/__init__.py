@@ -1,1 +1,1 @@
-"""How client and upstream connections reach the HTTP session: listeners, tunnels and TLS."""
+"""How connections reach the HTTP session: listeners, tunnels, TLS, splicing and upstreams."""

@@ -145,7 +145,7 @@ def test_engine_identity_isolates_flatpaks_and_helpers(tmp_path: Path) -> None:
 def test_tls_key_lookup_follows_the_selected_community_client(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from fleasion.proxy import splice_keys
+    from fleasion.proxy.transport import splice_keys
 
     received: list[str | None] = []
     monkeypatch.setattr(splice_keys, 'find_android_community_pid',

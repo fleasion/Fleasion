@@ -13,8 +13,8 @@ import pytest
 from fleasion.proxy.flow import FlowResponse, ProxyFlow
 from fleasion.gui.modifications_tab import ModificationsTab
 from fleasion.proxy.addons.profile_picture_spoofer import ProfilePictureSpoofer
-from fleasion.proxy.original_thumbnail import fetch_original_avatar_url
-from fleasion.proxy.upstream import UpstreamEndpoint
+from fleasion.proxy.addons.original_thumbnail import fetch_original_avatar_url
+from fleasion.proxy.transport.upstream import UpstreamEndpoint
 
 REAL_IMAGE = 'https://tr.rbxcdn.com/unspoofed-original.png'
 SPOOFED_IMAGE = 'https://example.com/spoofed.png'
@@ -60,7 +60,7 @@ class _Pool:
 def test_original_avatar_bypasses_enabled_spoofer_and_preserves_tls(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from fleasion.proxy import original_thumbnail as origin
+    from fleasion.proxy.addons import original_thumbnail as origin
 
     original = {'data': [{'targetId': 5, 'imageUrl': REAL_IMAGE}]}
     flow = ProxyFlow(
@@ -102,7 +102,7 @@ def test_original_avatar_bypasses_enabled_spoofer_and_preserves_tls(
 def test_original_avatar_fails_closed_if_only_intercepted_endpoint_exists(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from fleasion.proxy import original_thumbnail as origin
+    from fleasion.proxy.addons import original_thumbnail as origin
 
     def forbidden_pool(*_args: object, **_kwargs: object) -> None:
         pytest.fail('Must not connect to a localhost-intercepted address')
@@ -117,7 +117,7 @@ def test_original_avatar_fails_closed_if_only_intercepted_endpoint_exists(
 def test_original_avatar_rejects_unbounded_or_wrong_user_metadata(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from fleasion.proxy import original_thumbnail as origin
+    from fleasion.proxy.addons import original_thumbnail as origin
 
     responses = [
         {'data': [{'targetId': 999, 'imageUrl': REAL_IMAGE}]},

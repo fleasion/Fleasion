@@ -41,7 +41,7 @@ if TYPE_CHECKING:
     import asyncio
 
     from fleasion.proxy.http.message import HttpHead
-    from fleasion.proxy.upstream import UpstreamConnectResult
+    from fleasion.proxy.transport.upstream import UpstreamConnectResult
 
     from .features.base import SessionFeature
     from .host import SessionHost

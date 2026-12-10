@@ -12,17 +12,15 @@ import re
 from typing import TYPE_CHECKING, cast
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
+from fleasion.proxy.types import AutoReplaceType, Direction, RuleDirection
 from fleasion.utils import log_buffer
-
-from .types import AutoReplaceType, Direction, RuleDirection
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
+    from fleasion.proxy.http.message import Headers
+    from fleasion.proxy.types import AutoReplaceRule
     from fleasion.utils.json_types import JsonValue
-
-    from .http.message import Headers
-    from .types import AutoReplaceRule
 
 type _JsonPathTarget = tuple[list[JsonValue], int] | tuple[dict[str, JsonValue], str]
 

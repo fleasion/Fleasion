@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final
 from urllib.parse import urlparse
 
-from fleasion.proxy.texpack_slots import AssetKey, normalize_asset_id
+from fleasion.proxy.assets.texpack_slots import AssetKey, normalize_asset_id
 from fleasion.utils import APP_CACHE_DIR, log_buffer
 
 from . import converters

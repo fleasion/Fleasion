@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from fleasion.proxy import client_settings_cache as cache_module
-from fleasion.proxy.client_settings_cache import (
+from fleasion.proxy.client_settings import cache as cache_module
+from fleasion.proxy.client_settings.cache import (
     CLIENT_SETTINGS_MAX_SNAPSHOTS,
     CLIENT_SETTINGS_UPSTREAM_REVALIDATE_SECONDS,
     CLIENT_SETTINGS_MAX_SNAPSHOT_BYTES,

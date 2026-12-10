@@ -8,7 +8,7 @@ import threading
 from typing import TYPE_CHECKING
 import pytest
 
-from fleasion.proxy.splice_keys import KeyProvider
+from fleasion.proxy.transport.splice_keys import KeyProvider
 from fleasion.utils.linux_client_keys import LinuxClientKey
 
 if TYPE_CHECKING:
@@ -57,7 +57,7 @@ def test_key_provider_timeout_raises(tmp_path: Path) -> None:
 def test_linux_splice_key_provider_scans_only_the_configured_client(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from fleasion.proxy import splice_keys as keys
+    from fleasion.proxy.transport import splice_keys as keys
 
     calls: list[tuple[str, object]] = []
 

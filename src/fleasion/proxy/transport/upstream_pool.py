@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 
 from fleasion.proxy.errors import best_effort_log, run_isolated
 from fleasion.proxy.roblox_hosts import ASSET_DELIVERY_HOST, PROFILE_API_HOST, THUMBNAILS_API_HOST
-from fleasion.proxy.upstream import (
+from fleasion.proxy.transport.upstream import (
     AutoConnector,
     DirectIpConnector,
     HttpConnectConnector,
@@ -28,7 +28,7 @@ if TYPE_CHECKING:
     import ssl
     from collections.abc import Callable, Iterable, Mapping, Sequence
 
-    from fleasion.proxy.upstream import (
+    from fleasion.proxy.transport.upstream import (
         BaseUpstreamConnector,
         HttpProxyConfig,
         Socks5ProxyConfig,

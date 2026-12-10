@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from fleasion.config.types import ReplacementMode
-from fleasion.proxy.texpack_slots import AssetKey, decode_slot, normalize_asset_id
+from fleasion.proxy.assets.texpack_slots import AssetKey, decode_slot, normalize_asset_id
 from fleasion.utils import log_buffer
 from fleasion.utils.replacement_filters import ALWAYS, FilteredRoute
 from fleasion.utils.rig import VIRTUAL_ANIMATION_RIGS

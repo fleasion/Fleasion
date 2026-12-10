@@ -33,14 +33,13 @@ from h2.events import (
 from h2.exceptions import H2Error
 from h2.settings import SettingCodes
 
+from fleasion.proxy.transport.upstream import UpstreamConnectResult
 from fleasion.utils.logging import log_buffer
-
-from .upstream import UpstreamConnectResult
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
-    from .server import FleasionProxy
+    from fleasion.proxy.server import FleasionProxy
 
 
 type H2Headers = list[tuple[bytes, bytes]]

@@ -11,7 +11,7 @@ import pytest
 
 from fleasion.proxy.server import FleasionProxy
 from fleasion.proxy.types import AutoReplaceRule
-from fleasion.proxy.upstream import UpstreamConnectResult
+from fleasion.proxy.transport.upstream import UpstreamConnectResult
 from fleasion.utils.certs import generate_ca, generate_multi_host_cert
 
 if TYPE_CHECKING:

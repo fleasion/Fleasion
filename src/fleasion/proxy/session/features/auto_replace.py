@@ -4,11 +4,15 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from fleasion.proxy.auto_replace import apply_body_rules, apply_header_rules, apply_query_rules
 from fleasion.proxy.http.encoding import decompress_body
 from fleasion.proxy.http.message import with_target
 from fleasion.proxy.http.reader import parse_message
 from fleasion.proxy.http.responses import modified_request
+from fleasion.proxy.inspection.auto_replace import (
+    apply_body_rules,
+    apply_header_rules,
+    apply_query_rules,
+)
 from fleasion.proxy.inspection.preview import capture_preview
 from fleasion.proxy.session.exchange import Verdict
 from fleasion.proxy.types import Direction

@@ -10,11 +10,11 @@ if TYPE_CHECKING:
     from fleasion.config.manager import ConfigManager
     from fleasion.proxy.addons import CacheScraper
     from fleasion.proxy.server import FleasionProxy
-    from fleasion.proxy.windows_proxy import WindowsProxyInfo
+    from fleasion.proxy.system.windows_proxy import WindowsProxyInfo
 
 
 from fleasion.proxy.system import dns, host_os
-from fleasion.proxy.upstream import HttpProxyConfig, Socks5ProxyConfig, UpstreamEndpoint
+from fleasion.proxy.transport.upstream import HttpProxyConfig, Socks5ProxyConfig, UpstreamEndpoint
 from fleasion.utils import log_buffer
 
 #

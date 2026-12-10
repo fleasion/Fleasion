@@ -9,9 +9,9 @@ import pytest
 from h2.connection import H2Connection
 from h2.events import DataReceived, StreamEnded, StreamReset
 
-from fleasion.proxy import h2_transport
-from fleasion.proxy.h2_transport import H2FeatureBridge, _Peer  # pyright: ignore[reportPrivateUsage]
-from fleasion.proxy.upstream import UpstreamConnectResult
+from fleasion.proxy.session import h2_bridge
+from fleasion.proxy.session.h2_bridge import H2FeatureBridge, _Peer  # pyright: ignore[reportPrivateUsage]
+from fleasion.proxy.transport.upstream import UpstreamConnectResult
 
 if TYPE_CHECKING:
     from fleasion.proxy.server import FleasionProxy
@@ -52,7 +52,7 @@ def test_stalled_http2_outbound_window_expires_without_window_update(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     async def run() -> None:
-        monkeypatch.setattr(h2_transport, '_H2_SEND_IDLE_TIMEOUT', 0.05, raising=False)
+        monkeypatch.setattr(h2_bridge, '_H2_SEND_IDLE_TIMEOUT', 0.05, raising=False)
         proxy, client, writer = await _make_peer()
         with pytest.raises(TimeoutError, match='HTTP/2 flow-control window stalled'):
             await asyncio.wait_for(proxy.send(1, [(b':status', b'200')], b'Z' * 70000), 0.5)
@@ -67,7 +67,7 @@ def test_http2_window_updates_allow_large_response_with_slow_peer(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     async def run() -> None:
-        monkeypatch.setattr(h2_transport, '_H2_SEND_IDLE_TIMEOUT', 0.09, raising=False)
+        monkeypatch.setattr(h2_bridge, '_H2_SEND_IDLE_TIMEOUT', 0.09, raising=False)
         proxy, client, writer = await _make_peer()
         sender = asyncio.create_task(proxy.send(1, [(b':status', b'200')], b'Z' * 140000))
         received = 0
@@ -95,7 +95,7 @@ def test_unrelated_http2_window_updates_do_not_extend_blocked_stream_deadline(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     async def run() -> None:
-        monkeypatch.setattr(h2_transport, '_H2_SEND_IDLE_TIMEOUT', 0.07)
+        monkeypatch.setattr(h2_bridge, '_H2_SEND_IDLE_TIMEOUT', 0.07)
         proxy, client, writer = await _make_peer()
         client.send_headers(3, [
             (b':method', b'GET'), (b':scheme', b'https'),
@@ -123,7 +123,7 @@ def test_stalled_stream_does_not_block_neighboring_http2_response(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     async def run() -> None:
-        monkeypatch.setattr(h2_transport, '_H2_SEND_IDLE_TIMEOUT', 0.09)
+        monkeypatch.setattr(h2_bridge, '_H2_SEND_IDLE_TIMEOUT', 0.09)
         proxy, client, writer = await _make_peer()
         client.send_headers(3, [
             (b':method', b'GET'), (b':scheme', b'https'),
@@ -171,7 +171,7 @@ def test_http2_feature_stream_is_reset_when_downstream_window_stalls(
             await writer.drain()
 
     async def run() -> None:
-        monkeypatch.setattr(h2_transport, '_H2_SEND_IDLE_TIMEOUT', 0.07)
+        monkeypatch.setattr(h2_bridge, '_H2_SEND_IDLE_TIMEOUT', 0.07)
         client_writer, upstream_writer = _MemoryWriter(), _MemoryWriter()
         bridge = H2FeatureBridge(
             cast('FleasionProxy', _LargeResponseProxy()),

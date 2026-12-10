@@ -8,13 +8,13 @@ import uuid
 from http import HTTPMethod
 from typing import TYPE_CHECKING
 
-from fleasion.proxy.asset_batch import (
+from fleasion.proxy.assets.delivery import is_asset_batch_path
+from fleasion.proxy.assets.v3_batch import (
     decode_v3_request,
     decode_v3_response,
     encode_v3_request,
     encode_v3_response,
 )
-from fleasion.proxy.asset_delivery import is_asset_batch_path
 from fleasion.proxy.http.encoding import decompress_body
 from fleasion.proxy.http.responses import local_response, modified_request
 from fleasion.proxy.roblox_hosts import ASSET_DELIVERY_HOST
@@ -24,7 +24,7 @@ from fleasion.utils import log_buffer
 from .base import SessionFeature
 
 if TYPE_CHECKING:
-    from fleasion.proxy.asset_batch import V3BatchRequest
+    from fleasion.proxy.assets.v3_batch import V3BatchRequest
     from fleasion.proxy.session.exchange import Exchange
 
     from .base import SessionContext

@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlparse
 
-from fleasion.proxy.texpack_slots import slot_label
+from fleasion.proxy.assets.texpack_slots import slot_label
 from fleasion.utils import APP_CACHE_DIR, log_buffer
 
 from . import converters, meshes, textures

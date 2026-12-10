@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from email.utils import parsedate_to_datetime
 from http import HTTPMethod
 
-from .client_settings_long_poll import CLIENT_SETTINGS_MAX_HOLD_SECONDS
+from .long_poll import CLIENT_SETTINGS_MAX_HOLD_SECONDS
 
 type ClientSettingsKey = tuple[str, str, bytes, bytes]
 type FlagSignature = tuple[tuple[str, str], ...]

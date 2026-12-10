@@ -15,8 +15,8 @@ from fleasion.proxy.http.responses import modified_response
 from fleasion.proxy.roblox_hosts import BASE_INTERCEPT_HOSTS, CUSTOM_FFLAGS_INTERCEPT_HOSTS
 from fleasion.proxy import master as proxy_master
 from fleasion.proxy.system import host_os
-from fleasion.proxy.asset_trace import AssetTrace
-from fleasion.proxy.client_settings_cache import (
+from fleasion.proxy.diagnostics.asset_trace import AssetTrace
+from fleasion.proxy.client_settings.cache import (
     ClientSettingsCaches,
     ClientSettingsLocalCache,
     client_settings_cache_key,
@@ -35,7 +35,7 @@ from fleasion.proxy.session.features.client_settings import (
     without_conditional_headers,
     without_internal_headers,
 )
-from fleasion.proxy.upstream import UpstreamConnectResult
+from fleasion.proxy.transport.upstream import UpstreamConnectResult
 from fleasion.proxy.types import Direction, InterceptAction
 
 if TYPE_CHECKING:
@@ -331,7 +331,7 @@ def test_local_dynamic_fastflag_cache_uses_304_and_updates_on_toggle() -> None:
 
 
 def test_clientsettings_cache_cookie_isolation_and_response_vary() -> None:
-    from fleasion.proxy.client_settings_cache import may_cache_client_settings_response
+    from fleasion.proxy.client_settings.cache import may_cache_client_settings_response
 
     key_args = ('clientsettingscdn.roblox.com', '/v2/settings/application/PCDesktopClient', 'GET')
     base = {b'cookie': b'secret-session-one', b'origin': b'https://www.roblox.com'}

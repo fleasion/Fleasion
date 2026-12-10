@@ -17,7 +17,7 @@ from fleasion.proxy.master import ProxyMaster
 from fleasion.proxy.server import FleasionProxy
 from fleasion.proxy.startup import self_tests
 from fleasion.proxy.system import host_os, roblox_ca, roblox_installs
-from fleasion.proxy.upstream import UpstreamEndpoint
+from fleasion.proxy.transport.upstream import UpstreamEndpoint
 from fleasion.utils.linux_client_keys import LinuxClientKey
 
 if TYPE_CHECKING:

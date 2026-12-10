@@ -12,8 +12,8 @@ from typing import TYPE_CHECKING, cast
 import pytest
 
 from fleasion.proxy.server import FleasionProxy
-from fleasion.proxy.splice_keys import KeyProvider
-from fleasion.proxy.upstream import UpstreamEndpoint
+from fleasion.proxy.transport.splice_keys import KeyProvider
+from fleasion.proxy.transport.upstream import UpstreamEndpoint
 from fleasion.utils.certs import generate_ca, generate_host_cert
 
 if TYPE_CHECKING:
@@ -203,7 +203,7 @@ def test_tls13_missing_secret_must_fail_closed_after_interception_begins(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A plaintext-modifying session cannot revert to opaque relay on failure."""
-    from fleasion.proxy.splice import SpliceConnection
+    from fleasion.proxy.transport.splice import SpliceConnection
     from libfleasion.tls import TrafficKeys
 
     class Wire:
@@ -246,7 +246,7 @@ def test_required_interception_never_silently_passes_through_missing_keys(
     monkeypatch: pytest.MonkeyPatch, tls12: bool,
 ) -> None:
     """A managed TLS session must report a missing secret rather than disable features."""
-    from fleasion.proxy.splice import SpliceConnection
+    from fleasion.proxy.transport.splice import SpliceConnection
 
     class Wire:
         def __init__(self) -> None:
@@ -288,7 +288,7 @@ def test_required_interception_never_silently_passes_through_missing_keys(
 
 
 def test_required_interception_rejects_unsupported_cipher() -> None:
-    from fleasion.proxy.splice import SpliceConnection
+    from fleasion.proxy.transport.splice import SpliceConnection
 
     async def run() -> None:
         connection = SpliceConnection(
@@ -307,7 +307,7 @@ def test_required_interception_rejects_unsupported_cipher() -> None:
 
 
 def test_required_interception_rejects_unverified_tls12_master() -> None:
-    from fleasion.proxy.splice import SpliceConnection
+    from fleasion.proxy.transport.splice import SpliceConnection
     from libfleasion.tls import TLS12RecordCipher
 
     async def run() -> None:

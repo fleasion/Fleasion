@@ -19,7 +19,7 @@ from h2.events import DataReceived, RequestReceived, StreamEnded, StreamReset
 from fleasion.proxy.flow import ProxyFlow
 from fleasion.proxy.server import FleasionProxy
 from fleasion.proxy.types import AutoReplaceRule, ModuleInterceptor
-from fleasion.proxy.upstream import UpstreamConnectResult
+from fleasion.proxy.transport.upstream import UpstreamConnectResult
 from fleasion.utils.certs import generate_ca, generate_multi_host_cert
 from fleasion.utils.logging import log_buffer
 from fleasion.proxy.types import Direction, InterceptAction

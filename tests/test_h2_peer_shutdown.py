@@ -9,7 +9,7 @@ import pytest
 from h2.config import H2Configuration
 from h2.connection import H2Connection
 
-from fleasion.proxy.h2_transport import _Peer  # pyright: ignore[reportPrivateUsage]
+from fleasion.proxy.session.h2_bridge import _Peer  # pyright: ignore[reportPrivateUsage]
 
 
 class _MemoryWriter:

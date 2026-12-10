@@ -23,24 +23,24 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING
 
-from .asset_trace import AssetTrace
-from .batch_routes import BatchRouteSignal
-from .client_settings_cache import ClientSettingsCaches
+from .client_settings.cache import ClientSettingsCaches
+from .diagnostics.asset_trace import AssetTrace
+from .diagnostics.traffic_watch import AssetTrafficWatch
 from .errors import best_effort_log
-from .h2_transport import H2FeatureBridge
 from .http.message import host_header, parse_status_code
 from .http.reader import parse_message, read_head, send_and_read_response
 from .inspection.preview import PREVIEW_CAPTURE_CAP
 from .inspection.traffic import TrafficInspector
 from .roblox_hosts import GAMEJOIN_HOST, MODULE_API_HOSTS
+from .session.batch_routes import BatchRouteSignal
+from .session.h2_bridge import H2FeatureBridge
 from .session.session import HttpSession
-from .traffic_watch import AssetTrafficWatch
 from .transport.connections import ConnectionHandler
 from .transport.intercept_scope import InterceptScope, normalize_host
 from .transport.splice_state import SpliceState
 from .transport.tls import CertificateAuthority, LocalTlsContexts
+from .transport.upstream import UpstreamMode, normalize_upstream_mode
 from .transport.upstream_pool import UpstreamPool, UpstreamSettings
-from .upstream import UpstreamMode, normalize_upstream_mode
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -52,16 +52,16 @@ if TYPE_CHECKING:
     from .addons.custom_fflags import CustomFFlagModifier
     from .addons.texture_stripper import TextureStripper
     from .http.message import HttpHead
-    from .types import (
-        AutoReplaceRule as AutoReplaceRule,
-        ModuleInterceptor as _ModuleInterceptor,
-        ProxyRequestLogEntry as ProxyRequestLogEntry,
-    )
-    from .upstream import (
+    from .transport.upstream import (
         HttpProxyConfig,
         Socks5ProxyConfig,
         UpstreamConnectResult,
         UpstreamEndpoint,
+    )
+    from .types import (
+        AutoReplaceRule as AutoReplaceRule,
+        ModuleInterceptor as _ModuleInterceptor,
+        ProxyRequestLogEntry as ProxyRequestLogEntry,
     )
 
 log = logging.getLogger(__name__)

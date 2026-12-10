@@ -12,7 +12,7 @@ from fleasion.app.process_control import (
     send_running_instance_command as _send_running_instance_command,
 )
 from fleasion.config.types import ProxyMode
-from fleasion.proxy.env_lifecycle import EnvProxyLifecycleController
+from fleasion.proxy.runtime.env_lifecycle import EnvProxyLifecycleController
 from fleasion.utils import (
     get_roblox_player_exe_path,
     get_roblox_process_identity,

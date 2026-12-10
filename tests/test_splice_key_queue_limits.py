@@ -7,7 +7,7 @@ import threading
 
 import pytest
 
-from fleasion.proxy.splice_keys import KeyProvider, MAX_PENDING_SCANS
+from fleasion.proxy.transport.splice_keys import KeyProvider, MAX_PENDING_SCANS
 from fleasion.utils.linux_client_keys import LinuxClientKey
 
 _LABEL = 'CLIENT_TRAFFIC_SECRET_0'

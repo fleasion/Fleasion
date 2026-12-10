@@ -17,14 +17,14 @@ import pytest
 
 from fleasion.proxy.addons.cache_scraper import CacheScraper
 from fleasion.proxy.addons.texture_stripper import TextureStripper
-from fleasion.proxy.asset_delivery import (
+from fleasion.proxy.assets.delivery import (
     batch_response_locations,
     direct_asset_id,
     is_asset_batch_path,
     is_direct_asset_path,
 )
 from fleasion.proxy.server import FleasionProxy
-from fleasion.proxy.upstream import UpstreamConnectResult
+from fleasion.proxy.transport.upstream import UpstreamConnectResult
 from fleasion.utils.replacement_filters import FilteredRoute, ReplacementFilter
 from fleasion.utils.certs import (
     generate_ca,

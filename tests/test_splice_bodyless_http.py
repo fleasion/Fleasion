@@ -13,7 +13,7 @@ import pytest
 from fleasion.proxy.http import reader as http_reader
 from fleasion.proxy.http.reader import read_head
 from fleasion.proxy.server import FleasionProxy
-from fleasion.proxy.upstream import UpstreamConnectResult
+from fleasion.proxy.transport.upstream import UpstreamConnectResult
 
 if TYPE_CHECKING:
     from fleasion.proxy.addons.cache_scraper import CacheScraper

@@ -12,7 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from fleasion.proxy.texpack_slots import normalize_asset_id
+from fleasion.proxy.assets.texpack_slots import normalize_asset_id
 from fleasion.utils import format_count, log_buffer
 
 from .textures import WILDCARD_PACK
@@ -21,7 +21,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping
 
     from fleasion.config.types import ReplacementMaps
-    from fleasion.proxy.texpack_slots import AssetKey
+    from fleasion.proxy.assets.texpack_slots import AssetKey
 
     from .precheck import ReplacementPrecheck
     from .routes import FilteredRoutes

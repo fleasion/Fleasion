@@ -29,7 +29,8 @@ from .upstream import UpstreamConnectResult
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from .server import FleasionProxy
+    from fleasion.proxy.server import FleasionProxy
+
     from .splice_keys import KeyProvider
 
 log = logging.getLogger(__name__)

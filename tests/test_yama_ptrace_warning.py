@@ -133,7 +133,7 @@ def test_rosemary_scanner_warns_only_on_permission_denial(
     """Keep the useful diagnostic hook without the abandoned scan instrumentation."""
     from libfleasion import keyscan  # ruff: ignore[import-outside-top-level]
 
-    from fleasion.proxy import splice_keys  # ruff: ignore[import-outside-top-level]
+    from fleasion.proxy.transport import splice_keys  # ruff: ignore[import-outside-top-level]
 
     warnings: list[int] = []
     denied = True

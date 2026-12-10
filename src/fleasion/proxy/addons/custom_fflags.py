@@ -13,7 +13,7 @@ lazy from pathlib import Path
 
 import orjson
 
-from fleasion.proxy.client_settings_long_poll import ClientSettingsChangeSignal
+from fleasion.proxy.client_settings.long_poll import ClientSettingsChangeSignal
 from fleasion.utils import log_buffer
 from fleasion.utils.fflag_resolution import expand_unprefixed_fflags
 from fleasion.utils.json_types import (

@@ -165,8 +165,8 @@ lazy from fleasion.gui.windows_hotkeys import (
 )
 lazy from fleasion.modifications.dds_to_png import tex_to_png_bytes
 lazy from fleasion.proxy.addons.custom_fflags import normalize_custom_fflags
+lazy from fleasion.proxy.addons.original_thumbnail import fetch_original_avatar_url
 lazy from fleasion.proxy.addons.profile_picture_spoofer import clean_local_path, is_remote_image_url
-lazy from fleasion.proxy.original_thumbnail import fetch_original_avatar_url
 
 from .collapsible_section import CollapsibleSection
 from .compact_combo import CompactCellComboBox

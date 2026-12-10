@@ -1,1 +1,1 @@
-"""Collaborators ProxyMaster runs the proxy with."""
+"""Collaborators that run the proxy and the Roblox Player alongside it."""

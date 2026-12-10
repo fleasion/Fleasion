@@ -11,10 +11,13 @@ from http import HTTPMethod
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
+from fleasion.proxy.assets.delivery import (
+    direct_asset_id,
+    is_asset_batch_path,
+    is_direct_asset_path,
+)
 from fleasion.utils import log_buffer
 from fleasion.utils.json_types import as_object_list, is_object_dict
-
-from .asset_delivery import direct_asset_id, is_asset_batch_path, is_direct_asset_path
 
 if TYPE_CHECKING:
     from fleasion.config.types import ReplacementMaps

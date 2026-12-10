@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from fleasion.proxy.splice_keys import KeyProvider
+from fleasion.proxy.transport.splice_keys import KeyProvider
 from fleasion.utils import platform_linux, sober_bootstrap_keys
 from fleasion.utils.linux_client_keys import LinuxClientKey
 
@@ -208,7 +208,7 @@ def test_platform_sober_keylog_override_failure_cleans_private_file(
 def test_native_keylog_splice_provider_reads_bootstrap_and_android_sources(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from fleasion.proxy import splice_keys
+    from fleasion.proxy.transport import splice_keys
 
     native = 'a1' * 32
     android = 'b2' * 32

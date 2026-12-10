@@ -14,7 +14,7 @@ from pathlib import Path
 from threading import Lock
 from typing import TYPE_CHECKING
 
-from fleasion.proxy.roblox_metadata import strip_roblox_metadata
+from fleasion.proxy.http.local_file import strip_roblox_metadata
 from fleasion.utils import APP_CACHE_DIR, format_count, log_buffer
 from fleasion.utils.rig import PLAYER_RIGS, Rig
 

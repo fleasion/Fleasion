@@ -18,9 +18,9 @@ from h2.events import (
     StreamReset,
 )
 
-from fleasion.proxy.h2_transport import H2FeatureBridge
+from fleasion.proxy.session.h2_bridge import H2FeatureBridge
 from fleasion.proxy.server import FleasionProxy
-from fleasion.proxy.upstream import UpstreamConnectResult
+from fleasion.proxy.transport.upstream import UpstreamConnectResult
 from fleasion.utils.certs import generate_ca, generate_multi_host_cert
 
 if TYPE_CHECKING:

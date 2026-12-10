@@ -23,7 +23,7 @@ from fleasion.proxy.addons.texture_stripper import (
     synthetic_cdn_path,
 )
 from fleasion.proxy.server import FleasionProxy
-from fleasion.proxy.upstream import UpstreamConnectResult
+from fleasion.proxy.transport.upstream import UpstreamConnectResult
 from fleasion.utils import log_buffer
 from fleasion.utils.replacement_filters import FilteredRoute, ReplacementFilter
 from fleasion.utils.certs import generate_ca, generate_host_cert, generate_multi_host_cert

@@ -23,7 +23,7 @@ from fleasion.utils.json_types import as_json_object, as_object_list
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from fleasion.proxy.upstream import UpstreamEndpoint
+    from fleasion.proxy.transport.upstream import UpstreamEndpoint
 
 THUMBNAIL_ORIGIN = 'thumbnails.roblox.com'
 _MAX_METADATA_BYTES = 128 * 1024

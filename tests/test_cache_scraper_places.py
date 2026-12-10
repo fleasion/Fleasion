@@ -15,7 +15,7 @@ from fleasion.cache import cache_manager as cache_manager_module
 from fleasion.cache.cache_manager import CacheManager
 from fleasion.proxy.addons import cache_scraper as cache_scraper_module
 from fleasion.proxy.addons.cache_scraper import CacheLogEntry, CacheScraper
-from fleasion.proxy.upstream import HttpProxyConfig
+from fleasion.proxy.transport.upstream import HttpProxyConfig
 
 
 def _ktx2_pack_index(data: bytes) -> int | None:

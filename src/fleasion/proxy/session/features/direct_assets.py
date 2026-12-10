@@ -7,7 +7,7 @@ from http import HTTPMethod
 from typing import TYPE_CHECKING
 
 from fleasion.proxy.addons.texture_stripper import REMOVED_ASSET_ERROR, RouteAction
-from fleasion.proxy.asset_delivery import (
+from fleasion.proxy.assets.delivery import (
     direct_asset_id,
     is_asset_prewarm_path,
     is_direct_asset_path,

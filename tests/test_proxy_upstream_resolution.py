@@ -4,7 +4,7 @@ from typing import Protocol, cast
 
 from fleasion.proxy.startup import upstream_setup
 from fleasion.proxy.system import dns as dns_module
-from fleasion.proxy.upstream import UpstreamEndpoint
+from fleasion.proxy.transport.upstream import UpstreamEndpoint
 from fleasion.utils import log_buffer
 
 _HTTPS_PORT = 443

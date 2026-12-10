@@ -411,7 +411,7 @@ def test_old_splice_session_cannot_claim_new_sober_decryption(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Connections keep their original provider even if Auto swaps it mid-flight."""
-    from fleasion.proxy.splice import SpliceConnection
+    from fleasion.proxy.transport.splice import SpliceConnection
 
     async def idle_pump(_self: object, _direction: object) -> None:
         await asyncio.Event().wait()
