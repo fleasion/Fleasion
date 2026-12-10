@@ -93,7 +93,7 @@ def _fake_addons(
     def direct_asset_action(_path: str, _replacements: object) -> None:
         return None
 
-    def mark_v3_batch(_batch_id: str) -> None:
+    def mark_v3(_batch_id: str) -> None:
         pass
 
     def discard_batch(_batch_id: str) -> None:
@@ -114,7 +114,7 @@ def _fake_addons(
             process_solidmodel_response=process_solid_model,
             rewrite_direct_asset_id=rewrite_direct_asset_id,
             direct_asset_action=direct_asset_action,
-            mark_v3_batch=mark_v3_batch,
+            routes=SimpleNamespace(mark_v3=mark_v3),
             discard_batch=discard_batch,
             take_removed_response_items=take_removed_response_items,
         ),
@@ -543,9 +543,9 @@ def test_gamejoin_request_and_response_interceptor_parity(tmp_path: Path, protoc
             assert flow.response is not None
             flow.response.content = b'local-join-response-modified'
 
-        proxy.set_module_interceptors(
-            [cast('ModuleInterceptor', SimpleNamespace(request=on_request, response=on_response))]
-        )
+        proxy.module_interceptors = [
+            cast('ModuleInterceptor', SimpleNamespace(request=on_request, response=on_response))
+        ]
         response, upstream = await _exchange(
             proxy,
             calls,
@@ -743,9 +743,9 @@ def test_gamejoin_module_can_drop_request_without_upstream_access(
         def on_response(_flow: ProxyFlow) -> None:
             calls.gamejoin_stages.append('response')
 
-        proxy.set_module_interceptors(
-            [cast('ModuleInterceptor', SimpleNamespace(request=on_request, response=on_response))]
-        )
+        proxy.module_interceptors = [
+            cast('ModuleInterceptor', SimpleNamespace(request=on_request, response=on_response))
+        ]
         response, upstream = await _exchange(
             proxy,
             calls,

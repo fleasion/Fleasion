@@ -93,7 +93,7 @@ def test_tls12_real_handshake_and_modified_http(
             decrypted_hosts.append(name)
             return True
 
-        monkeypatch.setattr(proxy, 'mark_splice_decrypted', capture_decryption)
+        monkeypatch.setattr(proxy.splice, 'mark_decrypted', capture_decryption)
         try:
             await proxy.start()
             result = await asyncio.wait_for(asyncio.to_thread(client, proxy.port), timeout=8)

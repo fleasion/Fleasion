@@ -15,6 +15,7 @@ from fleasion.proxy.system import hosts_file
 from fleasion.proxy.startup import self_tests
 from fleasion.proxy.runtime.event_loop import RetryWithSelectorError
 from fleasion.proxy.server import FleasionProxy
+from fleasion.proxy.transport.tls import LocalTlsContexts
 from fleasion.utils import log_buffer
 from fleasion.utils.certs import generate_ca, generate_multi_host_cert
 from fleasion.utils.linux_client_keys import LinuxClientKey
@@ -81,12 +82,8 @@ class _StoppingProxy(FleasionProxy):
 
 class _TlsRecordingProxy(FleasionProxy):
     def __init__(self, tls_changes: list[ssl.TLSVersion]) -> None:
-        self._tls_changes = tls_changes
-        self._tls_splice = False
-
-    @override
-    def set_local_tls_max_version(self, version: ssl.TLSVersion) -> None:
-        self._tls_changes.append(version)
+        self.tls_splice = False
+        self.tls = cast('LocalTlsContexts', SimpleNamespace(set_max_version=tls_changes.append))
 
     @override
     def loopback_ips_for_hosts(self) -> tuple[str, ...]:

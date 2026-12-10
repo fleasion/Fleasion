@@ -63,11 +63,11 @@ def test_verified_sober_splice_traffic_records_exact_flatpak_scope(
     monkeypatch.setattr(linux_clients, 'sober_flatpak_session_identity', verify_scope)
     proxy = FleasionProxy.__new__(FleasionProxy)
     setattr(proxy, 'splice', SpliceState(enabled=False, client_key=LinuxClientKey.SOBER))
-    assert proxy.verified_sober_session_identity() is None
-    assert proxy.mark_splice_decrypted('apis.roblox.com')
-    assert proxy.verified_sober_session_identity() == ('sober-session', scope)
-    assert not proxy.mark_splice_decrypted('apis.roblox.com')
-    assert proxy.mark_splice_decrypted('clientsettings.roblox.com')
+    assert proxy.splice.verified_sober_identity is None
+    assert proxy.splice.mark_decrypted('apis.roblox.com')
+    assert proxy.splice.verified_sober_identity == ('sober-session', scope)
+    assert not proxy.splice.mark_decrypted('apis.roblox.com')
+    assert proxy.splice.mark_decrypted('clientsettings.roblox.com')
     assert seen == ['verify']
 
     # The shutdown controller only sees evidence from the active Sober proxy
@@ -86,8 +86,8 @@ def test_verified_sober_splice_traffic_records_exact_flatpak_scope(
     # Decryption on another client cannot provide Sober exit ownership
     proxy.splice.client_key = LinuxClientKey.ROSEMARY
     proxy.splice.verified_sober_identity = None
-    assert proxy.mark_splice_decrypted('assetdelivery.roblox.com')
-    assert proxy.verified_sober_session_identity() is None
+    assert proxy.splice.mark_decrypted('assetdelivery.roblox.com')
+    assert proxy.splice.verified_sober_identity is None
 
 
 def test_bad_tag_does_not_advance_sequence() -> None:
@@ -335,11 +335,11 @@ def test_splice_closes_both_tls_directions_with_notify() -> None:
         async def wait_closed(self) -> None:
             pass
 
-    class Session:
-        splice = SimpleNamespace(keys=None)
+    def never_first_decryption(_host: str) -> bool:
+        return False
 
-        def mark_splice_decrypted(self, _host: str) -> bool:
-            return False
+    class Session:
+        splice = SimpleNamespace(keys=None, mark_decrypted=never_first_decryption)
 
         async def serve_spliced_session(
             self,

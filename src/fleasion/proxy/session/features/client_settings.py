@@ -155,11 +155,11 @@ class ClientSettings(SessionFeature):
             exchange.upstream_headers = without_conditional_headers(headers)
 
         # Local snapshots are off whenever another feature may change the body
-        cache = self.proxy.client_settings_cache
+        cache = self.proxy.client_settings.local
         if (
             cache is None
             or exchange.had_trailers
-            or self.proxy.intercept_all_hosts
+            or self.proxy.intercept.all_hosts
             or self.proxy.auto_replace_rules
         ):
             return Verdict.FORWARD
@@ -271,7 +271,7 @@ class ClientSettings(SessionFeature):
             modifier.delivery_generation,
             self.context.client.is_closing,
             change_signal=modifier.change_signal,
-            max_hold_seconds=self.proxy.client_settings_max_hold_seconds,
+            max_hold_seconds=self.proxy.client_settings.max_hold_seconds,
         )
 
         # The hold only wakes for saves made through Fleasion, so check the file too
@@ -311,7 +311,7 @@ class ClientSettings(SessionFeature):
     def on_response_head(self, exchange: Exchange, head: HttpHead) -> None:
         del exchange
         state = self._state
-        cache = self.proxy.client_settings_cache
+        cache = self.proxy.client_settings.local
         if state is None or state.cache_key is None or cache is None:
             return
         if parse_status_code(head.first_line) != 304:
@@ -372,7 +372,7 @@ class ClientSettings(SessionFeature):
     def outgoing_response(self, exchange: Exchange) -> bytes | None:
         """Send the response as a locally replayable snapshot when it qualifies."""
         state = self._state
-        cache = self.proxy.client_settings_cache
+        cache = self.proxy.client_settings.local
         signature = self._delivered_signature(exchange)
         if state is None or state.cache_key is None or cache is None or signature is None:
             return None
@@ -435,7 +435,7 @@ class ClientSettings(SessionFeature):
             modifier.note_response_success(signature, generation=state.generation)
 
         # A relaunch since the request makes the snapshot stale
-        cache = self.proxy.client_settings_cache
+        cache = self.proxy.client_settings.local
         if (
             state.snapshot_candidate is not None
             and cache is not None
@@ -487,12 +487,12 @@ class ClientSettings(SessionFeature):
         """Fetch a public Roblox shared-compression dictionary, cached for the proxy's lifetime."""
         if not _DICTIONARY_HASH_RE.fullmatch(dictionary_hash):
             return None
-        cache = self.proxy.client_settings_dictionaries
+        cache = self.proxy.client_settings.dictionaries
         cached = cache.get(dictionary_hash)
         if cached is not None:
             return cached
 
-        connection = await self.proxy.connect_upstream(_DICTIONARY_HOST)
+        connection = await self.proxy.upstreams.connect(_DICTIONARY_HOST)
         reader, writer = connection.reader, connection.writer
         if reader is None or writer is None:
             log_buffer.log(

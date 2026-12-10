@@ -48,6 +48,7 @@ from .rules_dialog_ui import UiDialog as UiRulesDialog
 lazy from . import delete_cache
 
 if TYPE_CHECKING:
+    from fleasion.proxy.inspection.traffic import TrafficInspector
     from fleasion.proxy.types import (
         AutoReplaceRule as _AutoReplaceRule,
         ProxyRequestLogEntry as _TrafficEntry,
@@ -55,7 +56,6 @@ if TYPE_CHECKING:
     from fleasion.utils.json_types import JsonValue
 
 type _ShortcutHandler = Callable[[], object]
-type _PendingIntercept = tuple[int, Direction]
 type _PendingResponseKey = tuple[int, Direction]
 type _CompletedResponseKey = tuple[int, bytes | bytearray | None]
 
@@ -83,17 +83,12 @@ def _load_imported_rule_objects(file_path: str) -> list[dict[str, object]]:
 
 
 class ProxyTrafficSource(Protocol):
+    @property
+    def inspector(self) -> TrafficInspector: ...
+
     def get_auto_replace_rules(self) -> list[_AutoReplaceRule]: ...
 
     def set_auto_replace_rules(self, rules: list[_AutoReplaceRule]) -> None: ...
-
-    def get_env_proxy_traffic(self) -> list[_TrafficEntry]: ...
-
-    def clear_env_proxy_traffic(self) -> None: ...
-
-    def format_env_proxy_request_preview(self, entry: _TrafficEntry) -> str: ...
-
-    def format_env_proxy_response_preview(self, entry: _TrafficEntry) -> str: ...
 
     def get_env_proxy_intercept_match(self) -> str: ...
 
@@ -102,16 +97,6 @@ class ProxyTrafficSource(Protocol):
     def get_env_proxy_intercept_all(self) -> bool: ...
 
     def set_env_proxy_intercept_all(self, enabled: bool) -> None: ...
-
-    def get_env_proxy_pending_intercepts(self) -> list[_PendingIntercept]: ...
-
-    def submit_env_proxy_pending(
-        self,
-        entry_id: int,
-        stage: Direction,
-        action: InterceptAction,
-        edited_text: str | None = None,
-    ) -> bool: ...
 
     def replay_env_proxy_request(self, entry_id: int, edited_text: str | None = None) -> bool: ...
 
@@ -902,10 +887,7 @@ class ProxyTrafficTab(QWidget):
         self._traffic_sort_pending = True
 
     def _refresh_traffic(self) -> None:
-        if self._proxy_master is None or not hasattr(self._proxy_master, 'get_env_proxy_traffic'):
-            live = []
-        else:
-            live = self._proxy_master.get_env_proxy_traffic()
+        live = [] if self._proxy_master is None else self._proxy_master.inspector.entries()
         traffic = self._preserved_traffic + live
         if (
             traffic == self._traffic
@@ -1158,10 +1140,11 @@ class ProxyTrafficTab(QWidget):
     def _format_preview(self, stage: Direction, entry: _TrafficEntry) -> str:
         if self._proxy_master is None:
             return ''
+        inspector = self._proxy_master.inspector
         text = (
-            self._proxy_master.format_env_proxy_request_preview(entry)
+            inspector.request_preview(entry)
             if stage is Direction.REQUEST
-            else self._proxy_master.format_env_proxy_response_preview(entry)
+            else inspector.response_preview(entry)
         )
         if not text and entry.get('method') == HTTPMethod.CONNECT:
             return tr('proxy.tunnel_note')
@@ -1170,9 +1153,10 @@ class ProxyTrafficTab(QWidget):
     def _resolve_action(self, action: InterceptAction, all_rows: bool) -> None:
         if self._proxy_master is None:
             return
+        inspector = self._proxy_master.inspector
         if all_rows:
-            for entry_id, stage in self._proxy_master.get_env_proxy_pending_intercepts():
-                self._proxy_master.submit_env_proxy_pending(entry_id, stage, action, None)
+            for entry_id, stage in inspector.held():
+                inspector.submit(entry_id, stage, action, None)
         else:
             entry = (
                 self._entries_by_id.get(self._displayed_entry_id)
@@ -1185,9 +1169,7 @@ class ProxyTrafficTab(QWidget):
             text_widget = (
                 self.ui.requestText if stage is Direction.REQUEST else self.ui.responseText
             )
-            self._proxy_master.submit_env_proxy_pending(
-                entry['id'], stage, action, text_widget.toPlainText()
-            )
+            inspector.submit(entry['id'], stage, action, text_widget.toPlainText())
         self._refresh_traffic()
 
     def _make_shortcut(self, key: str, handler: _ShortcutHandler) -> QShortcut:
@@ -1324,10 +1306,8 @@ class ProxyTrafficTab(QWidget):
                     item.setBackground(brush)
 
     def _clear_traffic(self) -> None:
-        if self._proxy_master is not None and hasattr(
-            self._proxy_master, 'clear_env_proxy_traffic'
-        ):
-            self._proxy_master.clear_env_proxy_traffic()
+        if self._proxy_master is not None:
+            self._proxy_master.inspector.clear()
         self._preserved_traffic = []
         self._last_saved_preserve_fingerprint = None
         if self._preserve_enabled:

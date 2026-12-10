@@ -24,26 +24,26 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING
 
 from .asset_trace import AssetTrace
-from .client_settings_cache import ClientSettingsLocalCache
-from .client_settings_long_poll import CLIENT_SETTINGS_MAX_HOLD_SECONDS
+from .batch_routes import BatchRouteSignal
+from .client_settings_cache import ClientSettingsCaches
 from .errors import best_effort_log
 from .h2_transport import H2FeatureBridge
 from .http.message import host_header, parse_status_code
 from .http.reader import parse_message, read_head, send_and_read_response
 from .inspection.preview import PREVIEW_CAPTURE_CAP
 from .inspection.traffic import TrafficInspector
-from .roblox_hosts import GAMEJOIN_HOST, INTERCEPT_HOSTS, MODULE_API_HOSTS
+from .roblox_hosts import GAMEJOIN_HOST, MODULE_API_HOSTS
 from .session.session import HttpSession
+from .traffic_watch import AssetTrafficWatch
 from .transport.connections import ConnectionHandler
+from .transport.intercept_scope import InterceptScope, normalize_host
 from .transport.splice_state import SpliceState
 from .transport.tls import CertificateAuthority, LocalTlsContexts
 from .transport.upstream_pool import UpstreamPool, UpstreamSettings
 from .upstream import UpstreamMode, normalize_upstream_mode
 
 if TYPE_CHECKING:
-    import ssl
     from collections.abc import Callable, Iterable, Mapping, Sequence
-    from concurrent.futures import Executor
     from pathlib import Path
 
     from fleasion.utils.linux_client_keys import LinuxClientKey
@@ -66,24 +66,18 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-# A join followed by no asset traffic for this long suggests assets bypass the proxy
-ASSET_TRAFFIC_MISSING_DIAGNOSTIC_SECONDS = 20.0
-
 _LISTEN_BACKLOG = 256
 _FIRST_REQUEST_TIMEOUT = 15.0
 _HTTP2_PREFACE = b'PRI * HTTP/2.0'
 
 
-def _normalized_hosts(hosts: Iterable[str]) -> frozenset[str]:
-    return frozenset(str(host).strip().lower().rstrip('.') for host in hosts if str(host).strip())
-
-
 class FleasionProxy:
     """Intercepts Roblox traffic and applies Fleasion's features to it.
 
-    The proxy owns the shared state every connection uses: the feature
-    add-ons, the Proxy tab inspector, the upstream pool, and the TLS
-    contexts. Settings changed from the GUI apply from the next request on.
+    The proxy is a set of components every connection shares: the feature
+    add-ons and their settings, the Proxy tab inspector, the intercept scope,
+    the upstream pool, and the TLS state. Callers use the components
+    directly, and settings changed from the GUI apply from the next request.
     """
 
     def __init__(  # ruff: ignore[too-many-positional-arguments]
@@ -117,42 +111,54 @@ class FleasionProxy:
         auto_replace_rules: Iterable[AutoReplaceRule] | None = None,
         tls_splice: bool = False,
         splice_client_key: LinuxClientKey | None = None,
+        inspector: TrafficInspector | None = None,
     ) -> None:
         if default_cert is None and not tls_splice:
             msg = 'default_cert is required'
             raise ValueError(msg)
 
-        # Feature add-ons and their settings
+        # Feature add-ons
         self.texture_stripper = texture_stripper
         self.cache_scraper = cache_scraper
         self.custom_fflag_modifier = custom_fflag_modifier
-        self._module_interceptors: list[_ModuleInterceptor] = []
-        self._auto_replace_rules: list[AutoReplaceRule] = list(auto_replace_rules or ())
-        self._asset_trace = AssetTrace()
-        self._executor = ThreadPoolExecutor(
+
+        # Feature settings, replaced live from the GUI
+        self.module_interceptors: list[_ModuleInterceptor] = []
+        """Interceptors that see game joins and profile API calls."""
+
+        self.auto_replace_rules: list[AutoReplaceRule] = list(auto_replace_rules or ())
+        """The live Auto Replace rules."""
+
+        self.asset_trace = AssetTrace()
+
+        # Shared session state
+        self.executor = ThreadPoolExecutor(
             max_workers=max_workers, thread_name_prefix='fleasion-cpu'
         )
+        """Runs CPU-heavy body rewrites off the event loop."""
 
-        # Which hosts are decrypted, and how untouched traffic is forwarded
-        self._intercept_hosts = (
-            frozenset(intercept_hosts) if intercept_hosts is not None else INTERCEPT_HOSTS
+        self.client_settings = ClientSettingsCaches()
+        self.batch_routes = BatchRouteSignal()
+        self.traffic_watch = AssetTrafficWatch()
+
+        self.wire_preserving_passthrough = bool(wire_preserving_passthrough)
+        """Whether all untouched traffic keeps its exact wire form."""
+
+        # Routing
+        self.explicit_proxy = bool(explicit_proxy)
+        """Whether clients connect through HTTP CONNECT instead of the hosts file."""
+
+        self.tls_splice = bool(tls_splice)
+        """Whether TLS is spliced to the client's own keys instead of re-encrypted."""
+
+        self.intercept = InterceptScope(
+            intercept_hosts,
+            all_hosts=bool(intercept_all_hosts),
+            excluded_hosts=intercept_excluded_hosts or (),
         )
-        self._intercept_all_hosts = bool(intercept_all_hosts)
-        self._intercept_excluded_hosts = _normalized_hosts(intercept_excluded_hosts or ())
-        self._wire_preserving_passthrough = bool(wire_preserving_passthrough)
-
-        # Custom FastFlags caches shared by every session
-        self._client_settings_dictionary_cache: dict[str, bytes] = {}
-        self._client_settings_local_cache: ClientSettingsLocalCache | None = (
-            ClientSettingsLocalCache()
-        )
-        self._client_settings_max_hold_seconds = CLIENT_SETTINGS_MAX_HOLD_SECONDS
-
-        # Asset batches wake CDN requests waiting for their routes through this event
-        self._batch_routes_event = asyncio.Event()
 
         # Components
-        self.inspector = TrafficInspector()
+        self.inspector = inspector if inspector is not None else TrafficInspector()
         self.upstreams = UpstreamPool(
             upstream_endpoints if upstream_endpoints is not None else upstream_ips or {},
             UpstreamSettings(
@@ -172,23 +178,15 @@ class FleasionProxy:
             if ca_cert_path is not None and ca_key_path is not None and cert_cache_dir is not None
             else None
         )
-        self.tls = LocalTlsContexts(host_certs, default_cert, self, authority)
+        self.tls = LocalTlsContexts(host_certs, default_cert, self.intercept, authority)
         self.splice = SpliceState(enabled=tls_splice, client_key=splice_client_key)
-        self.connections = ConnectionHandler(self, explicit=explicit_proxy, splice=tls_splice)
+        self.connections = ConnectionHandler(self)
 
         # Listeners
         self.port = port
-        self._explicit_proxy = bool(explicit_proxy)
-        self._tls_splice = bool(tls_splice)
         self._server: asyncio.Server | None = None
         self._servers: list[asyncio.Server] = []
         self._listening_loopbacks: set[str] = set()
-
-        # Traffic diagnostics
-        self._last_gamejoin_time = 0.0
-        self._last_asset_traffic_time = 0.0
-        self._asset_diag_generation = 0
-        self._asset_diag_tasks: set[asyncio.Task[None]] = set()
 
     #
     # Listening
@@ -196,11 +194,13 @@ class FleasionProxy:
 
     async def start(self) -> None:
         """Listen on IPv4 loopback, and on IPv6 loopback when the system allows it."""
-        listener_tls = None if self._explicit_proxy or self._tls_splice else self.tls.default
-        if self._explicit_proxy:
+        listener_tls = None if self.explicit_proxy or self.tls_splice else self.tls.default
+        if self.explicit_proxy:
             mode = 'HTTP CONNECT'
+        elif self.tls_splice:
+            mode = 'TLS splice'
         else:
-            mode = 'TLS splice' if self._tls_splice else 'TLS'
+            mode = 'TLS'
 
         self._server = await asyncio.start_server(
             self.connections.handle,
@@ -242,8 +242,8 @@ class FleasionProxy:
 
     async def stop(self) -> None:
         """Close the listeners and every open connection."""
-        if self._client_settings_local_cache is not None:
-            self._client_settings_local_cache.clear()
+        if self.client_settings.local is not None:
+            self.client_settings.local.clear()
 
         # Held traffic would otherwise keep its coroutine and executor thread parked
         self.inspector.drop_all()
@@ -266,92 +266,16 @@ class FleasionProxy:
         self._servers = []
         self._server = None
         self._listening_loopbacks = set()
-        self._executor.shutdown(wait=False, cancel_futures=True)
+        self.executor.shutdown(wait=False, cancel_futures=True)
 
     def loopback_ips_for_hosts(self) -> tuple[str, ...]:
         """The loopback addresses actually listened on, IPv4 first."""
         ordered = [ip for ip in ('127.0.0.1', '::1') if ip in self._listening_loopbacks]
         return tuple(ordered) or ('127.0.0.1',)
 
-    def set_local_tls_max_version(self, version: ssl.TLSVersion) -> None:
-        """Update the TLS ceiling of the client-facing contexts.
-
-        Local interception is normally capped at TLS 1.2 for Windows
-        compatibility. Startup diagnostics may relax that ceiling when a
-        machine cannot complete the capped loopback handshake.
-        """
-        self.tls.set_max_version(version)
-
-    #
-    # Settings
-    #
-
-    def set_module_interceptors(self, interceptors: Iterable[_ModuleInterceptor]) -> None:
-        """Set the interceptors that see game joins and profile API calls."""
-        self._module_interceptors = list(interceptors)
-
-    def set_auto_replace_rules(self, rules: Iterable[AutoReplaceRule]) -> None:
-        """Replace the live Auto Replace rules."""
-        self._auto_replace_rules = list(rules or ())
-
-    def set_intercept_hosts(self, hosts: Iterable[str]) -> None:
-        """Update the feature hosts decrypted in explicit-proxy mode."""
-        self._intercept_hosts = frozenset(hosts)
-
-    def set_intercept_all_hosts(self, enabled: bool) -> None:
-        """Decrypt and log hosts outside Fleasion's own features too.
-
-        The feature hosts work either way. This only widens what else the
-        Proxy tab can see and hold.
-        """
-        self._intercept_all_hosts = bool(enabled)
-
-    def set_intercept_excluded_hosts(self, hosts: Iterable[str]) -> None:
-        """Update the hosts that must stay undecrypted tunnels in explicit-proxy mode."""
-        self._intercept_excluded_hosts = _normalized_hosts(hosts)
-
-    @property
-    def tls_splice(self) -> bool:
-        """Whether TLS is spliced to the client's own keys instead of re-encrypted."""
-        return self._tls_splice
-
-    @property
-    def intercept_hosts(self) -> frozenset[str]:
-        """Fleasion's own feature hosts, decrypted whatever the Proxy tab says."""
-        return self._intercept_hosts
-
-    def is_excluded(self, host: str) -> bool:
-        """Whether *host* must stay an undecrypted tunnel."""
-        return host in self._intercept_excluded_hosts
-
-    def should_intercept(self, host: str, port: int) -> bool:
-        """Whether an explicit-proxy CONNECT to *host* should be decrypted."""
-        host = (host or '').strip().lower().rstrip('.')
-        return (
-            port == 443
-            and host not in self._intercept_excluded_hosts
-            and (self._intercept_all_hosts or host in self._intercept_hosts)
-        )
-
     def _share_refreshed_endpoints(self, host: str, ips: list[str]) -> None:
         """Point the cache scraper's API bypass at a host's refreshed IPs."""
         self.cache_scraper.update_real_ips({host: ips})
-
-    #
-    # TLS splice
-    #
-
-    def switch_splice_linux_client(self, client_key: LinuxClientKey) -> bool:
-        """Read splice keys from another Linux client without restarting the listener."""
-        return self.splice.switch_client(client_key)
-
-    def mark_splice_decrypted(self, host: str) -> bool:
-        """Record verified decrypted traffic, which also proves the Sober session."""
-        return self.splice.mark_decrypted(host)
-
-    def verified_sober_session_identity(self) -> tuple[str, str] | None:
-        """Return only a Sober scope observed during real decrypted traffic."""
-        return self.splice.verified_sober_identity
 
     #
     # Sessions
@@ -403,8 +327,8 @@ class FleasionProxy:
         The caller owns TLS authentication and decryption. The supplied
         upstream is never replaced if it becomes unusable.
         """
-        host = host.strip().lower().rstrip('.')
-        if not self.should_intercept(host, 443):
+        host = normalize_host(host)
+        if not self.intercept.should_intercept(host, 443):
             msg = 'Host is not enabled for HTTP interception'
             raise ValueError(msg)
         if upstream.reader is None or upstream.writer is None:
@@ -435,8 +359,8 @@ class FleasionProxy:
 
         The caller must verify both TLS peers and negotiate HTTP/2 first.
         """
-        host = host.strip().lower().rstrip('.')
-        if not self.should_intercept(host, 443):
+        host = normalize_host(host)
+        if not self.intercept.should_intercept(host, 443):
             msg = 'Host is not enabled for HTTP interception'
             raise ValueError(msg)
         bridge = H2FeatureBridge(self, host, reader, writer, upstream)
@@ -446,20 +370,20 @@ class FleasionProxy:
         """Whether no feature needs to inspect CDN response bodies."""
         return not (
             self.cache_scraper.enabled
-            or self._auto_replace_rules
-            or self._intercept_all_hosts
-            or self._asset_trace.enabled
+            or self.auto_replace_rules
+            or self.intercept.all_hosts
+            or self.asset_trace.enabled
         )
 
-    def batch_route_change_event(self) -> asyncio.Event:
-        """Return the event the next completed asset batch sets."""
-        return self._batch_routes_event
+    def preserve_unmodified_wire(self, host: str) -> bool:
+        """Whether untouched traffic for *host* must keep its exact wire form.
 
-    def signal_batch_route_change(self) -> None:
-        """Wake CDN requests waiting for a completed asset batch."""
-        event = self._batch_routes_event
-        self._batch_routes_event = asyncio.Event()
-        event.set()
+        Browser calls to the profile and thumbnail APIs can depend on repeated
+        headers, which re-framing from the parsed map would collapse into a
+        CORS failure. Join traffic may carry duplicate or signed headers. The
+        spoofers still rewrite their own endpoints either way.
+        """
+        return self.wire_preserving_passthrough or host == GAMEJOIN_HOST or host in MODULE_API_HOSTS
 
     #
     # Proxy tab
@@ -502,7 +426,7 @@ class FleasionProxy:
         """Send *request* on a fresh connection and record the response on *entry*."""
         started = time.time()
         try:
-            connection = await self.connect_upstream(host)
+            connection = await self.upstreams.connect(host)
         except (OSError, RuntimeError, TimeoutError, TypeError, ValueError) as exc:
             entry['response_raw'] = f'<replay error: {exc}>'.encode()
             return
@@ -529,95 +453,3 @@ class FleasionProxy:
         entry['size'] = len(full_response)
         entry['status'] = parse_status_code(response_head.first_line)
         entry['ms'] = round((time.time() - started) * 1000)
-
-    #
-    # Session host
-    #
-
-    @property
-    def asset_trace(self) -> AssetTrace:
-        return self._asset_trace
-
-    @property
-    def module_interceptors(self) -> Sequence[_ModuleInterceptor]:
-        return self._module_interceptors
-
-    @property
-    def auto_replace_rules(self) -> Sequence[AutoReplaceRule]:
-        return self._auto_replace_rules
-
-    @property
-    def intercept_all_hosts(self) -> bool:
-        return self._intercept_all_hosts
-
-    @property
-    def executor(self) -> Executor | None:
-        return self._executor
-
-    @property
-    def client_settings_cache(self) -> ClientSettingsLocalCache | None:
-        return self._client_settings_local_cache
-
-    @property
-    def client_settings_dictionaries(self) -> dict[str, bytes]:
-        return self._client_settings_dictionary_cache
-
-    @property
-    def client_settings_max_hold_seconds(self) -> float:
-        return self._client_settings_max_hold_seconds
-
-    async def connect_upstream(self, host: str) -> UpstreamConnectResult:
-        return await self.upstreams.connect(host)
-
-    def preserve_unmodified_wire(self, host: str) -> bool:
-        """Whether untouched traffic for *host* must keep its exact wire form.
-
-        Browser calls to the profile and thumbnail APIs can depend on repeated
-        headers, which re-framing from the parsed map would collapse into a
-        CORS failure. Join traffic may carry duplicate or signed headers. The
-        spoofers still rewrite their own endpoints either way.
-        """
-        return (
-            self._wire_preserving_passthrough or host == GAMEJOIN_HOST or host in MODULE_API_HOSTS
-        )
-
-    def note_upstream_fallback(self, host: str, result: UpstreamConnectResult) -> None:
-        self.upstreams.note_fallback(host, result)
-
-    def report_upstream_failure(self, host: str, error: str) -> None:
-        self.upstreams.report_failure(host, error)
-
-    #
-    # Traffic diagnostics
-    #
-
-    def note_asset_traffic(self) -> None:
-        self._last_asset_traffic_time = time.monotonic()
-
-    def note_gamejoin_traffic(self) -> None:
-        """Start watching for the asset traffic that should follow a join."""
-        self._last_gamejoin_time = time.monotonic()
-        self._asset_diag_generation += 1
-        task = asyncio.create_task(
-            self._warn_if_asset_traffic_missing(
-                self._asset_diag_generation, self._last_gamejoin_time
-            )
-        )
-        self._asset_diag_tasks.add(task)
-        task.add_done_callback(self._asset_diag_tasks.discard)
-
-    async def _warn_if_asset_traffic_missing(self, generation: int, gamejoin_time: float) -> None:
-        await asyncio.sleep(ASSET_TRAFFIC_MISSING_DIAGNOSTIC_SECONDS)
-
-        # A later join restarts the watch, and any asset request ends it
-        if generation != self._asset_diag_generation:
-            return
-        if self._last_asset_traffic_time >= gamejoin_time:
-            return
-        best_effort_log(
-            'ProxyDiag',
-            'Game join traffic was intercepted, but no assetdelivery/CDN requests reached Fleasion '
-            f'within {ASSET_TRAFFIC_MISSING_DIAGNOSTIC_SECONDS:.0f}s. '
-            'Possible asset traffic bypass: IPv6 loopback, stale DNS cache, hosts-file protection, '
-            'or security/VPN filtering.',
-        )

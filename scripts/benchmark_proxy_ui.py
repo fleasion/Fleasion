@@ -21,6 +21,14 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 
+class _Inspector:
+    def __init__(self, rows: list[ProxyRequestLogEntry]) -> None:
+        self._rows = rows
+
+    def entries(self) -> list[ProxyRequestLogEntry]:
+        return [entry.copy() for entry in self._rows]
+
+
 class _Source:
     def __init__(self, rows: int) -> None:
         self.entries: list[ProxyRequestLogEntry] = [
@@ -51,8 +59,9 @@ class _Source:
     def get_env_proxy_intercept_all() -> bool:
         return False
 
-    def get_env_proxy_traffic(self) -> list[ProxyRequestLogEntry]:
-        return [entry.copy() for entry in self.entries]
+    @property
+    def inspector(self) -> _Inspector:
+        return _Inspector(self.entries)
 
 
 def _measure(tab: ProxyTrafficTab, source: _Source, iterations: int, *, rebuild: bool) -> None:

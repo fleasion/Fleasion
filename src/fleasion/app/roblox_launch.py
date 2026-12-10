@@ -156,7 +156,7 @@ def create_env_proxy_lifecycle(
     if sys.platform == 'win32':
 
         def _prepare_env_proxy_launch(path: Path) -> bool:
-            result = proxy_master.ensure_env_proxy_roblox_ca(path, settle=False)
+            result = proxy_master.ca_guard.ensure(path, settle=False)
             if not result.get('success'):
                 return False
             proxy_master.rearm_custom_fflag_delivery_for_player_launch()

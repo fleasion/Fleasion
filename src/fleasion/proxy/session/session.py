@@ -329,7 +329,7 @@ class HttpSession:
         proxy = self._proxy
         if self._host not in _ASSET_HOSTS or status >= 400:
             return False
-        if proxy.cache_scraper.enabled or proxy.auto_replace_rules or proxy.intercept_all_hosts:
+        if proxy.cache_scraper.enabled or proxy.auto_replace_rules or proxy.intercept.all_hosts:
             return False
         if (
             isinstance(self._writer, _IncrementalCapable)
@@ -357,7 +357,7 @@ class HttpSession:
         host = self._host
         status = response.status
         if host == GAMEJOIN_HOST and 200 <= status < 400:
-            self._proxy.note_gamejoin_traffic()
+            self._proxy.traffic_watch.note_gamejoin()
         if status < 400 or host not in _DIAGNOSED_HOSTS:
             return
 

@@ -72,7 +72,7 @@ async def _round_trip_gamejoin(
             def response(self, flow: object) -> None:
                 del flow
 
-        proxy.set_module_interceptors([NoOpInterceptor()])
+        proxy.module_interceptors = [NoOpInterceptor()]
 
     upstream_server = await asyncio.start_server(upstream, '127.0.0.1', 0)
     port = upstream_server.sockets[0].getsockname()[1]

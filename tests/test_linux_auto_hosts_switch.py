@@ -115,7 +115,9 @@ def test_hosts_auto_switch_arms_then_rebinds_without_helper_restart(
     owner.linux_client.arm_hosts_sober_keylog = arm  # type: ignore[method-assign]
     target = SimpleNamespace(key=LinuxClientKey.SOBER)
     owner._proxy = SimpleNamespace(
-        switch_splice_linux_client=lambda client: events.append(f'rebind:{client}') or True
+        splice=SimpleNamespace(
+            switch_client=lambda client: events.append(f'rebind:{client}') or True
+        )
     )
     with _proxy_loop() as loop:
         owner._loop = loop
@@ -145,7 +147,7 @@ def test_hosts_auto_switch_rolls_back_on_key_provider_failure(
         lambda **kwargs: True
     )
     owner.linux_client.clear_hosts_sober_keylog = lambda: True  # type: ignore[method-assign]
-    owner._proxy = SimpleNamespace(switch_splice_linux_client=lambda _key: False)
+    owner._proxy = SimpleNamespace(splice=SimpleNamespace(switch_client=lambda _key: False))
     with _proxy_loop() as loop:
         owner._loop = loop
         assert not owner.switch_linux_hosts_splice_client(  # type: ignore[arg-type]
@@ -395,7 +397,7 @@ def test_hosts_auto_retarget_to_rosemary_does_not_clear_live_sober_override(
         lambda: (_ for _ in ()).throw(AssertionError('active Sober may still use keylog'))
     )
     owner._proxy = SimpleNamespace(
-        switch_splice_linux_client=lambda key: events.append(f'rebind:{key}') or True
+        splice=SimpleNamespace(switch_client=lambda key: events.append(f'rebind:{key}') or True)
     )
     with _proxy_loop() as loop:
         owner._loop = loop
@@ -432,12 +434,12 @@ def test_old_splice_session_cannot_claim_new_sober_decryption(
         def is_closing(self) -> bool:
             return False
 
-    class Proxy:
-        splice = SimpleNamespace(keys=sober_provider)
+    def mark_decrypted(host: str) -> bool:
+        marked.append(host)
+        return True
 
-        def mark_splice_decrypted(self, host: str) -> bool:
-            marked.append(host)
-            return True
+    class Proxy:
+        splice = SimpleNamespace(keys=sober_provider, mark_decrypted=mark_decrypted)
 
         async def serve_spliced_session(self, *_args: object) -> None:
             served.append('http')

@@ -320,7 +320,7 @@ class CacheScraper:
         # Values: 'metalness' | 'roughness' | 'emissive' | 'height'
         self._texpack_vslot_channel: dict[tuple[int, int], str] = {}
         # Tracks which TexturePack parent IDs have had their XML pre-fetched
-        # (or attempted) to avoid redundant API calls from precheck_replacements.
+        # (or attempted) to avoid redundant API calls from the replacement precheck.
         self._texpack_layout_fetched: set[int] = set()
 
         # Background thread pool for API conversion (KTX->PNG etc.)
@@ -1537,7 +1537,7 @@ class CacheScraper:
     def prefetch_texpack_layout(self, parent_id: int) -> None:
         """Fetch and parse TexturePack XML to populate _texpack_vslot_channel.
 
-        Called by TextureStripper.precheck_replacements at proxy startup for
+        Called by ReplacementPrecheck.run at proxy startup for
         packs that have VS≥2 local overrides configured, ensuring the ORM
         channel mapping is ready before the first batch request arrives.
         No-op if the pack has already been fetched or attempted.

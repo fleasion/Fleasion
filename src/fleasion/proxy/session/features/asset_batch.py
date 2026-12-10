@@ -92,7 +92,7 @@ class AssetBatches(SessionFeature):
             return
         self._pending.discard(batch_id)
         self.proxy.texture_stripper.discard_batch(batch_id)
-        self.proxy.signal_batch_route_change()
+        self.proxy.batch_routes.notify()
 
     def close(self) -> None:
         for batch_id in tuple(self._pending):
@@ -145,7 +145,7 @@ class AssetBatches(SessionFeature):
         proxy.asset_trace.batch(request, self._sent_body, replacements)
         if self._v3:
             # Removed V3 entries are answered in V3's own error schema
-            stripper.mark_v3_batch(self._batch_id)
+            stripper.routes.mark_v3(self._batch_id)
 
         # Every entry was removed, so answer without asking Roblox
         if is_empty_json_array(self._sent_body) and not is_empty_json_array(request):

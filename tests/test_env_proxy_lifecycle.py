@@ -66,11 +66,25 @@ def _is_gdk_path(_path: Path) -> bool:
     return True
 
 
-class _ProxyStub:
+class _CaGuardStub:
     def __init__(self, health_results: Iterable[HealthResult]) -> None:
         self.health_results: list[HealthResult] = list(health_results)
         self.prepares: list[tuple[Path, bool]] = []
         self.monitors = 0
+
+    def ensure(self, exe_path: Path, *, settle: bool = False) -> HealthResult:
+        self.prepares.append((Path(exe_path), settle))
+        return {'success': True, 'healthy': True, 'path': 'cacert.pem'}
+
+    def monitor(self, exe_path: Path, cancel_event: threading.Event) -> HealthResult:
+        del exe_path, cancel_event
+        self.monitors += 1
+        return self.health_results.pop(0)
+
+
+class _ProxyStub:
+    def __init__(self, health_results: Iterable[HealthResult]) -> None:
+        self.ca_guard = _CaGuardStub(health_results)
         self.fflag_launch_preparations = 0
         self.linux_client = linux_session()
 
@@ -82,17 +96,6 @@ class _ProxyStub:
 
     def prepare_custom_fflags_for_player_launch(self) -> None:
         self.fflag_launch_preparations += 1
-
-    def ensure_env_proxy_roblox_ca(self, exe_path: Path, *, settle: bool = False) -> HealthResult:
-        self.prepares.append((Path(exe_path), settle))
-        return {'success': True, 'healthy': True, 'path': 'cacert.pem'}
-
-    def monitor_env_proxy_roblox_ca(
-        self, exe_path: Path, cancel_event: threading.Event
-    ) -> HealthResult:
-        del exe_path, cancel_event
-        self.monitors += 1
-        return self.health_results.pop(0)
 
 
 def _controller(
@@ -169,7 +172,7 @@ def test_env_lifecycle_converts_once_when_ca_stays_healthy() -> None:
             False,
         )
     ]
-    assert proxy.monitors == 1
+    assert proxy.ca_guard.monitors == 1
     assert proxy.fflag_launch_preparations == 1
     assert controller.owns_player
 
@@ -182,7 +185,7 @@ def test_windows_env_lifecycle_does_not_settle_before_relaunch(
     controller, proxy, _calls, _running, _identity = _controller([{'success': True}])
 
     assert controller.handle_player_launch(Path('/Roblox/RobloxPlayerBeta.exe'))
-    assert proxy.prepares == [(Path('/Roblox/RobloxPlayerBeta.exe'), False)]
+    assert proxy.ca_guard.prepares == [(Path('/Roblox/RobloxPlayerBeta.exe'), False)]
 
 
 def test_intercepted_launch_uses_source_bundle_without_waiting_for_running_player() -> None:
@@ -193,7 +196,7 @@ def test_intercepted_launch_uses_source_bundle_without_waiting_for_running_playe
 
     assert controller.handle_intercepted_player_launch(source, target)
 
-    assert proxy.prepares == [(source, False)]
+    assert proxy.ca_guard.prepares == [(source, False)]
     assert calls == [
         (
             'http://127.0.0.1:58443',
@@ -216,8 +219,8 @@ def test_env_lifecycle_allows_exactly_two_ca_repair_relaunches() -> None:
 
     assert controller.handle_player_launch(Path('/Roblox/RobloxPlayerBeta.exe'))
     assert [call[2] for call in _relaunch_calls(calls)] == [False, True, True]
-    assert proxy.monitors == 3
-    assert len(proxy.prepares) == 3
+    assert proxy.ca_guard.monitors == 3
+    assert len(proxy.ca_guard.prepares) == 3
     assert proxy.fflag_launch_preparations == 3
 
 
@@ -244,7 +247,7 @@ def test_env_lifecycle_never_attempts_a_third_ca_repair() -> None:
     assert not controller.handle_player_launch(Path('/Roblox/RobloxPlayerBeta.exe'))
     assert [call[2] for call in calls if _is_relaunch_call(call)] == [False, True, True]
     assert calls[-1] == ('terminate',)
-    assert proxy.monitors == 3
+    assert proxy.ca_guard.monitors == 3
     assert not running['value']
     assert not controller.owns_player
 
@@ -260,8 +263,8 @@ def test_env_lifecycle_adopts_package_player_without_synthetic_relaunch(
 
     assert controller.handle_adopted_player_launch(Path('/Roblox/RobloxPlayerBeta.exe'))
     assert calls == []
-    assert proxy.monitors == 2
-    assert proxy.prepares == [
+    assert proxy.ca_guard.monitors == 2
+    assert proxy.ca_guard.prepares == [
         (Path('/Roblox/RobloxPlayerBeta.exe'), sys.platform != 'win32'),
         (Path('/Roblox/RobloxPlayerBeta.exe'), False),
     ]
@@ -287,7 +290,7 @@ def test_env_lifecycle_relaunches_gdk_player_after_ca_repair(
         Path(r'C:\XboxGames\Roblox\Content\RobloxPlayerBeta.exe')
     )
     assert [call[2] for call in _relaunch_calls(calls)] == [True, True]
-    assert proxy.monitors == 3
+    assert proxy.ca_guard.monitors == 3
 
 
 def test_cancelled_env_lifecycle_cannot_relaunch_player() -> None:
@@ -388,7 +391,7 @@ def test_rosemary_unproxied_player_is_relaunched_before_ownership(
     monkeypatch.setattr(env_lifecycle_module, '_is_gdk_repair_path', lambda _path: False)
     assert controller.handle_adopted_player_launch(Path('/Roblox/RobloxPlayer'))
     assert controller.owns_player
-    assert proxy.monitors == 1
+    assert proxy.ca_guard.monitors == 1
     assert len(_relaunch_calls(calls)) == 1
     assert proxy.fflag_launch_preparations == 1
 
@@ -409,7 +412,7 @@ def test_rosemary_unreadable_environment_does_not_relaunch(
     assert not controller.handle_adopted_player_launch()
     assert not controller.owns_player
     assert calls == []
-    assert proxy.monitors == 0
+    assert proxy.ca_guard.monitors == 0
 
 
 def test_rosemary_failed_replay_is_not_retried_for_same_generation(
@@ -460,4 +463,4 @@ def test_rosemary_adopted_player_with_proxy_variables_is_monitored(
     monkeypatch.setattr(env_lifecycle_module, '_is_gdk_repair_path', lambda _path: False)
     assert controller.handle_adopted_player_launch(Path('/Roblox/RobloxPlayer'))
     assert controller.owns_player
-    assert proxy.monitors == 1
+    assert proxy.ca_guard.monitors == 1

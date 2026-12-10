@@ -427,7 +427,7 @@ class RobloxExitMonitor(QObject):
                     else:
                         run_in_thread(self.env_lifecycle.handle_adopted_player_launch)(exe_path)
             elif self._proxy_master is not None and proxy_features_enabled:
-                run_in_thread(self._proxy_master.refresh_and_restart_roblox)(exe_path)
+                run_in_thread(self._proxy_master.ca_guard.refresh_and_restart)(exe_path)
             elif self._proxy_master is None and proxy_features_enabled:
                 run_in_thread(check_and_patch_running_roblox_ca)(exe_path)
             elif not proxy_features_enabled:
@@ -501,7 +501,7 @@ class RobloxExitMonitor(QObject):
                         else:
                             run_in_thread(self.env_lifecycle.handle_player_launch)(exe_path)
                 elif self._proxy_master is not None and proxy_features_enabled:
-                    run_in_thread(self._proxy_master.refresh_and_restart_roblox)(exe_path)
+                    run_in_thread(self._proxy_master.ca_guard.refresh_and_restart)(exe_path)
                 elif self._proxy_master is None and proxy_features_enabled:
                     run_in_thread(check_and_patch_running_roblox_ca)(exe_path)
                 elif not proxy_features_enabled:

@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import hashlib
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from email.utils import parsedate_to_datetime
 from http import HTTPMethod
+
+from .client_settings_long_poll import CLIENT_SETTINGS_MAX_HOLD_SECONDS
 
 type ClientSettingsKey = tuple[str, str, bytes, bytes]
 type FlagSignature = tuple[tuple[str, str], ...]
@@ -239,3 +241,17 @@ class ClientSettingsLocalCache:
     def clear(self) -> None:
         self._snapshots.clear()
         self._next_retry.clear()
+
+
+@dataclass(slots=True)
+class ClientSettingsCaches:
+    """The ClientSettings caches every session of one proxy shares."""
+
+    local: ClientSettingsLocalCache | None = field(default_factory=ClientSettingsLocalCache)
+    """Snapshots served locally between upstream revalidations, or None to always fetch."""
+
+    dictionaries: dict[str, bytes] = field(default_factory=dict[str, bytes])
+    """Shared compression dictionaries, by dictionary ID."""
+
+    max_hold_seconds: float = CLIENT_SETTINGS_MAX_HOLD_SECONDS
+    """How long a long-poll request may be held before it is answered."""

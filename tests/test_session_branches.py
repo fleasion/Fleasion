@@ -186,7 +186,7 @@ def test_module_interceptors_rewrite_profile_api_responses() -> None:
 
     async def run() -> bytes:
         async with _SpliceLoopback(_stripper(({}, set(), {}, {}))) as loopback:
-            loopback.proxy.set_module_interceptors([rewriter])
+            loopback.proxy.module_interceptors = [rewriter]
             return await loopback.exchange(
                 _PROFILE_HOST,
                 upstream,
@@ -322,7 +322,7 @@ class _UnreachableHarness:
         )
 
     async def request(self, path: str) -> bytes:
-        self.proxy.__dict__['connect_upstream'] = self._connect
+        self.proxy.upstreams.__dict__['connect'] = self._connect
         await self.proxy.start()
         try:
             sockets = cast('list[socket.socket]', getattr(self.proxy.__dict__['_server'], 'sockets'))

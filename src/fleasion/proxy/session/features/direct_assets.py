@@ -63,8 +63,8 @@ class DirectAssets(SessionFeature):
 
             # A removed asset is answered locally, as if Roblox had none
             if action is not None and action[0] is RouteAction.REMOVE:
-                self.proxy.note_asset_traffic()
-                stripper.log_removals([direct_asset_id(path) or '?'], unbatched=True)
+                self.proxy.traffic_watch.note_asset_traffic()
+                stripper.removal_log.log([direct_asset_id(path) or '?'], unbatched=True)
                 return await self.context.answer(local_response(404, _REMOVED_ASSET_BODY))
 
             self._route = action
@@ -78,7 +78,7 @@ class DirectAssets(SessionFeature):
         )
 
         # Batches are traced here too, before they are rewritten
-        self.proxy.note_asset_traffic()
+        self.proxy.traffic_watch.note_asset_traffic()
         self.proxy.asset_trace.request(
             self.host, exchange.method, path, exchange.replacements, rewritten=self._id_rewritten
         )

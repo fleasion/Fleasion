@@ -164,9 +164,6 @@ class EnvProxyLifecycleController:
             and self._config.proxy_mode is ProxyMode.ENV
         )
 
-    def _prepare_custom_fflags_for_relaunch(self) -> None:
-        self._proxy_master.prepare_custom_fflags_for_player_launch()
-
     def _run_serialized_operation(
         self,
         failure_label: str,
@@ -250,7 +247,7 @@ class EnvProxyLifecycleController:
             log_buffer.log('Launcher', 'Env Proxy launch skipped: Player path is unavailable')
             return False
 
-        prepared = self._proxy_master.ensure_env_proxy_roblox_ca(
+        prepared = self._proxy_master.ca_guard.ensure(
             Path(current_exe),
             settle=(
                 not host_os.IS_WINDOWS and not player_already_stopped and self._is_player_running()
@@ -267,7 +264,7 @@ class EnvProxyLifecycleController:
 
         if not self._enabled():
             return False
-        self._prepare_custom_fflags_for_relaunch()
+        self._proxy_master.prepare_custom_fflags_for_player_launch()
         intentional_window.mark()
         try:
             force = False
@@ -331,7 +328,7 @@ class EnvProxyLifecycleController:
             )
             return False
 
-        prepared = self._proxy_master.ensure_env_proxy_roblox_ca(
+        prepared = self._proxy_master.ca_guard.ensure(
             Path(current_exe), settle=not host_os.IS_WINDOWS and self._is_player_running()
         )
         if not prepared.get('success'):
@@ -401,9 +398,7 @@ class EnvProxyLifecycleController:
             if not self._enabled():
                 break
             current_exe = self._resolve_player_exe() or current_exe
-            health = self._proxy_master.monitor_env_proxy_roblox_ca(
-                Path(current_exe), self._cancel_event
-            )
+            health = self._proxy_master.ca_guard.monitor(Path(current_exe), self._cancel_event)
             if health.get('success'):
                 # Refresh the token after startup settles. Sober in particular
                 # transitions from its launcher to a long-lived engine process.
@@ -432,9 +427,7 @@ class EnvProxyLifecycleController:
                 self._terminate_owned_player()
                 break
 
-            repaired = self._proxy_master.ensure_env_proxy_roblox_ca(
-                Path(current_exe), settle=False
-            )
+            repaired = self._proxy_master.ca_guard.ensure(Path(current_exe), settle=False)
             if not repaired.get('success'):
                 log_buffer.log(
                     'Certificate',
@@ -454,7 +447,7 @@ class EnvProxyLifecycleController:
                 )
                 continue
 
-            self._prepare_custom_fflags_for_relaunch()
+            self._proxy_master.prepare_custom_fflags_for_player_launch()
             self._mark_intentional_relaunch()
             try:
                 force = True

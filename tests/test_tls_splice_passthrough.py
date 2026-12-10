@@ -99,7 +99,7 @@ def test_actual_tls12_is_relayed_unchanged(
             decrypted.append(name)
             return True
 
-        monkeypatch.setattr(proxy, 'mark_splice_decrypted', capture_decrypted)
+        monkeypatch.setattr(proxy.splice, 'mark_decrypted', capture_decrypted)
         try:
             await proxy.start()
             result = await asyncio.wait_for(asyncio.to_thread(client, proxy.port), timeout=9)
@@ -184,7 +184,7 @@ def test_tls13_missing_traffic_secret_does_not_disconnect_roblox(
             decrypted.append(name)
             return True
 
-        monkeypatch.setattr(proxy, 'mark_splice_decrypted', capture_decrypted)
+        monkeypatch.setattr(proxy.splice, 'mark_decrypted', capture_decrypted)
         try:
             await proxy.start()
             result = await asyncio.wait_for(asyncio.to_thread(client, proxy.port), timeout=8)

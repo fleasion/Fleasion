@@ -33,6 +33,7 @@ from fleasion.proxy.system import roblox_installs
 from fleasion.proxy.startup import self_tests
 from fleasion.proxy.system import trust_store
 from fleasion.proxy.inspection.traffic import TrafficInspector
+from fleasion.proxy.transport.intercept_scope import InterceptScope
 from fleasion.config.manager import ConfigManager
 from fleasion.utils import linux_proxy_helper, log_buffer, macos_proxy_helper, platform_macos
 from fleasion.config.types import ProxyMode, UpstreamMode
@@ -75,10 +76,6 @@ class _EnvOverrideCallback(Protocol):
 
 class _HostUpdateCallback(Protocol):
     def __call__(self, hosts: set[str]) -> bool: ...
-
-
-class _HostSinkCallback(Protocol):
-    def __call__(self, hosts: Iterable[str]) -> None: ...
 
 
 type _EndpointMap = dict[str, list[proxy_master.UpstreamEndpoint]]
@@ -151,11 +148,19 @@ def _collect_host_updates(calls: list[set[str]]) -> _HostUpdateCallback:
     return update
 
 
-def _collect_host_sink(calls: list[set[str]]) -> _HostSinkCallback:
-    def update(hosts: Iterable[str]) -> None:
-        calls.append(set(hosts))
+class _ExcludedHostsRecorder:
+    """An intercept scope that records every excluded hosts update."""
 
-    return update
+    def __init__(self, calls: list[set[str]]) -> None:
+        self._calls = calls
+
+    @property
+    def excluded_hosts(self) -> set[str]:
+        return self._calls[-1] if self._calls else set()
+
+    @excluded_hosts.setter
+    def excluded_hosts(self, hosts: Iterable[str]) -> None:
+        self._calls.append(set(hosts))
 
 
 def _resolve_empty_endpoints(calls: list[set[str]]) -> Callable[[set[str]], _EndpointMap]:
@@ -539,9 +544,6 @@ def test_macos_relay_failure_emits_health_diagnostics_before_hosts_write(
             return self
 
         async def self_test(self, _hosts: object) -> None:
-            return None
-
-        def set_module_interceptors(self, _interceptors: object) -> None:
             return None
 
         async def start(self) -> None:
@@ -985,9 +987,6 @@ def test_linux_proxy_start_emits_read_only_hosts_error(
         async def self_test(self, _hosts: object) -> None:
             return None
 
-        def set_module_interceptors(self, _interceptors: object) -> None:
-            return None
-
         async def start(self) -> None:
             return None
 
@@ -1249,7 +1248,7 @@ def test_linux_sober_clientsettings_stays_tunneled_until_route_is_armed() -> Non
     setattr(
         proxy,
         '_proxy',
-        SimpleNamespace(set_intercept_excluded_hosts=_collect_host_sink(excluded_updates)),
+        SimpleNamespace(intercept=_ExcludedHostsRecorder(excluded_updates)),
     )
     setattr(proxy, '_env_proxy_intercept_excluded_hosts', {'sober.vinegarhq.org'})
 
@@ -1293,8 +1292,7 @@ def test_proxy_startup_self_tests_only_active_intercept_routes(
 
         synthetic_cdn_enabled = False
 
-        def precheck_replacements(self) -> None:
-            pass
+        precheck = SimpleNamespace(run=lambda: None)
 
     class _ProxyStub:
         port = proxy_master.MACOS_PROXY_BACKEND_PORT
@@ -1306,12 +1304,6 @@ def test_proxy_startup_self_tests_only_active_intercept_routes(
             return self
 
         async def self_test(self, _hosts: object) -> None:
-            pass
-
-        def set_module_interceptors(self, _interceptors: object) -> None:
-            pass
-
-        def set_intercept_match(self, _match: object) -> None:
             pass
 
         async def start(self) -> None:
@@ -1560,8 +1552,7 @@ def test_linux_helper_refresh_requests_helper_update_without_direct_hosts_write(
             self.endpoints = endpoints
             endpoint_hosts.append(set(endpoints))
 
-        def set_intercept_hosts(self, hosts: Iterable[str]) -> None:
-            self.intercept_hosts = set(hosts)
+        intercept = InterceptScope(())
 
     monkeypatch.setattr(host_os, 'use_linux_privileged_helper', _callback0(lambda: True))
     monkeypatch.setattr(
@@ -1653,8 +1644,7 @@ def test_linux_helper_custom_fflags_adds_only_clientsettings_endpoints(
         def set_endpoints(self, endpoints: _EndpointMap) -> None:
             self.endpoints = endpoints
 
-        def set_intercept_hosts(self, hosts: Iterable[str]) -> None:
-            self.intercept_hosts = set(hosts)
+        intercept = InterceptScope(())
 
     monkeypatch.setattr(host_os, 'use_linux_privileged_helper', _callback0(lambda: True))
     monkeypatch.setattr(
@@ -1708,7 +1698,7 @@ def test_linux_helper_custom_fflags_adds_only_clientsettings_endpoints(
     assert helper_updates == [expected]
     assert resolved_host_sets == [set(proxy_master.CUSTOM_FFLAGS_INTERCEPT_HOSTS)]
     assert set(getattr(proxy, '_proxy').endpoints) == expected
-    assert getattr(proxy, '_proxy').intercept_hosts == expected
+    assert getattr(proxy, '_proxy').intercept.hosts == expected
 
 
 def test_intercept_configuration_log_distinguishes_tls_coverage_from_active_routes(

@@ -263,7 +263,7 @@ class _Harness:
         )
 
     async def start(self) -> None:
-        self.proxy.__dict__['connect_upstream'] = self._connect
+        self.proxy.upstreams.__dict__['connect'] = self._connect
         await self.proxy.start()
         sockets = cast('list[socket.socket]', getattr(self.proxy.__dict__['_server'], 'sockets'))
         self.port = sockets[0].getsockname()[1]
@@ -540,20 +540,20 @@ def test_removal_logs_list_ids_once_then_summarize(
     clock = [1000.0]
     monkeypatch.setattr(removals.time, 'monotonic', lambda: clock[0])
     stripper = _stripper(_Config())
-    stripper.log_removals(list(range(1, 11)))
+    stripper.removal_log.log(list(range(1, 11)))
     # The count, then at most eight IDs and how many were left out
     assert _numbers(log.lines[0]) == [10, 1, 2, 3, 4, 5, 6, 7, 8, 2]
     for _ in range(5):
-        stripper.log_removals([1, 2, 3])
+        stripper.removal_log.log([1, 2, 3])
     assert len(log.lines) == 2
     assert _numbers(log.lines[1])[0] == 3
 
     # Further repeats wait for the next summary
     for _ in range(5):
-        stripper.log_removals([1, 2, 3])
+        stripper.removal_log.log([1, 2, 3])
     assert len(log.lines) == 2
     clock[0] += 61
-    stripper.log_removals([4, 99], unbatched=True)
+    stripper.removal_log.log([4, 99], unbatched=True)
     assert len(log.lines) == 4
     assert _numbers(log.lines[2]) == [1, 99]
     assert 'unbatched' in log.lines[2]

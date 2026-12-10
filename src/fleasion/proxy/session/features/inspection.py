@@ -26,7 +26,7 @@ class TrafficInspection(SessionFeature):
     """
 
     async def prepare(self, exchange: Exchange) -> Verdict:
-        if not self.proxy.intercept_all_hosts:
+        if not self.proxy.intercept.all_hosts:
             return Verdict.FORWARD
 
         inspector = self.proxy.inspector
@@ -59,6 +59,6 @@ class TrafficInspection(SessionFeature):
 
     def holds_response(self, exchange: Exchange) -> bool:
         """Whether the response should also wait for the user's decision."""
-        return self.proxy.intercept_all_hosts and self.proxy.inspector.matches(
+        return self.proxy.intercept.all_hosts and self.proxy.inspector.matches(
             self.host, exchange.path
         )

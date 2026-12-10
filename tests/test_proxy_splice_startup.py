@@ -237,9 +237,9 @@ def test_rosemary_splice_skips_all_legacy_ca_installation(
     assert state['ca_pem'] == ''
     assert state['selected_linux_client_key'] == 'rosemary'
 
-    assert owner.ensure_env_proxy_roblox_ca(tmp_path / 'RobloxPlayer')['success'] is True
+    assert owner.ca_guard.ensure(tmp_path / 'RobloxPlayer')['success'] is True
     import threading
-    assert owner.monitor_env_proxy_roblox_ca(
+    assert owner.ca_guard.monitor(
         tmp_path / 'RobloxPlayer', threading.Event()
     )['success'] is True
 

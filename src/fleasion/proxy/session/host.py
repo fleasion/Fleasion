@@ -5,7 +5,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
-    import asyncio
     from collections.abc import Sequence
     from concurrent.futures import Executor
 
@@ -13,28 +12,33 @@ if TYPE_CHECKING:
     from fleasion.proxy.addons.custom_fflags import CustomFFlagModifier
     from fleasion.proxy.addons.texture_stripper import TextureStripper
     from fleasion.proxy.asset_trace import AssetTrace
-    from fleasion.proxy.client_settings_cache import ClientSettingsLocalCache
+    from fleasion.proxy.batch_routes import BatchRouteSignal
+    from fleasion.proxy.client_settings_cache import ClientSettingsCaches
     from fleasion.proxy.inspection.traffic import TrafficInspector
+    from fleasion.proxy.traffic_watch import AssetTrafficWatch
+    from fleasion.proxy.transport.intercept_scope import InterceptScope
+    from fleasion.proxy.transport.upstream_pool import UpstreamPool
     from fleasion.proxy.types import AutoReplaceRule, ModuleInterceptor
-    from fleasion.proxy.upstream import UpstreamConnectResult
 
 
 class SessionHost(Protocol):
-    """The proxy-wide state and services shared by every session.
+    """The proxy-wide components and settings shared by every session.
 
-    Everything is read at call time, so settings changed from the GUI apply
-    to the next request of an already open connection.
+    Sessions only read them, at call time, so settings changed from the GUI
+    apply to the next request of an already open connection.
     """
 
-    texture_stripper: TextureStripper
-    cache_scraper: CacheScraper
-    custom_fflag_modifier: CustomFFlagModifier | None
-    inspector: TrafficInspector
+    # Feature add-ons
+    @property
+    def texture_stripper(self) -> TextureStripper: ...
+
+    @property
+    def cache_scraper(self) -> CacheScraper: ...
+
+    @property
+    def custom_fflag_modifier(self) -> CustomFFlagModifier | None: ...
 
     # Feature settings
-    @property
-    def asset_trace(self) -> AssetTrace: ...
-
     @property
     def module_interceptors(self) -> Sequence[ModuleInterceptor]: ...
 
@@ -42,36 +46,28 @@ class SessionHost(Protocol):
     def auto_replace_rules(self) -> Sequence[AutoReplaceRule]: ...
 
     @property
-    def intercept_all_hosts(self) -> bool: ...
+    def asset_trace(self) -> AssetTrace: ...
 
+    @property
+    def intercept(self) -> InterceptScope: ...
+
+    # Shared session state
     @property
     def executor(self) -> Executor | None: ...
 
-    # Client settings caches shared across sessions
     @property
-    def client_settings_cache(self) -> ClientSettingsLocalCache | None: ...
+    def client_settings(self) -> ClientSettingsCaches: ...
 
     @property
-    def client_settings_dictionaries(self) -> dict[str, bytes]: ...
+    def batch_routes(self) -> BatchRouteSignal: ...
 
     @property
-    def client_settings_max_hold_seconds(self) -> float: ...
+    def traffic_watch(self) -> AssetTrafficWatch: ...
 
-    # Upstream connections
-    async def connect_upstream(self, host: str) -> UpstreamConnectResult: ...
+    @property
+    def inspector(self) -> TrafficInspector: ...
+
+    @property
+    def upstreams(self) -> UpstreamPool: ...
 
     def preserve_unmodified_wire(self, host: str) -> bool: ...
-
-    def note_upstream_fallback(self, host: str, result: UpstreamConnectResult) -> None: ...
-
-    def report_upstream_failure(self, host: str, error: str) -> None: ...
-
-    # Asset batches publish CDN routes that concurrent CDN requests wait for
-    def batch_route_change_event(self) -> asyncio.Event: ...
-
-    def signal_batch_route_change(self) -> None: ...
-
-    # Traffic diagnostics
-    def note_asset_traffic(self) -> None: ...
-
-    def note_gamejoin_traffic(self) -> None: ...

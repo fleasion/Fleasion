@@ -590,7 +590,7 @@ def test_local_tls_max_version_can_be_relaxed(tmp_path: Path) -> None:
         cert_cache_dir=tmp_path,
     )
 
-    proxy.set_local_tls_max_version(ssl.TLSVersion.MAXIMUM_SUPPORTED)
+    proxy.tls.set_max_version(ssl.TLSVersion.MAXIMUM_SUPPORTED)
     generated_ctx = proxy.tls.for_host('dynamic.example')
     server_ctx = proxy.tls.default
     host_ctx = proxy.tls.for_host(ASSET_DELIVERY_HOST)
@@ -647,7 +647,7 @@ def test_explicit_proxy_connect_upgrades_to_tls_and_serves_http(tmp_path: Path) 
                 method='direct_ip',
             )
 
-        proxy.__dict__['connect_upstream'] = fake_connect_upstream
+        proxy.upstreams.__dict__['connect'] = fake_connect_upstream
         await proxy.start()
         port = _server_port(cast('object', proxy.__dict__['_server']))
         try:
@@ -912,9 +912,9 @@ def test_explicit_proxy_excludes_pinned_bootstrap_hosts_from_intercept_all(tmp_p
         intercept_excluded_hosts={'SOBER.VINEGARHQ.ORG.'},
     )
 
-    assert not proxy.should_intercept('sober.vinegarhq.org', 443)
-    assert proxy.should_intercept('api.example.test', 443)
-    assert not proxy.should_intercept('sober.vinegarhq.org', 80)
+    assert not proxy.intercept.should_intercept('sober.vinegarhq.org', 443)
+    assert proxy.intercept.should_intercept('api.example.test', 443)
+    assert not proxy.intercept.should_intercept('sober.vinegarhq.org', 80)
 
 
 if __name__ == '__main__':
@@ -972,7 +972,7 @@ def test_explicit_proxy_rewrites_unbatched_asset_id_upstream(tmp_path: Path) -> 
                 method='direct_ip',
             )
 
-        proxy.__dict__['connect_upstream'] = fake_connect_upstream
+        proxy.upstreams.__dict__['connect'] = fake_connect_upstream
         await proxy.start()
         port = _server_port(cast('object', proxy.__dict__['_server']))
         ctx = ssl.create_default_context(cafile=str(ca_cert))
@@ -1080,7 +1080,7 @@ def test_cdn_head_probe_preserves_pending_local_replacement(tmp_path: Path) -> N
                 method='direct_ip',
             )
 
-        proxy.__dict__['connect_upstream'] = fake_connect_upstream
+        proxy.upstreams.__dict__['connect'] = fake_connect_upstream
         await proxy.start()
         port = _server_port(cast('object', proxy.__dict__['_server']))
         ctx = ssl.create_default_context(cafile=str(ca))

@@ -52,7 +52,7 @@ class CdnReplacements(SessionFeature):
         self._route = None
         if self.host not in CDN_HOSTS:
             return Verdict.FORWARD
-        self.proxy.note_asset_traffic()
+        self.proxy.traffic_watch.note_asset_traffic()
         self.proxy.asset_trace.request(
             self.host, exchange.method, exchange.path, exchange.replacements, rewritten=False
         )
@@ -120,7 +120,7 @@ class CdnReplacements(SessionFeature):
             if remaining <= 0:
                 return None
             try:
-                await asyncio.wait_for(self.proxy.batch_route_change_event().wait(), remaining)
+                await asyncio.wait_for(self.proxy.batch_routes.event.wait(), remaining)
             except TimeoutError:
                 return None
             route = stripper.check_cdn_request(self.host, path)
@@ -295,13 +295,13 @@ class CdnReplacements(SessionFeature):
         if anim_converter.is_curve_animation(original):
             target_rig = original_rig
             if original_rig is Rig.UNKNOWN:
-                target_rig = stripper.detect_repl_rig(replacement_path)
+                target_rig = stripper.animations.detect_replacement_rig(replacement_path)
                 if target_rig is Rig.UNKNOWN:
                     target_rig = Rig.R15
             if not replacement.exists():
                 log_buffer.log('AnimConv', f'Replacement file not found: {replacement.name}')
                 return original
-            converted = stripper.get_or_create_converted_curve(replacement_path, target_rig)
+            converted = stripper.animations.converted_curve(replacement_path, target_rig)
             if not converted:
                 log_buffer.log(
                     'AnimConv',
@@ -322,13 +322,13 @@ class CdnReplacements(SessionFeature):
             else anim_converter.detect_player_rig(original)
         )
         if rig is not Rig.UNKNOWN:
-            replacement_rig = stripper.detect_repl_rig(replacement_path)
+            replacement_rig = stripper.animations.detect_replacement_rig(replacement_path)
             if replacement_rig is Rig.UNKNOWN:
                 log_buffer.log(
                     'AnimConv', f'Rig detection unknown for replacement: {replacement.name}'
                 )
             elif replacement_rig != rig:
-                converted = stripper.get_or_create_converted(replacement_path, rig)
+                converted = stripper.animations.converted(replacement_path, rig)
                 if converted:
                     final = Path(converted)
         return strip_roblox_metadata(final, final.read_bytes()) if final.exists() else original

@@ -20,6 +20,22 @@ if TYPE_CHECKING:
 _app: QApplication | None = None
 
 
+class _Inspector:
+    def __init__(self, rows: list[ProxyRequestLogEntry]) -> None:
+        self._rows = rows
+
+    def entries(self) -> list[ProxyRequestLogEntry]:
+        return [entry.copy() for entry in self._rows]
+
+    @staticmethod
+    def request_preview(_entry: ProxyRequestLogEntry) -> str:
+        return 'request'
+
+    @staticmethod
+    def response_preview(entry: ProxyRequestLogEntry) -> str:
+        return str(entry.get('status'))
+
+
 class _TrafficSource:
     def __init__(self) -> None:
         self.entries: list[ProxyRequestLogEntry] = [
@@ -47,14 +63,9 @@ class _TrafficSource:
     def get_env_proxy_intercept_all(self) -> bool:
         return False
 
-    def get_env_proxy_traffic(self) -> list[ProxyRequestLogEntry]:
-        return [entry.copy() for entry in self.entries]
-
-    def format_env_proxy_request_preview(self, entry: ProxyRequestLogEntry) -> str:
-        return 'request'
-
-    def format_env_proxy_response_preview(self, entry: ProxyRequestLogEntry) -> str:
-        return str(entry.get('status'))
+    @property
+    def inspector(self) -> _Inspector:
+        return _Inspector(self.entries)
 
 
 def test_unchanged_poll_keeps_items_and_changed_poll_updates_selected_entry() -> None:

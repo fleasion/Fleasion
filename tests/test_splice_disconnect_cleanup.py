@@ -35,11 +35,12 @@ class _MemoryWire:
         pass
 
 
-class _IdleProxy:
-    splice = SimpleNamespace(keys=None)
+def _never_first_decryption(_host: str) -> bool:
+    return False
 
-    def mark_splice_decrypted(self, _host: str) -> bool:
-        return False
+
+class _IdleProxy:
+    splice = SimpleNamespace(keys=None, mark_decrypted=_never_first_decryption)
 
     async def serve_spliced_session(self, *_args: object) -> None:
         await asyncio.Event().wait()
@@ -78,10 +79,7 @@ def test_active_splice_ends_after_bounded_drain_or_completed_http(
             self.started = asyncio.Event()
             self.finished = asyncio.Event()
             self.cancelled = asyncio.Event()
-            self.splice = SimpleNamespace(keys=None)
-
-        def mark_splice_decrypted(self, _host: str) -> bool:
-            return False
+            self.splice = SimpleNamespace(keys=None, mark_decrypted=_never_first_decryption)
 
         async def serve_spliced_session(self, *_args: object) -> None:
             self.started.set()

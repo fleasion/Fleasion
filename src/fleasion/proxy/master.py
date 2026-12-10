@@ -48,7 +48,7 @@ if TYPE_CHECKING:
 
 from fleasion.cache.cache_manager import CacheManager
 from fleasion.config.types import ProxyDebugMode, ProxyMode
-from fleasion.proxy.types import Direction, InterceptAction, ProxyStartError
+from fleasion.proxy.types import ProxyStartError
 from fleasion.utils import (
     MACOS_PROXY_BACKEND_PORT,
     PROXY_PORT,
@@ -81,6 +81,7 @@ from .addons import (
 )
 from .errors import run_isolated
 from .inspection.preview import rebuild_edited_message
+from .inspection.traffic import TrafficInspector
 from .roblox_hosts import (
     ASSET_DELIVERY_HOST,
     BASE_INTERCEPT_HOSTS,
@@ -233,6 +234,9 @@ class ProxyMaster:
         self._macos_managed_hosts_lock = threading.RLock()
 
         # Collaborators
+        self.inspector = TrafficInspector()
+        """The Proxy tab's request log and held traffic, kept across listener restarts."""
+
         self.linux_client = linux_client or LinuxClientSession.for_platform()
         self._heartbeat = hosts_watchdog.Heartbeat()
         self.ca_guard = RobloxCaGuard(
@@ -254,7 +258,7 @@ class ProxyMaster:
         proxy = self._proxy
         if proxy is None:
             return None
-        return proxy.verified_sober_session_identity()
+        return proxy.splice.verified_sober_identity
 
     def hosts_upstream_ip(self, host: str) -> str | None:
         """Public origin address saved before managed hosts entries took effect.
@@ -475,7 +479,7 @@ class ProxyMaster:
         proxy: FleasionProxy, key: LinuxClientKey
     ) -> bool:
         """Serialize provider replacement with incoming TLS handshakes."""
-        return proxy.switch_splice_linux_client(key)
+        return proxy.splice.switch_client(key)
 
     def arm_linux_hosts_sober_keylog_if_idle(self) -> bool:
         """Prepare Sober's next launch after an unreplayable active session exits."""
@@ -523,48 +527,6 @@ class ProxyMaster:
                 return False
         return self._hosts_proxy_ready.is_set()
 
-    def inspect_env_proxy_roblox_ca(
-        self, exe_path: Path, reason: str
-    ) -> roblox_ca.CacertInspection:
-        return self.ca_guard.inspect(exe_path, reason)
-
-    def ensure_env_proxy_roblox_ca(
-        self, exe_path: Path, *, settle: bool = False
-    ) -> host_os.ErrorDetails:
-        """Settle, directly repair, and fully verify Player's CA bundle."""
-        return self.ca_guard.ensure(exe_path, settle=settle)
-
-    def monitor_env_proxy_roblox_ca(
-        self,
-        exe_path: Path,
-        cancel_event: threading.Event,
-        *,
-        duration: float = roblox_ca.CACERT_LAUNCH_POLL_SECONDS,
-    ) -> host_os.ErrorDetails:
-        """Require CA health for the complete post-launch observation window."""
-        return self.ca_guard.monitor(exe_path, cancel_event, duration=duration)
-
-    def get_env_proxy_traffic(self) -> list[ProxyRequestLogEntry]:
-        """Every request/tunnel the explicit proxy has logged, intercepted or not."""
-        if self._proxy is None:
-            return []
-        return self._proxy.inspector.entries()
-
-    def clear_env_proxy_traffic(self) -> None:
-        if self._proxy is None:
-            return
-        self._proxy.inspector.clear()
-
-    def format_env_proxy_request_preview(self, entry: ProxyRequestLogEntry) -> str:
-        if self._proxy is None:
-            return ''
-        return self._proxy.inspector.request_preview(entry)
-
-    def format_env_proxy_response_preview(self, entry: ProxyRequestLogEntry) -> str:
-        if self._proxy is None:
-            return ''
-        return self._proxy.inspector.response_preview(entry)
-
     def get_env_proxy_intercept_match(self) -> str:
         """Return the session's active request/URL auto-intercept filter."""
         return str(self._env_proxy_intercept_match)
@@ -573,8 +535,7 @@ class ProxyMaster:
         """Interception is armed purely by this being non-empty text - nothing else gates it."""
         previous = self.get_env_proxy_intercept_match()
         self._env_proxy_intercept_match = text
-        if self._proxy is not None:
-            self._proxy.inspector.set_match(text)
+        self.inspector.set_match(text)
         if bool(previous) != bool(text):
             log_buffer.log(
                 'Proxy',
@@ -595,7 +556,7 @@ class ProxyMaster:
         old_value = self.get_env_proxy_intercept_all()
         self._env_proxy_intercept_all = bool(enabled)
         if self._proxy is not None:
-            self._proxy.set_intercept_all_hosts(enabled)
+            self._proxy.intercept.all_hosts = bool(enabled)
         if old_value != self._env_proxy_intercept_all:
             log_buffer.log(
                 'Proxy',
@@ -621,28 +582,7 @@ class ProxyMaster:
         self.config_manager.settings['auto_replace_rules'] = stored_rules
         self.config_manager.save()
         if self._proxy is not None:
-            self._proxy.set_auto_replace_rules(rules)
-
-    def get_env_proxy_pending_intercepts(self) -> list[tuple[int, Direction]]:
-        if self._proxy is None:
-            return []
-        return self._proxy.inspector.held()
-
-    def get_env_proxy_pending_data(self, entry_id: int, stage: Direction) -> bytes | None:
-        if self._proxy is None:
-            return None
-        return self._proxy.inspector.held_data(entry_id, stage)
-
-    def submit_env_proxy_pending(
-        self,
-        entry_id: int,
-        stage: Direction,
-        action: InterceptAction,
-        edited_text: str | None = None,
-    ) -> bool:
-        if self._proxy is None:
-            return False
-        return self._proxy.inspector.submit(entry_id, stage, action, edited_text)
+            self._proxy.auto_replace_rules = list(rules)
 
     def replay_env_proxy_request(self, entry_id: int, edited_text: str | None = None) -> bool:
         """Resend a captured/edited request fresh, overwriting that SAME
@@ -652,8 +592,7 @@ class ProxyMaster:
         """
         if self._proxy is None or self._loop is None or not self._loop.is_running():
             return False
-        entries = {e['id']: e for e in self._proxy.inspector.entries()}
-        entry = entries.get(entry_id)
+        entry = self.inspector.find(entry_id)
         if entry is None:
             return False
         host = entry.get('host')
@@ -698,7 +637,7 @@ class ProxyMaster:
                 self._module_interceptors.append(module)
             interceptors = list(self._module_interceptors)
         if self._proxy is not None:
-            self._proxy.set_module_interceptors(interceptors)
+            self._proxy.module_interceptors = interceptors
 
     def unregister_module_interceptor(self, module: _ModuleInterceptor) -> None:
         """Unregister a gamejoin traffic interceptor when its owning UI is destroyed."""
@@ -713,7 +652,7 @@ class ProxyMaster:
                 return
             interceptors = list(self._module_interceptors)
         if self._proxy is not None:
-            self._proxy.set_module_interceptors(interceptors)
+            self._proxy.module_interceptors = interceptors
 
     def _desired_intercept_hosts(self) -> set[str]:
         if self._proxy_debug_enabled():
@@ -775,7 +714,7 @@ class ProxyMaster:
         else:
             excluded_hosts.difference_update(CUSTOM_FFLAGS_INTERCEPT_HOSTS)
         self._env_proxy_intercept_excluded_hosts = excluded_hosts
-        self._proxy.set_intercept_excluded_hosts(excluded_hosts)
+        self._proxy.intercept.excluded_hosts = excluded_hosts
 
     def _startup_intercept_hosts(self) -> set[str]:
         hosts = self._desired_intercept_hosts()
@@ -811,7 +750,7 @@ class ProxyMaster:
         added_endpoints = dns.resolve_real_endpoints(added_hosts) if added_hosts else {}
         real_endpoints.update(added_endpoints)
         upstream_setup.set_proxy_upstream_endpoints(env_proxy, real_endpoints)
-        env_proxy.set_intercept_hosts(desired_hosts)
+        env_proxy.intercept.hosts = frozenset(desired_hosts)
         scraper_ips = upstream_setup.endpoint_ip_candidates(real_endpoints)
         if scraper_ips:
             upstream_setup.set_cache_scraper_real_ips(self.cache_scraper, scraper_ips)
@@ -864,7 +803,7 @@ class ProxyMaster:
             # separately rejects SNI names outside its interception allowlist.
             # Install upstream routes before accepting the newly redirected hosts.
             upstream_setup.set_proxy_upstream_endpoints(proxy, real_endpoints)
-            proxy.set_intercept_hosts(desired_hosts)
+            proxy.intercept.hosts = frozenset(desired_hosts)
             self._active_intercept_hosts = set(desired_hosts)
             scraper_ips = upstream_setup.endpoint_ip_candidates(real_endpoints)
             if scraper_ips:
@@ -890,7 +829,7 @@ class ProxyMaster:
             return
 
         upstream_setup.set_proxy_upstream_endpoints(proxy, real_endpoints)
-        proxy.set_intercept_hosts(desired_hosts)
+        proxy.intercept.hosts = frozenset(desired_hosts)
         self._active_intercept_hosts = set(desired_hosts)
         scraper_ips = upstream_setup.endpoint_ip_candidates(real_endpoints)
         if scraper_ips:
@@ -1031,10 +970,6 @@ class ProxyMaster:
         if scraper_ips:
             upstream_setup.set_cache_scraper_real_ips(self.cache_scraper, scraper_ips)
 
-    def refresh_and_restart_roblox(self, exe_path: Path) -> None:
-        """Repair a launching client's CA bundle and restart it once if needed."""
-        self.ca_guard.refresh_and_restart(exe_path)
-
     def _run_proxy_worker(self) -> None:
         try:
             self._loop_fallback.run(self._run_proxy)
@@ -1131,7 +1066,7 @@ class ProxyMaster:
 
         for index, (loopback_host, tls_max_version) in enumerate(profiles):
             if tls_max_version != current_tls_max:
-                proxy.set_local_tls_max_version(tls_max_version)
+                proxy.tls.set_max_version(tls_max_version)
                 current_tls_max = tls_max_version
 
             probe_hosts = representative_hosts if len(profiles) > 1 else hosts
@@ -1774,6 +1709,8 @@ class ProxyMaster:
                 },
             )
 
+        # Each listener starts with an empty Proxy tab log
+        self.inspector.clear()
         proxy = FleasionProxy(
             texture_stripper=self._texture_stripper,
             cache_scraper=self.cache_scraper,
@@ -1801,13 +1738,12 @@ class ProxyMaster:
             custom_fflag_modifier=self.custom_fflag_modifier,
             on_upstream_connect_failure=on_upstream_connect_failure,
             upstream_endpoint_refresher=upstream_setup.refresh_real_upstream_endpoints,
+            inspector=self.inspector,
         )
         self._proxy = proxy
         with self._lock:
             interceptors = list(self._module_interceptors)
-        proxy.set_module_interceptors(interceptors)
-        if hasattr(proxy, 'set_intercept_match'):
-            proxy.inspector.set_match(self._env_proxy_intercept_match)
+        proxy.module_interceptors = interceptors
         await proxy.upstreams.self_test(active_hosts)
         if not await self._start_proxy_server(proxy, env_proxy_mode, listen_port):
             return None
@@ -2012,7 +1948,7 @@ class ProxyMaster:
                 'intercept-all is enabled: '
                 f'{", ".join(sorted(env_proxy_intercept_excluded_hosts))}',
             )
-        proxy.inspector.clear()
+        self.inspector.clear()
         self.linux_client.start_clientsettings_timer(self._on_clientsettings_ready)
 
         log_buffer.log('Info', '=' * 50)
@@ -2026,7 +1962,7 @@ class ProxyMaster:
         texture_stripper = self._texture_stripper
         if texture_stripper is not None:
             precheck_thread = threading.Thread(
-                target=texture_stripper.precheck_replacements,
+                target=texture_stripper.precheck.run,
                 name='ReplacementPrecheck',
                 daemon=True,
             )
@@ -2185,7 +2121,7 @@ class ProxyMaster:
         texture_stripper = self._texture_stripper
         if texture_stripper is not None:
             precheck_thread = threading.Thread(
-                target=texture_stripper.precheck_replacements,
+                target=texture_stripper.precheck.run,
                 name='ReplacementPrecheck',
                 daemon=True,
             )

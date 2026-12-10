@@ -73,12 +73,12 @@ class UpstreamLink:
             result = self._supplied
             self._supplied_used = True
         else:
-            result = await self._proxy.connect_upstream(self._host_name)
+            result = await self._proxy.upstreams.connect(self._host_name)
 
         self._reader = result.reader
         self._writer = result.writer
         if result.reader is not None and result.writer is not None:
-            self._proxy.note_upstream_fallback(self._host_name, result)
+            self._proxy.upstreams.note_fallback(self._host_name, result)
             return True
 
         await self._report_failure(path_for_log, result.error or 'no targets attempted')
@@ -100,7 +100,7 @@ class UpstreamLink:
                 'Hosts/TLS interception may be working locally, but firewall, AV, VPN, or WFP '
                 'filtering may be blocking Fleasion.exe/Python outbound traffic.',
             )
-            self._proxy.report_upstream_failure(host, failure)
+            self._proxy.upstreams.report_failure(host, failure)
 
         self._client.write(
             proxy_error_response(

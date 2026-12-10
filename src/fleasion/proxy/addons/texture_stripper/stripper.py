@@ -34,7 +34,6 @@ from fleasion.utils import fast_json, format_count, log_buffer
 from fleasion.utils.asset_types import ASSET_TYPE_IDS_BY_NAME
 from fleasion.utils.json_types import as_json_object
 from fleasion.utils.replacement_filters import choose_route
-lazy from fleasion.utils.rig import Rig
 
 from . import meshes, textures
 from .animations import AnimationRigs
@@ -182,26 +181,9 @@ class TextureStripper:
     # Replacement assets
     #
 
-    def precheck_replacements(self) -> None:
-        """Check replacement targets and predownload private ones, on a background thread."""
-        self.precheck.run()
-
     def precheck_anim_rigs(self) -> None:
         """Create rig-converted copies of every animation replacement ahead of use."""
         self.animations.preconvert(self.precheck.animation_paths())
-
-    def detect_repl_rig(self, local_path: str) -> Rig:
-        return self.animations.detect_replacement_rig(local_path)
-
-    def get_or_create_converted(
-        self, local_path: str, target_rig: Rig, data: bytes | None = None
-    ) -> str | None:
-        return self.animations.converted(local_path, target_rig, data)
-
-    def get_or_create_converted_curve(
-        self, local_path: str, target_rig: Rig, data: bytes | None = None
-    ) -> str | None:
-        return self.animations.converted_curve(local_path, target_rig, data)
 
     def request_slot_map(
         self, items: JsonArray, slot_target_ids: set[int] | None = None
@@ -306,18 +288,10 @@ class TextureStripper:
         if batch_id:
             self.routes.discard_batch(batch_id)
 
-    def mark_v3_batch(self, batch_id: str) -> None:
-        """Answer this batch's removed entries in the V3 per-asset schema."""
-        self.routes.mark_v3(batch_id)
-
     def take_removed_response_items(self, batch_id: str) -> list[JsonObject]:
         """Return permanent error entries for the requests a batch's removals dropped."""
         removed, is_v3 = self.routes.take_removed(batch_id)
         return removed_response_items(removed, v3=is_v3)
-
-    def log_removals(self, asset_ids: list[AssetKey], *, unbatched: bool = False) -> None:
-        """Log removed assets by ID once, then summarize repeats instead of every batch."""
-        self.removal_log.log(asset_ids, unbatched=unbatched)
 
     def process_batch_response(
         self,

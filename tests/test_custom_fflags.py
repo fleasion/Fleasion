@@ -17,6 +17,7 @@ from fleasion.proxy import master as proxy_master
 from fleasion.proxy.system import host_os
 from fleasion.proxy.asset_trace import AssetTrace
 from fleasion.proxy.client_settings_cache import (
+    ClientSettingsCaches,
     ClientSettingsLocalCache,
     client_settings_cache_key,
 )
@@ -28,6 +29,7 @@ from fleasion.proxy.addons.custom_fflags import (
 )
 from fleasion.proxy.inspection.traffic import TrafficInspector
 from fleasion.proxy.server import FleasionProxy
+from fleasion.proxy.transport.intercept_scope import InterceptScope
 from fleasion.proxy.transport.upstream_pool import UpstreamPool, UpstreamSettings
 from fleasion.proxy.session.features.client_settings import (
     without_conditional_headers,
@@ -168,20 +170,21 @@ def _run_client_settings_session(
         _set_test_attr(proxy, 'texture_stripper', texture_stripper)
         _set_test_attr(proxy, 'cache_scraper', SimpleNamespace(enabled=False))
         _set_test_attr(proxy, 'custom_fflag_modifier', modifier)
-        _set_test_attr(proxy, '_auto_replace_rules', list(auto_replace_rules or []))
-        _set_test_attr(proxy, '_module_interceptors', [])
-        _set_test_attr(proxy, '_asset_trace', AssetTrace(enabled=False))
-        _set_test_attr(proxy, '_wire_preserving_passthrough', value=False)
-        _set_test_attr(proxy, '_intercept_all_hosts', intercept_response_action is not None)
-        _set_test_attr(proxy, 'upstreams', UpstreamPool({}, UpstreamSettings()))
+        _set_test_attr(proxy, 'auto_replace_rules', list(auto_replace_rules or []))
+        proxy.module_interceptors = []
+        proxy.asset_trace = AssetTrace(enabled=False)
+        proxy.wire_preserving_passthrough = False
+        proxy.intercept = InterceptScope(all_hosts=intercept_response_action is not None)
+        proxy.upstreams = UpstreamPool({}, UpstreamSettings())
         dictionary_hash = dcz_dictionary_sha256(path)
-        _set_test_attr(
-            proxy, '_client_settings_dictionary_cache',
-            {dictionary_hash: dictionary} if dictionary_hash and dictionary is not None else {},
+        proxy.client_settings = ClientSettingsCaches(
+            local=cache,
+            dictionaries=(
+                {dictionary_hash: dictionary} if dictionary_hash and dictionary is not None else {}
+            ),
+            max_hold_seconds=local_hold_seconds,
         )
-        _set_test_attr(proxy, '_client_settings_local_cache', cache)
-        _set_test_attr(proxy, '_client_settings_max_hold_seconds', local_hold_seconds)
-        _set_test_attr(proxy, '_executor', None)
+        _set_test_attr(proxy, 'executor', None)
 
         inspector = TrafficInspector()
         _set_test_attr(proxy, 'inspector', inspector)
@@ -198,7 +201,7 @@ def _run_client_settings_session(
                 endpoint='192.0.2.1',
             )
 
-        _set_test_attr(proxy, 'connect_upstream', _connect_upstream)
+        _set_test_attr(proxy.upstreams, 'connect', _connect_upstream)
 
         async def _resolve_intercepts(action: InterceptAction) -> None:
             while (0, Direction.REQUEST) not in proxy.inspector.held():

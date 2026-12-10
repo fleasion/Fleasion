@@ -287,7 +287,7 @@ def test_proxy_batch_transport_compat(
                 endpoint='test', method='fake-upstream',
             )
 
-        proxy.__dict__['connect_upstream'] = connect
+        proxy.upstreams.__dict__['connect'] = connect
         await proxy.start()
         ctx = ssl.create_default_context(cafile=str(ca))
         sockets = cast('list[socket.socket]', getattr(proxy.__dict__['_server'], 'sockets'))

@@ -494,7 +494,7 @@ def test_animation_replacement_rig_detection_strips_bin_metadata(tmp_path: Path)
     stripper = _make_stripper(_Config())
 
     with patch('fleasion.utils.anim_converter.detect_rig', return_value='R15') as detect_rig:
-        assert stripper.detect_repl_rig(str(replacement)) == 'R15'
+        assert stripper.animations.detect_replacement_rig(str(replacement)) == 'R15'
 
     detect_rig.assert_called_once_with(b'<roblox!binary animation')
 
@@ -607,8 +607,8 @@ def test_replacement_precheck_stops_and_backs_off_after_network_failure(
         lambda: now[0],
     )
 
-    stripper.precheck_replacements()
-    stripper.precheck_replacements()
+    stripper.precheck.run()
+    stripper.precheck.run()
 
     assert scraper.calls == [
         ('assetdelivery.roblox.com', '/v1/asset/?id=900001'),
@@ -619,7 +619,7 @@ def test_replacement_precheck_stops_and_backs_off_after_network_failure(
     assert set(stripper.precheck.retry_after.values()) == {220.0}
 
     now[0] = 221.0
-    stripper.precheck_replacements()
+    stripper.precheck.run()
 
     assert len(scraper.calls) == 2
     assert stripper.precheck.network_failures == 2

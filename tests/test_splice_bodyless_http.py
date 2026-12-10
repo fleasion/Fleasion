@@ -86,7 +86,7 @@ async def _proxy_session(
                 sessions.discard(task)
 
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(proxy, 'connect_upstream', connect)
+        patch.setattr(proxy.upstreams, 'connect', connect)
         proxy_server = await asyncio.start_server(downstream, '127.0.0.1', 0)
         proxy_port = proxy_server.sockets[0].getsockname()[1]
         try:

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import ssl
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING
 
 from fleasion.proxy.errors import best_effort_log
 lazy from fleasion.utils import certs
@@ -12,6 +12,8 @@ lazy from fleasion.utils import certs
 if TYPE_CHECKING:
     from collections.abc import Mapping
     from pathlib import Path
+
+    from fleasion.proxy.transport.intercept_scope import InterceptScope
 
 
 # Temporary Windows compatibility cap for the local interception handshake.
@@ -49,15 +51,6 @@ class CertificateAuthority:
     cache_dir: Path
 
 
-class InterceptionPolicy(Protocol):
-    """Which hosts the proxy decrypts, as decided by the current settings."""
-
-    @property
-    def intercept_all_hosts(self) -> bool: ...
-
-    def is_excluded(self, host: str) -> bool: ...
-
-
 class LocalTlsContexts:
     """One default multi-host certificate plus per-host leaf certificates.
 
@@ -69,10 +62,10 @@ class LocalTlsContexts:
         self,
         host_certs: Mapping[str, tuple[Path, Path]],
         default_cert: tuple[Path, Path] | None,
-        policy: InterceptionPolicy,
+        scope: InterceptScope,
         authority: CertificateAuthority | None = None,
     ) -> None:
-        self._policy = policy
+        self._scope = scope
         self._authority = authority
         self._max_version = PROXY_TLS_MAX_VERSION
         self._diagnostics_seen: set[str] = set()
@@ -131,7 +124,7 @@ class LocalTlsContexts:
         """Pick the certificate for the requested host during the handshake."""
         del initial
         name = (server_name or '').lower()
-        if name and self._policy.is_excluded(name):
+        if name and self._scope.is_excluded(name):
             self._log_once(
                 f'excluded:{name}',
                 f'SNI {name} is excluded from interception; using tunnel passthrough',
@@ -144,7 +137,7 @@ class LocalTlsContexts:
             return
 
         # Intercept-all mode decrypts any host with a freshly minted certificate
-        if name and self._policy.intercept_all_hosts:
+        if name and self._scope.all_hosts:
             context = self.for_host(name)
             if context is not None:
                 ssl_obj.context = context

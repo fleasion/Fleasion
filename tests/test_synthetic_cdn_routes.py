@@ -208,7 +208,7 @@ def test_synthetic_url_live_https_get_head_range_and_stale(
                 method='stub',
             )
 
-        proxy.__dict__['connect_upstream'] = connect
+        proxy.upstreams.__dict__['connect'] = connect
         await proxy.start()
         sockets = cast('list[socket.socket]', getattr(proxy.__dict__['_server'], 'sockets'))
         port = sockets[0].getsockname()[1]

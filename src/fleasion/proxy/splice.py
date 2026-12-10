@@ -512,7 +512,7 @@ class SpliceConnection:
             # handshake is in flight. An old Rosemary connection must never
             # establish verified Sober session ownership after the switch.
             current_keys = proxy.splice.keys
-            if self.keys is current_keys and proxy.mark_splice_decrypted(host):
+            if self.keys is current_keys and proxy.splice.mark_decrypted(host):
                 log_buffer.log(
                     'TLS',
                     f'Live TLS splice decrypted application traffic for {host}; '

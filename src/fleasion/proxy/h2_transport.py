@@ -594,7 +594,7 @@ class H2FeatureBridge:
         while stripper.has_pending():
             # Capture the event before looking at the route, to avoid missing
             # a batch completion that happens between checking and waiting.
-            event = self.proxy.batch_route_change_event()
+            event = self.proxy.batch_routes.event
             if route_check(self.host, path):
                 return False
             if not stripper.has_pending():

@@ -1805,12 +1805,12 @@ def test_windows_auto_cache_clear_on_real_player_exit(
     proxy = SimpleNamespace(
         set_roblox_player_running=_bool_callback(lambda _running: None),
         wait_for_env_proxy_ready=_kwargs_callback(lambda **_kwargs: True),
-        ensure_env_proxy_roblox_ca=_args_kwargs_callback(
-            lambda *_args, **_kwargs: {'success': True}
+        ca_guard=SimpleNamespace(
+            ensure=_args_kwargs_callback(lambda *_args, **_kwargs: {'success': True}),
+            monitor=_args_callback(lambda *_args: {'success': True}),
+            refresh_and_restart=_path_callback(lambda _path: None),
         ),
         roblox_env_proxy_url=lambda: 'http://127.0.0.1:58443',
-        monitor_env_proxy_roblox_ca=_args_callback(lambda *_args: {'success': True}),
-        refresh_and_restart_roblox=_path_callback(lambda _path: None),
         prepare_custom_fflags_for_player_launch=lambda: None,
         verified_sober_session_identity=lambda: None,
     )

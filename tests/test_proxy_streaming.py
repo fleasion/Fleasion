@@ -73,7 +73,7 @@ async def _cdn_session(
         intercept_hosts={host},
     )
     if trace is not None:
-        setattr(proxy, '_asset_trace', trace)
+        proxy.asset_trace = trace
     upstream_server = await asyncio.start_server(upstream_handler, '127.0.0.1', 0)
     upstream_port = upstream_server.sockets[0].getsockname()[1]
     sessions: set[asyncio.Task[None]] = set()

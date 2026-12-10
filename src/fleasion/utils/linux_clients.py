@@ -268,12 +268,6 @@ class LinuxClientInstallation:
                 command.append(uri)
         return command
 
-    def existing_resource_roots(self) -> tuple[Path, ...]:
-        return self.paths.existing_resource_roots()
-
-    def owns_resource_path(self, path: str | Path) -> bool:
-        return self.paths.owns_resource_path(path)
-
 
 SOBER_CLIENT = LinuxClientDescriptor(
     key=LinuxClientKey.SOBER,
@@ -1432,6 +1426,10 @@ def identify_resource_owner(
 ) -> LinuxClientInstallation | None:
     """Return the registered installation which owns a resource path."""
     return next(
-        (installation for installation in installations if installation.owns_resource_path(path)),
+        (
+            installation
+            for installation in installations
+            if installation.paths.owns_resource_path(path)
+        ),
         None,
     )

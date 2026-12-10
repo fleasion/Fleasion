@@ -76,14 +76,12 @@ class ConnectionHandler:
     relays the client's TLS and decrypts it with keys read from the client.
     """
 
-    def __init__(self, proxy: FleasionProxy, *, explicit: bool, splice: bool) -> None:
+    def __init__(self, proxy: FleasionProxy) -> None:
         self._proxy = proxy
-        self._explicit = explicit
-        self._splice = splice
 
     async def handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        if not self._splice:
-            if self._explicit:
+        if not self._proxy.tls_splice:
+            if self._proxy.explicit_proxy:
                 await self._serve_connect(reader, writer)
             else:
                 await self._serve_hosts_tls(reader, writer)
@@ -95,7 +93,7 @@ class ConnectionHandler:
         if task is not None:
             tasks.add(task)
         try:
-            if self._explicit:
+            if self._proxy.explicit_proxy:
                 await self._serve_connect(reader, writer)
             else:
                 await self._serve_direct_splice(reader, writer)
@@ -170,16 +168,16 @@ class ConnectionHandler:
 
         # Unrelated hosts are only logged while "intercept all" is on
         proxy = self._proxy
-        if not proxy.should_intercept(host, port):
+        if not proxy.intercept.should_intercept(host, port):
             entry = (
                 proxy.inspector.record(host, port, HTTPMethod.CONNECT, '', intercepted=False)
-                if proxy.intercept_all_hosts
+                if proxy.intercept.all_hosts
                 else None
             )
             await serve_tunnel(reader, writer, host, port, log_entry=entry)
             return
 
-        if self._splice:
+        if self._proxy.tls_splice:
             await self.serve_splice(reader, writer, host, port, explicit=True)
             return
         await self._serve_decrypted_connect(reader, writer, host)
@@ -228,7 +226,7 @@ class ConnectionHandler:
             host, records = await asyncio.wait_for(
                 read_client_hello(reader), timeout=_FIRST_MESSAGE_TIMEOUT
             )
-            if host not in self._proxy.intercept_hosts:
+            if host not in self._proxy.intercept.hosts:
                 writer.close()
                 return
             await self.serve_splice(

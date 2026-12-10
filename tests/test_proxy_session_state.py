@@ -13,30 +13,15 @@ from PySide6.QtWidgets import QApplication
 from tests.proxy_fakes import attach_runtime
 from fleasion.gui.proxy_tab import ProxyTrafficTab
 from fleasion.proxy.master import ProxyMaster
+from fleasion.proxy.transport.intercept_scope import InterceptScope
 
 if TYPE_CHECKING:
     from fleasion.proxy.server import FleasionProxy
 
 
-class _Inspector:
-    def __init__(self) -> None:
-        self.match = ''
-
-    def set_match(self, value: str) -> None:
-        self.match = value
-
-    @staticmethod
-    def entries() -> list[object]:
-        return []
-
-
 class _Backend:
     def __init__(self) -> None:
-        self.enabled = False
-        self.inspector = _Inspector()
-
-    def set_intercept_all_hosts(self, enabled: bool) -> None:
-        self.enabled = enabled
+        self.intercept = InterceptScope()
 
 
 _app: QApplication | None = None
@@ -65,8 +50,8 @@ def test_dashboard_recreation_reflects_current_backend_intercept_all() -> None:
         first.ui.interceptEdit.setText('assetdelivery.roblox.com')
         assert master.get_env_proxy_intercept_all() is True
         assert master.get_env_proxy_intercept_match() == 'assetdelivery.roblox.com'
-        assert backend.inspector.match == 'assetdelivery.roblox.com'
-        assert backend.enabled is True
+        assert master.inspector.matches('assetdelivery.roblox.com', '/v1/asset')
+        assert backend.intercept.all_hosts is True
     finally:
         first.close()
         first.deleteLater()
@@ -80,9 +65,9 @@ def test_dashboard_recreation_reflects_current_backend_intercept_all() -> None:
         second.ui.enableCheckBox.setChecked(False)
         second.ui.interceptEdit.clear()
         assert master.get_env_proxy_intercept_match() == ''
-        assert backend.inspector.match == ''
+        assert not master.inspector.matches('assetdelivery.roblox.com', '/v1/asset')
         assert master.get_env_proxy_intercept_all() is False
-        assert backend.enabled is False
+        assert backend.intercept.all_hosts is False
     finally:
         second.close()
         second.deleteLater()
