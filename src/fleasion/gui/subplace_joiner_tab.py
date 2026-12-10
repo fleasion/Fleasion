@@ -37,20 +37,20 @@ from PySide6.QtWidgets import (
 lazy import requests
 
 from fleasion.localization import tr, tr_count
-from fleasion.utils.json_types import require_object_dict
+from fleasion.utils.desktop import is_roblox_running, launch_as_standard_user
+from fleasion.utils.formats.json_types import require_object_dict
 from fleasion.utils.logging import log_buffer
 from fleasion.utils.paths import CONFIG_DIR
-from fleasion.utils.roblox_auth import (
+from fleasion.utils.roblox.auth import (
     get_roblosecurity as _get_roblosecurity,
     wait_for_roblosecurity as _wait_for_roblosecurity,
 )
-from fleasion.utils.windows import is_roblox_running, launch_as_standard_user
 from fleasion.widgets.card import Card
 from fleasion.widgets.spacing import CONTROL_HEIGHT, GAP, PANEL_MARGINS
 from fleasion.widgets.tab_footer import TabFooter
 from fleasion.widgets.text import style_text
 lazy from fleasion.gui.delete_cache import ClearCacheButton
-lazy from fleasion.utils.verified_direct_https import VerifiedDirectHTTPSAdapter
+lazy from fleasion.utils.net.verified_direct_https import VerifiedDirectHTTPSAdapter
 
 lazy from . import macos_rosemary_launch, rando_stuff_tab
 lazy from .prejsons_dialog import (

@@ -6,8 +6,9 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from fleasion.utils import flatpak_cli, platform_linux
-from fleasion.utils.flatpak_cli import (
+from fleasion.utils.linux import flatpak_cli
+from fleasion.utils.linux import desktop as platform_linux
+from fleasion.utils.linux.flatpak_cli import (
     clear_flatpak_info_cache,
     flatpak_app_installed,
     is_flatpak_command,

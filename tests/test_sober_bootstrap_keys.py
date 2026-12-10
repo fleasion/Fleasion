@@ -8,8 +8,9 @@ from pathlib import Path
 import pytest
 
 from fleasion.proxy.transport.splice_keys import KeyProvider
-from fleasion.utils import platform_linux, sober_bootstrap_keys
-from fleasion.utils.linux_client_keys import LinuxClientKey
+from fleasion.utils.linux import desktop as platform_linux
+from fleasion.utils.linux.clients import sober_bootstrap_keys
+from fleasion.utils.linux.client_keys import LinuxClientKey
 
 
 def _flatpak_path(_name: str) -> str:

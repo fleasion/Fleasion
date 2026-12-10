@@ -12,8 +12,8 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QWidget
 
 from fleasion.gui import macos_rosemary_updates as ui
-from fleasion.utils import macos_rosemary_installer as installer
-from fleasion.utils import macos_rosemary_updates as updates
+from fleasion.utils.macos.rosemary import installer
+from fleasion.utils.macos.rosemary import updates
 
 @pytest.fixture(scope='module')
 def app() -> QApplication:

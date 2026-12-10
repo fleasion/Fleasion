@@ -17,8 +17,8 @@ from fleasion.proxy.runtime.event_loop import RetryWithSelectorError
 from fleasion.proxy.server import FleasionProxy
 from fleasion.proxy.transport.tls import LocalTlsContexts
 from fleasion.utils import log_buffer
-from fleasion.utils.certs import generate_ca, generate_multi_host_cert
-from fleasion.utils.linux_client_keys import LinuxClientKey
+from fleasion.utils.security.certs import generate_ca, generate_multi_host_cert
+from fleasion.utils.linux.client_keys import LinuxClientKey
 
 type _ExceptionContext = dict[str, object]
 type _ExceptionHandler = Callable[[asyncio.AbstractEventLoop, _ExceptionContext], object]
@@ -362,7 +362,7 @@ def test_proxy_worker_cleans_exact_owned_linux_override_after_failure(
     monkeypatch.setattr(proxy_master.asyncio, 'run', fail_run)
     monkeypatch.setattr(log_buffer, 'log', _discard_log)
     monkeypatch.setattr(
-        'fleasion.utils.platform_linux.clear_linux_client_env_proxy_override',
+        'fleasion.utils.linux.desktop.clear_linux_client_env_proxy_override',
         clear_override,
     )
     proxy = _new_proxy_master()

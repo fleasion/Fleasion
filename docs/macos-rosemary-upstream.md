@@ -105,7 +105,7 @@ binaries. A stalled fetch therefore cannot occupy a runner for hours.
    displayed release title `fleasion-rosemary`). Existing releases are never
    overwritten, and old Fleasion versions keep their original pins.
 4. Populate `PINNED_ARCHIVE_SHA256` and `PINNED_MANIFEST_SHA256` in
-   `macos_rosemary_installer.py` from the published release's SHA256SUMS.
+   `macos/rosemary/installer.py` from the published release's SHA256SUMS.
    Also set `PINNED_RELEASE_GENERATION` to its candidate GitHub Actions run ID,
    so a later Fleasion application update never silently downgrades a runtime.
    The source commit and release tag must match the CI build. Publish a
@@ -157,7 +157,7 @@ monotonic `generation` is the GitHub Actions **candidate build run ID**.
 ### Signing key setup (one-time administrator operation)
 
 The public key is embedded in
-`src/fleasion/utils/macos_rosemary_updates.py`. **The private key must not
+`src/fleasion/utils/macos/rosemary/updates.py`. **The private key must not
 be committed to the Git repository.** The locally generated private key is
 stored at `~/.local/share/fleasion-rosemary-signing/update-signing-key.pem`
 with permissions `0600`. Back it up securely before relying on this update

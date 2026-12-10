@@ -11,9 +11,9 @@ from fleasion.proxy import master as proxy_master
 from fleasion.proxy.runtime.event_loop import WindowsLoopFallback
 from fleasion.proxy.runtime.linux_client import LinuxClientSession
 from fleasion.proxy.system import host_os
-from fleasion.utils import platform_linux
-from fleasion.utils.linux_clients import SOBER_CLIENT
-from fleasion.utils.linux_client_keys import LinuxClientKey
+from fleasion.utils.linux import desktop as platform_linux
+from fleasion.utils.linux.client_registry import SOBER_CLIENT
+from fleasion.utils.linux.client_keys import LinuxClientKey
 
 
 def _new_sober_owner() -> proxy_master.ProxyMaster:

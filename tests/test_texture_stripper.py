@@ -10,8 +10,8 @@ import pytest
 from fleasion.config.manager import ANIMATION_TYPE_KEYS
 from fleasion.proxy.assets import texpack_slots
 from fleasion.proxy.addons.texture_stripper import TextureStripper, animations, converters, textures
-from fleasion.utils.asset_types import ASSET_TYPE_IDS_BY_NAME, ASSET_TYPES
-from fleasion.utils.rig import VIRTUAL_ANIMATION_RIGS
+from fleasion.utils.roblox.asset_types import ASSET_TYPE_IDS_BY_NAME, ASSET_TYPES
+from fleasion.utils.animation.rig import VIRTUAL_ANIMATION_RIGS
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -493,7 +493,7 @@ def test_animation_replacement_rig_detection_strips_bin_metadata(tmp_path: Path)
     replacement.write_bytes(b'RBXH amazon metadata' + b'<roblox!binary animation')
     stripper = _make_stripper(_Config())
 
-    with patch('fleasion.utils.anim_converter.detect_rig', return_value='R15') as detect_rig:
+    with patch('fleasion.utils.animation.converter.detect_rig', return_value='R15') as detect_rig:
         assert stripper.animations.detect_replacement_rig(str(replacement)) == 'R15'
 
     detect_rig.assert_called_once_with(b'<roblox!binary animation')

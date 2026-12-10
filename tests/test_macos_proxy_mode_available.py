@@ -13,7 +13,7 @@ from PySide6.QtWidgets import QApplication
 
 from fleasion.config import manager as config_module
 from fleasion.gui.settings_tab import SettingsTab
-from fleasion.utils import macos_rosemary_gate
+from fleasion.utils.macos.rosemary import gate as macos_rosemary_gate
 
 
 def test_managed_macos_proxy_mode_is_selectable(

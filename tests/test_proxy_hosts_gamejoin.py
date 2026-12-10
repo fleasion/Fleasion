@@ -143,7 +143,7 @@ def test_hosts_direct_tls_splice_gamejoin_round_trip(
     import ssl
 
     from fleasion.proxy.transport.upstream import UpstreamEndpoint
-    from fleasion.utils.certs import generate_ca, generate_host_cert
+    from fleasion.utils.security.certs import generate_ca, generate_host_cert
 
     keylog_file = tmp_path / 'client-keys.log'
     monkeypatch.setenv('FLEASION_SPLICE_KEYLOG', str(keylog_file))

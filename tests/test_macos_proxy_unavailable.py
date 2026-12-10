@@ -22,8 +22,8 @@ from fleasion.localization import tr
 from fleasion.proxy import master as proxy_module
 from fleasion.proxy.system import host_os
 from fleasion.proxy.transport import splice_keys
-from fleasion.utils import macos_rosemary_gate
-from fleasion.utils import macos_rosemary_launcher as managed_launcher
+from fleasion.utils.macos.rosemary import gate as macos_rosemary_gate
+from fleasion.utils.macos.rosemary import launcher as managed_launcher
 from fleasion.config.types import ProxyMode
 
 if TYPE_CHECKING:
@@ -217,7 +217,7 @@ def test_dormant_macos_does_not_scan_guest_memory_for_tls_keys(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(splice_keys.sys, 'platform', 'darwin')
-    from fleasion.utils import macos_rosemary_memory
+    from fleasion.utils.macos.rosemary import memory as macos_rosemary_memory
 
     monkeypatch.setattr(
         macos_rosemary_memory,
@@ -238,9 +238,9 @@ def test_disabled_startup_does_not_import_macos_rosemary_memory() -> None:
             '-c',
             'import sys; import fleasion.app.core; '
             'assert not ({'
-            '"fleasion.utils.macos_rosemary_memory", '
-            '"fleasion.utils.macos_rosemary_installer", '
-            '"fleasion.utils.macos_rosemary_launcher", '
+            '"fleasion.utils.macos.rosemary.memory", '
+            '"fleasion.utils.macos.rosemary.installer", '
+            '"fleasion.utils.macos.rosemary.launcher", '
             '"fleasion.gui.macos_rosemary_launch"'
             '} & set(sys.modules))',
         ],

@@ -19,7 +19,7 @@ from fleasion.gui.replacer_config import ReplacerConfigWindow
 from fleasion.gui.settings_tab import SettingsTab
 from fleasion.gui.theme import ThemeManager
 from fleasion.proxy.addons.texture_stripper import TextureStripper
-from fleasion.utils.json_types import JsonValue
+from fleasion.utils.formats.json_types import JsonValue
 
 if TYPE_CHECKING:
     from fleasion.config.types import ReplacementMaps

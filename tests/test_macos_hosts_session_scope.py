@@ -11,7 +11,7 @@ import pytest
 from tests.proxy_fakes import attach_runtime
 from fleasion.proxy import master
 from fleasion.proxy.system import host_os
-from fleasion.utils import macos_rosemary_gate
+from fleasion.utils.macos.rosemary import gate as macos_rosemary_gate
 from fleasion.config.types import ProxyMode
 
 if TYPE_CHECKING:

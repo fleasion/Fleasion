@@ -22,7 +22,7 @@ from fleasion.utils import (
     CONFIG_DIR,
     log_buffer,
 )
-lazy from fleasion.utils import windows_permissions
+lazy from fleasion.utils.windows import permissions as windows_permissions
 
 if TYPE_CHECKING:
     from fleasion.app.compatibility import RelaunchCompletion

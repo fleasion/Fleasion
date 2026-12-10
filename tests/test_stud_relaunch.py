@@ -8,8 +8,9 @@ import threading
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from fleasion.utils import platform_linux, stud_relaunch
-from fleasion.utils.linux_clients import ROSEMARY_CLIENT, LinuxClientInstallation, RosemarySession
+from fleasion.utils.linux import desktop as platform_linux
+from fleasion.utils.linux.clients import stud_relaunch
+from fleasion.utils.linux.client_registry import ROSEMARY_CLIENT, LinuxClientInstallation, RosemarySession
 
 if TYPE_CHECKING:
     import pytest

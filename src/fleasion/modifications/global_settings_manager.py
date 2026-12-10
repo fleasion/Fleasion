@@ -14,7 +14,7 @@ from defusedxml.common import DefusedXmlException
 from defusedxml.ElementTree import ParseError
 
 from fleasion.utils import USER_HOME, format_count, log_buffer
-lazy from fleasion.utils import platform_linux
+lazy from fleasion.utils.linux import desktop as platform_linux
 
 if TYPE_CHECKING:
     import xml.etree.ElementTree as ET

@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Final
 from fleasion.utils import format_count, log_buffer
 
 if TYPE_CHECKING:
-    from fleasion.utils.json_types import JsonObject
+    from fleasion.utils.formats.json_types import JsonObject
 
     from .routes import RemovedRequest
 

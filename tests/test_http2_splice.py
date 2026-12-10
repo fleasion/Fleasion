@@ -15,7 +15,7 @@ from h2.events import (
 
 from fleasion.proxy.server import FleasionProxy
 from fleasion.proxy.transport.upstream import UpstreamEndpoint
-from fleasion.utils.certs import generate_ca, generate_host_cert
+from fleasion.utils.security.certs import generate_ca, generate_host_cert
 
 if TYPE_CHECKING:
     from pathlib import Path

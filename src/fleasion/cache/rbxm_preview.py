@@ -38,7 +38,7 @@ from PySide6.QtWidgets import (
 )
 
 from fleasion.localization import tr, verbatim
-from fleasion.utils.json_types import as_object_dict, as_object_list
+from fleasion.utils.formats.json_types import as_object_dict, as_object_list
 from fleasion.widgets.text import style_text
 
 from .roblox_class_names import ROBLOX_CLASS_NAME_SET, ROBLOX_CLASS_NAMES

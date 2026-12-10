@@ -31,7 +31,10 @@ from fleasion.utils import (
     log_buffer,
     run_in_thread,
 )
-lazy from fleasion.utils import windows_firewall, windows_permissions
+lazy from fleasion.utils.windows import (
+    firewall as windows_firewall,
+    permissions as windows_permissions,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterable

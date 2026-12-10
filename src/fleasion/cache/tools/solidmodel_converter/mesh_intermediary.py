@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING
 from defusedxml.ElementTree import parse as _xml_parse
 
 from fleasion.utils import APP_CACHE_DIR, log_buffer
-from fleasion.utils.zstd import ZSTD_MAGIC, zstd_decompress_frame
+from fleasion.utils.formats.zstd import ZSTD_MAGIC, zstd_decompress_frame
 
 # Keep DracoPy, mesh processing and the RBXM converters out of the import path
 lazy from fleasion.cache import mesh_processing

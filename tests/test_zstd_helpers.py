@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from fleasion.utils.zstd import ZstdError, zstd_decompress_frame
+from fleasion.utils.formats.zstd import ZstdError, zstd_decompress_frame
 
 if TYPE_CHECKING:
     from collections.abc import Callable

@@ -30,7 +30,7 @@ from PySide6.QtWidgets import (
 
 from fleasion.localization import tr
 from fleasion.utils import LOGS_DIR, log_buffer, open_folder, time_tracker
-from fleasion.utils.macos_proxy_helper import HELPER_LOG_DIR
+from fleasion.utils.macos.proxy_helper import HELPER_LOG_DIR
 from fleasion.widgets.spacing import GAP, PANEL_MARGINS
 from fleasion.widgets.text import style_text
 

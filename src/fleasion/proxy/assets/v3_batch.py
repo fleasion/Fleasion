@@ -5,7 +5,12 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 
-from fleasion.utils.json_types import ObjectDict, as_object_dict, as_object_list, is_object_dict
+from fleasion.utils.formats.json_types import (
+    ObjectDict,
+    as_object_dict,
+    as_object_list,
+    is_object_dict,
+)
 
 
 @dataclass(frozen=True)

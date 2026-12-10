@@ -39,7 +39,7 @@ from fleasion.utils import (
 )
 from fleasion.widgets.text import style_text
 lazy from fleasion.gui.rando_stuff_tab import AddAccountDialog
-lazy from fleasion.utils import roblox_auth
+lazy from fleasion.utils.roblox import auth as roblox_auth
 
 if TYPE_CHECKING:
     from fleasion.app.tray import SystemTray

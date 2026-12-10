@@ -84,8 +84,8 @@ def test_linux_first_client_choice_preselects_saved_preference(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     from fleasion.app.dialogs import startup
-    from fleasion.utils import platform_linux
-    from fleasion.utils.linux_clients import ROSEMARY_CLIENT, SOBER_CLIENT, LinuxClientInstallation
+    from fleasion.utils.linux import desktop as platform_linux
+    from fleasion.utils.linux.client_registry import ROSEMARY_CLIENT, SOBER_CLIENT, LinuxClientInstallation
 
     installed = tuple(
         LinuxClientInstallation(client, client.paths(home=tmp_path), Path('/usr/bin/flatpak'))

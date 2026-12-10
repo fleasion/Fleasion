@@ -81,15 +81,16 @@ from fleasion.config.manager import (
     local_replacement_path_for_storage,
     resolve_local_replacement_path,
 )
+from fleasion.config.replacement_filters import ReplacementFilter, describe as describe_filters
 from fleasion.config.rules import is_group_rule, is_profile_rule, is_rule_entry as _is_rule_entry
 from fleasion.config.types import ProxyMode
 from fleasion.gui.appearance_controls import choice_label
 from fleasion.localization import tr, tr_count
-from fleasion.utils import format_count, log_buffer, macos_rosemary_gate, open_folder
-from fleasion.utils.gui_work import GuiWork
-from fleasion.utils.http import http_head_status
-from fleasion.utils.json_types import as_object_list, require_json_value
-from fleasion.utils.replacement_filters import ReplacementFilter, describe as describe_filters
+from fleasion.utils import format_count, log_buffer, open_folder
+from fleasion.utils.formats.json_types import as_object_list, require_json_value
+from fleasion.utils.macos.rosemary import gate as macos_rosemary_gate
+from fleasion.utils.net.http import http_head_status
+from fleasion.utils.qt.gui_work import GuiWork
 from fleasion.widgets.dialog_defaults import mark_main_window
 from fleasion.widgets.menu_items import draw_menu_item
 from fleasion.widgets.scrolling_menu import ScrollingMenu

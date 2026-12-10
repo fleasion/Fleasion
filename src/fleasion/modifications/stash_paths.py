@@ -8,7 +8,7 @@ import shutil
 import sys
 from pathlib import Path
 
-lazy from fleasion.utils import platform_linux
+lazy from fleasion.utils.linux import desktop as platform_linux
 
 
 def resource_stash_key(resource_dir: Path) -> str:

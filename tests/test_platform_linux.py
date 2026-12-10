@@ -6,8 +6,9 @@ import pytest
 
 pytest.importorskip('pwd', reason='Linux platform tests require the POSIX pwd module')
 
-from fleasion.utils import platform_linux, roblox_dirs
-from fleasion.utils.linux_clients import (
+from fleasion.utils.linux import desktop as platform_linux
+from fleasion.utils.roblox import install_dirs as roblox_dirs
+from fleasion.utils.linux.client_registry import (
     SOBER_CLIENT,
     LinuxClientDescriptor,
     LinuxClientInstallation,
@@ -152,8 +153,8 @@ def test_unavailable_explicit_client_keeps_configured_descriptor_metadata(
 def test_auto_remembers_last_verified_player_across_fleasion_restarts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from fleasion.utils import linux_clients
-    from fleasion.utils.linux_clients import ROSEMARY_CLIENT
+    from fleasion.utils.linux import client_registry as linux_clients
+    from fleasion.utils.linux.client_registry import ROSEMARY_CLIENT
 
     proc = tmp_path / 'proc'
     proc.mkdir()
@@ -544,7 +545,7 @@ def test_normalise_linux_sober_resource_dir(
     overlay = tmp_path / 'asset_overlay'
     overlay.mkdir()
 
-    monkeypatch.setattr('fleasion.utils.roblox_dirs.sys.platform', 'linux')
+    monkeypatch.setattr('fleasion.utils.roblox.install_dirs.sys.platform', 'linux')
     monkeypatch.setattr(platform_linux, 'SOBER_ASSET_OVERLAY_DIR', overlay)
     monkeypatch.setattr(platform_linux, 'SOBER_LEGACY_EXE_DIR', tmp_path / 'exe')
 
@@ -1158,7 +1159,7 @@ def test_delete_cache_aborts_when_explicit_selection_is_unavailable(
 def test_auto_cache_clear_uses_sober_launcher_not_pinned_rosemary(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from fleasion.utils.linux_clients import ROSEMARY_CLIENT
+    from fleasion.utils.linux.client_registry import ROSEMARY_CLIENT
 
     proc = tmp_path / 'proc'
     launcher = proc / '1234'
@@ -1207,7 +1208,7 @@ def test_auto_selected_client_tracks_sober_player_without_overriding_proxy_owner
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from fleasion.modifications.global_settings_manager import GlobalSettingsManager
-    from fleasion.utils.linux_clients import ROSEMARY_CLIENT
+    from fleasion.utils.linux.client_registry import ROSEMARY_CLIENT
 
     proc = tmp_path / 'proc'
     process = proc / '1234'

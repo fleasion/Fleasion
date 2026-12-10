@@ -25,8 +25,8 @@ from fleasion.proxy.addons.texture_stripper import (
 from fleasion.proxy.server import FleasionProxy
 from fleasion.proxy.transport.upstream import UpstreamConnectResult
 from fleasion.utils import log_buffer
-from fleasion.utils.replacement_filters import FilteredRoute, ReplacementFilter
-from fleasion.utils.certs import generate_ca, generate_host_cert, generate_multi_host_cert
+from fleasion.config.replacement_filters import FilteredRoute, ReplacementFilter
+from fleasion.utils.security.certs import generate_ca, generate_host_cert, generate_multi_host_cert
 from fleasion.proxy.addons.texture_stripper import ANY_RIG
 from fleasion.proxy.addons.texture_stripper import RouteAction
 from fleasion.config.types import ReplacementMode

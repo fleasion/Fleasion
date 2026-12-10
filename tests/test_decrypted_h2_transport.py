@@ -19,7 +19,7 @@ from h2.exceptions import ProtocolError
 
 from fleasion.proxy.server import FleasionProxy
 from fleasion.proxy.transport.upstream import UpstreamConnectResult
-from fleasion.utils.certs import generate_ca, generate_host_cert, generate_multi_host_cert
+from fleasion.utils.security.certs import generate_ca, generate_host_cert, generate_multi_host_cert
 
 if TYPE_CHECKING:
     from fleasion.proxy.addons.cache_scraper import CacheScraper

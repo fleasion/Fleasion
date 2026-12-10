@@ -20,9 +20,9 @@ from fleasion.proxy.transport.splice_state import SpliceState
 from fleasion.app import roblox_monitor
 from fleasion.proxy import master
 from fleasion.proxy.system import host_os
-from fleasion.utils.sober_launch_replay import SoberLaunchSnapshot
+from fleasion.utils.linux.launch.sober_replay import SoberLaunchSnapshot
 from fleasion.config.types import ProxyMode
-from fleasion.utils.linux_client_keys import LinuxClientKey
+from fleasion.utils.linux.client_keys import LinuxClientKey
 
 if TYPE_CHECKING:
     from collections.abc import Generator

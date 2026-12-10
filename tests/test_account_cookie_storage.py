@@ -15,7 +15,7 @@ import requests
 
 from fleasion.proxy.flow import ProxyFlow
 from fleasion.gui import rando_stuff_tab
-from fleasion.utils import roblox_auth
+from fleasion.utils.roblox import auth as roblox_auth
 
 type JsonObject = dict[str, object]
 

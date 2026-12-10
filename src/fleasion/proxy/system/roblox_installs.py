@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 lazy import winreg  # pyright: ignore[reportMissingModuleSource]
 
 if TYPE_CHECKING:
-    from fleasion.utils.linux_clients import LinuxClientInstallation
+    from fleasion.utils.linux.client_registry import LinuxClientInstallation
 
 
 from fleasion.utils import (
@@ -20,12 +20,13 @@ from fleasion.utils import (
     get_roblox_studio_exe_path,
     log_buffer,
 )
-from fleasion.utils.roblox_dirs import (
+from fleasion.utils.roblox.install_dirs import (
     is_roblox_studio_resource_dir,
     load_saved_roblox_dirs,
     save_saved_roblox_dirs,
 )
-lazy from fleasion.utils import platform_linux, platform_macos
+lazy from fleasion.utils.linux import desktop as platform_linux
+lazy from fleasion.utils.macos import desktop as platform_macos
 
 from . import host_os, processes
 

@@ -127,7 +127,10 @@ from fleasion.modifications.platform_targets import (
 )
 from fleasion.modifications.stash_paths import resource_stash_dir
 from fleasion.utils import APP_CACHE_DIR, log_buffer, open_folder
-from fleasion.utils.fflag_resolution import (
+from fleasion.utils.formats.json_types import as_json_object
+from fleasion.utils.net.http import http_get
+from fleasion.utils.paths import FFLAG_CATALOG_CACHE_FILENAME
+from fleasion.utils.roblox.fflag_resolution import (
     FFLAG_CATALOG_CACHE_TTL_SECONDS,
     full_prefix,
     invalidate_selected_player_cache,
@@ -135,9 +138,6 @@ from fleasion.utils.fflag_resolution import (
     known_untyped_names,
     qualified_matches,
 )
-from fleasion.utils.http import http_get
-from fleasion.utils.json_types import as_json_object
-from fleasion.utils.paths import FFLAG_CATALOG_CACHE_FILENAME
 from fleasion.utils.threading import run_in_thread
 from fleasion.widgets.no_wheel import DropdownComboBox, NoWheelSlider, NoWheelSpinBox
 from fleasion.widgets.spacing import GAP, PANEL_MARGINS, PANEL_PADDING
@@ -197,7 +197,7 @@ if TYPE_CHECKING:
         NewModificationEntry as _NewModificationEntry,
     )
     from fleasion.proxy.master import ProxyMaster
-    from fleasion.utils.json_types import JsonObject, JsonValue
+    from fleasion.utils.formats.json_types import JsonObject, JsonValue
 
 
 type _HotkeyCapture = Callable[[str], tuple[bool, _HotkeyBinding | None]]

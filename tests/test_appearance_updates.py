@@ -36,7 +36,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
 
     from fleasion.appearance import AppearanceStyle, ColorMode
-    from fleasion.utils.json_types import JsonObject
+    from fleasion.utils.formats.json_types import JsonObject
 
 
 @pytest.fixture

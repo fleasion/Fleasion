@@ -6,7 +6,7 @@ from typing import cast
 import pytest
 
 from fleasion import __version__
-from fleasion.utils import platform_linux
+from fleasion.utils.linux import desktop as platform_linux
 
 pytestmark = pytest.mark.skipif(
     sys.platform == 'win32', reason='Linux-only desktop integration tests'

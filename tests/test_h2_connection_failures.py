@@ -21,7 +21,7 @@ from h2.events import (
 from fleasion.proxy.session.h2_bridge import H2FeatureBridge
 from fleasion.proxy.server import FleasionProxy
 from fleasion.proxy.transport.upstream import UpstreamConnectResult
-from fleasion.utils.certs import generate_ca, generate_multi_host_cert
+from fleasion.utils.security.certs import generate_ca, generate_multi_host_cert
 
 if TYPE_CHECKING:
     from fleasion.proxy.addons.cache_scraper import CacheScraper

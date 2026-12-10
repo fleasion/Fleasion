@@ -24,7 +24,7 @@ from fleasion.localization import tr, tr_count
 from fleasion.widgets.text import style_text
 
 if TYPE_CHECKING:
-    from fleasion.utils.json_types import JsonValue
+    from fleasion.utils.formats.json_types import JsonValue
 
 type ItemPath = tuple[str, ...]
 

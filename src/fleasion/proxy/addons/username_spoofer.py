@@ -9,8 +9,8 @@ from typing import TYPE_CHECKING, Protocol, TypedDict
 lazy import requests
 
 from fleasion.utils import log_buffer
-from fleasion.utils.json_types import JsonObject, JsonValue, as_json_object
-lazy from fleasion.utils import roblox_auth
+from fleasion.utils.formats.json_types import JsonObject, JsonValue, as_json_object
+lazy from fleasion.utils.roblox import auth as roblox_auth
 
 if TYPE_CHECKING:
     from fleasion.proxy.flow import ProxyFlow

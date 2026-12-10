@@ -6,11 +6,11 @@ from typing import TYPE_CHECKING, Final
 
 from fleasion.config.manager import ANIMATION_TYPE_KEYS
 from fleasion.proxy.assets.texpack_slots import TEXTUREPACK_TYPE_ID
-from fleasion.utils.asset_types import ASSET_TYPE_IDS_BY_NAME
+from fleasion.utils.roblox.asset_types import ASSET_TYPE_IDS_BY_NAME
 
 if TYPE_CHECKING:
     from fleasion.proxy.assets.texpack_slots import AssetKey
-    from fleasion.utils.json_types import JsonObject
+    from fleasion.utils.formats.json_types import JsonObject
 
 SOLIDMODEL_TYPE_ID: Final = 39
 

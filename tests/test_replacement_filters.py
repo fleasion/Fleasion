@@ -13,7 +13,7 @@ import soundfile  # pyright: ignore[reportMissingTypeStubs]
 from fleasion.config import manager as config_module
 from fleasion.config.manager import ConfigManager
 from fleasion.proxy.addons.texture_stripper import TextureStripper
-from fleasion.utils.replacement_filters import (
+from fleasion.config.replacement_filters import (
     ALWAYS,
     FilteredRoute,
     ReplacementFilter,

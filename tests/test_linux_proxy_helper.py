@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Never, TypedDict, cast
 
 import pytest
 
-from fleasion.utils import linux_proxy_helper
+from fleasion.utils.linux import proxy_helper as linux_proxy_helper
 
 if TYPE_CHECKING:
     from collections.abc import Callable

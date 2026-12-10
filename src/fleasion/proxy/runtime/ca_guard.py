@@ -23,8 +23,9 @@ from fleasion.utils import (
     wait_for_roblox_exit,
     wait_for_roblox_window,
 )
-from fleasion.utils.certs import get_ca_pem
-lazy from fleasion.utils import platform_linux, platform_macos
+from fleasion.utils.security.certs import get_ca_pem
+lazy from fleasion.utils.linux import desktop as platform_linux
+lazy from fleasion.utils.macos import desktop as platform_macos
 
 if TYPE_CHECKING:
     from collections.abc import Callable

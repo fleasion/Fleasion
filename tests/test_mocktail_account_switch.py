@@ -12,8 +12,8 @@ import pytest
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-from fleasion.utils import roblox_auth
-from fleasion.utils.roblox_auth import LinuxAuthWriteError, MOCKTAIL_LOCAL_AUTH_PROVIDER
+from fleasion.utils.roblox import auth as roblox_auth
+from fleasion.utils.roblox.auth import LinuxAuthWriteError, MOCKTAIL_LOCAL_AUTH_PROVIDER
 
 @pytest.fixture
 def mocktail_cookie(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
@@ -180,8 +180,8 @@ def test_mocktail_switch_detects_concurrent_cookie_change(
 def test_mocktail_cache_clear_refuses_symlinked_storage_parents(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from fleasion.utils import platform_linux
-    from fleasion.utils.linux_clients import MOCKTAIL_CLIENT, LinuxClientInstallation
+    from fleasion.utils.linux import desktop as platform_linux
+    from fleasion.utils.linux.client_registry import MOCKTAIL_CLIENT, LinuxClientInstallation
 
     installation = LinuxClientInstallation(
         MOCKTAIL_CLIENT, MOCKTAIL_CLIENT.paths(home=tmp_path, environ={}), tmp_path / 'mocktail'

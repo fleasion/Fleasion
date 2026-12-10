@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from fleasion.utils import macos_rosemary_memory as memory
+from fleasion.utils.macos.rosemary import memory
 
 if TYPE_CHECKING:
     from pathlib import Path

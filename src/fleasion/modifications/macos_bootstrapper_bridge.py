@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 from PySide6.QtCore import QFileSystemWatcher, QObject, QTimer
 
 from fleasion.utils import log_buffer
-from fleasion.utils.platform_macos import (
+from fleasion.utils.macos.desktop import (
     FROSTSTRAP_MOD_BACKUP_DIR,
     FROSTSTRAP_VERSIONS_DIR,
     appleblox_data_dir,

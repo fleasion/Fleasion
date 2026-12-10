@@ -18,7 +18,7 @@ from urllib.parse import urlencode, urlsplit
 import certifi
 import urllib3
 
-from fleasion.utils.json_types import as_json_object, as_object_list
+from fleasion.utils.formats.json_types import as_json_object, as_object_list
 
 if TYPE_CHECKING:
     from collections.abc import Sequence

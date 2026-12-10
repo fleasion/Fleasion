@@ -53,7 +53,7 @@ if TYPE_CHECKING:
         AutoReplaceRule as _AutoReplaceRule,
         ProxyRequestLogEntry as _TrafficEntry,
     )
-    from fleasion.utils.json_types import JsonValue
+    from fleasion.utils.formats.json_types import JsonValue
 
 type _ShortcutHandler = Callable[[], object]
 type _PendingResponseKey = tuple[int, Direction]

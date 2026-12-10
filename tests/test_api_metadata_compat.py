@@ -5,7 +5,8 @@ from typing import TYPE_CHECKING, cast
 
 from fleasion.proxy.inspection.pending import PendingIntercept
 from fleasion import utils
-from fleasion.utils import anim_converter, updater
+from fleasion.utils.animation import converter as anim_converter
+from fleasion.utils.updates import checker as updater
 
 if TYPE_CHECKING:
     import pytest

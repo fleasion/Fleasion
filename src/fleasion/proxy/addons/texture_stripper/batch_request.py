@@ -9,11 +9,11 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from fleasion.config.replacement_filters import ALWAYS, FilteredRoute
 from fleasion.config.types import ReplacementMode
 from fleasion.proxy.assets.texpack_slots import AssetKey, decode_slot, normalize_asset_id
 from fleasion.utils import log_buffer
-from fleasion.utils.replacement_filters import ALWAYS, FilteredRoute
-from fleasion.utils.rig import VIRTUAL_ANIMATION_RIGS
+from fleasion.utils.animation.rig import VIRTUAL_ANIMATION_RIGS
 
 from . import entries, textures
 from .routes import ANY_RIG
@@ -21,7 +21,7 @@ from .routes import ANY_RIG
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-    from fleasion.utils.json_types import JsonArray, JsonObject, JsonValue
+    from fleasion.utils.formats.json_types import JsonArray, JsonObject, JsonValue
 
     from .routes import FilteredRoutes, RemovedRequest, RequiredRig
     from .rules import BatchRules

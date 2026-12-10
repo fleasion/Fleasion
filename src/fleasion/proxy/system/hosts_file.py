@@ -21,8 +21,9 @@ lazy import winreg  # pyright: ignore[reportMissingModuleSource]
 
 from fleasion.proxy.roblox_hosts import INTERCEPT_HOSTS
 from fleasion.proxy.types import ProxyStartError
-from fleasion.utils import log_buffer, macos_proxy_helper
-from fleasion.utils.json_types import as_object_list
+from fleasion.utils import log_buffer
+from fleasion.utils.formats.json_types import as_object_list
+from fleasion.utils.macos import proxy_helper as macos_proxy_helper
 
 from . import dns, host_os
 

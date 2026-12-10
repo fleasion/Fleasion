@@ -17,7 +17,7 @@ from fleasion.gui import replacer_config as replacer_module
 from fleasion.gui.settings_tab import SettingsTab
 from fleasion.proxy import master as proxy_module
 from fleasion.proxy.system import host_os
-from fleasion.utils import macos_rosemary_gate
+from fleasion.utils.macos.rosemary import gate as macos_rosemary_gate
 from fleasion.gui.replacer_config import ReplacerConfigWindow
 from fleasion.localization import tr
 

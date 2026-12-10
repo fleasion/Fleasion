@@ -10,8 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from fleasion.utils import roblox_auth
-from fleasion.utils.linux_clients import ROSEMARY_CLIENT, LinuxClientInstallation
+from fleasion.utils.roblox import auth as roblox_auth
+from fleasion.utils.linux.client_registry import ROSEMARY_CLIENT, LinuxClientInstallation
 
 
 def _installation(home: Path) -> LinuxClientInstallation:

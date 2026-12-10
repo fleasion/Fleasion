@@ -7,8 +7,9 @@ import sys
 import zipfile
 from pathlib import Path
 
-from fleasion.utils.linux_client_keys import LinuxClientKey
-lazy from fleasion.utils import linux_clients, paths, platform_linux
+from fleasion.utils.linux.client_keys import LinuxClientKey
+lazy from fleasion.utils import paths
+lazy from fleasion.utils.linux import client_registry as linux_clients, desktop as platform_linux
 
 SOBER_TARGET_PATHS: dict[str, str] = {
     r'PlatformContent\pc\textures\sky\sky512_bk.tex': 'android/textures/sky/sky512_bk.tex',

@@ -6,8 +6,8 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from fleasion.utils import sober_launch_replay as replay
-from fleasion.utils.linux_clients import SOBER_CLIENT
+from fleasion.utils.linux.launch import sober_replay as replay
+from fleasion.utils.linux.client_registry import SOBER_CLIENT
 
 if TYPE_CHECKING:
     import pytest

@@ -7,7 +7,7 @@ import pytest
 
 from fleasion.modifications import platform_targets
 from fleasion.modifications.manager import ModificationManager
-from fleasion.utils import platform_linux
+from fleasion.utils.linux import desktop as platform_linux
 
 
 def _sober_client_key(_resource_dir: Path) -> str:

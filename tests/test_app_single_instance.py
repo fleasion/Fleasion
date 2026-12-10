@@ -30,9 +30,9 @@ from fleasion.app import single_instance as single_instance_module
 from fleasion.app import process_control as process_control_module
 from fleasion.app import roblox_monitor as roblox_monitor_module
 from fleasion.proxy.system import hosts_file, processes
-from fleasion.utils import macos_proxy_helper
+from fleasion.utils.macos import proxy_helper as macos_proxy_helper
 from fleasion.config.types import ProxyMode, UpstreamMode
-from fleasion.utils.linux_client_keys import LinuxClientKey
+from fleasion.utils.linux.client_keys import LinuxClientKey
 from fleasion.proxy.system import host_os
 
 
@@ -962,7 +962,7 @@ def test_hosts_capacity_error_does_not_retry_proxy(monkeypatch: pytest.MonkeyPat
 def test_successful_permission_repair_runs_proxy_retry_callback(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    from fleasion.utils import windows_permissions
+    from fleasion.utils.windows import permissions as windows_permissions
 
     callbacks: list[bool] = []
     monkeypatch.setattr(dialogs_permissions_module, 'CONFIG_DIR', tmp_path)
@@ -990,7 +990,7 @@ def test_successful_permission_repair_runs_proxy_retry_callback(
 def test_permission_repair_poll_times_out_and_cleans_state(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    from fleasion.utils import windows_permissions
+    from fleasion.utils.windows import permissions as windows_permissions
 
     cleared: list[object] = []
     warnings: list[object] = []
@@ -1038,7 +1038,8 @@ def test_repair_autostart_once_syncs_only_from_admin(
     )
     monkeypatch.setattr(repairs_module, 'CONFIG_DIR', tmp_path)
 
-    from fleasion.utils import autostart, windows_permissions
+    from fleasion.utils.integration import autostart
+    from fleasion.utils.windows import permissions as windows_permissions
 
     monkeypatch.setattr(
         windows_permissions,
@@ -1086,7 +1087,7 @@ def test_repair_autostart_once_can_remove_legacy_task(
     )
     monkeypatch.setattr(repairs_module, 'CONFIG_DIR', tmp_path)
 
-    from fleasion.utils import autostart
+    from fleasion.utils.integration import autostart
 
     monkeypatch.setattr(
         autostart,
@@ -1109,7 +1110,7 @@ def test_repair_autostart_once_can_remove_legacy_task(
 
 
 def test_windows_elevation_carries_original_desktop_sid(monkeypatch: pytest.MonkeyPatch) -> None:
-    from fleasion.utils import windows_permissions
+    from fleasion.utils.windows import permissions as windows_permissions
 
     monkeypatch.setattr(elevation_module.sys, 'platform', 'win32')
     monkeypatch.setattr(
@@ -1179,7 +1180,7 @@ def test_roblox_permission_prompt_requests_targeted_elevation(
         _kwargs_callback(lambda **kwargs: relaunches.append(kwargs) or True),
     )
 
-    from fleasion.utils import windows_permissions
+    from fleasion.utils.windows import permissions as windows_permissions
 
     pending: list[object] = []
     monkeypatch.setattr(
@@ -1209,7 +1210,7 @@ def test_repair_roblox_permissions_once_writes_result_and_clears_pending(
         type('Log', (), {'log': staticmethod(_args_callback(lambda *args: None))})(),
     )
 
-    from fleasion.utils import windows_permissions
+    from fleasion.utils.windows import permissions as windows_permissions
 
     paths = [tmp_path / 'Roblox' / 'version-old']
     monkeypatch.setattr(
@@ -1255,7 +1256,7 @@ def test_repair_windows_firewall_once_writes_result_and_clears_pending(
         type('Log', (), {'log': staticmethod(_args_callback(lambda *args: None))})(),
     )
 
-    from fleasion.utils import windows_firewall
+    from fleasion.utils.windows import firewall as windows_firewall
 
     monkeypatch.setattr(windows_firewall, 'read_pending_repair', _path_callback(lambda _path: True))
     monkeypatch.setattr(
@@ -1286,7 +1287,7 @@ def test_privileged_hosts_cleanup_uses_pkexec_on_linux(monkeypatch: pytest.Monke
     monkeypatch.setattr(repairs_module.sys, 'platform', 'linux')
     monkeypatch.setattr(repairs_module, 'is_admin', lambda: False)
     monkeypatch.setattr(
-        'fleasion.utils.linux_proxy_helper.cleanup_hosts_with_pkexec',
+        'fleasion.utils.linux.proxy_helper.cleanup_hosts_with_pkexec',
         lambda: calls.append(True) or True,
     )
 
@@ -1551,7 +1552,7 @@ def test_windows_upstream_dialog_requests_targeted_firewall_repair(
 
     monkeypatch.setattr(dialogs_permissions_module, 'QMessageBox', _MessageBox)
 
-    from fleasion.utils import windows_firewall
+    from fleasion.utils.windows import firewall as windows_firewall
 
     monkeypatch.setattr(
         windows_firewall,
@@ -1647,7 +1648,7 @@ def test_windows_upstream_dialog_escalates_when_firewall_rules_already_exist(
 
     monkeypatch.setattr(dialogs_permissions_module, 'QMessageBox', _MessageBox)
 
-    from fleasion.utils import windows_firewall
+    from fleasion.utils.windows import firewall as windows_firewall
 
     monkeypatch.setattr(
         windows_firewall,
@@ -1943,7 +1944,7 @@ def test_linux_auto_cache_clear_waits_and_never_requests_player_termination(
 def test_linux_auto_replays_new_sober_after_rosemary_with_original_uri(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from fleasion.utils.sober_launch_replay import SoberLaunchSnapshot
+    from fleasion.utils.linux.launch.sober_replay import SoberLaunchSnapshot
 
     qt_app = QApplication.instance() or QApplication([])
     config = SimpleNamespace(
@@ -2041,7 +2042,7 @@ def test_linux_auto_replays_new_sober_after_rosemary_with_original_uri(
 def test_linux_auto_does_not_relaunch_preexisting_sober(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from fleasion.utils.sober_launch_replay import SoberLaunchSnapshot
+    from fleasion.utils.linux.launch.sober_replay import SoberLaunchSnapshot
 
     config = SimpleNamespace(
         proxy_mode=ProxyMode.ENV, proxy_features_enabled=True,
@@ -2221,7 +2222,7 @@ def test_windows_gdk_arming_waits_for_final_proxy_port(monkeypatch: pytest.Monke
 
     monkeypatch.setitem(
         roblox_launch_module.sys.modules,
-        'fleasion.utils.platform_windows',
+        'fleasion.utils.windows.desktop',
         SimpleNamespace(
             arm_roblox_gdk_env_proxy=_str_callback(lambda url: events.append(('arm', url)) or True),
             disarm_roblox_gdk_env_proxy=cleanup,

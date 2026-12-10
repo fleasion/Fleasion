@@ -10,8 +10,10 @@ from typing import TYPE_CHECKING, Literal, cast
 
 import pytest
 
-from fleasion.utils import mocktail_launch_interceptor, platform_linux, roblox_auth
-from fleasion.utils.linux_clients import (
+from fleasion.utils.linux.launch import mocktail_interceptor as mocktail_launch_interceptor
+from fleasion.utils.linux import desktop as platform_linux
+from fleasion.utils.roblox import auth as roblox_auth
+from fleasion.utils.linux.client_registry import (
     CORDIAL_CLIENT,
     MOCKTAIL_CLIENT,
     NIGHTCAP_CLIENT,
@@ -22,8 +24,8 @@ from fleasion.utils.linux_clients import (
     running_mocktail_players,
     select_linux_client,
 )
-from fleasion.utils.linux_client_keys import LinuxClientKey
-from fleasion.utils.linux_client_keys import LinuxClientRuntime
+from fleasion.utils.linux.client_keys import LinuxClientKey
+from fleasion.utils.linux.client_keys import LinuxClientRuntime
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -217,7 +219,7 @@ def test_cordial_cache_clear_preserves_profiles_and_blocks_symlinks(
 def test_startup_launchers_select_client_before_engine_is_mapped(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from fleasion.utils.linux_clients import running_community_launchers
+    from fleasion.utils.linux.client_registry import running_community_launchers
 
     proc = tmp_path / 'proc'
     proc.mkdir()

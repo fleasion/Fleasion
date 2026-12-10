@@ -4,8 +4,8 @@ from typing import cast
 
 import pytest
 
-from fleasion.utils import microprofiler
-from fleasion.utils.microprofiler import start_microprofiler
+from fleasion.utils.windows import microprofiler
+from fleasion.utils.windows.microprofiler import start_microprofiler
 
 
 def _kernel32() -> object:
@@ -75,12 +75,12 @@ def test_memory_api_signature_uses_pointer_sized_process_handle(
 
 
 def test_microprofiler_disabled_is_inert(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr('fleasion.utils.microprofiler.sys.platform', 'win32')
+    monkeypatch.setattr('fleasion.utils.windows.microprofiler.sys.platform', 'win32')
 
     assert start_microprofiler(enabled=False) is None
 
 
 def test_microprofiler_is_inert_outside_windows(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr('fleasion.utils.microprofiler.sys.platform', 'linux')
+    monkeypatch.setattr('fleasion.utils.windows.microprofiler.sys.platform', 'linux')
 
     assert start_microprofiler(enabled=True) is None

@@ -35,9 +35,12 @@ from fleasion.proxy.system import trust_store
 from fleasion.proxy.inspection.traffic import TrafficInspector
 from fleasion.proxy.transport.intercept_scope import InterceptScope
 from fleasion.config.manager import ConfigManager
-from fleasion.utils import linux_proxy_helper, log_buffer, macos_proxy_helper, platform_macos
+from fleasion.utils import log_buffer
+from fleasion.utils.linux import proxy_helper as linux_proxy_helper
+from fleasion.utils.macos import proxy_helper as macos_proxy_helper
+from fleasion.utils.macos import desktop as platform_macos
 from fleasion.config.types import ProxyMode, UpstreamMode
-from fleasion.utils.linux_client_keys import LinuxClientKey
+from fleasion.utils.linux.client_keys import LinuxClientKey
 
 pytestmark = pytest.mark.skipif(sys.platform == 'win32', reason='Linux/macOS proxy startup tests')
 
@@ -209,7 +212,7 @@ def test_linux_proxy_constructor_recovers_stale_flatpak_env_override(
         roblox_installs, 'selected_linux_client_installation', _callback0(lambda: None)
     )
     monkeypatch.setattr(
-        'fleasion.utils.platform_linux.recover_stale_linux_client_env_proxy_override',
+        'fleasion.utils.linux.desktop.recover_stale_linux_client_env_proxy_override',
         _callback0(lambda: recovered.append(True) or True),
     )
 
@@ -267,7 +270,7 @@ def test_linux_proxy_stop_clears_exact_owned_flatpak_env_override(
         return True
 
     monkeypatch.setattr(
-        'fleasion.utils.platform_linux.clear_linux_client_env_proxy_override',
+        'fleasion.utils.linux.desktop.clear_linux_client_env_proxy_override',
         clear_override,
     )
 
@@ -282,7 +285,7 @@ def test_linux_proxy_stop_clears_exact_owned_flatpak_env_override(
 def test_linux_resource_discovery_keeps_saved_resource_dirs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from fleasion.utils import platform_linux
+    from fleasion.utils.linux import desktop as platform_linux
 
     discovered = tmp_path / 'discovered'
     saved = tmp_path / 'saved'
@@ -1098,7 +1101,7 @@ def test_linux_helper_does_not_intercept_profile_api_when_spoofer_disabled(
 def test_linux_custom_fflags_wait_for_sober_engine_bootstrap_window(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from fleasion.utils import platform_linux
+    from fleasion.utils.linux import desktop as platform_linux
 
     monkeypatch.setattr(host_os, 'IS_LINUX', True)
     monkeypatch.setattr(host_os, 'IS_MACOS', False)
@@ -1146,7 +1149,7 @@ def test_linux_custom_fflags_wait_for_sober_engine_bootstrap_window(
 def test_sober_native_keylog_arms_first_request_without_engine_delay(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from fleasion.utils import platform_linux
+    from fleasion.utils.linux import desktop as platform_linux
 
     # The test must not inherit the real Sober engine's uptime on Linux
     monkeypatch.setattr(platform_linux, 'linux_client_main_process', _callback1(lambda _i: None))
@@ -1187,7 +1190,7 @@ def test_sober_native_keylog_arms_first_request_without_engine_delay(
 def test_sober_native_keylog_failure_retries_safe_delayed_routing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from fleasion.utils.linux_clients import SOBER_CLIENT
+    from fleasion.utils.linux.client_registry import SOBER_CLIENT
 
     proxy = proxy_master.ProxyMaster.__new__(proxy_master.ProxyMaster)
 
@@ -1208,7 +1211,7 @@ def test_sober_native_keylog_failure_retries_safe_delayed_routing(
         return not kwargs.get('sober_native_keylog', False)
 
     monkeypatch.setattr(
-        'fleasion.utils.platform_linux.set_linux_client_env_proxy_override', apply
+        'fleasion.utils.linux.desktop.set_linux_client_env_proxy_override', apply
     )
     assert proxy.linux_client.arm_env_proxy_override(
         proxy.roblox_env_proxy_url(), splice=proxy._use_splice_transport()  # pyright: ignore[reportPrivateUsage]
@@ -1264,7 +1267,7 @@ def test_linux_sober_clientsettings_stays_tunneled_until_route_is_armed() -> Non
 def test_proxy_startup_self_tests_only_active_intercept_routes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from fleasion.utils.linux_clients import SOBER_CLIENT
+    from fleasion.utils.linux.client_registry import SOBER_CLIENT
 
     # Exercise explicit keylog compatibility; native Sober bootstrap is tested separately
     monkeypatch.setenv('FLEASION_SPLICE_KEYLOG', str(tmp_path / 'explicit-test-keys'))
@@ -1387,7 +1390,7 @@ def test_proxy_startup_self_tests_only_active_intercept_routes(
 
     monkeypatch.setattr(LinuxClientSession, 'start_clientsettings_timer', no_timer)
     monkeypatch.setattr(
-        'fleasion.utils.platform_linux.set_linux_client_env_proxy_override',
+        'fleasion.utils.linux.desktop.set_linux_client_env_proxy_override',
         _collect_env_overrides(override_calls),
     )
     monkeypatch.setattr(log_buffer, 'log', _collect_log(logs))
@@ -1582,7 +1585,7 @@ def test_linux_helper_refresh_requests_helper_update_without_direct_hosts_write(
     )
     monkeypatch.setattr(log_buffer, 'log', _collect_log(logs))
 
-    from fleasion.utils import linux_proxy_helper
+    from fleasion.utils.linux import proxy_helper as linux_proxy_helper
 
     monkeypatch.setattr(
         linux_proxy_helper,
@@ -1653,7 +1656,7 @@ def test_linux_helper_custom_fflags_adds_only_clientsettings_endpoints(
     )
     monkeypatch.setattr(log_buffer, 'log', _constant_callback(None))
 
-    from fleasion.utils import linux_proxy_helper
+    from fleasion.utils.linux import proxy_helper as linux_proxy_helper
 
     monkeypatch.setattr(
         linux_proxy_helper,
@@ -1749,7 +1752,7 @@ def test_linux_helper_refresh_skips_profile_api_when_webview_trust_fails(
     )
     monkeypatch.setattr(log_buffer, 'log', _collect_log(logs))
 
-    from fleasion.utils import linux_proxy_helper
+    from fleasion.utils.linux import proxy_helper as linux_proxy_helper
 
     monkeypatch.setattr(
         linux_proxy_helper,
@@ -1865,7 +1868,7 @@ def test_macos_running_player_ca_repair_uses_direct_write_first(
         _callback1(lambda _path: '-----BEGIN CERTIFICATE-----\nCA\n-----END CERTIFICATE-----\n'),
     )
     monkeypatch.setattr(
-        'fleasion.utils.platform_macos.resource_root_from_executable',
+        'fleasion.utils.macos.desktop.resource_root_from_executable',
         _callback1(lambda _path: resources),
     )
     monkeypatch.setattr(platform_macos, 'find_bootstrapper_restore_resource_dirs', _callback0(list))
@@ -1925,7 +1928,7 @@ def test_macos_running_player_ca_repair_requests_full_strip_when_pre_read_fails(
         _callback1(lambda _path: '-----BEGIN CERTIFICATE-----\nCA\n-----END CERTIFICATE-----\n'),
     )
     monkeypatch.setattr(
-        'fleasion.utils.platform_macos.resource_root_from_executable',
+        'fleasion.utils.macos.desktop.resource_root_from_executable',
         _callback1(lambda _path: resources),
     )
     monkeypatch.setattr(Path, 'read_text', fake_read_text)

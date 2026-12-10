@@ -7,7 +7,7 @@ from cryptography.x509.oid import ExtensionOID
 
 from fleasion.proxy.roblox_hosts import CLIENT_SETTINGS_HOSTS, INTERCEPT_HOSTS
 from fleasion import linux_proxy_helper_daemon, macos_proxy_helper_daemon
-from fleasion.utils.certs import generate_ca, generate_host_cert, generate_multi_host_cert
+from fleasion.utils.security.certs import generate_ca, generate_host_cert, generate_multi_host_cert
 
 
 def test_all_hosts_file_proxy_hosts_have_certificate_coverage(tmp_path: Path) -> None:

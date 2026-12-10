@@ -15,7 +15,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 
 from fleasion import macos_proxy_helper_daemon as daemon
-from fleasion.utils import macos_proxy_helper
+from fleasion.utils.macos import proxy_helper as macos_proxy_helper
 
 pytestmark = pytest.mark.skipif(sys.platform == 'win32', reason='macOS-only proxy helper tests')
 

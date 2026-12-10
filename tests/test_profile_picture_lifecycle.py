@@ -24,7 +24,7 @@ from fleasion.proxy.addons.profile_picture_spoofer import (
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
-    from fleasion.utils.json_types import JsonObject
+    from fleasion.utils.formats.json_types import JsonObject
 
 
 @pytest.fixture(autouse=True)

@@ -9,7 +9,7 @@ from typing import Never, Protocol, cast
 
 import pytest
 
-from fleasion.utils import platform_macos
+from fleasion.utils.macos import desktop as platform_macos
 
 pytestmark = pytest.mark.skipif(sys.platform == 'win32', reason='macOS-only platform tests')
 

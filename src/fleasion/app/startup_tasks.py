@@ -9,11 +9,11 @@ from PySide6.QtCore import QObject, Signal, Slot
 
 from fleasion.app.qt_runtime import linux_gui_dependency_packages
 from fleasion.proxy.system.roblox_installs import find_roblox_dirs
-from fleasion.utils.autostart import sync_autostart
-from fleasion.utils.desktop_integration import sync_desktop_integration
-from fleasion.utils.fflag_resolution import warm_known_names
+from fleasion.utils.integration.autostart import sync_autostart
+from fleasion.utils.integration.shortcuts import sync_desktop_integration
 from fleasion.utils.logging import log_buffer
 from fleasion.utils.paths import CONFIG_DIR
+from fleasion.utils.roblox.fflag_resolution import warm_known_names
 
 if TYPE_CHECKING:
     from fleasion.config.manager import ConfigManager

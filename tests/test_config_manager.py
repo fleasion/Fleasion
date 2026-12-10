@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from fleasion.utils import linux_clients
+from fleasion.utils.linux import client_registry as linux_clients
 from fleasion.config.types import ProxyMode
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]

@@ -23,7 +23,7 @@ def _load_username_spoofer():
         'fleasion.proxy',
         'fleasion.proxy.addons',
         'fleasion.utils',
-        'fleasion.utils.roblox_auth',
+        'fleasion.utils.roblox.auth',
         module_name,
     )
     previous_modules = {name: sys.modules.get(name) for name in stubbed_names}
@@ -40,9 +40,9 @@ def _load_username_spoofer():
         setattr(utils, 'log_buffer', types.SimpleNamespace(log=_noop_log))
         sys.modules['fleasion.utils'] = utils
 
-        roblox_auth = types.ModuleType('fleasion.utils.roblox_auth')
+        roblox_auth = types.ModuleType('fleasion.utils.roblox.auth')
         setattr(roblox_auth, 'get_roblosecurity', _no_cookie)
-        sys.modules['fleasion.utils.roblox_auth'] = roblox_auth
+        sys.modules['fleasion.utils.roblox.auth'] = roblox_auth
 
         spec = importlib.util.spec_from_file_location(
             module_name,

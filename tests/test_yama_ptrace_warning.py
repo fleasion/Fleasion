@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from fleasion.utils import yama_ptrace
+from fleasion.utils.linux import yama_ptrace
 
 if TYPE_CHECKING:
     import pytest

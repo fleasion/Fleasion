@@ -14,10 +14,10 @@ from fleasion.app import roblox_launch, roblox_monitor
 from fleasion.config.manager import ConfigManager
 from fleasion.proxy.runtime.env_lifecycle import EnvProxyLifecycleController
 from fleasion.proxy.master import ProxyMaster
-from fleasion.utils import platform_linux
-from fleasion.utils.linux_clients import ROSEMARY_CLIENT, LinuxClientInstallation
+from fleasion.utils.linux import desktop as platform_linux
+from fleasion.utils.linux.client_registry import ROSEMARY_CLIENT, LinuxClientInstallation
 from fleasion.config.types import ProxyMode
-from fleasion.utils.linux_client_keys import LinuxClientKey, RosemaryProxyStatus
+from fleasion.utils.linux.client_keys import LinuxClientKey, RosemaryProxyStatus
 
 PROXY = 'http://127.0.0.1:58443'
 

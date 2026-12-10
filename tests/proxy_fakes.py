@@ -7,11 +7,11 @@ from typing import TYPE_CHECKING
 
 from fleasion.config.types import ProxyMode, UpstreamMode
 from fleasion.proxy.runtime.linux_client import LinuxClientSession
-from fleasion.utils.linux_client_keys import LinuxClientKey
+from fleasion.utils.linux.client_keys import LinuxClientKey
 
 if TYPE_CHECKING:
     from fleasion.proxy.master import ProxyMaster
-    from fleasion.utils.linux_clients import LinuxClientInstallation
+    from fleasion.utils.linux.client_registry import LinuxClientInstallation
 
 
 def linux_session(

@@ -10,8 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from fleasion.utils import platform_linux
-from fleasion.utils.linux_clients import (
+from fleasion.utils.linux import desktop as platform_linux
+from fleasion.utils.linux.client_registry import (
     ROSEMARY_CLIENT,
     LinuxClientInstallation,
     RosemarySession,

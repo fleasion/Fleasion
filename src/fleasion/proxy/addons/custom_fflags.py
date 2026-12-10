@@ -15,8 +15,7 @@ import orjson
 
 from fleasion.proxy.client_settings.long_poll import ClientSettingsChangeSignal
 from fleasion.utils import log_buffer
-from fleasion.utils.fflag_resolution import expand_unprefixed_fflags
-from fleasion.utils.json_types import (
+from fleasion.utils.formats.json_types import (
     JsonObject,
     JsonValue,
     as_json_array,
@@ -24,6 +23,7 @@ from fleasion.utils.json_types import (
     as_object_dict,
 )
 from fleasion.utils.paths import CONFIG_FILE, LOCAL_APPDATA
+from fleasion.utils.roblox.fflag_resolution import expand_unprefixed_fflags
 
 
 class _CustomFFlagConfig(Protocol):

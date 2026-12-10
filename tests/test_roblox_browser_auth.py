@@ -11,7 +11,7 @@ from typing import Never, Protocol, cast
 import cramjam
 import pytest
 
-from fleasion.utils import roblox_auth
+from fleasion.utils.roblox import auth as roblox_auth
 
 
 class _BrowserLoader(Protocol):

@@ -16,8 +16,8 @@ from PySide6.QtWidgets import (
 )
 
 from fleasion.gui import macos_rosemary_launch, rando_stuff_tab, subplace_joiner_tab
-from fleasion.utils import macos_rosemary_gate
-from fleasion.utils import macos_rosemary_installer
+from fleasion.utils.macos.rosemary import gate as macos_rosemary_gate
+from fleasion.utils.macos.rosemary import installer as macos_rosemary_installer
 from fleasion.localization import get_language, set_language
 
 if TYPE_CHECKING:

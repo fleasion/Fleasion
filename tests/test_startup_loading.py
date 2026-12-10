@@ -21,9 +21,9 @@ from fleasion.config import manager as config_module
 from fleasion.config.manager import ConfigManager
 from fleasion.gui import replacer_config as dashboard_module
 from fleasion.gui.replacer_config import ReplacerConfigWindow
-from fleasion.utils import gui_work as work_module
-from fleasion.utils.gui_work import GuiWork
-from fleasion.utils.json_types import JsonValue
+from fleasion.utils.qt import gui_work as work_module
+from fleasion.utils.qt.gui_work import GuiWork
+from fleasion.utils.formats.json_types import JsonValue
 
 _app: QApplication | None = None
 
@@ -319,8 +319,8 @@ import fleasion.gui
 deferred_modules = {
     'fleasion.cache.obj_viewer',
     'fleasion.cache.animation_viewer',
-    'fleasion.utils.anim_converter',
-    'fleasion.utils.r15_to_r6',
+    'fleasion.utils.animation.converter',
+    'fleasion.utils.animation.r15_to_r6',
 }
 loaded = deferred_modules.intersection(sys.modules)
 assert not loaded, f'GUI import loaded deferred dependencies: {sorted(loaded)}'

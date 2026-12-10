@@ -17,12 +17,12 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
-from fleasion.utils.json_types import as_json_object
+from fleasion.utils.formats.json_types import as_json_object
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from fleasion.utils.json_types import JsonObject
+    from fleasion.utils.formats.json_types import JsonObject
 
 # Events end with a blank line; the captured group keeps each separator
 _EVENT_BOUNDARY = re.compile(rb'(\r?\n\r?\n)')

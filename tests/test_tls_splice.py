@@ -23,8 +23,8 @@ from libfleasion.tls import (
     expand_label,
 )
 from fleasion.proxy.transport.upstream import UpstreamEndpoint
-from fleasion.utils.certs import generate_ca, generate_host_cert
-from fleasion.utils.linux_client_keys import LinuxClientKey
+from fleasion.utils.security.certs import generate_ca, generate_host_cert
+from fleasion.utils.linux.client_keys import LinuxClientKey
 
 if TYPE_CHECKING:
     from fleasion.config.manager import ConfigManager
@@ -51,7 +51,7 @@ def test_padding_binary_zeros_and_key_update(cipher: int) -> None:
 def test_verified_sober_splice_traffic_records_exact_flatpak_scope(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from fleasion.utils import linux_clients
+    from fleasion.utils.linux import client_registry as linux_clients
 
     scope = 'app-flatpak-org.vinegarhq.Sober-test.scope'
     seen: list[str] = []

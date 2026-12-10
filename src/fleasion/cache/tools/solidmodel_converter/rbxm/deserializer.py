@@ -12,7 +12,7 @@ from typing import Any
 
 import cramjam
 
-lazy from fleasion.utils.zstd import zstd_decompress_frame
+lazy from fleasion.utils.formats.zstd import zstd_decompress_frame
 
 from .binary_reader import (
     decode_ids,

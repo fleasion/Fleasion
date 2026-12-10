@@ -69,7 +69,7 @@ def _create_connection_ipv4_first(
 
 
 def _load_http_module() -> _HttpModule:
-    path = Path(__file__).resolve().parents[1] / 'src' / 'fleasion' / 'utils' / 'http.py'
+    path = Path(__file__).resolve().parents[1] / 'src' / 'fleasion' / 'utils' / 'net' / 'http.py'
     spec = importlib.util.spec_from_file_location('fleasion_http_test', path)
     assert spec is not None
     assert spec.loader is not None

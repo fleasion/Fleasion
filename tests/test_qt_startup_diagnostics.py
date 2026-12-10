@@ -10,7 +10,7 @@ from typing import cast
 import pytest
 from PySide6.QtCore import QMessageLogContext, QtMsgType
 
-from fleasion.utils import qt_diagnostics
+from fleasion.utils.qt import diagnostics as qt_diagnostics
 
 
 def _qt_message_handler(message_type: QtMsgType, context: QMessageLogContext, message: str) -> None:

@@ -12,7 +12,7 @@ import zlib
 from typing import TYPE_CHECKING
 lazy from compression.zstd import ZstdDict, compress as zstd_compress
 
-lazy from fleasion.utils.zstd import ZSTD_MAGIC, ZstdError, zstd_decompress_frame
+lazy from fleasion.utils.formats.zstd import ZSTD_MAGIC, ZstdError, zstd_decompress_frame
 
 if TYPE_CHECKING:
     from collections.abc import Callable

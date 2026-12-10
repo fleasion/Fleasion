@@ -27,8 +27,10 @@ from fleasion.cache.tools.solidmodel_converter import converter as solidmodel_co
 from fleasion.gui import json_viewer, prejsons_dialog
 from fleasion.proxy import master as proxy_master
 from fleasion.proxy.system import hosts_file as hosts_file_module
-from fleasion.utils import autostart, macos_proxy_helper, roblox_auth
-from fleasion.utils.json_types import as_object_dict
+from fleasion.utils.integration import autostart
+from fleasion.utils.macos import proxy_helper as macos_proxy_helper
+from fleasion.utils.roblox import auth as roblox_auth
+from fleasion.utils.formats.json_types import as_object_dict
 from fleasion.utils.logging import log_buffer
 
 

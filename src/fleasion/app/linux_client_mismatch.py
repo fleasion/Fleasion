@@ -8,8 +8,8 @@ from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtWidgets import QApplication
 
 from fleasion.utils import log_buffer, run_in_thread
-from fleasion.utils.linux_clients import LINUX_CLIENTS_BY_KEY
-from fleasion.utils.platform_linux import detect_running_linux_client_mismatch
+from fleasion.utils.linux.client_registry import LINUX_CLIENTS_BY_KEY
+from fleasion.utils.linux.desktop import detect_running_linux_client_mismatch
 
 if TYPE_CHECKING:
     from fleasion.config.manager import ConfigManager

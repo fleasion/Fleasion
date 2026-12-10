@@ -12,13 +12,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal, cast, override
 
 lazy from fleasion.gui import linux_hotkeys, windows_hotkeys
-lazy from fleasion.utils import (
-    autostart,
-    desktop_integration,
-    macos_proxy_helper,
-    platform_linux,
-    platform_macos,
-)
+lazy from fleasion.utils.integration import autostart, shortcuts as desktop_integration
+lazy from fleasion.utils.linux import desktop as platform_linux
+lazy from fleasion.utils.macos import desktop as platform_macos, proxy_helper as macos_proxy_helper
 
 if sys.platform == 'win32':
     import winreg
@@ -77,7 +73,7 @@ from fleasion.utils import (
     open_folder,
     run_in_thread,
 )
-from fleasion.utils.linux_clients import LINUX_CLIENTS_BY_KEY
+from fleasion.utils.linux.client_registry import LINUX_CLIENTS_BY_KEY
 
 if TYPE_CHECKING:
     from fleasion.app.macos_menu_bridge import MacOSMenuBridge

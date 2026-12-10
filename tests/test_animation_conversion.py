@@ -17,7 +17,7 @@ from fleasion.cache.tools.solidmodel_converter.rbxm.types import (
     RbxProperty,
 )
 from fleasion.cache.tools.solidmodel_converter.rbxm.xml_writer import write_rbxmx
-from fleasion.utils.r15_to_r6 import keyframe_to_curve_anim
+from fleasion.utils.animation.r15_to_r6 import keyframe_to_curve_anim
 
 
 def _pose_xml(name: str, x: float, weight: float) -> str:

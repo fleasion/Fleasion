@@ -6,7 +6,7 @@ import re
 from typing import TYPE_CHECKING
 from urllib.parse import parse_qs, urlsplit
 
-from fleasion.utils.json_types import as_object_dict, as_object_list
+from fleasion.utils.formats.json_types import as_object_dict, as_object_list
 
 if TYPE_CHECKING:
     from collections.abc import Mapping

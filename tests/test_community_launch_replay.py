@@ -14,17 +14,17 @@ from typing import TYPE_CHECKING, cast
 import pytest
 
 from tests.proxy_fakes import linux_session
-from fleasion.utils import community_flatpak_replay as flatpak_replay
-from fleasion.utils import cordial_launch_interceptor as cordial_replay
-from fleasion.utils import platform_linux
-from fleasion.utils.linux_clients import (
+from fleasion.utils.linux.launch import flatpak_replay
+from fleasion.utils.linux.launch import cordial_interceptor as cordial_replay
+from fleasion.utils.linux import desktop as platform_linux
+from fleasion.utils.linux.client_registry import (
     CORDIAL_CLIENT,
     NIGHTCAP_CLIENT,
     LinuxClientInstallation,
     running_cordial_players,
 )
 from fleasion.config.types import ProxyMode
-from fleasion.utils.linux_client_keys import LinuxClientKey, LinuxClientRuntime
+from fleasion.utils.linux.client_keys import LinuxClientKey, LinuxClientRuntime
 
 if TYPE_CHECKING:
     from fleasion.config import ConfigManager
@@ -569,7 +569,7 @@ def test_cordial_same_scope_multi_launcher_is_never_replayed(
 def test_native_cordial_processes_do_not_include_flatpak_or_other_installation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from fleasion.utils.linux_clients import running_installed_cordial_players
+    from fleasion.utils.linux.client_registry import running_installed_cordial_players
 
     native = tmp_path / 'native'
     native.mkdir()

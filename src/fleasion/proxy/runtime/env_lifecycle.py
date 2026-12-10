@@ -9,13 +9,14 @@ from typing import TYPE_CHECKING
 
 from fleasion.config.types import ProxyMode
 from fleasion.proxy.system import host_os
-from fleasion.utils.linux_client_keys import (
+from fleasion.utils.linux.client_keys import (
     SOBER_SESSION_IDENTITY,
     LinuxClientKey,
     RosemaryProxyStatus,
 )
 from fleasion.utils.logging import log_buffer
-lazy from fleasion.utils import platform_linux, platform_windows
+lazy from fleasion.utils.linux import desktop as platform_linux
+lazy from fleasion.utils.windows import desktop as platform_windows
 
 if TYPE_CHECKING:
     from collections.abc import Callable

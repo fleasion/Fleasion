@@ -184,7 +184,7 @@ def test_malformed_presence_results_are_unknown(monkeypatch: pytest.MonkeyPatch)
 
 
 def test_follow_uses_linux_client_launcher(monkeypatch: pytest.MonkeyPatch) -> None:
-    from fleasion.utils import platform_linux
+    from fleasion.utils.linux import desktop as platform_linux
 
     calls: list[str] = []
 
@@ -234,7 +234,7 @@ def test_unexpected_worker_error_still_reenables_follow() -> None:
 def test_follow_uses_selected_non_linux_launcher(
     monkeypatch: pytest.MonkeyPatch, platform: str
 ) -> None:
-    from fleasion.utils import platform_macos
+    from fleasion.utils.macos import desktop as platform_macos
 
     calls: list[str] = []
 
@@ -258,7 +258,7 @@ def test_follow_uses_selected_non_linux_launcher(
 
 
 def test_macos_launch_failures_never_log_auth_tickets(monkeypatch: pytest.MonkeyPatch) -> None:
-    from fleasion.utils import platform_macos
+    from fleasion.utils.macos import desktop as platform_macos
 
     logs: list[str] = []
 

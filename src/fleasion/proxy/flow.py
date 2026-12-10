@@ -10,7 +10,7 @@ from urllib.parse import urlparse
 from .errors import run_isolated
 
 if TYPE_CHECKING:
-    from fleasion.utils.json_types import JsonValue
+    from fleasion.utils.formats.json_types import JsonValue
 
     from .http.message import Headers
     from .types import ModuleInterceptor

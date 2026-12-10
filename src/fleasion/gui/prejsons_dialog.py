@@ -44,14 +44,14 @@ from PySide6.QtWidgets import (
 
 from fleasion.localization import tr
 from fleasion.utils import CLOG_URL, ORIGINALS_DIR, PREJSONS_DIR, REPLACEMENTS_DIR
-from fleasion.utils.http import http_get
-from fleasion.utils.json_types import (
+from fleasion.utils.formats.json_types import (
     JsonValue,
     as_object_dict,
     as_object_list,
     require_object_dict,
     require_object_list,
 )
+from fleasion.utils.net.http import http_get
 from fleasion.widgets.card import Card
 from fleasion.widgets.spacing import GAP, PANEL_MARGINS, PANEL_PADDING
 from fleasion.widgets.text import style_text

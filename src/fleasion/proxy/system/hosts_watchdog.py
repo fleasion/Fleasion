@@ -20,7 +20,8 @@ import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from fleasion.utils import log_buffer, macos_proxy_helper
+from fleasion.utils import log_buffer
+from fleasion.utils.macos import proxy_helper as macos_proxy_helper
 
 from . import host_os, processes
 

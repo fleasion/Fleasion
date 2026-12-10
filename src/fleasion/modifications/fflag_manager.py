@@ -15,13 +15,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING or sys.platform.startswith('linux'):
-    from fleasion.utils import platform_linux
+    from fleasion.utils.linux import desktop as platform_linux
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
 from fleasion.utils import format_count, log_buffer
-from fleasion.utils.json_types import JsonObject, as_json_object
+from fleasion.utils.formats.json_types import JsonObject, as_json_object
 
 from .stash_paths import resource_stash_dir
 

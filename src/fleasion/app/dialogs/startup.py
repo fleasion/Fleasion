@@ -33,7 +33,8 @@ from fleasion.utils import (
     CONFIG_DIR,
     log_buffer,
 )
-lazy from fleasion.utils import autostart, desktop_integration, platform_linux
+lazy from fleasion.utils.integration import autostart, shortcuts as desktop_integration
+lazy from fleasion.utils.linux import desktop as platform_linux
 
 if TYPE_CHECKING:
     from fleasion.app.tray import SystemTray

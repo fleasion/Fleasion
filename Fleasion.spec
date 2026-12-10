@@ -345,7 +345,7 @@ hiddenimports: list[str] = _runtime_fleasion_modules()
 
 # PyInstaller follows PEP 810 `lazy import` statements like eager ones, but a
 # few modules are still imported by a name built at runtime (translation
-# tables, the platform backend in fleasion.utils.windows). Include every
+# tables). Include every
 # Fleasion runtime module so those stay bundled. Build orchestration and
 # privileged-helper entry points are excluded above
 

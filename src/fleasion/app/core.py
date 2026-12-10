@@ -101,28 +101,24 @@ from fleasion.utils import (
     LOG_FILE,
     get_icon_path,
     log_buffer,
-    macos_rosemary_gate,
     run_in_thread,
     start_update_check,
     time_tracker,
 )
-from fleasion.utils.linux_client_keys import LinuxClientRuntime
-from fleasion.utils.microprofiler import start_microprofiler
-from fleasion.utils.qt_diagnostics import install_qt_message_logging
-from fleasion.utils.yama_ptrace import read_ptrace_scope, set_warning_callback
+from fleasion.utils.linux.client_keys import LinuxClientRuntime
+from fleasion.utils.linux.yama_ptrace import read_ptrace_scope, set_warning_callback
+from fleasion.utils.macos.rosemary import gate as macos_rosemary_gate
+from fleasion.utils.qt.diagnostics import install_qt_message_logging
+from fleasion.utils.windows.microprofiler import start_microprofiler
 from fleasion.widgets.style import ButtonOrderStyle
 lazy from fleasion.app.dialogs.macos_rosemary_notice import show_macos_rosemary_notice
 lazy from fleasion.app.macos_menu_bridge import MacOSMenuBridge
 lazy from fleasion.gui.macos_rosemary_updates import start_rosemary_update_check
 lazy from fleasion.modifications.macos_bootstrapper_bridge import MacBootstrapperBridge
-lazy from fleasion.utils import (
-    linux_proxy_helper,
-    macos_proxy_helper,
-    platform_linux,
-    platform_macos,
-    platform_windows,
-)
-lazy from fleasion.utils.macos_rosemary_memory import shutdown_active_session
+lazy from fleasion.utils.linux import desktop as platform_linux, proxy_helper as linux_proxy_helper
+lazy from fleasion.utils.macos import desktop as platform_macos, proxy_helper as macos_proxy_helper
+lazy from fleasion.utils.macos.rosemary.memory import shutdown_active_session
+lazy from fleasion.utils.windows import desktop as platform_windows
 
 if TYPE_CHECKING:
     from PySide6.QtGui import QSessionManager

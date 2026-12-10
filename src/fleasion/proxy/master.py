@@ -38,7 +38,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from fleasion.config.manager import ConfigManager
-    from fleasion.utils.linux_clients import LinuxClientInstallation
+    from fleasion.utils.linux.client_registry import LinuxClientInstallation
 
     from .types import (
         AutoReplaceRule as AutoReplaceRule,
@@ -56,20 +56,20 @@ from fleasion.utils import (
     format_count,
     is_roblox_running,
     log_buffer,
-    macos_proxy_helper,
-    macos_rosemary_gate,
     run_in_thread,
 )
-from fleasion.utils.certs import (
+from fleasion.utils.formats.json_types import JsonObject, JsonValue, as_object_list, is_object_dict
+from fleasion.utils.linux.client_keys import LinuxClientKey
+from fleasion.utils.macos import proxy_helper as macos_proxy_helper
+from fleasion.utils.macos.rosemary import gate as macos_rosemary_gate
+from fleasion.utils.security.certs import (
     generate_ca,
     generate_host_cert,
     generate_multi_host_cert,
     get_ca_pem,
 )
-from fleasion.utils.json_types import JsonObject, JsonValue, as_object_list, is_object_dict
-from fleasion.utils.linux_client_keys import LinuxClientKey
 lazy from fleasion.gui import json_viewer
-lazy from fleasion.utils import linux_proxy_helper, platform_linux
+lazy from fleasion.utils.linux import desktop as platform_linux, proxy_helper as linux_proxy_helper
 lazy from libfleasion import keyscan
 
 from .addons import (

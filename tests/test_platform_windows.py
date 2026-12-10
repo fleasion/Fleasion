@@ -331,7 +331,7 @@ def _load_platform_windows(
     monkeypatch: pytest.MonkeyPatch, registry_command: str | None = None
 ) -> _PlatformWindowsAdapter:
     source = (
-        Path(__file__).resolve().parents[1] / 'src' / 'fleasion' / 'utils' / 'platform_windows.py'
+        Path(__file__).resolve().parents[1] / 'src' / 'fleasion' / 'utils' / 'windows' / 'desktop.py'
     )
 
     paths = types.ModuleType('fleasion.utils.paths')
@@ -346,7 +346,7 @@ def _load_platform_windows(
     logging = types.ModuleType('fleasion.utils.logging')
     logging.__dict__['log_buffer'] = _NullLogBuffer()
 
-    roblox_dirs = types.ModuleType('fleasion.utils.roblox_dirs')
+    roblox_dirs = types.ModuleType('fleasion.utils.roblox.install_dirs')
     roblox_dirs.__dict__['load_saved_roblox_dirs'] = _returns([])
 
     winreg = types.ModuleType('winreg')
@@ -375,7 +375,7 @@ def _load_platform_windows(
     monkeypatch.setitem(sys.modules, 'fleasion.utils', types.ModuleType('fleasion.utils'))
     monkeypatch.setitem(sys.modules, 'fleasion.utils.paths', paths)
     monkeypatch.setitem(sys.modules, 'fleasion.utils.logging', logging)
-    monkeypatch.setitem(sys.modules, 'fleasion.utils.roblox_dirs', roblox_dirs)
+    monkeypatch.setitem(sys.modules, 'fleasion.utils.roblox.install_dirs', roblox_dirs)
     monkeypatch.setitem(sys.modules, 'winreg', winreg)
 
     module_name = 'fleasion.utils.platform_windows_under_test'
@@ -1994,7 +1994,7 @@ def test_bloxstrap_watcher_runs_under_desktop_token_when_fleasion_is_elevated(
 ) -> None:
     module = _load_platform_windows(monkeypatch)
     bloxstrap = _touch(tmp_path / 'Bloxstrap' / 'Bloxstrap.exe', 3000)
-    module_stub = types.ModuleType('fleasion.utils.bloxstrap_watcher')
+    module_stub = types.ModuleType('fleasion.utils.windows.bloxstrap_watcher')
     events: list[tuple[str, object, object]] = []
 
     def schedule_handoff(_plan: object, _pid: int, **kwargs: object) -> None:
@@ -2006,7 +2006,7 @@ def test_bloxstrap_watcher_runs_under_desktop_token_when_fleasion_is_elevated(
         return True
 
     module_stub.__dict__['schedule_handoff'] = schedule_handoff
-    monkeypatch.setitem(sys.modules, 'fleasion.utils.bloxstrap_watcher', module_stub)
+    monkeypatch.setitem(sys.modules, 'fleasion.utils.windows.bloxstrap_watcher', module_stub)
     monkeypatch.setattr(module.raw, 'schedule_handoff', schedule_handoff, raising=False)
     monkeypatch.setattr(module.raw, '_is_process_elevated', _returns(True))
     monkeypatch.setattr(module.raw, '_launch_with_shell_token', shell_launch)
@@ -2025,7 +2025,7 @@ def test_bloxstrap_watcher_uses_normal_process_launch_without_elevation(
 ) -> None:
     module = _load_platform_windows(monkeypatch)
     bloxstrap = _touch(tmp_path / 'Bloxstrap' / 'Bloxstrap.exe', 3000)
-    module_stub = types.ModuleType('fleasion.utils.bloxstrap_watcher')
+    module_stub = types.ModuleType('fleasion.utils.windows.bloxstrap_watcher')
     launched: list[list[str]] = []
 
     def schedule_handoff(_plan: object, _pid: int, **kwargs: object) -> None:
@@ -2037,7 +2037,7 @@ def test_bloxstrap_watcher_uses_normal_process_launch_without_elevation(
         return SimpleNamespace(pid=999)
 
     module_stub.__dict__['schedule_handoff'] = schedule_handoff
-    monkeypatch.setitem(sys.modules, 'fleasion.utils.bloxstrap_watcher', module_stub)
+    monkeypatch.setitem(sys.modules, 'fleasion.utils.windows.bloxstrap_watcher', module_stub)
     monkeypatch.setattr(module.raw, 'schedule_handoff', schedule_handoff, raising=False)
     monkeypatch.setattr(module.raw, '_is_process_elevated', _returns(False))
     monkeypatch.setattr(module.raw, '_spawn_windows_process', spawn)

@@ -9,8 +9,8 @@ import threading
 
 import pytest
 
-from fleasion.utils import macos_rosemary_diagnostics as diagnostics
-from fleasion.utils import macos_rosemary_memory as memory
+from fleasion.utils.macos.rosemary import diagnostics
+from fleasion.utils.macos.rosemary import memory
 
 
 def test_sanitizer_preserves_crash_reason_without_logging_ticket() -> None:

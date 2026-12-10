@@ -26,7 +26,7 @@ from fleasion.proxy.addons.profile_picture_spoofer import (
 )
 
 if TYPE_CHECKING:
-    from fleasion.utils.json_types import JsonObject
+    from fleasion.utils.formats.json_types import JsonObject
 
 REMOTE = 'https://example.com/me.png'
 AVATAR_URL = 'https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds=5'

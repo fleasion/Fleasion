@@ -25,8 +25,8 @@ import numpy as np
 lazy from PIL import Image
 
 from fleasion.utils import log_buffer
+from fleasion.utils.formats.zstd import ZstdError, zstd_decompress_frame
 from fleasion.utils.paths import APP_CACHE_DIR
-from fleasion.utils.zstd import ZstdError, zstd_decompress_frame
 
 from .ktx_to_png import convert
 from .ktx_to_png.ktx_to_png import KTX2_MAGIC, strip_prefixed_ktx

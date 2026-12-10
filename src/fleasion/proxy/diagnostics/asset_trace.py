@@ -17,7 +17,7 @@ from fleasion.proxy.assets.delivery import (
     is_direct_asset_path,
 )
 from fleasion.utils import log_buffer
-from fleasion.utils.json_types import as_object_list, is_object_dict
+from fleasion.utils.formats.json_types import as_object_list, is_object_dict
 
 if TYPE_CHECKING:
     from fleasion.config.types import ReplacementMaps

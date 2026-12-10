@@ -9,9 +9,9 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from fleasion.utils import mocktail_launch_interceptor as interceptor
-from fleasion.utils import platform_linux
-from fleasion.utils.linux_clients import (
+from fleasion.utils.linux.launch import mocktail_interceptor as interceptor
+from fleasion.utils.linux import desktop as platform_linux
+from fleasion.utils.linux.client_registry import (
     MOCKTAIL_CLIENT,
     LinuxClientInstallation,
     detect_installed_clients,
@@ -228,7 +228,7 @@ def test_mocktail_cache_preserves_auth_payload_and_clientsettings(
 
 
 def test_mocktail_cookie_switch_and_symlink_rejection(tmp_path: Path) -> None:
-    from fleasion.utils.roblox_auth import (
+    from fleasion.utils.roblox.auth import (
         LinuxAuthWriteError,
         MOCKTAIL_LOCAL_AUTH_PROVIDER,
     )

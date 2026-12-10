@@ -12,7 +12,7 @@ from tests.proxy_fakes import linux_session
 from fleasion.proxy.runtime import env_lifecycle as env_lifecycle_module
 from fleasion.proxy.runtime.env_lifecycle import EnvProxyLifecycleController
 from fleasion.config.types import ProxyMode
-from fleasion.utils.linux_client_keys import LinuxClientKey, RosemaryProxyStatus
+from fleasion.utils.linux.client_keys import LinuxClientKey, RosemaryProxyStatus
 from fleasion.proxy.system import host_os
 
 type HealthResult = dict[str, object]

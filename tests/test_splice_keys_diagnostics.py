@@ -9,7 +9,7 @@ import pytest
 
 from fleasion.proxy.transport import splice_keys as keys
 from fleasion.proxy.transport.splice_keys import KeyProvider
-from fleasion.utils.linux_client_keys import LinuxClientKey
+from fleasion.utils.linux.client_keys import LinuxClientKey
 
 
 def test_slow_tls_key_diagnostics_separate_queue_and_scan_time(

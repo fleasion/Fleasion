@@ -205,7 +205,7 @@ def test_x11_config_menus_keep_matching_native_visual_after_repeated_theme_chang
     if QApplication.platformName() != 'xcb':
         pytest.skip('Native popup visuals require the xcb platform')
 
-    from fleasion.utils.gui_work import GuiWork
+    from fleasion.utils.qt.gui_work import GuiWork
 
     def skip_preload(_self: GuiWork, _work: object) -> None:
         return

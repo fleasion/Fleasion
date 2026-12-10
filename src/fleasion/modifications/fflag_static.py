@@ -34,10 +34,10 @@ from fleasion.modifications.fflag_pe import (
     inspect_pe,
 )
 from fleasion.modifications.fflag_x86_initializers import extract_x86_compiled_initializers
-from fleasion.utils.json_types import as_object_dict, as_object_list
-from fleasion.utils.linux_client_keys import LinuxClientKey, LinuxClientRuntime
+from fleasion.utils.formats.json_types import as_object_dict, as_object_list
+from fleasion.utils.linux.client_keys import LinuxClientKey, LinuxClientRuntime
 from fleasion.utils.paths import CONFIG_DIR, LOCAL_APPDATA
-lazy from fleasion.utils import platform_linux
+lazy from fleasion.utils.linux import desktop as platform_linux
 
 if TYPE_CHECKING:
     from collections.abc import Mapping

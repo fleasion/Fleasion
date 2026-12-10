@@ -1,6 +1,6 @@
 import pytest
 
-from fleasion.utils.json_types import (
+from fleasion.utils.formats.json_types import (
     as_json_array,
     as_json_object,
     as_object_dict,

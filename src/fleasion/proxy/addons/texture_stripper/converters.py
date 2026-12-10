@@ -11,7 +11,7 @@ lazy import xml.etree.ElementTree as ET  # ruff: ignore[suspicious-xml-etree-imp
 
 lazy from defusedxml.ElementTree import fromstring as defused_fromstring
 
-from fleasion.utils.rig import Rig
+from fleasion.utils.animation.rig import Rig
 lazy from fleasion.cache.tools import orm_compositor, rgba_ktx2
 lazy from fleasion.cache.tools.image_to_ktx2 import converter as image_to_ktx2
 lazy from fleasion.cache.tools.solidmodel_converter import (
@@ -22,8 +22,8 @@ lazy from fleasion.cache.tools.solidmodel_converter import (
 )
 lazy from fleasion.cache.tools.solidmodel_converter.rbxm import serializer
 lazy from fleasion.cache.tools.solidmodel_converter.rbxm.types import PropertyFormat, RbxProperty
-lazy from fleasion.utils import anim_converter, r15_to_r6, rig_data
-lazy from fleasion.utils.zstd import zstd_decompress_frame
+lazy from fleasion.utils.animation import converter as anim_converter, r15_to_r6, rig_data
+lazy from fleasion.utils.formats.zstd import zstd_decompress_frame
 
 from .boundary import dynamic_boundary
 
@@ -31,7 +31,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from fleasion.cache.tools.solidmodel_converter.rbxm.types import RbxDocument
-    from fleasion.utils.r15_to_r6 import JointMap, PartMap
+    from fleasion.utils.animation.r15_to_r6 import JointMap, PartMap
 
 type MipmapMode = Literal['color', 'normal', 'linear']
 

@@ -31,11 +31,13 @@ lazy from cryptography.x509 import load_pem_x509_certificate
 lazy from cryptography.x509.oid import NameOID
 
 from fleasion.proxy.startup import proxy_certs
-from fleasion.utils import format_count, log_buffer, macos_proxy_helper
-from fleasion.utils.certs import get_ca_pem
-from fleasion.utils.json_types import as_object_list, is_object_dict
-from fleasion.utils.linux_client_keys import LinuxClientKey
-lazy from fleasion.utils import platform_linux, platform_macos
+from fleasion.utils import format_count, log_buffer
+from fleasion.utils.formats.json_types import as_object_list, is_object_dict
+from fleasion.utils.linux.client_keys import LinuxClientKey
+from fleasion.utils.macos import proxy_helper as macos_proxy_helper
+from fleasion.utils.security.certs import get_ca_pem
+lazy from fleasion.utils.linux import desktop as platform_linux
+lazy from fleasion.utils.macos import desktop as platform_macos
 
 from . import host_os, roblox_installs
 

@@ -10,8 +10,8 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from fleasion.utils import macos_rosemary_installer as installer
-from fleasion.utils import macos_rosemary_updates as updates
+from fleasion.utils.macos.rosemary import installer
+from fleasion.utils.macos.rosemary import updates
 
 if TYPE_CHECKING:
     from pathlib import Path

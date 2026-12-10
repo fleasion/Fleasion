@@ -20,7 +20,12 @@ from fleasion.utils import (
     log_buffer,
 )
 lazy from fleasion.proxy.system import hosts_file
-lazy from fleasion.utils import autostart, linux_proxy_helper, windows_firewall, windows_permissions
+lazy from fleasion.utils.integration import autostart
+lazy from fleasion.utils.linux import proxy_helper as linux_proxy_helper
+lazy from fleasion.utils.windows import (
+    firewall as windows_firewall,
+    permissions as windows_permissions,
+)
 
 if TYPE_CHECKING:
     from PySide6.QtWidgets import (

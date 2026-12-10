@@ -46,8 +46,8 @@ from fleasion.cache.preview_loaders import (
 )
 from fleasion.cache.rbxm_preview import RbxmPreviewWidget, is_rbx_model_data
 from fleasion.localization import tr, tr_count
-from fleasion.utils.clipboard import copy_pixmap_to_clipboard
-from fleasion.utils.json_types import JsonValue, require_object_dict, require_object_list
+from fleasion.utils.formats.json_types import JsonValue, require_object_dict, require_object_list
+from fleasion.utils.qt.clipboard import copy_pixmap_to_clipboard
 from fleasion.widgets.image_preview import ImagePreviewLabel
 from fleasion.widgets.spacing import GAP, PANEL_MARGINS
 from fleasion.widgets.text import style_text
@@ -61,7 +61,7 @@ lazy from fleasion.proxy.addons.cache_scraper import (
     CREATOR_GAME_PAGE_LIMITS,
     creator_game_base_paths,
 )
-lazy from fleasion.utils import roblox_auth
+lazy from fleasion.utils.roblox import auth as roblox_auth
 
 if TYPE_CHECKING:
     from fleasion.config.manager import ConfigManager

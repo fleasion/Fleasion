@@ -15,10 +15,13 @@ from defusedxml import ElementTree as DefusedElementTree
 lazy import requests
 
 from fleasion.utils import CONFIG_DIR, log_buffer
-from fleasion.utils.asset_types import ASSET_TYPES
-from fleasion.utils.roblox_auth import get_roblosecurity
-lazy from fleasion.utils.anim_converter import rbxm_to_rbxmx
-lazy from fleasion.utils.r15_to_r6 import curve_anim_to_keyframe_xml, keyframe_to_curve_anim
+from fleasion.utils.roblox.asset_types import ASSET_TYPES
+from fleasion.utils.roblox.auth import get_roblosecurity
+lazy from fleasion.utils.animation.converter import rbxm_to_rbxmx
+lazy from fleasion.utils.animation.r15_to_r6 import (
+    curve_anim_to_keyframe_xml,
+    keyframe_to_curve_anim,
+)
 
 from . import mesh_processing
 from .roblox_document import (

@@ -18,7 +18,7 @@ from fleasion.proxy.server import FleasionProxy
 from fleasion.proxy.startup import self_tests
 from fleasion.proxy.system import host_os, roblox_ca, roblox_installs
 from fleasion.proxy.transport.upstream import UpstreamEndpoint
-from fleasion.utils.linux_client_keys import LinuxClientKey
+from fleasion.utils.linux.client_keys import LinuxClientKey
 
 if TYPE_CHECKING:
     from fleasion.proxy.addons.cache_scraper import CacheScraper
@@ -29,7 +29,7 @@ def test_direct_hosts_splice_probe_requires_upstream_tls_handshake(tmp_path: Pat
     """Hosts mode must not report ready based on its bare TCP listener alone."""
     import ssl
 
-    from fleasion.utils.certs import generate_ca, generate_host_cert
+    from fleasion.utils.security.certs import generate_ca, generate_host_cert
 
     host = 'gamejoin.roblox.com'
 

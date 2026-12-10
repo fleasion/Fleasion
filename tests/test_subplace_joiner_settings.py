@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
 from fleasion.gui import subplace_joiner_tab
-from fleasion.utils.verified_direct_https import VerifiedDirectHTTPSAdapter
+from fleasion.utils.net.verified_direct_https import VerifiedDirectHTTPSAdapter
 from fleasion.config.types import ProxyMode
 
 if TYPE_CHECKING:

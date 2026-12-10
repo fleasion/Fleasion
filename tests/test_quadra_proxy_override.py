@@ -10,14 +10,15 @@ from typing import cast
 
 import pytest
 
-from fleasion.utils import platform_linux, quadra_proxy_override
-from fleasion.utils.linux_clients import (
+from fleasion.utils.linux import desktop as platform_linux
+from fleasion.utils.linux.clients import quadra_proxy_override
+from fleasion.utils.linux.client_registry import (
     ROSEMARY_CLIENT,
     LinuxClientInstallation,
     detect_installed_clients,
     rosemary_guest_home,
 )
-from fleasion.utils.linux_client_keys import LinuxClientKey
+from fleasion.utils.linux.client_keys import LinuxClientKey
 
 PROXY_A = 'http://127.0.0.1:58443'
 PROXY_B = 'http://127.0.0.1:58444'
@@ -191,7 +192,7 @@ def test_quadra_auto_detection_and_handler(
     def find_launcher(name: str) -> str | None:
         return '/usr/bin/gtk-launch' if name == 'gtk-launch' else None
 
-    monkeypatch.setattr('fleasion.utils.linux_clients.shutil.which', find_launcher)
+    monkeypatch.setattr('fleasion.utils.linux.client_registry.shutil.which', find_launcher)
     proc = tmp_path / 'proc'
     proc.mkdir()
     installed = detect_installed_clients(
@@ -289,7 +290,7 @@ def test_quadra_launch_uses_launcher_not_raw_rosemary(
         assert environment is None or isinstance(environment, dict)
         launches.append((command, cast('dict[str, str] | None', environment)))
 
-    monkeypatch.setattr('fleasion.utils.linux_clients.shutil.which', find_launcher)
+    monkeypatch.setattr('fleasion.utils.linux.client_registry.shutil.which', find_launcher)
     monkeypatch.setattr(platform_linux, 'get_selected_linux_client_installation', lambda: installation)
     monkeypatch.setattr(platform_linux, '_standard_user_popen', record_launch)
     monkeypatch.setattr(platform_linux, '_active_rosemary_proxy_url', PROXY_A)

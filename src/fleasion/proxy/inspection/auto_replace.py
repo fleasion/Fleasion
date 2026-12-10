@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 
     from fleasion.proxy.http.message import Headers
     from fleasion.proxy.types import AutoReplaceRule
-    from fleasion.utils.json_types import JsonValue
+    from fleasion.utils.formats.json_types import JsonValue
 
 type _JsonPathTarget = tuple[list[JsonValue], int] | tuple[dict[str, JsonValue], str]
 

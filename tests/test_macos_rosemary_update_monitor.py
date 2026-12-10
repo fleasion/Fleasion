@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from fleasion.utils import macos_rosemary_update_monitor as monitor
+from fleasion.utils.macos.rosemary import update_monitor as monitor
 
 if TYPE_CHECKING:
     from pathlib import Path

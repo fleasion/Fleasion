@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, NotRequired, Protocol, Self, TypedDict, cast
 
 import pytest
 
-from fleasion.utils import autostart
+from fleasion.utils.integration import autostart
 from fleasion.config.types import ProxyMode
 
 if TYPE_CHECKING:

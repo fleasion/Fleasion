@@ -26,14 +26,14 @@ from fleasion.appearance import (
     clamp_opacity,
     color_mode,
 )
-from fleasion.utils import macos_rosemary_gate
-from fleasion.utils.asset_types import ASSET_TYPE_IDS_BY_NAME
-from fleasion.utils.json_types import JsonObject, JsonValue, as_json_object, is_json_value
-from fleasion.utils.linux_client_keys import LinuxClientKey
+from fleasion.config.replacement_filters import FilteredRoute, ReplacementFilter
+from fleasion.utils.formats.json_types import JsonObject, JsonValue, as_json_object, is_json_value
+from fleasion.utils.linux.client_keys import LinuxClientKey
+from fleasion.utils.macos.rosemary import gate as macos_rosemary_gate
 from fleasion.utils.paths import CONFIG_DIR, CONFIG_FILE, CONFIGS_FOLDER
-from fleasion.utils.replacement_filters import FilteredRoute, ReplacementFilter
+from fleasion.utils.roblox.asset_types import ASSET_TYPE_IDS_BY_NAME
 lazy from fleasion.localization import normalize_language
-lazy from fleasion.utils import linux_clients
+lazy from fleasion.utils.linux import client_registry as linux_clients
 
 from .types import ProxyMode, ReplacementMode, UpstreamMode
 from .values import bool_value, int_value, parse_int, str_value, string_list

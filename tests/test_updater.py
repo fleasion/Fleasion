@@ -6,10 +6,10 @@ import pytest
 import requests
 from packaging.version import Version
 
-from fleasion.utils import update_resolver
+from fleasion.utils.updates import resolver as update_resolver
 from fleasion.utils.metadata import APP_REPO
-from fleasion.utils.update_resolver import ReleaseCandidate, UpdateResolver
-from fleasion.utils.updater import QtUpdateChecker
+from fleasion.utils.updates.resolver import ReleaseCandidate, UpdateResolver
+from fleasion.utils.updates.checker import QtUpdateChecker
 
 
 def _worker(checker: QtUpdateChecker) -> None:

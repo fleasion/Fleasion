@@ -19,7 +19,7 @@ from fleasion.utils import (
 )
 
 if sys.platform.startswith('linux'):
-    from fleasion.utils import platform_linux
+    from fleasion.utils.linux import desktop as platform_linux
 else:
     platform_linux = None
 

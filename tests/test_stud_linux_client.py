@@ -5,8 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from fleasion.utils import platform_linux
-from fleasion.utils.linux_clients import (
+from fleasion.utils.linux import desktop as platform_linux
+from fleasion.utils.linux.client_registry import (
     ROSEMARY_CLIENT,
     LinuxClientInstallation,
     RosemarySession,
@@ -14,12 +14,12 @@ from fleasion.utils.linux_clients import (
     read_rosemary_session,
     rosemary_guest_home,
 )
-from fleasion.utils.rosemary_launch_interceptor import (
+from fleasion.utils.linux.launch.rosemary_interceptor import (
     RosemaryLaunchInterceptor,
     capture_rosemary_launch,
     replay_rosemary_launch,
 )
-from fleasion.utils.stud_linux import STUD_APP_ID, StudSource, stud_data_root_for_bundle
+from fleasion.utils.linux.clients.stud import STUD_APP_ID, StudSource, stud_data_root_for_bundle
 
 if TYPE_CHECKING:
     import pytest
@@ -260,7 +260,7 @@ def test_stud_is_never_automatically_replayed(
         replayed.append(501)
         return True
 
-    monkeypatch.setattr('fleasion.utils.rosemary_launch_interceptor.replay_rosemary_launch', record_replay)
+    monkeypatch.setattr('fleasion.utils.linux.launch.rosemary_interceptor.replay_rosemary_launch', record_replay)
     watcher = RosemaryLaunchInterceptor(
         is_armed=lambda: True, proxy_url=lambda: PROXY,
         proxy_environment=lambda: {'https_proxy': PROXY}, proc_root=proc,

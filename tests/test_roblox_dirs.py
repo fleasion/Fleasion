@@ -5,7 +5,7 @@ from typing import cast
 
 import pytest
 
-from fleasion.utils import roblox_dirs
+from fleasion.utils.roblox import install_dirs as roblox_dirs
 
 
 def _normalise_roblox_dir(value: str | Path) -> Path | None:

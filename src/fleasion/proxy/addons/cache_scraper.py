@@ -44,16 +44,16 @@ from fleasion.proxy.assets.texpack_slots import (
     request_slot_map,
 )
 from fleasion.utils import format_count, log_buffer
-from fleasion.utils.asset_types import ASSET_TYPE_IDS_BY_NAME
-from fleasion.utils.json_types import (
+from fleasion.utils.formats.json_types import (
     ObjectDict,
     is_object_list,
     require_object_dict,
     require_object_list,
 )
-from fleasion.utils.zstd import ZstdError, zstd_decompress_frame
+from fleasion.utils.formats.zstd import ZstdError, zstd_decompress_frame
+from fleasion.utils.roblox.asset_types import ASSET_TYPE_IDS_BY_NAME
 lazy from fleasion.cache.tools import ktx_to_png
-lazy from fleasion.utils import roblox_auth
+lazy from fleasion.utils.roblox import auth as roblox_auth
 
 try:
     import orjson
@@ -199,7 +199,7 @@ if TYPE_CHECKING:
         CacheManager,
     )
     from fleasion.proxy.transport.upstream import HttpProxyConfig
-    from fleasion.utils.json_types import JsonArray
+    from fleasion.utils.formats.json_types import JsonArray
 
 
 def _int_value(value: object) -> int:

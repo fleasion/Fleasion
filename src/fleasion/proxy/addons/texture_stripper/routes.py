@@ -16,13 +16,13 @@ from typing import TYPE_CHECKING, Final, Literal
 from weakref import WeakSet
 
 from fleasion.utils import log_buffer
-from fleasion.utils.rig import Rig
+from fleasion.utils.animation.rig import Rig
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
-    from fleasion.utils.json_types import JsonValue
-    from fleasion.utils.replacement_filters import FilteredRoute
+    from fleasion.config.replacement_filters import FilteredRoute
+    from fleasion.utils.formats.json_types import JsonValue
 
 
 class RouteAction(StrEnum):

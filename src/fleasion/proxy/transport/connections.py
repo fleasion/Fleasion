@@ -12,7 +12,8 @@ from fleasion.proxy.http.reader import read_head
 from fleasion.proxy.roblox_hosts import INTERCEPT_HOSTS
 from fleasion.proxy.system import host_os
 from fleasion.proxy.transport.splice import SpliceConnection, read_client_hello, read_record
-from fleasion.utils import is_roblox_running, log_buffer, macos_rosemary_gate
+from fleasion.utils import is_roblox_running, log_buffer
+from fleasion.utils.macos.rosemary import gate as macos_rosemary_gate
 
 from .tunnel import serve_tunnel
 

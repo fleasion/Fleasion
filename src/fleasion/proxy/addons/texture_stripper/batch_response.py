@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 from fleasion.proxy.assets.delivery import batch_response_locations
 from fleasion.proxy.assets.texpack_slots import normalize_asset_id
 from fleasion.utils import log_buffer
-from fleasion.utils.json_types import as_json_object
+from fleasion.utils.formats.json_types import as_json_object
 
 from . import entries, textures
 from .routes import RouteAction
@@ -24,7 +24,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from fleasion.proxy.assets.texpack_slots import AssetKey
-    from fleasion.utils.json_types import JsonArray, JsonObject
+    from fleasion.utils.formats.json_types import JsonArray, JsonObject
 
     from .routes import RouteTable
     from .stripper import TextureStripper

@@ -6,8 +6,8 @@ import json
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from fleasion.utils import platform_linux
-from fleasion.utils.linux_clients import (
+from fleasion.utils.linux import desktop as platform_linux
+from fleasion.utils.linux.client_registry import (
     ROSEMARY_CLIENT,
     LinuxClientInstallation,
     rosemary_guest_home,
@@ -171,7 +171,7 @@ def test_rosemary_studio_pid_detection_excludes_other_rosemary_apps(tmp_path: Pa
 def test_rosemary_configured_prefix_is_shared_by_cache_and_cookie_discovery(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from fleasion.utils.roblox_auth import ROSEMARY_LOCAL_AUTH_PROVIDER
+    from fleasion.utils.roblox.auth import ROSEMARY_LOCAL_AUTH_PROVIDER
 
     installation = _prepare(tmp_path, monkeypatch)
     prefix = tmp_path / 'manually-installed-rosemary-prefix'

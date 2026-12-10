@@ -6,8 +6,8 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from fleasion.utils import platform_linux
-from fleasion.utils.linux_clients import (
+from fleasion.utils.linux import desktop as platform_linux
+from fleasion.utils.linux.client_registry import (
     ROSEMARY_CLIENT,
     SOBER_CLIENT,
     LinuxClientInstallation,
@@ -16,7 +16,7 @@ from fleasion.utils.linux_clients import (
     running_rosemary_players,
     select_linux_client,
 )
-from fleasion.utils.linux_client_keys import LinuxClientKey
+from fleasion.utils.linux.client_keys import LinuxClientKey
 
 if TYPE_CHECKING:
     import pytest
@@ -207,7 +207,7 @@ def test_rosemary_stale_nutmeg_proxy_override_is_restored_on_recovery(
     monkeypatch.setattr(platform_linux, 'NUTMEG_CONFIG_PATH', config_path)
     monkeypatch.setattr(platform_linux, 'NUTMEG_PROXY_OVERRIDE_STATE', state_path)
     monkeypatch.setattr(platform_linux, '_active_linux_proxy_client_key', None)
-    from fleasion.utils import nutmeg_proxy_override
+    from fleasion.utils.linux.clients import nutmeg_proxy_override
 
     assert nutmeg_proxy_override.arm('http://127.0.0.1:58443', config_path, state_path)
     assert json.loads(config_path.read_text(encoding='utf-8'))['extra_env']['HTTPS_PROXY']
@@ -227,7 +227,7 @@ def test_nutmeg_desktop_launch_routes_uri_and_bypasses_bootstrap(
         bundle,
         desktop_launcher=True,
     )
-    monkeypatch.setattr('fleasion.utils.linux_clients.shutil.which', lambda name: '/usr/bin/gtk-launch' if name == 'gtk-launch' else None)
+    monkeypatch.setattr('fleasion.utils.linux.client_registry.shutil.which', lambda name: '/usr/bin/gtk-launch' if name == 'gtk-launch' else None)
     assert installation.launch_command('roblox-player:synthetic') == [
         '/usr/bin/gtk-launch', 'io.github.frolleks.Nutmeg', 'roblox-player:synthetic',
     ]
@@ -303,7 +303,7 @@ def test_rosemary_env_proxy_launch_avoids_gtk_dbus_and_keeps_clientsettings_rout
         binary, bundle, desktop_launcher=True,
     )
     monkeypatch.setattr(
-        'fleasion.utils.linux_clients.shutil.which',
+        'fleasion.utils.linux.client_registry.shutil.which',
         lambda name: '/usr/bin/gtk-launch' if name == 'gtk-launch' else None,
     )
     monkeypatch.setattr(

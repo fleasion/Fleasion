@@ -17,7 +17,7 @@ from PySide6.QtWidgets import QApplication, QDialogButtonBox, QProgressBar, QWid
 
 from fleasion.gui import macos_rosemary_launch
 from fleasion.gui.macos_rosemary_dialogs import RosemaryLaunchProgressDialog
-from fleasion.utils import macos_rosemary_gate
+from fleasion.utils.macos.rosemary import gate as macos_rosemary_gate
 
 if TYPE_CHECKING:
     from fleasion.config.manager import ConfigManager

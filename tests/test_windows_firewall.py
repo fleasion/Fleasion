@@ -4,7 +4,7 @@ from typing import cast
 
 import pytest
 
-from fleasion.utils import windows_firewall
+from fleasion.utils.windows import firewall as windows_firewall
 
 
 def _is_admin() -> bool:

@@ -648,15 +648,15 @@ def test_fast_flags_write_to_sober_config(tmp_path: Path, monkeypatch: pytest.Mo
 
     monkeypatch.setattr(fflag_manager.sys, 'platform', 'linux')
     monkeypatch.setattr(
-        'fleasion.utils.platform_linux.SOBER_ASSET_OVERLAY_DIR',
+        'fleasion.utils.linux.desktop.SOBER_ASSET_OVERLAY_DIR',
         overlay,
     )
     monkeypatch.setattr(
-        'fleasion.utils.platform_linux.SOBER_LEGACY_EXE_DIR',
+        'fleasion.utils.linux.desktop.SOBER_LEGACY_EXE_DIR',
         sober_root / 'data' / 'sober' / 'exe',
     )
     monkeypatch.setattr(
-        'fleasion.utils.platform_linux.SOBER_CONFIG_FILE',
+        'fleasion.utils.linux.desktop.SOBER_CONFIG_FILE',
         config_path,
     )
 

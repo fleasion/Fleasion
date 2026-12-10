@@ -13,7 +13,7 @@ from fleasion.modifications.fflag_elf_thunks import (
     extract_x86_registration_thunks,
 )
 from fleasion.modifications.fflag_static import ClientBinary, scan_binary
-from fleasion.utils.linux_clients import (
+from fleasion.utils.linux.client_registry import (
     CORDIAL_CLIENT,
     MOCKTAIL_CLIENT,
     NIGHTCAP_CLIENT,
@@ -236,7 +236,7 @@ def test_platform_detects_native_android_client_payload(
         return installation
 
     monkeypatch.setattr(
-        'fleasion.utils.platform_linux.get_selected_linux_client_installation',
+        'fleasion.utils.linux.desktop.get_selected_linux_client_installation',
         selected_installation,
     )
     detected = fflag_static._detect_linux_binary()  # pyright: ignore[reportPrivateUsage]

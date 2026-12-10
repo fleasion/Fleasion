@@ -21,6 +21,7 @@ from fleasion.config.manager import (
     TEXTUREPACK_TYPE_KEY,
     VIRTUAL_ANIMATION_KEYS,
 )
+from fleasion.config.replacement_filters import choose_route
 from fleasion.config.types import ReplacementMode
 from fleasion.proxy.addons.profile_picture_spoofer import lookup_local_image
 from fleasion.proxy.assets.delivery import (
@@ -30,10 +31,10 @@ from fleasion.proxy.assets.delivery import (
 )
 from fleasion.proxy.assets.prewarm import filter_prewarm_stream
 from fleasion.proxy.assets.texpack_slots import request_slot_map
-from fleasion.utils import fast_json, format_count, log_buffer
-from fleasion.utils.asset_types import ASSET_TYPE_IDS_BY_NAME
-from fleasion.utils.json_types import as_json_object
-from fleasion.utils.replacement_filters import choose_route
+from fleasion.utils import format_count, log_buffer
+from fleasion.utils.formats import fast_json
+from fleasion.utils.formats.json_types import as_json_object
+from fleasion.utils.roblox.asset_types import ASSET_TYPE_IDS_BY_NAME
 
 from . import meshes, textures
 from .animations import AnimationRigs
@@ -55,11 +56,11 @@ from .synthetic import (
 
 if TYPE_CHECKING:
     from fleasion.config.manager import ConfigManager
+    from fleasion.config.replacement_filters import FilteredRoute
     from fleasion.config.types import ReplacementMaps
     from fleasion.proxy.assets.prewarm import PrewarmAsset
     from fleasion.proxy.assets.texpack_slots import AssetKey
-    from fleasion.utils.json_types import JsonArray, JsonObject
-    from fleasion.utils.replacement_filters import FilteredRoute
+    from fleasion.utils.formats.json_types import JsonArray, JsonObject
 
     from .routes import CdnMatch, FilteredRoutes, PendingValue
     from .scraper import CacheManagerLike, CacheScraperLike

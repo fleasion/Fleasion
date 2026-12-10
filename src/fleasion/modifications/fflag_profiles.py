@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 from fleasion.proxy.addons.custom_fflags import normalize_custom_fflags
-from fleasion.utils.json_types import as_object_dict
+from fleasion.utils.formats.json_types import as_object_dict
 from fleasion.utils.paths import FASTFLAG_PROFILES_FOLDER
 
 

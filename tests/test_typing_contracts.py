@@ -12,7 +12,7 @@ from fleasion.config.values import bool_value, int_value, parse_int, str_value, 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from fleasion.utils.json_types import JsonValue
+    from fleasion.utils.formats.json_types import JsonValue
 
 
 @pytest.mark.parametrize('value', ['false', 1, [], {}])

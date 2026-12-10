@@ -18,8 +18,8 @@ from fleasion.proxy.http.responses import local_response, redirect_response
 from fleasion.proxy.roblox_hosts import CDN_HOSTS
 from fleasion.proxy.session.exchange import Verdict
 from fleasion.utils import log_buffer
-from fleasion.utils.rig import Rig
-lazy from fleasion.utils import anim_converter
+from fleasion.utils.animation.rig import Rig
+lazy from fleasion.utils.animation import converter as anim_converter
 
 from .base import SessionFeature
 

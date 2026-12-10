@@ -15,7 +15,7 @@ from fleasion.gui.glass.state import MAX_OPACITY, MIN_OPACITY, GlassState
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from fleasion.utils.json_types import JsonObject
+    from fleasion.utils.formats.json_types import JsonObject
 
 
 class _FakeConfig:

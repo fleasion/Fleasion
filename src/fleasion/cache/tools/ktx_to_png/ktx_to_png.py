@@ -31,7 +31,7 @@ lazy import numpy as np
 lazy from PIL import Image
 
 from fleasion.cache.tools.rgba_ktx2 import read_rgba8_ktx2
-lazy from fleasion.utils.zstd import ZstdError, zstd_decompress_frame
+lazy from fleasion.utils.formats.zstd import ZstdError, zstd_decompress_frame
 
 logger = logging.getLogger(__name__)
 

@@ -8,7 +8,7 @@ from PySide6.QtCore import QEvent, Qt
 from PySide6.QtWidgets import QLabel, QMenu, QSizePolicy
 
 from fleasion.localization import tr
-from fleasion.utils.clipboard import copy_pixmap_to_clipboard
+from fleasion.utils.qt.clipboard import copy_pixmap_to_clipboard
 
 if TYPE_CHECKING:
     from PySide6.QtGui import QContextMenuEvent, QPixmap, QResizeEvent

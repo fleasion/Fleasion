@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from fleasion.proxy.transport.splice_keys import KeyProvider
-from fleasion.utils.linux_client_keys import LinuxClientKey
+from fleasion.utils.linux.client_keys import LinuxClientKey
 
 if TYPE_CHECKING:
     from pathlib import Path

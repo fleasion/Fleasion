@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from fleasion.cache.cache_manager import CacheManager
 from fleasion.config.manager import ASSET_TYPE_NAMES
-from fleasion.utils.asset_types import ASSET_TYPES
+from fleasion.utils.roblox.asset_types import ASSET_TYPES
 
 
 def test_localization_translation_type_60_is_recognized_by_all_consumers() -> None:

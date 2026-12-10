@@ -22,7 +22,7 @@ from fleasion.gui import replacer_config
 from fleasion.gui.conflicts import find_conflicts
 from fleasion.gui.glass import surface, wallpaper
 from fleasion.localization import tr
-from fleasion.utils.json_types import JsonValue
+from fleasion.utils.formats.json_types import JsonValue
 
 
 @pytest.fixture

@@ -36,7 +36,7 @@ from fleasion.config.manager import (
 )
 from fleasion.config.types import ReplacementMode as Mode
 from fleasion.localization import tr
-from fleasion.utils.rig import VIRTUAL_ANIMATION_RIGS, Rig
+from fleasion.utils.animation.rig import VIRTUAL_ANIMATION_RIGS, Rig
 from fleasion.widgets.state_motion import HOVER, level
 from fleasion.widgets.text import tone_color
 
@@ -46,7 +46,7 @@ if TYPE_CHECKING:
     from PySide6.QtGui import QPaintEvent
 
     from fleasion.config.types import ReplacementsSignature as Signature
-    from fleasion.utils.json_types import JsonObject as Rule
+    from fleasion.utils.formats.json_types import JsonObject as Rule
 
 _RANK: Final[dict[Mode, int]] = {Mode.REMOVE: 0, Mode.ID: 1, Mode.CDN: 2, Mode.LOCAL: 3}
 _REFRESH_MS: Final = 1500

@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Final, Literal, Protocol, overload
 
 from fleasion.utils import APP_CACHE_DIR, log_buffer
-from fleasion.utils.http import http_download_to
+from fleasion.utils.net.http import http_download_to
 
 from .boundary import dynamic_boundary
 

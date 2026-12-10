@@ -208,7 +208,7 @@ jobs:
           }
           $listing = uv run pyi-archive_viewer -r -b -l $exe.FullName | Out-String
           foreach ($requiredModule in @(
-            'fleasion.utils.qt_diagnostics',
+            'fleasion.utils.qt.diagnostics',
             'fleasion.cache.obj_viewer',
             'fleasion.cache.animation_viewer',
             'libfleasion',
@@ -287,7 +287,7 @@ jobs:
         run: |
           archive_listing="$(uv run pyi-archive_viewer -r -b -l dist/Fleasion-v*-Linux)"
           for required_module in \
-            fleasion.utils.qt_diagnostics \
+            fleasion.utils.qt.diagnostics \
             libfleasion \
             libfleasion.spring \
             soundfile \

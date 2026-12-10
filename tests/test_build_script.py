@@ -43,8 +43,8 @@ def test_qt_diagnostics_remains_statically_imported_for_frozen_startup() -> None
     root = Path(__file__).resolve().parents[1]
     app_source = (root / 'src/fleasion/app/core.py').read_text(encoding='utf-8')
 
-    assert 'from fleasion.utils.qt_diagnostics import install_qt_message_logging' in app_source
-    assert "import_module('fleasion.utils.qt_diagnostics'" not in app_source
+    assert 'from fleasion.utils.qt.diagnostics import install_qt_message_logging' in app_source
+    assert "import_module('fleasion.utils.qt.diagnostics'" not in app_source
 
 
 def test_packaging_collects_all_fleasion_runtime_modules() -> None:
@@ -222,7 +222,7 @@ def test_linux_runtime_archive_check_recurses_into_pyz() -> None:
 
     assert 'pyi-archive_viewer -r -b -l dist/Fleasion-v*-Linux' in linux_check
     for required_module in (
-        'fleasion.utils.qt_diagnostics',
+        'fleasion.utils.qt.diagnostics',
         'soundfile',
         'sounddevice',
         'cryptography.fernet',

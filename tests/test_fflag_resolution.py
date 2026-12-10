@@ -13,7 +13,7 @@ from fleasion.proxy.addons.custom_fflags import (
     DYNAMIC_VARIABLE_RELOAD_INTERVAL_FLAG,
     CustomFFlagModifier,
 )
-from fleasion.utils.fflag_resolution import (
+from fleasion.utils.roblox.fflag_resolution import (
     CLIENT_FFLAG_PREFIXES,
     expand_unprefixed_fflags,
     full_prefix,
@@ -78,7 +78,7 @@ def test_known_names_read_only_current_browser_cache(tmp_path: Path) -> None:
 
 
 def test_proxy_expands_unprefixed_flags_only_on_delivery(monkeypatch: pytest.MonkeyPatch) -> None:
-    from fleasion.utils import fflag_resolution
+    from fleasion.utils.roblox import fflag_resolution
 
     monkeypatch.setattr(
         fflag_resolution,

@@ -793,8 +793,8 @@ def test_nightcap_and_cordial_binary_discovery_tracks_the_selected_client(
 ) -> None:
     from dataclasses import replace  # noqa: PLC0415
 
-    from fleasion.utils import platform_linux  # noqa: PLC0415
-    from fleasion.utils.linux_clients import (  # noqa: PLC0415
+    from fleasion.utils.linux import desktop as platform_linux  # noqa: PLC0415
+    from fleasion.utils.linux.client_registry import (  # noqa: PLC0415
         CORDIAL_CLIENT, NIGHTCAP_CLIENT, LinuxClientInstallation,
     )
 

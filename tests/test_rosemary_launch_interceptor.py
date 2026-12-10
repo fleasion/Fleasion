@@ -7,8 +7,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
-from fleasion.utils import rosemary_launch_interceptor as interceptor
-from fleasion.utils.linux_clients import RosemarySession
+from fleasion.utils.linux.launch import rosemary_interceptor as interceptor
+from fleasion.utils.linux.client_registry import RosemarySession
 
 if TYPE_CHECKING:
     import pytest

@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, cast
 
 import pytest
 
-from fleasion.utils import macos_rosemary_launcher as launcher
+from fleasion.utils.macos.rosemary import launcher
 from fleasion.config.types import ProxyMode
 
 if TYPE_CHECKING:
@@ -34,7 +34,7 @@ def _installed_app(root: Path) -> Path:
 def test_managed_process_observes_update_event_from_new_log(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    from fleasion.utils.macos_rosemary_update_monitor import PlayerLogProbe
+    from fleasion.utils.macos.rosemary.update_monitor import PlayerLogProbe
 
     probe = PlayerLogProbe(tmp_path)
     player = tmp_path / 'test_Player_new_last.log'
@@ -82,7 +82,7 @@ def test_completed_unrelated_installer_is_not_enough_without_player_update_decis
 def test_managed_process_accepts_a_stable_no_update_decision(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    from fleasion.utils.macos_rosemary_update_monitor import PlayerLogProbe
+    from fleasion.utils.macos.rosemary.update_monitor import PlayerLogProbe
 
     probe = PlayerLogProbe(tmp_path)
     player = tmp_path / 'test_Player_new_last.log'
@@ -100,7 +100,7 @@ def test_guest_closed_early_after_confirmed_current_update_is_not_failure(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """A guest closing after a verified current marker is not an update error."""
-    from fleasion.utils.macos_rosemary_update_monitor import PlayerLogProbe
+    from fleasion.utils.macos.rosemary.update_monitor import PlayerLogProbe
 
     probe = PlayerLogProbe(tmp_path)
     log = tmp_path / 'early_close_Player_new_last.log'
@@ -118,7 +118,7 @@ def test_guest_closed_early_after_confirmed_current_update_is_not_failure(
 def test_early_exit_reports_native_status_and_stderr_location(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    from fleasion.utils.macos_rosemary_update_monitor import PlayerLogProbe
+    from fleasion.utils.macos.rosemary.update_monitor import PlayerLogProbe
 
     reports: list[str] = []
     clock = iter(range(100))
@@ -139,7 +139,7 @@ def test_early_exit_reports_native_status_and_stderr_location(
 def test_running_managed_client_leaves_background_installer_untouched(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    from fleasion.utils.macos_rosemary_update_monitor import PlayerLogProbe
+    from fleasion.utils.macos.rosemary.update_monitor import PlayerLogProbe
 
     probe = PlayerLogProbe(tmp_path)
     (tmp_path / 'test_Player_new_last.log').write_bytes(
@@ -164,7 +164,7 @@ def test_running_managed_client_leaves_background_installer_untouched(
 def test_managed_exits_without_update_signal_fail_closed(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    from fleasion.utils.macos_rosemary_update_monitor import PlayerLogProbe
+    from fleasion.utils.macos.rosemary.update_monitor import PlayerLogProbe
 
     clock = iter(range(100))
     monkeypatch.setattr(launcher.time, 'monotonic', lambda: float(next(clock)))

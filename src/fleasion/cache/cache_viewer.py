@@ -86,11 +86,11 @@ lazy from PIL import Image
 
 from fleasion.localization import tr, tr_count
 from fleasion.utils import format_count, log_buffer, open_folder
-from fleasion.utils.clipboard import copy_pixmap_to_clipboard
-from fleasion.utils.gui_work import GuiWork
-from fleasion.utils.json_types import JsonValue
-from fleasion.utils.rig import Rig
-from fleasion.utils.roblox_auth import get_roblosecurity as _get_roblosecurity
+from fleasion.utils.animation.rig import Rig
+from fleasion.utils.formats.json_types import JsonValue
+from fleasion.utils.qt.clipboard import copy_pixmap_to_clipboard
+from fleasion.utils.qt.gui_work import GuiWork
+from fleasion.utils.roblox.auth import get_roblosecurity as _get_roblosecurity
 from fleasion.widgets.image_preview import ImagePreviewLabel
 from fleasion.widgets.menu_items import sync_widget_menu_surface
 from fleasion.widgets.spacing import GAP, PANEL_MARGINS, page_content_margins
@@ -104,8 +104,8 @@ lazy from fleasion.proxy.addons.cache_scraper import (
     CREATOR_GAME_PAGE_LIMITS,
     creator_game_base_paths,
 )
-lazy from fleasion.utils import anim_converter
-lazy from fleasion.utils.r15_to_r6 import (
+lazy from fleasion.utils.animation import converter as anim_converter
+lazy from fleasion.utils.animation.r15_to_r6 import (
     convert_keyframe_r6_to_r15,
     convert_keyframe_r15_to_r6,
     sanitize_xml,
@@ -4324,10 +4324,10 @@ class CacheViewerTab(QWidget):
         def _do_convert() -> None:
             # Report a converter that fails to load separately from conversion errors
             try:
-                from fleasion.utils.anim_converter import (  # ruff: ignore[import-outside-top-level]
+                from fleasion.utils.animation.converter import (  # ruff: ignore[import-outside-top-level]
                     rbxm_to_rbxmx,
                 )
-                from fleasion.utils.rig_data import (  # ruff: ignore[import-outside-top-level]
+                from fleasion.utils.animation.rig_data import (  # ruff: ignore[import-outside-top-level]
                     R6_JOINTS,
                     R6_PARTS,
                     R15_JOINTS,

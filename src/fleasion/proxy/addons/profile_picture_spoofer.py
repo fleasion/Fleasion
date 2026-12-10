@@ -33,7 +33,7 @@ from urllib.parse import unquote, urlparse
 lazy import requests
 
 from fleasion.utils import log_buffer
-from fleasion.utils.json_types import JsonObject, JsonValue, as_json_object
+from fleasion.utils.formats.json_types import JsonObject, JsonValue, as_json_object
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable

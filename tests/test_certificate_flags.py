@@ -20,8 +20,8 @@ from fleasion.proxy.addons.custom_fflags import (
     DYNAMIC_VARIABLE_RELOAD_INTERVAL_FLAG,
     CustomFFlagModifier,
 )
-from fleasion.utils import platform_linux
-from fleasion.utils.linux_clients import SOBER_CLIENT
+from fleasion.utils.linux import desktop as platform_linux
+from fleasion.utils.linux.client_registry import SOBER_CLIENT
 
 if TYPE_CHECKING:
     from pathlib import Path

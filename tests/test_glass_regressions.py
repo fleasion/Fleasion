@@ -34,7 +34,7 @@ from fleasion.config.types import ReplacementMode
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
-    from fleasion.utils.json_types import JsonObject
+    from fleasion.utils.formats.json_types import JsonObject
 
 
 @pytest.fixture

@@ -6,7 +6,7 @@ from typing import Literal, cast
 
 import pytest
 
-from fleasion.utils.linux_clients import (
+from fleasion.utils.linux.client_registry import (
     LINUX_CLIENTS,
     LINUX_CLIENTS_BY_KEY,
     SOBER_CLIENT,
@@ -23,8 +23,8 @@ from fleasion.utils.linux_clients import (
     query_default_roblox_handlers,
     select_linux_client,
 )
-from fleasion.utils.stud_linux import STUD_APP_ID
-from fleasion.utils.linux_client_keys import LinuxClientKey
+from fleasion.utils.linux.clients.stud import STUD_APP_ID
+from fleasion.utils.linux.client_keys import LinuxClientKey
 
 
 def _installation(client: LinuxClientDescriptor, tmp_path: Path) -> LinuxClientInstallation:
@@ -131,7 +131,7 @@ def test_detect_installed_clients_strips_pyinstaller_library_path(
     host_libs = tmp_path / 'host-libs'
     calls: list[tuple[list[str], Mapping[str, str]]] = []
     monkeypatch.setattr(
-        'fleasion.utils.linux_clients.sys._MEIPASS', str(bundle_root), raising=False
+        'fleasion.utils.linux.client_registry.sys._MEIPASS', str(bundle_root), raising=False
     )
 
     def run(
@@ -333,7 +333,7 @@ def _sober_proc(root: Path, pid: int, *, ticks: int, cgroup: str) -> None:
 
 
 def test_running_sober_players_requires_flatpak_cgroup(tmp_path: Path) -> None:
-    from fleasion.utils.linux_clients import SoberSession, running_sober_players
+    from fleasion.utils.linux.client_registry import SoberSession, running_sober_players
 
     proc = tmp_path / 'proc'
     proc.mkdir()
@@ -361,7 +361,7 @@ def _sober_launcher_proc(
 
 
 def test_running_sober_launchers_requires_real_flatpak_process(tmp_path: Path) -> None:
-    from fleasion.utils.linux_clients import SoberSession, running_sober_launchers
+    from fleasion.utils.linux.client_registry import SoberSession, running_sober_launchers
 
     proc = tmp_path / 'proc'
     proc.mkdir()
@@ -376,7 +376,7 @@ def test_running_sober_launchers_requires_real_flatpak_process(tmp_path: Path) -
 def test_sober_session_identity_survives_launcher_to_engine_transition(
     tmp_path: Path,
 ) -> None:
-    from fleasion.utils.linux_clients import sober_flatpak_session_identity
+    from fleasion.utils.linux.client_registry import sober_flatpak_session_identity
 
     proc = tmp_path / 'proc'
     proc.mkdir()
@@ -405,7 +405,7 @@ def test_sober_session_identity_survives_launcher_to_engine_transition(
 
 
 def test_sober_session_identity_fails_closed_for_multiple_instances(tmp_path: Path) -> None:
-    from fleasion.utils.linux_clients import sober_flatpak_session_identity
+    from fleasion.utils.linux.client_registry import sober_flatpak_session_identity
 
     proc = tmp_path / 'proc'
     proc.mkdir()
@@ -423,7 +423,7 @@ def test_sober_session_identity_fails_closed_for_multiple_instances(tmp_path: Pa
 def test_sober_identity_scans_launcher_and_engine_together(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from fleasion.utils.linux_clients import sober_flatpak_session_identity
+    from fleasion.utils.linux.client_registry import sober_flatpak_session_identity
 
     proc = tmp_path / 'proc'
     proc.mkdir()
@@ -431,7 +431,7 @@ def test_sober_identity_scans_launcher_and_engine_together(
     cgroup = f'0::/user.slice/{scope}\n'
     _sober_launcher_proc(proc, 100, ticks=100, cgroup=cgroup)
     _sober_proc(proc, 200, ticks=200, cgroup=cgroup)
-    from fleasion.utils import proc_table
+    from fleasion.utils.linux import proc_table
 
     original = proc_table._read_table  # pyright: ignore[reportPrivateUsage]
     scans = 0

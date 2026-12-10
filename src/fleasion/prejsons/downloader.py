@@ -4,7 +4,7 @@ import json
 import urllib.error
 
 from fleasion.utils import CLOG_URL, ORIGINALS_DIR, REPLACEMENTS_DIR, format_count, log_buffer
-from fleasion.utils.http import http_get
+from fleasion.utils.net.http import http_get
 
 
 def _download_prejson_payload() -> None:

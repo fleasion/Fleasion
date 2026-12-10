@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
 
 from fleasion import localization
 from fleasion.gui import modifications_tab
-from fleasion.utils.fflag_resolution import CLIENT_FFLAG_PREFIXES
+from fleasion.utils.roblox.fflag_resolution import CLIENT_FFLAG_PREFIXES
 from fleasion.gui.compact_combo import CompactCellComboBox
 from fleasion.gui.modifications_tab import (
     CustomFFlagEditor,

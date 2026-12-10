@@ -10,7 +10,7 @@ from pathlib import Path
 
 from fleasion.proxy.roblox_hosts import MODULE_INTERCEPT_HOSTS
 from fleasion.utils import log_buffer
-lazy from fleasion.utils import linux_proxy_helper
+lazy from fleasion.utils.linux import proxy_helper as linux_proxy_helper
 
 from . import host_os, roblox_ca
 

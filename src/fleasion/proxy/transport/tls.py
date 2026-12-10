@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from fleasion.proxy.errors import best_effort_log
-lazy from fleasion.utils import certs
+lazy from fleasion.utils.security import certs
 
 if TYPE_CHECKING:
     from collections.abc import Mapping

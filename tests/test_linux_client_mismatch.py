@@ -19,8 +19,8 @@ from fleasion.app import linux_client_mismatch
 from fleasion.config.manager import ConfigManager
 from fleasion.proxy.master import ProxyMaster
 from fleasion.app.tray import SystemTray
-from fleasion.utils import platform_linux
-from fleasion.utils.linux_clients import (
+from fleasion.utils.linux import desktop as platform_linux
+from fleasion.utils.linux.client_registry import (
     MOCKTAIL_CLIENT,
     ROSEMARY_CLIENT,
     SOBER_CLIENT,
@@ -35,7 +35,7 @@ def app() -> QApplication:
 
 
 def _installation(client: object, tmp_path: Path) -> LinuxClientInstallation:
-    from fleasion.utils.linux_clients import LinuxClientDescriptor
+    from fleasion.utils.linux.client_registry import LinuxClientDescriptor
 
     descriptor = cast('LinuxClientDescriptor', client)
     return LinuxClientInstallation(

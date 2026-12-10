@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from fleasion.utils import macos_rosemary_installer as installer
+from fleasion.utils.macos.rosemary import installer
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -70,7 +70,7 @@ def _manifest_hash(archive: Path) -> str:
 def test_bundled_rosemary_pin_matches_published_signed_main_pointer(tmp_path: Path) -> None:
     from pathlib import Path
 
-    from fleasion.utils.macos_rosemary_updates import verify_document
+    from fleasion.utils.macos.rosemary.updates import verify_document
 
     signed = verify_document((Path(__file__).resolve().parent.parent /
                               'rosemary-updates/latest.json').read_bytes())

@@ -38,18 +38,13 @@ from fleasion.gui import glass
 from fleasion.gui.appearance_controls import AccentSelector, ThemeSelector, choice_label
 from fleasion.gui.theme import ThemeManager
 from fleasion.localization import available_languages, get_language, tr
-from fleasion.utils import (
-    CONFIG_DIR,
-    get_roblox_player_exe_path,
-    log_buffer,
-    macos_rosemary_gate,
-    run_in_thread,
-)
-from fleasion.utils.autostart import sync_autostart
-from fleasion.utils.desktop_integration import sync_desktop_integration
-from fleasion.utils.linux_client_keys import LinuxClientKey
-from fleasion.utils.macos_proxy_helper import helper_is_ready, install_helper
-from fleasion.utils.roblox_auth import (
+from fleasion.utils import CONFIG_DIR, get_roblox_player_exe_path, log_buffer, run_in_thread
+from fleasion.utils.integration.autostart import sync_autostart
+from fleasion.utils.integration.shortcuts import sync_desktop_integration
+from fleasion.utils.linux.client_keys import LinuxClientKey
+from fleasion.utils.macos.proxy_helper import helper_is_ready, install_helper
+from fleasion.utils.macos.rosemary import gate as macos_rosemary_gate
+from fleasion.utils.roblox.auth import (
     notify_auth_source_changed,
     store_manual_roblosecurity,
     validate_roblosecurity_for_import,
@@ -58,7 +53,7 @@ from fleasion.widgets.no_wheel import DropdownComboBox, NoWheelSpinBox
 from fleasion.widgets.spacing import PANEL_MARGINS, PANEL_PADDING
 from fleasion.widgets.tab_footer import TabFooter
 from fleasion.widgets.text import style_text
-lazy from fleasion.utils import linux_clients, platform_linux
+lazy from fleasion.utils.linux import client_registry as linux_clients, desktop as platform_linux
 
 from .collapsible_section import CollapsibleSection
 lazy from . import delete_cache, rando_stuff_tab

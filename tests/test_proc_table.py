@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 from typing import TYPE_CHECKING
 
-from fleasion.utils import proc_table
+from fleasion.utils.linux import proc_table
 
 if TYPE_CHECKING:
     from pathlib import Path

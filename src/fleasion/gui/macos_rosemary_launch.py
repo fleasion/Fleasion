@@ -15,11 +15,15 @@ from fleasion.gui.macos_rosemary_dialogs import (
     RosemaryLaunchProgressDialog,
 )
 from fleasion.localization import tr
-from fleasion.utils import macos_rosemary_gate, macos_rosemary_updates, platform_macos
 from fleasion.utils.logging import log_buffer
-from fleasion.utils.macos_rosemary_installer import PinnedRuntimeError, installed_binary
-from fleasion.utils.macos_rosemary_memory import active_session
-lazy from fleasion.utils.macos_rosemary_launcher import launch_managed
+from fleasion.utils.macos import desktop as platform_macos
+from fleasion.utils.macos.rosemary import (
+    gate as macos_rosemary_gate,
+    updates as macos_rosemary_updates,
+)
+from fleasion.utils.macos.rosemary.installer import PinnedRuntimeError, installed_binary
+from fleasion.utils.macos.rosemary.memory import active_session
+lazy from fleasion.utils.macos.rosemary.launcher import launch_managed
 
 if TYPE_CHECKING:
     from collections.abc import Callable

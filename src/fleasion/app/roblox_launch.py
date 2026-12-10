@@ -22,8 +22,10 @@ from fleasion.utils import (
     terminate_roblox,
     wait_for_roblox_exit,
 )
-from fleasion.utils.linux_client_keys import LinuxClientRuntime, RosemaryProxyStatus
-lazy from fleasion.utils import platform_linux, platform_macos, platform_windows
+from fleasion.utils.linux.client_keys import LinuxClientRuntime, RosemaryProxyStatus
+lazy from fleasion.utils.linux import desktop as platform_linux
+lazy from fleasion.utils.macos import desktop as platform_macos
+lazy from fleasion.utils.windows import desktop as platform_windows
 
 if TYPE_CHECKING:
     import threading

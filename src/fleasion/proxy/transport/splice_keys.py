@@ -22,11 +22,11 @@ from libfleasion.keyscan import (
 )
 
 from fleasion.proxy.system import host_os
-from fleasion.utils import macos_rosemary_gate
-from fleasion.utils.linux_client_keys import LinuxClientKey
+from fleasion.utils.linux.client_keys import LinuxClientKey
+from fleasion.utils.linux.yama_ptrace import report_memory_access_denied
 from fleasion.utils.logging import log_buffer
-from fleasion.utils.yama_ptrace import report_memory_access_denied
-lazy from fleasion.utils import macos_rosemary_memory
+from fleasion.utils.macos.rosemary import gate as macos_rosemary_gate
+lazy from fleasion.utils.macos.rosemary import memory as macos_rosemary_memory
 
 if TYPE_CHECKING:
     from pathlib import Path

@@ -10,8 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from fleasion.utils import macos_rosemary_home
-from fleasion.utils import macos_rosemary_launcher as launcher
+from fleasion.utils.macos.rosemary import home as macos_rosemary_home
+from fleasion.utils.macos.rosemary import launcher
 
 
 def test_managed_home_persists_cookies_outside_prefix(

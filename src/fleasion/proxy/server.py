@@ -46,7 +46,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping, Sequence
     from pathlib import Path
 
-    from fleasion.utils.linux_client_keys import LinuxClientKey
+    from fleasion.utils.linux.client_keys import LinuxClientKey
 
     from .addons.cache_scraper import CacheScraper
     from .addons.custom_fflags import CustomFFlagModifier

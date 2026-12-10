@@ -11,7 +11,7 @@ from typing import cast
 
 import pytest
 
-from fleasion.utils import macos_rosemary_launcher as launcher
+from fleasion.utils.macos.rosemary import launcher
 
 
 @pytest.mark.parametrize(

@@ -40,7 +40,7 @@ from fleasion.utils import (
     log_buffer,
     open_folder,
 )
-lazy from fleasion.utils import macos_proxy_helper
+lazy from fleasion.utils.macos import proxy_helper as macos_proxy_helper
 
 if TYPE_CHECKING:
     from fleasion.app.tray import SystemTray

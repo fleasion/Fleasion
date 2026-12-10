@@ -4,7 +4,8 @@ from dataclasses import dataclass
 from types import ModuleType, SimpleNamespace
 from typing import TYPE_CHECKING, cast
 
-from fleasion.utils import roblox_dirs, windows_permissions
+from fleasion.utils.roblox import install_dirs as roblox_dirs
+from fleasion.utils.windows import permissions as windows_permissions
 
 if TYPE_CHECKING:
     from pathlib import Path

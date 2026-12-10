@@ -24,17 +24,8 @@ from fleasion.utils import (
     log_buffer,
     run_in_thread,
 )
-from fleasion.utils.community_flatpak_replay import (
-    capture_community_flatpak_launches,
-    flatpak_community_scopes,
-    replay_community_flatpak_launch,
-)
-from fleasion.utils.cordial_launch_interceptor import (
-    CordialLaunchInterceptor,
-    cordial_engine_executable,
-)
-from fleasion.utils.linux_client_keys import LinuxClientKey, LinuxClientRuntime, RosemaryProxyStatus
-from fleasion.utils.linux_clients import (
+from fleasion.utils.linux.client_keys import LinuxClientKey, LinuxClientRuntime, RosemaryProxyStatus
+from fleasion.utils.linux.client_registry import (
     CORDIAL_CLIENT,
     NIGHTCAP_CLIENT,
     LinuxClientInstallation,
@@ -42,8 +33,7 @@ from fleasion.utils.linux_clients import (
     running_sober_players,
     sober_flatpak_session_identity,
 )
-from fleasion.utils.mocktail_launch_interceptor import MocktailLaunchInterceptor
-from fleasion.utils.platform_linux import (
+from fleasion.utils.linux.desktop import (
     get_selected_linux_client_installation,
     is_roblox_running as is_linux_client_running,
     mocktail_proxy_environment,
@@ -52,26 +42,36 @@ from fleasion.utils.platform_linux import (
     selected_linux_client_app_id,
     selected_linux_client_display_name,
 )
-from fleasion.utils.rosemary_launch_interceptor import (
+from fleasion.utils.linux.launch.cordial_interceptor import (
+    CordialLaunchInterceptor,
+    cordial_engine_executable,
+)
+from fleasion.utils.linux.launch.flatpak_replay import (
+    capture_community_flatpak_launches,
+    flatpak_community_scopes,
+    replay_community_flatpak_launch,
+)
+from fleasion.utils.linux.launch.mocktail_interceptor import MocktailLaunchInterceptor
+from fleasion.utils.linux.launch.rosemary_interceptor import (
     RosemaryLaunchInterceptor,
     RosemaryLaunchSnapshot,
 )
-from fleasion.utils.sober_launch_replay import (
+from fleasion.utils.linux.launch.sober_replay import (
     SoberLaunchSnapshot,
     capture_sober_launch,
     replay_sober_launch,
 )
-lazy from fleasion.utils import platform_linux
+lazy from fleasion.utils.linux import desktop as platform_linux
 
 if sys.platform == 'darwin':
-    from fleasion.utils.platform_macos import (
+    from fleasion.utils.macos.desktop import (
         MacOSRobloxUriInterceptor as _MacOSRobloxUriInterceptor,
     )
 else:
     _MacOSRobloxUriInterceptor = None
 
 if sys.platform == 'win32':
-    from fleasion.utils import platform_windows as _platform_windows
+    from fleasion.utils.windows import desktop as _platform_windows
 else:
     _platform_windows = None
 
@@ -80,7 +80,7 @@ if TYPE_CHECKING:
     from fleasion.modifications import ModificationManager
     from fleasion.proxy.master import ProxyMaster
     from fleasion.proxy.runtime.env_lifecycle import EnvProxyLifecycleController
-    from fleasion.utils.platform_macos import (
+    from fleasion.utils.macos.desktop import (
         MacOSRobloxPlayerLaunch,
         MacOSRobloxUriInterceptor,
     )

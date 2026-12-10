@@ -16,7 +16,7 @@ from fleasion.app.dialogs import proxy as dialogs_proxy_module
 from fleasion.app import qt_runtime as qt_runtime_module
 from fleasion.app import tray as tray_module
 from fleasion.app.tray import SystemTray
-from fleasion.utils import platform_macos
+from fleasion.utils.macos import desktop as platform_macos
 
 
 def _toggle_dashboard(tray: SystemTray) -> None:
@@ -160,7 +160,7 @@ class _TrayIconStub:
 def test_linux_gui_dependency_check_reports_install_command(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from fleasion.utils import platform_linux
+    from fleasion.utils.linux import desktop as platform_linux
 
     critical_calls: list[tuple[object, ...]] = []
     log_calls: list[tuple[str, str]] = []
@@ -199,7 +199,7 @@ def test_linux_gui_dependency_check_reports_install_command(
 def test_linux_gui_dependency_check_accepts_complete_runtime(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from fleasion.utils import platform_linux
+    from fleasion.utils.linux import desktop as platform_linux
 
     monkeypatch.setattr(qt_runtime_module.sys, 'platform', 'linux')
     monkeypatch.setattr(platform_linux, 'missing_linux_gui_packages', list[str])

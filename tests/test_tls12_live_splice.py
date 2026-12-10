@@ -14,7 +14,7 @@ import pytest
 from fleasion.proxy.server import FleasionProxy
 from libfleasion.tls import TLS12RecordCipher, TLS12_SUITES, derive_tls12_keys
 from fleasion.proxy.transport.upstream import UpstreamEndpoint
-from fleasion.utils.certs import generate_ca, generate_host_cert
+from fleasion.utils.security.certs import generate_ca, generate_host_cert
 
 if TYPE_CHECKING:
     from fleasion.proxy.addons.cache_scraper import CacheScraper

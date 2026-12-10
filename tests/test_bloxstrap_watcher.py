@@ -9,7 +9,7 @@ from typing import Never
 
 import pytest
 
-from fleasion.utils.bloxstrap_watcher import (
+from fleasion.utils.windows.bloxstrap_watcher import (
     BloxstrapProcess,
     WatcherHandoff,
     _watched_pid,  # pyright: ignore[reportPrivateUsage]

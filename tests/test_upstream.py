@@ -19,7 +19,7 @@ from fleasion.proxy.transport.upstream import (
     UpstreamEndpoint,
 )
 from fleasion.proxy.system.windows_proxy import parse_static_http_proxy
-from fleasion.utils.certs import generate_ca, generate_host_cert
+from fleasion.utils.security.certs import generate_ca, generate_host_cert
 
 
 def _blocking_http_connect_socket(

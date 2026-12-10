@@ -17,8 +17,8 @@ from typing import TYPE_CHECKING, Final
 from fleasion.config.manager import ANIMATION_TYPE_KEYS
 from fleasion.proxy.assets.texpack_slots import normalize_asset_id
 from fleasion.utils import APP_CACHE_DIR, format_count, log_buffer
-from fleasion.utils.asset_types import ASSET_TYPE_IDS_BY_NAME, ASSET_TYPES
-from fleasion.utils.rig import VIRTUAL_ANIMATION_RIGS
+from fleasion.utils.animation.rig import VIRTUAL_ANIMATION_RIGS
+from fleasion.utils.roblox.asset_types import ASSET_TYPE_IDS_BY_NAME, ASSET_TYPES
 
 from . import scraper as scraper_api
 from .animations import looks_like_animation, read_replacement_prefix

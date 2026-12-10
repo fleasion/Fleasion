@@ -7,7 +7,7 @@ from typing import cast
 import pytest
 import requests
 
-from fleasion.utils import roblox_client_ticket as ticket
+from fleasion.utils.roblox import client_ticket as ticket
 
 
 def test_client_ticket_csrf_negotiation(monkeypatch: pytest.MonkeyPatch) -> None:

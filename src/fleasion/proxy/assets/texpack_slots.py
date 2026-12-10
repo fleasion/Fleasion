@@ -28,13 +28,13 @@ from __future__ import annotations
 import base64
 from typing import TYPE_CHECKING, Final
 
-from fleasion.utils import fast_json
-from fleasion.utils.json_types import as_object_dict
+from fleasion.utils.formats import fast_json
+from fleasion.utils.formats.json_types import as_object_dict
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
-    from fleasion.utils.json_types import JsonArray, JsonObject
+    from fleasion.utils.formats.json_types import JsonArray, JsonObject
 
 type BuildType = int | str
 type AssetKey = int | str

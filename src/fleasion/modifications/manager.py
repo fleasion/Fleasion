@@ -42,7 +42,7 @@ from fleasion.utils import (
     get_roblox_player_exe_path,
     log_buffer,
 )
-from fleasion.utils.roblox_dirs import (
+from fleasion.utils.roblox.install_dirs import (
     is_roblox_studio_resource_dir,
     load_saved_roblox_dirs,
     save_saved_roblox_dirs,
@@ -50,8 +50,9 @@ from fleasion.utils.roblox_dirs import (
 from fleasion.utils.threading import run_in_thread
 lazy from fleasion.cache.tools import rgba_ktx2
 lazy from fleasion.cache.tools.solidmodel_converter import obj_to_mesh
-lazy from fleasion.utils import platform_linux, platform_macos
-lazy from fleasion.utils.http import http_get
+lazy from fleasion.utils.linux import desktop as platform_linux
+lazy from fleasion.utils.macos import desktop as platform_macos
+lazy from fleasion.utils.net.http import http_get
 
 from .fflag_manager import (
     FastFlagManager,

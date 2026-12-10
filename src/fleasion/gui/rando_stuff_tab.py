@@ -41,32 +41,33 @@ from PySide6.QtWidgets import (
 lazy import requests as _requests
 
 from fleasion.localization import tr, tr_count
-from fleasion.utils import windows as _platform_windows
-from fleasion.utils.json_types import require_object_dict
-from fleasion.utils.linux_client_keys import LinuxClientKey
+from fleasion.utils import desktop as _platform_windows
+from fleasion.utils.formats.json_types import require_object_dict
+from fleasion.utils.linux.client_keys import LinuxClientKey
 from fleasion.utils.logging import log_buffer
 from fleasion.utils.paths import CONFIG_DIR
 from fleasion.utils.plural import format_count
-from fleasion.utils.roblox_auth import (
+from fleasion.utils.roblox.auth import (
     ROBLOX_COOKIES_PATH,
     LinuxAuthWriteError,
     discover_browser_roblosecurity,
     get_roblosecurity,
     set_roblosecurity,
 )
-from fleasion.utils.roblox_client_ticket import get_auth_ticket as _request_client_auth_ticket
-from fleasion.utils.secure_tokens import decrypt_token, encrypt_token
+from fleasion.utils.roblox.client_ticket import get_auth_ticket as _request_client_auth_ticket
+from fleasion.utils.security.secure_tokens import decrypt_token, encrypt_token
 from fleasion.widgets.spacing import PANEL_MARGINS, PANEL_PADDING
 from fleasion.widgets.tab_footer import TabFooter
 from fleasion.widgets.text import style_text
 lazy from fleasion.gui.delete_cache import ClearCacheButton
-lazy from fleasion.utils import anim_converter, platform_linux
-lazy from fleasion.utils.r15_to_r6 import (
+lazy from fleasion.utils.animation import converter as anim_converter
+lazy from fleasion.utils.animation.r15_to_r6 import (
     convert_keyframe_r6_to_r15,
     convert_keyframe_r15_to_r6,
     sanitize_xml,
 )
-lazy from fleasion.utils.rig_data import R6_JOINTS, R6_PARTS, R15_JOINTS, R15_PARTS
+lazy from fleasion.utils.animation.rig_data import R6_JOINTS, R6_PARTS, R15_JOINTS, R15_PARTS
+lazy from fleasion.utils.linux import desktop as platform_linux
 
 from .collapsible_section import CollapsibleSection
 from .proxy_gate import ProxyGate

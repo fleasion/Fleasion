@@ -20,13 +20,13 @@ from typing import TYPE_CHECKING, Final
 from fleasion.proxy.roblox_hosts import CUSTOM_FFLAGS_INTERCEPT_HOSTS
 from fleasion.proxy.system import host_os, roblox_installs
 from fleasion.utils import log_buffer
-from fleasion.utils.linux_client_keys import LinuxClientKey
-lazy from fleasion.utils import linux_clients, platform_linux
+from fleasion.utils.linux.client_keys import LinuxClientKey
+lazy from fleasion.utils.linux import client_registry as linux_clients, desktop as platform_linux
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from fleasion.utils.linux_clients import LinuxClientDescriptor, LinuxClientInstallation
+    from fleasion.utils.linux.client_registry import LinuxClientDescriptor, LinuxClientInstallation
 
 # Bootstrap window kept tunneled when a descriptor does not name its own
 DEFAULT_ROUTE_ARM_DELAY_SECONDS: Final = 30.0

@@ -14,7 +14,7 @@ import subprocess
 from pathlib import Path
 from typing import TypedDict
 
-from fleasion.utils.json_types import as_object_list, is_object_dict
+from fleasion.utils.formats.json_types import as_object_list, is_object_dict
 
 from . import host_os
 

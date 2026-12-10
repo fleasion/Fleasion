@@ -21,7 +21,8 @@ from fleasion.gui.modifications_tab import (
     FFlagBrowserDialog,
     FFlagSection,
 )
-from fleasion.utils import platform_linux, platform_macos
+from fleasion.utils.linux import desktop as platform_linux
+from fleasion.utils.macos import desktop as platform_macos
 
 if TYPE_CHECKING:
     from fleasion.config.manager import ConfigManager

@@ -10,12 +10,16 @@ from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QProgressDialo
 
 from fleasion.gui.macos_rosemary_dialogs import RosemaryUpdateConsentDialog
 from fleasion.localization import tr
-from fleasion.utils import macos_rosemary_gate, macos_rosemary_installer, macos_rosemary_updates
 from fleasion.utils.logging import log_buffer
-from fleasion.utils.macos_rosemary_memory import active_session
+from fleasion.utils.macos.rosemary import (
+    gate as macos_rosemary_gate,
+    installer as macos_rosemary_installer,
+    updates as macos_rosemary_updates,
+)
+from fleasion.utils.macos.rosemary.memory import active_session
 
 if TYPE_CHECKING:
-    from fleasion.utils.macos_rosemary_updates import VerifiedUpdate
+    from fleasion.utils.macos.rosemary.updates import VerifiedUpdate
 
 
 class RosemaryUpdateChecker(QObject):

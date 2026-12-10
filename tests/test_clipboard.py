@@ -3,7 +3,7 @@ from typing import cast
 
 from PySide6.QtGui import QColor, QImage
 
-from fleasion.utils import clipboard as clipboard_module
+from fleasion.utils.qt import clipboard as clipboard_module
 
 
 def _encode_png(image: QImage) -> bytes:

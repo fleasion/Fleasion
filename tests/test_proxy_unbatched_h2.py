@@ -15,7 +15,7 @@ from h2.events import DataReceived, RequestReceived, ResponseReceived, StreamEnd
 from fleasion.proxy.addons.texture_stripper import TextureStripper
 from fleasion.proxy.server import FleasionProxy
 from fleasion.proxy.transport.upstream import UpstreamConnectResult
-from fleasion.utils.certs import generate_ca, generate_multi_host_cert
+from fleasion.utils.security.certs import generate_ca, generate_multi_host_cert
 
 if TYPE_CHECKING:
     from fleasion.config.manager import ConfigManager

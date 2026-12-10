@@ -26,8 +26,8 @@ from fleasion.modifications.fflag_static import (
     StaticFlagCatalog,
     StaticRecord,
 )
-from fleasion.utils import fflag_resolution
-from fleasion.utils.fflag_resolution import (
+from fleasion.utils.roblox import fflag_resolution
+from fleasion.utils.roblox.fflag_resolution import (
     expand_unprefixed_fflags,
     installed_name_evidence,
     known_typed_names,
