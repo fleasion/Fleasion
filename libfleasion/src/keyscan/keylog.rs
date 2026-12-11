@@ -2,6 +2,7 @@
 //! `SSLKEYLOGFILE`
 
 use std::collections::BTreeMap;
+use std::fmt::Write;
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
@@ -18,7 +19,7 @@ pub struct KeyLog(pub BTreeMap<String, BTreeMap<String, Vec<u8>>>);
 
 impl KeyLog {
     pub fn insert(&mut self, client_random: &[u8], label: &str, secret: Vec<u8>) {
-        let hex = super::python::hex(client_random);
+        let hex = encode_hex(client_random);
         self.0
             .entry(hex)
             .or_default()
@@ -88,6 +89,15 @@ impl KeyLog {
         }
         return log;
     }
+}
+
+/// Encode bytes as lowercase hex
+pub fn encode_hex(bytes: &[u8]) -> String {
+    let mut text = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        let _ = write!(text, "{byte:02x}");
+    }
+    return text;
 }
 
 /// Decode hex in either case, or `None`

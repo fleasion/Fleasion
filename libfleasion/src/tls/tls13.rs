@@ -1,6 +1,7 @@
 //! TLS 1.3 application records: the lenient [`TrafficKeys`] the splice proxy
 //! relays with, and the strict [`Tls13RecordCipher`] record layer
 
+#[cfg(feature = "python")]
 use pyo3::prelude::*;
 
 use super::{
@@ -134,17 +135,15 @@ const fn known_content_type(content_type: u8) -> bool {
 ///
 /// Lenient by design: it checks authentication and the inner content type,
 /// but leaves record framing and post-handshake messages to the caller.
-#[pyclass(module = "libfleasion.tls")]
+#[cfg_attr(feature = "python", pyclass(module = "libfleasion.tls"))]
 pub struct TrafficKeys {
     suite: Tls13Suite,
     secret: Vec<u8>,
     protection: RecordProtection,
 }
 
-#[pymethods]
 impl TrafficKeys {
     /// Keys for a traffic secret of the cipher suite with this IANA number
-    #[new]
     pub fn new(secret: &[u8], cipher: u16) -> Result<Self, TlsError> {
         let suite = Tls13Suite::from_id(cipher)?;
         return Ok(Self {
@@ -155,34 +154,49 @@ impl TrafficKeys {
     }
 
     /// The IANA number of the cipher suite
-    #[getter]
     pub fn cipher(&self) -> u16 {
         self.suite.id()
     }
 
     /// The current traffic secret, which changes on [`TrafficKeys::update`]
-    #[getter]
     pub fn secret(&self) -> &[u8] {
         &self.secret
     }
 
     /// The static IV that each record's nonce is derived from
-    #[getter]
     pub fn iv(&self) -> &[u8] {
         &self.protection.iv
     }
 
     /// The sequence number of the next record
-    #[getter]
     pub fn sequence(&self) -> u64 {
         self.protection.sequence
     }
 
-    #[setter]
     pub fn set_sequence(&mut self, sequence: u64) {
         self.protection.set_sequence(sequence);
     }
 
+    /// Encrypt content into one framed application data record
+    pub fn encrypt(
+        &mut self,
+        content: &[u8],
+        content_type: u8,
+        padding: usize,
+    ) -> Result<Vec<u8>, TlsError> {
+        if content.len() + padding > MAX_PLAINTEXT {
+            return Err(TlsError::Record(
+                "TLS plaintext exceeds the record size limit",
+            ));
+        }
+        let record = seal_record(&self.protection, content, content_type, padding)?;
+        self.protection.advance();
+        return Ok(record);
+    }
+}
+
+#[cfg_attr(feature = "python", pymethods)]
+impl TrafficKeys {
     /// Authenticate and decrypt one framed record, returning its inner
     /// content type and content without padding
     pub fn decrypt(&mut self, record: &[u8]) -> Result<(u8, Vec<u8>), TlsError> {
@@ -199,24 +213,6 @@ impl TrafficKeys {
             .ok_or(TlsError::Record("Invalid TLS inner content type"))?;
         self.protection.advance();
         return Ok((content_type, content));
-    }
-
-    /// Encrypt content into one framed application data record
-    #[pyo3(signature = (content, content_type = CONTENT_APPLICATION, padding = 0))]
-    pub fn encrypt(
-        &mut self,
-        content: &[u8],
-        content_type: u8,
-        padding: usize,
-    ) -> Result<Vec<u8>, TlsError> {
-        if content.len() + padding > MAX_PLAINTEXT {
-            return Err(TlsError::Record(
-                "TLS plaintext exceeds the record size limit",
-            ));
-        }
-        let record = seal_record(&self.protection, content, content_type, padding)?;
-        self.protection.advance();
-        return Ok(record);
     }
 
     /// Move to the next traffic secret, as after a KeyUpdate
@@ -256,23 +252,18 @@ fn valid_header(header: &[u8]) -> bool {
 }
 
 /// One decrypted TLS 1.3 record
-#[pyclass(module = "libfleasion.tls", frozen, eq, skip_from_py_object)]
+#[cfg_attr(feature = "python", pyclass(module = "libfleasion.tls", frozen, eq))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DecryptedRecord {
     /// The inner content type
-    #[pyo3(get)]
     pub content_type: u8,
     /// The content without its content type and padding
     pub content: Vec<u8>,
     /// Whether this record held a KeyUpdate asking the peer to update too
-    #[pyo3(get)]
     pub key_update_requested: bool,
 }
 
-#[pymethods]
 impl DecryptedRecord {
-    #[new]
-    #[pyo3(signature = (content_type, content, key_update_requested = false))]
     pub fn new(content_type: u8, content: Vec<u8>, key_update_requested: bool) -> Self {
         Self {
             content_type,
@@ -280,34 +271,29 @@ impl DecryptedRecord {
             key_update_requested,
         }
     }
-
-    #[getter]
-    fn content(&self) -> &[u8] {
-        &self.content
-    }
 }
 
 /// Splits a TCP byte stream into complete TLS 1.3 encrypted records
-#[pyclass(module = "libfleasion.tls", skip_from_py_object)]
+#[cfg_attr(feature = "python", pyclass(module = "libfleasion.tls"))]
 #[derive(Clone, Debug, Default)]
 pub struct EncryptedRecordFramer {
     pending: Vec<u8>,
     failed: bool,
 }
 
-#[pymethods]
 impl EncryptedRecordFramer {
-    #[new]
     pub fn new() -> Self {
         Self::default()
     }
 
     /// Bytes held back until the rest of their record arrives
-    #[getter]
     pub fn buffered_bytes(&self) -> usize {
         self.pending.len()
     }
+}
 
+#[cfg_attr(feature = "python", pymethods)]
+impl EncryptedRecordFramer {
     /// Add received bytes and return every record they complete. A malformed
     /// header fails the framer for good
     pub fn feed(&mut self, data: &[u8]) -> Result<Vec<Vec<u8>>, TlsError> {
@@ -357,25 +343,24 @@ impl EncryptedRecordFramer {
 /// its own sequence numbers and KeyUpdate generations, reassembles
 /// NewSessionTicket messages and rejects anything else after the handshake.
 /// After any error it refuses further records.
-#[pyclass(name = "TLS13RecordCipher", module = "libfleasion.tls")]
+#[cfg_attr(
+    feature = "python",
+    pyclass(name = "TLS13RecordCipher", module = "libfleasion.tls")
+)]
 pub struct Tls13RecordCipher {
     suite: Tls13Suite,
     traffic_secret: Vec<u8>,
     protection: RecordProtection,
     /// How many KeyUpdates this direction has gone through
-    #[pyo3(get)]
     pub generation: u64,
     /// Whether an error has ended this direction
-    #[pyo3(get)]
     pub failed: bool,
     post_handshake_pending: Vec<u8>,
 }
 
-#[pymethods]
 impl Tls13RecordCipher {
     /// A direction keyed by a traffic secret of the cipher suite with this
     /// IANA number. The secret must be as long as the suite's hash
-    #[new]
     pub fn new(traffic_secret: &[u8], suite: u16) -> Result<Self, TlsError> {
         let suite = Tls13Suite::from_id(suite)?;
         if traffic_secret.len() != suite.hash().digest_size() {
@@ -394,25 +379,21 @@ impl Tls13RecordCipher {
     }
 
     /// The IANA number of the cipher suite
-    #[getter]
     pub fn cipher(&self) -> u16 {
         self.suite.id()
     }
 
     /// The sequence number of the next record in this generation
-    #[getter]
     pub fn sequence(&self) -> u64 {
         self.protection.sequence
     }
 
-    #[setter]
     pub fn set_sequence(&mut self, sequence: u64) {
         self.protection.set_sequence(sequence);
     }
 
     /// Encrypt one record. Handshake and alert content must not be empty,
     /// and an alert is exactly two bytes
-    #[pyo3(signature = (content, *, content_type = CONTENT_APPLICATION, padding = 0))]
     pub fn encrypt_record(
         &mut self,
         content: &[u8],
@@ -441,6 +422,18 @@ impl Tls13RecordCipher {
         return Ok(record);
     }
 
+    /// Send a KeyUpdate, then move to the next generation
+    pub fn send_key_update(&mut self, request_peer_update: bool) -> Result<Vec<u8>, TlsError> {
+        let mut message = KEY_UPDATE_HEADER.to_vec();
+        message.push(u8::from(request_peer_update));
+        let record = self.encrypt_record(&message, CONTENT_HANDSHAKE, 0)?;
+        self.next_generation()?;
+        return Ok(record);
+    }
+}
+
+#[cfg_attr(feature = "python", pymethods)]
+impl Tls13RecordCipher {
     /// Split a whole message into application data records, as large as
     /// allowed, without changing it. Empty content gives one empty record
     pub fn encrypt_application(&mut self, content: &[u8]) -> Result<Vec<u8>, TlsError> {
@@ -476,16 +469,6 @@ impl Tls13RecordCipher {
             ));
         }
         return Ok(());
-    }
-
-    /// Send a KeyUpdate, then move to the next generation
-    #[pyo3(signature = (*, request_peer_update = false))]
-    pub fn send_key_update(&mut self, request_peer_update: bool) -> Result<Vec<u8>, TlsError> {
-        let mut message = KEY_UPDATE_HEADER.to_vec();
-        message.push(u8::from(request_peer_update));
-        let record = self.encrypt_record(&message, CONTENT_HANDSHAKE, 0)?;
-        self.next_generation()?;
-        return Ok(record);
     }
 }
 

@@ -17,7 +17,8 @@
 //!
 //! Scanners remember where they last validated a connection, never the
 //! secrets, so the next lookup in the same process starts nearby. The Python
-//! module `libfleasion.keyscan` runs scans with the GIL released.
+//! module `libfleasion.keyscan`, built with the `python` feature, runs scans
+//! with the GIL released.
 //!
 //! The other key sources live here too: [`discovery`] finds each Linux
 //! client's player process, [`keylog`] reads NSS key logs a client writes
@@ -32,6 +33,7 @@ mod memory;
 pub mod openssl;
 mod platform;
 pub mod procfs;
+#[cfg(feature = "python")]
 pub(crate) mod python;
 mod scanners;
 #[cfg(test)]
@@ -41,6 +43,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+#[cfg(feature = "python")]
 use pyo3::prelude::*;
 
 pub use keylog::KeyLog;
@@ -155,19 +158,20 @@ impl Target {
 }
 
 /// Asks a running scan to stop at its next chunk. Shared between threads
-#[pyclass(module = "libfleasion.keyscan", frozen, skip_from_py_object)]
+#[cfg_attr(feature = "python", pyclass(module = "libfleasion.keyscan", frozen))]
 #[derive(Clone, Debug, Default)]
 pub struct StopToken {
     flag: Arc<AtomicBool>,
 }
 
-#[pymethods]
 impl StopToken {
-    #[new]
     pub fn new() -> Self {
         Self::default()
     }
+}
 
+#[cfg_attr(feature = "python", pymethods)]
+impl StopToken {
     /// Ask every scan holding this token to stop
     pub fn set(&self) {
         self.flag.store(true, Ordering::Relaxed);

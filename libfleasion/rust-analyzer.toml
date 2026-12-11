@@ -1,0 +1,4 @@
+# Analyze the Python bindings too, which are behind the python feature and
+# would otherwise show as inactive code
+[cargo]
+features = ["python"]

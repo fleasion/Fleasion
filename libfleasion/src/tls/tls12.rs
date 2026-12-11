@@ -1,5 +1,6 @@
 //! TLS 1.2 AEAD records keyed from a known session master secret
 
+#[cfg(feature = "python")]
 use pyo3::prelude::*;
 
 use super::{
@@ -59,7 +60,6 @@ pub type Tls12Keys = (Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>);
 
 /// The client and server write keys, then their 4-byte fixed write IVs, from
 /// a 48-byte master secret and the two 32-byte hello randoms
-#[pyfunction]
 pub fn derive_tls12_keys(
     master: &[u8],
     cipher: u16,
@@ -106,24 +106,23 @@ const fn tls12_content_type(content_type: u8) -> bool {
 ///
 /// Outgoing records use explicit nonces from a random starting point, so
 /// forwarding changed plaintext never reuses the original sender's nonces.
-#[pyclass(name = "TLS12RecordCipher", module = "libfleasion.tls")]
+#[cfg_attr(
+    feature = "python",
+    pyclass(name = "TLS12RecordCipher", module = "libfleasion.tls")
+)]
 pub struct Tls12RecordCipher {
     suite: Tls12Suite,
     aead: RecordAead,
     iv: [u8; FIXED_IV_SIZE],
     /// The sequence number of the next record
-    #[pyo3(get, set)]
     pub sequence: u64,
     exhausted: bool,
     next_explicit_nonce: u64,
 }
 
-#[pymethods]
 impl Tls12RecordCipher {
     /// A direction from its write key and fixed IV, for the cipher suite with
     /// this IANA number, continuing from `sequence`
-    #[new]
-    #[pyo3(signature = (key, iv, cipher, *, sequence = 0))]
     pub fn new(key: &[u8], iv: &[u8], cipher: u16, sequence: u64) -> Result<Self, TlsError> {
         let suite = Tls12Suite::from_id(cipher)?;
         let fixed: [u8; FIXED_IV_SIZE] = iv
@@ -146,11 +145,39 @@ impl Tls12RecordCipher {
     }
 
     /// The IANA number of the cipher suite
-    #[getter]
     pub fn cipher(&self) -> u16 {
         self.suite.id
     }
 
+    /// Encrypt one record with a fresh explicit nonce. TLS 1.2 records carry
+    /// no padding, so `padding` must be zero
+    pub fn encrypt(
+        &mut self,
+        content: &[u8],
+        content_type: u8,
+        padding: usize,
+    ) -> Result<Vec<u8>, TlsError> {
+        self.check_sequence()?;
+        if padding != 0 || content.len() > MAX_PLAINTEXT || !tls12_content_type(content_type) {
+            return Err(TlsError::Record(
+                "Invalid TLS 1.2 record content, type or padding",
+            ));
+        }
+        if self.next_explicit_nonce == u64::MAX {
+            return Err(TlsError::Record("TLS 1.2 explicit nonce space exhausted"));
+        }
+        let explicit = self.next_explicit_nonce.to_be_bytes();
+        self.next_explicit_nonce += 1;
+        let aad = self.aad(content_type, content.len());
+        let encrypted = self.aead.seal(self.nonce(&explicit), &aad, content)?;
+        let header = record_header(content_type, EXPLICIT_NONCE_SIZE + encrypted.len())?;
+        self.advance();
+        return Ok([header.as_slice(), &explicit, &encrypted].concat());
+    }
+}
+
+#[cfg_attr(feature = "python", pymethods)]
+impl Tls12RecordCipher {
     /// Authenticate one record and advance the sequence number, returning
     /// its content type and plaintext
     pub fn decrypt(&mut self, record: &[u8]) -> Result<(u8, Vec<u8>), TlsError> {
@@ -176,33 +203,6 @@ impl Tls12RecordCipher {
         let plaintext = self.aead.open(self.nonce(explicit), &aad, encrypted)?;
         self.advance();
         return Ok((content_type, plaintext));
-    }
-
-    /// Encrypt one record with a fresh explicit nonce. TLS 1.2 records carry
-    /// no padding, so `padding` must be zero
-    #[pyo3(signature = (content, content_type = CONTENT_APPLICATION, padding = 0))]
-    pub fn encrypt(
-        &mut self,
-        content: &[u8],
-        content_type: u8,
-        padding: usize,
-    ) -> Result<Vec<u8>, TlsError> {
-        self.check_sequence()?;
-        if padding != 0 || content.len() > MAX_PLAINTEXT || !tls12_content_type(content_type) {
-            return Err(TlsError::Record(
-                "Invalid TLS 1.2 record content, type or padding",
-            ));
-        }
-        if self.next_explicit_nonce == u64::MAX {
-            return Err(TlsError::Record("TLS 1.2 explicit nonce space exhausted"));
-        }
-        let explicit = self.next_explicit_nonce.to_be_bytes();
-        self.next_explicit_nonce += 1;
-        let aad = self.aad(content_type, content.len());
-        let encrypted = self.aead.seal(self.nonce(&explicit), &aad, content)?;
-        let header = record_header(content_type, EXPLICIT_NONCE_SIZE + encrypted.len())?;
-        self.advance();
-        return Ok([header.as_slice(), &explicit, &encrypted].concat());
     }
 }
 

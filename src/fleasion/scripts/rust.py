@@ -39,7 +39,8 @@ class _RustArgumentParser(argparse.ArgumentParser):
 def _run(*command: str, cwd: Path) -> None:
     """Run a command, raising CalledProcessError if it fails."""
     log.info(f'Running {shlex.join(command)}')
-    # The crate links against Python, so Cargo builds against this interpreter
+    # With the python feature the crate links against Python, so Cargo builds
+    # against this interpreter
     environment = os.environ | {'PYO3_PYTHON': sys.executable}
     subprocess.run(command, cwd=cwd, env=environment, check=True, shell=False)
 
@@ -59,7 +60,11 @@ def _python_tool(*arguments: str) -> tuple[str, ...]:
 
 
 def test() -> None:
-    """Run the Rust tests, then the Python tests for libfleasion."""
+    """Run the Rust tests, then the Python tests for libfleasion.
+
+    The Rust tests build without the python feature, so they need no libpython.
+    The Python tests cover the bindings, through the module uv builds.
+    """
     _run(_cargo(), 'test', '--locked', cwd=CRATE_DIR)
     tests = sorted(
         path.relative_to(REPO_DIR).as_posix()
@@ -72,7 +77,21 @@ def check() -> None:
     """Check the Rust and Python sources' formatting, lints and types."""
     cargo = _cargo()
     _run(cargo, 'fmt', '--check', cwd=CRATE_DIR)
-    _run(cargo, 'clippy', '--locked', '--all-targets', '--', '-D', 'warnings', cwd=CRATE_DIR)
+
+    # Lint the crate both as plain Rust and with its Python bindings
+    for features in ((), ('--features', 'python')):
+        _run(
+            cargo,
+            'clippy',
+            '--locked',
+            '--all-targets',
+            *features,
+            '--',
+            '-D',
+            'warnings',
+            cwd=CRATE_DIR,
+        )
+
     _run(*_python_tool('ruff', 'format', '--check', 'libfleasion'), cwd=REPO_DIR)
     _run(*_python_tool('ruff', 'check', 'libfleasion'), cwd=REPO_DIR)
     _run(*_python_tool('pyright', 'libfleasion/python'), cwd=REPO_DIR)

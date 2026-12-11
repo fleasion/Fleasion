@@ -4,6 +4,7 @@
 
 use std::sync::{Mutex, PoisonError};
 
+#[cfg(feature = "python")]
 use pyo3::prelude::*;
 
 use super::Scan;
@@ -56,7 +57,10 @@ struct ValidatedLocation {
 
 /// Large named arenas a missed lookup skipped, which usually means an
 /// allocator renamed its heap
-#[pyclass(module = "libfleasion.keyscan", frozen, get_all, skip_from_py_object)]
+#[cfg_attr(
+    feature = "python",
+    pyclass(module = "libfleasion.keyscan", frozen, get_all)
+)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SkippedMemory {
     /// Each arena's name and resident bytes, largest first

@@ -17,17 +17,20 @@
 //! # Ok::<(), libfleasion::spring::EvaluationError>(())
 //! ```
 //!
-//! Every type here is also a Python class, in `libfleasion.spring`. Python
+//! With the `python` feature, every type here is also a Python class, in
+//! `libfleasion.spring`. Python
 //! callers may pass a plain `(a, b)` tuple wherever a [`SpringTuning`] or
 //! [`SpringState`] is expected, and a float wherever a [`Precision`] is.
 
 mod math_helper;
+#[cfg(feature = "python")]
 pub(crate) mod python;
 #[cfg(test)]
 mod tests;
 
 use std::fmt;
 
+#[cfg(feature = "python")]
 use pyo3::prelude::*;
 
 use math_helper::{envelope_time, exp, linear_envelope_time, two_exponential_time};
@@ -40,12 +43,9 @@ const REST_SPEED_RATIO: f64 = 2.0;
 const DURATION_MARGIN: f64 = 0.999;
 
 /// Damping ratio and undamped angular frequency in radians per second
-#[pyclass(
-    module = "libfleasion.spring",
-    frozen,
-    eq,
-    get_all,
-    skip_from_py_object
+#[cfg_attr(
+    feature = "python",
+    pyclass(module = "libfleasion.spring", frozen, eq, get_all)
 )]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SpringTuning {
@@ -62,21 +62,16 @@ impl Default for SpringTuning {
     }
 }
 
-#[pymethods]
 impl SpringTuning {
-    #[new]
     pub fn new(damping: f64, speed: f64) -> Self {
         Self { damping, speed }
     }
 }
 
 /// Position in units and velocity in units per second
-#[pyclass(
-    module = "libfleasion.spring",
-    frozen,
-    eq,
-    get_all,
-    skip_from_py_object
+#[cfg_attr(
+    feature = "python",
+    pyclass(module = "libfleasion.spring", frozen, eq, get_all)
 )]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct SpringState {
@@ -86,9 +81,7 @@ pub struct SpringState {
     pub velocity: f64,
 }
 
-#[pymethods]
 impl SpringState {
-    #[new]
     pub fn new(position: f64, velocity: f64) -> Self {
         Self { position, velocity }
     }
@@ -161,17 +154,14 @@ impl fmt::Display for EvaluationError {
 impl std::error::Error for EvaluationError {}
 
 /// A damped spring heading for a target, solved in closed form between rebases
-#[pyclass(module = "libfleasion.spring", skip_from_py_object)]
+#[cfg_attr(feature = "python", pyclass(module = "libfleasion.spring"))]
 #[derive(Clone, Copy, Debug)]
 pub struct Spring {
     /// Where the spring is heading. Changing it keeps the last rebase
-    #[pyo3(get, set)]
     pub target: f64,
     /// How the spring moves
-    #[pyo3(get, set)]
     pub tuning: SpringTuning,
     /// How close to the target counts as at rest
-    #[pyo3(get, set)]
     pub precision: Precision,
     start: SpringState,
 }
@@ -182,11 +172,8 @@ impl Default for Spring {
     }
 }
 
-#[pymethods]
 impl Spring {
     /// Start at rest at `position`, with the target there too
-    #[new]
-    #[pyo3(signature = (position = 0.0, tuning = SpringTuning::default(), precision = Precision::DEFAULT))]
     pub fn new(position: f64, tuning: SpringTuning, precision: Precision) -> Self {
         Self {
             target: position,
@@ -197,11 +184,13 @@ impl Spring {
     }
 
     /// The state the spring was last rebased to
-    #[getter]
     pub fn start(&self) -> SpringState {
         self.start
     }
+}
 
+#[cfg_attr(feature = "python", pymethods)]
+impl Spring {
     /// Restart elapsed time from this position and velocity, keeping the
     /// target and tuning
     pub fn rebase(&mut self, state: SpringState) {

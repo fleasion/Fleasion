@@ -21,9 +21,11 @@
 //! # Ok::<(), libfleasion::tls::TlsError>(())
 //! ```
 //!
-//! Every class here is also a Python class, in `libfleasion.tls`.
+//! With the `python` feature, every class here is also a Python class, in
+//! `libfleasion.tls`.
 
 mod handshake;
+#[cfg(feature = "python")]
 pub(crate) mod python;
 #[cfg(test)]
 mod tests;
@@ -39,7 +41,7 @@ use hmac::{Hmac, Mac};
 use sha2::{Sha256, Sha384};
 
 pub use handshake::{ClientHello, HandshakeMessages, ServerHello};
-pub use tls12::{TLS12_SUITES, Tls12RecordCipher, derive_tls12_keys};
+pub use tls12::{TLS12_SUITES, Tls12Keys, Tls12RecordCipher, derive_tls12_keys};
 pub use tls13::{
     DecryptedRecord, EncryptedRecordFramer, TLS13_SUITES, Tls13RecordCipher, Tls13RecordSession,
     TrafficKeys,

@@ -1,5 +1,5 @@
-//! The Python side of TLS records: the exceptions, the session wrapper and
-//! the `libfleasion.tls` module
+//! The Python side of TLS records: constructors, properties, the exceptions,
+//! the session wrapper and the `libfleasion.tls` module
 
 use pyo3::create_exception;
 use pyo3::exceptions::PyValueError;
@@ -7,7 +7,9 @@ use pyo3::prelude::*;
 
 use super::tls13::SessionState;
 use super::{
-    ClientHello, DecryptedRecord, HashAlgorithm, ServerHello, Tls13RecordCipher, TlsError,
+    CONTENT_APPLICATION, ClientHello, DecryptedRecord, EncryptedRecordFramer, HandshakeMessages,
+    HashAlgorithm, ServerHello, Tls12Keys, Tls12RecordCipher, Tls13RecordCipher, TlsError,
+    TrafficKeys,
 };
 
 create_exception!(
@@ -53,8 +55,219 @@ fn py_expand_label(
     )
 }
 
+/// The client and server write keys, then their 4-byte fixed write IVs, from
+/// a 48-byte master secret and the two 32-byte hello randoms
+#[pyfunction]
+#[pyo3(name = "derive_tls12_keys")]
+fn py_derive_tls12_keys(
+    master: &[u8],
+    cipher: u16,
+    client_random: &[u8],
+    server_random: &[u8],
+) -> Result<Tls12Keys, TlsError> {
+    super::derive_tls12_keys(master, cipher, client_random, server_random)
+}
+
+#[pymethods]
+impl HandshakeMessages {
+    #[new]
+    fn py_new() -> Self {
+        Self::new()
+    }
+
+    /// Bytes held back until the rest of their message arrives
+    #[getter]
+    fn get_buffered_bytes(&self) -> usize {
+        self.buffered_bytes()
+    }
+}
+
+#[pymethods]
+impl TrafficKeys {
+    /// Keys for a traffic secret of the cipher suite with this IANA number
+    #[new]
+    fn py_new(secret: &[u8], cipher: u16) -> Result<Self, TlsError> {
+        Self::new(secret, cipher)
+    }
+
+    /// The IANA number of the cipher suite
+    #[getter]
+    fn get_cipher(&self) -> u16 {
+        self.cipher()
+    }
+
+    /// The current traffic secret, which changes on `update`
+    #[getter]
+    fn get_secret(&self) -> &[u8] {
+        self.secret()
+    }
+
+    /// The static IV that each record's nonce is derived from
+    #[getter]
+    fn get_iv(&self) -> &[u8] {
+        self.iv()
+    }
+
+    /// The sequence number of the next record
+    #[getter]
+    fn get_sequence(&self) -> u64 {
+        self.sequence()
+    }
+
+    #[setter(sequence)]
+    fn py_set_sequence(&mut self, sequence: u64) {
+        self.set_sequence(sequence);
+    }
+
+    /// Encrypt content into one framed application data record
+    #[pyo3(name = "encrypt", signature = (content, content_type = CONTENT_APPLICATION, padding = 0))]
+    fn py_encrypt(
+        &mut self,
+        content: &[u8],
+        content_type: u8,
+        padding: usize,
+    ) -> Result<Vec<u8>, TlsError> {
+        self.encrypt(content, content_type, padding)
+    }
+}
+
+#[pymethods]
+impl Tls12RecordCipher {
+    /// A direction from its write key and fixed IV, for the cipher suite with
+    /// this IANA number, continuing from `sequence`
+    #[new]
+    #[pyo3(signature = (key, iv, cipher, *, sequence = 0))]
+    fn py_new(key: &[u8], iv: &[u8], cipher: u16, sequence: u64) -> Result<Self, TlsError> {
+        Self::new(key, iv, cipher, sequence)
+    }
+
+    /// The IANA number of the cipher suite
+    #[getter]
+    fn get_cipher(&self) -> u16 {
+        self.cipher()
+    }
+
+    /// The sequence number of the next record
+    #[getter]
+    fn get_sequence(&self) -> u64 {
+        self.sequence
+    }
+
+    #[setter]
+    fn set_sequence(&mut self, sequence: u64) {
+        self.sequence = sequence;
+    }
+
+    /// Encrypt one record with a fresh explicit nonce. TLS 1.2 records carry
+    /// no padding, so `padding` must be zero
+    #[pyo3(name = "encrypt", signature = (content, content_type = CONTENT_APPLICATION, padding = 0))]
+    fn py_encrypt(
+        &mut self,
+        content: &[u8],
+        content_type: u8,
+        padding: usize,
+    ) -> Result<Vec<u8>, TlsError> {
+        self.encrypt(content, content_type, padding)
+    }
+}
+
+#[pymethods]
+impl Tls13RecordCipher {
+    /// A direction keyed by a traffic secret of the cipher suite with this
+    /// IANA number. The secret must be as long as the suite's hash
+    #[new]
+    fn py_new(traffic_secret: &[u8], suite: u16) -> Result<Self, TlsError> {
+        Self::new(traffic_secret, suite)
+    }
+
+    /// The IANA number of the cipher suite
+    #[getter]
+    fn get_cipher(&self) -> u16 {
+        self.cipher()
+    }
+
+    /// The sequence number of the next record in this generation
+    #[getter]
+    fn get_sequence(&self) -> u64 {
+        self.sequence()
+    }
+
+    #[setter(sequence)]
+    fn py_set_sequence(&mut self, sequence: u64) {
+        self.set_sequence(sequence);
+    }
+
+    /// How many KeyUpdates this direction has gone through
+    #[getter]
+    fn get_generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// Whether an error has ended this direction
+    #[getter]
+    fn get_failed(&self) -> bool {
+        self.failed
+    }
+
+    /// Encrypt one record. Handshake and alert content must not be empty,
+    /// and an alert is exactly two bytes
+    #[pyo3(name = "encrypt_record", signature = (content, *, content_type = CONTENT_APPLICATION, padding = 0))]
+    fn py_encrypt_record(
+        &mut self,
+        content: &[u8],
+        content_type: u8,
+        padding: usize,
+    ) -> Result<Vec<u8>, TlsError> {
+        self.encrypt_record(content, content_type, padding)
+    }
+
+    /// Send a KeyUpdate, then move to the next generation
+    #[pyo3(name = "send_key_update", signature = (*, request_peer_update = false))]
+    fn py_send_key_update(&mut self, request_peer_update: bool) -> Result<Vec<u8>, TlsError> {
+        self.send_key_update(request_peer_update)
+    }
+}
+
+#[pymethods]
+impl EncryptedRecordFramer {
+    #[new]
+    fn py_new() -> Self {
+        Self::new()
+    }
+
+    /// Bytes held back until the rest of their record arrives
+    #[getter]
+    fn get_buffered_bytes(&self) -> usize {
+        self.buffered_bytes()
+    }
+}
+
 #[pymethods]
 impl DecryptedRecord {
+    #[new]
+    #[pyo3(signature = (content_type, content, key_update_requested = false))]
+    fn py_new(content_type: u8, content: Vec<u8>, key_update_requested: bool) -> Self {
+        Self::new(content_type, content, key_update_requested)
+    }
+
+    /// The inner content type
+    #[getter]
+    fn get_content_type(&self) -> u8 {
+        self.content_type
+    }
+
+    /// The content without its content type and padding
+    #[getter]
+    fn get_content(&self) -> &[u8] {
+        &self.content
+    }
+
+    /// Whether this record held a KeyUpdate asking the peer to update too
+    #[getter]
+    fn get_key_update_requested(&self) -> bool {
+        self.key_update_requested
+    }
+
     fn __repr__(&self) -> String {
         format!(
             "DecryptedRecord(content_type={}, content=<{} bytes>, key_update_requested={})",
@@ -71,6 +284,26 @@ impl DecryptedRecord {
 
 #[pymethods]
 impl ClientHello {
+    /// Read a ClientHello message body
+    #[staticmethod]
+    #[pyo3(name = "parse")]
+    fn py_parse(body: &[u8]) -> Result<Self, TlsError> {
+        Self::parse(body)
+    }
+
+    /// The 32-byte client random
+    #[getter]
+    fn get_random(&self) -> &[u8] {
+        self.random()
+    }
+
+    /// The DNS host name from SNI, in lowercase without a trailing dot, or
+    /// `None` without an ASCII one
+    #[getter]
+    fn get_server_name(&self) -> Option<&str> {
+        self.server_name.as_deref()
+    }
+
     fn __repr__(&self) -> String {
         let name = self
             .server_name
@@ -82,6 +315,25 @@ impl ClientHello {
 
 #[pymethods]
 impl ServerHello {
+    /// Read a ServerHello message body
+    #[staticmethod]
+    #[pyo3(name = "parse")]
+    fn py_parse(body: &[u8]) -> Result<Self, TlsError> {
+        Self::parse(body)
+    }
+
+    /// The 32-byte server random
+    #[getter]
+    fn get_random(&self) -> &[u8] {
+        self.random()
+    }
+
+    /// The IANA number of the chosen cipher suite
+    #[getter]
+    fn get_cipher(&self) -> u16 {
+        self.cipher
+    }
+
     fn __repr__(&self) -> String {
         format!("ServerHello(cipher=0x{:04x})", self.cipher)
     }
@@ -182,12 +434,12 @@ pub mod tls {
     use pyo3::prelude::*;
 
     #[pymodule_export]
-    use super::{PyTls13RecordSession, py_expand_label};
+    use super::{PyTls13RecordSession, py_derive_tls12_keys, py_expand_label};
 
     #[pymodule_export]
     use crate::tls::{
         ClientHello, DecryptedRecord, EncryptedRecordFramer, HandshakeMessages, ServerHello,
-        Tls12RecordCipher, Tls13RecordCipher, TrafficKeys, derive_tls12_keys,
+        Tls12RecordCipher, Tls13RecordCipher, TrafficKeys,
     };
 
     #[pymodule_export]

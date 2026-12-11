@@ -1,12 +1,15 @@
-//! Fleasion's native core, imported from Python as `libfleasion`
+//! Fleasion's native core, a plain Rust library that is also imported from
+//! Python as `libfleasion`
 //!
 //! Each area is a module, such as [`spring`]. Its `mod.rs` holds the logic and
-//! the API that Rust and Python share, its `python.rs` holds the Python-only
-//! methods, any wrapper classes and the area's Python module, and its
+//! the API that Rust and Python share, its `python.rs` holds the Python
+//! bindings, any wrapper classes and the area's Python module, and its
 //! `tests.rs` holds the Rust tests.
 //!
-//! Every class is merged by default: the Rust type is the Python class. A type
-//! with lifetimes, generic parameters or borrowed data instead gets an owning
+//! The bindings are behind the `python` feature, which is off by default, so
+//! Rust code can use the crate without PyO3 or libpython. With it, every class
+//! is merged by default: the Rust type is the Python class. A type with
+//! lifetimes, generic parameters or borrowed data instead gets an owning
 //! `Py<Name>` wrapper in its area's `python.rs`.
 //!
 //! Every area's Python module, such as `libfleasion.spring`, is built into the
@@ -20,6 +23,7 @@ pub mod tls;
 
 /// Fleasion's native core. Import from the area modules, such as
 /// `libfleasion.spring`, rather than from here
+#[cfg(feature = "python")]
 #[pyo3::pymodule]
 mod _native {
     use pyo3::exceptions::PyImportError;

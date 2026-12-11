@@ -1,21 +1,13 @@
 //! The Python side of key scanning: conversions, GIL-free scan functions
 //! and the `libfleasion.keyscan` module
 
-use std::fmt::Write;
 use std::path::PathBuf;
 
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict};
 
+use super::keylog::encode_hex;
 use super::{KeyLog, SecretMap, SkippedMemory, StopToken, Target, discovery};
-
-pub(crate) fn hex(bytes: &[u8]) -> String {
-    let mut text = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        let _ = write!(text, "{byte:02x}");
-    }
-    return text;
-}
 
 impl<'py> IntoPyObject<'py> for SecretMap {
     type Target = PyDict;
@@ -29,7 +21,7 @@ impl<'py> IntoPyObject<'py> for SecretMap {
             for (label, secret) in secrets.labelled() {
                 labelled.set_item(label, PyBytes::new(py, secret))?;
             }
-            map.set_item(hex(client_random), labelled)?;
+            map.set_item(encode_hex(client_random), labelled)?;
         }
         return Ok(map);
     }
@@ -55,6 +47,11 @@ impl<'py> IntoPyObject<'py> for KeyLog {
 
 #[pymethods]
 impl StopToken {
+    #[new]
+    fn py_new() -> Self {
+        Self::new()
+    }
+
     fn __repr__(&self) -> String {
         format!(
             "StopToken(set={})",

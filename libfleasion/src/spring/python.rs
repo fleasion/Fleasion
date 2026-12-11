@@ -1,6 +1,6 @@
-//! The Python side of the spring: Python-only methods, conversions from
-//! Python values, the Python exception for each error, and the
-//! `libfleasion.spring` module
+//! The Python side of the spring: constructors, properties, Python-only
+//! methods, conversions from Python values, the Python exception for each
+//! error, and the `libfleasion.spring` module
 
 use pyo3::exceptions::{PyOverflowError, PyValueError, PyZeroDivisionError};
 use pyo3::prelude::*;
@@ -10,6 +10,11 @@ use super::{EvaluationError, Precision, PrecisionError, Spring, SpringState, Spr
 
 #[pymethods]
 impl SpringTuning {
+    #[new]
+    fn py_new(damping: f64, speed: f64) -> Self {
+        Self::new(damping, speed)
+    }
+
     fn __repr__(&self) -> String {
         format!(
             "SpringTuning(damping={:?}, speed={:?})",
@@ -38,6 +43,11 @@ impl<'a, 'py> FromPyObject<'a, 'py> for SpringTuning {
 
 #[pymethods]
 impl SpringState {
+    #[new]
+    fn py_new(position: f64, velocity: f64) -> Self {
+        Self::new(position, velocity)
+    }
+
     fn __repr__(&self) -> String {
         format!(
             "SpringState(position={:?}, velocity={:?})",
@@ -102,6 +112,52 @@ impl From<EvaluationError> for PyErr {
 
 #[pymethods]
 impl Spring {
+    /// Start at rest at `position`, with the target there too
+    #[new]
+    #[pyo3(signature = (position = 0.0, tuning = SpringTuning::default(), precision = Precision::DEFAULT))]
+    fn py_new(position: f64, tuning: SpringTuning, precision: Precision) -> Self {
+        Self::new(position, tuning, precision)
+    }
+
+    /// Where the spring is heading. Changing it keeps the last rebase
+    #[getter]
+    fn get_target(&self) -> f64 {
+        self.target
+    }
+
+    #[setter]
+    fn set_target(&mut self, target: f64) {
+        self.target = target;
+    }
+
+    /// How the spring moves
+    #[getter]
+    fn get_tuning(&self) -> SpringTuning {
+        self.tuning
+    }
+
+    #[setter]
+    fn set_tuning(&mut self, tuning: SpringTuning) {
+        self.tuning = tuning;
+    }
+
+    /// How close to the target counts as at rest
+    #[getter]
+    fn get_precision(&self) -> Precision {
+        self.precision
+    }
+
+    #[setter]
+    fn set_precision(&mut self, precision: Precision) {
+        self.precision = precision;
+    }
+
+    /// The state the spring was last rebased to
+    #[getter]
+    fn get_start(&self) -> SpringState {
+        self.start
+    }
+
     /// A spring for values between 0 and 1, such as opacity or progress,
     /// with `Precision::UNIT`
     #[staticmethod]

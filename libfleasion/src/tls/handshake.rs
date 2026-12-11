@@ -1,6 +1,7 @@
 //! The clear part of a TLS handshake that the splice proxy relays: framing
 //! handshake messages, and reading what it needs from each hello
 
+#[cfg(feature = "python")]
 use pyo3::prelude::*;
 
 use super::TlsError;
@@ -19,19 +20,25 @@ const EXTENSION_SERVER_NAME: u64 = 0;
 const SERVER_NAME_PREFIX_SIZE: usize = 5;
 
 /// Reassembles TLS handshake messages fragmented across records
-#[pyclass(module = "libfleasion.tls", skip_from_py_object)]
+#[cfg_attr(feature = "python", pyclass(module = "libfleasion.tls"))]
 #[derive(Clone, Debug, Default)]
 pub struct HandshakeMessages {
     buffer: Vec<u8>,
 }
 
-#[pymethods]
 impl HandshakeMessages {
-    #[new]
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Bytes held back until the rest of their message arrives
+    pub fn buffered_bytes(&self) -> usize {
+        self.buffer.len()
+    }
+}
+
+#[cfg_attr(feature = "python", pymethods)]
+impl HandshakeMessages {
     /// Add a handshake record's body and return each message it completes,
     /// as its type and body
     pub fn feed(&mut self, content: &[u8]) -> Result<Vec<(u8, Vec<u8>)>, TlsError> {
@@ -60,12 +67,6 @@ impl HandshakeMessages {
         self.buffer.drain(..start);
         return Ok(messages);
     }
-
-    /// Bytes held back until the rest of their message arrives
-    #[getter]
-    pub fn buffered_bytes(&self) -> usize {
-        self.buffer.len()
-    }
 }
 
 /// The big-endian value of the bytes at `offset`, of which there may be
@@ -88,20 +89,17 @@ fn random(body: &[u8]) -> Result<[u8; RANDOM_SIZE], TlsError> {
 }
 
 /// A ClientHello's random and server name
-#[pyclass(module = "libfleasion.tls", frozen, eq, skip_from_py_object)]
+#[cfg_attr(feature = "python", pyclass(module = "libfleasion.tls", frozen, eq))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClientHello {
     pub random: [u8; RANDOM_SIZE],
     /// The DNS host name from SNI, in lowercase without a trailing dot, or
     /// `None` without an ASCII one
-    #[pyo3(get)]
     pub server_name: Option<String>,
 }
 
-#[pymethods]
 impl ClientHello {
     /// Read a ClientHello message body
-    #[staticmethod]
     pub fn parse(body: &[u8]) -> Result<Self, TlsError> {
         return Ok(Self {
             random: random(body)?,
@@ -110,7 +108,6 @@ impl ClientHello {
     }
 
     /// The 32-byte client random
-    #[getter]
     pub fn random(&self) -> &[u8] {
         &self.random
     }
@@ -152,19 +149,16 @@ fn server_name(hello: &[u8]) -> Option<String> {
 }
 
 /// A ServerHello's random and chosen cipher suite
-#[pyclass(module = "libfleasion.tls", frozen, eq, skip_from_py_object)]
+#[cfg_attr(feature = "python", pyclass(module = "libfleasion.tls", frozen, eq))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ServerHello {
     pub random: [u8; RANDOM_SIZE],
     /// The IANA number of the chosen cipher suite
-    #[pyo3(get)]
     pub cipher: u16,
 }
 
-#[pymethods]
 impl ServerHello {
     /// Read a ServerHello message body
-    #[staticmethod]
     pub fn parse(body: &[u8]) -> Result<Self, TlsError> {
         let random = random(body)?;
         let offset = HELLO_PREFIX_SIZE + usize::from(body[HELLO_PREFIX_SIZE - 1]);
@@ -178,7 +172,6 @@ impl ServerHello {
     }
 
     /// The 32-byte server random
-    #[getter]
     pub fn random(&self) -> &[u8] {
         &self.random
     }
