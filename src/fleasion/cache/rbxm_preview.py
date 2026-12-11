@@ -3,14 +3,12 @@
 from __future__ import annotations
 
 import base64
-import binascii
 import gzip
 import html
 import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, override
 
-from defusedxml import ElementTree as DefusedElementTree
 from PySide6.QtCore import QEvent, QObject, QPoint, Qt, QTimer
 from PySide6.QtGui import QKeySequence, QMouseEvent, QResizeEvent, QShortcut
 from PySide6.QtWidgets import (
@@ -40,25 +38,12 @@ from PySide6.QtWidgets import (
 from fleasion.localization import tr, verbatim
 from fleasion.utils.formats.json_types import as_object_dict, as_object_list
 from fleasion.widgets.text import style_text
+from libfleasion import rbx
 
 from .roblox_class_names import ROBLOX_CLASS_NAME_SET, ROBLOX_CLASS_NAMES
 from .roblox_document import classify_roblox_document
-from .tools.solidmodel_converter.rbxm.types import (
-    PROPERTY_FORMAT_TO_XML_TAG,
-    PropertyFormat,
-    RbxDocument,
-    RbxInstance,
-    RbxMetadata,
-    RbxProperty,
-    RbxRawChunk,
-    RbxRawPropertyChunk,
-)
-lazy from .tools.solidmodel_converter.rbxm.deserializer import RbxmDeserializer
-lazy from .tools.solidmodel_converter.rbxm.serializer import write_rbxm
-lazy from .tools.solidmodel_converter.rbxm.xml_writer import write_rbxmx
 
 if TYPE_CHECKING:
-    import xml.etree.ElementTree as ET
     from collections.abc import Callable
 
 
@@ -75,6 +60,44 @@ def _tree_item(value: QTreeWidgetItem | None) -> QTreeWidgetItem:
 _COPY_VALUE_ROLE = Qt.ItemDataRole.UserRole
 _ROW_KIND_ROLE = Qt.ItemDataRole.UserRole + 1
 _PROP_OBJECT_ROLE = Qt.ItemDataRole.UserRole + 2
+
+
+# The rbx format each type name the preview accepts stands for: rbx's own
+# names, the old Python names and the XML tag names, in any case
+_FORMAT_ALIASES: dict[str, rbx.Format] = {
+    **{name.lower(): name for name in rbx.FORMATS},
+    'string': 'String',
+    'protectedstring': 'String',
+    'binarystring': 'BinaryString',
+    'int': 'Int32',
+    'float': 'Float32',
+    'double': 'Float64',
+    'brick_color': 'BrickColor',
+    'cframe_matrix': 'CFrame',
+    'cframe_quat': 'CFrame',
+    'coordinateframe': 'CFrame',
+    'token': 'Enum',
+    'number_sequence': 'NumberSequence',
+    'color_sequence': 'ColorSequence',
+    'number_range': 'NumberRange',
+    'rect2d': 'Rect',
+    'physical_properties': 'PhysicalProperties',
+    'shared_string': 'SharedString',
+    'optional_cframe': 'OptionalCFrame',
+    'optionalcoordinateframe': 'OptionalCFrame',
+    'unique_id': 'UniqueId',
+    'security_capabilities': 'SecurityCapabilities',
+}
+
+# Type names that are not properties
+_NOT_PROPERTIES = frozenset({'class', 'refid'})
+
+_INTEGER_FORMATS: frozenset[rbx.Format] = frozenset(
+    {'Int32', 'Int64', 'Enum', 'BrickColor', 'SecurityCapabilities'}
+)
+_UNEDITABLE_FORMATS: frozenset[rbx.Format] = frozenset(
+    {'SharedString', 'Bytecode', 'NumberSequence', 'ColorSequence'}
+)
 
 
 @dataclass
@@ -108,10 +131,8 @@ class PreviewDocument:
     instances: dict[str, PreviewInstance]
     metadata: dict[str, str] = field(default_factory=dict[str, str])
     shared_strings: list[bytes] = field(default_factory=list[bytes])
-    raw_property_chunks: list[RbxRawPropertyChunk] = field(
-        default_factory=list[RbxRawPropertyChunk]
-    )
-    raw_chunks: list[RbxRawChunk] = field(default_factory=list[RbxRawChunk])
+    # The document this was read from, whose undecoded data an export keeps
+    source: rbx.Document | None = None
 
 
 class ClassNameDialog(QDialog):
@@ -177,10 +198,6 @@ def _decompress_if_needed(data: bytes) -> bytes:
     if data.startswith(b'\x1f\x8b'):
         return gzip.decompress(data)
     return data
-
-
-def _tag_name(elem: ET.Element) -> str:
-    return elem.tag.rsplit('}', 1)[-1]
 
 
 class RbxmPreviewWidget(QWidget):
@@ -341,13 +358,10 @@ class RbxmPreviewWidget(QWidget):
         data = _decompress_if_needed(data)
         self._dirty = False
         self._asset_label = asset_label
-        if data.startswith(b'<roblox!'):
-            doc = self._load_binary(data)
-        elif data.lstrip().startswith(b'<roblox'):
-            doc = self._load_xml(data)
-        else:
+        if not data.startswith(b'<roblox!') and not data.lstrip().startswith(b'<roblox'):
             msg = 'Data is not an RBXM/RBXMX document'
             raise ValueError(msg)
+        doc = self._load_document(data)
 
         self.document = doc
         self._next_referent = self._compute_next_referent()
@@ -402,11 +416,11 @@ class RbxmPreviewWidget(QWidget):
             self.properties_table.setRowCount(0)
         return super().eventFilter(source, event)
 
-    def _load_binary(self, data: bytes) -> PreviewDocument:
-        raw_doc = RbxmDeserializer().deserialize(data)
+    def _load_document(self, data: bytes) -> PreviewDocument:
+        raw_doc = rbx.Document.read(data)
         instances: dict[str, PreviewInstance] = {}
 
-        def convert(inst: RbxInstance) -> PreviewInstance:
+        def convert(inst: rbx.Instance) -> PreviewInstance:
             ref = str(inst.referent)
             existing = instances.get(ref)
             if existing is not None:
@@ -414,7 +428,7 @@ class RbxmPreviewWidget(QWidget):
             props: list[PreviewProperty] = []
             name = ''
             for prop_name, prop in inst.properties.items():
-                type_name = prop.fmt.name
+                type_name: str = prop.format
                 prop_value: Any = prop.value
                 props.append(PreviewProperty(prop_name, type_name, prop_value))
                 if prop_name == 'Name' and isinstance(prop_value, str):
@@ -428,81 +442,9 @@ class RbxmPreviewWidget(QWidget):
         return PreviewDocument(
             roots=roots,
             instances=instances,
-            metadata=dict(raw_doc.metadata.entries),
-            shared_strings=list(raw_doc.shared_strings),
-            raw_property_chunks=list(raw_doc.raw_property_chunks),
-            raw_chunks=list(raw_doc.raw_chunks),
-        )
-
-    def _load_xml(self, data: bytes) -> PreviewDocument:
-        root = DefusedElementTree.fromstring(data)
-        shared_by_md5: dict[str, bytes] = {}
-        shared_strings: list[bytes] = []
-        ss_root = root.find('SharedStrings')
-        if ss_root is not None:
-            for shared in ss_root.findall('SharedString'):
-                text = (shared.text or '').strip()
-                blob = b''
-                if text:
-                    try:
-                        blob = base64.b64decode(text)
-                    except binascii.Error, ValueError:
-                        blob = text.encode('utf-8', errors='replace')
-                md5 = shared.get('md5') or ''
-                if md5:
-                    shared_by_md5[md5] = blob
-                shared_strings.append(blob)
-
-        instances: dict[str, PreviewInstance] = {}
-
-        def parse_property(elem: ET.Element) -> PreviewProperty:
-            prop_name = elem.get('name') or ''
-            type_name = _tag_name(elem)
-            text = elem.text or ''
-            value: Any
-            if type_name == 'SharedString':
-                value = shared_by_md5.get(text.strip(), b'')
-            elif type_name in {'BinaryString', 'ProtectedString'}:
-                stripped = text.strip()
-                if stripped:
-                    try:
-                        value = base64.b64decode(stripped)
-                    except binascii.Error, ValueError:
-                        value = stripped
-                else:
-                    value = b''
-            elif list(elem):
-                value = {_tag_name(child): (child.text or '').strip() for child in elem}
-            else:
-                value = text.strip()
-            return PreviewProperty(prop_name, type_name, value)
-
-        def parse_item(item: ET.Element) -> PreviewInstance:
-            referent = item.get('referent') or ''
-            inst = PreviewInstance(item.get('class') or 'Instance', referent)
-            props_elem = item.find('Properties')
-            if props_elem is not None:
-                for prop_elem in props_elem:
-                    prop = parse_property(prop_elem)
-                    inst.properties.append(prop)
-                    if prop.name == 'Name' and isinstance(prop.value, str):
-                        inst.name = prop.value
-            inst.children = [parse_item(child) for child in item.findall('Item')]
-            if referent:
-                instances[referent] = inst
-            return inst
-
-        roots = [parse_item(item) for item in root.findall('Item')]
-        metadata = {
-            elem.get('name') or _tag_name(elem): (elem.text or '').strip()
-            for elem in root
-            if _tag_name(elem) == 'Meta'
-        }
-        return PreviewDocument(
-            roots=roots,
-            instances=instances,
-            metadata=metadata,
-            shared_strings=shared_strings,
+            metadata=raw_doc.metadata,
+            shared_strings=raw_doc.shared_strings,
+            source=raw_doc,
         )
 
     def _populate_tree(self, asset_label: str) -> None:
@@ -671,7 +613,7 @@ class RbxmPreviewWidget(QWidget):
             self._refresh_selected_properties_later()
             return
         elif col == 2:
-            prop.type_name = item.text().strip() or 'STRING'
+            prop.type_name = item.text().strip() or 'String'
             prop.value = self._parse_edited_value(
                 self._copy_text_for_value(prop.value, prop.type_name),
                 prop.type_name,
@@ -765,7 +707,7 @@ class RbxmPreviewWidget(QWidget):
             name=class_name,
             properties=[
                 PreviewProperty('Archivable', 'BOOL', value=True),
-                PreviewProperty('Name', 'STRING', class_name),
+                PreviewProperty('Name', 'String', class_name),
             ],
         )
 
@@ -852,7 +794,7 @@ class RbxmPreviewWidget(QWidget):
             return
         type_name = type_name.strip() or default_type_label
         if type_name == default_type_label:
-            type_name = 'STRING'
+            type_name = 'String'
         inst.properties.append(
             PreviewProperty(name, type_name, self._default_preview_value(type_name))
         )
@@ -906,9 +848,9 @@ class RbxmPreviewWidget(QWidget):
         for prop in inst.properties:
             if prop.name == 'Name':
                 prop.value = name
-                prop.type_name = prop.type_name or 'STRING'
+                prop.type_name = prop.type_name or 'String'
                 return
-        inst.properties.append(PreviewProperty('Name', 'STRING', name))
+        inst.properties.append(PreviewProperty('Name', 'String', name))
 
     def _remove_instance_refs(self, inst: PreviewInstance) -> None:
         if self.document is None:
@@ -958,91 +900,63 @@ class RbxmPreviewWidget(QWidget):
 
     def export_rbxm_bytes(self, document: PreviewDocument | None = None) -> bytes:
         """Serialize the current edited preview as binary RBXM bytes."""
-        return write_rbxm(self._to_rbx_document(document))
+        return self._to_rbx_document(document).to_rbxm()
 
     def export_rbxmx_bytes(self, document: PreviewDocument | None = None) -> bytes:
         """Serialize the current edited preview as RBXMX XML bytes."""
-        return write_rbxmx(self._to_rbx_document(document))
+        return self._to_rbx_document(document).to_rbxmx()
 
-    def _to_rbx_document(self, document: PreviewDocument | None = None) -> RbxDocument:
+    def _to_rbx_document(self, document: PreviewDocument | None = None) -> rbx.Document:
         source_doc = document or self.document
         if source_doc is None:
             msg = 'No RBXM/RBXMX document is loaded'
             raise ValueError(msg)
 
-        ref_map: dict[str, int] = {}
-        next_ref = 1
+        doc = rbx.Document()
+        doc.metadata = list(source_doc.metadata.items())
+        if source_doc.source is not None:
+            doc.copy_unknown_data(source_doc.source)
+
+        # Every instance exists before any property, so Refs can find theirs
+        created: dict[str, rbx.Instance] = {}
+        pairs: list[tuple[PreviewInstance, rbx.Instance]] = []
+
+        def create(inst: PreviewInstance, parent: rbx.Instance | None) -> None:
+            instance = doc.create(inst.class_name or 'Folder', parent=parent)
+            created[inst.referent] = instance
+            pairs.append((inst, instance))
+            for child in inst.children:
+                create(child, instance)
+
+        for root in source_doc.roots:
+            create(root, None)
 
         def mapped_ref(ref: str) -> int:
-            nonlocal next_ref
-            if ref in ref_map:
-                return ref_map[ref]
-            try:
-                value = int(ref)
-            except ValueError:
-                while next_ref in ref_map.values():
-                    next_ref += 1
-                value = next_ref
-                next_ref += 1
-            ref_map[ref] = value
-            return value
+            # A Ref to an instance outside the document is written empty
+            target = created.get(ref)
+            return target.referent if target is not None else -1
 
-        instances: dict[int, RbxInstance] = {}
-
-        def convert(inst: PreviewInstance) -> RbxInstance:
-            referent = mapped_ref(inst.referent)
-            rbx_inst = RbxInstance(class_name=inst.class_name or 'Folder', referent=referent)
-            instances[referent] = rbx_inst
+        for inst, instance in pairs:
             for prop in inst.properties:
                 fmt = self._property_format_from_type_name(prop.type_name)
                 if fmt is None:
                     continue
-                rbx_inst.properties[prop.name] = RbxProperty(
-                    name=prop.name,
-                    fmt=fmt,
-                    value=self._value_for_format(prop.value, fmt, mapped_ref),
-                )
-            rbx_inst.children = [convert(child) for child in inst.children]
-            return rbx_inst
-
-        roots = [convert(root) for root in source_doc.roots]
-        return RbxDocument(
-            version=0,
-            type_count=0,
-            object_count=len(instances),
-            metadata=RbxMetadata(entries=dict(source_doc.metadata)),
-            instances=instances,
-            roots=roots,
-            shared_strings=list(source_doc.shared_strings),
-            raw_property_chunks=list(source_doc.raw_property_chunks),
-            raw_chunks=list(source_doc.raw_chunks),
-        )
+                value = self._value_for_format(prop.value, fmt, mapped_ref)
+                try:
+                    instance.set_property(prop.name, fmt, value)
+                except (TypeError, OverflowError) as exc:
+                    msg = f'Property {prop.name} cannot be saved as {fmt}: {exc}'
+                    raise ValueError(msg) from exc
+        return doc
 
     @staticmethod
-    def _property_format_from_type_name(type_name: str) -> PropertyFormat | None:
-        normalized = type_name.strip()
-        if not normalized:
-            return PropertyFormat.STRING
-        upper = normalized.upper()
-        if upper in PropertyFormat.__members__:
-            return PropertyFormat[upper]
-
-        tag_to_format = {tag.lower(): fmt for fmt, tag in PROPERTY_FORMAT_TO_XML_TAG.items()}
-        aliases = {
-            'class': None,
-            'refid': None,
-            'binarystring': PropertyFormat.STRING,
-            'protectedstring': PropertyFormat.STRING,
-            'content': PropertyFormat.CONTENT,
-            'token': PropertyFormat.ENUM,
-            'optionalcoordinateframe': PropertyFormat.OPTIONAL_CFRAME,
-            'uniqueid': PropertyFormat.UNIQUE_ID,
-            'securitycapabilities': PropertyFormat.SECURITY_CAPABILITIES,
-        }
-        key = normalized.lower()
-        if key in aliases:
-            return aliases[key]
-        return tag_to_format.get(key, PropertyFormat.STRING)
+    def _property_format_from_type_name(type_name: str) -> rbx.Format | None:
+        key = type_name.strip().lower()
+        if not key:
+            return 'String'
+        if key in _NOT_PROPERTIES:
+            return None
+        return _FORMAT_ALIASES.get(key, 'String')
 
     def _reference_value_for_format(
         self,
@@ -1110,58 +1024,48 @@ class RbxmPreviewWidget(QWidget):
     def _value_for_format(
         self,
         value: Any,
-        fmt: PropertyFormat,
+        fmt: rbx.Format,
         ref_mapper: Callable[[str], int] | None = None,
     ) -> Any:
-        if fmt in {
-            PropertyFormat.INT,
-            PropertyFormat.INT64,
-            PropertyFormat.ENUM,
-            PropertyFormat.BRICK_COLOR,
-            PropertyFormat.SECURITY_CAPABILITIES,
-        }:
+        if fmt in _INTEGER_FORMATS:
             result: Any = self._safe_int(value)
-        elif fmt in {PropertyFormat.FLOAT, PropertyFormat.DOUBLE}:
+        elif fmt in {'Float32', 'Float64'}:
             result = self._safe_float(value)
-        elif fmt == PropertyFormat.BOOL:
+        elif fmt == 'Bool':
             result = self._safe_bool(value)
-        elif fmt == PropertyFormat.REF:
+        elif fmt == 'Ref':
             result = self._reference_value_for_format(value, ref_mapper)
-        elif fmt == PropertyFormat.UNIQUE_ID:
+        elif fmt == 'UniqueId':
             result = self._unique_id_value_for_format(value)
-        elif fmt == PropertyFormat.CONTENT:
+        elif fmt == 'Content':
             result = self._content_value_for_format(value, ref_mapper)
-        elif fmt == PropertyFormat.UDIM:
+        elif fmt == 'UDim':
             result = self._parse_udim_value(value)
-        elif fmt == PropertyFormat.UDIM2:
+        elif fmt == 'UDim2':
             result = self._parse_udim2_value(value)
-        elif fmt == PropertyFormat.RAY:
+        elif fmt == 'Ray':
             result = self._parse_ray_value(value)
-        elif fmt == PropertyFormat.COLOR3:
+        elif fmt == 'Color3':
             result = self._parse_vector_value(value, ('R', 'G', 'B'), float)
-        elif fmt == PropertyFormat.VECTOR2:
+        elif fmt == 'Vector2':
             result = self._parse_vector_value(value, ('X', 'Y'), float)
-        elif fmt == PropertyFormat.VECTOR3:
+        elif fmt == 'Vector3':
             result = self._parse_vector_value(value, ('X', 'Y', 'Z'), float)
-        elif fmt == PropertyFormat.VECTOR2INT16:
+        elif fmt == 'Vector2int16':
             result = self._parse_vector_value(value, ('X', 'Y'), int)
-        elif fmt == PropertyFormat.VECTOR3INT16:
+        elif fmt == 'Vector3int16':
             result = self._parse_vector_value(value, ('X', 'Y', 'Z'), int)
-        elif fmt in {
-            PropertyFormat.CFRAME_MATRIX,
-            PropertyFormat.CFRAME_QUAT,
-            PropertyFormat.OPTIONAL_CFRAME,
-        }:
+        elif fmt in {'CFrame', 'OptionalCFrame'}:
             result = self._parse_cframe_value(value)
-        elif fmt == PropertyFormat.NUMBER_RANGE:
+        elif fmt == 'NumberRange':
             result = self._parse_number_range_value(value)
-        elif fmt == PropertyFormat.RECT2D:
+        elif fmt == 'Rect':
             result = self._parse_rect2d_value(value)
-        elif fmt == PropertyFormat.PHYSICAL_PROPERTIES:
+        elif fmt == 'PhysicalProperties':
             result = self._parse_physical_properties_value(value)
-        elif fmt == PropertyFormat.COLOR3UINT8:
+        elif fmt == 'Color3uint8':
             result = self._parse_vector_value(value, ('R', 'G', 'B'), int)
-        elif fmt == PropertyFormat.FONT:
+        elif fmt == 'Font':
             result = self._parse_font_value(value)
         else:
             result = value
@@ -1171,12 +1075,7 @@ class RbxmPreviewWidget(QWidget):
         fmt = self._property_format_from_type_name(type_name)
         if fmt is None:
             return True
-        if fmt in {
-            PropertyFormat.SHARED_STRING,
-            PropertyFormat.BYTECODE,
-            PropertyFormat.NUMBER_SEQUENCE,
-            PropertyFormat.COLOR_SEQUENCE,
-        }:
+        if fmt in _UNEDITABLE_FORMATS:
             return False
         return not isinstance(value, bytes)
 
@@ -1186,59 +1085,40 @@ class RbxmPreviewWidget(QWidget):
         fmt = self._property_format_from_type_name(type_name)
         if fmt is None:
             return text
-        if fmt in {
-            PropertyFormat.CFRAME_MATRIX,
-            PropertyFormat.CFRAME_QUAT,
-            PropertyFormat.OPTIONAL_CFRAME,
-        }:
+        if fmt in {'CFrame', 'OptionalCFrame'}:
             return self._parse_cframe_value(text, old_value)
         return self._value_for_format(text, fmt)
 
     @staticmethod
     def _default_preview_value(type_name: str) -> Any:
-        key = type_name.strip().upper()
-        compact_key = key.replace('_', '')
-        if key == 'BOOL':
+        fmt = RbxmPreviewWidget._property_format_from_type_name(type_name)
+        if fmt == 'Bool':
             result: Any = False
-        elif key in {
-            'INT',
-            'ENUM',
-            'BRICK_COLOR',
-            'INT64',
-            'SECURITY_CAPABILITIES',
-        } or compact_key in {
-            'BRICKCOLOR',
-            'SECURITYCAPABILITIES',
-        }:
+        elif fmt in _INTEGER_FORMATS:
             result = 0
-        elif key in {'FLOAT', 'DOUBLE'}:
+        elif fmt in {'Float32', 'Float64'}:
             result = 0.0
-        elif key == 'UDIM':
+        elif fmt == 'UDim':
             result = {'S': 0.0, 'O': 0}
-        elif key == 'UDIM2':
+        elif fmt == 'UDim2':
             result = {'XS': 0.0, 'XO': 0, 'YS': 0.0, 'YO': 0}
-        elif key == 'COLOR3':
+        elif fmt == 'Color3':
             result = {'R': 0.0, 'G': 0.0, 'B': 0.0}
-        elif key == 'VECTOR2':
+        elif fmt == 'Vector2':
             result = {'X': 0.0, 'Y': 0.0}
-        elif key == 'VECTOR3':
+        elif fmt == 'Vector3':
             result = {'X': 0.0, 'Y': 0.0, 'Z': 0.0}
-        elif compact_key == 'VECTOR2INT16':
+        elif fmt == 'Vector2int16':
             result = {'X': 0, 'Y': 0}
-        elif compact_key == 'VECTOR3INT16':
+        elif fmt == 'Vector3int16':
             result = {'X': 0, 'Y': 0, 'Z': 0}
-        elif compact_key == 'COLOR3UINT8':
+        elif fmt == 'Color3uint8':
             result = {'R': 0, 'G': 0, 'B': 0}
-        elif compact_key == 'NUMBERRANGE':
+        elif fmt == 'NumberRange':
             result = {'Min': 0.0, 'Max': 1.0}
-        elif key == 'RECT2D':
+        elif fmt == 'Rect':
             result = {'min': {'X': 0.0, 'Y': 0.0}, 'max': {'X': 0.0, 'Y': 0.0}}
-        elif compact_key in {
-            'CFRAMEMATRIX',
-            'CFRAMEQUAT',
-            'OPTIONALCFRAME',
-            'COORDINATEFRAME',
-        }:
+        elif fmt in {'CFrame', 'OptionalCFrame'}:
             result = {
                 'X': 0.0,
                 'Y': 0.0,
@@ -1253,7 +1133,7 @@ class RbxmPreviewWidget(QWidget):
                 'R21': 0.0,
                 'R22': 1.0,
             }
-        elif key == 'FONT':
+        elif fmt == 'Font':
             result = {'Family': '', 'Weight': 400, 'Style': 0, 'CachedFaceId': ''}
         else:
             result = ''

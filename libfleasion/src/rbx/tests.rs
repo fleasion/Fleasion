@@ -1,0 +1,284 @@
+//! Rust checks of the document area. How it reads Fleasion's real documents
+//! is checked from Python, in `tests/test_libfleasion_rbx.py`
+
+use super::variant::{
+    CFrame, Color3, ColorSequenceKeypoint, Content, CustomPhysicalProperties, Font,
+    NumberSequenceKeypoint, PhysicalProperties, UDim, UniqueId, Vector2, Vector3,
+};
+use super::{Document, DocumentKind, Format, RawChunk, Variant, binary, classify, decode, xml};
+
+/// A value of every format
+fn every_variant(target: i32) -> Vec<Variant> {
+    let cframe = CFrame {
+        position: Vector3 {
+            x: 1.5,
+            y: -2.0,
+            z: 1e-7,
+        },
+        orientation: [[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+    };
+    vec![
+        Variant::String("Brick <&> \"quoted\"".to_owned()),
+        Variant::BinaryString(vec![0, 159, 146, 150, 255]),
+        Variant::Bool(true),
+        Variant::Int32(-123_456),
+        Variant::Float32(0.1),
+        Variant::Float64(-1.0e300),
+        Variant::UDim(UDim {
+            scale: 0.5,
+            offset: -10,
+        }),
+        Variant::UDim2(
+            UDim {
+                scale: 1.0,
+                offset: 2,
+            },
+            UDim {
+                scale: 0.25,
+                offset: -3,
+            },
+        ),
+        Variant::Ray {
+            origin: Vector3 {
+                x: 1.0,
+                y: 2.0,
+                z: 3.0,
+            },
+            direction: Vector3 {
+                x: 0.0,
+                y: -1.0,
+                z: 0.0,
+            },
+        },
+        Variant::Faces(0b101101),
+        Variant::Axes(0b101),
+        Variant::BrickColor(194),
+        Variant::Color3(Color3 {
+            r: 0.2,
+            g: 0.4,
+            b: 1.0,
+        }),
+        Variant::Vector2(Vector2 { x: 3.0, y: -4.5 }),
+        Variant::Vector3(Vector3 {
+            x: f32::MAX,
+            y: f32::MIN_POSITIVE,
+            z: 0.0,
+        }),
+        Variant::Vector2int16([-5, 7]),
+        Variant::CFrame(cframe),
+        Variant::Enum(3),
+        Variant::Ref(Some(target)),
+        Variant::Vector3int16([1, -2, 3]),
+        Variant::NumberSequence(vec![
+            NumberSequenceKeypoint {
+                time: 0.0,
+                value: 1.0,
+                envelope: 0.0,
+            },
+            NumberSequenceKeypoint {
+                time: 1.0,
+                value: 0.5,
+                envelope: 0.25,
+            },
+        ]),
+        Variant::ColorSequence(vec![ColorSequenceKeypoint {
+            time: 0.0,
+            color: Color3 {
+                r: 1.0,
+                g: 0.0,
+                b: 0.5,
+            },
+        }]),
+        Variant::NumberRange {
+            min: -1.0,
+            max: 2.0,
+        },
+        Variant::Rect {
+            min: Vector2 { x: 0.0, y: 1.0 },
+            max: Vector2 { x: 2.0, y: 3.0 },
+        },
+        Variant::PhysicalProperties(PhysicalProperties::Custom(CustomPhysicalProperties {
+            density: 0.7,
+            friction: 0.3,
+            elasticity: 0.5,
+            friction_weight: 1.0,
+            elasticity_weight: 1.0,
+            acoustic_absorption: Some(0.8),
+        })),
+        Variant::Color3uint8([10, 200, 30]),
+        Variant::Int64(-9_000_000_000),
+        Variant::SharedString(b"shared payload".to_vec()),
+        Variant::Bytecode(vec![1, 2, 3]),
+        Variant::OptionalCFrame(Some(cframe)),
+        Variant::UniqueId(UniqueId {
+            index: 7,
+            time: 1_700_000_000,
+            random: 0x8123_4567_89ab_cdef,
+        }),
+        Variant::Font(Font {
+            family: "rbxasset://fonts/families/SourceSansPro.json".to_owned(),
+            weight: 700,
+            style: 1,
+            cached_face_id: "rbxasset://fonts/SourceSansPro-Bold.ttf".to_owned(),
+        }),
+        Variant::SecurityCapabilities(u64::MAX - 1),
+        Variant::Content(Content::Uri("rbxassetid://123".to_owned())),
+    ]
+}
+
+/// A model with a property of every format on a child, referencing the root
+fn sample() -> Document {
+    let mut document = Document::new();
+    let root = document.insert("Model", None).expect("root");
+    let part = document.insert("Part", Some(root)).expect("part");
+    document.insert("Folder", Some(root)).expect("folder");
+    document.set_metadata("ExplicitAutoJoints", "true");
+    let instance = document.get_mut(part).expect("part exists");
+    for (index, value) in every_variant(root).into_iter().enumerate() {
+        instance
+            .properties
+            .insert(format!("{index:02}{}", value.format()), value);
+    }
+    return document;
+}
+
+/// Each instance's class, properties and child count, breadth first
+type Shape = Vec<(String, Vec<(String, Variant)>, usize)>;
+
+/// The tree and properties of a document, independent of referents
+fn shape(document: &Document) -> Shape {
+    let mut order: Vec<i32> = document.roots().map(|root| root.referent()).collect();
+    let mut index = 0;
+    while index < order.len() {
+        order.extend_from_slice(document.get(order[index]).expect("instance").children());
+        index += 1;
+    }
+    let position = |referent: i32| {
+        order
+            .iter()
+            .position(|&candidate| candidate == referent)
+            .map(|p| p as i32)
+    };
+    return order
+        .iter()
+        .map(|&referent| {
+            let instance = document.get(referent).expect("instance");
+            let properties = instance
+                .properties
+                .iter()
+                .map(|(name, value)| {
+                    let value = match value {
+                        Variant::Ref(target) => Variant::Ref(target.and_then(position)),
+                        other => other.clone(),
+                    };
+                    (name.clone(), value)
+                })
+                .collect();
+            (
+                instance.class_name.clone(),
+                properties,
+                instance.children().len(),
+            )
+        })
+        .collect();
+}
+
+#[test]
+fn binary_round_trips_every_format() {
+    let document = sample();
+    let decoded = binary::decode(&binary::encode(&document)).expect("decode");
+    assert_eq!(shape(&decoded), shape(&document));
+    assert_eq!(decoded.metadata, document.metadata);
+}
+
+#[test]
+fn xml_round_trips_every_format() {
+    let document = sample();
+    let text = xml::encode(&document);
+    let decoded = xml::decode(&text).expect("decode");
+    let mut expected = shape(&document);
+    // XML stores bytecode as a binary string
+    for (_, properties, _) in &mut expected {
+        for (_, value) in properties.iter_mut() {
+            if let Variant::Bytecode(bytes) = value {
+                *value = Variant::BinaryString(bytes.clone());
+            }
+        }
+    }
+    assert_eq!(shape(&decoded), expected);
+}
+
+#[test]
+fn instances_of_a_class_share_its_properties() {
+    // The binary format stores each property for every instance of a class
+    let mut document = Document::new();
+    let first = document.insert("Part", None).expect("first");
+    document.insert("Part", None).expect("second");
+    let instance = document.get_mut(first).expect("first exists");
+    instance
+        .properties
+        .insert("Anchored".to_owned(), Variant::Bool(true));
+    let decoded = binary::decode(&binary::encode(&document)).expect("decode");
+    let values: Vec<_> = decoded
+        .instances()
+        .map(|instance| instance.properties.get("Anchored").cloned())
+        .collect();
+    assert_eq!(
+        values,
+        [Some(Variant::Bool(true)), Some(Variant::Bool(false))]
+    );
+}
+
+#[test]
+fn unknown_chunks_survive() {
+    let mut document = sample();
+    document.raw_chunks.push(RawChunk {
+        name: *b"SIGN",
+        data: vec![1, 2, 3],
+    });
+    let decoded = binary::decode(&binary::encode(&document)).expect("decode");
+    assert_eq!(decoded.raw_chunks, document.raw_chunks);
+}
+
+#[test]
+fn classification() {
+    let model = sample();
+    assert_eq!(classify(&binary::encode(&model)), Some(DocumentKind::Rbxm));
+    assert_eq!(classify(&xml::encode(&model)), Some(DocumentKind::Rbxmx));
+
+    let mut place = Document::new();
+    place.insert("DataModel", None).expect("datamodel");
+    assert_eq!(classify(&binary::encode(&place)), Some(DocumentKind::Rbxl));
+    assert_eq!(classify(&xml::encode(&place)), Some(DocumentKind::Rbxl));
+
+    assert_eq!(classify(b"<roblox></roblox>"), None);
+    assert_eq!(classify(b"plain"), None);
+    assert!(decode(b"plain").is_err());
+}
+
+#[test]
+fn xml_refuses_entities() {
+    let doc = b"<!DOCTYPE x [<!ENTITY e \"boom\">]><roblox>&e;</roblox>";
+    assert!(xml::decode(doc).is_err());
+}
+
+#[test]
+fn tree_editing() {
+    let mut document = Document::new();
+    let a = document.insert("Folder", None).expect("a");
+    let b = document.insert("Folder", Some(a)).expect("b");
+    assert!(document.set_parent(a, Some(b)).is_err());
+    document.set_parent(b, None).expect("detach");
+    assert_eq!(document.roots().count(), 2);
+    assert_eq!(document.remove(a), 1);
+    assert_eq!(document.len(), 1);
+    assert_eq!("Vector3".parse(), Ok(Format::Vector3));
+}
+
+#[test]
+fn truncated_binary_is_an_error() {
+    let file = binary::encode(&sample());
+    for cut in [10, 40, file.len() / 2, file.len() - 5] {
+        assert!(binary::decode(&file[..cut]).is_err() || cut > file.len() - 20);
+    }
+}

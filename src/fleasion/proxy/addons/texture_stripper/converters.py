@@ -20,8 +20,6 @@ lazy from fleasion.cache.tools.solidmodel_converter import (
     mesh_intermediary,
     obj_to_csg,
 )
-lazy from fleasion.cache.tools.solidmodel_converter.rbxm import serializer
-lazy from fleasion.cache.tools.solidmodel_converter.rbxm.types import PropertyFormat, RbxProperty
 lazy from fleasion.utils.animation import converter as anim_converter, r15_to_r6, rig_data
 lazy from fleasion.utils.formats.zstd import zstd_decompress_frame
 
@@ -30,8 +28,8 @@ from .boundary import dynamic_boundary
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from fleasion.cache.tools.solidmodel_converter.rbxm.types import RbxDocument
     from fleasion.utils.animation.r15_to_r6 import JointMap, PartMap
+    from libfleasion import rbx
 
 type MipmapMode = Literal['color', 'normal', 'linear']
 
@@ -53,7 +51,7 @@ def zstd_decompress(data: bytes) -> bytes:
 #
 
 
-def deserialize_rbxm(data: bytes) -> RbxDocument:
+def deserialize_rbxm(data: bytes) -> rbx.Document:
     with dynamic_boundary:
         return solidmodel_converter.deserialize_rbxm(data)
 
@@ -68,14 +66,16 @@ def export_csg_mesh(obj_path: Path, *, version: int) -> bytes:
         return obj_to_csg.export_csg_mesh(obj_path, version=version)
 
 
-def write_rbxm(doc: RbxDocument) -> bytes:
+def write_rbxm(doc: rbx.Document) -> bytes:
     with dynamic_boundary:
-        return serializer.write_rbxm(doc)
+        return doc.to_rbxm()
 
 
-def make_rbx_property(name: str, fmt_name: str, value: object) -> RbxProperty:
+def set_rbx_property(
+    instance: rbx.Instance, name: str, format_name: rbx.Format, value: object
+) -> None:
     with dynamic_boundary:
-        return RbxProperty(name=name, fmt=PropertyFormat[fmt_name], value=value)
+        instance.set_property(name, format_name, value)
 
 
 def mesh_file_to_cached_obj(path: Path) -> Path:

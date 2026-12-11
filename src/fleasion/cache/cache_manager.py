@@ -38,7 +38,6 @@ lazy from .tools.solidmodel_converter.converter import (
     inject_mesh_data,
     try_extract_child_data,
 )
-lazy from .tools.solidmodel_converter.rbxm.xml_writer import write_rbxmx
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -69,7 +68,7 @@ def _solidmodel_rbxmx_bytes(data: bytes) -> bytes:
         doc = child_doc
         if top_mesh_data is not None:
             inject_mesh_data(doc, top_mesh_data)
-    return write_rbxmx(doc)
+    return doc.to_rbxmx()
 
 
 def _converted_animation_bytes(data: bytes, *, curve: bool) -> bytes:

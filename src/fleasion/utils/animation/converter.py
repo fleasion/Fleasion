@@ -19,7 +19,7 @@ from defusedxml import ElementTree
 
 from fleasion.utils.animation.rig import Rig
 lazy from fleasion.cache import animation_viewer
-lazy from fleasion.cache.tools.solidmodel_converter.rbxm import deserializer, xml_writer
+lazy from libfleasion import rbx
 
 if TYPE_CHECKING:
     import xml.etree.ElementTree as ET
@@ -207,7 +207,7 @@ def detect_player_rig(data: bytes) -> Rig:
 
 def rbxm_to_rbxmx(data: bytes) -> bytes:
     """Convert binary .rbxm bytes to .rbxmx XML bytes."""
-    return xml_writer.write_rbxmx(deserializer.RbxmDeserializer().deserialize(data))
+    return rbx.Document.read(data).to_rbxmx()
 
 
 # Lightweight instance model (ported from curve_to_keyframe.py)

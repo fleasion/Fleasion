@@ -53,6 +53,7 @@ from fleasion.config.values import bool_value
 from fleasion.localization import tr
 from fleasion.utils import log_buffer
 from fleasion.widgets.text import style_text
+lazy from libfleasion import rbx
 
 from .fps_controls import (
     KEY_BACKWARD,
@@ -71,7 +72,6 @@ from .fps_controls import (
 from .gl_format import legacy_gl_format, multisampled_readback_skip_reason, set_perspective
 from .offscreen_gl_widget import OffscreenOpenGLWidget
 lazy from . import rbxm_parser as parser
-lazy from .tools.solidmodel_converter.rbxm.deserializer import RbxmDeserializer
 
 if TYPE_CHECKING:
     import xml.etree.ElementTree as ET
@@ -82,7 +82,6 @@ if TYPE_CHECKING:
     from fleasion.config.types import SettingsSource
 
     from .rbxm_parser import RbxmInstance
-    from .tools.solidmodel_converter.rbxm.types import RbxDocument, RbxInstance
 
 
 type PartRef = str
@@ -147,8 +146,8 @@ def _load_rbxm_curve_data(
 ) -> dict[str, BoneCurve] | None:
     """Collect bone curves from a binary CurveAnimation RBXM payload."""
 
-    def load_tree() -> RbxDocument:
-        return RbxmDeserializer().deserialize(anim_data)
+    def load_tree() -> rbx.Document:
+        return rbx.Document.read(anim_data)
 
     tree = _animation_boundary(
         load_tree,
@@ -160,14 +159,14 @@ def _load_rbxm_curve_data(
 
     bone_curves: dict[str, BoneCurve] = {}
 
-    def _prop(inst: RbxInstance, key: str) -> object:
+    def _prop(inst: rbx.Instance, key: str) -> object:
         for prop_name, prop_value in inst.properties.items():
             if prop_name == key:
                 value: object = prop_value.value
                 return value
         return None
 
-    def _values_and_times(inst: RbxInstance) -> CurveSamples:
+    def _values_and_times(inst: rbx.Instance) -> CurveSamples:
         for prop_name, prop_value in inst.properties.items():
             if prop_name != 'ValuesAndTimes':
                 continue
@@ -178,7 +177,7 @@ def _load_rbxm_curve_data(
             return decode_values(raw_bytes)
         return []
 
-    def _walk(inst: RbxInstance) -> None:
+    def _walk(inst: rbx.Instance) -> None:
         if inst.class_name == 'CurveAnimation':
             for child in inst.children:
                 _walk(child)

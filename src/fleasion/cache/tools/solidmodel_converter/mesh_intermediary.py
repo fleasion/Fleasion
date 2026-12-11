@@ -252,8 +252,8 @@ def bin_file_to_cached_obj(bin_path: Path) -> Path:
     mesh_data: bytes | None = None
     for inst in doc.roots:
         if inst.class_name in _INJECTABLE:
-            prop = inst.properties.get('MeshData')
-            if prop is not None and prop.value:
+            prop = inst.get_property('MeshData')
+            if prop is not None and isinstance(prop.value, bytes) and prop.value:
                 mesh_data = prop.value
                 break
 

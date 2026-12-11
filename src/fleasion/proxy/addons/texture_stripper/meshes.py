@@ -13,7 +13,7 @@ from .boundary import BEST_EFFORT_ERRORS
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from fleasion.cache.tools.solidmodel_converter.rbxm.types import RbxDocument
+    from libfleasion import rbx
 
 _ZSTD_MAGIC: Final = b'\x28\xb5\x2f\xfd'
 _GZIP_MAGIC: Final = b'\x1f\x8b'
@@ -41,13 +41,13 @@ def _mesh_bytes(value: object) -> bytes:
     return value if isinstance(value, bytes) else bytes(str(value), 'latin-1')
 
 
-def _injectable_mesh_versions(doc: RbxDocument) -> list[int | None]:
+def _injectable_mesh_versions(doc: rbx.Document) -> list[int | None]:
     """CSGMDL versions of each injectable root's MeshData, in root order."""
     versions: list[int | None] = []
     for root in doc.roots:
         if root.class_name not in _INJECTABLE_CLASSES:
             continue
-        prop = root.properties.get('MeshData')
+        prop = root.get_property('MeshData')
         if prop is None or not prop.value:
             versions.append(None)
             continue
@@ -81,10 +81,8 @@ def inject_obj_into_solidmodel(
     for root in doc.roots:
         if root.class_name not in _INJECTABLE_CLASSES:
             continue
-        root.properties['MeshData'] = converters.make_rbx_property('MeshData', 'STRING', csg_bytes)
-        root.properties['Color'] = converters.make_rbx_property(
-            'Color', 'COLOR3UINT8', {'R': 255, 'G': 255, 'B': 255}
-        )
+        converters.set_rbx_property(root, 'MeshData', 'BinaryString', csg_bytes)
+        converters.set_rbx_property(root, 'Color', 'Color3uint8', {'R': 255, 'G': 255, 'B': 255})
         injected += 1
 
     if injected == 0:

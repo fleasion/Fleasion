@@ -5,18 +5,11 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from libfleasion import rbx
 
 from fleasion.cache import cache_manager as cache_manager_module
 from fleasion.cache.animation_viewer import load_animation_data
 from fleasion.cache.roblox_document import export_roblox_document
-from fleasion.cache.tools.solidmodel_converter.rbxm.types import (
-    PropertyFormat,
-    RbxDocument,
-    RbxInstance,
-    RbxMetadata,
-    RbxProperty,
-)
-from fleasion.cache.tools.solidmodel_converter.rbxm.xml_writer import write_rbxmx
 from fleasion.utils.animation.r15_to_r6 import keyframe_to_curve_anim
 
 
@@ -129,29 +122,17 @@ def test_cache_manager_exports_binary_keyframes_as_curve_animation(
 
 
 def test_engine_binary_string_properties_keep_rbxmx_type() -> None:
-    instance = RbxInstance(
-        class_name='KeyframeSequence',
-        referent=1,
-        properties={
-            name: RbxProperty(name=name, fmt=PropertyFormat.STRING, value=value)
-            for name, value in {
-                'AttributesSerialize': '',
-                'GuidBinaryString': '0123456789abcdef',
-                'Name': 'Animation',
-                'Tags': 'plain-looking binary payload',
-            }.items()
-        },
-    )
-    document = RbxDocument(
-        version=0,
-        type_count=1,
-        object_count=1,
-        metadata=RbxMetadata(),
-        instances={1: instance},
-        roots=[instance],
-    )
+    document = rbx.Document()
+    instance = document.create('KeyframeSequence')
+    for name, value in {
+        'AttributesSerialize': '',
+        'GuidBinaryString': '0123456789abcdef',
+        'Name': 'Animation',
+        'Tags': 'plain-looking binary payload',
+    }.items():
+        instance.set_property(name, 'String', value)
 
-    root = ET.fromstring(write_rbxmx(document))
+    root = ET.fromstring(document.to_rbxmx())
     properties = root.find('./Item/Properties')
 
     assert properties is not None

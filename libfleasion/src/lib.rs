@@ -19,6 +19,7 @@
 
 pub mod compression;
 pub mod keyscan;
+pub mod rbx;
 pub mod spring;
 pub mod texture;
 pub mod tls;
@@ -37,6 +38,9 @@ mod _native {
 
     #[pymodule_export]
     use crate::keyscan::python::keyscan;
+
+    #[pymodule_export]
+    use crate::rbx::python::rbx;
 
     #[pymodule_export]
     use crate::spring::python::spring;
