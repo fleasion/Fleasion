@@ -10,7 +10,7 @@ import logging
 import struct
 from typing import Any
 
-import cramjam
+from libfleasion.compression import lz4_decompress_block
 
 lazy from fleasion.utils.formats.zstd import zstd_decompress_frame
 
@@ -52,7 +52,7 @@ def decompress_chunk(raw: bytes, uncompressed_size: int) -> bytes:
     if raw.startswith(ZSTD_MAGIC):
         return zstd_decompress_frame(raw, max_size=uncompressed_size)
 
-    return bytes(cramjam.lz4.decompress_block(raw, output_len=uncompressed_size))
+    return lz4_decompress_block(raw, uncompressed_size)
 
 
 # 24 axis-aligned rotation matrices keyed by Roblox's sparse orientation IDs

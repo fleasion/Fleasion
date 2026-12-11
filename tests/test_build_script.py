@@ -233,11 +233,12 @@ def test_linux_runtime_archive_check_recurses_into_pyz() -> None:
         assert required_module in linux_check
 
 
-def test_packaging_collects_cramjam_native_extension() -> None:
+def test_packaging_collects_no_lz4_package() -> None:
+    # LZ4 comes from libfleasion, for browser-cookie3 too
     spec_path = Path(__file__).resolve().parents[1] / 'Fleasion.spec'
     spec_source = spec_path.read_text(encoding='utf-8')
 
-    assert "_collect_package('cramjam')" in spec_source
+    assert 'cramjam' not in spec_source
     assert "_collect_package('lz4')" not in spec_source
 
 

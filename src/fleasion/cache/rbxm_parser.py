@@ -9,7 +9,11 @@ import struct
 from dataclasses import dataclass, field
 from typing import TypedDict
 
-import cramjam
+from libfleasion.compression import (
+    DecompressionError,
+    lz4_decompress_block,
+    lz4_decompress_size_prepended,
+)
 
 
 class CFrameValue(TypedDict):
@@ -109,12 +113,12 @@ def decompress_chunk(data: bytes, compressed_size: int, uncompressed_size: int) 
 
     block = data[:compressed_size]
     try:
-        return bytes(cramjam.lz4.decompress_block(block, output_len=uncompressed_size))
-    except ValueError, cramjam.DecompressionError:
+        return lz4_decompress_block(block, uncompressed_size)
+    except DecompressionError:
         # Try reading a size prefix instead
         try:
-            return bytes(cramjam.lz4.decompress_block(block))
-        except ValueError, cramjam.DecompressionError:
+            return lz4_decompress_size_prepended(block, max_size=uncompressed_size)
+        except DecompressionError:
             # Return raw data if decompression fails
             return data[:compressed_size]
 

@@ -353,11 +353,6 @@ hiddenimports: list[str] = _runtime_fleasion_modules()
 # launcher import walk. Its hidden import invokes PyInstaller's NumPy hook,
 # which collects the native runtime without pulling in tests and build tools.
 
-# cramjam is a package wrapping one native extension, and Fleasion reaches it
-# only through lazy imports. Collect the package as a unit so the extension
-# always travels with the frozen executable.
-_collect_package('cramjam')
-
 # Keep Qt collection narrow. collect_all('PySide6') pulls in QML/QtQuick,
 # Designer, SQL drivers, multimedia, translations, and other modules that the
 # app does not use, which more than doubles the one-file executable size

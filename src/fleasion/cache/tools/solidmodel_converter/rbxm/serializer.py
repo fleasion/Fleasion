@@ -14,7 +14,7 @@ import struct
 from collections import defaultdict
 from typing import Any
 
-import cramjam
+from libfleasion.compression import lz4_compress_block
 
 from .binary_writer import (
     encode_ids,
@@ -154,7 +154,7 @@ class RbxmSerializer:
         if uncompressed_size == 0:
             return name_b + struct.pack('<III', 0, 0, 0)
 
-        compressed = bytes(cramjam.lz4.compress_block(data, store_size=False))
+        compressed = lz4_compress_block(data)
         if len(compressed) < uncompressed_size:
             return name_b + struct.pack('<III', len(compressed), uncompressed_size, 0) + compressed
         # Uncompressed: compressed_size field = 0

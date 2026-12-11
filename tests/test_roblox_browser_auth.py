@@ -8,8 +8,8 @@ from http.cookiejar import Cookie, CookieJar
 from pathlib import Path
 from typing import Never, Protocol, cast
 
-import cramjam
 import pytest
+from libfleasion.compression import lz4_compress_block
 
 from fleasion.utils.roblox import auth as roblox_auth
 
@@ -902,7 +902,7 @@ def test_macos_cached_browser_cookie_preserves_malformed_json(
 
 
 @pytest.mark.skipif(sys.platform == 'win32', reason='browser-cookie3 is not installed on Windows')
-def test_browser_cookie3_loads_with_cramjam_lz4_stand_in(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_browser_cookie3_loads_with_libfleasion_lz4_stand_in(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in ('lz4', 'lz4.block', 'browser_cookie3'):
         monkeypatch.delitem(sys.modules, name, raising=False)
     monkeypatch.setattr(roblox_auth, '_browser_cookie3', None)
@@ -912,7 +912,7 @@ def test_browser_cookie3_loads_with_cramjam_lz4_stand_in(monkeypatch: pytest.Mon
 
     # browser-cookie3 decompresses size-prefixed Firefox session files
     session = b'{"cookies": []}' * 20
-    framed = bytes(cramjam.lz4.compress_block(session, store_size=True))
+    framed = len(session).to_bytes(4, 'little') + lz4_compress_block(session)
     assert module is not None
     assert sys.modules['lz4.block'].decompress(framed) == session  # pyright: ignore[reportAttributeAccessIssue]
 

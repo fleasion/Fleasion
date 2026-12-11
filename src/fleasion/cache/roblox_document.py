@@ -11,7 +11,6 @@ import zlib
 from compression.zstd import ZstdError
 from typing import TYPE_CHECKING, Any, Literal, cast
 
-from cramjam import DecompressionError
 from defusedxml import ElementTree as DefusedElementTree
 from defusedxml.common import DefusedXmlException
 from defusedxml.ElementTree import ParseError
@@ -41,7 +40,7 @@ type NumberCaster = type[int | float]
 
 
 # Everything a malformed RBXM can raise while parsing, including chunk
-# decompression failures from LZ4 (cramjam) and Zstandard
+# decompression failures from Zstandard. LZ4 failures are ValueErrors
 _RBXM_PARSE_ERRORS: tuple[type[Exception], ...] = (
     IndexError,
     KeyError,
@@ -49,7 +48,6 @@ _RBXM_PARSE_ERRORS: tuple[type[Exception], ...] = (
     TypeError,
     UnicodeDecodeError,
     ValueError,
-    DecompressionError,
     ZstdError,
     struct.error,
 )

@@ -26,6 +26,12 @@ getrandom = "0.4.3"
 # Fast substring search over process memory
 memchr = "2.8.3"
 
+# Asset compression, all pure Rust: LZ4 blocks in RBXM chunks and Firefox
+# session files, Zstandard frames, and gzip-wrapped assets
+lz4_flex = { version = "0.14.2", default-features = false, features = ["std", "safe-encode", "safe-decode", "checked-decode"] }
+ruzstd = { version = "0.9.1", default-features = false, features = ["std", "hash"] }
+flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
 

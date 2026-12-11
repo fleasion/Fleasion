@@ -20,8 +20,8 @@ from types import MappingProxyType, ModuleType
 from typing import TYPE_CHECKING, Protocol, cast
 lazy import fcntl
 
-import cramjam
 from cryptography.fernet import Fernet, InvalidToken
+from libfleasion.compression import lz4_decompress_size_prepended
 lazy import requests
 
 from fleasion.utils.formats.json_types import JsonObject, as_json_object
@@ -93,6 +93,9 @@ class _BrowserCookieModule(Protocol):
 # only needed once a browser cookie is actually read
 _browser_cookie3: _BrowserCookieModule | None = None
 _browser_cookie3_loaded = False
+
+_MAX_FIREFOX_SESSION_SIZE = 256 * 1024 * 1024
+"""Largest decompressed Firefox session file read for cookies, in bytes."""
 _browser_cookie3_lock = threading.Lock()
 
 
@@ -105,10 +108,10 @@ def _load_browser_cookie3() -> _BrowserCookieModule | None:
         _browser_cookie3_loaded = True
         if sys.platform == 'darwin' or sys.platform.startswith('linux'):
             # browser_cookie3 imports lz4.block at module level, but Fleasion ships
-            # cramjam instead of lz4. Its only call is decompress on size-prefixed
-            # Firefox session files, so serve that from cramjam
+            # no lz4. Its only call is decompress on size-prefixed Firefox session
+            # files, so serve that from libfleasion
             def decompress(data: bytes) -> bytes:
-                return bytes(cramjam.lz4.decompress_block(data))
+                return lz4_decompress_size_prepended(data, max_size=_MAX_FIREFOX_SESSION_SIZE)
 
             lz4_block = ModuleType('lz4.block')
             vars(lz4_block)['decompress'] = decompress
