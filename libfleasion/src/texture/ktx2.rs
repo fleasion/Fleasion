@@ -1,0 +1,179 @@
+//! Uncompressed `VK_FORMAT_R8G8B8A8_UNORM` KTX2 files, which Roblox accepts
+//! for local TexturePack replacements, written with the same bytes as the
+//! libktx-style files Fleasion's Python version wrote
+
+use super::ktx::{KTX2_HEADER_SIZE, KTX2_LEVEL_ENTRY_SIZE, KTX2_MAGIC, Ktx2Header, Ktx2Level};
+use super::mips::{full_level_count, level_size};
+use super::{TextureError, rgba_size};
+
+/// The Vulkan format of uncompressed 8-bit RGBA
+pub const VK_FORMAT_R8G8B8A8_UNORM: u32 = 37;
+
+/// The KTXwriter entry, naming the libktx version Roblox's own files carry
+const KTX_WRITER: &[u8] = b"KTXwriter\0Unidentified app / libktx v4.4.2-10-gac2edf19\0";
+
+fn padding(offset: usize, alignment: usize) -> usize {
+    return offset.wrapping_neg() % alignment;
+}
+
+/// The data format descriptor for straight-alpha, linear, BT.709 RGBA8
+fn rgba8_dfd() -> Vec<u8> {
+    let mut samples = Vec::new();
+    for (bit_offset, channel) in [(0_u16, 0_u8), (8, 1), (16, 2), (24, 15)] {
+        samples.extend_from_slice(&bit_offset.to_le_bytes());
+        // Bit length minus one, then the channel
+        samples.extend_from_slice(&[7, channel, 0, 0, 0, 0]);
+        samples.extend_from_slice(&0_u32.to_le_bytes());
+        samples.extend_from_slice(&255_u32.to_le_bytes());
+    }
+    let block_size = 24 + samples.len();
+
+    let mut dfd = Vec::new();
+    dfd.extend_from_slice(&(4 + block_size as u32).to_le_bytes());
+    // Vendor and descriptor type, then version 2 and the block size
+    dfd.extend_from_slice(&0_u32.to_le_bytes());
+    dfd.extend_from_slice(&2_u16.to_le_bytes());
+    dfd.extend_from_slice(&(block_size as u16).to_le_bytes());
+    // RGBSDA model, BT.709 primaries, linear transfer, straight alpha
+    dfd.extend_from_slice(&[1, 1, 1, 0]);
+    // Texel block dimensions minus one, then bytes per plane
+    dfd.extend_from_slice(&[0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0]);
+    dfd.extend_from_slice(&samples);
+    return dfd;
+}
+
+/// The key/value data: one KTXwriter entry, padded to 4 bytes
+fn kvd() -> Vec<u8> {
+    let mut entry = (KTX_WRITER.len() as u32).to_le_bytes().to_vec();
+    entry.extend_from_slice(KTX_WRITER);
+    entry.resize(entry.len() + padding(entry.len(), 4), 0);
+    return entry;
+}
+
+/// A KTX2 file holding the given mip levels, level 0 first, unchanged
+///
+/// Each level must be the exact RGBA8 size of its mip, and there may be no
+/// more levels than a full chain has.
+pub fn encode_rgba8(levels: &[Vec<u8>], width: u32, height: u32) -> Result<Vec<u8>, TextureError> {
+    if width == 0 || height == 0 {
+        return Err(TextureError::Invalid(format!(
+            "invalid KTX2 dimensions {width}x{height}"
+        )));
+    }
+    if levels.is_empty() {
+        return Err(TextureError::Invalid(
+            "KTX2 requires at least one mip level".to_owned(),
+        ));
+    }
+    let max_levels = full_level_count(width, height);
+    if levels.len() > max_levels {
+        return Err(TextureError::Invalid(format!(
+            "too many KTX2 mip levels: {} > {max_levels} for {width}x{height}",
+            levels.len()
+        )));
+    }
+    for (index, level) in levels.iter().enumerate() {
+        let (level_width, level_height) = level_size(width, height, index);
+        let expected = rgba_size(level_width, level_height)?;
+        if level.len() != expected {
+            return Err(TextureError::Invalid(format!(
+                "RGBA mip {index} size mismatch: {} != {expected} ({level_width}x{level_height})",
+                level.len()
+            )));
+        }
+    }
+
+    let dfd = rgba8_dfd();
+    let kvd = kvd();
+    let dfd_offset = KTX2_HEADER_SIZE + KTX2_LEVEL_ENTRY_SIZE * levels.len();
+    let kvd_offset = dfd_offset + dfd.len();
+    let data_start = kvd_offset + kvd.len();
+
+    // Payloads go smallest level first; the index stays level 0 first
+    let mut cursor = data_start + padding(data_start, 4);
+    let mut offsets = vec![0; levels.len()];
+    let mut payload = vec![0; cursor - data_start];
+    for index in (0..levels.len()).rev() {
+        let gap = padding(cursor, 4);
+        payload.resize(payload.len() + gap, 0);
+        cursor += gap;
+        offsets[index] = cursor;
+        payload.extend_from_slice(&levels[index]);
+        cursor += levels[index].len();
+    }
+
+    let mut file = Vec::with_capacity(cursor);
+    file.extend_from_slice(&KTX2_MAGIC);
+    for field in [
+        VK_FORMAT_R8G8B8A8_UNORM,
+        1, // typeSize
+        width,
+        height,
+        0, // pixelDepth
+        0, // layerCount: not an array texture
+        1, // faceCount
+        levels.len() as u32,
+        0, // supercompressionScheme: none
+        dfd_offset as u32,
+        dfd.len() as u32,
+        kvd_offset as u32,
+        kvd.len() as u32,
+    ] {
+        file.extend_from_slice(&field.to_le_bytes());
+    }
+    // No supercompression global data
+    file.extend_from_slice(&[0; 16]);
+    for (offset, level) in offsets.iter().zip(levels) {
+        let length = level.len() as u64;
+        file.extend_from_slice(&(*offset as u64).to_le_bytes());
+        file.extend_from_slice(&length.to_le_bytes());
+        file.extend_from_slice(&length.to_le_bytes());
+    }
+    file.extend_from_slice(&dfd);
+    file.extend_from_slice(&kvd);
+    file.extend_from_slice(&payload);
+    return Ok(file);
+}
+
+/// The mip levels of an uncompressed RGBA8 KTX2 file, level 0 first, with
+/// its width and height, or `None` for any other kind of file
+///
+/// A level count of zero is read as one level, as older files had it.
+pub fn read_rgba8(data: &[u8]) -> Option<(Vec<Vec<u8>>, u32, u32)> {
+    if data.len() < KTX2_HEADER_SIZE + KTX2_LEVEL_ENTRY_SIZE || data[..12] != KTX2_MAGIC {
+        return None;
+    }
+    let header = Ktx2Header::read(data)?;
+    let level_count = header.level_count.max(1) as usize;
+    let index_end = KTX2_HEADER_SIZE + KTX2_LEVEL_ENTRY_SIZE * level_count;
+    let invalid = header.vk_format != VK_FORMAT_R8G8B8A8_UNORM
+        || header.type_size != 1
+        || header.width == 0
+        || header.height == 0
+        || header.depth != 0
+        || header.layer_count != 0
+        || header.face_count != 1
+        || header.supercompression != 0
+        || level_count > full_level_count(header.width, header.height)
+        || index_end > data.len();
+    if invalid {
+        return None;
+    }
+
+    let mut levels = Vec::with_capacity(level_count);
+    for index in 0..level_count {
+        let level = Ktx2Level::read(data, index)?;
+        let (level_width, level_height) = level_size(header.width, header.height, index);
+        let expected = u64::from(level_width) * u64::from(level_height) * 4;
+        let end = level.offset.checked_add(level.byte_length)?;
+        if level.byte_length != expected
+            || level.uncompressed_length != expected
+            || level.offset < index_end as u64
+            || end > data.len() as u64
+        {
+            return None;
+        }
+        levels.push(data[level.offset as usize..end as usize].to_vec());
+    }
+    return Some((levels, header.width, header.height));
+}

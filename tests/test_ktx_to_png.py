@@ -2,34 +2,25 @@ from __future__ import annotations
 
 import io
 import struct
-from collections.abc import Callable
 from compression.zstd import compress as zstd_compress
-from typing import cast
 
-import numpy as np
 from PIL import Image
 
-from fleasion.cache.tools.ktx_to_png import ktx_to_png as ktx_module
 from fleasion.cache.tools.ktx_to_png.ktx_to_png import KTX2_MAGIC, convert
 
-
-def _decode_rgb(data: bytes, width: int, height: int, *, punchthrough: bool) -> np.ndarray:
-    callback = cast('Callable[..., np.ndarray]', ktx_module.__dict__['_decode_etc_rgb'])
-    return callback(data, width, height, punchthrough=punchthrough)
-
-
-def _decode_rgba(data: bytes, width: int, height: int) -> np.ndarray:
-    callback = cast(
-        'Callable[[bytes, int, int], np.ndarray]', ktx_module.__dict__['_decode_etc_rgba']
-    )
-    return callback(data, width, height)
-
-
-def _gamma_rgba(data: np.ndarray) -> np.ndarray:
-    callback = cast(
-        'Callable[[np.ndarray], np.ndarray]', ktx_module.__dict__['_gamma2_ycocg_to_rgba']
-    )
-    return callback(data)
+# What Fleasion's former Python ETC decoder produced for the blocks below
+ETC2_RGB_PIXELS = bytes.fromhex(
+    '000010ff000010ff051526ff051526ff112132ff112132ff112132ff112132ff'
+    '000000ff000000ff000000ff000000ff122a43ff122a43ff122a43ff122a43ff'
+)
+ETC2_RGBA_PIXELS = bytes.fromhex(
+    '3c4c5d003c4c5d00a4b4c500a4b4c500dcecfd00dcecfd06dcecfd06dcecfd00'
+    '223b5302223b5300223b5300223b5309223b5300223b5302223b5309223b530c'
+)
+ETC2_RGB_YCOCG_PIXELS = bytes.fromhex(
+    '0000f0ff0000f0ff0000eaff0000eaff0000deff0000deff0000deff0000deff'
+    '0000ffff0000ffff0000ffff0000ffff0000d5ff0000d5ff0000d5ff0000d5ff'
+)
 
 
 def _make_etc2_ktx2(
@@ -71,9 +62,9 @@ def _make_etc2_ktx2(
     )
 
 
-def _png_rgba(data: bytes) -> np.ndarray:
+def _png_rgba(data: bytes) -> bytes:
     with Image.open(io.BytesIO(data)) as image:
-        return np.array(image.convert('RGBA'), dtype=np.uint8)
+        return image.convert('RGBA').tobytes()
 
 
 def test_convert_ktx2_etc2_rgb_without_supercompression() -> None:
@@ -83,8 +74,7 @@ def test_convert_ktx2_etc2_rgb_without_supercompression() -> None:
     png = convert(data)
 
     assert png is not None
-    expected = _decode_rgb(raw_blocks, 4, 4, punchthrough=False)
-    assert np.array_equal(_png_rgba(png), expected)
+    assert _png_rgba(png) == ETC2_RGB_PIXELS
 
 
 def test_convert_ktx2_etc2_rgba_with_zstd_supercompression() -> None:
@@ -94,8 +84,7 @@ def test_convert_ktx2_etc2_rgba_with_zstd_supercompression() -> None:
     png = convert(data)
 
     assert png is not None
-    expected = _decode_rgba(raw_blocks, 4, 4)
-    assert np.array_equal(_png_rgba(png), expected)
+    assert _png_rgba(png) == ETC2_RGBA_PIXELS
 
 
 def test_convert_ktx2_etc2_undoes_roblox_gamma2_ycocg_layout() -> None:
@@ -110,9 +99,7 @@ def test_convert_ktx2_etc2_undoes_roblox_gamma2_ycocg_layout() -> None:
     png = convert(data)
 
     assert png is not None
-    encoded = _decode_rgb(raw_blocks, 4, 4, punchthrough=False)
-    expected = _gamma_rgba(encoded)
-    assert np.array_equal(_png_rgba(png), expected)
+    assert _png_rgba(png) == ETC2_RGB_YCOCG_PIXELS
 
 
 def test_convert_ktx2_etc2_rejects_wrong_uncompressed_length() -> None:

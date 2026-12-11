@@ -23,7 +23,7 @@ def test_orm_mips_filter_linear_channels_and_roughness_in_squared_space() -> Non
     flat_normal[:, :, 0] = 128
     flat_normal[:, :, 1] = 128
 
-    levels = generate_orm_mip_chain(orm, flat_normal)
+    levels = generate_orm_mip_chain(orm.tobytes(), 2, 2, flat_normal.tobytes())
     child = _rgba_level(levels[1], 1, 1)[0, 0]
 
     # R/B/A remain ordinary linear BOX averages. Roughness is the RMS of the
@@ -41,8 +41,10 @@ def test_orm_roughness_mips_increase_with_normal_variance() -> None:
         dtype=np.uint8,
     )
 
-    without_normals = _rgba_level(generate_orm_mip_chain(orm)[1], 1, 1)[0, 0]
-    with_normals = _rgba_level(generate_orm_mip_chain(orm, divergent_normal)[1], 1, 1)[0, 0]
+    without_normals = _rgba_level(generate_orm_mip_chain(orm.tobytes(), 2, 2)[1], 1, 1)[0, 0]
+    with_normals = _rgba_level(
+        generate_orm_mip_chain(orm.tobytes(), 2, 2, divergent_normal.tobytes())[1], 1, 1
+    )[0, 0]
 
     assert without_normals[1] == 0
     assert with_normals[1] == 255
@@ -94,7 +96,9 @@ def test_orm_roughness_variance_understands_roblox_dxt5nm_normals() -> None:
     dxt5nm[:, 0, 3] = 255
     dxt5nm[:, 1, 3] = 0
 
-    child = _rgba_level(generate_orm_mip_chain(orm, dxt5nm)[1], 1, 1)[0, 0]
+    child = _rgba_level(generate_orm_mip_chain(orm.tobytes(), 2, 2, dxt5nm.tobytes())[1], 1, 1)[
+        0, 0
+    ]
 
     # Alpha carries X in Roblox's native-Windows DXT5nm encoding. If it were
     # ignored as ordinary RGBA alpha, every RGB texel above would be identical

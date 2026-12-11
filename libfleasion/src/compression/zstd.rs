@@ -14,8 +14,8 @@ pub const MAGIC: [u8; 4] = [0x28, 0xb5, 0x2f, 0xfd];
 /// of output
 ///
 /// Bytes after the first frame are ignored, and a frame without a declared
-/// content size is still accepted. Checksums are verified when the frame has
-/// one.
+/// content size is still accepted. A declared content size and a checksum
+/// are verified when the frame has them, as libzstd does.
 pub fn decompress_frame(data: &[u8], max_size: usize) -> Result<Vec<u8>, CompressionError> {
     let malformed =
         |error: &dyn std::fmt::Display| CompressionError::malformed(Format::Zstd, error);
@@ -43,6 +43,15 @@ pub fn decompress_frame(data: &[u8], max_size: usize) -> Result<Vec<u8>, Compres
     let frame = decoder.into_frame_decoder();
     if !frame.is_finished() {
         return Err(malformed(&"the frame is cut short"));
+    }
+
+    // A content size is declared by its flag, or implied by a single segment
+    let descriptor = data.get(4).copied().unwrap_or(0);
+    let declares_size = descriptor >> 6 != 0 || descriptor & 0x20 != 0;
+    if declares_size && frame.content_size() != output.len() as u64 {
+        return Err(malformed(
+            &"the content size does not match the frame header",
+        ));
     }
     if let (Some(stored), Some(calculated)) = (
         frame.get_checksum_from_data(),

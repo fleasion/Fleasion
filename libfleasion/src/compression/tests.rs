@@ -138,6 +138,14 @@ fn zstd_rejects_truncated_and_corrupt_frames() {
         Format::Zstd
     ));
 
+    // A declared content size the data does not fill
+    let mut resized = ZSTD.to_vec();
+    resized[5] += 1;
+    assert!(is_malformed(
+        zstd::decompress_frame(&resized, 1024),
+        Format::Zstd
+    ));
+
     // A wrong checksum
     let mut corrupt = ZSTD.to_vec();
     if let Some(last) = corrupt.last_mut() {

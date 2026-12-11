@@ -70,12 +70,13 @@ override-dependencies = ['lz4; sys_platform == "never"']
 typeCheckingMode = "strict"
 pythonVersion = "3.15"
 include = ["src", "tests", "conftest.py", "libfleasion/python"]
-exclude = ["**/node_modules", "**/__pycache__", "**/.*", ".venv", "build", "dist", ".agents", "libfleasion/target"]
+# legacy/ holds retired Python tools kept for reference, never checked
+exclude = ["**/node_modules", "**/__pycache__", "**/.*", ".venv", "build", "dist", ".agents", "libfleasion/target", "legacy"]
 
 [tool.ruff]
 line-length = 100
 target-version = "py315"
-extend-exclude = [".agents", "tests"]
+extend-exclude = [".agents", "tests", "legacy"]
 force-exclude = true
 
 [tool.ruff.lint]

@@ -1,12 +1,10 @@
 import io
 import struct
-from collections.abc import Callable
 from pathlib import Path
-from typing import cast
 
 from PIL import Image
 
-from fleasion.cache.tools.ktx_to_png import convert, ktx_to_png as ktx_module
+from fleasion.cache.tools.ktx_to_png import convert
 from fleasion.cache.tools.rgba_ktx2 import (
     KTX2_MAGIC,
     VK_FORMAT_R8G8B8A8_UNORM,
@@ -16,11 +14,6 @@ from fleasion.cache.tools.rgba_ktx2 import (
     write_rgba8_ktx2,
     write_rgba8_ktx2_levels,
 )
-
-
-def _extend_sign(value: int, bits: int) -> int:
-    callback = cast('Callable[[int, int], int]', ktx_module.__dict__['_extend_sign'])
-    return callback(value, bits)
 
 
 def test_rgba8_ktx2_round_trips_to_png(tmp_path: Path) -> None:
@@ -333,12 +326,3 @@ def test_ktx1_convert_handles_prefixed_magic() -> None:
     image = Image.open(io.BytesIO(png))
     assert image.size == (4, 4)
 
-
-def test_extend_sign_interprets_small_bitfields_as_signed_values() -> None:
-    assert _extend_sign(0b000, 3) == 0
-    assert _extend_sign(0b001, 3) == 1
-    assert _extend_sign(0b011, 3) == 3
-    assert _extend_sign(0b100, 3) == -4
-    assert _extend_sign(0b101, 3) == -3
-    assert _extend_sign(0b110, 3) == -2
-    assert _extend_sign(0b111, 3) == -1

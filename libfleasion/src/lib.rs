@@ -20,6 +20,7 @@
 pub mod compression;
 pub mod keyscan;
 pub mod spring;
+pub mod texture;
 pub mod tls;
 
 /// Fleasion's native core. Import from the area modules, such as
@@ -39,6 +40,9 @@ mod _native {
 
     #[pymodule_export]
     use crate::spring::python::spring;
+
+    #[pymodule_export]
+    use crate::texture::python::texture;
 
     #[pymodule_export]
     use crate::tls::python::tls;
