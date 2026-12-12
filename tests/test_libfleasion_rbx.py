@@ -177,7 +177,7 @@ def test_value_classes() -> None:
     assert (content.source_type, content.referent, content.external) == (2, 4, True)
     assert repr(rbx.Vector3(1, 2, 3)) == 'Vector3(x=1.0, y=2.0, z=3.0)'
     assert str(rbx.Format.CFrame) == 'CFrame'
-    assert len(rbx.FORMATS) == 34
+    assert len(rbx.Format) == 34
 
 
 def test_properties_are_checked() -> None:

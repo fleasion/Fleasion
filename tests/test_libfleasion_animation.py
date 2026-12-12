@@ -78,3 +78,28 @@ def test_documents_without_animations_raise_animation_errors() -> None:
         animation.to_curves(model.to_rbxm())
     with pytest.raises(animation.AnimationError):
         animation.keyframes(b'not a document')
+
+
+def test_playback_poses_the_bundled_rigs() -> None:
+    from pathlib import Path
+
+    import numpy as np
+
+    tools = Path(__file__).parent.parent / 'src/fleasion/cache/tools/animpreview'
+    rigs = {Rig.R6: tools / 'R6RIG.rbxmx', Rig.R15: tools / 'R15RIG.rbxmx'}
+    playback = animation.Playback.read(_sequence(['Torso', 'Left Arm'], [0.0, 1.0]), rigs=rigs)
+    assert playback.rig == Rig.R6
+    assert playback.duration == 1.0
+    names = [part.name for part in playback.parts]
+    assert {'Torso', 'Left Arm', 'HumanoidRootPart'} <= set(names)
+
+    matrices = np.frombuffer(playback.transforms(0.5), dtype=np.float32).reshape(-1, 4, 4)
+    assert len(matrices) == len(names)
+    assert np.allclose(matrices[:, 3, 3], 1.0)
+
+    # Without a model of the rig, each posed part is a loose block
+    blocks = animation.Playback.read(_sequence(['Sword'], [0.0]))
+    assert blocks.rig == Rig.UNKNOWN
+    assert [part.name for part in blocks.parts] == ['Sword']
+    with pytest.raises(animation.AnimationError, match='no keyframes'):
+        animation.Playback.read(_sequence([], [0.0]))

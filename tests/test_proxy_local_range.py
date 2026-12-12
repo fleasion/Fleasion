@@ -34,7 +34,7 @@ def test_large_local_asset_range_does_not_buffer_the_whole_file(tmp_path: Path) 
 
 def test_range_for_metadata_wrapped_asset_uses_unwrapped_offsets(tmp_path: Path) -> None:
     path = tmp_path / 'asset.bin'
-    path.write_bytes(b'prefix<roblox>payload</roblox>')
+    path.write_bytes(b'RBXH\x00\x00metadata<roblox>payload</roblox>')
     response = serve_local_file(
         str(path), b'bytes=0-6'
     )
@@ -161,7 +161,7 @@ def test_head_rechecks_changed_file_size(tmp_path: Path, monkeypatch: pytest.Mon
 
 def test_head_matches_get_headers_after_metadata_removal(tmp_path: Path) -> None:
     path = tmp_path / 'asset.bin'
-    path.write_bytes(b'prefix<roblox>payload</roblox>')
+    path.write_bytes(b'RBXH\x00\x00metadata<roblox>payload</roblox>')
     response = serve_local_file(str(path))
     head = serve_local_file(
         str(path), head_only=True

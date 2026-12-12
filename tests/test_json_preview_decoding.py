@@ -2,8 +2,6 @@ from __future__ import annotations
 
 import gzip
 import json
-from typing import cast
-
 import pytest
 
 from fleasion.cache.cache_viewer import CacheViewerTab
@@ -17,17 +15,12 @@ def test_cache_json_preview_retains_supported_encodings(encoding: str, compresse
     data = json.dumps(value, ensure_ascii=False).encode(encoding)
     if compressed:
         data = gzip.compress(data)
-    result = CacheViewerTab._is_json_data(  # pyright: ignore[reportPrivateUsage]
-        cast('CacheViewerTab', None), data
-    )
-    assert result == (True, value)
+    result = CacheViewerTab._parse_json(data)  # pyright: ignore[reportPrivateUsage]
+    assert result == value
 
 
 def test_cache_json_preview_rejects_invalid_data() -> None:
-    result = CacheViewerTab._is_json_data(  # pyright: ignore[reportPrivateUsage]
-        cast('CacheViewerTab', None), b'{broken'
-    )
-    assert result == (False, None)
+    assert CacheViewerTab._parse_json(b'{broken') is None  # pyright: ignore[reportPrivateUsage]
 
 
 def test_json_fetch_worker_emits_decoded_values(monkeypatch: pytest.MonkeyPatch) -> None:

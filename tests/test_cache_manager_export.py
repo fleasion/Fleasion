@@ -26,7 +26,7 @@ IMAGE_PAYLOADS = [
     pytest.param(b'\xff\xd8\xff\xe0' + (b'\x00' * 28), '.jpg', id='jpeg'),
     pytest.param(b'RIFF\x18\x00\x00\x00WEBP' + (b'\x00' * 20), '.webp', id='webp'),
     pytest.param(b'\xabKTX 11\xbb\r\n\x1a\n' + (b'\x00' * 20), '.ktx', id='ktx1'),
-    pytest.param(b'\xabKTX 20\xbb\r\n\x1a\n' + (b'\x00' * 20), '.ktx', id='ktx2'),
+    pytest.param(b'\xabKTX 20\xbb\r\n\x1a\n' + (b'\x00' * 20), '.ktx2', id='ktx2'),
 ]
 
 

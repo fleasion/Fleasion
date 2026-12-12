@@ -16,14 +16,7 @@ from fleasion.cache.cache_manager import CacheManager
 from fleasion.proxy.addons import cache_scraper as cache_scraper_module
 from fleasion.proxy.addons.cache_scraper import CacheLogEntry, CacheScraper
 from fleasion.proxy.transport.upstream import HttpProxyConfig
-
-
-def _ktx2_pack_index(data: bytes) -> int | None:
-    callback = cast(
-        'Callable[[bytes], int | None]',
-        cache_scraper_module.__dict__['_ktx2_pack_index'],
-    )
-    return callback(data)
+from libfleasion import texture
 
 
 def _clear_creator_caches() -> None:
@@ -463,7 +456,7 @@ def _fake_roblox_ktx2(
 
 
 def test_ktx2_pack_index_reads_roblox_kvd() -> None:
-    assert _ktx2_pack_index(_fake_roblox_ktx2(512, 2, b'x')) == 2
+    assert texture.Ktx2Info.read(_fake_roblox_ktx2(512, 2, b'x')).pack_index == 2
 
 
 def test_texturepack_slot_cache_preserves_every_mip_pack_and_highest_canonical(

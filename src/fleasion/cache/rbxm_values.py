@@ -9,7 +9,7 @@ import re
 from libfleasion import rbx
 
 FORMAT_NAMES: dict[str, rbx.Format] = {
-    **{str(fmt).lower(): fmt for fmt in rbx.FORMATS},
+    **{str(fmt).lower(): fmt for fmt in rbx.Format},
     'protectedstring': rbx.Format.String,
     'int': rbx.Format.Int32,
     'float': rbx.Format.Float32,

@@ -5,8 +5,6 @@ from PIL import Image
 
 from libfleasion import texture
 
-from fleasion.cache.tools.orm_compositor import composite_orm
-
 
 def _rgba_level(data: bytes, width: int, height: int) -> np.ndarray:
     return np.frombuffer(data, dtype=np.uint8).reshape(height, width, 4)
@@ -71,15 +69,11 @@ def test_composite_orm_uses_normal_source_for_roughness_mips(tmp_path: Path) -> 
     )
     Image.fromarray(normal_rgba, 'RGBA').save(normal)
 
-    output = composite_orm(
-        baseline,
-        {'roughness': roughness},
-        cache_dir=tmp_path / 'cache',
-        normal_source=normal,
+    output = texture.composite_orm(
+        {texture.TextureMap.ROUGHNESS: roughness}, baseline=baseline, normal=normal
     )
 
-    assert output is not None
-    parsed = texture.read_rgba8_ktx2_levels(Path(output).read_bytes())
+    parsed = texture.read_rgba8_ktx2_levels(output)
     assert parsed is not None
     levels, width, height = parsed
     assert (width, height) == (2, 2)

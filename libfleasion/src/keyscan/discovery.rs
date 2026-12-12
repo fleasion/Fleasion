@@ -7,9 +7,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-#[cfg(feature = "python")]
-use pyo3::prelude::*;
-
 /// Sober runs in a Flatpak whose cgroup names its app ID
 const SOBER_CGROUP: &str = "org.vinegarhq.sober";
 
@@ -18,17 +15,6 @@ const SOBER_MAIN_BONUS: u64 = 1_000_000_000;
 
 /// A community Android player for Linux
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-#[cfg_attr(
-    feature = "python",
-    pyclass(
-        module = "libfleasion.keyscan",
-        frozen,
-        eq,
-        hash,
-        from_py_object,
-        rename_all = "UPPERCASE"
-    )
-)]
 pub enum Client {
     /// Cordial, which runs `cordial-run`
     Cordial,

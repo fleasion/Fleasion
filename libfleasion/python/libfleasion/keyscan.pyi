@@ -14,6 +14,7 @@ up Roblox Studio, a zombie, or a process that only mentions a client.
 """
 
 from collections.abc import Sequence
+from enum import Enum
 from os import PathLike
 from typing import ClassVar, Self, final
 
@@ -37,21 +38,21 @@ __all__ = [
 
 type _SecretMap = dict[bytes, Secrets]
 
-@final
-class Client:
-    """A community Android player for Linux. ``str()`` gives its name, as Fleasion's client keys spell it."""
+class Client(Enum):
+    """A community Android player for Linux.
 
-    CORDIAL: ClassVar[Client]
+    Each value is the client's name, as Fleasion's client keys spell it,
+    which ``str()`` also gives.
+    """
+
+    CORDIAL = 'cordial'
     """Cordial, which runs ``cordial-run``."""
 
-    NIGHTCAP: ClassVar[Client]
+    NIGHTCAP = 'nightcap'
     """Nightcap, which runs a ``mocktail`` engine of its own."""
 
-    MOCKTAIL: ClassVar[Client]
+    MOCKTAIL = 'mocktail'
     """Mocktail."""
-
-    def __eq__(self, other: object, /) -> bool: ...
-    def __hash__(self) -> int: ...
 
 @final
 class Secrets:

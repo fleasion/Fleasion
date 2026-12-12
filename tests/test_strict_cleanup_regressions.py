@@ -22,7 +22,7 @@ from fleasion.app import qt_runtime as qt_runtime_module
 from fleasion.app.dialogs import proxy as dialogs_proxy_module
 from fleasion.app import elevation as elevation_module
 from fleasion.cache import cache_viewer
-from fleasion.cache.tools.solidmodel_converter import converter as solidmodel_converter
+from fleasion.cache.solidmodel import solidmodel_obj
 from fleasion.gui import json_viewer, prejsons_dialog
 from fleasion.proxy import master as proxy_master
 from fleasion.proxy.system import hosts_file as hosts_file_module
@@ -31,7 +31,7 @@ from fleasion.utils.macos import proxy_helper as macos_proxy_helper
 from fleasion.utils.roblox import auth as roblox_auth
 from fleasion.utils.formats.json_types import as_object_dict
 from fleasion.utils.logging import log_buffer
-from libfleasion import csg, rbx
+from libfleasion import asset, csg, rbx
 
 
 _BAD_GZIP = b'\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xffnotdeflate' + b'\x00' * 8
@@ -109,13 +109,8 @@ def test_invalid_gzip_remains_opaque_for_proxy_and_document_detection() -> None:
     assert rbx.classify(_BAD_GZIP) is None
 
 
-def test_json_viewer_invalid_gzip_detection_does_not_raise() -> None:
-    detect_content_type = cast(
-        'Callable[[object, bytes], str]',
-        vars(json_viewer.JsonTreeViewer)['_detect_content_type'],
-    )
-
-    assert detect_content_type(object(), _BAD_GZIP) == 'unknown'
+def test_invalid_gzip_classifies_as_unknown_without_raising() -> None:
+    assert asset.classify(_BAD_GZIP) == asset.AssetKind.UNKNOWN
 
 
 def test_oversized_header_line_returns_none() -> None:
@@ -134,7 +129,7 @@ def test_truncated_rbxm_preview_falls_back_to_hex() -> None:
             self.reason: str | None = None
 
         def _show_rbxm_preview(self, _data: bytes, _title_prefix: str | None) -> None:
-            raise struct.error('truncated RBXM')
+            raise rbx.RbxError('truncated RBXM')
 
         def _preview_hex(self, _data: bytes, reason: str | None = None) -> None:
             self.reason = reason
@@ -417,7 +412,7 @@ def test_relative_windows_uv_path_is_normalized_to_string(
     assert isinstance(value, str)
 
 
-def test_solidmodel_converter_mirrors_messages_to_ui_log(
+def test_solidmodel_obj_mirrors_messages_to_ui_log(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     messages: list[tuple[str, str]] = []
@@ -431,7 +426,7 @@ def test_solidmodel_converter_mirrors_messages_to_ui_log(
     triangle = 'v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n'
     root.set_property('MeshData', csg.from_obj(triangle, 5))
 
-    solidmodel_converter.solidmodel_obj(document)
+    solidmodel_obj(document)
 
     assert messages == [('SolidModel', 'Decoded CSGMDL v5: 3 vertices, 1 faces (visual)')]
 

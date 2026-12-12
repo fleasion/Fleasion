@@ -1,7 +1,7 @@
 //! Roblox animations: reading the poses of KeyframeSequence and
 //! CurveAnimation documents, telling which avatar rig they move, converting
-//! between the two kinds, and retargeting keyframes between the R6 and R15
-//! rigs
+//! between the two kinds, retargeting keyframes between the R6 and R15
+//! rigs, and posing a rig's parts for playback
 //!
 //! ```
 //! use libfleasion::animation::{self, Rig};
@@ -16,6 +16,7 @@
 
 mod curves;
 mod keyframes;
+mod playback;
 #[cfg(feature = "python")]
 pub(crate) mod python;
 mod retarget;
@@ -26,13 +27,12 @@ use std::fmt;
 use std::ops::Mul;
 
 use glam::{DMat3, DQuat, DVec3};
-#[cfg(feature = "python")]
-use pyo3::prelude::*;
 
 use crate::rbx::{self, Document, Instance, RbxError, Referent, Variant};
 use crate::source::Source;
 
 pub use keyframes::Keyframe;
+pub use playback::{Playback, RigPart};
 
 /// Body parts only the R6 rig has
 const R6_SIGNATURE: [&str; 5] = ["Left Arm", "Right Arm", "Left Leg", "Right Leg", "Torso"];
@@ -79,8 +79,10 @@ pub enum AnimationError {
     Rbx(RbxError),
     /// The document has no KeyframeSequence or CurveAnimation
     NoAnimation,
-    /// No KeyframeSequence in the document has a keyframe to retarget
+    /// The document has no keyframe to retarget or play
     NoKeyframes,
+    /// A rig document has no parts, instances with a size and a CFrame
+    NoRigParts,
     /// A retarget asked for [`Rig::Unknown`] rather than R6 or R15
     UnknownTarget,
 }
@@ -91,6 +93,7 @@ impl fmt::Display for AnimationError {
             Self::Rbx(error) => error.fmt(f),
             Self::NoAnimation => f.write_str("no KeyframeSequence or CurveAnimation found"),
             Self::NoKeyframes => f.write_str("no keyframes found"),
+            Self::NoRigParts => f.write_str("no parts found in the rig"),
             Self::UnknownTarget => f.write_str("the target rig must be R6 or R15"),
         }
     }
@@ -105,17 +108,6 @@ impl From<RbxError> for AnimationError {
 }
 
 /// The avatar rig an animation moves
-#[cfg_attr(
-    feature = "python",
-    pyclass(
-        module = "libfleasion.animation",
-        frozen,
-        eq,
-        hash,
-        from_py_object,
-        rename_all = "UPPERCASE"
-    )
-)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Rig {
     /// The classic six-part rig
@@ -127,6 +119,9 @@ pub enum Rig {
 }
 
 impl Rig {
+    /// Every rig, the unknown one last
+    pub const ALL: [Self; 3] = [Self::R6, Self::R15, Self::Unknown];
+
     /// The rig's name: `R6`, `R15` or `unknown`
     pub const fn name(self) -> &'static str {
         return match self {
@@ -280,6 +275,11 @@ pub fn detect_rig<'a>(source: impl Into<Source<'a>>, strict: bool) -> Rig {
     let Ok(keyframes) = keyframes(source) else {
         return Rig::Unknown;
     };
+    return rig_of(&keyframes, strict);
+}
+
+/// The rig keyframes' poses move. See [`detect_rig`] for `strict`
+pub(crate) fn rig_of(keyframes: &[Keyframe], strict: bool) -> Rig {
     let mut names = keyframes
         .iter()
         .flat_map(|keyframe| keyframe.poses.keys())

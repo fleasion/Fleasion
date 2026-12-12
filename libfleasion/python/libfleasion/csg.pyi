@@ -12,7 +12,7 @@ from collections.abc import Sequence
 from os import PathLike
 from typing import ClassVar, Self, final, overload
 
-from . import rbx
+from . import mesh, rbx
 
 type _Path = str | PathLike[str]
 type _Text = str | bytes | bytearray | PathLike[str]
@@ -212,6 +212,11 @@ class Mesh:
         """
     @overload
     def to_obj(self, name: str, *, out: _Path) -> None: ...
+    def geometry(self) -> mesh.Geometry:
+        """Lay the mesh's triangles out as flat arrays, ready to draw.
+
+        Triangles that repeat a vertex are left out, as they are from `to_obj`.
+        """
     @overload
     def intermediary(self, *, out: None = None) -> bytes:
         """Write OBJ to edit and import again, with V flipped to point up.

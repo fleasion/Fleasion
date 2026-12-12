@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import gzip as gzip_module
-import io
 import json
 import os
 import shutil
@@ -13,7 +11,6 @@ import tempfile
 import threading
 import time
 import webbrowser
-import zlib
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -83,7 +80,7 @@ from PySide6.QtWidgets import (
     QWidgetAction,
 )
 lazy import requests
-lazy from PIL import Image
+lazy from libfleasion.asset import AssetKind, classify
 
 from fleasion.localization import tr, tr_count
 from fleasion.utils import format_count, log_buffer, open_folder
@@ -104,7 +101,7 @@ lazy from fleasion.proxy.addons.cache_scraper import (
     CREATOR_GAME_PAGE_LIMITS,
     creator_game_base_paths,
 )
-lazy from libfleasion import animation, mesh, rbx, texture
+lazy from libfleasion import animation, compression, mesh, rbx, texture
 
 from . import asset_type_filter as _asset_type_filter
 from .asset_type_filter import CategoryFilterPopup
@@ -113,11 +110,11 @@ from .cache_json_viewer import CacheJsonViewer
 from .cache_manager import CacheManager
 from .font_viewer import FontViewerWidget
 from .preview_loaders import ImageLoaderThread, MeshLoaderThread, SolidModelLoaderThread
-from .rbxm_preview import RbxmPreviewWidget, is_rbx_model_data
+from .rbxm_preview import RbxmPreviewWidget
 from .roblox_document import export_roblox_document, get_roblox_document_export_formats
 lazy from .animation_viewer import AnimationViewerPanel
 lazy from .obj_viewer import ObjViewerPanel
-lazy from .tools.solidmodel_converter.converter import solidmodel_obj
+lazy from .solidmodel import solidmodel_obj
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Generator, Iterator, Sequence
@@ -660,17 +657,10 @@ class AnimationLoaderThread(QThread):
     def stop(self) -> None:
         self._stop_requested = True
 
-    def _animation_data(self) -> bytes:
-        decompressed = self.data
-        if self.data.startswith(b'\x1f\x8b'):
-            decompressed = gzip_module.decompress(self.data)
-            log_buffer.log('Preview', f'Decompressed animation: {len(decompressed)} bytes')
-        return decompressed
-
     def run(self) -> None:
         try:
-            decompressed = self._animation_data()
-        except (EOFError, OSError, zlib.error) as e:
+            decompressed = compression.unwrap(self.data)
+        except compression.DecompressionError as e:
             if not self._stop_requested:
                 log_buffer.log('Preview', f'Animation load error: {e}')
                 self.error.emit(str(e))
@@ -3973,13 +3963,14 @@ class CacheViewerTab(QWidget):
             self._show_loading()
             self._preview_texturepack(data, asset_id)
             return
-        is_rbx_document = is_rbx_model_data(data)
+        kind = classify(data)
+        is_rbx_document = kind.is_document
         if asset_type in {24, 39} and is_rbx_document:
             self.rbxm_view_btn.show()
         elif is_rbx_document:
             self._preview_rbxm(data, asset)
             return
-        is_mesh_payload = mesh.is_mesh(data)
+        is_mesh_payload = kind == AssetKind.MESH
         if detected_type_name in {'Image', 'Mesh'} or is_mesh_payload or asset_type in {13, 39, 63}:
             self._show_loading()
 
@@ -3998,19 +3989,14 @@ class CacheViewerTab(QWidget):
         elif asset_type == 74:
             self._preview_font(data)
         elif asset_type == 73:
-            is_json, _ = self._is_json_data(data)
-            if is_json:
+            if kind == AssetKind.JSON:
                 self._preview_json(data, asset)
             else:
                 self._show_text_preview(tr('cache.preview.fontfamily_json_parse_failed'))
-        elif is_rbx_model_data(data):
-            self._preview_rbxm(data, asset)
+        elif kind == AssetKind.JSON:
+            self._preview_json(data, asset)
         else:
-            is_json, _ = self._is_json_data(data)
-            if is_json:
-                self._preview_json(data, asset)
-            else:
-                self._preview_hex(data, asset)
+            self._preview_hex(data, asset)
 
     def _on_selection_changed(self) -> None:
         """Handle table selection change to preview asset."""
@@ -4093,7 +4079,6 @@ class CacheViewerTab(QWidget):
             RuntimeError,
             TypeError,
             ValueError,
-            zlib.error,
         ) as exc:
             self._show_text_preview(tr('cache.preview.asset_error', error=exc))
 
@@ -4577,9 +4562,8 @@ class CacheViewerTab(QWidget):
     def _copy_animation_temp(self, data: bytes, temp_dir: Path, safe_base: str) -> Path | None:
         temp_file = temp_dir / f'{safe_base}.rbxmx'
         try:
-            export_data = gzip_module.decompress(data) if data.startswith(b'\x1f\x8b') else data
-            temp_file.write_bytes(export_data)
-        except (EOFError, OSError, zlib.error) as exc:
+            compression.unwrap(data, out=temp_file)
+        except (OSError, compression.DecompressionError) as exc:
             QMessageBox.warning(
                 self,
                 tr('ui.cache.cache_viewer.error'),
@@ -5119,7 +5103,7 @@ class CacheViewerTab(QWidget):
             return
         asset_id = asset.get('id')
         data = self.cache_manager.get_asset(asset_id, asset_type)
-        if not data or not is_rbx_model_data(data):
+        if not data or not classify(data).is_document:
             return
 
         self._stop_all_loaders()
@@ -5157,7 +5141,7 @@ class CacheViewerTab(QWidget):
         self._mesh_loader.error.connect(on_mesh_error)
         self._mesh_loader.start()
 
-    def _on_mesh_ready(self, obj_content: bytes) -> None:
+    def _on_mesh_ready(self, geometry: mesh.Geometry) -> None:
         """Handle mesh loaded from background thread."""
         # Ignore if selection has changed since loader started
         with contextlib.suppress(Exception):
@@ -5168,7 +5152,7 @@ class CacheViewerTab(QWidget):
         self._hide_loading()
         try:
             obj_viewer = self._ensure_obj_viewer()
-            obj_viewer.load_obj(obj_content, '')
+            obj_viewer.load_geometry(geometry)
             obj_viewer.show()
             self.stop_preview_btn.show()
         except (OSError, RuntimeError, TypeError, ValueError) as exc:
@@ -5196,7 +5180,7 @@ class CacheViewerTab(QWidget):
         if getattr(self, '_selected_asset_id', None) != asset_id:
             log_buffer.log('Preview', 'Stale SolidModel error ignored')
             return
-        if is_rbx_model_data(data):
+        if classify(data).is_document:
             self._preview_rbxm(
                 data,
                 {'id': asset_id, 'type': 39, 'type_name': 'SolidModel'},
@@ -5248,10 +5232,9 @@ class CacheViewerTab(QWidget):
             self._texturepack_loader.wait()
             self._texturepack_loader = None
 
-        # Parse XML to get texture map IDs
-        xml_text = data.decode('utf-8', errors='replace')
-        self._texturepack_xml = xml_text  # Store for context menu
-        root = DefusedElementTree.fromstring(xml_text)
+        # Rust reads the map IDs; the XML itself is kept for the context menu
+        pack = texture.TexturePack.read(data)
+        self._texturepack_xml = compression.unwrap(data).decode('utf-8', errors='replace')
 
         # Extract texture map IDs using the GLOBAL fixed index system.
         # The index for each map type is constant regardless of the asset's
@@ -5261,23 +5244,6 @@ class CacheViewerTab(QWidget):
         # These global indices are what the user puts in replace_ids
         # (e.g. "108049038086346:3" for roughness on ANY pack).
         # GI ≥ 2 are routed through the ORM compositor on the backend.
-        tag_to_global_index = {
-            'color': 0,
-            'albedo': 0,
-            'diffuse': 0,
-            'basecolor': 0,
-            'normal': 1,
-            'normalmap': 1,
-            'bumpmap': 1,
-            'metalness': 2,
-            'orm': 2,
-            'roughness': 3,
-            'emissive': 4,
-            'emissivemap': 4,
-            'height': 5,
-            'heightmap': 5,
-            'displacement': 5,
-        }
         map_display_names = {
             'color': tr('cache.texture_map.color'),
             'albedo': tr('cache.texture_map.albedo'),
@@ -5297,16 +5263,11 @@ class CacheViewerTab(QWidget):
         }
         maps: dict[str, str] = {}  # display_name -> map_id_str
         maps_indices: dict[str, int] = {}  # display_name -> global_index (fixed, asset-independent)
-        for child in root:
-            tag_lower = child.tag.lower().lstrip('{').split('}')[-1]
-            global_idx = tag_to_global_index.get(tag_lower)
-            if global_idx is None:
-                continue
-            text = (child.text or '').strip()
-            if text.isdigit() and text != '0':
-                display_name = map_display_names[tag_lower]
-                maps[display_name] = text
-                maps_indices[display_name] = global_idx
+        for entry in pack.entries:
+            if entry.asset_id is not None:
+                display_name = map_display_names[entry.tag]
+                maps[display_name] = str(entry.asset_id)
+                maps_indices[display_name] = entry.map.index
 
         if not maps:
             self._show_text_preview(tr('cache.preview.texturepack_no_maps', asset_id=asset_id))
@@ -5409,25 +5370,19 @@ class CacheViewerTab(QWidget):
         img_label.setProperty('map_hash', hash_val)
 
         # Load image
-        image = Image.open(io.BytesIO(data))
-        if image.mode not in {'RGB', 'RGBA'} or image.mode == 'RGB':
-            image = image.convert('RGBA')
+        rgba, width, height = texture.decode_image(data)
+        qimage = QImage(rgba, width, height, QImage.Format.Format_RGBA8888)
 
-        # Scale up small images to 512x512 minimum
+        # Small maps are scaled up, unfiltered, to at least 512 on their shorter side
         min_size = 512
-        if image.width < min_size or image.height < min_size:
-            # Scale to at least 512 on the smaller dimension
-            scale_factor = max(min_size / image.width, min_size / image.height)
-            new_width = int(image.width * scale_factor)
-            new_height = int(image.height * scale_factor)
-            image = image.resize((new_width, new_height), Image.Resampling.NEAREST)
-
-        qimage = QImage(
-            image.tobytes(),
-            image.width,
-            image.height,
-            QImage.Format.Format_RGBA8888,
-        )
+        if width < min_size or height < min_size:
+            scale = max(min_size / width, min_size / height)
+            qimage = qimage.scaled(
+                int(width * scale),
+                int(height * scale),
+                Qt.AspectRatioMode.IgnoreAspectRatio,
+                Qt.TransformationMode.FastTransformation,
+            )
         pixmap = QPixmap.fromImage(qimage)
 
         # Store original pixmap for copy
@@ -5675,7 +5630,7 @@ class CacheViewerTab(QWidget):
             self.stop_preview_btn.show()
             return
 
-        if is_rbx_model_data(data):
+        if classify(data).is_document:
             asset_id = getattr(self, '_animation_loader_asset_id', '') or ''
             self._preview_rbxm(
                 data,
@@ -5740,7 +5695,6 @@ class CacheViewerTab(QWidget):
             RuntimeError,
             TypeError,
             ValueError,
-            zlib.error,
         ) as exc:
             self._show_text_preview(tr('cache.preview.animation_error', error=exc))
 
@@ -5771,34 +5725,21 @@ class CacheViewerTab(QWidget):
             self._show_text_preview(tr('cache.preview.font_error', error=exc))
             log_buffer.log('Preview', f'Font preview error: {exc}')
 
-    def _is_json_data(self, data: bytes) -> tuple[bool, JsonValue | None]:
-        """
-        Detect if binary data is valid JSON.
+    @staticmethod
+    def _parse_json(data: bytes) -> JsonValue | None:
+        """Parse a JSON asset, as Roblox delivers it, or return None if it is not JSON."""
+        try:
+            data = compression.unwrap(data)
+        except compression.DecompressionError:
+            return None
 
-        Returns:
-            tuple: (is_json: bool, parsed_data: dict|list|None)
-        """
-        if not data or len(data) < 2:
-            return False, None
-
-        # Check for gzip compression
-        if data[:2] == b'\x1f\x8b':
-            try:
-                data = gzip_module.decompress(data)
-            except EOFError, OSError, zlib.error:
-                return False, None
-
-        # Try UTF-8 decoding first (most common)
+        # UTF-8 is the most common, then UTF-16 with or without a byte order mark
         for encoding in ['utf-8', 'utf-16', 'utf-16-le', 'utf-16-be']:
             try:
-                text = data.decode(encoding)
-                parsed = cast('JsonValue', json.loads(text))
+                return cast('JsonValue', json.loads(data.decode(encoding)))
             except UnicodeDecodeError, json.JSONDecodeError:
                 continue
-            else:
-                return True, parsed
-
-        return False, None
+        return None
 
     def _preview_rbxm_impl(
         self, data: bytes, asset: _AssetRecord, title_prefix: str | None = None
@@ -5869,9 +5810,8 @@ class CacheViewerTab(QWidget):
 
     def _preview_json(self, data: bytes, asset: _AssetRecord) -> None:
         """Display JSON data in the JSON viewer."""
-        is_json, parsed_data = self._is_json_data(data)
-
-        if not is_json or parsed_data is None:
+        parsed_data = self._parse_json(data)
+        if parsed_data is None:
             # Fallback to hex dump
             self._preview_hex(data, asset)
             return

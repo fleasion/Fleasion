@@ -5,7 +5,10 @@ import math
 import struct
 from typing import TYPE_CHECKING
 
-from fleasion.cache.tools.solidmodel_converter import converter, mesh_intermediary
+import pytest
+
+from fleasion.cache import conversions
+from fleasion.cache.solidmodel import solidmodel_obj
 from fleasion.proxy.addons.texture_stripper import meshes
 from libfleasion import csg, rbx
 
@@ -60,11 +63,10 @@ def test_solidmodel_conversions_keep_uv_orientation_and_transform_parts(tmp_path
     negative.set_property('CFrame', rbx.CFrame(rbx.Vector3(3.0)))
     root.set_property('ChildData', children.to_rbxm())
     output = tmp_path / 'converted.obj'
-    converter.export_obj_from_doc(document, output)
-    obj = output.read_text(encoding='utf-8')
+    obj = solidmodel_obj(document).decode()
     assert 'o Example' in obj
     assert 'vt 0.5 0.75' in obj
-    converter.export_obj_from_doc(document, output, decompose=True)
+    assert csg.decompose_to(document, output)
     obj = output.read_text(encoding='utf-8')
     assert 'usemtl NegativePartMaterial' in obj
     assert 'v 4 0 0 ' in obj
@@ -77,19 +79,33 @@ def test_solidmodel_conversions_keep_uv_orientation_and_transform_parts(tmp_path
     assert b'mtllib converted.mtl' in output.read_bytes()
 
 
-def test_cached_obj_undoes_texture_flip_for_binary_and_xml(tmp_path: Path) -> None:
+def test_obj_intermediary_undoes_texture_flip_for_binary_and_xml(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(conversions, 'APP_CACHE_DIR', tmp_path / 'cache')
     document = rbx.Document()
     root = document.create('PartOperationAsset')
     root.set_property('MeshData', csg.from_obj(TRIANGLE, 5))
-    path = tmp_path / 'example.bin'
-    path.write_bytes(document.to_rbxm())
-    cached = mesh_intermediary.cached_obj(path, 'bin')
-    assert 'vt 0.500000 0.250000' in cached.read_text(encoding='utf-8')
-    path = path.with_suffix('.rbxmx')
-    path.write_bytes(document.to_rbxmx())
-    assert 'vt 0.500000 0.250000' in mesh_intermediary.cached_obj(path, 'rbxmx').read_text(
-        encoding='utf-8'
-    )
+
+    # The document's contents pick the conversion, whatever the file is called
+    for name, data in (('example.bin', document.to_rbxm()), ('example', document.to_rbxmx())):
+        path = tmp_path / name
+        path.write_bytes(data)
+        cached = conversions.obj_intermediary(path)
+        assert cached.parent == tmp_path / 'cache'
+        assert 'vt 0.500000 0.250000' in cached.read_text(encoding='utf-8')
+        assert conversions.obj_intermediary(path) == cached
+
+
+def test_obj_intermediary_refuses_other_files(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(conversions, 'APP_CACHE_DIR', tmp_path / 'cache')
+    path = tmp_path / 'notes.mesh'
+    path.write_bytes(b'not a mesh')
+    with pytest.raises(ValueError, match='not a mesh or SolidModel'):
+        conversions.obj_intermediary(path)
+    assert not (tmp_path / 'cache').exists()
 
 
 def test_child_extraction_only_fills_missing_operation_surfaces() -> None:
@@ -129,18 +145,14 @@ def test_replacement_matches_original_version_and_preserves_unrelated_roots() ->
     assert folder.get_property('MeshData') is None
 
 
-def test_gzip_preview_and_decomposed_export_fall_back_to_combined_surface(tmp_path: Path) -> None:
+def test_gzip_preview_shows_the_combined_surface_without_child_geometry(tmp_path: Path) -> None:
     doc = rbx.Document()
     root = doc.create('PartOperationAsset')
     root.set_property('MeshData', csg.from_obj(TRIANGLE, 4))
     source = tmp_path / 'asset.bin'
     source.write_bytes(gzip.compress(doc.to_rbxm()))
-    preview = converter.solidmodel_obj(rbx.Document.read(source.read_bytes()))
-    output = tmp_path / 'model.obj'
-    converter.convert_file(source, output, decompose=True)
+    preview = solidmodel_obj(rbx.Document.read(source))
     assert b'o CSGMesh' in preview
-    assert output.read_bytes() == preview
-    assert not output.with_suffix('.mtl').exists()
     assert csg.decompose(doc) is None
     assert not csg.decompose_to(doc, tmp_path / 'nothing.obj')
     assert not (tmp_path / 'nothing.obj').exists()

@@ -18,6 +18,7 @@
 //! module for the compiled one. The full conventions are in `AGENTS.md`.
 
 pub mod animation;
+pub mod asset;
 pub mod compression;
 pub mod csg;
 pub mod keyscan;
@@ -42,6 +43,9 @@ mod _native {
 
     #[pymodule_export]
     use crate::animation::python::animation;
+
+    #[pymodule_export]
+    use crate::asset::python::asset;
 
     #[pymodule_export]
     use crate::compression::python::compression;

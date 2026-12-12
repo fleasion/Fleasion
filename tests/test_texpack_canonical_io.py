@@ -61,24 +61,24 @@ def test_canonical_reads_only_header_when_resolution_changes(
         monkeypatch.setattr(Path, 'open', traced_open)
 
         method(123456789, 0, 2, _fake_ktx2(32, b'small'))
-        assert read_sizes == [28]
+        assert read_sizes == [80]
         assert target.read_bytes() == mid
 
         read_sizes.clear()
         big = _fake_ktx2(1024, b'larger')
         method(123456789, 0, 3, big)
-        assert read_sizes == [28]
+        assert read_sizes == [80]
         assert target.read_bytes() == big
 
         read_sizes.clear()
         equal = _fake_ktx2(1024, b'equal-new-payload')
         method(123456789, 0, 4, equal)
-        assert read_sizes == [28, -1]
+        assert read_sizes == [80, -1]
         assert target.read_bytes() == equal
 
         read_sizes.clear()
         method(123456789, 0, 4, equal)
-        assert read_sizes == [28, -1]
+        assert read_sizes == [80, -1]
         assert target.read_bytes() == equal
     finally:
         getattr(scraper, '_executor').shutdown(wait=True, cancel_futures=True)

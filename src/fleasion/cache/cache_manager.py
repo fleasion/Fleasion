@@ -11,20 +11,20 @@ from contextlib import suppress
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, ClassVar, Protocol, cast
 
-from defusedxml import ElementTree as DefusedElementTree
 lazy import requests
+lazy from libfleasion.asset import AssetKind, classify
 
 from fleasion.utils import CONFIG_DIR, log_buffer
 from fleasion.utils.roblox.asset_types import ASSET_TYPES
 from fleasion.utils.roblox.auth import get_roblosecurity
-lazy from libfleasion import animation, mesh, rbx, texture
+lazy from libfleasion import animation, compression, mesh, rbx, texture
 
 from .roblox_document import (
     export_roblox_document,
     get_default_roblox_document_export_format,
     get_roblox_document_export_formats,
 )
-lazy from .tools.solidmodel_converter.converter import extracted_rbxmx, solidmodel_obj
+lazy from .solidmodel import extracted_rbxmx, solidmodel_obj
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -294,76 +294,23 @@ class CacheManager:
             log_buffer.log('Scraper', f'Failed to retrieve raw asset {asset_id}: {e}')
         return None
 
-    def _is_json_data(self, data: bytes) -> bool:
-        """
-        Quick check if binary data is valid JSON.
-
-        Returns:
-            True if data is valid JSON, False otherwise
-        """
-        if not data or len(data) < 2:
-            return False
-
-        # Check for gzip compression
-        if data[:2] == b'\x1f\x8b':
-            try:
-                data = gzip.decompress(data)
-            except EOFError, OSError, zlib.error:
-                return False
-
-        # Try multiple encodings
-        for encoding in ['utf-8', 'utf-16', 'utf-16-le', 'utf-16-be']:
-            try:
-                text = data.decode(encoding)
-                json.loads(text)
-            except UnicodeDecodeError, json.JSONDecodeError:
-                continue
-            else:
-                return True
-
-        return False
-
-    def _detect_payload_type(self, data: bytes, asset_type: int) -> str | None:
-        """Return a display type override when the cached bytes identify better."""
-        if asset_type not in {1, 13} and self._is_image_data(data):
+    def _detect_payload_type(self, source: bytes | Path, asset_type: int) -> str | None:
+        """Return a display type override when the payload's kind identifies better."""
+        kind = classify(source)
+        if asset_type not in {1, 13} and kind.is_image:
             return 'Image'
 
-        if asset_type != 4 and mesh.is_mesh(data):
+        if asset_type != 4 and kind == AssetKind.MESH:
             return 'Mesh'
 
-        if asset_type != 3 and self._is_audio_data(data):
+        if asset_type != 3 and kind.is_audio:
             return 'Audio'
 
         type_name = self.get_asset_type_name(asset_type)
-        if type_name.startswith('Unknown') and self._is_json_data(data):
+        if type_name.startswith('Unknown') and kind == AssetKind.JSON:
             return 'Json'
 
         return None
-
-    @staticmethod
-    def _is_image_data(data: bytes) -> bool:
-        """Return True when bytes look like an image payload supported by preview."""
-        if not data:
-            return False
-        if len(data) >= 12 and data.startswith(b'RIFF') and data[8:12] == b'WEBP':
-            return True
-        return data.startswith(
-            (
-                b'\x89PNG\r\n\x1a\n',
-                b'\xff\xd8\xff',
-                b'\xabKTX 11\xbb\r\n\x1a\n',
-                b'\xabKTX 20\xbb\r\n\x1a\n',
-            )
-        )
-
-    @staticmethod
-    def _is_audio_data(data: bytes) -> bool:
-        """Return True when bytes look like a common Roblox audio payload."""
-        if not data:
-            return False
-        return data.startswith(
-            (b'OggS', b'ID3', b'\xff\xfb', b'\xff\xf3', b'\xff\xf2', b'fLaC')
-        ) or (len(data) >= 12 and data.startswith(b'RIFF') and data[8:12] == b'WAVE')
 
     def _store_asset_impl(
         self,
@@ -486,47 +433,16 @@ class CacheManager:
             self._asset_cache.clear()
         return count
 
-    def _read_asset_prefix(self, asset_id: str, asset_type: int, max_bytes: int) -> bytes | None:
-        asset_path = self.get_asset_path(asset_id, asset_type)
-        if not asset_path.exists():
-            return None
-
-        asset_info = self.index['assets'].get(f'{asset_type}_{asset_id}')
-        if asset_info is not None and asset_info.get('compressed', False):
-            with gzip.open(asset_path, 'rb') as f:
-                return f.read(max_bytes)
-
-        with asset_path.open('rb') as f:
-            return f.read(max_bytes)
-
-    def peek_asset_bytes(self, asset_id: str, asset_type: int, max_bytes: int = 16) -> bytes | None:
-        """Read only the beginning of an asset without populating the LRU cache.
-
-        Type correction only needs magic bytes for the formats currently
-        detected by the cache viewer. Keeping this separate from ``get_asset``
-        prevents a metadata operation from reading and retaining a full image,
-        mesh, or audio payload in memory.
-        """
-        if max_bytes <= 0:
-            return b''
-
-        try:
-            prefix = self._read_asset_prefix(asset_id, asset_type, max_bytes)
-        except (EOFError, OSError, zlib.error) as e:
-            log_buffer.log('Scraper', f'Failed to peek at asset {asset_id}: {e}')
-            return None
-        else:
-            return prefix
-
     def detect_asset_type_from_header(self, asset_id: str, asset_type: int) -> str | None:
-        """Detect a corrected display type using only cached payload headers."""
+        """Detect a corrected display type from the start of the cached payload alone."""
         if asset_type not in {1, 4, 13}:
             return None
 
-        data = self.peek_asset_bytes(asset_id, asset_type, max_bytes=16)
-        if not data:
+        # Rust reads only the start of the file, whether or not it is stored compressed
+        asset_path = self.get_asset_path(asset_id, asset_type)
+        if not asset_path.exists():
             return None
-        return self._detect_payload_type(data, asset_type)
+        return self._detect_payload_type(asset_path, asset_type)
 
     def get_asset_info(self, asset_id: str, asset_type: int) -> AssetEntry | None:
         """Get metadata about a cached asset."""
@@ -810,12 +726,9 @@ class CacheManager:
                 direct_result = output_path
                 direct_handled = True
         elif export_format == 'converted_audio':
-            if data.startswith(b'OggS'):
-                output_path = export_type_dir / f'{filename}.ogg'
-            elif data.startswith((b'ID3', b'\xff\xfb')):
-                output_path = export_type_dir / f'{filename}.mp3'
-            else:
-                output_path = export_type_dir / f'{filename}.ogg'
+            kind = classify(data)
+            extension = kind.extension if kind.is_audio else '.ogg'
+            output_path = export_type_dir / f'{filename}{extension}'
         elif export_format == 'converted_png':
             direct_result = export_type_dir / f'{filename}.png'
             try:
@@ -824,9 +737,8 @@ class CacheManager:
                 direct_result.write_bytes(data)
             direct_handled = True
         elif export_format == 'converted' and asset_type == 63:
-            xml_data = gzip.decompress(data) if data.startswith(b'\x1f\x8b') else data
             direct_result = export_type_dir / f'{filename}.xml'
-            direct_result.write_bytes(xml_data)
+            compression.unwrap(data, out=direct_result)
             direct_handled = True
         elif export_format == 'converted_images' and asset_type == 63:
             direct_result = self._export_texturepack(data, asset_id, export_type_dir, filename)
@@ -850,7 +762,7 @@ class CacheManager:
             direct_result.write_bytes(data)
             direct_handled = True
         elif export_format == 'converted_font' and asset_type == 74:
-            output_path = export_type_dir / f'{filename}{self._detect_font_extension(data)}'
+            output_path = export_type_dir / f'{filename}{self._detect_extension(data, asset_type)}'
         else:
             output_path = export_type_dir / f'{filename}.bin'
 
@@ -941,69 +853,21 @@ class CacheManager:
             fallback=None,
         )
 
-    def _detect_extension(self, data: bytes, asset_type: int) -> str:
-        """Detect file extension based on data signature."""
+    @staticmethod
+    def _detect_extension(data: bytes, asset_type: int) -> str:
+        """Pick a file extension for raw bytes from their kind and the asset type."""
         fixed_asset_extensions = {39: '.bin', 73: '.json'}
         extension = fixed_asset_extensions.get(asset_type)
         if extension is not None:
             return extension
-        if asset_type == 74:  # FontFace - actual font file
-            extension = self._detect_font_extension(data)
-        elif data.startswith(b'<roblox'):
-            is_binary = data.startswith(b'<roblox!')
-            if asset_type == 9:
-                extension = '.rbxl' if is_binary else '.rbxlx'
-            elif asset_type == 63:  # TexturePack XML
-                extension = '.xml'
-            else:
-                extension = '.rbxm' if is_binary else '.rbxmx'
-        elif len(data) >= 12 and data.startswith(b'RIFF'):
-            if data[8:12] == b'WAVE':
-                extension = '.wav'
-            elif data[8:12] == b'WEBP':
-                extension = '.webp'
-            else:
-                extension = '.bin'
-        else:
-            prefix_extensions = (
-                ((b'\x89PNG',), '.png'),
-                ((b'\xff\xd8\xff',), '.jpg'),
-                ((b'OggS',), '.ogg'),
-                ((b'ID3', b'\xff\xfb', b'\xff\xf3', b'\xff\xf2'), '.mp3'),
-                ((b'fLaC',), '.flac'),
-                ((b'version ',), '.mesh'),
-                ((b'\xabKTX',), '.ktx'),
-                ((b'\x1f\x8b',), '.gz'),
-            )
-            extension = next(
-                (
-                    candidate
-                    for signatures, candidate in prefix_extensions
-                    if data.startswith(signatures)
-                ),
-                '.bin',
-            )
-        return extension
 
-    def _detect_font_extension(self, data: bytes) -> str:
-        """Detect font file extension from magic bytes."""
-        if not data:
+        # The bytes are written as they are, so a compressed asset keeps its wrapper's extension
+        kind = classify(data, unwrap=False)
+        if asset_type == 74 and not kind.is_font:
             return '.ttf'
-
-        # TrueType
-        if data[:4] == b'\x00\x01\x00\x00':
-            return '.ttf'
-        # OpenType (CFF-based)
-        if data[:4] == b'OTTO':
-            return '.otf'
-        # TrueType Collection
-        if data[:4] == b'ttcf':
-            return '.ttc'
-        # Alternative TrueType magic
-        if data[:2] == b'\x01\x00':
-            return '.ttf'
-
-        return '.ttf'  # Default to TTF for font types
+        if asset_type == 9 and kind.is_document:
+            return '.rbxl' if kind == AssetKind.RBXM else '.rbxlx'
+        return kind.extension
 
     def _fetch_texture_for_export(self, map_name: str, map_id: str) -> bytes | None:
         if self._cache_scraper is not None:
@@ -1048,21 +912,12 @@ class CacheManager:
         export_type_dir: Path,
     ) -> Path | None:
         log_buffer.log('Export', f'Starting TexturePack export for {asset_id}')
-        xml_data = data
-        if data.startswith(b'\x1f\x8b'):
-            xml_data = gzip.decompress(data)
-            log_buffer.log('Export', f'Decompressed gzip data, size: {len(xml_data)} bytes')
-
-        xml_text = xml_data.decode('utf-8', errors='replace')
-        root = DefusedElementTree.fromstring(xml_text)
-        log_buffer.log('Export', 'Parsed XML successfully')
-
-        map_order = ['color', 'normal', 'metalness', 'roughness', 'emissive']
+        pack = texture.TexturePack.read(data)
         maps: dict[str, str] = {}
-        for elem in map_order:
-            node = root.find(elem)
-            if node is not None and node.text:
-                maps[elem.capitalize()] = node.text
+        for texture_map in texture.TextureMap:
+            map_id = pack.asset_id(texture_map)
+            if map_id is not None:
+                maps[str(texture_map).capitalize()] = str(map_id)
         log_buffer.log('Export', f'Found {len(maps)} texture maps: {list(maps.keys())}')
 
         if not maps:

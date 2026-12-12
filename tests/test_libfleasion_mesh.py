@@ -101,3 +101,40 @@ def test_cached_csg_geometry() -> None:
                 assert decoded.indices == original.indices, asset
                 assert decoded.boundaries == original.boundaries, asset
                 assert decoded.vertices == original.vertices, asset
+
+
+def test_geometry_lays_out_triangle_corners_for_opengl() -> None:
+    import numpy as np
+
+    data = mesh.from_obj(OBJ)
+    geometry = mesh.Geometry.read(gzip.compress(data))
+    assert geometry == mesh.Mesh.read(data).geometry()
+    assert (geometry.triangle_count, geometry.vertex_count) == (1, 3)
+
+    # A FileMesh stores up for corners without a normal, while OBJ corners
+    # take their triangle's
+    from_obj = np.frombuffer(mesh.Geometry.from_obj(OBJ).normals, dtype=np.float32)
+    assert from_obj.reshape(-1, 3)[1].tolist() == [0, 0, 1]
+
+    positions = np.frombuffer(geometry.positions, dtype=np.float32).reshape(-1, 3)
+    normals = np.frombuffer(geometry.normals, dtype=np.float32).reshape(-1, 3)
+    colors = np.frombuffer(geometry.colors, dtype=np.float32).reshape(-1, 3)
+    assert positions.tolist() == [[0, 0, 0], [1, 0, 0], [0, 1, 0]]
+    assert normals[0].tolist() == [0, 0, 1]
+    assert colors[0].tolist() == [1, 0, 0]
+
+    framed = np.frombuffer(geometry.normalized().positions, dtype=np.float32)
+    assert np.abs(framed).max() == pytest.approx(1.0)
+
+    cuboid = mesh.Geometry.cuboid((1.0, 2.0, 3.0))
+    assert cuboid.triangle_count == 12
+    with pytest.raises(mesh.MeshError):
+        mesh.Geometry.read(b'not a mesh')
+
+
+def test_csg_geometry_drops_repeated_corners() -> None:
+    blob = csg.from_obj(OBJ, 5)
+    surface = csg.Mesh.read(blob)
+    geometry = surface.geometry()
+    assert geometry.triangle_count == 1
+    assert geometry.vertex_count == len(surface.vertices)

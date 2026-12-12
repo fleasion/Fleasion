@@ -7,7 +7,9 @@ use pyo3::create_exception;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
-use super::{Bone, Influence, Mesh, Result, RiggedMesh, Vertex};
+use pyo3::types::PyBytes;
+
+use super::{Bone, Geometry, Influence, Mesh, Result, RiggedMesh, Vertex};
 use crate::python::{PySource, PyTextSource};
 
 create_exception!(
@@ -77,6 +79,82 @@ impl Mesh {
             "<Mesh with {} vertices and {} faces>",
             self.vertices.len(),
             self.faces.len()
+        )
+    }
+}
+
+/// Floats as their native-endian bytes, which `numpy.frombuffer` reads as
+/// `float32`
+fn float_bytes<'py>(py: Python<'py>, values: &[f32]) -> Bound<'py, PyBytes> {
+    let bytes: Vec<u8> = values
+        .iter()
+        .flat_map(|value| value.to_ne_bytes())
+        .collect();
+    return PyBytes::new(py, &bytes);
+}
+
+#[pymethods]
+impl Geometry {
+    /// The highest level of detail of a FileMesh, from data or a file,
+    /// without the GIL
+    #[staticmethod]
+    #[pyo3(name = "read")]
+    fn py_read(py: Python<'_>, source: PySource) -> Result<Self> {
+        py.detach(|| Self::read(source.as_source()))
+    }
+
+    /// The geometry of OBJ text or an OBJ file, without the GIL. Corners
+    /// without a normal take their triangle's
+    #[staticmethod]
+    #[pyo3(name = "from_obj")]
+    fn py_from_obj(py: Python<'_>, text: PyTextSource) -> Result<Self> {
+        py.detach(|| Self::from_obj(text.as_source()))
+    }
+
+    /// A white box of `size` centered on the origin, with flat faces
+    #[staticmethod]
+    #[pyo3(name = "cuboid")]
+    fn py_cuboid(size: [f64; 3]) -> Self {
+        Self::cuboid(size)
+    }
+
+    /// Every corner's position, `x, y, z`, as native-endian `float32` bytes
+    #[getter]
+    fn get_positions<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
+        float_bytes(py, self.positions())
+    }
+
+    /// Every corner's normal, `x, y, z`, as native-endian `float32` bytes,
+    /// not necessarily of unit length
+    #[getter]
+    fn get_normals<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
+        float_bytes(py, self.normals())
+    }
+
+    /// Every corner's color, `r, g, b` from 0 to 1, as native-endian
+    /// `float32` bytes
+    #[getter]
+    fn get_colors<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
+        float_bytes(py, self.colors())
+    }
+
+    /// How many triangles there are
+    #[getter]
+    fn get_triangle_count(&self) -> usize {
+        self.triangle_count()
+    }
+
+    /// How many vertices the source mesh has, used or not
+    #[getter]
+    fn get_vertex_count(&self) -> usize {
+        self.vertex_count()
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "<Geometry with {} triangles of {} vertices>",
+            self.triangle_count(),
+            self.vertex_count()
         )
     }
 }
@@ -169,12 +247,14 @@ fn export_glb(py: Python<'_>, source: PySource, out: Option<PathBuf>) -> PyResul
 }
 
 /// Roblox FileMesh: reading every version, writing v2, converting to and
-/// from Wavefront OBJ, and exporting skinned meshes as binary glTF
+/// from Wavefront OBJ, flat triangle arrays for viewers, and exporting
+/// skinned meshes as binary glTF
 #[pymodule(submodule, module = "libfleasion")]
 pub mod mesh {
     #[pymodule_export]
     use super::{
-        Bone, Influence, Mesh, RiggedMesh, Vertex, export_glb, from_obj, is_mesh, is_rigged, to_obj,
+        Bone, Geometry, Influence, Mesh, RiggedMesh, Vertex, export_glb, from_obj, is_mesh,
+        is_rigged, to_obj,
     };
     use pyo3::prelude::*;
 

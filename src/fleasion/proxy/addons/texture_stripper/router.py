@@ -15,8 +15,7 @@ from urllib.parse import urlparse
 from fleasion.proxy.assets.texpack_slots import slot_label
 from fleasion.utils import APP_CACHE_DIR, log_buffer
 
-from . import converters, meshes, textures
-from .boundary import BEST_EFFORT_ERRORS
+from . import meshes, textures
 from .routes import RouteAction
 from .scraper import download_remote_file
 
@@ -62,7 +61,7 @@ class EntryRouter:
             )
         elif ext == '.mesh' and is_solidmodel:
             obj = (
-                meshes.to_obj(local_cache, 'mesh', f'SolidModel CDN {asset_id}')
+                meshes.to_obj(local_cache, f'SolidModel CDN {asset_id}')
                 if download_remote_file(cdn_url, local_cache, '.mesh')
                 else None
             )
@@ -114,7 +113,7 @@ class EntryRouter:
             self._routes.queue(request_key, (RouteAction.CDN, cdn_url))
         elif not meshes.is_csgmdl_bin(local_cache):
             self._routes.queue(request_key, (kind, str(local_cache)))
-        elif obj := meshes.to_obj(local_cache, 'bin', f'CDN {asset_id}'):
+        elif obj := meshes.to_obj(local_cache, f'CDN {asset_id}'):
             self._routes.queue(request_key, (kind, str(obj)))
         else:
             log_buffer.log('CDN', f'{asset_id}: CSGMDL conversion failed, redirecting to CDN')
@@ -177,7 +176,11 @@ class EntryRouter:
                 f'key={source_key} slot={slot_label(map_index)} input={original.name} '
                 f'ext={original.suffix.lower() or "none"}',
             )
-        path = self._texpack_ktx2(original, map_index) if is_texpack else original
+        path = (
+            Path(textures.convert_texpack_local(local_path, map_index=map_index))
+            if is_texpack
+            else original
+        )
 
         def log_queued(label: str = 'Queued local') -> None:
             details: list[str] = []
@@ -196,7 +199,7 @@ class EntryRouter:
         if is_solidmodel:
             self._routes.queue(request_key, self._solidmodel_route(path, asset_id))
         elif ext == '.bin' and meshes.is_csgmdl_bin(path):
-            obj = meshes.to_obj(path, 'bin', f'Mesh {asset_id}')
+            obj = meshes.to_obj(path, f'Mesh {asset_id}')
             if obj is None:
                 log_queued('Failed to convert CSGMDL; serving .bin as-is')
             self._routes.queue(request_key, (RouteAction.LOCAL, str(obj or path)))
@@ -214,40 +217,6 @@ class EntryRouter:
         context = f'SolidModel {asset_id}'
         if ext == '.obj':
             return RouteAction.SOLID_OBJ, str(path)
-        if ext == '.mesh':
-            obj = meshes.to_obj(path, 'mesh', context)
-        elif ext == '.bin' and meshes.is_csgmdl_bin(path):
-            obj = meshes.to_obj(path, 'bin', context)
-        elif ext == '.rbxmx':
-            obj = meshes.to_obj(path, 'rbxmx', context)
-        else:
-            obj = None
+        convertible = ext in {'.mesh', '.rbxmx'} or (ext == '.bin' and meshes.is_csgmdl_bin(path))
+        obj = meshes.to_obj(path, context) if convertible else None
         return (RouteAction.SOLID, str(obj)) if obj else (RouteAction.LOCAL, str(path))
-
-    @staticmethod
-    def _texpack_ktx2(path: Path, map_index: int | None) -> Path:
-        """Return a KTX2 version of a TexturePack map, or the input on failure."""
-        mode = textures.mipmap_mode(map_index)
-        ext = path.suffix.lower()
-        if ext == '.ktx':
-            return path
-        if ext == '.ktx2':
-            converted = textures.normalize_rgba8_ktx2(path, mipmap_mode=mode)
-            label = 'Local TexturePack RGBA8 KTX2 normalized'
-        else:
-            try:
-                converted = converters.image_to_ktx2_path(path, mipmap_mode=mode)
-            except BEST_EFFORT_ERRORS as exc:
-                log_buffer.log('Local', f'Failed to convert {path.name} to KTX2: {exc}')
-                log_buffer.log(
-                    'TexPackTrace', f'Local TexturePack conversion failed for {path.name}: {exc}'
-                )
-                return path
-            converted = textures.normalize_rgba8_ktx2(converted, mipmap_mode=mode)
-            label = 'Local TexturePack conversion selected'
-        if converted != path or ext != '.ktx2':
-            log_buffer.log(
-                'TexPackTrace',
-                f'{label} output={converted.name} from={path.name} slot={slot_label(map_index)}',
-            )
-        return converted

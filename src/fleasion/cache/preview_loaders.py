@@ -2,16 +2,13 @@
 
 from __future__ import annotations
 
-import io
-
 from PySide6.QtCore import QThread, Signal
-lazy from PIL import Image
 
 from fleasion.localization import tr
 from fleasion.utils import log_buffer
 lazy from libfleasion import mesh, rbx, texture
 
-lazy from .tools.solidmodel_converter.converter import solidmodel_obj
+lazy from .solidmodel import solidmodel_geometry
 
 
 class ImageLoaderThread(QThread):
@@ -30,27 +27,15 @@ class ImageLoaderThread(QThread):
 
     def _load_rgba(self) -> tuple[bytes, int, int] | None:
         log_buffer.log('Preview', f'Loading image ({len(self.data)} bytes)')
-        data = self.data
-
-        ktx_payload = texture.strip_ktx_prefix(data)
-        if ktx_payload is not None:
-            log_buffer.log('Preview', 'KTX detected, converting to PNG...')
-            try:
-                data = texture.ktx_to_png(ktx_payload)
-            except texture.TextureError:
-                if not self._stop_requested:
-                    self.error.emit(tr('cache.preview.ktx_conversion_failed'))
-                return None
-
-        image = Image.open(io.BytesIO(data))
-        if self._stop_requested:
+        try:
+            return texture.decode_image(self.data)
+        except texture.TextureError:
+            # A KTX texture gets its own message, anything else the decoder's
+            if texture.strip_ktx_prefix(self.data) is None:
+                raise
+            if not self._stop_requested:
+                self.error.emit(tr('cache.preview.ktx_conversion_failed'))
             return None
-        if image.mode not in {'RGB', 'RGBA'} or image.mode == 'RGB':
-            image = image.convert('RGBA')
-        if self._stop_requested:
-            return None
-
-        return image.tobytes(), image.width, image.height
 
     def run(self) -> None:
         try:
@@ -69,7 +54,9 @@ class ImageLoaderThread(QThread):
 class MeshLoaderThread(QThread):
     """Worker thread for loading and converting meshes."""
 
-    mesh_ready = Signal(bytes)  # OBJ content
+    mesh_ready = Signal(object)
+    """Emits the mesh's `libfleasion.mesh.Geometry`."""
+
     error = Signal(str)
 
     def __init__(self, data: bytes, asset_id: str = '') -> None:
@@ -84,7 +71,7 @@ class MeshLoaderThread(QThread):
     def run(self) -> None:
         log_buffer.log('Preview', f'Loading mesh {self.asset_id} ({len(self.data)} bytes)')
         try:
-            obj_content = mesh.to_obj(self.data)
+            geometry = mesh.Geometry.read(self.data)
         except mesh.MeshError as exc:
             if not self._stop_requested:
                 log_buffer.log('Preview', f'Mesh conversion error: {exc}')
@@ -93,13 +80,15 @@ class MeshLoaderThread(QThread):
 
         if not self._stop_requested:
             log_buffer.log('Preview', 'Mesh converted successfully')
-            self.mesh_ready.emit(obj_content)
+            self.mesh_ready.emit(geometry)
 
 
 class SolidModelLoaderThread(QThread):
     """Worker thread for loading and converting solid models (CSG)."""
 
-    mesh_ready = Signal(bytes)  # OBJ content
+    mesh_ready = Signal(object)
+    """Emits the combined surface's `libfleasion.mesh.Geometry`."""
+
     error = Signal(str)
 
     def __init__(self, data: bytes, asset_id: str = '') -> None:
@@ -111,18 +100,18 @@ class SolidModelLoaderThread(QThread):
     def stop(self) -> None:
         self._stop_requested = True
 
-    def _convert_solid_model(self) -> bytes | None:
+    def _convert_solid_model(self) -> mesh.Geometry | None:
         log_buffer.log(
             'Preview',
             f'Loading SolidModel {self.asset_id} ({len(self.data)} bytes)',
         )
         if self._stop_requested:
             return None
-        return solidmodel_obj(rbx.Document.read(self.data))
+        return solidmodel_geometry(rbx.Document.read(self.data))
 
     def run(self) -> None:
         try:
-            obj_content = self._convert_solid_model()
+            geometry = self._convert_solid_model()
         except (EOFError, ImportError, OSError, RuntimeError, TypeError, ValueError) as exc:
             if not self._stop_requested:
                 log_buffer.log('Preview', f'SolidModel conversion error: {exc}')
@@ -130,8 +119,8 @@ class SolidModelLoaderThread(QThread):
             return
         if self._stop_requested:
             return
-        if obj_content:
+        if geometry is not None and geometry.triangle_count:
             log_buffer.log('Preview', 'SolidModel converted successfully')
-            self.mesh_ready.emit(obj_content)
+            self.mesh_ready.emit(geometry)
         else:
             self.error.emit(tr('cache.preview.solidmodel_conversion_failed'))

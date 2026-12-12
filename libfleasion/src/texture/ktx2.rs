@@ -2,7 +2,9 @@
 //! for local TexturePack replacements, written with the same bytes as the
 //! libktx-style files Fleasion's Python version wrote
 
-use super::ktx::{KTX2_HEADER_SIZE, KTX2_LEVEL_ENTRY_SIZE, KTX2_MAGIC, Ktx2Header, Ktx2Level};
+use super::ktx::{
+    KTX2_HEADER_SIZE, KTX2_LEVEL_ENTRY_SIZE, KTX2_MAGIC, Ktx2Header, Ktx2Level, ktx2_value,
+};
 use super::mips::{self, MipmapMode, full_level_count, level_size};
 use super::{RgbaImage, TextureError, rgba_size};
 use crate::source::Source;
@@ -152,6 +154,59 @@ pub fn encode_rgba8(levels: &[Vec<u8>], width: u32, height: u32) -> Result<Vec<u
     file.extend_from_slice(&kvd);
     file.extend_from_slice(&payload);
     return Ok(file);
+}
+
+/// What a KTX2 file's header says about it, and Roblox's `packIndex` entry
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "python",
+    pyo3::pyclass(module = "libfleasion.texture", frozen, eq, get_all)
+)]
+pub struct Ktx2Info {
+    /// The width of level 0, in pixels
+    pub width: u32,
+    /// The height of level 0, in pixels
+    pub height: u32,
+    /// The number of mip levels; 0 asks a reader to generate them
+    pub level_count: u32,
+    /// The Vulkan format of the pixels, or 0 for Basis
+    pub vk_format: u32,
+    /// The supercompression scheme: 0 for none, 1 for BasisLZ, 2 for
+    /// Zstandard
+    pub supercompression: u32,
+    /// The pack of mip levels a Roblox TexturePack slot response holds,
+    /// from its `packIndex` key, if it has one
+    pub pack_index: Option<u32>,
+}
+
+impl Ktx2Info {
+    /// Read the header of a KTX2 file, as Roblox delivers it, from data or a
+    /// file. Fails if it is not KTX2
+    pub fn read<'a>(source: impl Into<Source<'a>>) -> Result<Self, TextureError> {
+        let data = source.into().read()?;
+        let data = crate::compression::unwrap(&data, super::MAX_WRAPPED_SIZE)?;
+        return Self::parse(&data).ok_or(TextureError::NotKtx);
+    }
+
+    /// The header of KTX2 data, or `None` if it is not KTX2. Only the first
+    /// 80 bytes are needed, and the key/value data for the pack index
+    pub fn parse(data: &[u8]) -> Option<Self> {
+        if !data.starts_with(&KTX2_MAGIC) {
+            return None;
+        }
+        let header = Ktx2Header::read(data)?;
+        let pack_index = ktx2_value(data, b"packIndex")
+            .and_then(|value| std::str::from_utf8(value).ok())
+            .and_then(|value| value.trim().parse().ok());
+        return Some(Self {
+            width: header.width,
+            height: header.height,
+            level_count: header.level_count,
+            vk_format: header.vk_format,
+            supercompression: header.supercompression,
+            pack_index,
+        });
+    }
 }
 
 /// The mip levels of an uncompressed RGBA8 KTX2 file, level 0 first, with

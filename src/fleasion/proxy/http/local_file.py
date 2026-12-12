@@ -10,7 +10,8 @@ import stat
 import struct
 from pathlib import Path
 
-lazy from fleasion.cache.tools.solidmodel_converter import obj_to_mesh
+lazy from fleasion.cache import conversions
+lazy from libfleasion import compression
 
 from .responses import local_response
 
@@ -57,20 +58,10 @@ def _served_path(local_path: str) -> Path:
     if path.suffix.lower() != '.obj':
         return path
     try:
-        return obj_to_mesh.get_or_create_mesh_from_obj(path)
+        return conversions.mesh_from_obj(path)
     except _OBJ_CONVERSION_ERRORS as exc:
         log.debug('OBJ->mesh conversion failed: %s', exc)
         return path
-
-
-def strip_roblox_metadata(path: Path, content: bytes) -> bytes:
-    """Drop the CDN metadata prefix from a raw Roblox document replacement."""
-    if path.suffix.lower() not in {'', '.bin'}:
-        return content
-    roblox_start = content.find(b'<roblox')
-    if roblox_start <= 0:
-        return content
-    return content[roblox_start:]
 
 
 def read_local_bytes(local_path: str) -> bytes:
@@ -78,8 +69,8 @@ def read_local_bytes(local_path: str) -> bytes:
     path = Path(local_path)
     if path.suffix.lower() == '.obj':
         with contextlib.suppress(Exception):
-            path = obj_to_mesh.get_or_create_mesh_from_obj(path)
-    return strip_roblox_metadata(path, path.read_bytes()) if path.exists() else b''
+            path = conversions.mesh_from_obj(path)
+    return compression.strip_metadata(path) if path.exists() else b''
 
 
 #
@@ -260,7 +251,7 @@ def serve_local_file(  # ruff: ignore[too-many-return-statements]
     content = _read_bounded(path, max_bytes)
     if content is None:
         return local_response(413)
-    content = strip_roblox_metadata(path, content)
+    content = compression.strip_metadata(content)
 
     # Slice the stripped content when a single range was requested
     status = '200 OK'

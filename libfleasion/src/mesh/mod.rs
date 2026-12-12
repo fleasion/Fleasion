@@ -16,6 +16,7 @@
 //! `python` feature, this is also `libfleasion.mesh`.
 
 mod decode;
+mod geometry;
 mod glb;
 mod obj;
 #[cfg(feature = "python")]
@@ -33,6 +34,8 @@ use pyo3::prelude::*;
 use crate::compression::{self, CompressionError};
 use crate::source::{FileError, Source, TextSource};
 
+pub(crate) use geometry::Corner;
+pub use geometry::Geometry;
 pub use glb::export_glb;
 pub(crate) use obj::write_obj;
 pub use rig::{Bone, Influence, RiggedMesh, is_rigged};
@@ -147,7 +150,7 @@ fn unwrap_mesh(data: &[u8]) -> Result<Cow<'_, [u8]>> {
 
 /// The twelve-byte version line at the start of the data, if it names a
 /// version this module reads
-fn version(data: &[u8]) -> Option<&str> {
+pub(crate) fn version(data: &[u8]) -> Option<&str> {
     let header = std::str::from_utf8(data.get(..12)?).ok()?;
     return match header {
         "version 2.00" | "version 3.00" | "version 3.01" | "version 4.00" | "version 4.01"

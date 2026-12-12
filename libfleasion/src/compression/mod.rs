@@ -12,8 +12,8 @@
 //!
 //! Every decompressor is bounded, by a size the data declares or one the
 //! caller gives, so a hostile size field or a compression bomb can't make it
-//! allocate past that. With the `python` feature, the LZ4 functions are also
-//! in `libfleasion.compression`.
+//! allocate past that. With the `python` feature, this is also
+//! `libfleasion.compression`.
 
 pub mod gzip;
 pub mod lz4;
@@ -25,6 +25,10 @@ pub mod zstd;
 
 use std::borrow::Cow;
 use std::fmt;
+
+/// The largest an asset may decompress to by default: larger than any
+/// Roblox serves, small enough to refuse a compression bomb
+pub const MAX_ASSET_SIZE: usize = 1 << 30;
 
 /// The magic of the metadata header Roblox's CDN cache puts before an
 /// asset, holding its URL and HTTP headers
@@ -55,9 +59,27 @@ pub fn unwrap(data: &[u8], max_size: usize) -> Result<Cow<'_, [u8]>, Compression
     return Ok(data);
 }
 
+/// At most the first `limit` bytes of the payload [`unwrap`] would give.
+/// A cut-off or damaged wrapper gives what decompressed before the damage,
+/// so the start of a file is enough to see what its payload starts with
+pub fn unwrap_prefix(data: &[u8], limit: usize) -> Cow<'_, [u8]> {
+    let mut data = Cow::Borrowed(strip_metadata(data));
+    if data.starts_with(&zstd::MAGIC) {
+        data = Cow::Owned(zstd::decompress_prefix(&data, limit));
+    }
+    if data.starts_with(&gzip::MAGIC) {
+        data = Cow::Owned(gzip::decompress_prefix(&data, limit));
+    }
+    if data.len() > limit {
+        data = Cow::Owned(data[..limit].to_vec());
+    }
+    return data;
+}
+
 /// The data from the first known payload after a CDN metadata header, or
-/// the data itself if it has no header or no payload follows one
-fn strip_metadata(data: &[u8]) -> &[u8] {
+/// the data itself if it has no header or no payload follows one. The
+/// payload stays compressed if it was
+pub fn strip_metadata(data: &[u8]) -> &[u8] {
     if !data.starts_with(METADATA_MAGIC) {
         return data;
     }

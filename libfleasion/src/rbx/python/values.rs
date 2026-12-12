@@ -6,32 +6,62 @@ use std::collections::HashMap;
 
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
+use pyo3::sync::PyOnceLock;
 
+use crate::python::enums::{EnumClass, PyEnum, py_enum};
 use crate::rbx::variant::{
     Axes, BrickColor, CFrame, Color3, Color3uint8, ColorSequence, ColorSequenceKeypoint, Content,
     CustomPhysicalProperties, EnumValue, Faces, Font, NumberRange, NumberSequence,
     NumberSequenceKeypoint, PhysicalProperties, Ray, Rect, SecurityCapabilities, UDim, UDim2,
     UniqueId, Vector2, Vector2int16, Vector3, Vector3int16,
 };
-use crate::rbx::{Format, Referent};
+use crate::rbx::{DocumentKind, Format, Referent};
 
 // Enums
 
-#[pymethods]
-impl Format {
-    /// The format's name, as Roblox's APIs spell it
-    fn __str__(&self) -> &'static str {
+impl PyEnum for Format {
+    const NAME: &'static str = "Format";
+    const MODULE: &'static str = "libfleasion.rbx";
+    const DOC: &'static str =
+        "A property value's type. Members and values are the type names Roblox's own APIs use.";
+    const VARIANTS: &'static [Self] = &Self::ALL;
+
+    /// The type name, as Roblox's APIs spell it
+    fn member_name(self) -> String {
+        self.name().to_owned()
+    }
+
+    /// The type name, as Roblox's APIs spell it
+    fn value(self) -> &'static str {
         self.name()
+    }
+
+    fn class_cell() -> &'static PyOnceLock<EnumClass> {
+        static CLASS: PyOnceLock<EnumClass> = PyOnceLock::new();
+        &CLASS
     }
 }
 
-#[pymethods]
-impl crate::rbx::DocumentKind {
+py_enum!(Format);
+
+impl PyEnum for DocumentKind {
+    const NAME: &'static str = "DocumentKind";
+    const MODULE: &'static str = "libfleasion.rbx";
+    const DOC: &'static str = "What kind of Roblox document some data is. The value is its usual file extension, without the dot.";
+    const VARIANTS: &'static [Self] = &Self::ALL;
+
     /// The kind's usual file extension, without the dot
-    fn __str__(&self) -> &'static str {
+    fn value(self) -> &'static str {
         self.name()
     }
+
+    fn class_cell() -> &'static PyOnceLock<EnumClass> {
+        static CLASS: PyOnceLock<EnumClass> = PyOnceLock::new();
+        &CLASS
+    }
 }
+
+py_enum!(DocumentKind);
 
 // Vectors and colors
 

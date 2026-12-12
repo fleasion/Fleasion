@@ -1,4 +1,4 @@
-use super::{Mesh, Result, from_obj, to_obj};
+use super::{Geometry, Mesh, Result, from_obj, to_obj};
 
 const TRIANGLE: &str = "v 0 0 0 1 0 0\nv 1 0 0\nv 0 1 0\nvt 0.25 0.75\nf 1/1 2 3\n";
 
@@ -87,4 +87,61 @@ fn readers_open_files_themselves() -> Result<()> {
     ));
     let _ = std::fs::remove_dir_all(&directory);
     return Ok(());
+}
+
+#[test]
+fn geometry_lays_out_corners_with_their_normals_and_colors() -> Result<()> {
+    // The first corner names a normal, the others take the triangle's
+    let obj = "v 0 0 0 1 0 0\nv 2 0 0\nv 0 2 0\nvn 0 0 -1\nf 1//1 2 3\n";
+    let geometry = Geometry::from_obj(obj)?;
+    assert_eq!(geometry.triangle_count(), 1);
+    assert_eq!(geometry.vertex_count(), 3);
+    assert_eq!(geometry.positions(), [0., 0., 0., 2., 0., 0., 0., 2., 0.]);
+    assert_eq!(geometry.normals(), [0., 0., -1., 0., 0., 1., 0., 0., 1.]);
+    assert_eq!(&geometry.colors()[..6], [1., 0., 0., 1., 1., 1.]);
+
+    // A FileMesh keeps every vertex's own normal, and frames to -1 to 1
+    let mesh = Geometry::read(&from_obj(obj)?)?;
+    assert_eq!(mesh.normals()[3..6], [0., 1., 0.]);
+    assert_eq!(mesh, Mesh::read(&from_obj(obj)?)?.geometry());
+    let framed = mesh.normalized();
+    let extent = framed
+        .positions()
+        .iter()
+        .fold(0f32, |extent, value| extent.max(value.abs()));
+    assert!((extent - 1.).abs() < 1e-6);
+    assert!((framed.positions()[0] + 0.5).abs() < 1e-6);
+    return Ok(());
+}
+
+#[test]
+fn geometry_skips_broken_triangles() {
+    let mesh = Mesh {
+        vertices: Mesh::from_obj("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n")
+            .expect("a triangle")
+            .vertices,
+        faces: vec![[0, 1, 2], [0, 0, 1], [0, 1, 9]],
+    };
+    assert_eq!(mesh.geometry().triangle_count(), 1);
+    assert_eq!(Geometry::default().normalized(), Geometry::default());
+}
+
+#[test]
+fn cuboids_face_outward() {
+    let cuboid = Geometry::cuboid([2., 4., 6.]);
+    assert_eq!(cuboid.triangle_count(), 12);
+    let positions = cuboid.positions().as_chunks::<9>().0;
+    let normals = cuboid.normals().as_chunks::<9>().0;
+    for (triangle, normal) in positions.iter().zip(normals) {
+        let center: Vec<f32> = (0..3)
+            .map(|axis| (triangle[axis] + triangle[axis + 3] + triangle[axis + 6]) / 3.)
+            .collect();
+        let outward: f32 = (0..3).map(|axis| center[axis] * normal[axis]).sum();
+        assert!(outward > 0., "{triangle:?} faces inward");
+    }
+    let extent = cuboid
+        .positions()
+        .iter()
+        .fold(0f32, |extent, value| extent.max(value.abs()));
+    assert_eq!(extent, 3.);
 }

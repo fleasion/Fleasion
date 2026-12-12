@@ -1,7 +1,8 @@
 //! Roblox textures: reading KTX and KTX2 containers, decoding the GPU formats
 //! Roblox ships (ETC1, ETC2 and EAC, BC1 and BC3, uncompressed RGBA8, and
-//! Basis through libktx), and writing the uncompressed RGBA8 KTX2 files with
-//! mip chains that Roblox accepts as TexturePack replacements
+//! Basis through libktx), decoding ordinary images, and writing the
+//! uncompressed RGBA8 KTX2 files with mip chains that Roblox accepts as
+//! TexturePack replacements, ORM composites included
 //!
 //! ```
 //! use libfleasion::texture::{MipmapMode, RgbaImage, mips};
@@ -23,11 +24,13 @@
 mod bc;
 pub mod decode;
 mod etc;
+pub mod image;
 pub mod ktx;
 pub mod ktx2;
 mod libktx;
 pub mod mips;
 pub mod orm;
+pub mod pack;
 #[cfg(feature = "python")]
 pub(crate) mod python;
 pub mod resample;
@@ -40,7 +43,10 @@ use crate::compression::CompressionError;
 use crate::source::FileError;
 
 pub use decode::{decode_ktx, decode_texture_slot, encode_png, ktx_to_png};
+pub use image::{composite_orm, decode_image, image_to_ktx2};
+pub use ktx2::Ktx2Info;
 pub use mips::MipmapMode;
+pub use pack::{TextureMap, TexturePack, TexturePackEntry};
 
 /// The most pixels a decoded image may have, as Pillow refuses past it.
 /// Bounds the memory a hostile header can make a decoder allocate

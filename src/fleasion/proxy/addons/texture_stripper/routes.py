@@ -59,7 +59,7 @@ type RequiredRig = frozenset[Rig]
 type AnimRoute = tuple[str, RequiredRig]
 type FilteredRoutes = tuple[FilteredRoute, ...]
 
-ANY_RIG: Final[RequiredRig] = frozenset({Rig.R6, Rig.R15, Rig.UNKNOWN})
+ANY_RIG: Final[RequiredRig] = frozenset(Rig)
 """Rigs for an animation replacement that applies whatever rig the original targets."""
 type FileAction = Literal[
     RouteAction.LOCAL, RouteAction.CDN, RouteAction.SOLID, RouteAction.SOLID_V3

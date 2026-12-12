@@ -8,16 +8,15 @@ whichever matches the original Roblox asked for.
 
 from __future__ import annotations
 
-import hashlib
 from pathlib import Path
 from threading import Lock
 from typing import TYPE_CHECKING
 
 from libfleasion.animation import Rig
 
-from fleasion.proxy.http.local_file import strip_roblox_metadata
 from fleasion.utils import APP_CACHE_DIR, format_count, log_buffer
 from fleasion.utils.animation.rig import PLAYER_RIGS
+from fleasion.utils.derived import derived_path
 lazy from libfleasion import animation
 
 from .boundary import BEST_EFFORT_ERRORS
@@ -26,45 +25,22 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
 
 
-def read_replacement_bytes(path: Path) -> bytes | None:
-    try:
-        return strip_roblox_metadata(path, path.read_bytes())
-    except OSError:
-        return None
-
-
-def read_replacement_prefix(path: Path, size: int) -> bytes | None:
-    """Read the start of a replacement, past any Roblox metadata header."""
-    if path.suffix.lower() in {'', '.bin'}:
-        content = read_replacement_bytes(path)
-        return content[:size] if content is not None else None
-    try:
-        with path.open('rb') as source:
-            return source.read(size)
-    except OSError:
-        return None
-
-
-def looks_like_animation(head: bytes) -> bool:
-    return head.startswith(b'<roblox!') or b'KeyframeSequence' in head or b'CurveAnimation' in head
-
-
 #
 # Retargeting
 #
 
 
-def write_rig_converted_animation(data: bytes, out_path: Path, target_rig: Rig) -> None:
-    """Write ``data`` retargeted to ``target_rig`` as a KeyframeSequence."""
-    animation.convert_rig(data, target_rig, out=out_path)
+def write_rig_converted_animation(source: Path, out_path: Path, target_rig: Rig) -> None:
+    """Write ``source`` retargeted to ``target_rig`` as a KeyframeSequence."""
+    animation.convert_rig(source, target_rig, out=out_path)
 
 
-def write_curve_converted_animation(data: bytes, out_path: Path, target_rig: Rig) -> None:
-    """Write ``data`` for ``target_rig`` as a CurveAnimation, retargeting it if it moves the other rig."""
-    source_rig = animation.detect_rig(data)
-    if source_rig not in {Rig.UNKNOWN, target_rig}:
-        data = animation.convert_rig(data, target_rig)
-    animation.to_curves(data, out=out_path)
+def write_curve_converted_animation(source: Path, out_path: Path, target_rig: Rig) -> None:
+    """Write ``source`` for ``target_rig`` as a CurveAnimation, retargeting it if it moves the other rig."""
+    if animation.detect_rig(source) in {Rig.UNKNOWN, target_rig}:
+        animation.to_curves(source, out=out_path)
+        return
+    animation.to_curves(animation.convert_rig(source, target_rig), out=out_path)
 
 
 #
@@ -98,46 +74,41 @@ class AnimationRigs:
             self._replacement_rigs[local_path] = rig
         return rig
 
-    def converted(self, local_path: str, target_rig: Rig, data: bytes | None = None) -> str | None:
+    def converted(self, local_path: str, target_rig: Rig) -> str | None:
         """Return a KeyframeSequence copy of ``local_path`` for ``target_rig``."""
         return self._converted_copy(
-            local_path, target_rig, data, suffix='', writer=write_rig_converted_animation
+            local_path, target_rig, suffix='', writer=write_rig_converted_animation
         )
 
-    def converted_curve(
-        self, local_path: str, target_rig: Rig, data: bytes | None = None
-    ) -> str | None:
+    def converted_curve(self, local_path: str, target_rig: Rig) -> str | None:
         """Return a CurveAnimation copy of ``local_path`` for ``target_rig``."""
         return self._converted_copy(
-            local_path, target_rig, data, suffix='_curve', writer=write_curve_converted_animation
+            local_path, target_rig, suffix='_curve', writer=write_curve_converted_animation
         )
 
     def _converted_copy(
         self,
         local_path: str,
         target_rig: Rig,
-        data: bytes | None,
         *,
         suffix: str,
-        writer: Callable[[bytes, Path, Rig], None],
+        writer: Callable[[Path, Path, Rig], None],
     ) -> str | None:
         """Return a cached converted copy, creating it on first use."""
         path = Path(local_path)
-        if not path.exists():
-            return None
+
+        # Copies are named after the source's metadata, so an edited file gets a new copy
         try:
-            if data is None:
-                data = strip_roblox_metadata(path, path.read_bytes())
+            out_path = derived_path(
+                self.cache_dir, path, tag=f'{target_rig}{suffix}', suffix='.rbxmx'
+            )
         except OSError:
             return None
-
-        # Copies are keyed by content, so an edited file gets a new copy
-        cache_key = f'{hashlib.sha256(data).hexdigest()[:16]}_{target_rig}{suffix}'
+        cache_key = out_path.name
         with self._lock:
             known = self._converted.get(cache_key)
         if known is not None and Path(known).exists():
             return known
-        out_path = self.cache_dir / f'{cache_key}.rbxmx'
         if out_path.exists():
             with self._lock:
                 self._converted[cache_key] = str(out_path)
@@ -145,8 +116,7 @@ class AnimationRigs:
 
         kind = 'CurveAnimation ' if suffix else ''
         try:
-            self.cache_dir.mkdir(parents=True, exist_ok=True)
-            writer(data, out_path, target_rig)
+            writer(path, out_path, target_rig)
         except BEST_EFFORT_ERRORS as exc:
             label = 'CurveAnim conversion' if suffix else 'Conversion'
             log_buffer.log('AnimConv', f'{label} failed for {path.name} -> {target_rig}: {exc}')
@@ -164,11 +134,7 @@ class AnimationRigs:
             pass
         converted = 0
         for local_path in local_paths:
-            path = Path(local_path)
-            data = read_replacement_bytes(path) if path.exists() else None
-            if data is None:
-                continue
-            rig = animation.detect_rig(data)
+            rig = animation.detect_rig(Path(local_path))
             if rig == Rig.UNKNOWN:
                 continue
             with self._lock:
@@ -178,9 +144,9 @@ class AnimationRigs:
             # both, since a CurveAnimation original must get one back
             for target_rig in PLAYER_RIGS:
                 if target_rig != rig:
-                    self.converted(local_path, target_rig, data=data)
+                    self.converted(local_path, target_rig)
             for target_rig in PLAYER_RIGS:
-                self.converted_curve(local_path, target_rig, data=data)
+                self.converted_curve(local_path, target_rig)
             converted += 1
         log_buffer.log(
             'AnimConv',

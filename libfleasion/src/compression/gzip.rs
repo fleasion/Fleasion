@@ -32,6 +32,18 @@ pub fn decompress(data: &[u8], max_size: usize) -> Result<Vec<u8>, CompressionEr
     return Ok(output);
 }
 
+/// Up to `limit` bytes decompressed from the start of `data`, stopping
+/// quietly where the data is cut off or damaged
+pub fn decompress_prefix(data: &[u8], limit: usize) -> Vec<u8> {
+    let mut output = Vec::new();
+
+    // Bytes decoded before an error are kept, as a prefix needs no more
+    let _ = MultiGzDecoder::new(data)
+        .take(limit as u64)
+        .read_to_end(&mut output);
+    return output;
+}
+
 /// The data decompressed when it starts like gzip, otherwise as it is
 pub fn decompress_if_gzip(data: &[u8], max_size: usize) -> Result<Cow<'_, [u8]>, CompressionError> {
     if data.starts_with(&MAGIC) {

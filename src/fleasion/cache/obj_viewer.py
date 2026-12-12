@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import time
-from typing import TYPE_CHECKING, Literal, TypedDict, override
+from typing import TYPE_CHECKING, Literal, override
 
 import numpy as np
 import numpy.typing as npt
@@ -54,29 +54,16 @@ from .offscreen_gl_widget import OffscreenOpenGLWidget
 
 if TYPE_CHECKING:
     from fleasion.config.types import SettingsSource
+    from libfleasion import mesh
 
 
-type Vec3 = list[float]
 type CameraMode = Literal['orbit', 'fps']
 type FloatVector = npt.NDArray[np.float64]
 type PixelReadback = bytes | bytearray | memoryview | npt.NDArray[np.uint8]
 
 
-class ObjFace(TypedDict):
-    """Indices for one parsed OBJ face."""
-
-    v: list[int]
-    n: list[int]
-
-
 def _screen_refresh_rate(screen: QScreen | None) -> float:
     return float(screen.refreshRate()) if screen is not None else 60.0
-
-
-def _invalid_vertex_index(index: object, vertex_count: int) -> bool:
-    if not isinstance(index, int):
-        return True
-    return index < 0 or index >= vertex_count
 
 
 def _readback_values(pixel: PixelReadback) -> npt.NDArray[np.uint8]:
@@ -94,12 +81,8 @@ class ObjViewerWidget(OffscreenOpenGLWidget):
         # QOpenGLWindow child surfaces seen on some Windows/AMD configurations.
         OffscreenOpenGLWidget.__init__(self, parent)
 
-        # Mesh Data
-        self.vertices: list[Vec3] = []
-        self.colors: list[Vec3] = []
-        self.faces: list[ObjFace] = []
-        self.normals: list[Vec3] = []
-        self.face_normals: list[Vec3] = []
+        # Mesh data, framed to fit the view
+        self.mesh_geometry: mesh.Geometry | None = None
 
         # Camera state (orbit) - Default to a nice 3/4 isometric-style view
         self.camera_mode: CameraMode = 'orbit'  # 'orbit' or 'fps'
@@ -160,49 +143,10 @@ class ObjViewerWidget(OffscreenOpenGLWidget):
             refresh = 60.0
         return max(1, round(1000.0 / refresh))
 
-    def load_obj_data(self, obj_content: bytes) -> None:
-        """Load OBJ file content."""
+    def load_geometry(self, geometry: mesh.Geometry) -> None:
+        """Show a mesh's triangles, framed to fit the view."""
         self._discard_mesh_display_list()
-        self.vertices = []
-        self.colors = []
-        self.faces = []
-        self.normals = []
-        self.face_normals = []
-
-        for raw_line in obj_content.decode('utf-8', errors='replace').splitlines():
-            line = raw_line.strip()
-            if not line or line.startswith('#'):
-                continue
-
-            parts = line.split()
-            if not parts:
-                continue
-
-            if parts[0] == 'v':
-                self.vertices.append([float(parts[1]), float(parts[2]), float(parts[3])])
-                # Vertex Colors support
-                if len(parts) >= 7:
-                    self.colors.append([float(parts[4]), float(parts[5]), float(parts[6])])
-                else:
-                    self.colors.append([1.0, 1.0, 1.0])  # Default white color fallback
-            elif parts[0] == 'vn':
-                self.normals.append([float(parts[1]), float(parts[2]), float(parts[3])])
-            elif parts[0] == 'f':
-                face_v: list[int] = []
-                face_n: list[int] = []
-                # Triangulated support
-                for part in parts[1:]:
-                    indices = part.split('/')
-                    face_v.append(int(indices[0]) - 1)
-                    if len(indices) >= 3 and indices[2]:
-                        face_n.append(int(indices[2]) - 1)
-
-                if len(face_v) >= 3:
-                    self.faces.append({'v': face_v, 'n': face_n})
-
-        if self.vertices:
-            self._normalize_model()
-            self._compute_face_normals()
+        self.mesh_geometry = geometry.normalized() if geometry.triangle_count else None
 
         # Retain angles between meshes, but cleanly exit FPS mode & reset distance
         if self.camera_mode == 'fps':
@@ -215,84 +159,28 @@ class ObjViewerWidget(OffscreenOpenGLWidget):
         self.needs_rebuild = True
         self.update()
 
-    def _normalize_model(self) -> None:
-        """Center and normalize model to fit in view."""
-        if not self.vertices:
-            return
-
-        vertices: npt.NDArray[np.float64] = np.array(self.vertices)
-        center = vertices.mean(axis=0)
-        vertices -= center
-
-        max_dim = np.abs(vertices).max()
-        if max_dim > 0:
-            vertices /= max_dim
-
-        self.vertices = vertices.tolist()
-
-    def _compute_face_normals(self) -> None:
-        """Pre-compute face normals for performance with bounds checks."""
-        self.face_normals = []
-        if not self.vertices:
-            return
-        vertices: npt.NDArray[np.float64] = np.array(self.vertices)
-        v_count = len(vertices)
-
-        for face in self.faces:
-            v_indices = face.get('v', [])
-            if len(v_indices) >= 3:
-                # ensure the first three indices are valid integers within range
-                if any(_invalid_vertex_index(idx, v_count) for idx in v_indices[:3]):
-                    # invalid face. append a default normal and skip detailed compute.
-                    self.face_normals.append([0.0, 1.0, 0.0])
-                    continue
-
-                v0 = vertices[v_indices[0]]
-                v1 = vertices[v_indices[1]]
-                v2 = vertices[v_indices[2]]
-
-                edge1 = v1 - v0
-                edge2 = v2 - v0
-                normal = np.cross(edge1, edge2)
-                norm = np.linalg.norm(normal)
-                normal = normal / norm if norm > 0 else np.array([0.0, 1.0, 0.0])
-
-                self.face_normals.append(normal.tolist())
-            else:
-                self.face_normals.append([0.0, 1.0, 0.0])
-
     def _build_display_list(self) -> None:
-        """Build display list for fast rendering."""
+        """Compile the triangles into a display list for fast rendering."""
         self._discard_mesh_display_list(make_current=False)
 
         self.mesh_display_list = GL.glGenLists(1)
         GL.glNewList(self.mesh_display_list, GL.GL_COMPILE)
 
-        if self.vertices and self.faces:
-            GL.glBegin(GL.GL_TRIANGLES)
-
-            for i, face in enumerate(self.faces):
-                v_indices = face['v']
-                n_indices = face['n']
-
-                # Only explicitly rendering triangles to optimize glBegin calls
-                if len(v_indices) < 3:
-                    continue
-
-                # Fallback to face normals if vertex normals missing
-                if not n_indices and i < len(self.face_normals):
-                    GL.glNormal3fv(self.face_normals[i])
-
-                for j in range(3):
-                    v_idx = v_indices[j]
-                    if 0 <= v_idx < len(self.vertices):
-                        if self.colors:
-                            GL.glColor3fv(self.colors[v_idx])
-                        if n_indices and j < len(n_indices) and n_indices[j] < len(self.normals):
-                            GL.glNormal3fv(self.normals[n_indices[j]])
-                        GL.glVertex3fv(self.vertices[v_idx])
-
-            GL.glEnd()
+        # Client arrays are read once, while the list compiles
+        if self.mesh_geometry is not None:
+            positions = np.frombuffer(self.mesh_geometry.positions, dtype=np.float32)
+            normals = np.frombuffer(self.mesh_geometry.normals, dtype=np.float32)
+            colors = np.frombuffer(self.mesh_geometry.colors, dtype=np.float32)
+            GL.glEnableClientState(GL.GL_VERTEX_ARRAY)
+            GL.glEnableClientState(GL.GL_NORMAL_ARRAY)
+            GL.glEnableClientState(GL.GL_COLOR_ARRAY)
+            GL.glVertexPointer(3, GL.GL_FLOAT, 0, positions)
+            GL.glNormalPointer(GL.GL_FLOAT, 0, normals)
+            GL.glColorPointer(3, GL.GL_FLOAT, 0, colors)
+            GL.glDrawArrays(GL.GL_TRIANGLES, 0, self.mesh_geometry.triangle_count * 3)
+            GL.glDisableClientState(GL.GL_COLOR_ARRAY)
+            GL.glDisableClientState(GL.GL_NORMAL_ARRAY)
+            GL.glDisableClientState(GL.GL_VERTEX_ARRAY)
 
         GL.glEndList()
         self.needs_rebuild = False
@@ -509,7 +397,7 @@ class ObjViewerWidget(OffscreenOpenGLWidget):
             GL.glRotatef(self.cam_yaw, 0.0, 1.0, 0.0)
             GL.glTranslatef(-self.cam_pos[0], -self.cam_pos[1], -self.cam_pos[2])
 
-        if self.vertices and self.faces:
+        if self.mesh_geometry is not None:
             if self.needs_rebuild:
                 self._build_display_list()
 
@@ -906,11 +794,7 @@ class ObjViewerWidget(OffscreenOpenGLWidget):
 
     def clear(self) -> None:
         """Clear the mesh data and display list."""
-        self.vertices = []
-        self.colors = []
-        self.faces = []
-        self.normals = []
-        self.face_normals = []
+        self.mesh_geometry = None
         self.camera_mode = 'orbit'
         self.rotation_x = 20.0
         self.rotation_y = -30.0
@@ -1052,15 +936,15 @@ class ObjViewerPanel(QWidget):
             self.config_manager.settings['obj_show_grid'] = enabled
             self.config_manager.save()
 
-    def load_obj(self, obj_content: bytes, asset_id: str = '') -> None:
-        """Load OBJ file content."""
-        del asset_id
-        self.viewer.load_obj_data(obj_content)
-
-        v_count = len(self.viewer.vertices)
-        f_count = len(self.viewer.faces)
+    def load_geometry(self, geometry: mesh.Geometry) -> None:
+        """Show a mesh's triangles and their counts."""
+        self.viewer.load_geometry(geometry)
         self.stats_label.setText(
-            tr('ui.cache.obj_viewer.value_verts_value_faces', value0=v_count, value1=f_count)
+            tr(
+                'ui.cache.obj_viewer.value_verts_value_faces',
+                value0=geometry.vertex_count,
+                value1=geometry.triangle_count,
+            )
         )
 
     @override

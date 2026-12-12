@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import gzip
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, override
 
@@ -34,7 +33,7 @@ from PySide6.QtWidgets import (
 
 from fleasion.localization import tr, verbatim
 from fleasion.widgets.text import style_text
-from libfleasion import rbx
+from libfleasion import asset, rbx
 
 from . import rbxm_values
 from .roblox_class_names import ROBLOX_CLASS_NAME_SET, ROBLOX_CLASS_NAMES
@@ -142,17 +141,6 @@ class ClassNameDialog(QDialog):
         if item is not None:
             return item.text()
         return self._selected
-
-
-def is_rbx_model_data(data: bytes) -> bool:
-    """Return True if bytes look like gzip-wrapped or plain RBXM/RBXMX."""
-    return rbx.classify(data) in {'rbxm', 'rbxmx', 'rbxl'}
-
-
-def _decompress_if_needed(data: bytes) -> bytes:
-    if data.startswith(b'\x1f\x8b'):
-        return gzip.decompress(data)
-    return data
 
 
 class RbxmPreviewWidget(QWidget):
@@ -310,10 +298,9 @@ class RbxmPreviewWidget(QWidget):
 
     def load_bytes(self, data: bytes, asset_label: str = '') -> None:
         """Load RBXM/RBXMX bytes into the preview."""
-        data = _decompress_if_needed(data)
         self._dirty = False
         self._asset_label = asset_label
-        if not data.startswith(b'<roblox!') and not data.lstrip().startswith(b'<roblox'):
+        if not asset.classify(data).is_document:
             msg = 'Data is not an RBXM/RBXMX document'
             raise ValueError(msg)
         doc = self._load_document(data)

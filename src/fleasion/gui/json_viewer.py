@@ -2,19 +2,16 @@
 
 from __future__ import annotations
 
-import gzip as gzip_module
 import io
 import json
-import struct
 import tempfile
-import zlib
 from collections.abc import Callable, Iterator
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, override
 from urllib.parse import urlparse
 
-from defusedxml import ElementTree as DefusedElementTree, minidom as defused_minidom
+from defusedxml import minidom as defused_minidom
 from defusedxml.common import DefusedXmlException
 from PySide6.QtCore import QEvent, QObject, QPoint, QSignalBlocker, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QCloseEvent, QImage, QKeyEvent, QPalette, QPixmap, QResizeEvent
@@ -37,14 +34,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 lazy import requests as _requests
-lazy from PIL import Image, UnidentifiedImageError
+lazy from libfleasion.asset import AssetKind, classify
 
 from fleasion.cache.preview_loaders import (
     ImageLoaderThread,
     MeshLoaderThread,
     SolidModelLoaderThread,
 )
-from fleasion.cache.rbxm_preview import RbxmPreviewWidget, is_rbx_model_data
+from fleasion.cache.rbxm_preview import RbxmPreviewWidget
 from fleasion.localization import tr, tr_count
 from fleasion.utils.formats.json_types import JsonValue, require_object_dict, require_object_list
 from fleasion.utils.qt.clipboard import copy_pixmap_to_clipboard
@@ -62,9 +59,11 @@ lazy from fleasion.proxy.addons.cache_scraper import (
     creator_game_base_paths,
 )
 lazy from fleasion.utils.roblox import auth as roblox_auth
+lazy from libfleasion import compression, texture
 
 if TYPE_CHECKING:
     from fleasion.config.manager import ConfigManager
+    from libfleasion import mesh
 
 
 type ImportValue = int | str
@@ -917,82 +916,25 @@ class JsonTreeViewer(QDialog):
     def _on_asset_fetched(self, data: bytes) -> None:
         """Dispatch fetched bytes to the appropriate preview handler."""
         self._last_fetched_data = data
-        content_type = self._detect_content_type(data)
+        kind = classify(data)
 
-        if content_type == 'image':
+        if kind.is_image:
             self._preview_image(data)
-        elif content_type == 'mesh':
+        elif kind == AssetKind.MESH:
             self._preview_mesh(data)
-        elif content_type == 'audio':
+        elif kind.is_audio:
             self._preview_audio(data)
-        elif content_type == 'font':
+        elif kind.is_font:
             self._preview_font(data)
-        elif content_type == 'texturepack':
+        elif kind == AssetKind.TEXTURE_PACK:
             self._preview_texturepack(data)
-        elif content_type in {'rbxm', 'rbxmx'}:
-            if is_rbx_model_data(data):
-                self.rbxm_view_btn.show()
+        elif kind.is_document:
+            self.rbxm_view_btn.show()
             self._preview_animation(data)
-        elif content_type == 'json':
+        elif kind == AssetKind.JSON:
             self._preview_json(data)
         else:
             self._preview_hex(data)
-
-    def _detect_content_type(self, data: bytes) -> str:
-        """Detect content type from magic bytes."""
-        working = data
-        if data[:2] == b'\x1f\x8b':
-            try:
-                working = gzip_module.decompress(data)
-            except EOFError, OSError, zlib.error:
-                pass
-
-        image_signatures = (
-            working[:4] == b'\x89PNG',
-            working[:2] == b'\xff\xd8',
-            working[:4] == b'RIFF' and working[8:12] == b'WEBP',
-            working[:3] == b'GIF',
-        )
-        audio_signatures = (
-            working[:4] == b'OggS',
-            working[:3] == b'ID3',
-            working[:2] in {b'\xff\xfb', b'\xff\xf3', b'\xff\xf2'},
-        )
-        font_signatures = (
-            working[:4] == b'\x00\x01\x00\x00',
-            working[:4] == b'OTTO',
-            working[:4] == b'ttcf',
-            working[:2] == b'\x01\x00',
-        )
-        content_type = 'unknown'
-        if any(image_signatures):
-            content_type = 'image'
-        elif any(audio_signatures):
-            content_type = 'audio'
-        elif any(font_signatures):
-            content_type = 'font'
-        elif working[:7] == b'version':
-            content_type = 'mesh'
-        elif working[:8] == b'<roblox!':
-            content_type = 'rbxm'
-        elif working[:7] == b'<roblox' or working[:5] == b'<?xml':
-            content_type = 'rbxmx'
-            try:
-                root = DefusedElementTree.fromstring(working)
-                texture_elements = ('color', 'normal', 'metalness', 'roughness', 'emissive')
-                if any(root.find(element) is not None for element in texture_elements):
-                    content_type = 'texturepack'
-            except DefusedXmlException, DefusedElementTree.ParseError:
-                pass
-        else:
-            try:
-                stripped = working.lstrip()
-                if stripped[:1] in {b'{', b'['}:
-                    json.loads(working.decode('utf-8'))
-                    content_type = 'json'
-            except UnicodeDecodeError, json.JSONDecodeError:
-                pass
-        return content_type
 
     # Per-type preview handlers
 
@@ -1020,9 +962,9 @@ class JsonTreeViewer(QDialog):
         self._mesh_loader.error.connect(self._on_mesh_error)
         self._mesh_loader.start()
 
-    def _on_mesh_ready(self, obj_content: bytes) -> None:
+    def _on_mesh_ready(self, geometry: mesh.Geometry) -> None:
         self._hide_loading()
-        self.obj_viewer.load_obj(obj_content, '')
+        self.obj_viewer.load_geometry(geometry)
         self.obj_viewer.show()
         self.stop_preview_btn.show()
 
@@ -1079,16 +1021,13 @@ class JsonTreeViewer(QDialog):
             self._show_text_preview(tr('json.preview.font_error', error=exc))
 
     def _show_animation_preview(self, data: bytes) -> None:
-        decompressed = data
-        if data[:2] == b'\x1f\x8b':
-            decompressed = gzip_module.decompress(data)
-
+        decompressed = compression.unwrap(data)
         if self.animation_viewer.load_animation(decompressed):
             self._hide_loading()
             self.animation_viewer.show()
             self.stop_preview_btn.show()
             return
-        if decompressed[:8] == b'<roblox!':
+        if classify(decompressed) == AssetKind.RBXM:
             self._preview_solidmodel(data)
             return
 
@@ -1113,8 +1052,7 @@ class JsonTreeViewer(QDialog):
             self._show_text_preview(tr('json.preview.animation_error', error=exc))
 
     def _show_json_preview(self, data: bytes) -> None:
-        working = gzip_module.decompress(data) if data[:2] == b'\x1f\x8b' else data
-        parsed = json.loads(working.decode('utf-8'))
+        parsed = json.loads(compression.unwrap(data).decode('utf-8'))
         self.json_viewer.load_json(parsed)
         self._hide_loading()
         self.json_viewer.show()
@@ -1148,7 +1086,7 @@ class JsonTreeViewer(QDialog):
         """Preview raw RBXM/RBXMX structure in the shared RBXM viewer."""
         try:
             self._show_rbxm_preview(data, title_prefix)
-        except (OSError, RuntimeError, TypeError, ValueError, struct.error) as exc:
+        except (OSError, RuntimeError, TypeError, ValueError) as exc:
             self._preview_hex(data, reason=tr('json.preview.rbxm_parse_failed', error=exc))
 
     def _preview_hex(self, data: bytes, reason: str | None = None) -> None:
@@ -1168,7 +1106,7 @@ class JsonTreeViewer(QDialog):
 
     def _swap_to_rbxm_view(self) -> None:
         """Switch the current animation/solidmodel preview to raw RBXM structure."""
-        if self._last_fetched_data is None or not is_rbx_model_data(self._last_fetched_data):
+        if self._last_fetched_data is None or not classify(self._last_fetched_data).is_document:
             return
 
         self._stop_all_loaders()
@@ -1185,17 +1123,10 @@ class JsonTreeViewer(QDialog):
     def _show_texturepack_preview(self, data: bytes) -> None:
         self._cleanup_texturepack()
 
-        # Parse XML to get texture map IDs
-        working = data
-        if data[:2] == b'\x1f\x8b':
-            working = gzip_module.decompress(data)
+        # Rust reads the map IDs; the XML itself is kept for the context menu
+        pack = texture.TexturePack.read(data)
+        self._texturepack_xml = compression.unwrap(data).decode('utf-8', errors='replace')
 
-        xml_text = working.decode('utf-8', errors='replace')
-        self._texturepack_xml = xml_text
-        root = DefusedElementTree.fromstring(xml_text)
-
-        # Extract texture map IDs in order
-        map_order = ['color', 'normal', 'metalness', 'roughness', 'emissive']
         map_display_names = {
             'color': tr('json.texture_map.color'),
             'normal': tr('json.texture_map.normal'),
@@ -1204,10 +1135,10 @@ class JsonTreeViewer(QDialog):
             'emissive': tr('json.texture_map.emissive'),
         }
         maps: dict[str, str] = {}
-        for elem in map_order:
-            node = root.find(elem)
-            if node is not None and node.text:
-                maps[map_display_names[elem]] = node.text
+        for texture_map in texture.TextureMap:
+            map_id = pack.asset_id(texture_map)
+            if map_id is not None and str(texture_map) in map_display_names:
+                maps[map_display_names[str(texture_map)]] = str(map_id)
 
         if not maps:
             self._show_text_preview(tr('json.preview.texturepack_no_maps'))
@@ -1288,31 +1219,19 @@ class JsonTreeViewer(QDialog):
         # Store texture data for context menu
         self._texturepack_data[map_name] = {'id': map_id, 'data': data}
 
-        working = data
-        if data[:2] == b'\x1f\x8b':
-            try:
-                working = gzip_module.decompress(data)
-            except EOFError, OSError, zlib.error:
-                pass
+        rgba, width, height = texture.decode_image(data)
+        qimage = QImage(rgba, width, height, QImage.Format.Format_RGBA8888)
 
-        image = Image.open(io.BytesIO(working))
-        if image.mode not in {'RGB', 'RGBA'} or image.mode == 'RGB':
-            image = image.convert('RGBA')
-
-        # Scale up small images to 512x512 minimum
+        # Small maps are scaled up, unfiltered, to at least 512 on their shorter side
         min_size = 512
-        if image.width < min_size or image.height < min_size:
-            scale_factor = max(min_size / image.width, min_size / image.height)
-            new_width = int(image.width * scale_factor)
-            new_height = int(image.height * scale_factor)
-            image = image.resize((new_width, new_height), Image.Resampling.NEAREST)
-
-        qimage = QImage(
-            image.tobytes(),
-            image.width,
-            image.height,
-            QImage.Format.Format_RGBA8888,
-        )
+        if width < min_size or height < min_size:
+            scale = max(min_size / width, min_size / height)
+            qimage = qimage.scaled(
+                int(width * scale),
+                int(height * scale),
+                Qt.AspectRatioMode.IgnoreAspectRatio,
+                Qt.TransformationMode.FastTransformation,
+            )
         pixmap = QPixmap.fromImage(qimage)
         self._tp_pixmaps[map_name] = pixmap
 
@@ -1324,7 +1243,7 @@ class JsonTreeViewer(QDialog):
         try:
             self._update_texturepack_texture(map_name, map_id, data)
 
-        except (OSError, RuntimeError, TypeError, ValueError, UnidentifiedImageError) as exc:
+        except (OSError, RuntimeError, TypeError, ValueError) as exc:
             self._on_texturepack_texture_error(map_name, str(exc))
 
     def _show_texturepack_texture_error(self, map_name: str, error: str) -> None:

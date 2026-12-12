@@ -12,10 +12,6 @@ use super::{RbxError, Referent};
 /// own APIs, and [`Format::binary_id`] is its type in the binary format.
 /// Python's members keep these names, as the value classes do
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-#[cfg_attr(
-    feature = "python",
-    pyclass(module = "libfleasion.rbx", frozen, eq, hash, from_py_object)
-)]
 pub enum Format {
     /// Text
     String,

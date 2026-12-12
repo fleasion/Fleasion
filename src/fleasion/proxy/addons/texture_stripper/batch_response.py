@@ -160,7 +160,7 @@ class BatchResponse:
                 log_buffer.log(
                     'Local',
                     f'Will serve local for {base_urls[0][:60]}... '
-                    f'(key=ORM[{", ".join(sorted(channels))}], slot={map_index}, '
+                    f'(key=ORM[{", ".join(sorted(map(str, channels)))}], slot={map_index}, '
                     f'file={Path(composite).name})',
                 )
                 return

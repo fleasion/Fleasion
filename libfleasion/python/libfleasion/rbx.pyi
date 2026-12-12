@@ -19,12 +19,12 @@ round-trips. Writing numbers instances from 0 in breadth-first order and
 renumbers Ref values to match.
 """
 
+import enum
 from collections.abc import Sequence
 from os import PathLike
-from typing import ClassVar, Final, Self, final, overload
+from typing import ClassVar, Self, final, overload
 
 __all__ = [
-    'FORMATS',
     'Axes',
     'BrickColor',
     'CFrame',
@@ -69,137 +69,130 @@ class RbxError(ValueError):
 
 # Enums
 
-@final
-class DocumentKind:
-    """What kind of Roblox document some data is. ``str()`` gives its usual extension, such as ``'rbxm'``."""
+class DocumentKind(enum.Enum):
+    """What kind of Roblox document some data is.
 
-    RBXM: ClassVar[DocumentKind]
-    """A binary model."""
-
-    RBXMX: ClassVar[DocumentKind]
-    """An XML model."""
-
-    RBXL: ClassVar[DocumentKind]
-    """A place, binary or XML: a document holding a DataModel."""
-
-    def __eq__(self, other: object, /) -> bool: ...
-    def __hash__(self) -> int: ...
-
-@final
-class Format:
-    """A property value's type.
-
-    Members keep the names of Roblox's own types, as the value classes do.
-    ``str()`` gives the name.
+    Each value is the kind's usual extension, such as ``'rbxm'``, which
+    ``str()`` also gives.
     """
 
-    String: ClassVar[Format]
+    RBXM = 'rbxm'
+    """A binary model."""
+
+    RBXMX = 'rbxmx'
+    """An XML model."""
+
+    RBXL = 'rbxl'
+    """A place, binary or XML: a document holding a DataModel."""
+
+class Format(enum.Enum):
+    """A property value's type.
+
+    Members keep the names of Roblox's own types, as the value classes do,
+    and each value is that name, which ``str()`` also gives.
+    """
+
+    String = 'String'
     """Text, read as a ``str``."""
 
-    BinaryString: ClassVar[Format]
+    BinaryString = 'BinaryString'
     """Bytes that may not be text, read as ``bytes``."""
 
-    Bool: ClassVar[Format]
+    Bool = 'Bool'
     """True or false, read as a ``bool``."""
 
-    Int32: ClassVar[Format]
+    Int32 = 'Int32'
     """A 32-bit integer, read as an ``int``."""
 
-    Float32: ClassVar[Format]
+    Float32 = 'Float32'
     """A single-precision number, read as a ``float``."""
 
-    Float64: ClassVar[Format]
+    Float64 = 'Float64'
     """A double-precision number, read as a ``float``."""
 
-    UDim: ClassVar[Format]
+    UDim = 'UDim'
     """A GUI length on one axis: `UDim`."""
 
-    UDim2: ClassVar[Format]
+    UDim2 = 'UDim2'
     """A GUI size or position: `UDim2`."""
 
-    Ray: ClassVar[Format]
+    Ray = 'Ray'
     """A half-line: `Ray`."""
 
-    Faces: ClassVar[Format]
+    Faces = 'Faces'
     """A set of faces: `Faces`."""
 
-    Axes: ClassVar[Format]
+    Axes = 'Axes'
     """A set of axes: `Axes`."""
 
-    BrickColor: ClassVar[Format]
+    BrickColor = 'BrickColor'
     """A palette color: `BrickColor`."""
 
-    Color3: ClassVar[Format]
+    Color3 = 'Color3'
     """A color with channels from 0 to 1: `Color3`."""
 
-    Vector2: ClassVar[Format]
+    Vector2 = 'Vector2'
     """A 2D vector: `Vector2`."""
 
-    Vector3: ClassVar[Format]
+    Vector3 = 'Vector3'
     """A 3D vector: `Vector3`."""
 
-    Vector2int16: ClassVar[Format]
+    Vector2int16 = 'Vector2int16'
     """A 2D vector in whole numbers: `Vector2int16`."""
 
-    CFrame: ClassVar[Format]
+    CFrame = 'CFrame'
     """A position and rotation: `CFrame`."""
 
-    Enum: ClassVar[Format]
+    Enum = 'Enum'
     """An enum item: `EnumValue`."""
 
-    Ref: ClassVar[Format]
+    Ref = 'Ref'
     """An instance in the document, read as its referent or ``None``."""
 
-    Vector3int16: ClassVar[Format]
+    Vector3int16 = 'Vector3int16'
     """A 3D vector in whole numbers: `Vector3int16`."""
 
-    NumberSequence: ClassVar[Format]
+    NumberSequence = 'NumberSequence'
     """Numbers over a lifetime: `NumberSequence`."""
 
-    ColorSequence: ClassVar[Format]
+    ColorSequence = 'ColorSequence'
     """Colors over a lifetime: `ColorSequence`."""
 
-    NumberRange: ClassVar[Format]
+    NumberRange = 'NumberRange'
     """A range of numbers: `NumberRange`."""
 
-    Rect: ClassVar[Format]
+    Rect = 'Rect'
     """A rectangle: `Rect`."""
 
-    PhysicalProperties: ClassVar[Format]
+    PhysicalProperties = 'PhysicalProperties'
     """A part's physical properties: `PhysicalProperties`."""
 
-    Color3uint8: ClassVar[Format]
+    Color3uint8 = 'Color3uint8'
     """A color with channels from 0 to 255: `Color3uint8`."""
 
-    Int64: ClassVar[Format]
+    Int64 = 'Int64'
     """A 64-bit integer, read as an ``int``."""
 
-    SharedString: ClassVar[Format]
+    SharedString = 'SharedString'
     """Bytes stored once in the document and shared, read as ``bytes``."""
 
-    Bytecode: ClassVar[Format]
+    Bytecode = 'Bytecode'
     """Compiled Luau bytecode, read as ``bytes``."""
 
-    OptionalCFrame: ClassVar[Format]
+    OptionalCFrame = 'OptionalCFrame'
     """A position and rotation, or none: `CFrame` or ``None``."""
 
-    UniqueId: ClassVar[Format]
+    UniqueId = 'UniqueId'
     """An instance's unique ID: `UniqueId`."""
 
-    Font: ClassVar[Format]
+    Font = 'Font'
     """A text font: `Font`."""
 
-    SecurityCapabilities: ClassVar[Format]
+    SecurityCapabilities = 'SecurityCapabilities'
     """Script permissions: `SecurityCapabilities`."""
 
-    Content: ClassVar[Format]
+    Content = 'Content'
     """An asset or instance a property points at: `Content`."""
-
-    def __eq__(self, other: object, /) -> bool: ...
-    def __hash__(self) -> int: ...
-
-FORMATS: Final[list[Format]]
-"""Every property format, in the order of their binary type IDs."""
 
 # Vectors and colors
 

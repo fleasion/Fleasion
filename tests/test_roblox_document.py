@@ -1,9 +1,8 @@
 import unittest
 
-from libfleasion import rbx
+from libfleasion import asset, rbx
 
 from fleasion.cache.roblox_document import (
-    RBXM_MAGIC,
     export_roblox_document,
     get_default_roblox_document_export_format,
     get_roblox_document_export_formats,
@@ -54,7 +53,7 @@ class RobloxDocumentTests(unittest.TestCase):
 
         rbxm_data, rbxm_ext = export_roblox_document(MODEL_XML, 'converted_document_rbxm')
         self.assertEqual(rbxm_ext, '.rbxm')
-        self.assertTrue(rbxm_data.startswith(RBXM_MAGIC))
+        self.assertEqual(asset.classify(rbxm_data), asset.AssetKind.RBXM)
         self.assertEqual(rbx.classify(rbxm_data), rbx.DocumentKind.RBXM)
         self.assertEqual(
             get_default_roblox_document_export_format(rbxm_data), 'converted_document_rbxm'
@@ -90,7 +89,7 @@ class RobloxDocumentTests(unittest.TestCase):
 
         rbxl_data, rbxl_ext = export_roblox_document(PLACE_XML, 'converted_document_rbxl')
         self.assertEqual(rbxl_ext, '.rbxl')
-        self.assertTrue(rbxl_data.startswith(RBXM_MAGIC))
+        self.assertEqual(asset.classify(rbxl_data), asset.AssetKind.RBXM)
         self.assertEqual(rbx.classify(rbxl_data), rbx.DocumentKind.RBXL)
 
     def test_place_asset_type_exports_only_as_rbxl_even_with_model_payload(self) -> None:
@@ -109,7 +108,7 @@ class RobloxDocumentTests(unittest.TestCase):
             asset_type=9,
         )
         self.assertEqual(rbxl_ext, '.rbxl')
-        self.assertTrue(rbxl_data.startswith(RBXM_MAGIC))
+        self.assertEqual(asset.classify(rbxl_data), asset.AssetKind.RBXM)
         with self.assertRaises(ValueError):
             export_roblox_document(MODEL_XML, 'converted_document_rbxm', asset_type=9)
 

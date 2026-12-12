@@ -6,11 +6,13 @@ use std::path::PathBuf;
 
 use pyo3::exceptions::{PyKeyError, PyValueError};
 use pyo3::prelude::*;
+use pyo3::sync::PyOnceLock;
 use pyo3::types::{PyBytes, PyDict};
 
 use super::{
     CLIENT_RANDOM_SIZE, Client, KeyLog, SecretMap, SkippedMemory, StopToken, Target, discovery,
 };
+use crate::python::enums::{EnumClass, PyEnum, py_enum};
 
 /// The secrets of one connection, by NSS key log label, such as
 /// `CLIENT_TRAFFIC_SECRET_0`. A scan finds all five TLS 1.3 secrets or a
@@ -102,13 +104,24 @@ impl<'py> IntoPyObject<'py> for KeyLog {
     }
 }
 
-#[pymethods]
-impl Client {
+impl PyEnum for Client {
+    const NAME: &'static str = "Client";
+    const MODULE: &'static str = "libfleasion.keyscan";
+    const DOC: &'static str = "A community Android player for Linux.";
+    const VARIANTS: &'static [Self] = &Self::ALL;
+
     /// The client's name, as Fleasion's client keys spell it
-    fn __str__(&self) -> &'static str {
+    fn value(self) -> &'static str {
         self.name()
     }
+
+    fn class_cell() -> &'static PyOnceLock<EnumClass> {
+        static CLASS: PyOnceLock<EnumClass> = PyOnceLock::new();
+        &CLASS
+    }
 }
+
+py_enum!(Client);
 
 #[pymethods]
 impl StopToken {
@@ -262,6 +275,8 @@ fn find_windows_player_pid(py: Python<'_>) -> Option<u32> {
 /// reading key logs and inspecting a managed Rosemary guest through Mach
 #[pymodule(submodule, module = "libfleasion")]
 pub mod keyscan {
+    use pyo3::prelude::*;
+
     #[pymodule_export]
     use super::{
         find_android_community_pid, find_rosemary_pid, find_sober_pid, find_windows_player_pid,
@@ -273,5 +288,10 @@ pub mod keyscan {
     use super::PySecrets;
 
     #[pymodule_export]
-    use crate::keyscan::{Client, SkippedMemory, StopToken};
+    use crate::keyscan::{SkippedMemory, StopToken};
+
+    #[pymodule_init]
+    fn init(module: &Bound<'_, PyModule>) -> PyResult<()> {
+        crate::python::enums::add::<crate::keyscan::Client>(module)
+    }
 }

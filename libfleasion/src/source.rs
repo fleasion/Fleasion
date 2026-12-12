@@ -18,7 +18,7 @@
 
 use std::borrow::Cow;
 use std::fmt;
-use std::io;
+use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 
 /// A reader's binary input
@@ -38,6 +38,24 @@ impl<'a> Source<'a> {
             Self::Path(path) => Ok(Cow::Owned(
                 std::fs::read(path).map_err(|error| FileError::new(path, &error))?,
             )),
+        };
+    }
+
+    /// At most the first `limit` bytes of the data, reading no more of a file
+    pub fn read_prefix(self, limit: usize) -> Result<Cow<'a, [u8]>, FileError> {
+        return match self {
+            Self::Bytes(data) => Ok(Cow::Borrowed(&data[..data.len().min(limit)])),
+            Self::Path(path) => {
+                let read = || -> io::Result<Vec<u8>> {
+                    let mut prefix = Vec::new();
+                    let file = std::fs::File::open(path)?;
+                    io::Read::take(file, limit as u64).read_to_end(&mut prefix)?;
+                    return Ok(prefix);
+                };
+                Ok(Cow::Owned(
+                    read().map_err(|error| FileError::new(path, &error))?,
+                ))
+            }
         };
     }
 }

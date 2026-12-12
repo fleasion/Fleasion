@@ -3,7 +3,8 @@ use std::f64::consts::FRAC_PI_2;
 use glam::DVec3;
 
 use super::{
-    AnimationError, CFrame, Rig, convert_rig, detect_rig, keyframes, to_curves, to_keyframes,
+    AnimationError, CFrame, Playback, Rig, convert_rig, detect_rig, keyframes, to_curves,
+    to_keyframes,
 };
 use crate::rbx::{self, Document, Referent, Variant};
 
@@ -343,5 +344,108 @@ fn documents_without_animations_are_refused() -> TestResult {
         convert_rig(&empty, Rig::Unknown),
         Err(AnimationError::UnknownTarget)
     );
+    return Ok(());
+}
+
+/// A rig of a torso, at the origin, with an arm hung from it one stud to
+/// the right by a Motor6D
+fn arm_rig() -> Result<Document, Box<dyn std::error::Error>> {
+    let mut document = Document::new();
+    let model = add(&mut document, "Model", "Rig", None, vec![])?;
+    let size = Variant::Vector3(rbx::Vector3 {
+        x: 2.,
+        y: 2.,
+        z: 1.,
+    });
+    let torso = add(
+        &mut document,
+        "Part",
+        "Torso",
+        Some(model),
+        vec![("Size", size.clone()), ("CFrame", CFrame::IDENTITY.into())],
+    )?;
+    let at_arm = CFrame {
+        position: DVec3::new(1., 0., 0.),
+        ..CFrame::IDENTITY
+    };
+    let arm = add(
+        &mut document,
+        "Part",
+        "Left Arm",
+        Some(model),
+        vec![("size", size), ("CFrame", at_arm.into())],
+    )?;
+    add(
+        &mut document,
+        "Motor6D",
+        "Left Shoulder",
+        Some(torso),
+        vec![
+            ("Part0", Variant::Ref(Some(torso))),
+            ("Part1", Variant::Ref(Some(arm))),
+            ("C0", at_arm.into()),
+            ("C1", CFrame::IDENTITY.into()),
+        ],
+    )?;
+    return Ok(document);
+}
+
+#[test]
+fn playback_hangs_parts_from_their_joints() -> TestResult {
+    let raised = CFrame {
+        position: DVec3::new(0., 1., 0.),
+        ..CFrame::IDENTITY
+    };
+    let animation = keyframes(&sequence(&["Left Arm"], &[0., 2.], raised)?)?;
+    let rig = arm_rig()?;
+    let playback = Playback::new(animation.clone(), Some(&rig))?;
+    assert_eq!(playback.rig(), Rig::R6);
+    assert_eq!(playback.duration(), 2.);
+    let names: Vec<&str> = playback
+        .parts()
+        .iter()
+        .map(|part| part.name.as_str())
+        .collect();
+    assert_eq!(names, ["Torso", "Left Arm"]);
+    assert_eq!(playback.parts()[1].size, [2., 2., 1.]);
+
+    // The torso roots the rig and stays put, and the arm takes its pose
+    let [torso, arm] = playback.transforms(1.)[..] else {
+        return Err("two parts".into());
+    };
+    assert_eq!(torso, CFrame::IDENTITY);
+    assert_eq!(arm.position, DVec3::new(1., 1., 0.));
+
+    // Without a rig, each posed part is a loose block
+    let blocks = Playback::new(animation, None)?;
+    assert_eq!(blocks.rig(), Rig::Unknown);
+    assert_eq!(blocks.parts().len(), 1);
+    assert!(matches!(
+        Playback::new(Vec::new(), Some(&rig)),
+        Err(AnimationError::NoKeyframes)
+    ));
+    return Ok(());
+}
+
+#[test]
+fn playback_interpolates_between_keyframes() -> TestResult {
+    let mut animation = keyframes(&sequence(&["Left Arm"], &[0.], CFrame::IDENTITY)?)?;
+    let turned = CFrame::from_euler_xyz(DVec3::new(0., 2., 0.), [0., FRAC_PI_2, 0.]);
+    animation.extend(keyframes(&sequence(&["Left Arm"], &[1.], turned)?)?);
+    let playback = Playback::new(animation, None)?;
+
+    // Halfway, the arm is halfway up and turned by half the angle
+    let halfway = playback.transforms(0.5)[0];
+    let rest = CFrame {
+        position: DVec3::new(-3., 0., 0.),
+        ..CFrame::IDENTITY
+    };
+    let expected = rest * CFrame::from_euler_xyz(DVec3::new(0., 1., 0.), [0., FRAC_PI_2 / 2., 0.]);
+    assert!(halfway.position.abs_diff_eq(expected.position, 1e-9));
+    assert!(halfway.rotation.abs_diff_eq(expected.rotation, 1e-9));
+
+    // Past either end, the nearest keyframe holds
+    assert_eq!(playback.transforms(-1.), playback.transforms(0.));
+    assert_eq!(playback.transforms(9.), playback.transforms(1.));
     return Ok(());
 }

@@ -1,10 +1,15 @@
 //! Rust checks of the texture area. Matching the Python tools it replaced
 //! is checked from Python, in `tests/test_libfleasion_texture.py`
 
+use super::image::{DEFAULT_ORM_SIZE, DEFAULT_ORM_TEXEL};
 use super::ktx::{KTX1_MAGIC, KTX2_MAGIC, strip_prefix};
 use super::mips::{MipmapMode, full_level_count, numpy_sum, rgba8_chain};
 use super::resample::{Filter, resize_f32, resize_gray8};
-use super::{RgbaImage, TextureError, decode_ktx, ktx2};
+use super::{
+    Ktx2Info, RgbaImage, TextureError, TextureMap, TexturePack, composite_orm, decode_image,
+    decode_ktx, encode_png, image_to_ktx2, ktx2,
+};
+use crate::source::Source;
 
 #[test]
 fn strip_prefix_finds_wrapped_magic() {
@@ -94,4 +99,94 @@ fn libktx_is_looked_for_beside_this_binary() {
         .ok()
         .and_then(|exe| exe.parent().map(std::path::Path::to_path_buf));
     assert_eq!(super::libktx::module_directory(), exe_directory);
+}
+
+#[test]
+fn texture_packs_list_their_maps_by_global_index() -> Result<(), TextureError> {
+    let xml = b"<roblox>\n  <texturepack_version>2</texturepack_version>\n  <usage>0</usage>\n  \
+        <Color>137786382916395</Color>\n  <orm>0</orm>\n  <Roughness>42</Roughness>\n</roblox>";
+    let pack = TexturePack::read(xml)?;
+    assert_eq!(pack.version, Some(2));
+    let maps: Vec<_> = pack
+        .entries
+        .iter()
+        .map(|entry| (entry.map, entry.slot))
+        .collect();
+    assert_eq!(
+        maps,
+        [
+            (TextureMap::Color, 0),
+            (TextureMap::Metalness, 1),
+            (TextureMap::Roughness, 2)
+        ]
+    );
+    assert_eq!(pack.asset_id(TextureMap::Color), Some(137_786_382_916_395));
+    assert_eq!(pack.entries[1].asset_id, None);
+    assert!(!pack.entries[1].is_channel);
+    assert!(pack.entries[2].is_channel);
+    assert_eq!(
+        TextureMap::from_tag("{ns}BumpMap"),
+        Some(TextureMap::Normal)
+    );
+    assert_eq!(TextureMap::Height.index(), 5);
+    assert!(TexturePack::read(b"not xml at all <").is_err());
+    return Ok(());
+}
+
+#[test]
+fn ktx2_info_reads_the_header_and_pack_index() -> Result<(), TextureError> {
+    let image = RgbaImage::new(4, 2, vec![255; 32])?;
+    let encoded = ktx2::encode_rgba8_with_mips(&image, super::MipmapMode::Color)?;
+    let info = Ktx2Info::read(&encoded)?;
+    assert_eq!((info.width, info.height), (4, 2));
+    assert_eq!(info.level_count, 3);
+    assert_eq!(info.vk_format, ktx2::VK_FORMAT_R8G8B8A8_UNORM);
+    assert_eq!(info.pack_index, None);
+    assert!(matches!(
+        Ktx2Info::read(b"not ktx"),
+        Err(TextureError::NotKtx)
+    ));
+    return Ok(());
+}
+
+#[test]
+fn images_and_ktx2_decode_alike() -> Result<(), TextureError> {
+    let image = RgbaImage::new(2, 1, vec![10, 20, 30, 255, 40, 50, 60, 128])?;
+    let png = encode_png(&image)?;
+    assert_eq!(decode_image(&png)?, image);
+
+    // A KTX2 texture, gzipped as the CDN may deliver it, decodes too
+    let ktx2_file = image_to_ktx2(&png, MipmapMode::Color)?;
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    std::io::Write::write_all(&mut encoder, &ktx2_file).expect("gzip into memory");
+    let wrapped = encoder.finish().expect("gzip into memory");
+    assert_eq!(decode_image(&wrapped)?, image);
+    assert!(matches!(
+        decode_image(b"not an image"),
+        Err(TextureError::Unsupported(_))
+    ));
+    return Ok(());
+}
+
+#[test]
+fn orm_composites_replace_and_clear_channels() -> Result<(), TextureError> {
+    let gray = RgbaImage::new(1, 1, vec![200, 0, 0, 255])?;
+    let png = encode_png(&gray)?;
+    let maps = [
+        (TextureMap::Metalness, Some(Source::from(&png))),
+        (TextureMap::Height, None),
+    ];
+    let file = composite_orm(None, &maps, None)?;
+    let (levels, width, height) = ktx2::read_rgba8(&file)?.expect("an RGBA8 KTX2 file");
+    assert_eq!((width, height), (DEFAULT_ORM_SIZE, DEFAULT_ORM_SIZE));
+
+    // Metalness comes from the resized image, height is cleared to neutral
+    let [_, roughness, emissive, _] = DEFAULT_ORM_TEXEL;
+    assert_eq!(&levels[0][..4], &[200, roughness, emissive, 128]);
+
+    // The color and normal maps are not channels of the ORM texture
+    let color = [(TextureMap::Color, None)];
+    assert!(composite_orm(None, &color, None).is_err());
+    assert!(composite_orm(None, &[], None).is_err());
+    return Ok(());
 }

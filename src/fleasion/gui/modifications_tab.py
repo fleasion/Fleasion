@@ -1270,6 +1270,7 @@ class ModPreviewDialog(QDialog):
     def _build_mesh_preview(self, data: bytes, mode: str) -> QWidget:
         try:
             obj = mesh.to_obj(data)
+            geometry = mesh.Geometry.read(data)
         except mesh.MeshError:
             return QLabel(tr('ui.gui.modifications_tab.could_not_convert_mesh_for_preview'))
         if mode == 'mod':
@@ -1277,7 +1278,7 @@ class ModPreviewDialog(QDialog):
             self._mod_converted_ext = '.obj'
 
         viewer = ObjViewerPanel()
-        viewer.load_obj(obj)
+        viewer.load_geometry(geometry)
         return viewer
 
     def _build_audio_preview(self, data: bytes) -> QWidget:

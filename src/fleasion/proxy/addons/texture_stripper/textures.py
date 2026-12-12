@@ -9,20 +9,18 @@ pack's captured ORM map.
 from __future__ import annotations
 
 import hashlib
-import struct
-import zlib
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 from urllib.parse import urlparse
 
-from libfleasion.texture import MipmapMode
+from libfleasion.texture import MipmapMode, TextureMap
 
-from fleasion.proxy.assets.texpack_slots import AssetKey, normalize_asset_id
+from fleasion.proxy.assets.texpack_slots import AssetKey, normalize_asset_id, slot_label
 from fleasion.utils import APP_CACHE_DIR, log_buffer
+lazy from fleasion.cache import conversions
 lazy from libfleasion import texture
 
-from . import converters
-from .boundary import BEST_EFFORT_ERRORS
+from .boundary import BEST_EFFORT_ERRORS, dynamic_boundary
 from .scraper import download_remote_file
 
 if TYPE_CHECKING:
@@ -30,20 +28,12 @@ if TYPE_CHECKING:
 
     from .scraper import CacheManagerLike
 
-type ChannelPaths = dict[str, str | None]
+type ChannelPaths = dict[TextureMap, str | None]
 type OrmOverrides = dict[AssetKey, ChannelPaths]
 type NormalOverrides = dict[AssetKey, str | int | None]
 
 # Wildcard rules for every pack use this key in place of an asset ID
 WILDCARD_PACK: Final = 'TexturePack'
-
-# Fleasion global indices 2-5 are channels of Roblox's ORM slot
-ORM_CHANNEL_BY_GLOBAL_INDEX: Final[Mapping[int, str]] = {
-    2: 'metalness',
-    3: 'roughness',
-    4: 'emissive',
-    5: 'height',
-}
 
 _MIPMAP_MODES: Final[Mapping[int | None, MipmapMode]] = {
     None: MipmapMode.COLOR,
@@ -84,69 +74,30 @@ def _is_remote(value: object) -> bool:
 #
 
 
-def normalize_rgba8_ktx2(path: Path, *, mipmap_mode: MipmapMode = MipmapMode.COLOR) -> Path:
-    """Give a single-level RGBA8 KTX2 a mip chain, keeping authored chains as they are."""
-    try:
-        return _normalized_rgba8_ktx2_path(path, mipmap_mode=mipmap_mode)
-    except BEST_EFFORT_ERRORS as exc:
-        log_buffer.log('TexPackTrace', f'RGBA8 KTX2 normalization skipped for {path.name}: {exc}')
-        return path
-
-
-def _normalized_rgba8_ktx2_path(path: Path, *, mipmap_mode: MipmapMode) -> Path:
-    data = path.read_bytes()
-    parsed = texture.read_rgba8_ktx2_levels(data)
-    if parsed is None:
-        return path
-    levels, width, height = parsed
-    if len(levels) > 1:
-        return path
-
-    digest = hashlib.md5(
-        data + texture.RGBA8_MIPS_VERSION + str(mipmap_mode).encode('ascii'),
-        usedforsecurity=False,
-    ).hexdigest()[:16]
-    out_path = APP_CACHE_DIR / f'{path.stem}_rgba8_{digest}.ktx2'
-    if not out_path.exists():
-        texture.rgba8_ktx2(levels[0], width, height, mipmap_mode=mipmap_mode, out=out_path)
-    return out_path
-
-
 def convert_texpack_local(local_path: str, map_index: int | None = None) -> str:
-    """Return a KTX2 version of a local TexturePack map, or the input on failure."""
+    """Return a KTX2 version of a local TexturePack map, or the input on failure.
+
+    KTX files are served as they are, apart from giving a single-level RGBA8
+    KTX2 file a mip chain, and any other image is converted.
+    """
     path = Path(local_path)
-    ext = path.suffix.lower()
-    mode = mipmap_mode(map_index)
-
-    # KTX files are served as they are, apart from adding a missing mip chain
-    if ext == '.ktx2':
-        normalized = normalize_rgba8_ktx2(path, mipmap_mode=mode)
-        if normalized != path:
-            log_buffer.log(
-                'TexPackTrace',
-                f'Normalized local RGBA8 KTX2 for Roblox: input={path.name} output={normalized.name}',
-            )
-            return str(normalized)
-    if ext in {'.ktx2', '.ktx'}:
-        log_buffer.log('TexPackTrace', f'Local TexturePack map already KTX: file={path.name}')
-        return local_path
-
-    # Anything else is an image to convert
     try:
-        log_buffer.log(
-            'TexPackTrace', f'Converting local TexturePack map to KTX2: input={path.name}'
-        )
-        converted = converters.image_to_ktx2_path(path, mipmap_mode=mode)
-        converted = normalize_rgba8_ktx2(converted, mipmap_mode=mode)
+        with dynamic_boundary:
+            converted = conversions.texture_ktx2(path, mipmap_mode(map_index))
     except BEST_EFFORT_ERRORS as exc:
         log_buffer.log('Local', f'Failed to convert {path.name} to KTX2: {exc}')
         log_buffer.log(
             'TexPackTrace', f'Local TexturePack KTX2 conversion failed for {path.name}: {exc}'
         )
         return local_path
+
+    if converted == path:
+        log_buffer.log('TexPackTrace', f'Local TexturePack map already KTX: file={path.name}')
+        return local_path
     log_buffer.log(
         'TexPackTrace',
-        f'Converted local TexturePack map: input={path.name} output={converted.name}',
+        f'Converted local TexturePack map: input={path.name} output={converted.name} '
+        f'slot={slot_label(map_index)}',
     )
     return str(converted)
 
@@ -156,40 +107,23 @@ def convert_texpack_local(local_path: str, map_index: int | None = None) -> str:
 #
 
 
-def _png_chunk(chunk_type: bytes, data: bytes) -> bytes:
-    body = chunk_type + data
-    return struct.pack('>I', len(data)) + body + struct.pack('>I', zlib.crc32(body) & 0xFFFFFFFF)
-
-
-def _ensure_blank_png(path: Path) -> bool:
-    try:
-        signature = b'\x89PNG\r\n\x1a\n'
-        ihdr = _png_chunk(b'IHDR', struct.pack('>IIBBBBB', 1, 1, 8, 6, 0, 0, 0))
-        idat = _png_chunk(b'IDAT', zlib.compress(b'\x00\xff\xff\xff\xff', 9))
-        iend = _png_chunk(b'IEND', b'')
-        path.write_bytes(signature + ihdr + idat + iend)
-    except (OSError, struct.error, zlib.error) as exc:
-        log_buffer.log('TexPack', f'Failed to create blank placeholder PNG: {exc}')
-        return False
-    log_buffer.log('TexPack', 'Created blank 1×1 placeholder PNG')
-    return True
-
-
 def blank_ktx2_path() -> str | None:
     """Return a 1x1 white KTX2 placeholder, created on first use.
 
     A removed TexturePack slot is served this placeholder. Dropping the slot
     from the batch instead breaks the whole pack in Roblox.
     """
-    png_path = APP_CACHE_DIR / '_blank_texpack.png'
-    if not png_path.exists() and not _ensure_blank_png(png_path):
-        return None
+    path = APP_CACHE_DIR / '_blank_texpack.ktx2'
+    if path.exists():
+        return str(path)
     try:
-        ktx_path = converters.image_to_ktx2_path(png_path)
+        with dynamic_boundary:
+            texture.rgba8_ktx2(b'\xff' * 4, 1, 1, out=path)
     except BEST_EFFORT_ERRORS as exc:
-        log_buffer.log('TexPack', f'Failed to convert blank placeholder to KTX2: {exc}')
+        log_buffer.log('TexPack', f'Failed to create blank placeholder KTX2: {exc}')
         return None
-    return str(ktx_path) if ktx_path.exists() else None
+    log_buffer.log('TexPack', 'Created blank 1×1 placeholder KTX2')
+    return str(path)
 
 
 #
@@ -235,8 +169,10 @@ def channel_overrides(
         if index == 1:
             normal[pack] = value
             continue
-        channel = ORM_CHANNEL_BY_GLOBAL_INDEX.get(index)
-        if channel is None:
+
+        # Global indices 2 to 5 are channels of Roblox's ORM slot
+        channel = TextureMap.from_index(index)
+        if channel is None or channel.orm_channel is None:
             continue
 
         # KTX sources such as the blank placeholder are not scalar images, so
@@ -314,19 +250,40 @@ class OrmCompositor:
             f'ORM composite input pack={pack_id} '
             f'baseline={baseline.name if baseline.exists() else "missing"} '
             f'normal={normal_label} '
-            f'channels={", ".join(f"{ch}={file_label(val)}" for ch, val in sorted(resolved.items()))}',
+            f'channels={", ".join(f"{map_}={file_label(value)}" for map_, value in resolved.items())}',
         )
-        result = converters.composite_orm(
-            baseline if baseline.exists() else None,
-            {name: Path(path) if path is not None else None for name, path in resolved.items()},
-            cache_dir=APP_CACHE_DIR,
-            normal_source=Path(normal) if normal is not None else None,
-            normal_baseline=normal_baseline if normal_baseline.exists() else None,
-        )
+        maps = self._existing_maps(resolved)
+        if not maps:
+            log_buffer.log('ORM', 'No channels were applied — skipping composite')
+            return None
+
+        # A replacement Normal map wins over the captured one
+        normal_path = Path(normal) if normal is not None else None
+        if normal_path is None or not normal_path.exists():
+            normal_path = normal_baseline if normal_baseline.exists() else None
+        with dynamic_boundary:
+            result = conversions.orm_composite(
+                maps,
+                baseline=baseline if baseline.exists() else None,
+                normal=normal_path,
+            )
         log_buffer.log(
-            'TexPackTrace', f'ORM composite result pack={pack_id} output={file_label(result)}'
+            'ORM',
+            f'Composited [{", ".join(f"{map_}" for map_ in maps)}] → {result.name}',
         )
-        return result
+        return str(result)
+
+    @staticmethod
+    def _existing_maps(channels: ChannelPaths) -> dict[TextureMap, Path | None]:
+        """Drop channels whose source file is missing, so they keep the baseline's values."""
+        maps: dict[TextureMap, Path | None] = {}
+        for map_, value in channels.items():
+            path = Path(value) if value is not None else None
+            if path is not None and not path.exists():
+                log_buffer.log('ORM', f'Channel image not found: {path}')
+                continue
+            maps[map_] = path
+        return maps
 
     def _baselines(self, pack_id: AssetKey) -> tuple[Path, Path]:
         """Captured ORM and Normal maps for the pack, which may not exist yet."""

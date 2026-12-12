@@ -31,9 +31,6 @@ pub mod xml;
 
 use std::fmt;
 
-#[cfg(feature = "python")]
-use pyo3::prelude::*;
-
 use crate::compression::CompressionError;
 use crate::source::{FileError, Source};
 
@@ -62,17 +59,6 @@ const MAX_DOCUMENT_SIZE: usize = 1 << 30;
 
 /// What kind of Roblox document some data is
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[cfg_attr(
-    feature = "python",
-    pyclass(
-        module = "libfleasion.rbx",
-        frozen,
-        eq,
-        hash,
-        from_py_object,
-        rename_all = "UPPERCASE"
-    )
-)]
 pub enum DocumentKind {
     /// A binary model
     Rbxm,
@@ -83,6 +69,9 @@ pub enum DocumentKind {
 }
 
 impl DocumentKind {
+    /// Every kind
+    pub const ALL: [Self; 3] = [Self::Rbxm, Self::Rbxmx, Self::Rbxl];
+
     /// The kind's usual file extension, without the dot
     pub const fn name(self) -> &'static str {
         match self {

@@ -2,22 +2,23 @@ from __future__ import annotations
 
 import json
 import tracemalloc
+from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, cast
 from unittest.mock import patch
 
 import pytest
 
+from fleasion.cache import conversions
 from fleasion.config.manager import ANIMATION_TYPE_KEYS
 from fleasion.proxy.assets import texpack_slots
-from fleasion.proxy.addons.texture_stripper import TextureStripper, animations, textures
+from fleasion.proxy.addons.texture_stripper import TextureStripper, textures
 from fleasion.utils.roblox.asset_types import ASSET_TYPE_IDS_BY_NAME, ASSET_TYPES
 from fleasion.utils.animation.rig import VIRTUAL_ANIMATION_RIGS
 from libfleasion import animation, texture
-from libfleasion.texture import MipmapMode
+from libfleasion.texture import MipmapMode, TextureMap
 from libfleasion.animation import Rig
 
 if TYPE_CHECKING:
-    from pathlib import Path
     from typing import Never
 
     from fleasion.config.manager import ConfigManager
@@ -262,13 +263,6 @@ def test_animation_precheck_only_reads_prefix_of_non_animation_download(tmp_path
     assert peak < 1024 * 1024
 
 
-def test_animation_prefix_sniff_retains_metadata_stripping(tmp_path: Path) -> None:
-    asset = tmp_path / 'replacement.bin'
-    asset.write_bytes(b'header' * 20 + b'<roblox!KeyframeSequence')
-    prefix = animations.read_replacement_prefix(asset, 64)
-    assert prefix == b'<roblox!KeyframeSequence'
-
-
 def test_animation_type_lookup_preserves_exact_name_matching() -> None:
     stripper = _make_stripper(_Config())
     virtual = VIRTUAL_ANIMATION_RIGS
@@ -302,16 +296,14 @@ def test_animation_precheck_deduplicates_paths_in_first_seen_order(
     stripper.animations.cache_dir = tmp_path / 'converted'
     seen: list[tuple[str, str, Rig]] = []
 
-    def detect(_data: bytes) -> Rig:
+    def detect(_source: Path) -> Rig:
         return Rig.R6
 
-    def convert(path: str, rig: Rig, data: bytes | None = None) -> str | None:
-        assert data is not None
+    def convert(path: str, rig: Rig) -> str | None:
         seen.append(('keyframe', path, rig))
         return None
 
-    def convert_curve(path: str, rig: Rig, data: bytes | None = None) -> str | None:
-        assert data is not None
+    def convert_curve(path: str, rig: Rig) -> str | None:
         seen.append(('curve', path, rig))
         return None
 
@@ -463,10 +455,10 @@ def test_removing_batch_entry_keeps_original_request_ids() -> None:
 def test_unmatched_channel_rule_still_composites_orm_slot(monkeypatch: pytest.MonkeyPatch) -> None:
     stripper = _make_stripper(_Config())
     routed: list[_RoutedCall] = []
-    composites: list[dict[str, str | None]] = []
+    composites: list[dict[TextureMap, str | None]] = []
 
     def composite(
-        _asset_id: int | str, channels: dict[str, str | None], *, normal_source: object = None
+        _asset_id: int | str, channels: dict[TextureMap, str | None], *, normal_source: object = None
     ) -> str:
         del normal_source
         composites.append(channels)
@@ -487,7 +479,7 @@ def test_unmatched_channel_rule_still_composites_orm_slot(monkeypatch: pytest.Mo
         ]
     ).encode()
     _process_batch_request(stripper, body, {}, ({}, set(), {}, {'TexturePack:3': '/rough.png'}), 'b')
-    assert composites == [{'roughness': '/rough.png'}]
+    assert composites == [{TextureMap.ROUGHNESS: '/rough.png'}]
     assert routed[0][0][1:3] == (1234, '/composite.ktx2')
 
 
@@ -632,22 +624,15 @@ def test_replacement_precheck_stops_and_backs_off_after_network_failure(
 def test_convert_texpack_local_uses_slot_specific_mipmap_modes(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    from fleasion.cache.tools.image_to_ktx2 import converter as image_converter
-
     source = tmp_path / 'replacement.png'
     source.write_bytes(b'not-decoded-by-this-test')
     seen_modes: list[MipmapMode] = []
 
-    def fake_convert(path: Path, *, mipmap_mode: MipmapMode) -> Path:
+    def fake_convert(path: Path, mipmap_mode: MipmapMode) -> Path:
         seen_modes.append(mipmap_mode)
         return path
 
-    def preserve_normalized(path: Path, *, mipmap_mode: MipmapMode) -> Path:
-        _ = mipmap_mode
-        return path
-
-    monkeypatch.setattr(image_converter, 'get_or_create_ktx2_from_image', fake_convert)
-    monkeypatch.setattr(textures, 'normalize_rgba8_ktx2', preserve_normalized)
+    monkeypatch.setattr(conversions, 'texture_ktx2', fake_convert)
 
     modes = ((0, MipmapMode.COLOR), (1, MipmapMode.NORMAL), (2, MipmapMode.LINEAR))
     for map_index, expected_mode in modes:
@@ -655,44 +640,25 @@ def test_convert_texpack_local_uses_slot_specific_mipmap_modes(
         assert seen_modes[-1] == expected_mode
 
 
-def test_rgba8_normalization_preserves_authored_mip_chain(
+def test_convert_texpack_local_serves_the_input_when_conversion_fails(tmp_path: Path) -> None:
+    source = tmp_path / 'broken.png'
+    source.write_bytes(b'not an image')
+    assert textures.convert_texpack_local(str(source), map_index=0) == str(source)
+
+
+def test_blank_placeholder_is_a_white_rgba8_ktx2(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    monkeypatch.setattr(textures, 'APP_CACHE_DIR', tmp_path / 'cache')
-    source = tmp_path / 'authored.ktx2'
-    base = bytes(range(16))
-    tail = bytes((9, 8, 7, 6))
-    source.write_bytes(texture.encode_rgba8_ktx2([base, tail], 2, 2))
-
-    normalized = textures.normalize_rgba8_ktx2(source, mipmap_mode=MipmapMode.COLOR)
-
-    assert normalized == source
-    assert texture.read_rgba8_ktx2_levels(normalized.read_bytes()) == ([base, tail], 2, 2)
-
-
-def test_rgba8_normalization_generates_missing_mips(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    monkeypatch.setattr(textures, 'APP_CACHE_DIR', tmp_path / 'cache')
-    source = tmp_path / 'single-level.ktx2'
-    base = bytes(range(16))
-    source.write_bytes(texture.encode_rgba8_ktx2([base], 2, 2))
-
-    normalized = textures.normalize_rgba8_ktx2(source, mipmap_mode=MipmapMode.LINEAR)
-    parsed = texture.read_rgba8_ktx2_levels(normalized.read_bytes())
-
-    assert parsed is not None
-    levels, width, height = parsed
-    assert (width, height) == (2, 2)
-    assert levels[0] == base
-    assert len(levels) == 2
+    monkeypatch.setattr(textures, 'APP_CACHE_DIR', tmp_path)
+    path = textures.blank_ktx2_path()
+    assert path is not None
+    assert texture.read_rgba8_ktx2_levels(Path(path)) == ([b'\xff' * 4], 1, 1)
+    assert textures.blank_ktx2_path() == path
 
 
 def test_orm_composite_resolves_normal_asset_id_for_variance_mips(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    from fleasion.cache.tools import orm_compositor
-
     cache_root = tmp_path / 'cache'
     monkeypatch.setattr(textures, 'APP_CACHE_DIR', cache_root)
 
@@ -728,23 +694,15 @@ def test_orm_composite_resolves_normal_asset_id_for_variance_mips(
     seen: dict[str, object] = {}
 
     def fake_composite(
-        baseline: Path | None,
-        channels: dict[str, Path | None],
-        cache_dir: Path,
+        maps: dict[TextureMap, Path | None],
         *,
-        normal_source: Path | None,
-        normal_baseline: Path | None,
-    ) -> str:
-        seen.update(
-            baseline=baseline,
-            channels=channels,
-            cache_dir=cache_dir,
-            normal_source=normal_source,
-            normal_baseline=normal_baseline,
-        )
-        return str(tmp_path / 'composite.ktx2')
+        baseline: Path | None,
+        normal: Path | None,
+    ) -> Path:
+        seen.update(maps=maps, baseline=baseline, normal=normal)
+        return tmp_path / 'composite.ktx2'
 
-    monkeypatch.setattr(orm_compositor, 'composite_orm', fake_composite)
+    monkeypatch.setattr(conversions, 'orm_composite', fake_composite)
 
     roughness = tmp_path / 'roughness.png'
     roughness.write_bytes(b'roughness')
@@ -754,7 +712,7 @@ def test_orm_composite_resolves_normal_asset_id_for_variance_mips(
     stripper.precheck.predownload_dir = cache_root / 'predownloaded'
     result = stripper.orm.build(
         1234,
-        {'roughness': str(roughness)},
+        {TextureMap.ROUGHNESS: str(roughness)},
         normal_source=98765,
     )
 
@@ -762,8 +720,8 @@ def test_orm_composite_resolves_normal_asset_id_for_variance_mips(
     assert result == str(tmp_path / 'composite.ktx2')
     assert downloaded.read_bytes() == b'normal-asset-bytes'
     assert seen['baseline'] == orm_baseline
-    assert seen['normal_source'] == downloaded
-    assert seen['normal_baseline'] == normal_baseline
+    assert seen['maps'] == {TextureMap.ROUGHNESS: roughness}
+    assert seen['normal'] == downloaded
 
 
 @pytest.mark.parametrize(

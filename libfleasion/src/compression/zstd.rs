@@ -62,3 +62,16 @@ pub fn decompress_frame(data: &[u8], max_size: usize) -> Result<Vec<u8>, Compres
     }
     return Ok(output);
 }
+
+/// Up to `limit` bytes decompressed from the start of the first frame in
+/// `data`, stopping quietly where the data is cut off or damaged
+pub fn decompress_prefix(data: &[u8], limit: usize) -> Vec<u8> {
+    let mut output = Vec::new();
+    let Ok(decoder) = StreamingDecoder::new(data) else {
+        return output;
+    };
+
+    // Bytes decoded before an error are kept, as a prefix needs no more
+    let _ = decoder.take(limit as u64).read_to_end(&mut output);
+    return output;
+}

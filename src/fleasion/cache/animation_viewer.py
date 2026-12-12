@@ -11,12 +11,11 @@ import sys
 import time
 import traceback
 from contextlib import suppress
-from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, TypedDict, cast, override
+from typing import TYPE_CHECKING, override
 
 import numpy as np
-from defusedxml import ElementTree as DefusedElementTree
+from libfleasion.animation import Rig
 from OpenGL import GL
 from OpenGL.error import Error as OpenGLError
 from OpenGL.GL import glDeleteLists
@@ -46,7 +45,7 @@ from fleasion.config.values import bool_value
 from fleasion.localization import tr
 from fleasion.utils import log_buffer
 from fleasion.widgets.text import style_text
-lazy from libfleasion import animation
+lazy from libfleasion import animation, mesh
 
 from .fps_controls import (
     KEY_BACKWARD,
@@ -66,18 +65,11 @@ from .gl_format import legacy_gl_format, multisampled_readback_skip_reason, set_
 from .offscreen_gl_widget import OffscreenOpenGLWidget
 
 if TYPE_CHECKING:
-    import xml.etree.ElementTree as ET
     from collections.abc import Callable
 
     from numpy.typing import NDArray
 
     from fleasion.config.types import SettingsSource
-
-
-type PartRef = str
-type FloatArray = NDArray[np.float32] | NDArray[np.float64]
-type Rotation3 = list[list[float]]
-type Quaternion = tuple[float, float, float, float]
 
 
 def _animation_boundary[T](
@@ -96,445 +88,11 @@ def _animation_boundary[T](
         return fallback
 
 
-class MeshFace(TypedDict):
-    v: list[int]
-    n: list[int] | None
-
-
-class MeshData(TypedDict):
-    vertices: FloatArray
-    normals: FloatArray | None
-    faces: list[MeshFace]
-
-
 def _optional_screen(value: QScreen) -> QScreen | None:
     return value
 
 
-# Math helpers
-
-
-def lerp(a: float, b: float, t: float) -> float:
-    """Linear interpolation."""
-    return a + (b - a) * t
-
-
-def quat_from_rot3(r: Rotation3) -> Quaternion:
-    """Convert 3x3 rotation matrix to quaternion (w, x, y, z)."""
-    trace = r[0][0] + r[1][1] + r[2][2]
-    if trace > 0.0:
-        s = math.sqrt(trace + 1.0) * 2.0
-        w = 0.25 * s
-        x = (r[2][1] - r[1][2]) / s
-        y = (r[0][2] - r[2][0]) / s
-        z = (r[1][0] - r[0][1]) / s
-    elif (r[0][0] > r[1][1]) and (r[0][0] > r[2][2]):
-        s = math.sqrt(1.0 + r[0][0] - r[1][1] - r[2][2]) * 2.0
-        w = (r[2][1] - r[1][2]) / s
-        x = 0.25 * s
-        y = (r[0][1] + r[1][0]) / s
-        z = (r[0][2] + r[2][0]) / s
-    elif r[1][1] > r[2][2]:
-        s = math.sqrt(1.0 + r[1][1] - r[0][0] - r[2][2]) * 2.0
-        w = (r[0][2] - r[2][0]) / s
-        x = (r[0][1] + r[1][0]) / s
-        y = 0.25 * s
-        z = (r[1][2] + r[2][1]) / s
-    else:
-        s = math.sqrt(1.0 + r[2][2] - r[0][0] - r[1][1]) * 2.0
-        w = (r[1][0] - r[0][1]) / s
-        x = (r[0][2] + r[2][0]) / s
-        y = (r[1][2] + r[2][1]) / s
-        z = 0.25 * s
-    n = math.sqrt(w * w + x * x + y * y + z * z) or 1.0
-    return (w / n, x / n, y / n, z / n)
-
-
-def rot3_from_quat(q: Quaternion) -> Rotation3:
-    """Convert quaternion to 3x3 rotation matrix."""
-    w, x, y, z = q
-    xx, yy, zz = x * x, y * y, z * z
-    xy, xz, yz = x * y, x * z, y * z
-    wx, wy, wz = w * x, w * y, w * z
-    return [
-        [1 - 2 * (yy + zz), 2 * (xy - wz), 2 * (xz + wy)],
-        [2 * (xy + wz), 1 - 2 * (xx + zz), 2 * (yz - wx)],
-        [2 * (xz - wy), 2 * (yz + wx), 1 - 2 * (xx + yy)],
-    ]
-
-
-def quat_slerp(
-    q0: Quaternion,
-    q1: Quaternion,
-    t: float,
-) -> Quaternion:
-    """Spherical linear interpolation between quaternions."""
-    w0, x0, y0, z0 = q0
-    w1, x1, y1, z1 = q1
-    dot = w0 * w1 + x0 * x1 + y0 * y1 + z0 * z1
-    if dot < 0.0:
-        dot = -dot
-        w1, x1, y1, z1 = -w1, -x1, -y1, -z1
-    if dot > 0.9995:
-        w = w0 + (w1 - w0) * t
-        x = x0 + (x1 - x0) * t
-        y = y0 + (y1 - y0) * t
-        z = z0 + (z1 - z0) * t
-        n = math.sqrt(w * w + x * x + y * y + z * z) or 1.0
-        return (w / n, x / n, y / n, z / n)
-    theta_0 = math.acos(max(-1.0, min(1.0, dot)))
-    sin_0 = math.sin(theta_0) or 1e-8
-    theta = theta_0 * t
-    s0 = math.sin(theta_0 - theta) / sin_0
-    s1 = math.sin(theta) / sin_0
-    return (w0 * s0 + w1 * s1, x0 * s0 + x1 * s1, y0 * s0 + y1 * s1, z0 * s0 + z1 * s1)
-
-
-# Matrix operations using numpy
-
-
-def mat_identity() -> FloatArray:
-    """Create identity 4x4 matrix."""
-    return np.eye(4, dtype=np.float32)
-
-
-def mat_from_cframe(pos: tuple[float, float, float], r: list[float]) -> FloatArray:
-    """Create 4x4 matrix from CFrame position and rotation values."""
-    m = np.eye(4, dtype=np.float32)
-    m[0, 0:3] = r[0:3]
-    m[1, 0:3] = r[3:6]
-    m[2, 0:3] = r[6:9]
-    m[0, 3] = pos[0]
-    m[1, 3] = pos[1]
-    m[2, 3] = pos[2]
-    return m
-
-
-def mat_mul(a: FloatArray, b: FloatArray) -> FloatArray:
-    """Multiply two 4x4 matrices."""
-    return np.matmul(a, b)
-
-
-def mat_inv(a: FloatArray) -> FloatArray:
-    """Invert 4x4 matrix."""
-    return np.linalg.inv(a)
-
-
-def mat_get_translation(m: FloatArray) -> tuple[float, float, float]:
-    """Get translation from 4x4 matrix."""
-    return (float(m[0, 3]), float(m[1, 3]), float(m[2, 3]))
-
-
-def mat_set_translation(m: FloatArray, t: tuple[float, float, float]) -> None:
-    """Set translation in 4x4 matrix."""
-    m[0, 3] = t[0]
-    m[1, 3] = t[1]
-    m[2, 3] = t[2]
-
-
-def mat_get_rot3(m: FloatArray) -> Rotation3:
-    """Get 3x3 rotation from 4x4 matrix."""
-    return [
-        [float(m[0, 0]), float(m[0, 1]), float(m[0, 2])],
-        [float(m[1, 0]), float(m[1, 1]), float(m[1, 2])],
-        [float(m[2, 0]), float(m[2, 1]), float(m[2, 2])],
-    ]
-
-
-def mat_set_rot3(m: FloatArray, r: Rotation3) -> None:
-    """Set 3x3 rotation in 4x4 matrix."""
-    m[0, 0:3] = r[0]
-    m[1, 0:3] = r[1]
-    m[2, 0:3] = r[2]
-
-
-def matrix_trs_lerp(m0: FloatArray, m1: FloatArray, t: float) -> FloatArray:
-    """Interpolate between two matrices using TRS decomposition and slerp."""
-    t0 = mat_get_translation(m0)
-    t1 = mat_get_translation(m1)
-    tt = (lerp(t0[0], t1[0], t), lerp(t0[1], t1[1], t), lerp(t0[2], t1[2], t))
-
-    q0 = quat_from_rot3(mat_get_rot3(m0))
-    q1 = quat_from_rot3(mat_get_rot3(m1))
-    qt = quat_slerp(q0, q1, t)
-    rt = rot3_from_quat(qt)
-
-    out = mat_identity()
-    mat_set_rot3(out, rt)
-    mat_set_translation(out, tt)
-    return out
-
-
-# Data structures
-
-
-@dataclass
-class Part:
-    """Rig part."""
-
-    referent: str
-    name: str
-    size: tuple[float, float, float]
-    cframe: FloatArray
-    mesh_data: MeshData | None = None
-
-
-@dataclass
-class Motor6D:
-    """Motor joint connecting two parts."""
-
-    name: str
-    part0_ref: str
-    part1_ref: str
-    c0: FloatArray
-    c1: FloatArray
-    c1_inv: FloatArray = field(init=False)  # Cached inverse of c1
-
-    def __post_init__(self) -> None:
-        """Cache the inverse of c1 for performance."""
-        self.c1_inv = mat_inv(self.c1)
-
-
-@dataclass
-class Keyframe:
-    """Animation keyframe."""
-
-    time: float
-    pose_by_part_name: dict[str, FloatArray]
-
-
-# XML parsing helpers
-
-
-def _text(elem: ET.Element | None, default: str = '') -> str:
-    """Get text from XML element."""
-    return elem.text if elem is not None and elem.text is not None else default
-
-
-def find_prop(props: ET.Element, tag: str, names: list[str]) -> ET.Element | None:
-    """Find property element by tag and name."""
-    for n in names:
-        e = props.find(f"{tag}[@name='{n}']")
-        if e is not None:
-            return e
-    for child in props:
-        if child.tag != tag:
-            continue
-        nm = child.attrib.get('name', '')
-        for n in names:
-            if nm.lower() == n.lower():
-                return child
-    return None
-
-
-def parse_vector3(elem: ET.Element) -> tuple[float, float, float]:
-    """Parse Vector3 from XML."""
-    return (
-        float(_text(elem.find('X'), '0')),
-        float(_text(elem.find('Y'), '0')),
-        float(_text(elem.find('Z'), '0')),
-    )
-
-
-def parse_cframe(elem: ET.Element) -> tuple[tuple[float, float, float], list[float]]:
-    """Parse CFrame from XML."""
-    x = float(_text(elem.find('X'), '0'))
-    y = float(_text(elem.find('Y'), '0'))
-    z = float(_text(elem.find('Z'), '0'))
-    r: list[float] = []
-    for k in ('R00', 'R01', 'R02', 'R10', 'R11', 'R12', 'R20', 'R21', 'R22'):
-        if k in {'R00', 'R11', 'R22'}:
-            r.append(float(_text(elem.find(k), '1')))
-        else:
-            r.append(float(_text(elem.find(k), '0')))
-    return (x, y, z), r
-
-
-# Rig and animation loading
-
-
-def load_rig(rig_path: str) -> tuple[dict[str, Part], list[Motor6D]]:
-    """Load rig from XML file."""
-    tree = DefusedElementTree.parse(rig_path)
-    root = cast('ET.Element', tree.getroot())
-
-    parts: dict[str, Part] = {}
-    motors: list[Motor6D] = []
-
-    for item in root.iter('Item'):
-        cls = item.attrib.get('class', '')
-        ref = item.attrib.get('referent', '')
-        props = item.find('Properties')
-        if props is None:
-            continue
-
-        size_elem = find_prop(props, 'Vector3', ['size', 'Size', 'InitialSize'])
-        cf_elem = find_prop(props, 'CoordinateFrame', ['CFrame']) or find_prop(
-            props, 'CFrame', ['CFrame']
-        )
-
-        if size_elem is not None and cf_elem is not None:
-            name = _text(find_prop(props, 'string', ['Name']), cls)
-            size = parse_vector3(size_elem)
-            pos, r = parse_cframe(cf_elem)
-            parts[ref] = Part(ref, name, size, mat_from_cframe(pos, r))
-
-        if cls == 'Motor6D':
-            name = _text(find_prop(props, 'string', ['Name']))
-            p0 = find_prop(props, 'Ref', ['Part0'])
-            p1 = find_prop(props, 'Ref', ['Part1'])
-            c0e = find_prop(props, 'CoordinateFrame', ['C0']) or find_prop(props, 'CFrame', ['C0'])
-            c1e = find_prop(props, 'CoordinateFrame', ['C1']) or find_prop(props, 'CFrame', ['C1'])
-            if p0 is None or p1 is None or c0e is None or c1e is None:
-                continue
-
-            pos0, r0 = parse_cframe(c0e)
-            pos1, r1 = parse_cframe(c1e)
-
-            motors.append(
-                Motor6D(
-                    name=name,
-                    part0_ref=_text(p0),
-                    part1_ref=_text(p1),
-                    c0=mat_from_cframe(pos0, r0),
-                    c1=mat_from_cframe(pos1, r1),
-                )
-            )
-
-    return parts, motors
-
-
-def load_animation_data(anim_data: bytes) -> list[Keyframe]:
-    """Read an animation's keyframes, with each pose as a transform matrix."""
-    return [
-        Keyframe(
-            keyframe.time,
-            {
-                name: mat_from_cframe(
-                    (frame.position.x, frame.position.y, frame.position.z),
-                    frame.components()[3:],
-                )
-                for name, frame in keyframe.poses.items()
-            },
-        )
-        for keyframe in animation.keyframes(anim_data)
-    ]
-
-
-def sample_keyframes(keys: list[Keyframe], t: float) -> tuple[Keyframe, Keyframe, float]:
-    """Sample animation at time t, returning interpolation data."""
-    if not keys:
-        return Keyframe(0, {}), Keyframe(0, {}), 0.0
-    if t <= keys[0].time:
-        return keys[0], keys[0], 0.0
-    if t >= keys[-1].time:
-        return keys[-1], keys[-1], 0.0
-    for i in range(len(keys) - 1):
-        a, b = keys[i], keys[i + 1]
-        if a.time <= t <= b.time:
-            span = (b.time - a.time) or 1e-6
-            return a, b, (t - a.time) / span
-    return keys[-1], keys[-1], 0.0
-
-
-def pick_root_ref(parts: dict[str, Part]) -> str:
-    """Pick the root part reference."""
-    preferred = ('HumanoidRootPart', 'LowerTorso', 'Torso', 'UpperTorso', 'Head')
-    for want in preferred:
-        for ref, p in parts.items():
-            if p.name == want:
-                return ref
-    return next(iter(parts.keys()))
-
-
-def detect_rig_type(parts: dict[str, Part]) -> str:
-    """Detect if rig is R6 or R15."""
-    names = {p.name for p in parts.values()}
-    if 'Torso' in names and 'UpperTorso' not in names:
-        return 'R6'
-    return 'R15'
-
-
-# Mesh loading
-
-
-def _parse_obj_mesh(path: Path) -> MeshData:
-    vertices: list[list[float]] = []
-    normals: list[list[float]] = []
-    faces: list[MeshFace] = []
-
-    with path.open(encoding='utf-8') as f:
-        for line in f:
-            parts = line.strip().split()
-            if not parts:
-                continue
-            if parts[0] == 'v':
-                vertices.append([float(parts[1]), float(parts[2]), float(parts[3])])
-            elif parts[0] == 'vn':
-                normals.append([float(parts[1]), float(parts[2]), float(parts[3])])
-            elif parts[0] == 'f':
-                face_verts: list[int] = []
-                face_norms: list[int] = []
-                for vertex_str in parts[1:]:
-                    indices = vertex_str.split('/')
-                    face_verts.append(int(indices[0]) - 1)
-                    if len(indices) >= 3 and indices[2]:
-                        face_norms.append(int(indices[2]) - 1)
-                faces.append({'v': face_verts, 'n': face_norms or None})
-
-    return {
-        'vertices': np.array(vertices, dtype=np.float32),
-        'normals': np.array(normals, dtype=np.float32) if normals else None,
-        'faces': faces,
-    }
-
-
-def load_obj_mesh(mesh_path: str | Path) -> MeshData | None:
-    """Load OBJ mesh file."""
-    path = Path(mesh_path)
-    if not path.exists():
-        return None
-    try:
-        mesh = _parse_obj_mesh(path)
-    except (OSError, UnicodeError, ValueError, IndexError) as e:
-        log_buffer.log('AnimationViewer', f'Error loading mesh {path}: {e}')
-        return None
-    else:
-        return mesh
-
-
-def create_cube_mesh(sx: float, sy: float, sz: float) -> MeshData:
-    """Create a simple cube mesh."""
-    hx, hy, hz = sx / 2, sy / 2, sz / 2
-    vertices = np.array(
-        [
-            [-hx, -hy, -hz],
-            [hx, -hy, -hz],
-            [hx, hy, -hz],
-            [-hx, hy, -hz],
-            [-hx, -hy, hz],
-            [hx, -hy, hz],
-            [hx, hy, hz],
-            [-hx, hy, hz],
-        ],
-        dtype=np.float32,
-    )
-
-    # Face normals
-    normals = np.array(
-        [[0, 0, -1], [0, 0, 1], [0, -1, 0], [0, 1, 0], [-1, 0, 0], [1, 0, 0]],
-        dtype=np.float32,
-    )
-
-    faces: list[MeshFace] = [
-        {'v': [0, 1, 2, 3], 'n': [0, 0, 0, 0]},  # Front
-        {'v': [5, 4, 7, 6], 'n': [1, 1, 1, 1]},  # Back
-        {'v': [0, 1, 5, 4], 'n': [2, 2, 2, 2]},  # Bottom
-        {'v': [3, 2, 6, 7], 'n': [3, 3, 3, 3]},  # Top
-        {'v': [0, 3, 7, 4], 'n': [4, 4, 4, 4]},  # Left
-        {'v': [1, 2, 6, 5], 'n': [5, 5, 5, 5]},  # Right
-    ]
-    return {'vertices': vertices, 'normals': normals, 'faces': faces}
+# Rig assets
 
 
 def get_animpreview_dir() -> Path:
@@ -548,9 +106,40 @@ def get_mesh_dir() -> Path:
     return get_animpreview_dir() / 'R15AndR6Parts'
 
 
-def get_rig_path(rig_type: str) -> Path:
+def get_rig_path(rig: Rig) -> Path:
     """Get the rig file path."""
-    return get_animpreview_dir() / f'{rig_type}RIG.rbxmx'
+    return get_animpreview_dir() / f'{rig}RIG.rbxmx'
+
+
+def find_part_mesh(rig: Rig, part_name: str) -> Path | None:
+    """Find the OBJ the rig assets hold for a part, if there is one.
+
+    R6 files keep the spaces in part names, so ``Left Arm`` is
+    ``R6Left Arm.obj``; otherwise the first file whose name contains the part's
+    name, ignoring case and spaces, is used.
+    """
+    mesh_dir = get_mesh_dir()
+    for name in (part_name, part_name.replace('_', ' ')):
+        path = mesh_dir / f'{rig}{name}.obj'
+        if path.exists():
+            return path
+    wanted = part_name.lower().replace(' ', '')
+    for path in mesh_dir.glob(f'{rig}*.obj'):
+        if wanted in path.stem.lower().replace(' ', ''):
+            return path
+    return None
+
+
+def part_geometry(rig: Rig, part: animation.RigPart) -> mesh.Geometry:
+    """Load a part's mesh from the rig assets, or a box of its size without one."""
+    path = find_part_mesh(rig, part.name) if rig != Rig.UNKNOWN else None
+    if path is not None:
+        try:
+            return mesh.Geometry.from_obj(path)
+        except (OSError, mesh.MeshError) as exc:
+            log_buffer.log('AnimationViewer', f'Error loading mesh {path}: {exc}')
+    size = part.size
+    return mesh.Geometry.cuboid((size[0], size[1], size[2]))
 
 
 def _delete_display_list_ids(display_lists: tuple[int, ...]) -> None:
@@ -570,19 +159,10 @@ class AnimationGLWidget(OffscreenOpenGLWidget):
         # Keep the animation renderer on the same offscreen-raster path as OBJ
         # previews so Windows never has to present a native OpenGL child surface.
         super().__init__(parent)
-        self.parts: dict[str, Part] = {}
-        self.motors: list[Motor6D] = []
-        self.keyframes: list[Keyframe] = []
+        # The animation on its rig, and each part's mesh in the same order
+        self.playback: animation.Playback | None = None
+        self.part_geometries: list[mesh.Geometry] = []
         self.current_time = 0.0
-        self.duration = 0.0
-
-        # Root tracking
-        self.root_ref: PartRef | None = None
-        self.root_name: str = ''
-        self.base_root_world: FloatArray | None = None
-
-        # World transforms for each part
-        self.world_transforms: dict[PartRef, FloatArray] = {}
 
         # Camera
         self.rotation_x = 20
@@ -591,11 +171,8 @@ class AnimationGLWidget(OffscreenOpenGLWidget):
         self.camera_target = (0, 2, 0)
         self.last_pos: QPoint | None = None
 
-        # Rig type
-        self.rig_type = 'R15'
-
-        # Display lists for mesh caching (major performance boost)
-        self.display_lists: dict[PartRef, int] = {}
+        # Display lists for mesh caching, by part index (major performance boost)
+        self.display_lists: dict[int, int] = {}
         self.grid_display_list: int = 0
         self._gl_context_logged = False
         self._paint_error_logged = False
@@ -644,33 +221,16 @@ class AnimationGLWidget(OffscreenOpenGLWidget):
             refresh = 60.0
         return max(1, round(1000.0 / refresh))
 
-    def _create_placeholder_rig(
-        self, pose_names: set[str]
-    ) -> tuple[dict[str, Part], list[Motor6D]]:
-        """Create placeholder rig with simple cubes for unsupported animation types."""
-        parts: dict[str, Part] = {}
-        motors: list[Motor6D] = []
+    @property
+    def duration(self) -> float:
+        """The animation's length in seconds, or 0 without one."""
+        return self.playback.duration if self.playback is not None else 0.0
 
-        # Create a cube for each unique part in the animation
-        for idx, part_name in enumerate(sorted(pose_names)):
-            # Create part with a small cube
-            part = Part(
-                referent=str(idx),
-                name=part_name,
-                size=(0.5, 0.5, 0.5),
-                cframe=np.eye(4, dtype=np.float32),
-            )
-            # Create a simple cube mesh
-            part.mesh_data = create_cube_mesh(0.5, 0.5, 0.5)
-            parts[str(idx)] = part
-
-            # Position blocks in a grid
-            grid_x = idx % 5
-            grid_z = idx // 5
-            part.cframe[0, 3] = grid_x * 1.5 - 3.0  # x offset
-            part.cframe[2, 3] = grid_z * 1.5  # z offset
-
-        return parts, motors
+    def clear_animation(self) -> None:
+        """Forget the animation and its rig."""
+        self.playback = None
+        self.part_geometries = []
+        self.current_time = 0.0
 
     def load_animation_data(self, anim_data: bytes) -> bool:
         """Load animation from raw bytes and setup rig."""
@@ -682,12 +242,17 @@ class AnimationGLWidget(OffscreenOpenGLWidget):
         )
 
     def _load_animation_data_impl(self, anim_data: bytes) -> bool:
-        """Parse animation data and configure the matching rig."""
-        # Parse animation (handles both XML and binary RBXM)
-        self.keyframes = load_animation_data(anim_data)
-        if not self.keyframes:
-            log_buffer.log('AnimationViewer', 'No keyframes found in animation data')
+        """Pose the animation on the rig it moves, or on loose blocks for any other."""
+        rigs = {rig: path for rig in (Rig.R6, Rig.R15) if (path := get_rig_path(rig)).exists()}
+        try:
+            playback = animation.Playback.read(anim_data, rigs=rigs)
+        except animation.AnimationError as exc:
+            log_buffer.log('AnimationViewer', f'Could not play animation: {exc}')
             return False
+        if playback.rig == Rig.UNKNOWN:
+            log_buffer.log(
+                'AnimationViewer', 'Unsupported animation rig type, using placeholder blocks'
+            )
 
         # Retain angles between meshes, but cleanly exit FPS mode & reset distance
         if self.camera_mode == 'fps':
@@ -696,80 +261,10 @@ class AnimationGLWidget(OffscreenOpenGLWidget):
             self.rotation_y = self.cam_yaw
         self.zoom = 20.0
 
-        self.duration = max(kf.time for kf in self.keyframes) if self.keyframes else 0
-
-        # Detect rig type from animation pose names
-        all_pose_names: set[str] = set()
-        for kf in self.keyframes:
-            all_pose_names.update(kf.pose_by_part_name.keys())
-
-        # R6 uses Torso, R15 uses UpperTorso/LowerTorso
-        if 'Torso' in all_pose_names and 'UpperTorso' not in all_pose_names:
-            self.rig_type = 'R6'
-        elif 'UpperTorso' in all_pose_names or 'LowerTorso' in all_pose_names:
-            self.rig_type = 'R15'
-        else:
-            # Unsupported rig type - use placeholder blocks
-            log_buffer.log(
-                'AnimationViewer',
-                'Unsupported animation rig type, using placeholder blocks',
-            )
-            self.rig_type = 'PLACEHOLDER'
-            placeholder_parts, placeholder_motors = self._create_placeholder_rig(all_pose_names)
-            self.parts = placeholder_parts
-            self.motors = placeholder_motors
-            self.duration = max(kf.time for kf in self.keyframes) if self.keyframes else 0
-            self.root_ref = next(iter(placeholder_parts), '0')
-            self.root_name = placeholder_parts[self.root_ref].name if placeholder_parts else 'Root'
-            self.base_root_world = (
-                placeholder_parts[self.root_ref].cframe.copy() if placeholder_parts else np.eye(4)
-            )
-            self.current_time = 0
-            self.update()
-            return True
-
-        # Load rig
-        rig_path = get_rig_path(self.rig_type)
-        if not rig_path.exists():
-            log_buffer.log('AnimationViewer', f'Rig file not found: {rig_path}')
-            return False
-
-        rig_parts, rig_motors = load_rig(str(rig_path))
-        self.parts = rig_parts
-        self.motors = rig_motors
-        if not rig_parts:
-            log_buffer.log('AnimationViewer', 'No parts found in rig')
-            return False
-
-        # Load meshes
-        mesh_dir = get_mesh_dir()
-        for part in rig_parts.values():
-            # Try exact name first
-            mesh_path = mesh_dir / f'{self.rig_type}{part.name}.obj'
-            mesh = load_obj_mesh(str(mesh_path))
-            if mesh is None:
-                # R6 parts have spaces (e.g., "Left Arm" -> "R6Left Arm.obj")
-                mesh_path = mesh_dir / f'{self.rig_type}{part.name.replace("_", " ")}.obj'
-                mesh = load_obj_mesh(str(mesh_path))
-            if mesh is None:
-                # Try without any prefix manipulation
-                for file in mesh_dir.glob(f'{self.rig_type}*.obj'):
-                    if part.name.lower().replace(' ', '') in file.stem.lower().replace(' ', ''):
-                        mesh = load_obj_mesh(str(file))
-                        if mesh:
-                            break
-            if mesh is None:
-                mesh = create_cube_mesh(*part.size)
-            part.mesh_data = mesh
-
-        # Setup root
-        self.root_ref = pick_root_ref(rig_parts)
-        self.root_name = rig_parts[self.root_ref].name
-        self.base_root_world = rig_parts[self.root_ref].cframe.copy()
-
+        self.playback = playback
+        self.part_geometries = [part_geometry(playback.rig, part) for part in playback.parts]
         self.current_time = 0
         self.update()
-
         return True
 
     @staticmethod
@@ -938,38 +433,26 @@ class AnimationGLWidget(OffscreenOpenGLWidget):
             GL.glRotatef(self.cam_yaw, 0.0, 1.0, 0.0)
             GL.glTranslatef(-self.cam_pos[0], -self.cam_pos[1], -self.cam_pos[2])
 
-        # Update world transforms
-        self._update_world_transforms()
+        # Place every part at the current moment, then draw its cached mesh
+        if self.playback is not None:
+            transforms = np.frombuffer(
+                self.playback.transforms(self.current_time), dtype=np.float32
+            ).reshape(-1, 16)
+            for index, part in enumerate(self.playback.parts):
+                GL.glPushMatrix()
+                GL.glMultMatrixf(transforms[index])
 
-        # Render parts using cached display lists
-        for ref, part in self.parts.items():
-            if not part.mesh_data:
-                continue
+                # The root part is drawn as a translucent red marker
+                if part.name.lower() == 'humanoidrootpart':
+                    GL.glColor4f(1.0, 0.2, 0.2, 0.5)
+                    GL.glEnable(GL.GL_BLEND)
+                    GL.glBlendFunc(GL.GL_SRC_ALPHA, GL.GL_ONE_MINUS_SRC_ALPHA)
+                else:
+                    GL.glColor3f(0.82, 0.82, 0.84)
+                    GL.glDisable(GL.GL_BLEND)
 
-            world_mat = self.world_transforms.get(ref)
-            if world_mat is None:
-                world_mat = part.cframe
-
-            GL.glPushMatrix()
-
-            # Apply world transform (transpose for OpenGL column-major)
-            gl_mat = world_mat.T.flatten().tolist()
-            GL.glMultMatrixf(gl_mat)
-
-            # Color based on part
-            if part.name.lower() == 'humanoidrootpart':
-                GL.glColor4f(1.0, 0.2, 0.2, 0.5)
-                GL.glEnable(GL.GL_BLEND)
-                GL.glBlendFunc(GL.GL_SRC_ALPHA, GL.GL_ONE_MINUS_SRC_ALPHA)
-            else:
-                GL.glColor3f(0.82, 0.82, 0.84)
-                GL.glDisable(GL.GL_BLEND)
-
-            # Use display list for fast rendering
-            dl = self._get_or_compile_display_list(ref, part.mesh_data)
-            GL.glCallList(dl)
-
-            GL.glPopMatrix()
+                GL.glCallList(self._display_list(index))
+                GL.glPopMatrix()
 
         if self.show_grid:
             self._draw_grid()
@@ -1015,133 +498,28 @@ class AnimationGLWidget(OffscreenOpenGLWidget):
                 GL.glClearColor(0.08, 0.08, 0.10, 1.0)
                 GL.glClear(GL.GL_COLOR_BUFFER_BIT | GL.GL_DEPTH_BUFFER_BIT)
 
-    def _update_world_transforms(self) -> None:
-        """Update world transforms for all parts based on current animation frame."""
-        if not self.keyframes or self.root_ref is None:
-            return
+    def _display_list(self, index: int) -> int:
+        """Get a part's cached display list, compiling it on first use."""
+        if index not in self.display_lists:
+            display_list = GL.glGenLists(1)
+            GL.glNewList(display_list, GL.GL_COMPILE)
 
-        # Handle placeholder rigs (no hierarchy, just animate blocks independently)
-        if self.rig_type == 'PLACEHOLDER':
-            kf_a, kf_b, alpha = sample_keyframes(self.keyframes, self.current_time)
+            # Client arrays are read once, while the list compiles. Parts take
+            # the color set before the list is called, not their vertex colors
+            geometry = self.part_geometries[index]
+            positions = np.frombuffer(geometry.positions, dtype=np.float32)
+            normals = np.frombuffer(geometry.normals, dtype=np.float32)
+            GL.glEnableClientState(GL.GL_VERTEX_ARRAY)
+            GL.glEnableClientState(GL.GL_NORMAL_ARRAY)
+            GL.glVertexPointer(3, GL.GL_FLOAT, 0, positions)
+            GL.glNormalPointer(GL.GL_FLOAT, 0, normals)
+            GL.glDrawArrays(GL.GL_TRIANGLES, 0, geometry.triangle_count * 3)
+            GL.glDisableClientState(GL.GL_NORMAL_ARRAY)
+            GL.glDisableClientState(GL.GL_VERTEX_ARRAY)
 
-            # Interpolate poses
-            pose: dict[str, FloatArray] = {}
-            all_names = set(kf_a.pose_by_part_name.keys()) | set(kf_b.pose_by_part_name.keys())
-            ident = mat_identity()
-
-            for name in all_names:
-                a = kf_a.pose_by_part_name.get(name)
-                b = kf_b.pose_by_part_name.get(name)
-                if a is None:
-                    pose[name] = b if b is not None else ident
-                elif b is None:
-                    pose[name] = a
-                else:
-                    pose[name] = matrix_trs_lerp(a, b, alpha)
-
-            # Apply pose to each part independently (no hierarchy)
-            world: dict[PartRef, FloatArray] = {}
-            for ref, part in self.parts.items():
-                part_pose = pose.get(part.name, ident)
-                world[ref] = mat_mul(part.cframe, part_pose)
-
-            self.world_transforms = world
-            return
-
-        # Sample keyframes
-        kf_a, kf_b, alpha = sample_keyframes(self.keyframes, self.current_time)
-
-        # Interpolate poses
-        pose: dict[str, FloatArray] = {}
-        all_names = set(kf_a.pose_by_part_name.keys()) | set(kf_b.pose_by_part_name.keys())
-        ident = mat_identity()
-
-        for name in all_names:
-            a = kf_a.pose_by_part_name.get(name)
-            b = kf_b.pose_by_part_name.get(name)
-            if a is None:
-                pose[name] = b if b is not None else ident
-            elif b is None:
-                pose[name] = a
-            else:
-                pose[name] = matrix_trs_lerp(a, b, alpha)
-
-        # Start with root
-        root_pose = pose.get(self.root_name, ident)
-        world: dict[PartRef, FloatArray] = {}
-        if self.base_root_world is not None:
-            world[self.root_ref] = mat_mul(self.base_root_world, root_pose)
-        else:
-            world[self.root_ref] = root_pose
-
-        # Propagate through motor hierarchy (limited passes)
-        rig_parts = self.parts
-        motors = self.motors
-        num_motors = len(motors)
-        max_passes = min(num_motors + 2, 15)  # Limit iterations
-
-        for _ in range(max_passes):
-            changed = False
-            for motor in motors:
-                if motor.part0_ref not in world:
-                    continue
-                if motor.part1_ref in world:
-                    continue  # Already computed
-                child = rig_parts.get(motor.part1_ref)
-                if child is None:
-                    continue
-
-                # Get child pose transform
-                transform = pose.get(child.name, ident)
-
-                # Calculate world transform: parent_world * C0 * pose * inv(C1)
-                # Use cached c1_inv for performance
-                part1_world = mat_mul(
-                    mat_mul(mat_mul(world[motor.part0_ref], motor.c0), transform),
-                    motor.c1_inv,
-                )
-
-                world[motor.part1_ref] = part1_world
-                changed = True
-
-            if not changed:
-                break
-
-        self.world_transforms = world
-
-    def _compile_mesh_display_list(self, _part_ref: PartRef, mesh_data: MeshData) -> int:
-        """Compile mesh into a display list for fast rendering."""
-        dl = GL.glGenLists(1)
-        GL.glNewList(dl, GL.GL_COMPILE)
-
-        vertices = mesh_data['vertices']
-        normals = mesh_data.get('normals')
-        faces = mesh_data['faces']
-
-        for face in faces:
-            v_indices = face['v']
-            n_indices = face.get('n')
-
-            GL.glBegin(GL.GL_POLYGON)
-            for i, v_idx in enumerate(v_indices):
-                if 0 <= v_idx < len(vertices):
-                    if normals is not None and n_indices and i < len(n_indices):
-                        n_idx = n_indices[i]
-                        if 0 <= n_idx < len(normals):
-                            n = normals[n_idx]
-                            GL.glNormal3f(n[0], n[1], n[2])
-                    v = vertices[v_idx]
-                    GL.glVertex3f(v[0], v[1], v[2])
-            GL.glEnd()
-
-        GL.glEndList()
-        return dl
-
-    def _get_or_compile_display_list(self, part_ref: PartRef, mesh_data: MeshData) -> int:
-        """Get cached display list or compile a new one."""
-        if part_ref not in self.display_lists:
-            self.display_lists[part_ref] = self._compile_mesh_display_list(part_ref, mesh_data)
-        return self.display_lists[part_ref]
+            GL.glEndList()
+            self.display_lists[index] = display_list
+        return self.display_lists[index]
 
     def release_display_lists(self, make_current: bool = True) -> None:
         """Delete cached mesh display lists while their OpenGL context is current."""
@@ -1699,12 +1077,7 @@ class AnimationViewerPanel(QWidget):
         self.play_pause_btn.setEnabled(False)
         self.time_slider.setEnabled(False)
         self.time_slider.setValue(0)
-        self.gl_widget.parts = {}
-        self.gl_widget.motors = []
-        self.gl_widget.keyframes = []
-        self.gl_widget.current_time = 0
-        self.gl_widget.duration = 0
-        self.gl_widget.world_transforms = {}
+        self.gl_widget.clear_animation()
         self.gl_widget.release_display_lists()
         self.gl_widget.update()
 

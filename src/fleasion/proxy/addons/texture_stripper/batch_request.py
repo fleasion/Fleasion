@@ -338,7 +338,7 @@ class BatchRequest:
             composite,
             is_solidmodel=is_solidmodel,
             is_texpack=True,
-            source_key=f'ORM[{", ".join(sorted(channels))}]',
+            source_key=f'ORM[{", ".join(sorted(map(str, channels)))}]',
             map_index=2,
         )
         self.modified = True

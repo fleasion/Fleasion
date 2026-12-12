@@ -13,6 +13,11 @@ use super::{RgbaImage, TextureError};
 /// Roblox's captures fit a value very close to 1
 pub const DEFAULT_ROUGHNESS_VARIANCE_SCALE: f32 = 1.0;
 
+/// Names the way [`mip_chain`] filters an ORM texture. It changes whenever
+/// the bytes written for the same inputs would, so caches of composites can
+/// be keyed on it
+pub const ORM_MIPS_VERSION: &[u8] = b"orm-mips-v2-normal-variance";
+
 /// A plane of unit vectors, one per pixel, as separate x, y and z planes
 struct Normals {
     components: [Vec<f32>; 3],

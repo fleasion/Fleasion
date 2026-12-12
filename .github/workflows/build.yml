@@ -213,6 +213,7 @@ jobs:
             'fleasion.cache.animation_viewer',
             'libfleasion',
             'libfleasion.animation',
+            'libfleasion.asset',
             'libfleasion.compression',
             'libfleasion.csg',
             'libfleasion.keyscan',
@@ -301,6 +302,7 @@ jobs:
             fleasion.utils.qt.diagnostics \
             libfleasion \
             libfleasion.animation \
+            libfleasion.asset \
             libfleasion.compression \
             libfleasion.csg \
             libfleasion.keyscan \

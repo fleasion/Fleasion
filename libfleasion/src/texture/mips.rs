@@ -10,24 +10,10 @@ use std::fmt;
 use std::path::Path;
 use std::str::FromStr;
 
-#[cfg(feature = "python")]
-use pyo3::prelude::*;
-
 use super::resample::{Filter, resize_f32};
 use super::{RgbaImage, TextureError};
 
 /// How a texture's mips are filtered
-#[cfg_attr(
-    feature = "python",
-    pyclass(
-        module = "libfleasion.texture",
-        frozen,
-        eq,
-        hash,
-        from_py_object,
-        rename_all = "UPPERCASE"
-    )
-)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum MipmapMode {
     /// Color: RGB in gamma-2 linear space, bilinear; alpha linear
@@ -41,6 +27,9 @@ pub enum MipmapMode {
 }
 
 impl MipmapMode {
+    /// Every mode
+    pub const ALL: [Self; 3] = [Self::Color, Self::Linear, Self::Normal];
+
     /// The mode a texture's path or name calls for: normal maps by
     /// `normal`, linear data by its material names, color otherwise
     pub fn for_texture_name(name: impl AsRef<Path>) -> Self {

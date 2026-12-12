@@ -8,7 +8,6 @@ import pytest
 from libfleasion import animation, rbx
 
 from fleasion.cache import cache_manager as cache_manager_module
-from fleasion.cache.animation_viewer import load_animation_data
 from fleasion.cache.roblox_document import export_roblox_document
 
 
@@ -46,11 +45,11 @@ def _sparse_weight_animation() -> bytes:
 
 
 def test_zero_weight_pose_does_not_interrupt_sparse_body_track() -> None:
-    keys = load_animation_data(_sparse_weight_animation())
+    keys = animation.keyframes(_sparse_weight_animation())
 
     assert len(keys) == 3
-    assert np.isclose(keys[1].pose_by_part_name['UpperTorso'][0, 3], 2.0)
-    assert np.isclose(keys[1].pose_by_part_name['FaceBone'][0, 3], 2.0)
+    assert np.isclose(keys[1].poses['UpperTorso'].position.x, 2.0)
+    assert np.isclose(keys[1].poses['FaceBone'].position.x, 2.0)
 
 
 def test_curve_animation_export_preserves_sparse_track() -> None:

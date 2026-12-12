@@ -14,6 +14,8 @@ from pathlib import Path
 from threading import Lock
 from typing import TYPE_CHECKING, Final
 
+lazy from libfleasion.asset import classify
+
 from fleasion.config.manager import ANIMATION_TYPE_KEYS
 from fleasion.proxy.assets.texpack_slots import normalize_asset_id
 from fleasion.utils import APP_CACHE_DIR, format_count, log_buffer
@@ -21,7 +23,6 @@ from fleasion.utils.animation.rig import VIRTUAL_ANIMATION_RIGS
 from fleasion.utils.roblox.asset_types import ASSET_TYPE_IDS_BY_NAME, ASSET_TYPES
 
 from . import scraper as scraper_api
-from .animations import looks_like_animation, read_replacement_prefix
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping
@@ -402,7 +403,7 @@ class ReplacementPrecheck:
         """Local replacement files that are animations, for rig pre-conversion.
 
         A file counts by its rule key, its extension, its asset type from the
-        economy API or, last, its first bytes.
+        economy API or, last, being a Roblox document at all.
         """
         paths: dict[str, None] = {}
         for key, path_value in self._replacements()[3].items():
@@ -423,7 +424,7 @@ class ReplacementPrecheck:
             ):
                 paths[local_path] = None
                 continue
-            head = read_replacement_prefix(Path(local_path), 64)
-            if head is not None and looks_like_animation(head):
+            # Any document may be an animation; rig detection weeds out the rest
+            if classify(Path(local_path)).is_document:
                 paths[local_path] = None
         return list(paths)

@@ -53,6 +53,9 @@ struct ObjBuilder {
     uvs: Vec<[f64; 2]>,
     /// The vertex each distinct corner has become
     vertices: HashMap<Corner, u32>,
+    /// Whether each vertex's corner named a normal, rather than facing up
+    /// for want of one
+    has_normal: Vec<bool>,
     /// The vertices and triangles so far
     mesh: Mesh,
 }
@@ -91,6 +94,7 @@ impl ObjBuilder {
 
         // A corner without a normal faces up, and one without texture
         // coordinates sits at the origin
+        let named_normal = normal.is_some();
         let corner = Corner {
             position,
             uv,
@@ -107,6 +111,7 @@ impl ObjBuilder {
                 color,
                 tangent: [0; 4],
             });
+            self.has_normal.push(named_normal);
             return self.mesh.vertices.len() as u32 - 1;
         });
         return Some(*vertex);
@@ -129,31 +134,39 @@ impl ObjBuilder {
     }
 }
 
+/// The mesh in OBJ text or an OBJ file, and whether each of its vertices
+/// came from a corner that named a normal. Comments, groups, materials and
+/// other records this module has no use for are skipped
+pub(super) fn read_obj<'a>(text: impl Into<TextSource<'a>>) -> Result<(Mesh, Vec<bool>)> {
+    let text = text.into().read()?;
+    let mut builder = ObjBuilder::default();
+    let mut fields = Vec::new();
+    for (line_index, line) in text.lines().enumerate() {
+        let error = || MeshError::Obj(line_index + 1);
+        let content = line.split_once('#').map_or(line, |(content, _)| content);
+        let mut parts = content.split_ascii_whitespace();
+        let Some(kind) = parts.next() else {
+            continue;
+        };
+        fields.clear();
+        fields.extend(parts);
+        match kind {
+            "v" => builder.add_position(&fields).ok_or_else(error)?,
+            "vn" => builder.normals.push(numbers(&fields).ok_or_else(error)?),
+            "vt" => builder.uvs.push(numbers(&fields).ok_or_else(error)?),
+            "f" if fields.len() >= 3 => builder.add_face(&fields).ok_or_else(error)?,
+            _ => {}
+        }
+    }
+    return Ok((builder.mesh, builder.has_normal));
+}
+
 impl Mesh {
     /// The geometry in OBJ text or an OBJ file. Comments, groups, materials
-    /// and other records this module has no use for are skipped
+    /// and other records this module has no use for are skipped. A corner
+    /// without a normal faces up
     pub fn from_obj<'a>(text: impl Into<TextSource<'a>>) -> Result<Self> {
-        let text = text.into().read()?;
-        let mut builder = ObjBuilder::default();
-        let mut fields = Vec::new();
-        for (line_index, line) in text.lines().enumerate() {
-            let error = || MeshError::Obj(line_index + 1);
-            let content = line.split_once('#').map_or(line, |(content, _)| content);
-            let mut parts = content.split_ascii_whitespace();
-            let Some(kind) = parts.next() else {
-                continue;
-            };
-            fields.clear();
-            fields.extend(parts);
-            match kind {
-                "v" => builder.add_position(&fields).ok_or_else(error)?,
-                "vn" => builder.normals.push(numbers(&fields).ok_or_else(error)?),
-                "vt" => builder.uvs.push(numbers(&fields).ok_or_else(error)?),
-                "f" if fields.len() >= 3 => builder.add_face(&fields).ok_or_else(error)?,
-                _ => {}
-            }
-        }
-        return Ok(builder.mesh);
+        return read_obj(text).map(|(mesh, _)| mesh);
     }
 
     /// The mesh as a FileMesh v2, with 40-byte vertices that keep their

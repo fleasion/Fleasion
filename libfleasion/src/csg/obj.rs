@@ -5,7 +5,11 @@ use std::fmt::Write;
 
 use glam::{DVec2, DVec3};
 
+#[cfg(feature = "python")]
+use pyo3::prelude::*;
+
 use super::{CsgMesh, Invalid, Mesh, Result, Vertex, validate};
+use crate::mesh::{Corner, Geometry};
 use crate::source::TextSource;
 
 /// A CFrame: its translation, then the three rows of its rotation matrix
@@ -64,6 +68,20 @@ pub fn multi_obj(parts: &[Part<'_>], mtl: &str) -> Result<Vec<u8>> {
         out.push('\n');
     }
     return Ok(out.into_bytes());
+}
+
+#[cfg_attr(feature = "python", pymethods)]
+impl CsgMesh {
+    /// The mesh's triangles, as flat arrays ready to draw. Triangles that
+    /// repeat a vertex are left out, as they are from [`CsgMesh::to_obj`]
+    pub fn geometry(&self) -> Geometry {
+        let corners = self.vertices.iter().map(|vertex| Corner {
+            position: vertex.position,
+            normal: Some(vertex.normal),
+            color: vertex.color,
+        });
+        return Geometry::from_corners(corners.collect(), self.indices.as_chunks::<3>().0);
+    }
 }
 
 impl CsgMesh {

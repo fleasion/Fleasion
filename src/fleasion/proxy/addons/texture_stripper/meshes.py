@@ -5,15 +5,13 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from fleasion.utils import format_count, log_buffer
-lazy from fleasion.cache.tools.solidmodel_converter import mesh_intermediary
+lazy from fleasion.cache import conversions
 lazy from libfleasion import csg, rbx
 
 from .boundary import BEST_EFFORT_ERRORS, dynamic_boundary
 
 if TYPE_CHECKING:
     from pathlib import Path
-
-    from fleasion.cache.tools.solidmodel_converter.mesh_intermediary import MeshFormat
 
 
 def inject_obj_into_solidmodel(
@@ -40,11 +38,11 @@ def is_csgmdl_bin(path: Path) -> bool:
         return False
 
 
-def to_obj(path: Path, kind: MeshFormat, context: str) -> Path | None:
+def to_obj(path: Path, context: str) -> Path | None:
     """Log a failed conversion and let the router fall back to the original asset."""
     try:
         with dynamic_boundary:
-            return mesh_intermediary.cached_obj(path, kind)
+            return conversions.obj_intermediary(path)
     except BEST_EFFORT_ERRORS as exc:
-        log_buffer.log('Intermediary', f'{context}: .{kind}->OBJ failed: {exc}')
+        log_buffer.log('Intermediary', f'{context}: {path.name} → OBJ failed: {exc}')
         return None

@@ -1,4 +1,4 @@
-"""Roblox FileMesh: reading every version, writing v2, converting to and from Wavefront OBJ, and exporting skinned meshes as binary glTF.
+"""Roblox FileMesh: reading every version, writing v2, converting to and from Wavefront OBJ, flat triangle arrays for viewers, and exporting skinned meshes as binary glTF.
 
 Every reader takes the data itself or an ``os.PathLike`` such as a
 ``pathlib.Path``, which Rust opens and reads itself, and reads a mesh as
@@ -20,6 +20,7 @@ type _Text = str | bytes | bytearray | PathLike[str]
 
 __all__ = [
     'Bone',
+    'Geometry',
     'Influence',
     'Mesh',
     'MeshError',
@@ -119,6 +120,69 @@ class Mesh:
         """
     @overload
     def to_obj(self, *, out: _Path) -> None: ...
+    def geometry(self) -> Geometry:
+        """Lay the mesh's triangles out as flat arrays, ready to draw."""
+
+@final
+class Geometry:
+    """A mesh as flat arrays of triangle corners, ready for OpenGL.
+
+    Each array holds three corners per triangle and three native-endian
+    ``float32`` values per corner, so ``numpy.frombuffer(geometry.positions,
+    numpy.float32).reshape(-1, 3)`` reads it. A corner takes its vertex's
+    normal, or its triangle's where the vertex has none. Triangles that
+    reference a missing vertex, or repeat one, are left out.
+    """
+
+    @property
+    def positions(self) -> bytes:
+        """Every corner's position, ``x, y, z``."""
+    @property
+    def normals(self) -> bytes:
+        """Every corner's normal, ``x, y, z``, not necessarily of unit length."""
+    @property
+    def colors(self) -> bytes:
+        """Every corner's color, ``r, g, b`` from 0 to 1."""
+    @property
+    def triangle_count(self) -> int:
+        """How many triangles there are."""
+    @property
+    def vertex_count(self) -> int:
+        """How many vertices the source mesh has, used or not."""
+    @staticmethod
+    def read(source: _Source) -> Geometry:
+        """Read the triangles of a FileMesh's highest level of detail.
+
+        Raises
+        ------
+        MeshError
+            If the mesh is malformed or of an unknown version.
+        """
+    @staticmethod
+    def from_obj(text: _Text) -> Geometry:
+        """Read the triangles of OBJ text or an OBJ file.
+
+        Polygons are split into fans, and corners without a ``vn`` reference
+        take their triangle's normal.
+
+        Raises
+        ------
+        MeshError
+            If a record is malformed or references past the end of a table.
+        """
+    @staticmethod
+    def cuboid(size: tuple[float, float, float]) -> Geometry:
+        """Make a white box of `size` centered on the origin, with flat faces."""
+    def normalized(self) -> Geometry:
+        """Frame the geometry as a viewer shows it.
+
+        Returns
+        -------
+        Geometry
+            The geometry moved so the source vertices' mean is at the
+            origin, and scaled to span at most -1 to 1 on every axis.
+        """
+    def __eq__(self, other: object, /) -> bool: ...
 
 @final
 class Bone:

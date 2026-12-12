@@ -1,6 +1,8 @@
 //! What every area's Python bindings share: the input Python passes, as
 //! data or a path, and writing results where Python asks for them
 
+pub(crate) mod enums;
+
 use std::io;
 use std::path::{Path, PathBuf};
 

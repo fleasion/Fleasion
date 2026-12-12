@@ -621,17 +621,18 @@ pub mod rbx {
     #[pymodule_export]
     use super::{
         Axes, BrickColor, CFrame, Color3, Color3uint8, ColorSequence, ColorSequenceKeypoint,
-        CustomPhysicalProperties, DocumentKind, EnumValue, Faces, Font, Format, NumberRange,
-        NumberSequence, NumberSequenceKeypoint, PyContent, PyDocument, PyInstance,
-        PyPhysicalProperties, PyProperty, Ray, Rect, SecurityCapabilities, UDim, UDim2, UniqueId,
-        Vector2, Vector2int16, Vector3, Vector3int16, classify,
+        CustomPhysicalProperties, EnumValue, Faces, Font, NumberRange, NumberSequence,
+        NumberSequenceKeypoint, PyContent, PyDocument, PyInstance, PyPhysicalProperties,
+        PyProperty, Ray, Rect, SecurityCapabilities, UDim, UDim2, UniqueId, Vector2, Vector2int16,
+        Vector3, Vector3int16, classify,
     };
 
     #[pymodule_init]
     fn init(module: &Bound<'_, PyModule>) -> PyResult<()> {
         let py = module.py();
         module.add("RbxError", py.get_type::<super::RbxError>())?;
-        module.add("FORMATS", crate::rbx::Format::ALL)?;
+        crate::python::enums::add::<crate::rbx::DocumentKind>(module)?;
+        crate::python::enums::add::<crate::rbx::Format>(module)?;
         return Ok(());
     }
 }

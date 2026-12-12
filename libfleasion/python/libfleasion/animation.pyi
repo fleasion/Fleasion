@@ -1,4 +1,4 @@
-"""Roblox animations: poses for playback, rig detection, CurveAnimation and KeyframeSequence conversion, and R6 and R15 retargeting.
+"""Roblox animations: poses for playback on a rig, rig detection, CurveAnimation and KeyframeSequence conversion, and R6 and R15 retargeting.
 
 Every function takes a binary or XML document as the data itself or an
 ``os.PathLike`` such as a ``pathlib.Path``, which Rust opens and reads itself,
@@ -8,15 +8,19 @@ except in `detect_rig`, which answers `Rig.UNKNOWN`. Results are XML, and every
 converter can write its result to an ``out`` path instead of returning it.
 """
 
+from collections.abc import Mapping
+from enum import Enum
 from os import PathLike
-from typing import ClassVar, final, overload
+from typing import final, overload
 
 from . import rbx
 
 __all__ = [
     'AnimationError',
     'Keyframe',
+    'Playback',
     'Rig',
+    'RigPart',
     'convert_rig',
     'detect_rig',
     'keyframes',
@@ -31,25 +35,21 @@ type _Source = bytes | bytearray | PathLike[str]
 class AnimationError(ValueError):
     """An animation could not be read or converted."""
 
-@final
-class Rig:
+class Rig(Enum):
     """The avatar rig an animation moves.
 
-    Members compare equal only to themselves and are hashable. ``str(rig)`` is
-    ``'R6'``, ``'R15'`` or ``'unknown'``.
+    Each value, which ``str()`` also gives, is ``'R6'``, ``'R15'`` or
+    ``'unknown'``.
     """
 
-    R6: ClassVar[Rig]
+    R6 = 'R6'
     """The classic six-part rig."""
 
-    R15: ClassVar[Rig]
+    R15 = 'R15'
     """The fifteen-part rig."""
 
-    UNKNOWN: ClassVar[Rig]
+    UNKNOWN = 'unknown'
     """Not a player rig, or the poses could not be read."""
-
-    def __eq__(self, other: object, /) -> bool: ...
-    def __hash__(self) -> int: ...
 
 @final
 class Keyframe:
@@ -61,6 +61,72 @@ class Keyframe:
     @property
     def poses(self) -> dict[str, rbx.CFrame]:
         """The transform of each posed part relative to its joint's rest pose, by part name."""
+
+@final
+class RigPart:
+    """A part of a rig, as playback places it."""
+
+    @property
+    def name(self) -> str:
+        """The part's name, which the animation's poses use."""
+    @property
+    def size(self) -> list[float]:
+        """The part's size in studs."""
+    def __eq__(self, other: object, /) -> bool: ...
+
+@final
+class Playback:
+    """An animation's keyframes on a rig, posing every part at any moment.
+
+    A rig model's parts are its instances with a size and a CFrame, and its
+    Motor6D joints hang each part from another, down from the root part.
+    Poses between keyframes interpolate positions in a line and rotations
+    along the shorter arc.
+    """
+
+    @staticmethod
+    def read(source: _Source, *, rigs: Mapping[Rig, _Source] | None = None) -> Playback:
+        """Play an animation on a model of the rig its poses move.
+
+        Parameters
+        ----------
+        source
+            The animation: a KeyframeSequence or CurveAnimation document.
+        rigs
+            A model document of each rig, R6 or R15. Without one for the
+            animation's rig, each posed part is a loose block instead.
+
+        Raises
+        ------
+        AnimationError
+            If the animation or rig document is malformed, the animation has
+            no keyframes, or the rig document has no parts.
+        """
+    @property
+    def parts(self) -> list[RigPart]:
+        """The rig's parts, in the order `transforms` gives them."""
+    @property
+    def rig(self) -> Rig:
+        """The rig the parts belong to, or `Rig.UNKNOWN` for loose blocks."""
+    @property
+    def duration(self) -> float:
+        """The time of the last keyframe, in seconds."""
+    def transforms(self, time: float) -> bytes:
+        """Place every part at a moment of the animation.
+
+        Parameters
+        ----------
+        time
+            Seconds from the start, clamped to the animation.
+
+        Returns
+        -------
+        bytes
+            Sixteen native-endian ``float32`` values per part, in `parts`
+            order: its world transform as a 4x4 matrix in OpenGL's
+            column-major order, ready for ``glMultMatrixf``. A part no joint
+            reaches from the root stays at rest.
+        """
 
 def keyframes(source: _Source) -> list[Keyframe]:
     """Read the keyframes of every KeyframeSequence and CurveAnimation in a document, for playback.

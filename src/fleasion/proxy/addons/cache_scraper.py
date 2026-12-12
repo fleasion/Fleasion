@@ -7,15 +7,12 @@ everything runs in the same process.
 
 import base64
 import contextlib
-import gzip
 import hashlib
 import http.client
 import logging
 import re
 import socket
 import ssl
-import struct
-import zlib
 from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import suppress
@@ -34,8 +31,7 @@ from typing import (
 )
 from urllib.parse import urlparse
 
-from defusedxml import ElementTree as DefusedElementTree
-from defusedxml.common import DefusedXmlException
+lazy from libfleasion.asset import AssetKind, classify
 
 from fleasion.proxy.assets.delivery import batch_response_locations
 from fleasion.proxy.assets.texpack_slots import (
@@ -50,10 +46,9 @@ from fleasion.utils.formats.json_types import (
     require_object_dict,
     require_object_list,
 )
-from fleasion.utils.formats.zstd import ZstdError, zstd_decompress_frame
 from fleasion.utils.roblox.asset_types import ASSET_TYPE_IDS_BY_NAME
 lazy from fleasion.utils.roblox import auth as roblox_auth
-lazy from libfleasion import texture
+lazy from libfleasion import compression, texture
 
 try:
     import orjson
@@ -158,42 +153,6 @@ class _CreatorPlaceScanState:
     seen: set[int]
 
 
-_TEXPACK_GLOBAL_INDEX_BY_TAG = {
-    'color': 0,
-    'albedo': 0,
-    'diffuse': 0,
-    'basecolor': 0,
-    'normal': 1,
-    'normalmap': 1,
-    'bumpmap': 1,
-    'metalness': 2,
-    'orm': 2,
-    'roughness': 3,
-    'emissive': 4,
-    'emissivemap': 4,
-    'height': 5,
-    'displacement': 5,
-    'heightmap': 5,
-}
-_TEXPACK_CHANNEL_BY_TAG: dict[str, str | None] = {
-    'color': None,
-    'albedo': None,
-    'diffuse': None,
-    'basecolor': None,
-    'normal': None,
-    'normalmap': None,
-    'bumpmap': None,
-    'orm': None,
-    'metalness': 'metalness',
-    'roughness': 'roughness',
-    'emissive': 'emissive',
-    'emissivemap': 'emissive',
-    'height': 'height',
-    'displacement': 'height',
-    'heightmap': 'height',
-}
-
-
 if TYPE_CHECKING:
     from fleasion.cache.cache_manager import (
         CacheManager,
@@ -222,75 +181,6 @@ def creator_game_base_paths(creator_id: int, creator_type: int, limit: int) -> l
             f'/v2/groups/{creator_id}/gamesV2?accessFilter=1&limit={limit}&sortOrder=Asc',
         ]
     return []
-
-
-def _ktx2_kvd_value(data: bytes, requested_key: bytes) -> bytes | None:
-    if len(data) < 80 or data[:12] != b'\xabKTX 20\xbb\r\n\x1a\n':
-        return None
-    try:
-        _dfd_offset, _dfd_length, kvd_offset, kvd_length, _sgd_offset, _sgd_length = (
-            struct.unpack_from('<IIIIQQ', data, 48)
-        )
-    except struct.error:
-        return None
-    if kvd_offset < 80 or kvd_length <= 0 or kvd_offset + kvd_length > len(data):
-        return None
-
-    position = kvd_offset
-    end = kvd_offset + kvd_length
-    while position + 4 <= end:
-        try:
-            entry_length = struct.unpack_from('<I', data, position)[0]
-        except struct.error:
-            break
-        position += 4
-        if entry_length <= 0 or position + entry_length > end:
-            break
-        entry = data[position : position + entry_length]
-        position += entry_length
-        position += (-position) % 4
-        if b'\x00' not in entry:
-            continue
-        key, value = entry.split(b'\x00', 1)
-        if key == requested_key:
-            return value
-    return None
-
-
-def _ktx2_pack_index(data: bytes) -> int | None:
-    """Read Roblox's ``packIndex`` KVD entry from a KTX2 payload when present."""
-    value = _ktx2_kvd_value(data, b'packIndex')
-    if value is None:
-        return None
-    try:
-        return int(value.rstrip(b'\x00').decode('ascii'))
-    except UnicodeDecodeError, ValueError:
-        return None
-
-
-def _texpack_xml_entries(
-    xml_content: bytes,
-) -> list[tuple[int | None, int, str | None, int]]:
-    root = DefusedElementTree.fromstring(xml_content)
-    entries: list[tuple[int | None, int, str | None, int]] = []
-    virtual_slot = 0
-    for element in root:
-        tag_lower = element.tag.lower().lstrip('{').split('}')[-1]
-        global_index = _TEXPACK_GLOBAL_INDEX_BY_TAG.get(tag_lower)
-        if global_index is None:
-            continue
-        text = (element.text or '').strip()
-        sub_id = int(text) if text.isdigit() and int(text) != 0 else None
-        entries.append(
-            (
-                sub_id,
-                global_index,
-                _TEXPACK_CHANNEL_BY_TAG.get(tag_lower),
-                virtual_slot,
-            )
-        )
-        virtual_slot += 1
-    return entries
 
 
 class CacheScraper:
@@ -595,24 +485,17 @@ class CacheScraper:
         # The CDN often serves assets gzip-wrapped regardless of type.
         # We must look at the inner bytes to avoid misidentifying a mesh
         # as an Image or TexturePack (which causes preview failures).
-        inner = body
-        if body[:2] == b'\x1f\x8b':
-            try:
-                inner = gzip.decompress(body)
-            except OSError, EOFError, zlib.error:
-                inner = body
-        elif body[:4] == b'\x28\xb5\x2f\xfd':
-            try:
-                inner = zstd_decompress_frame(body, max_size=64 * 1024 * 1024)
-            except ZstdError:
-                inner = body
+        try:
+            inner = compression.unwrap(body, max_size=64 * 1024 * 1024)
+        except compression.DecompressionError:
+            inner = body
+        inner_kind = classify(inner)
 
         # For TexturePack slots: archive the exact raw response under every
         # logical parent/slot association for this CDN URL.  The persistent
         # archive keeps all Roblox mip packs; a separate canonical slot file is
         # maintained only for callers that need the largest captured level 0.
-        ktx_magic = (b'\xabKTX 20\xbb', b'\xabKTX 11\xbb')
-        if tp_slot_metas_early and inner[:8] in ktx_magic:
+        if tp_slot_metas_early and inner_kind.is_texture:
             for tp_id, tp_slot, tp_qual in tp_slot_metas_early:
                 self._submit_background(
                     self._store_texpack_slot_ktx2_async,
@@ -625,9 +508,7 @@ class CacheScraper:
 
         # Store / convert for every original asset ID that shares this CDN URL
         for asset_id, asset_type in pending:
-            needs_conversion = (
-                asset_type in {1, 13} and inner[:8] in {b'\xabKTX 20\xbb', b'\xabKTX 11\xbb'}
-            ) or asset_type == 63
+            needs_conversion = (asset_type in {1, 13} and inner_kind.is_texture) or asset_type == 63
 
             if needs_conversion:
                 self._submit_background(
@@ -763,17 +644,14 @@ class CacheScraper:
 
     @staticmethod
     def _decode_http_body(data: bytes, content_encoding: str) -> bytes:
-        if content_encoding == 'gzip' and data:
-            try:
-                return gzip.decompress(data)
-            except OSError, EOFError, zlib.error:
-                return data
-        if data[:4] == b'\x28\xb5\x2f\xfd':
-            try:
-                return zstd_decompress_frame(data, max_size=32 * 1024 * 1024)
-            except ZstdError:
-                return data
-        return data
+        # A gzip body only counts as compressed when the response says so
+        wrapped = classify(data, unwrap=False)
+        if not (content_encoding == 'gzip' or wrapped == AssetKind.ZSTD):
+            return data
+        try:
+            return compression.unwrap(data, max_size=32 * 1024 * 1024)
+        except compression.DecompressionError:
+            return data
 
     @classmethod
     def _request_https_once(
@@ -1223,9 +1101,10 @@ class CacheScraper:
 
     @staticmethod
     def _api_conversion_description(asset_type: int, content: bytes) -> str | None:
-        if asset_type in {1, 13} and content[:4] == b'\x89PNG':
+        kind = classify(content)
+        if asset_type in {1, 13} and kind == AssetKind.PNG:
             return 'PNG'
-        if asset_type == 63 and b'<roblox>' in content[:100]:
+        if asset_type == 63 and kind == AssetKind.TEXTURE_PACK:
             return 'XML'
         return None
 
@@ -1354,19 +1233,15 @@ class CacheScraper:
         the asset's XML structure.
         """
         try:
-            entries = _texpack_xml_entries(xml_content)
-        except (
-            AttributeError,
-            DefusedElementTree.ParseError,
-            DefusedXmlException,
-            TypeError,
-            ValueError,
-        ) as exc:
+            pack = texture.TexturePack.read(xml_content)
+        except (OSError, texture.TextureError) as exc:
             log_buffer.log('Cache', f'TexturePack {parent_id} sub-asset parse error: {exc}')
             return
 
         added = 0
-        for sub_id, global_index, channel, virtual_slot in entries:
+        for entry in pack.entries:
+            sub_id, global_index, virtual_slot = entry.asset_id, entry.map.index, entry.slot
+            channel = str(entry.map) if entry.is_channel else None
             if sub_id is not None:
                 with self._lock:
                     if generation is not None and generation != self._work_generation:
@@ -1386,11 +1261,12 @@ class CacheScraper:
 
     @staticmethod
     def _ktx2_resolution_rank(header: bytes) -> tuple[int, int, int, int]:
-        """Return KTX2 resolution precedence from only the first 28 bytes."""
-        if len(header) < 28 or header[:12] != b'\xabKTX 20\xbb\r\n\x1a\n':
+        """Return KTX2 resolution precedence from only its 80-byte header."""
+        try:
+            info = texture.Ktx2Info.read(header)
+        except texture.TextureError:
             return (-1, -1, -1, -1)
-        width, height = struct.unpack_from('<II', header, 20)
-        return width * height, max(width, height), width, height
+        return info.width * info.height, max(info.width, info.height), info.width, info.height
 
     def _store_texpack_slot_ktx2_unchecked(
         self,
@@ -1400,15 +1276,16 @@ class CacheScraper:
         ktx2_bytes: bytes,
         generation: int | None = None,
     ) -> None:
-        if len(ktx2_bytes) < 80 or ktx2_bytes[:12] != b'\xabKTX 20\xbb\r\n\x1a\n':
+        try:
+            info = texture.Ktx2Info.read(ktx2_bytes)
+        except texture.TextureError:
             log_buffer.log(
                 'TexPackSlot',
                 f'Ignoring non-KTX2 slot payload for {parent_id} slot{slot}',
             )
             return
 
-        new_w, new_h = struct.unpack_from('<II', ktx2_bytes, 20)
-        level_count = struct.unpack_from('<I', ktx2_bytes, 40)[0]
+        new_w, new_h, level_count = info.width, info.height, info.level_count
         if new_w <= 0 or new_h <= 0:
             log_buffer.log(
                 'TexPackSlot',
@@ -1416,7 +1293,7 @@ class CacheScraper:
             )
             return
 
-        pack_index = _ktx2_pack_index(ktx2_bytes)
+        pack_index = info.pack_index
         digest = hashlib.sha256(ktx2_bytes).hexdigest()
         pack_path = self.cache_manager.get_texturepack_slot_pack_path(
             parent_id,
@@ -1449,7 +1326,7 @@ class CacheScraper:
             if slot_path.exists():
                 try:
                     with slot_path.open('rb') as canonical:
-                        header = canonical.read(28)
+                        header = canonical.read(80)
                         existing_rank = self._ktx2_resolution_rank(header)
                         # Keep exact byte comparison for same-resolution packs
                         # but avoid reading the entire KTX2 on upgrades/downgrades

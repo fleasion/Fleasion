@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
-import io
 import json
 import ntpath
 import os
@@ -29,7 +28,6 @@ from urllib.parse import urlparse
 lazy import winreg  # pyright: ignore[reportMissingModuleSource]
 
 from PySide6.QtCore import QObject, Signal
-lazy from PIL import Image
 
 from fleasion.utils import (
     CONFIG_DIR,
@@ -1264,8 +1262,6 @@ class ModificationManager(QObject):
         return texture.strip_ktx_prefix(data) is not None
 
     def _convert_replacement_to_ktx2(self, target_path: str, data: bytes) -> bytes:
-        image = Image.open(io.BytesIO(data)).convert('RGBA')
-        width, height = image.size
         mipmap_mode = texture.mipmap_mode_for_texture_name(target_path)
         digest = hashlib.sha256(
             data
@@ -1275,9 +1271,7 @@ class ModificationManager(QObject):
         ).hexdigest()[:16]
         out_path = MOD_CACHE_DIR / f'ktx2_{digest}.ktx2'
         if not out_path.exists():
-            texture.rgba8_ktx2(
-                image.tobytes(), width, height, mipmap_mode=mipmap_mode, out=out_path
-            )
+            texture.image_to_ktx2(data, mipmap_mode=mipmap_mode, out=out_path)
         return out_path.read_bytes()
 
     def _coerce_replacement_for_target(self, target_path: str, data: bytes) -> bytes:
