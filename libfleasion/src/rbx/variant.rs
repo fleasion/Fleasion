@@ -3,49 +3,92 @@
 use std::fmt;
 use std::str::FromStr;
 
+#[cfg(feature = "python")]
+use pyo3::prelude::*;
+
 use super::{RbxError, Referent};
 
 /// A property value's type. Its name matches the type names used by Roblox's
-/// own APIs, and [`Format::binary_id`] is its type in the binary format
+/// own APIs, and [`Format::binary_id`] is its type in the binary format.
+/// Python's members keep these names, as the value classes do
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[cfg_attr(
+    feature = "python",
+    pyclass(module = "libfleasion.rbx", frozen, eq, hash, from_py_object)
+)]
 pub enum Format {
+    /// Text
     String,
+    /// Bytes that may not be text
     BinaryString,
+    /// True or false
     Bool,
+    /// A 32-bit integer
     Int32,
+    /// A single-precision number
     Float32,
+    /// A double-precision number
     Float64,
+    /// A GUI length on one axis
     UDim,
+    /// A GUI size or position
     UDim2,
+    /// A half-line
     Ray,
+    /// A set of faces
     Faces,
+    /// A set of axes
     Axes,
+    /// A palette color
     BrickColor,
+    /// A color with channels from 0 to 1
     Color3,
+    /// A 2D vector
     Vector2,
+    /// A 3D vector
     Vector3,
+    /// A 2D vector in whole numbers
     Vector2int16,
+    /// A position and rotation
     CFrame,
+    /// An enum item
     Enum,
+    /// An instance in the document, or none
     Ref,
+    /// A 3D vector in whole numbers
     Vector3int16,
+    /// Numbers over a lifetime
     NumberSequence,
+    /// Colors over a lifetime
     ColorSequence,
+    /// A range of numbers
     NumberRange,
+    /// A rectangle
     Rect,
+    /// A part's physical properties
     PhysicalProperties,
+    /// A color with channels from 0 to 255
     Color3uint8,
+    /// A 64-bit integer
     Int64,
+    /// Bytes stored once in the document and shared
     SharedString,
+    /// Compiled Luau bytecode
     Bytecode,
+    /// A position and rotation, or none
     OptionalCFrame,
+    /// An instance's unique ID
     UniqueId,
+    /// A text font
     Font,
+    /// Script permissions
     SecurityCapabilities,
+    /// An asset or instance a property points at
     Content,
 }
 
 impl Format {
+    /// Every format, in the order of their binary type IDs
     pub const ALL: [Self; 34] = [
         Self::String,
         Self::BinaryString,
@@ -83,6 +126,7 @@ impl Format {
         Self::Content,
     ];
 
+    /// The format's name, as Roblox's APIs spell it
     pub const fn name(self) -> &'static str {
         match self {
             Self::String => "String",
@@ -180,41 +224,208 @@ impl FromStr for Format {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Vector2 {
-    pub x: f32,
-    pub y: f32,
+/// A Python class in `libfleasion.rbx` for a small value type: frozen,
+/// compared by value, with every field readable
+macro_rules! value_class {
+    ($item:item) => {
+        #[cfg_attr(
+            feature = "python",
+            pyclass(module = "libfleasion.rbx", frozen, eq, get_all, from_py_object)
+        )]
+        $item
+    };
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Vector3 {
-    pub x: f32,
-    pub y: f32,
-    pub z: f32,
+value_class! {
+    /// A point or direction in 2D space
+    #[derive(Clone, Copy, Debug, Default, PartialEq)]
+    pub struct Vector2 {
+        /// The horizontal component
+        pub x: f32,
+        /// The vertical component
+        pub y: f32,
+    }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Color3 {
-    pub r: f32,
-    pub g: f32,
-    pub b: f32,
+value_class! {
+    /// A point or direction in 3D space
+    #[derive(Clone, Copy, Debug, Default, PartialEq)]
+    pub struct Vector3 {
+        /// The component along the X axis
+        pub x: f32,
+        /// The component along the Y axis
+        pub y: f32,
+        /// The component along the Z axis
+        pub z: f32,
+    }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct UDim {
-    pub scale: f32,
-    pub offset: i32,
+value_class! {
+    /// A point in 2D space, in whole numbers
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Vector2int16 {
+        /// The horizontal component
+        pub x: i16,
+        /// The vertical component
+        pub y: i16,
+    }
 }
 
-/// A position and a rotation matrix, row by row
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct CFrame {
-    pub position: Vector3,
-    pub orientation: [[f32; 3]; 3],
+value_class! {
+    /// A point in 3D space, in whole numbers
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Vector3int16 {
+        /// The component along the X axis
+        pub x: i16,
+        /// The component along the Y axis
+        pub y: i16,
+        /// The component along the Z axis
+        pub z: i16,
+    }
+}
+
+value_class! {
+    /// A color, with each channel from 0 to 1
+    #[derive(Clone, Copy, Debug, Default, PartialEq)]
+    pub struct Color3 {
+        /// The red channel
+        pub r: f32,
+        /// The green channel
+        pub g: f32,
+        /// The blue channel
+        pub b: f32,
+    }
+}
+
+value_class! {
+    /// A color, with each channel from 0 to 255
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Color3uint8 {
+        /// The red channel
+        pub r: u8,
+        /// The green channel
+        pub g: u8,
+        /// The blue channel
+        pub b: u8,
+    }
+}
+
+value_class! {
+    /// A length in one dimension of a GUI: a fraction of the parent's size
+    /// plus a number of pixels
+    #[derive(Clone, Copy, Debug, Default, PartialEq)]
+    pub struct UDim {
+        /// The fraction of the parent's size
+        pub scale: f32,
+        /// The pixels added to it
+        pub offset: i32,
+    }
+}
+
+value_class! {
+    /// A size or position in a GUI: a [`UDim`] on each axis
+    #[derive(Clone, Copy, Debug, Default, PartialEq)]
+    pub struct UDim2 {
+        /// The horizontal length
+        pub x: UDim,
+        /// The vertical length
+        pub y: UDim,
+    }
+}
+
+value_class! {
+    /// A half-line from a point in a direction
+    #[derive(Clone, Copy, Debug, Default, PartialEq)]
+    pub struct Ray {
+        /// Where the ray starts
+        pub origin: Vector3,
+        /// Where it points, and how far
+        pub direction: Vector3,
+    }
+}
+
+value_class! {
+    /// A set of a part's faces, as bits from the lowest: right, top, back,
+    /// left, bottom and front
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Faces {
+        /// The faces in the set, one bit each
+        pub bits: u8,
+    }
+}
+
+value_class! {
+    /// A set of axes, as bits from the lowest: X, Y and Z
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Axes {
+        /// The axes in the set, one bit each
+        pub bits: u8,
+    }
+}
+
+value_class! {
+    /// One of Roblox's named part colors, by its number in the palette
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct BrickColor {
+        /// The color's number, such as 194 for Medium stone grey
+        pub number: u32,
+    }
+}
+
+value_class! {
+    /// An item of a Roblox enum, by its value. The enum it belongs to is
+    /// known from the property, not stored
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct EnumValue {
+        /// The item's value in its enum
+        pub value: u32,
+    }
+}
+
+value_class! {
+    /// The permissions a script or instance has, as bits
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct SecurityCapabilities {
+        /// The capabilities granted, one bit each
+        pub bits: u64,
+    }
+}
+
+value_class! {
+    /// A position and a rotation matrix, row by row
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct CFrame {
+        /// Where the frame's origin is
+        pub position: Vector3,
+        /// The rotation, as the rows of a 3 by 3 matrix
+        pub orientation: [[f32; 3]; 3],
+    }
 }
 
 impl CFrame {
+    /// A rotation matrix that does not rotate
     pub const IDENTITY: [[f32; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+
+    /// A frame from the twelve numbers [`CFrame::components`] gives
+    pub const fn from_components(components: [f32; 12]) -> Self {
+        let [x, y, z, r00, r01, r02, r10, r11, r12, r20, r21, r22] = components;
+        return Self {
+            position: Vector3 { x, y, z },
+            orientation: [[r00, r01, r02], [r10, r11, r12], [r20, r21, r22]],
+        };
+    }
+}
+
+#[cfg_attr(feature = "python", pymethods)]
+impl CFrame {
+    /// The position, then the rotation matrix row by row: X, Y, Z, R00,
+    /// R01, R02, R10, R11, R12, R20, R21 and R22, as Roblox's
+    /// `CFrame:GetComponents` gives them
+    pub const fn components(&self) -> [f32; 12] {
+        let Vector3 { x, y, z } = self.position;
+        let [[r00, r01, r02], [r10, r11, r12], [r20, r21, r22]] = self.orientation;
+        return [x, y, z, r00, r01, r02, r10, r11, r12, r20, r21, r22];
+    }
 }
 
 impl Default for CFrame {
@@ -226,53 +437,128 @@ impl Default for CFrame {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct NumberSequenceKeypoint {
-    pub time: f32,
-    pub value: f32,
-    pub envelope: f32,
+value_class! {
+    /// A point of a [`NumberSequence`]
+    #[derive(Clone, Copy, Debug, Default, PartialEq)]
+    pub struct NumberSequenceKeypoint {
+        /// Where the point is in the sequence, from 0 to 1
+        pub time: f32,
+        /// The number at that point
+        pub value: f32,
+        /// How far a particle's number may stray from it either way
+        pub envelope: f32,
+    }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct ColorSequenceKeypoint {
-    pub time: f32,
-    pub color: Color3,
+value_class! {
+    /// Numbers that change over a lifetime, such as a particle's size
+    #[derive(Clone, Debug, Default, PartialEq)]
+    pub struct NumberSequence {
+        /// The points, by time
+        pub keypoints: Vec<NumberSequenceKeypoint>,
+    }
 }
 
-/// Custom physical properties, as a part's material overrides them
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct CustomPhysicalProperties {
-    pub density: f32,
-    pub friction: f32,
-    pub elasticity: f32,
-    pub friction_weight: f32,
-    pub elasticity_weight: f32,
-    pub acoustic_absorption: Option<f32>,
+value_class! {
+    /// A point of a [`ColorSequence`]
+    #[derive(Clone, Copy, Debug, Default, PartialEq)]
+    pub struct ColorSequenceKeypoint {
+        /// Where the point is in the sequence, from 0 to 1
+        pub time: f32,
+        /// The color at that point
+        pub color: Color3,
+    }
 }
 
+value_class! {
+    /// Colors that change over a lifetime, such as a particle's color
+    #[derive(Clone, Debug, Default, PartialEq)]
+    pub struct ColorSequence {
+        /// The points, by time
+        pub keypoints: Vec<ColorSequenceKeypoint>,
+    }
+}
+
+value_class! {
+    /// A range of numbers
+    #[derive(Clone, Copy, Debug, Default, PartialEq)]
+    pub struct NumberRange {
+        /// The smallest number in the range
+        pub min: f32,
+        /// The largest number in the range
+        pub max: f32,
+    }
+}
+
+value_class! {
+    /// A rectangle in 2D space, by two opposite corners
+    #[derive(Clone, Copy, Debug, Default, PartialEq)]
+    pub struct Rect {
+        /// The top left corner
+        pub min: Vector2,
+        /// The bottom right corner
+        pub max: Vector2,
+    }
+}
+
+value_class! {
+    /// Custom physical properties, as a part's material overrides them
+    #[derive(Clone, Copy, Debug, Default, PartialEq)]
+    pub struct CustomPhysicalProperties {
+        /// Mass per unit of volume
+        pub density: f32,
+        /// How much the part resists sliding
+        pub friction: f32,
+        /// How much the part bounces
+        pub elasticity: f32,
+        /// How much the part's friction counts against another's
+        pub friction_weight: f32,
+        /// How much the part's elasticity counts against another's
+        pub elasticity_weight: f32,
+        /// How much sound the part absorbs, if the file stores it
+        pub acoustic_absorption: Option<f32>,
+    }
+}
+
+/// A part's physical properties: its material's, or custom ones
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PhysicalProperties {
     /// The material's own properties. The flag is kept from files that set
     /// the acoustic absorption bit without custom properties
     Default {
+        /// Whether the file sets the acoustic absorption bit
         acoustic_absorption: bool,
     },
+    /// Properties that override the material's
     Custom(CustomPhysicalProperties),
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct UniqueId {
-    pub index: u32,
-    pub time: u32,
-    pub random: u64,
+value_class! {
+    /// An ID unique to an instance, made when it was created
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct UniqueId {
+        /// A counter of the IDs made in that second
+        pub index: u32,
+        /// When the ID was made, in seconds since 2021
+        pub time: u32,
+        /// Random bits telling apart IDs made at once on different machines
+        pub random: u64,
+    }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Font {
-    pub family: String,
-    pub weight: u16,
-    pub style: u8,
-    pub cached_face_id: String,
+value_class! {
+    /// A text font: a family, a weight and a style
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub struct Font {
+        /// The asset URI of the font family
+        pub family: String,
+        /// How bold the text is, from 100 to 900 in steps of 100
+        pub weight: u16,
+        /// 0 for upright, or 1 for italic
+        pub style: u8,
+        /// The asset URI of the face the family resolved to when saved
+        pub cached_face_id: String,
+    }
 }
 
 impl Default for Font {
@@ -289,8 +575,10 @@ impl Default for Font {
 /// What a Content property points at
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Content {
+    /// Nothing
     #[default]
     None,
+    /// An asset or file, by URI
     Uri(String),
     /// An instance in the same document
     Object(Option<Referent>),
@@ -303,43 +591,79 @@ pub enum Content {
 /// A property value
 #[derive(Clone, Debug, PartialEq)]
 pub enum Variant {
+    /// Text
     String(String),
+    /// Bytes, which may or may not be text
     BinaryString(Vec<u8>),
+    /// True or false
     Bool(bool),
+    /// A 32-bit integer
     Int32(i32),
+    /// A single-precision number
     Float32(f32),
+    /// A double-precision number
     Float64(f64),
+    /// A GUI length on one axis
     UDim(UDim),
-    UDim2(UDim, UDim),
-    Ray { origin: Vector3, direction: Vector3 },
-    Faces(u8),
-    Axes(u8),
-    BrickColor(u32),
+    /// A GUI size or position
+    UDim2(UDim2),
+    /// A half-line
+    Ray(Ray),
+    /// A set of faces
+    Faces(Faces),
+    /// A set of axes
+    Axes(Axes),
+    /// A palette color
+    BrickColor(BrickColor),
+    /// A color with channels from 0 to 1
     Color3(Color3),
+    /// A 2D vector
     Vector2(Vector2),
+    /// A 3D vector
     Vector3(Vector3),
-    Vector2int16([i16; 2]),
+    /// A 2D vector in whole numbers
+    Vector2int16(Vector2int16),
+    /// A position and rotation
     CFrame(CFrame),
-    Enum(u32),
+    /// An enum item
+    Enum(EnumValue),
+    /// An instance in the document, or none
     Ref(Option<Referent>),
-    Vector3int16([i16; 3]),
-    NumberSequence(Vec<NumberSequenceKeypoint>),
-    ColorSequence(Vec<ColorSequenceKeypoint>),
-    NumberRange { min: f32, max: f32 },
-    Rect { min: Vector2, max: Vector2 },
+    /// A 3D vector in whole numbers
+    Vector3int16(Vector3int16),
+    /// Numbers over a lifetime
+    NumberSequence(NumberSequence),
+    /// Colors over a lifetime
+    ColorSequence(ColorSequence),
+    /// A range of numbers
+    NumberRange(NumberRange),
+    /// A rectangle
+    Rect(Rect),
+    /// A part's physical properties
     PhysicalProperties(PhysicalProperties),
-    Color3uint8([u8; 3]),
+    /// A color with channels from 0 to 255
+    Color3uint8(Color3uint8),
+    /// A 64-bit integer
     Int64(i64),
+    /// Bytes stored once in the document and shared by every property
+    /// holding them
     SharedString(Vec<u8>),
+    /// Compiled Luau bytecode
     Bytecode(Vec<u8>),
+    /// A position and rotation, or none
     OptionalCFrame(Option<CFrame>),
+    /// An instance's unique ID
     UniqueId(UniqueId),
+    /// A text font
     Font(Font),
-    SecurityCapabilities(u64),
+    /// Script permissions
+    SecurityCapabilities(SecurityCapabilities),
+    /// An asset or instance a property points at
     Content(Content),
 }
 
 impl Variant {
+    /// The value's format
     pub const fn format(&self) -> Format {
         match self {
             Self::String(_) => Format::String,
@@ -349,8 +673,8 @@ impl Variant {
             Self::Float32(_) => Format::Float32,
             Self::Float64(_) => Format::Float64,
             Self::UDim(_) => Format::UDim,
-            Self::UDim2(..) => Format::UDim2,
-            Self::Ray { .. } => Format::Ray,
+            Self::UDim2(_) => Format::UDim2,
+            Self::Ray(_) => Format::Ray,
             Self::Faces(_) => Format::Faces,
             Self::Axes(_) => Format::Axes,
             Self::BrickColor(_) => Format::BrickColor,
@@ -364,8 +688,8 @@ impl Variant {
             Self::Vector3int16(_) => Format::Vector3int16,
             Self::NumberSequence(_) => Format::NumberSequence,
             Self::ColorSequence(_) => Format::ColorSequence,
-            Self::NumberRange { .. } => Format::NumberRange,
-            Self::Rect { .. } => Format::Rect,
+            Self::NumberRange(_) => Format::NumberRange,
+            Self::Rect(_) => Format::Rect,
             Self::PhysicalProperties(_) => Format::PhysicalProperties,
             Self::Color3uint8(_) => Format::Color3uint8,
             Self::Int64(_) => Format::Int64,
@@ -390,40 +714,36 @@ impl Variant {
             Format::Float32 => Self::Float32(0.0),
             Format::Float64 => Self::Float64(0.0),
             Format::UDim => Self::UDim(UDim::default()),
-            Format::UDim2 => Self::UDim2(UDim::default(), UDim::default()),
-            Format::Ray => Self::Ray {
-                origin: Vector3::default(),
-                direction: Vector3::default(),
-            },
-            Format::Faces => Self::Faces(0),
-            Format::Axes => Self::Axes(0),
-            Format::BrickColor => Self::BrickColor(0),
+            Format::UDim2 => Self::UDim2(UDim2::default()),
+            Format::Ray => Self::Ray(Ray::default()),
+            Format::Faces => Self::Faces(Faces::default()),
+            Format::Axes => Self::Axes(Axes::default()),
+            Format::BrickColor => Self::BrickColor(BrickColor::default()),
             Format::Color3 => Self::Color3(Color3::default()),
             Format::Vector2 => Self::Vector2(Vector2::default()),
             Format::Vector3 => Self::Vector3(Vector3::default()),
-            Format::Vector2int16 => Self::Vector2int16([0; 2]),
+            Format::Vector2int16 => Self::Vector2int16(Vector2int16::default()),
             Format::CFrame => Self::CFrame(CFrame::default()),
-            Format::Enum => Self::Enum(0),
+            Format::Enum => Self::Enum(EnumValue::default()),
             Format::Ref => Self::Ref(None),
-            Format::Vector3int16 => Self::Vector3int16([0; 3]),
-            Format::NumberSequence => Self::NumberSequence(Vec::new()),
-            Format::ColorSequence => Self::ColorSequence(Vec::new()),
-            Format::NumberRange => Self::NumberRange { min: 0.0, max: 1.0 },
-            Format::Rect => Self::Rect {
-                min: Vector2::default(),
-                max: Vector2::default(),
-            },
+            Format::Vector3int16 => Self::Vector3int16(Vector3int16::default()),
+            Format::NumberSequence => Self::NumberSequence(NumberSequence::default()),
+            Format::ColorSequence => Self::ColorSequence(ColorSequence::default()),
+            Format::NumberRange => Self::NumberRange(NumberRange { min: 0.0, max: 1.0 }),
+            Format::Rect => Self::Rect(Rect::default()),
             Format::PhysicalProperties => Self::PhysicalProperties(PhysicalProperties::Default {
                 acoustic_absorption: false,
             }),
-            Format::Color3uint8 => Self::Color3uint8([0; 3]),
+            Format::Color3uint8 => Self::Color3uint8(Color3uint8::default()),
             Format::Int64 => Self::Int64(0),
             Format::SharedString => Self::SharedString(Vec::new()),
             Format::Bytecode => Self::Bytecode(Vec::new()),
             Format::OptionalCFrame => Self::OptionalCFrame(None),
             Format::UniqueId => Self::UniqueId(UniqueId::default()),
             Format::Font => Self::Font(Font::default()),
-            Format::SecurityCapabilities => Self::SecurityCapabilities(0),
+            Format::SecurityCapabilities => {
+                Self::SecurityCapabilities(SecurityCapabilities::default())
+            }
             Format::Content => Self::Content(Content::None),
         }
     }

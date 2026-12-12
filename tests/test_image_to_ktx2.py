@@ -4,7 +4,8 @@ import pytest
 from PIL import Image
 
 from fleasion.cache.tools.image_to_ktx2 import converter
-from fleasion.cache.tools.rgba_ktx2 import read_rgba8_ktx2_levels
+from libfleasion import texture
+from libfleasion.texture import MipmapMode
 
 
 def test_image_converter_generates_full_mips_and_keys_cache_by_mode(
@@ -23,14 +24,14 @@ def test_image_converter_generates_full_mips_and_keys_cache_by_mode(
     )
     image.save(image_path)
 
-    color_path = converter.get_or_create_ktx2_from_image(image_path, mipmap_mode='color')
-    linear_path = converter.get_or_create_ktx2_from_image(image_path, mipmap_mode='linear')
+    color_path = converter.get_or_create_ktx2_from_image(image_path, mipmap_mode=MipmapMode.COLOR)
+    linear_path = converter.get_or_create_ktx2_from_image(image_path, mipmap_mode=MipmapMode.LINEAR)
 
     assert color_path != linear_path
-    assert converter.get_or_create_ktx2_from_image(image_path, mipmap_mode='color') == color_path
+    assert converter.get_or_create_ktx2_from_image(image_path, mipmap_mode=MipmapMode.COLOR) == color_path
 
-    color = read_rgba8_ktx2_levels(color_path.read_bytes())
-    linear = read_rgba8_ktx2_levels(linear_path.read_bytes())
+    color = texture.read_rgba8_ktx2_levels(color_path.read_bytes())
+    linear = texture.read_rgba8_ktx2_levels(linear_path.read_bytes())
     assert color is not None
     assert linear is not None
 

@@ -1129,9 +1129,9 @@ def _rosemary_installation(
 
 def native_nightcap_desktop(home: Path, environ: Mapping[str, str]) -> bool:
     """Tell whether a native Nightcap package owns the shared `mocktail` executable."""
-    return keyscan.native_nightcap_desktop(
-        home, environ.get('XDG_DATA_DIRS', '/usr/local/share:/usr/share')
-    )
+    # An unset or empty list falls back to the XDG defaults
+    data_dirs = [Path(root) for root in environ.get('XDG_DATA_DIRS', '').split(':') if root]
+    return keyscan.native_nightcap_desktop(home, data_dirs or None)
 
 
 def detect_installed_clients(

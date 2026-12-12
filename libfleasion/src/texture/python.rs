@@ -4,13 +4,14 @@
 use std::path::PathBuf;
 
 use pyo3::create_exception;
-use pyo3::exceptions::{PyOSError, PyValueError};
+use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::pybacked::PyBackedBytes;
-use pyo3::types::PyString;
 
+use super::ktx2::Levels;
 use super::resample::{self, Filter};
-use super::{Libktx, MipmapMode, RgbaImage, decode, ktx, ktx2, mips, orm};
+use super::{MipmapMode, RgbaImage, decode, ktx, ktx2, mips, orm};
+use crate::python::PySource;
 
 create_exception!(
     libfleasion.texture,
@@ -21,48 +22,18 @@ create_exception!(
 
 impl From<super::TextureError> for PyErr {
     fn from(error: super::TextureError) -> Self {
-        TextureError::new_err(error.to_string())
-    }
-}
-
-// A mipmap mode is its name in Python: 'color', 'linear' or 'normal'
-impl<'a, 'py> FromPyObject<'a, 'py> for MipmapMode {
-    type Error = PyErr;
-
-    fn extract(obj: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
-        let name: &str = obj.extract()?;
-        return Ok(name.parse()?);
-    }
-}
-
-impl<'py> IntoPyObject<'py> for MipmapMode {
-    type Target = PyString;
-    type Output = Bound<'py, PyString>;
-    type Error = std::convert::Infallible;
-
-    fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
-        Ok(PyString::intern(py, self.name()))
+        return match error {
+            super::TextureError::File(error) => error.into(),
+            error => TextureError::new_err(error.to_string()),
+        };
     }
 }
 
 #[pymethods]
-impl Libktx {
-    /// Load libktx 4.x from a path Fleasion trusts, such as its bundled
-    /// `ktx.dll`; loading runs the library's own code
-    #[new]
-    fn py_new(path: PathBuf) -> PyResult<Self> {
-        // SAFETY: Fleasion only passes the libktx it bundles
-        let loaded = unsafe { Self::load(&path) };
-        return loaded.map_err(|error| {
-            PyOSError::new_err(format!(
-                "cannot load libktx from {}: {error}",
-                path.display()
-            ))
-        });
-    }
-
-    fn __repr__(&self) -> &'static str {
-        "Libktx()"
+impl MipmapMode {
+    /// The mode's name: `color`, `linear` or `normal`
+    fn __str__(&self) -> &'static str {
+        self.name()
     }
 }
 
@@ -83,54 +54,52 @@ fn strip_ktx_prefix(data: &[u8]) -> Option<&[u8]> {
     ktx::strip_prefix(data)
 }
 
-/// Decode a KTX or KTX2 texture's base level to RGBA, without the GIL
-#[pyfunction]
-#[pyo3(signature = (data, *, libktx = None))]
-fn decode_ktx(
-    py: Python<'_>,
-    data: &[u8],
-    libktx: Option<&Libktx>,
-) -> Result<(Vec<u8>, u32, u32), super::TextureError> {
-    py.detach(|| decode::decode_ktx(data, libktx).map(parts))
-}
-
-/// Decode a KTX or KTX2 texture's base level to a PNG, without the GIL
-#[pyfunction]
-#[pyo3(signature = (data, *, libktx = None))]
-fn ktx_to_png(
-    py: Python<'_>,
-    data: &[u8],
-    libktx: Option<&Libktx>,
-) -> Result<Vec<u8>, super::TextureError> {
-    py.detach(|| decode::ktx_to_png(data, libktx))
-}
-
-/// Decode a TexturePack slot texture to RGBA, or `None` when it is not KTX,
+/// Decode a KTX or KTX2 texture's base level to RGBA, from data or a file,
 /// without the GIL
 #[pyfunction]
-#[pyo3(signature = (data, *, libktx = None))]
-fn decode_texture_slot(
+fn decode_ktx(
     py: Python<'_>,
-    data: &[u8],
-    libktx: Option<&Libktx>,
-) -> Result<Option<(Vec<u8>, u32, u32)>, super::TextureError> {
-    py.detach(|| decode::decode_texture_slot(data, libktx).map(|image| image.map(parts)))
+    source: PySource,
+) -> Result<(Vec<u8>, u32, u32), super::TextureError> {
+    py.detach(|| decode::decode_ktx(source.as_source()).map(parts))
 }
 
-/// Encode RGBA pixels as a PNG, without the GIL
+/// Decode a KTX or KTX2 texture's base level to a PNG, or `None` once
+/// written to `out`, without the GIL
+#[pyfunction(signature = (source, *, out = None))]
+fn ktx_to_png(py: Python<'_>, source: PySource, out: Option<PathBuf>) -> PyResult<Option<Vec<u8>>> {
+    py.detach(|| crate::python::output(decode::ktx_to_png(source.as_source())?, out.as_deref()))
+}
+
+/// Decode a TexturePack slot texture to RGBA, from data or a file, or
+/// `None` when it is not KTX, without the GIL
 #[pyfunction]
+fn decode_texture_slot(
+    py: Python<'_>,
+    source: PySource,
+) -> Result<Option<(Vec<u8>, u32, u32)>, super::TextureError> {
+    py.detach(|| decode::decode_texture_slot(source.as_source()).map(|image| image.map(parts)))
+}
+
+/// Encode RGBA pixels as a PNG, or `None` once written to `out`, without
+/// the GIL
+#[pyfunction(signature = (rgba, width, height, *, out = None))]
 fn encode_png(
     py: Python<'_>,
     rgba: &[u8],
     width: u32,
     height: u32,
-) -> Result<Vec<u8>, super::TextureError> {
-    py.detach(|| decode::encode_png(&image(rgba, width, height)?))
+    out: Option<PathBuf>,
+) -> PyResult<Option<Vec<u8>>> {
+    py.detach(|| {
+        let png = decode::encode_png(&image(rgba, width, height)?)?;
+        return crate::python::output(png, out.as_deref());
+    })
 }
 
 /// The mipmap mode a texture's path or name calls for
 #[pyfunction]
-fn mipmap_mode_for_texture_name(name: &str) -> MipmapMode {
+fn mipmap_mode_for_texture_name(name: PathBuf) -> MipmapMode {
     MipmapMode::for_texture_name(name)
 }
 
@@ -177,26 +146,49 @@ fn orm_mip_chain(
     })
 }
 
-/// An uncompressed RGBA8 KTX2 file holding the given levels unchanged,
-/// without the GIL
-#[pyfunction]
+/// An uncompressed RGBA8 KTX2 file holding the given levels unchanged, or
+/// `None` once written to `out`, without the GIL
+#[pyfunction(signature = (levels, width, height, *, out = None))]
 fn encode_rgba8_ktx2(
     py: Python<'_>,
     levels: Vec<PyBackedBytes>,
     width: u32,
     height: u32,
-) -> Result<Vec<u8>, super::TextureError> {
+    out: Option<PathBuf>,
+) -> PyResult<Option<Vec<u8>>> {
     py.detach(|| {
         let levels: Vec<Vec<u8>> = levels.iter().map(|level| level.to_vec()).collect();
-        ktx2::encode_rgba8(&levels, width, height)
+        let file = ktx2::encode_rgba8(&levels, width, height)?;
+        return crate::python::output(file, out.as_deref());
     })
 }
 
-/// The levels, width and height of an uncompressed RGBA8 KTX2 file, or
-/// `None` for any other kind
+/// An uncompressed RGBA8 KTX2 file of an image and its full mip chain, or
+/// `None` once written to `out`, without the GIL
 #[pyfunction]
-fn read_rgba8_ktx2_levels(py: Python<'_>, data: &[u8]) -> Option<(Vec<Vec<u8>>, u32, u32)> {
-    py.detach(|| ktx2::read_rgba8(data))
+#[pyo3(signature = (rgba, width, height, *, mipmap_mode = MipmapMode::Color, out = None))]
+fn rgba8_ktx2(
+    py: Python<'_>,
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+    mipmap_mode: MipmapMode,
+    out: Option<PathBuf>,
+) -> PyResult<Option<Vec<u8>>> {
+    py.detach(|| {
+        let file = ktx2::encode_rgba8_with_mips(&image(rgba, width, height)?, mipmap_mode)?;
+        return crate::python::output(file, out.as_deref());
+    })
+}
+
+/// The levels, width and height of an uncompressed RGBA8 KTX2 file, from
+/// data or a file, or `None` for any other kind
+#[pyfunction]
+fn read_rgba8_ktx2_levels(
+    py: Python<'_>,
+    source: PySource,
+) -> Result<Option<Levels>, super::TextureError> {
+    py.detach(|| ktx2::read_rgba8(source.as_source()))
 }
 
 /// Check a buffer against its declared image size
@@ -282,13 +274,10 @@ pub mod texture {
 
     #[pymodule_export]
     use super::{
-        decode_ktx, decode_texture_slot, encode_png, encode_rgba8_ktx2, ktx_to_png,
+        MipmapMode, decode_ktx, decode_texture_slot, encode_png, encode_rgba8_ktx2, ktx_to_png,
         mipmap_mode_for_texture_name, orm_mip_chain, read_rgba8_ktx2_levels, resize_gray8,
-        resize_rgba8, rgba8_mip_chain, strip_ktx_prefix,
+        resize_rgba8, rgba8_ktx2, rgba8_mip_chain, strip_ktx_prefix,
     };
-
-    #[pymodule_export]
-    use crate::texture::Libktx;
 
     #[pymodule_init]
     fn init(module: &Bound<'_, PyModule>) -> PyResult<()> {
@@ -296,6 +285,14 @@ pub mod texture {
         module.add("TextureError", py.get_type::<super::TextureError>())?;
         module.add("KTX1_MAGIC", crate::texture::ktx::KTX1_MAGIC.as_slice())?;
         module.add("KTX2_MAGIC", crate::texture::ktx::KTX2_MAGIC.as_slice())?;
+        module.add(
+            "RGBA8_MIPS_VERSION",
+            crate::texture::ktx2::RGBA8_MIPS_VERSION,
+        )?;
+        module.add(
+            "VK_FORMAT_R8G8B8A8_UNORM",
+            crate::texture::ktx2::VK_FORMAT_R8G8B8A8_UNORM,
+        )?;
         return Ok(());
     }
 }

@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::fmt::Write;
 
 use super::{Invalid, Mesh, MeshError, Result, Vertex, decode};
+use crate::source::TextSource;
 
 /// The first `N` fields as finite numbers. Fields past `N` are ignored
 fn numbers<const N: usize>(fields: &[&str]) -> Option<[f64; N]> {
@@ -129,9 +130,10 @@ impl ObjBuilder {
 }
 
 impl Mesh {
-    /// The geometry in OBJ text. Comments, groups, materials and other
-    /// records this module has no use for are skipped
-    pub fn from_obj(text: &str) -> Result<Self> {
+    /// The geometry in OBJ text or an OBJ file. Comments, groups, materials
+    /// and other records this module has no use for are skipped
+    pub fn from_obj<'a>(text: impl Into<TextSource<'a>>) -> Result<Self> {
+        let text = text.into().read()?;
         let mut builder = ObjBuilder::default();
         let mut fields = Vec::new();
         for (line_index, line) in text.lines().enumerate() {
@@ -182,19 +184,19 @@ impl Mesh {
         return Ok(out);
     }
 
-    /// The mesh as OBJ text, with vertex colors on the `v` records
-    pub fn to_obj(&self) -> String {
+    /// The mesh as OBJ, with vertex colors on the `v` records
+    pub fn to_obj(&self) -> Vec<u8> {
         return self.obj(false);
     }
 
     /// The mesh as OBJ text. `early` writes the format v1 meshes convert
     /// to: full-precision numbers, three texture components and no colors
-    pub(super) fn obj(&self, early: bool) -> String {
+    pub(super) fn obj(&self, early: bool) -> Vec<u8> {
         return write_obj(self.vertices.iter().copied(), &self.faces, "mesh", early);
     }
 }
 
-/// OBJ text for vertices and triangles, with a header naming the `source`
+/// OBJ for vertices and triangles, with a header naming the `source`
 /// format. Every corner uses one index into all three tables, as they are
 /// written in vertex order. See [`Mesh::obj`] for `early`
 pub(crate) fn write_obj(
@@ -202,7 +204,7 @@ pub(crate) fn write_obj(
     faces: &[[u32; 3]],
     source: &str,
     early: bool,
-) -> String {
+) -> Vec<u8> {
     let mut out = format!(
         "# Converted from Roblox {source} format\n# Vertices: {}, Faces: {}\n\n",
         vertices.len(),
@@ -248,5 +250,5 @@ pub(crate) fn write_obj(
         let [a, b, c] = face.map(|index| u64::from(index) + 1);
         let _ = writeln!(out, "f {a}/{a}/{a} {b}/{b}/{b} {c}/{c}/{c}");
     }
-    return out;
+    return out.into_bytes();
 }

@@ -10,8 +10,10 @@ use quick_xml::events::{BytesStart, Event};
 use quick_xml::{Reader, XmlVersion};
 
 use super::variant::{
-    CFrame, Color3, ColorSequenceKeypoint, Content, CustomPhysicalProperties, Font,
-    NumberSequenceKeypoint, PhysicalProperties, UDim, UniqueId, Vector2, Vector3,
+    Axes, BrickColor, CFrame, Color3, Color3uint8, ColorSequence, ColorSequenceKeypoint, Content,
+    CustomPhysicalProperties, EnumValue, Faces, Font, NumberRange, NumberSequence,
+    NumberSequenceKeypoint, PhysicalProperties, Ray, Rect, SecurityCapabilities, UDim, UDim2,
+    UniqueId, Vector2, Vector2int16, Vector3, Vector3int16,
 };
 use super::{Document, RbxError, Referent, Variant};
 
@@ -270,7 +272,7 @@ fn write_property<'a>(
             xml.leaf("O", &[], &udim.offset.to_string());
             xml.close("UDim");
         }
-        Variant::UDim2(x, y) => {
+        Variant::UDim2(UDim2 { x, y }) => {
             xml.open("UDim2", &attributes);
             xml.leaf("XS", &[], &float_text(x.scale));
             xml.leaf("XO", &[], &x.offset.to_string());
@@ -278,7 +280,7 @@ fn write_property<'a>(
             xml.leaf("YO", &[], &y.offset.to_string());
             xml.close("UDim2");
         }
-        Variant::Ray { origin, direction } => {
+        Variant::Ray(Ray { origin, direction }) => {
             xml.open("Ray", &attributes);
             for (part, vector) in [("origin", origin), ("direction", direction)] {
                 xml.open(part, &[]);
@@ -289,17 +291,19 @@ fn write_property<'a>(
             }
             xml.close("Ray");
         }
-        Variant::Faces(mask) => {
+        Variant::Faces(faces) => {
             xml.open("Faces", &attributes);
-            xml.leaf("faces", &[], &mask.to_string());
+            xml.leaf("faces", &[], &faces.bits.to_string());
             xml.close("Faces");
         }
-        Variant::Axes(mask) => {
+        Variant::Axes(axes) => {
             xml.open("Axes", &attributes);
-            xml.leaf("axes", &[], &mask.to_string());
+            xml.leaf("axes", &[], &axes.bits.to_string());
             xml.close("Axes");
         }
-        Variant::BrickColor(value) => xml.leaf("BrickColor", &attributes, &value.to_string()),
+        Variant::BrickColor(color) => {
+            xml.leaf("BrickColor", &attributes, &color.number.to_string());
+        }
         Variant::Color3(color) => {
             xml.floats(
                 "Color3",
@@ -317,13 +321,13 @@ fn write_property<'a>(
                 &[("X", vector.x), ("Y", vector.y), ("Z", vector.z)],
             );
         }
-        Variant::Vector2int16([x, y]) => {
+        Variant::Vector2int16(Vector2int16 { x, y }) => {
             xml.open("Vector2int16", &attributes);
             xml.leaf("X", &[], &x.to_string());
             xml.leaf("Y", &[], &y.to_string());
             xml.close("Vector2int16");
         }
-        Variant::Vector3int16([x, y, z]) => {
+        Variant::Vector3int16(Vector3int16 { x, y, z }) => {
             xml.open("Vector3int16", &attributes);
             xml.leaf("X", &[], &x.to_string());
             xml.leaf("Y", &[], &y.to_string());
@@ -344,11 +348,11 @@ fn write_property<'a>(
             }
             xml.close("OptionalCoordinateFrame");
         }
-        Variant::Enum(value) => xml.leaf("token", &attributes, &value.to_string()),
+        Variant::Enum(item) => xml.leaf("token", &attributes, &item.value.to_string()),
         Variant::Ref(referent) => xml.leaf("Ref", &attributes, &context.reference(*referent)),
-        Variant::NumberSequence(keypoints) => {
+        Variant::NumberSequence(sequence) => {
             let mut text = String::new();
-            for keypoint in keypoints {
+            for keypoint in &sequence.keypoints {
                 let _ = write!(
                     text,
                     "{} {} {} ",
@@ -359,9 +363,9 @@ fn write_property<'a>(
             }
             xml.leaf("NumberSequence", &attributes, &text);
         }
-        Variant::ColorSequence(keypoints) => {
+        Variant::ColorSequence(sequence) => {
             let mut text = String::new();
-            for keypoint in keypoints {
+            for keypoint in &sequence.keypoints {
                 let color = keypoint.color;
                 let _ = write!(
                     text,
@@ -374,11 +378,11 @@ fn write_property<'a>(
             }
             xml.leaf("ColorSequence", &attributes, &text);
         }
-        Variant::NumberRange { min, max } => {
+        Variant::NumberRange(NumberRange { min, max }) => {
             let text = format!("{} {} ", float_text(*min), float_text(*max));
             xml.leaf("NumberRange", &attributes, &text);
         }
-        Variant::Rect { min, max } => {
+        Variant::Rect(Rect { min, max }) => {
             xml.open("Rect2D", &attributes);
             for (part, vector) in [("min", min), ("max", max)] {
                 xml.open(part, &[]);
@@ -411,7 +415,7 @@ fn write_property<'a>(
             }
             xml.close("PhysicalProperties");
         }
-        Variant::Color3uint8([r, g, b]) => {
+        Variant::Color3uint8(Color3uint8 { r, g, b }) => {
             let packed = 0xff00_0000 | u32::from(*r) << 16 | u32::from(*g) << 8 | u32::from(*b);
             xml.leaf("Color3uint8", &attributes, &packed.to_string());
         }
@@ -451,8 +455,12 @@ fn write_property<'a>(
             }
             xml.close("Font");
         }
-        Variant::SecurityCapabilities(value) => {
-            xml.leaf("SecurityCapabilities", &attributes, &value.to_string());
+        Variant::SecurityCapabilities(capabilities) => {
+            xml.leaf(
+                "SecurityCapabilities",
+                &attributes,
+                &capabilities.bits.to_string(),
+            );
         }
         Variant::Content(content) => {
             xml.open("Content", &attributes);
@@ -811,9 +819,15 @@ fn read_property(element: &Element, context: &ReadContext<'_>) -> Option<Variant
         "int64" => Variant::Int64(parse_integer(text)? as i64),
         "float" => Variant::Float32(parse_f32(text)?),
         "double" => Variant::Float64(parse_f64(text)?),
-        "token" => Variant::Enum(parse_integer(text)? as u32),
-        "brickcolor" => Variant::BrickColor(parse_integer(text)? as u32),
-        "securitycapabilities" => Variant::SecurityCapabilities(parse_integer(text)? as u64),
+        "token" => Variant::Enum(EnumValue {
+            value: parse_integer(text)? as u32,
+        }),
+        "brickcolor" => Variant::BrickColor(BrickColor {
+            number: parse_integer(text)? as u32,
+        }),
+        "securitycapabilities" => Variant::SecurityCapabilities(SecurityCapabilities {
+            bits: parse_integer(text)? as u64,
+        }),
         "color3" => {
             if element.children.is_empty() {
                 let [r, g, b] = color_from_packed(parse_integer(text)? as u32);
@@ -832,7 +846,8 @@ fn read_property(element: &Element, context: &ReadContext<'_>) -> Option<Variant
         }
         "color3uint8" => {
             if element.children.is_empty() {
-                Variant::Color3uint8(color_from_packed(parse_integer(text)? as u32))
+                let [r, g, b] = color_from_packed(parse_integer(text)? as u32);
+                Variant::Color3uint8(Color3uint8 { r, g, b })
             } else {
                 let channel = |name| {
                     element
@@ -840,7 +855,11 @@ fn read_property(element: &Element, context: &ReadContext<'_>) -> Option<Variant
                         .and_then(parse_integer)
                         .unwrap_or(0) as u8
                 };
-                Variant::Color3uint8([channel("R"), channel("G"), channel("B")])
+                Variant::Color3uint8(Color3uint8 {
+                    r: channel("R"),
+                    g: channel("G"),
+                    b: channel("B"),
+                })
             }
         }
         "vector2" => Variant::Vector2(vector2(element)),
@@ -853,9 +872,16 @@ fn read_property(element: &Element, context: &ReadContext<'_>) -> Option<Variant
                     .unwrap_or(0) as i16
             };
             if element.name.eq_ignore_ascii_case("vector2int16") {
-                Variant::Vector2int16([field("X"), field("Y")])
+                Variant::Vector2int16(Vector2int16 {
+                    x: field("X"),
+                    y: field("Y"),
+                })
             } else {
-                Variant::Vector3int16([field("X"), field("Y"), field("Z")])
+                Variant::Vector3int16(Vector3int16 {
+                    x: field("X"),
+                    y: field("Y"),
+                    z: field("Z"),
+                })
             }
         }
         "coordinateframe" => Variant::CFrame(cframe(element)),
@@ -871,26 +897,30 @@ fn read_property(element: &Element, context: &ReadContext<'_>) -> Option<Variant
                     .and_then(parse_integer)
                     .unwrap_or(0) as i32
             };
-            Variant::UDim2(
-                UDim {
+            Variant::UDim2(UDim2 {
+                x: UDim {
                     scale: float_field(element, "XS", 0.0),
                     offset: offset("XO"),
                 },
-                UDim {
+                y: UDim {
                     scale: float_field(element, "YS", 0.0),
                     offset: offset("YO"),
                 },
-            )
+            })
         }
-        "ray" => Variant::Ray {
+        "ray" => Variant::Ray(Ray {
             origin: element.child("origin").map(vector3).unwrap_or_default(),
             direction: element.child("direction").map(vector3).unwrap_or_default(),
-        },
-        "faces" => Variant::Faces(mask(element, "faces", &FACE_NAMES)),
-        "axes" => Variant::Axes(mask(element, "axes", &AXIS_NAMES)),
+        }),
+        "faces" => Variant::Faces(Faces {
+            bits: mask(element, "faces", &FACE_NAMES),
+        }),
+        "axes" => Variant::Axes(Axes {
+            bits: mask(element, "axes", &AXIS_NAMES),
+        }),
         "ref" => Variant::Ref(context.reference(text)),
-        "numbersequence" => Variant::NumberSequence(
-            floats(text)
+        "numbersequence" => Variant::NumberSequence(NumberSequence {
+            keypoints: floats(text)
                 .as_chunks::<3>()
                 .0
                 .iter()
@@ -900,9 +930,9 @@ fn read_property(element: &Element, context: &ReadContext<'_>) -> Option<Variant
                     envelope: values[2],
                 })
                 .collect(),
-        ),
-        "colorsequence" => Variant::ColorSequence(
-            floats(text)
+        }),
+        "colorsequence" => Variant::ColorSequence(ColorSequence {
+            keypoints: floats(text)
                 .as_chunks::<5>()
                 .0
                 .iter()
@@ -915,18 +945,18 @@ fn read_property(element: &Element, context: &ReadContext<'_>) -> Option<Variant
                     },
                 })
                 .collect(),
-        ),
+        }),
         "numberrange" => {
             let values = floats(text);
-            Variant::NumberRange {
+            Variant::NumberRange(NumberRange {
                 min: values.first().copied().unwrap_or(0.0),
                 max: values.get(1).copied().unwrap_or(0.0),
-            }
+            })
         }
-        "rect2d" => Variant::Rect {
+        "rect2d" => Variant::Rect(Rect {
             min: element.child("min").map(vector2).unwrap_or_default(),
             max: element.child("max").map(vector2).unwrap_or_default(),
-        },
+        }),
         "physicalproperties" => {
             let custom = element
                 .child_text("CustomPhysics")

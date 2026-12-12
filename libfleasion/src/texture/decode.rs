@@ -5,12 +5,15 @@
 //! Android and Sober TexturePack streams carry it), and through libktx as
 //! Basis. A TexturePack slot is first tried as BC1 or BC3.
 
+use super::MAX_WRAPPED_SIZE;
 use super::ktx::{
     KTX1_MAGIC, KTX2_MAGIC, Ktx2Header, Ktx2Level, clamped_slice, ktx2_value, strip_prefix, u32_at,
     u64_at,
 };
-use super::{Libktx, RgbaImage, TextureError, bc, etc, ktx2, rgba_size};
-use crate::compression::zstd;
+use super::libktx::libktx;
+use super::{RgbaImage, TextureError, bc, etc, ktx2, rgba_size};
+use crate::compression::{self, zstd};
+use crate::source::Source;
 
 // GL internal formats a KTX 1 texture may hold
 const GL_RGB8_ETC1: u32 = 0x8d64;
@@ -174,16 +177,16 @@ fn decode_ktx2_etc(data: &[u8]) -> Option<RgbaImage> {
 }
 
 /// Decode a KTX2 texture through every decoder in turn
-fn decode_ktx2(data: &[u8], libktx: Option<&Libktx>) -> Result<RgbaImage, TextureError> {
-    if let Some((mut levels, width, height)) = ktx2::read_rgba8(data) {
+fn decode_ktx2(data: &[u8]) -> Result<RgbaImage, TextureError> {
+    if let Some((mut levels, width, height)) = ktx2::parse_rgba8(data) {
         return RgbaImage::new(width, height, levels.swap_remove(0));
     }
     if let Some(image) = decode_ktx2_etc(data) {
         return Ok(image);
     }
-    let Some(libktx) = libktx else {
+    let Some(libktx) = libktx() else {
         return Err(TextureError::Unsupported(
-            "KTX2 format needs libktx, which is not loaded".to_owned(),
+            "KTX2 format needs libktx, which is not installed".to_owned(),
         ));
     };
     return libktx.transcode_rgba(data).ok_or_else(|| {
@@ -192,8 +195,12 @@ fn decode_ktx2(data: &[u8], libktx: Option<&Libktx>) -> Result<RgbaImage, Textur
 }
 
 /// Decode a KTX or KTX2 texture's base level to RGBA, after any short
-/// wrapper before its magic. `libktx` transcodes Basis textures when given
-pub fn decode_ktx(data: &[u8], libktx: Option<&Libktx>) -> Result<RgbaImage, TextureError> {
+/// wrapper before its magic. Basis textures are transcoded through libktx,
+/// where it is available
+pub fn decode_ktx<'a>(source: impl Into<Source<'a>>) -> Result<RgbaImage, TextureError> {
+    let data = source.into().read()?;
+    let unwrapped = compression::unwrap(&data, MAX_WRAPPED_SIZE)?;
+    let data = unwrapped.as_ref();
     let data = if data.starts_with(&KTX1_MAGIC) || data.starts_with(&KTX2_MAGIC) {
         data
     } else {
@@ -202,7 +209,7 @@ pub fn decode_ktx(data: &[u8], libktx: Option<&Libktx>) -> Result<RgbaImage, Tex
     if data.starts_with(&KTX1_MAGIC) {
         return decode_ktx1(data);
     }
-    return decode_ktx2(data, libktx);
+    return decode_ktx2(data);
 }
 
 /// Encode RGBA pixels as a PNG
@@ -219,8 +226,8 @@ pub fn encode_png(image: &RgbaImage) -> Result<Vec<u8>, TextureError> {
 }
 
 /// Decode a KTX or KTX2 texture's base level to a PNG
-pub fn ktx_to_png(data: &[u8], libktx: Option<&Libktx>) -> Result<Vec<u8>, TextureError> {
-    return encode_png(&decode_ktx(data, libktx)?);
+pub fn ktx_to_png<'a>(source: impl Into<Source<'a>>) -> Result<Vec<u8>, TextureError> {
+    return encode_png(&decode_ktx(source)?);
 }
 
 /// What became of trying a KTX2 texture as BC1 or BC3
@@ -273,11 +280,12 @@ fn decode_ktx2_bc(data: &[u8]) -> Result<BcAttempt, TextureError> {
 ///
 /// After any short wrapper, a KTX2 texture is first tried as BC1 or BC3,
 /// then as anything [`decode_ktx`] reads.
-pub fn decode_texture_slot(
-    data: &[u8],
-    libktx: Option<&Libktx>,
+pub fn decode_texture_slot<'a>(
+    source: impl Into<Source<'a>>,
 ) -> Result<Option<RgbaImage>, TextureError> {
-    let Some(texture) = strip_prefix(data) else {
+    let data = source.into().read()?;
+    let data = compression::unwrap(&data, MAX_WRAPPED_SIZE)?;
+    let Some(texture) = strip_prefix(&data) else {
         return Ok(None);
     };
     if texture.starts_with(&KTX2_MAGIC)
@@ -285,5 +293,5 @@ pub fn decode_texture_slot(
     {
         return Ok(Some(image));
     }
-    return decode_ktx(texture, libktx).map(Some);
+    return decode_ktx(texture).map(Some);
 }

@@ -68,3 +68,23 @@ fn v1_preserves_the_third_uv_and_scales_only_100() -> Result<()> {
     }
     return Ok(());
 }
+
+#[test]
+fn readers_open_files_themselves() -> Result<()> {
+    let directory = std::env::temp_dir().join(format!("libfleasion-mesh-{}", std::process::id()));
+    let obj = directory.join("triangle.obj");
+    let mesh = directory.join("nested").join("triangle.mesh");
+    crate::source::write(&obj, TRIANGLE.as_bytes())?;
+    crate::source::write(&mesh, &from_obj(&obj)?)?;
+
+    assert_eq!(to_obj(&mesh)?, to_obj(&from_obj(TRIANGLE)?)?);
+    assert_eq!(Mesh::read(&mesh)?.faces, [[0, 1, 2]]);
+    assert!(super::is_mesh(&mesh));
+    assert!(!super::is_mesh(&directory.join("missing.mesh")));
+    assert!(matches!(
+        Mesh::read(&directory.join("missing.mesh")),
+        Err(super::MeshError::File(error)) if error.kind == std::io::ErrorKind::NotFound
+    ));
+    let _ = std::fs::remove_dir_all(&directory);
+    return Ok(());
+}

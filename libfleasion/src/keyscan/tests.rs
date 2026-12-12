@@ -2,6 +2,7 @@
 //! process memory
 
 use std::cell::RefCell;
+use std::path::{Path, PathBuf};
 
 use super::discovery;
 use super::openssl::{
@@ -10,8 +11,8 @@ use super::openssl::{
 };
 use super::procfs::{self, MapsEntry};
 use super::{
-    AndroidScanner, KeyLog, Memory, ModuleBounds, Region, RosemaryScanner, SecretMap, Secrets,
-    SoberProcess, SoberScanner, StopToken, Target, WindowsScanner,
+    AndroidScanner, Client, KeyLog, Memory, ModuleBounds, Region, RosemaryScanner, SecretMap,
+    Secrets, SoberProcess, SoberScanner, StopToken, Target, WindowsScanner,
 };
 use crate::tls::{HashAlgorithm, expand_label};
 
@@ -196,15 +197,12 @@ fn has(found: &SecretMap, seed: u8) -> bool {
 // Targets and regions
 
 #[test]
-fn client_random_hex_must_be_exactly_32_bytes() {
-    assert_eq!(Target::from_hex(None), Some(Target::AnyTls13));
+fn targets_come_from_an_optional_client_random() {
+    assert_eq!(Target::from(None), Target::AnyTls13);
     assert_eq!(
-        Target::from_hex(Some(&"ab".repeat(32))),
-        Some(Target::ClientRandom([0xAB; 32]))
+        Target::from(Some([0xAB; 32])),
+        Target::ClientRandom([0xAB; 32])
     );
-    assert_eq!(Target::from_hex(Some("invalid")), None);
-    assert_eq!(Target::from_hex(Some(&"zz".repeat(32))), None);
-    assert_eq!(Target::from_hex(Some(&"ab".repeat(31))), None);
 }
 
 #[test]
@@ -1496,27 +1494,27 @@ fn android_discovery_needs_libroblox_a_live_process_and_the_selected_client() {
         .exe("/usr/bin/mocktail")
         .libroblox(true)
         .rss(999);
-    let all = discovery::COMMUNITY_CLIENTS;
+    let all = Client::ALL;
     assert_eq!(
         discovery::find_android(root.path(), uid, &all, || false),
-        Some((100, "mocktail"))
+        Some((100, Client::Mocktail))
     );
     assert_eq!(
-        discovery::find_android(root.path(), uid, &["mocktail"], || false),
-        Some((100, "mocktail"))
+        discovery::find_android(root.path(), uid, &[Client::Mocktail], || false),
+        Some((100, Client::Mocktail))
     );
     assert_eq!(
-        discovery::find_android(root.path(), uid, &["cordial"], || false),
+        discovery::find_android(root.path(), uid, &[Client::Cordial], || false),
         None
     );
     assert_eq!(
-        discovery::find_android(root.path(), uid, &["nightcap"], || false),
+        discovery::find_android(root.path(), uid, &[Client::Nightcap], || false),
         None
     );
     // A native Nightcap install claims the shared binary
     assert_eq!(
-        discovery::find_android(root.path(), uid, &["nightcap"], || true),
-        Some((100, "nightcap"))
+        discovery::find_android(root.path(), uid, &[Client::Nightcap], || true),
+        Some((100, Client::Nightcap))
     );
     // Another user's processes are never read
     assert_eq!(
@@ -1551,12 +1549,12 @@ fn android_identity_never_confuses_flatpak_nightcap_with_mocktail() {
         return true;
     };
     assert_eq!(
-        discovery::find_android(root.path(), uid, &["nightcap"], &mut native),
-        Some((101, "nightcap"))
+        discovery::find_android(root.path(), uid, &[Client::Nightcap], &mut native),
+        Some((101, Client::Nightcap))
     );
     assert_eq!(
-        discovery::find_android(root.path(), uid, &["mocktail"], &mut native),
-        Some((102, "mocktail"))
+        discovery::find_android(root.path(), uid, &[Client::Mocktail], &mut native),
+        Some((102, Client::Mocktail))
     );
     // Flatpak identities never consult the native desktop files
     assert_eq!(asked, 0);
@@ -1567,8 +1565,8 @@ fn android_identity_never_confuses_flatpak_nightcap_with_mocktail() {
         .libroblox(true)
         .rss(100);
     assert_eq!(
-        discovery::find_android(root.path(), uid, &["cordial"], || false),
-        Some((104, "cordial"))
+        discovery::find_android(root.path(), uid, &[Client::Cordial], || false),
+        Some((104, Client::Cordial))
     );
 }
 
@@ -1580,7 +1578,7 @@ fn native_nightcap_desktop_needs_a_native_exec_line_without_mocktail_beside_it()
     let shared = data.path().join("applications");
     std::fs::create_dir_all(&local).expect("local applications");
     std::fs::create_dir_all(&shared).expect("shared applications");
-    let data_dirs = data.path().to_string_lossy().into_owned();
+    let data_dirs = [data.path()];
     let nightcap = "io.github.CoderDayton.nightcap.desktop";
     assert!(!discovery::native_nightcap_desktop(home.path(), &data_dirs));
 
@@ -1597,7 +1595,10 @@ fn native_nightcap_desktop_needs_a_native_exec_line_without_mocktail_beside_it()
     )
     .expect("desktop file");
     assert!(discovery::native_nightcap_desktop(home.path(), &data_dirs));
-    assert!(!discovery::native_nightcap_desktop(home.path(), ""));
+    assert!(!discovery::native_nightcap_desktop(
+        home.path(),
+        &[] as &[&Path]
+    ));
 
     std::fs::write(
         shared.join("space.bigrat.mocktail.desktop"),
@@ -1608,8 +1609,17 @@ fn native_nightcap_desktop_needs_a_native_exec_line_without_mocktail_beside_it()
 }
 
 #[test]
-fn unknown_community_clients_are_never_searched() {
-    assert_eq!(super::find_android_community_pid(Some("sober")), None);
+fn data_dirs_fall_back_to_the_xdg_defaults() {
+    let defaults = [
+        PathBuf::from("/usr/local/share"),
+        PathBuf::from("/usr/share"),
+    ];
+    assert_eq!(discovery::data_dirs(None), defaults);
+    assert_eq!(discovery::data_dirs(Some(":")), defaults);
+    assert_eq!(
+        discovery::data_dirs(Some("/opt/share::/usr/share")),
+        [PathBuf::from("/opt/share"), PathBuf::from("/usr/share")]
+    );
 }
 
 // Key logs
@@ -1633,7 +1643,7 @@ fn keylog_lines_need_a_label_a_client_random_and_a_plausible_secret() {
     );
     let log = KeyLog::parse(&text);
     assert_eq!(log.len(), 1);
-    let secrets = log.get(&"ab".repeat(32)).expect("lowercase client random");
+    let secrets = log.get(&[0xAB; 32]).expect("client random in either case");
     let labels: Vec<&str> = secrets.keys().map(String::as_str).collect();
     assert_eq!(
         labels,
@@ -1659,8 +1669,8 @@ fn keylog_files_skip_symlinks_large_files_and_stop_at_non_ascii() {
     };
     std::fs::write(&path, format!("{}caf\u{e9}\n{}", line("aa"), line("bb"))).expect("key log");
     let log = KeyLog::read(&path);
-    assert!(log.get(&"aa".repeat(32)).is_some());
-    assert!(log.get(&"bb".repeat(32)).is_none());
+    assert!(log.get(&[0xAA; 32]).is_some());
+    assert!(log.get(&[0xBB; 32]).is_none());
     assert!(KeyLog::read(&dir.path().join("missing")).is_empty());
 
     #[cfg(unix)]

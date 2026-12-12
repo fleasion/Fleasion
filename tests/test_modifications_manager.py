@@ -9,9 +9,9 @@ from pathlib import Path
 from typing import Never, cast
 
 import pytest
+from libfleasion import texture
 from PIL import Image
 
-from fleasion.cache.tools.rgba_ktx2 import read_rgba8_ktx2, read_rgba8_ktx2_levels
 from fleasion.modifications import fflag_manager, manager as modifications_manager, platform_targets
 from fleasion.modifications.fflag_manager import FastFlagManager
 from fleasion.modifications.manager import ModificationManager, normalise_target_path
@@ -704,7 +704,7 @@ def test_ktx_backed_targets_convert_image_replacements_to_ktx2(
         buf.getvalue(),
     )
 
-    parsed = read_rgba8_ktx2_levels(converted)
+    parsed = texture.read_rgba8_ktx2_levels(converted)
     assert parsed is not None
     levels, width, height = parsed
     assert (width, height) == (4, 4)
@@ -735,7 +735,7 @@ def test_prefixed_ktx_backed_targets_convert_image_replacements_to_ktx2(
         buf.getvalue(),
     )
 
-    assert read_rgba8_ktx2(converted) == (bytes((9, 8, 7, 6)), 1, 1)
+    assert texture.read_rgba8_ktx2_levels(converted) == ([bytes((9, 8, 7, 6))], 1, 1)
 
 
 def test_windows_find_roblox_dirs_ignores_invalid_registry_key_and_keeps_scanning(

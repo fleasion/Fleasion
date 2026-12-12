@@ -7,7 +7,7 @@ use std::ops::Bound;
 use glam::DVec3;
 
 use super::{AnimationError, CFrame, add, bytes, children, name, number, of_class};
-use crate::rbx::{Document, Instance, Referent, Variant};
+use crate::rbx::{Document, EnumValue, Instance, Referent, Variant};
 
 /// How many curve ticks make a second
 const TICKS_PER_SECOND: f64 = 14400.;
@@ -197,7 +197,11 @@ pub(super) fn to_keyframes(document: &mut Document) -> Result<(), AnimationError
             ),
             (
                 "Priority",
-                copied(curve_animation, "Priority", Variant::Enum(2)),
+                copied(
+                    curve_animation,
+                    "Priority",
+                    Variant::Enum(EnumValue { value: 2 }),
+                ),
             ),
         ];
         let sequence = add(document, "KeyframeSequence", parent, properties)?;
@@ -276,7 +280,10 @@ pub(super) fn to_curves(document: &mut Document) -> Result<(), AnimationError> {
                 copied(sequence, "Name", Variant::String("Animation".to_owned())),
             ),
             ("Loop", copied(sequence, "Loop", Variant::Bool(false))),
-            ("Priority", copied(sequence, "Priority", Variant::Enum(3))),
+            (
+                "Priority",
+                copied(sequence, "Priority", Variant::Enum(EnumValue { value: 3 })),
+            ),
         ];
         let curve_animation = add(document, "CurveAnimation", parent, properties)?;
         for bone in &bones {
@@ -355,7 +362,7 @@ impl Bone {
             Some(folder),
             [
                 ("Name", Variant::String("Rotation".to_owned())),
-                ("RotationOrder", Variant::Enum(0)),
+                ("RotationOrder", Variant::Enum(EnumValue { value: 0 })),
             ],
         )?;
         add_axis_curves(document, rotation, &bone_times, &rotations)?;

@@ -20,9 +20,9 @@ def test_mesh_data_detection_accepts_early_meshes_and_gzip_wrappers() -> None:
 def test_early_mesh_converts_to_obj() -> None:
     obj = mesh.to_obj(EARLY_MESH)
 
-    assert 'v 0.0 0.0 0.0' in obj
-    assert 'v 0.5 0.0 0.0' in obj
-    assert 'f 1/1/1 2/2/2 3/3/3' in obj
+    assert b'v 0.0 0.0 0.0' in obj
+    assert b'v 0.5 0.0 0.0' in obj
+    assert b'f 1/1/1 2/2/2 3/3/3' in obj
 
 
 def _chunk(name: str, version: int, payload: bytes) -> bytes:
@@ -80,12 +80,12 @@ def _v6_mesh() -> bytes:
 def test_v6_raw_coremesh_converts_without_draco() -> None:
     obj = mesh.to_obj(_v6_mesh())
 
-    assert '# Vertices: 4, Faces: 1' in obj
-    assert 'v 0.000000 0.000000 0.000000 1.000000 0.000000 0.000000' in obj
-    assert 'vn 0.000000 0.000000 1.000000' in obj
-    assert 'vt 0.000000 1.000000 0.0' in obj
-    assert 'f 1/1/1 2/2/2 3/3/3' in obj
-    assert 'f 2/2/2 4/4/4 3/3/3' not in obj
+    assert b'# Vertices: 4, Faces: 1' in obj
+    assert b'v 0.000000 0.000000 0.000000 1.000000 0.000000 0.000000' in obj
+    assert b'vn 0.000000 0.000000 1.000000' in obj
+    assert b'vt 0.000000 1.000000 0.0' in obj
+    assert b'f 1/1/1 2/2/2 3/3/3' in obj
+    assert b'f 2/2/2 4/4/4 3/3/3' not in obj
 
 
 def test_chunked_mesh_rejects_a_chunk_that_exceeds_the_file() -> None:
@@ -106,9 +106,9 @@ def test_v7_draco_length_is_part_of_coremesh_payload() -> None:
 
     obj = mesh.to_obj(data)
 
-    assert '# Vertices: 3, Faces: 1' in obj
-    assert 'v 1.000000 0.000000 0.000000' in obj
-    assert 'f 1/1/1 2/2/2 3/3/3' in obj
+    assert b'# Vertices: 3, Faces: 1' in obj
+    assert b'v 1.000000 0.000000 0.000000' in obj
+    assert b'f 1/1/1 2/2/2 3/3/3' in obj
 
 
 def test_v7_rejects_a_mismatched_draco_length() -> None:

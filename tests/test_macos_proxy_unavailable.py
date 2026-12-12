@@ -224,7 +224,7 @@ def test_dormant_macos_does_not_scan_guest_memory_for_tls_keys(
         'scan_active',
         lambda **_kwargs: pytest.fail('disabled macOS attempted memory IPC'),
     )
-    assert splice_keys.KeyProvider()._read('00' * 32) == {}
+    assert splice_keys.KeyProvider()._read(b'\x00' * 32) == {}
 
 
 def test_disabled_startup_does_not_import_macos_rosemary_memory() -> None:

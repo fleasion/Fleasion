@@ -2,10 +2,13 @@
 //! GIL, and the `libfleasion.csg` module. Errors are `libfleasion.mesh`'s
 //! `MeshError`
 
+use std::path::PathBuf;
+
 use pyo3::prelude::*;
 
-use super::{CsgMesh, Result, Vertex};
+use super::{CsgMesh, Decomposition, Result, Vertex};
 use crate::mesh::python::bytes_repr;
+use crate::python::PyTextSource;
 use crate::rbx::python::PyDocument;
 
 #[pymethods]
@@ -126,11 +129,12 @@ impl CsgMesh {
         })
     }
 
-    /// The geometry in OBJ text, with a tangent computed for every vertex
+    /// The geometry in OBJ text or an OBJ file, with a tangent computed for
+    /// every vertex
     #[staticmethod]
     #[pyo3(name = "from_obj")]
-    fn py_from_obj(py: Python<'_>, text: &str) -> Result<Self> {
-        py.detach(|| Self::from_obj(text))
+    fn py_from_obj(py: Python<'_>, text: PyTextSource) -> Result<Self> {
+        py.detach(|| Self::from_obj(text.as_source()))
     }
 
     /// Vertices in file order
@@ -170,23 +174,35 @@ impl CsgMesh {
         self.indices.len() / 3
     }
 
-    /// The mesh as a CSGMDL blob of the given version, from 2 to 5
-    #[pyo3(name = "encode")]
-    fn py_encode(&self, py: Python<'_>, version: u32) -> Result<Vec<u8>> {
-        py.detach(|| self.encode(version))
+    /// The mesh as a CSGMDL blob of the given version, from 2 to 5, or
+    /// `None` once written to `out`
+    #[pyo3(name = "encode", signature = (version, *, out = None))]
+    fn py_encode(
+        &self,
+        py: Python<'_>,
+        version: u32,
+        out: Option<PathBuf>,
+    ) -> PyResult<Option<Vec<u8>>> {
+        py.detach(|| crate::python::output(self.encode(version)?, out.as_deref()))
     }
 
-    /// OBJ text for viewing, as one object named `name` with a group per
-    /// submesh
-    #[pyo3(name = "to_obj")]
-    fn py_to_obj(&self, py: Python<'_>, name: &str) -> Result<String> {
-        py.detach(|| self.to_obj(name))
+    /// OBJ for viewing, as one object named `name` with a group per
+    /// submesh, or `None` once written to `out`
+    #[pyo3(name = "to_obj", signature = (name, *, out = None))]
+    fn py_to_obj(
+        &self,
+        py: Python<'_>,
+        name: &str,
+        out: Option<PathBuf>,
+    ) -> PyResult<Option<Vec<u8>>> {
+        py.detach(|| crate::python::output(self.to_obj(name)?, out.as_deref()))
     }
 
-    /// OBJ text to edit and import again, with V flipped to point up
-    #[pyo3(name = "intermediary")]
-    fn py_intermediary(&self, py: Python<'_>) -> Result<String> {
-        py.detach(|| self.intermediary())
+    /// OBJ to edit and import again, with V flipped to point up, or `None`
+    /// once written to `out`
+    #[pyo3(name = "intermediary", signature = (*, out = None))]
+    fn py_intermediary(&self, py: Python<'_>, out: Option<PathBuf>) -> PyResult<Option<Vec<u8>>> {
+        py.detach(|| crate::python::output(self.intermediary()?, out.as_deref()))
     }
 
     fn __repr__(&self) -> String {
@@ -199,11 +215,19 @@ impl CsgMesh {
     }
 }
 
-/// OBJ text as a CSGMDL blob of the given version. Fails if the OBJ has no
-/// faces
-#[pyfunction]
-fn from_obj(py: Python<'_>, text: &str, version: u32) -> Result<Vec<u8>> {
-    py.detach(|| super::from_obj(text, version))
+/// OBJ text or an OBJ file as a CSGMDL blob of the given version, or `None`
+/// once written to `out`. Fails if the OBJ has no faces
+#[pyfunction(signature = (text, version, *, out = None))]
+fn from_obj(
+    py: Python<'_>,
+    text: PyTextSource,
+    version: u32,
+    out: Option<PathBuf>,
+) -> PyResult<Option<Vec<u8>>> {
+    py.detach(|| {
+        let blob = super::from_obj(text.as_source(), version)?;
+        return crate::python::output(blob, out.as_deref());
+    })
 }
 
 /// The embedded document in a SolidModel's `ChildData`, or `None` if it has
@@ -225,19 +249,50 @@ fn visual_mesh<'a>(py: Python<'_>, document: &'a PyDocument) -> Result<(&'a str,
     py.detach(|| super::visual_mesh(&document.document))
 }
 
-/// The operations in a SolidModel's `ChildData` as OBJ text, each in place
-/// in the model with a material from the `mtl` library, or `None` if there
-/// are no operations with geometry
+#[pymethods]
+impl Decomposition {
+    fn __repr__(&self) -> String {
+        format!(
+            "<Decomposition with {} bytes of OBJ and {} of MTL>",
+            self.obj.len(),
+            self.mtl.len()
+        )
+    }
+}
+
+/// The operations in a SolidModel's `ChildData` as OBJ, each in place in
+/// the model, with the material library the OBJ names as `mtl_name`. `None`
+/// if there are no operations with geometry
+#[pyfunction(signature = (document, *, mtl_name = "materials.mtl"))]
+fn decompose(
+    py: Python<'_>,
+    document: &PyDocument,
+    mtl_name: &str,
+) -> Result<Option<Decomposition>> {
+    py.detach(|| super::decompose(&document.document, mtl_name))
+}
+
+/// Writes the decomposed OBJ to `path` and its material library beside
+/// it, named after `path` with an `.mtl` extension. Returns `False` and
+/// writes nothing if there are no operations with geometry
 #[pyfunction]
-fn decompose(py: Python<'_>, document: &PyDocument, mtl: &str) -> Result<Option<String>> {
-    py.detach(|| super::decompose(&document.document, mtl))
+fn decompose_to(py: Python<'_>, document: &PyDocument, path: PathBuf) -> Result<bool> {
+    py.detach(|| super::decompose_to(&document.document, path))
 }
 
 /// The CSG mesh of the first operation or union in the document, as OBJ
-/// text to edit and import again
-#[pyfunction(signature = (document, *, roots_only = true))]
-fn intermediary(py: Python<'_>, document: &PyDocument, roots_only: bool) -> Result<String> {
-    py.detach(|| super::intermediary(&document.document, roots_only))
+/// to edit and import again, or `None` once written to `out`
+#[pyfunction(signature = (document, *, roots_only = true, out = None))]
+fn intermediary(
+    py: Python<'_>,
+    document: &PyDocument,
+    roots_only: bool,
+    out: Option<PathBuf>,
+) -> PyResult<Option<Vec<u8>>> {
+    py.detach(|| {
+        let obj = super::intermediary(&document.document, roots_only)?;
+        return crate::python::output(obj, out.as_deref());
+    })
 }
 
 /// Whether any root operation or union has a CSG mesh of a version this
@@ -247,16 +302,17 @@ fn has_mesh(document: &PyDocument) -> bool {
     super::has_mesh(&document.document)
 }
 
-/// Replaces the geometry of every root operation and union with OBJ text.
-/// Returns how many roots changed and the CSGMDL version written
+/// Replaces the geometry of every root operation and union with OBJ text
+/// or an OBJ file. Returns how many roots changed and the CSGMDL version
+/// written
 #[pyfunction(signature = (document, text, *, version = None))]
 fn replace_mesh(
     py: Python<'_>,
     document: &mut PyDocument,
-    text: &str,
+    text: PyTextSource,
     version: Option<u32>,
 ) -> Result<(usize, u32)> {
-    py.detach(|| super::replace_mesh(&mut document.document, text, version))
+    py.detach(|| super::replace_mesh(&mut document.document, text.as_source(), version))
 }
 
 /// The version of a CSGMDL blob, or `None` if it isn't one of version 2 to
@@ -283,7 +339,7 @@ fn xor_buffer(py: Python<'_>, data: &[u8]) -> Vec<u8> {
 pub mod csg {
     #[pymodule_export]
     use super::{
-        CsgMesh, Vertex, child_document, decompose, from_obj, has_mesh, intermediary, replace_mesh,
-        version, visual_mesh, xor_buffer,
+        CsgMesh, Decomposition, Vertex, child_document, decompose, decompose_to, from_obj,
+        has_mesh, intermediary, replace_mesh, version, visual_mesh, xor_buffer,
     };
 }

@@ -7,14 +7,50 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+#[cfg(feature = "python")]
+use pyo3::prelude::*;
+
 /// Sober runs in a Flatpak whose cgroup names its app ID
 const SOBER_CGROUP: &str = "org.vinegarhq.sober";
 
 /// Sober's game thread group is named `Main`, which outranks any helper
 const SOBER_MAIN_BONUS: u64 = 1_000_000_000;
 
-/// The community Android players, as Fleasion's client keys name them
-pub const COMMUNITY_CLIENTS: [&str; 3] = ["cordial", "nightcap", "mocktail"];
+/// A community Android player for Linux
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[cfg_attr(
+    feature = "python",
+    pyclass(
+        module = "libfleasion.keyscan",
+        frozen,
+        eq,
+        hash,
+        from_py_object,
+        rename_all = "UPPERCASE"
+    )
+)]
+pub enum Client {
+    /// Cordial, which runs `cordial-run`
+    Cordial,
+    /// Nightcap, which runs a `mocktail` engine of its own
+    Nightcap,
+    /// Mocktail
+    Mocktail,
+}
+
+impl Client {
+    /// Every community player
+    pub const ALL: [Self; 3] = [Self::Cordial, Self::Nightcap, Self::Mocktail];
+
+    /// The client's name, as Fleasion's client keys spell it
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Cordial => "cordial",
+            Self::Nightcap => "nightcap",
+            Self::Mocktail => "mocktail",
+        }
+    }
+}
 
 const NIGHTCAP_FLATPAK_CGROUP: &str = "app-flatpak-io.github.CoderDayton.nightcap-";
 const MOCKTAIL_FLATPAK_CGROUP: &str = "app-flatpak-space.bigrat.mocktail-";
@@ -22,8 +58,23 @@ const FLATPAK_CGROUP: &str = "app-flatpak-";
 const NIGHTCAP_DESKTOP_ID: &str = "io.github.CoderDayton.nightcap.desktop";
 const MOCKTAIL_DESKTOP_ID: &str = "space.bigrat.mocktail.desktop";
 
-/// The data directories searched when `XDG_DATA_DIRS` is unset
-pub const DEFAULT_DATA_DIRS: &str = "/usr/local/share:/usr/share";
+/// The data directories searched when `XDG_DATA_DIRS` is unset or empty
+pub const DEFAULT_DATA_DIRS: [&str; 2] = ["/usr/local/share", "/usr/share"];
+
+/// The data directories an `XDG_DATA_DIRS` value lists, or
+/// [`DEFAULT_DATA_DIRS`] when it is unset or lists none
+pub fn data_dirs(xdg_data_dirs: Option<&str>) -> Vec<PathBuf> {
+    let listed: Vec<PathBuf> = xdg_data_dirs
+        .unwrap_or_default()
+        .split(':')
+        .filter(|root| !root.is_empty())
+        .map(PathBuf::from)
+        .collect();
+    if listed.is_empty() {
+        return DEFAULT_DATA_DIRS.map(PathBuf::from).to_vec();
+    }
+    return listed;
+}
 
 /// One numbered entry of a `/proc`-like directory
 struct Entry {
@@ -178,30 +229,30 @@ fn client_identity(
     cmdline: &str,
     exe: &str,
     native_nightcap: &mut impl FnMut() -> bool,
-) -> Option<&'static str> {
+) -> Option<Client> {
     let first_arg = cmdline.split(' ').next().unwrap_or_default();
     let first_arg = first_arg.rsplit('/').next().unwrap_or_default();
     if exe == "cordial-run" && first_arg == "cordial-run" {
-        return Some("cordial");
+        return Some(Client::Cordial);
     }
     if exe != "mocktail" || first_arg != "mocktail" {
         return None;
     }
     let cgroup = entry.read("cgroup").unwrap_or_default();
     if cgroup.contains(NIGHTCAP_FLATPAK_CGROUP) {
-        return Some("nightcap");
+        return Some(Client::Nightcap);
     }
     if cgroup.contains(MOCKTAIL_FLATPAK_CGROUP) {
-        return Some("mocktail");
+        return Some(Client::Mocktail);
     }
     if cgroup.contains(FLATPAK_CGROUP) {
         // Unknown Flatpak engines are never silently attributed to Mocktail
         return None;
     }
     return Some(if native_nightcap() {
-        "nightcap"
+        Client::Nightcap
     } else {
-        "mocktail"
+        Client::Mocktail
     });
 }
 
@@ -218,14 +269,14 @@ fn active_libroblox_rss(entry: &Entry) -> Option<u64> {
 pub fn find_android(
     proc_root: &Path,
     uid: u32,
-    targets: &[&str],
+    targets: &[Client],
     mut native_nightcap: impl FnMut() -> bool,
-) -> Option<(u32, &'static str)> {
+) -> Option<(u32, Client)> {
     // The desktop files are read at most once per walk
     let mut cached: Option<bool> = None;
     let mut native = || *cached.get_or_insert_with(&mut native_nightcap);
 
-    let mut best: Option<(u64, u32, &'static str)> = None;
+    let mut best: Option<(u64, u32, Client)> = None;
     for entry in entries(proc_root) {
         if entry.owner() != Some(uid) {
             continue;
@@ -250,14 +301,13 @@ pub fn find_android(
 
 /// Whether a native Nightcap package is installed: its desktop file runs
 /// the `mocktail` binary outside Flatpak, where no Mocktail desktop file
-/// sits beside it
-pub fn native_nightcap_desktop(home: &Path, data_dirs: &str) -> bool {
+/// sits beside it, among the desktop files under `home` and the `data_dirs`
+pub fn native_nightcap_desktop(home: &Path, data_dirs: &[impl AsRef<Path>]) -> bool {
     let mut roots = vec![home.join(".local/share/applications")];
     roots.extend(
         data_dirs
-            .split(':')
-            .filter(|root| !root.is_empty())
-            .map(|root| Path::new(root).join("applications")),
+            .iter()
+            .map(|root| root.as_ref().join("applications")),
     );
     for root in roots {
         if root.join(MOCKTAIL_DESKTOP_ID).is_file() {

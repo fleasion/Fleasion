@@ -4,6 +4,7 @@
 use draco_core::{DecodeLimits, DecoderBuffer, GeometryAttributeType, MeshDecoder};
 
 use super::{Invalid, MAX_SIZE, Mesh, MeshError, Reader, Result, Vertex, unwrap_mesh, version};
+use crate::source::Source;
 
 /// The version line of a mesh and the body after it, which may follow
 /// either an LF or a CRLF line ending
@@ -18,10 +19,11 @@ pub(super) fn split(data: &[u8]) -> Result<(&str, &[u8])> {
 }
 
 impl Mesh {
-    /// The highest level of detail of a FileMesh, gzipped or not. Skinning
-    /// and facial animation data are skipped, not validated
-    pub fn read(data: &[u8]) -> Result<Self> {
-        let data = unwrap_mesh(data)?;
+    /// The highest level of detail of a FileMesh. Skinning and facial
+    /// animation data are skipped, not validated
+    pub fn read<'a>(source: impl Into<Source<'a>>) -> Result<Self> {
+        let data = source.into().read()?;
+        let data = unwrap_mesh(&data)?;
         let (version, body) = split(&data)?;
         return geometry(version, body);
     }

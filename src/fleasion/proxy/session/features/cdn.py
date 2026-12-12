@@ -8,6 +8,8 @@ from http import HTTPMethod
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from libfleasion.animation import Rig
+
 from fleasion.config.types import ReplacementMode
 from fleasion.proxy.addons.profile_picture_spoofer import PFP_MAX_IMAGE_BYTES, is_pfp_route
 from fleasion.proxy.addons.texture_stripper import ANY_RIG, RouteAction, is_synthetic_cdn_request
@@ -18,7 +20,6 @@ from fleasion.proxy.http.responses import local_response, redirect_response
 from fleasion.proxy.roblox_hosts import CDN_HOSTS
 from fleasion.proxy.session.exchange import Verdict
 from fleasion.utils import log_buffer
-from fleasion.utils.animation.rig import Rig
 lazy from libfleasion import animation
 
 from .base import SessionFeature
@@ -280,12 +281,12 @@ class CdnReplacements(SessionFeature):
         rig or the replacement cannot be converted.
         """
         stripper = self.proxy.texture_stripper
-        original_rig = Rig(animation.detect_rig(original))
+        original_rig = animation.detect_rig(original)
         if original_rig not in required_rig:
             log_buffer.log(
                 'AnimConv',
                 f'Skipping replacement: original rig={original_rig}, '
-                f'required={", ".join(sorted(required_rig))}',
+                f'required={", ".join(sorted(str(rig) for rig in required_rig))}',
             )
             return original
 
@@ -293,9 +294,9 @@ class CdnReplacements(SessionFeature):
         replacement = Path(replacement_path)
         if b'CurveAnimation' in original:
             target_rig = original_rig
-            if original_rig is Rig.UNKNOWN:
+            if original_rig == Rig.UNKNOWN:
                 target_rig = stripper.animations.detect_replacement_rig(replacement_path)
-                if target_rig is Rig.UNKNOWN:
+                if target_rig == Rig.UNKNOWN:
                     target_rig = Rig.R15
             if not replacement.exists():
                 log_buffer.log('AnimConv', f'Replacement file not found: {replacement.name}')
@@ -317,12 +318,12 @@ class CdnReplacements(SessionFeature):
         final = replacement
         rig = (
             original_rig
-            if original_rig is not Rig.UNKNOWN
-            else Rig(animation.detect_rig(original, strict=False))
+            if original_rig != Rig.UNKNOWN
+            else animation.detect_rig(original, strict=False)
         )
-        if rig is not Rig.UNKNOWN:
+        if rig != Rig.UNKNOWN:
             replacement_rig = stripper.animations.detect_replacement_rig(replacement_path)
-            if replacement_rig is Rig.UNKNOWN:
+            if replacement_rig == Rig.UNKNOWN:
                 log_buffer.log(
                     'AnimConv', f'Rig detection unknown for replacement: {replacement.name}'
                 )

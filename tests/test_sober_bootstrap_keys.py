@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pytest
 
+from libfleasion.keyscan import Secrets
+
 from fleasion.proxy.transport.splice_keys import KeyProvider
 from fleasion.utils.linux import desktop as platform_linux
 from fleasion.utils.linux.clients import sober_bootstrap_keys
@@ -211,18 +213,18 @@ def test_native_keylog_splice_provider_reads_bootstrap_and_android_sources(
 ) -> None:
     from fleasion.proxy.transport import splice_keys
 
-    native = 'a1' * 32
-    android = 'b2' * 32
+    native = b'\xa1' * 32
+    android = b'\xb2' * 32
     label = 'CLIENT_TRAFFIC_SECRET_0'
     path = tmp_path / 'sober.keylog'
-    path.write_text(f'{label} {native} {"c3" * 32}\n')
+    path.write_text(f'{label} {native.hex()} {"c3" * 32}\n')
     calls: list[tuple[str, object]] = []
     monkeypatch.setattr(splice_keys, 'find_sober_pid', lambda: calls.append(('find', None)) or 23)
 
-    def read_android(pid: int, **kwargs: object) -> tuple[dict[str, dict[str, bytes]], None]:
+    def read_android(pid: int, **kwargs: object) -> tuple[dict[bytes, Secrets], None]:
         calls.append(('scan', pid))
         assert kwargs['client_random'] == android
-        return {android: {label: bytes.fromhex('d4' * 32)}}, None
+        return {android: Secrets({label: bytes.fromhex('d4' * 32)})}, None
 
     monkeypatch.setattr(splice_keys, 'scan_sober', read_android)
     provider = KeyProvider(linux_client_key=LinuxClientKey.SOBER, sober_native_keylog=path)

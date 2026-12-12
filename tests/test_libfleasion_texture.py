@@ -2,22 +2,20 @@
 
 How each function matches the Python tools bit for bit was checked against
 them before they moved to legacy/; the tests for each tool's behaviour are in
-test_ktx_to_png.py, test_rgba_ktx2.py and test_orm_compositor.py.
+test_libfleasion_texture_decode.py, test_libfleasion_texture_mips.py and
+test_orm_compositor.py.
 """
 
 from __future__ import annotations
 
 import io
-from typing import TYPE_CHECKING
 
 import pytest
 from libfleasion import texture
+from libfleasion.texture import MipmapMode
 from PIL import Image
 
 from tests.asset_corpus import AssetKind, corpus_assets
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 
 def test_errors_are_value_errors() -> None:
@@ -33,14 +31,9 @@ def test_magic_constants() -> None:
     assert texture.KTX2_MAGIC == b'\xabKTX 20\xbb\r\n\x1a\n'
 
 
-def test_libktx_refuses_a_missing_library(tmp_path: Path) -> None:
-    with pytest.raises(OSError, match='cannot load libktx'):
-        texture.Libktx(tmp_path / 'missing.dll')
-
-
 def test_rgba8_files_round_trip() -> None:
     rgba = bytes(range(48))
-    levels = texture.rgba8_mip_chain(rgba, 4, 3, mipmap_mode='normal')
+    levels = texture.rgba8_mip_chain(rgba, 4, 3, mipmap_mode=MipmapMode.NORMAL)
     data = texture.encode_rgba8_ktx2(levels, 4, 3)
     assert texture.read_rgba8_ktx2_levels(data) == (levels, 4, 3)
     assert texture.decode_ktx(data) == (rgba, 4, 3)
@@ -57,8 +50,8 @@ def test_png_encoding() -> None:
 
 
 def test_arguments_are_checked() -> None:
-    with pytest.raises(ValueError, match='mipmap mode'):
-        texture.rgba8_mip_chain(bytes(4), 1, 1, mipmap_mode='sharp')  # pyright: ignore[reportArgumentType]
+    with pytest.raises(TypeError):
+        texture.rgba8_mip_chain(bytes(4), 1, 1, mipmap_mode='color')  # pyright: ignore[reportArgumentType]
     with pytest.raises(texture.TextureError, match='size mismatch'):
         texture.rgba8_mip_chain(bytes(5), 1, 1)
     with pytest.raises(texture.TextureError):

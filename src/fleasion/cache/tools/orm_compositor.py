@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
-import io
 import struct
 from typing import TYPE_CHECKING
 
@@ -27,9 +26,6 @@ lazy from PIL import Image
 from fleasion.utils import log_buffer
 from fleasion.utils.paths import APP_CACHE_DIR
 from libfleasion import texture
-
-from .ktx_to_png.ktx_to_png import _get_ktx_dll  # pyright: ignore[reportPrivateUsage]
-from .rgba_ktx2 import write_rgba8_ktx2_levels
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -50,14 +46,6 @@ _CHANNEL_ZERO: dict[str, int] = {
     'height': 128,
 }
 
-# Roblox TexturePack captures show that roughness is not mipmapped as an
-# independent scalar. It is filtered in squared/perceptual-roughness space and
-# broadened by the variance of the corresponding tangent-space normal map.
-# Adjacent Roblox 7rdo mip transitions fit a coefficient very close to 1.0;
-# because each generated roughness level already carries the previous level's
-# accumulated variance in r², that adjacent coefficient is the appropriate one
-# for sequential chain generation.
-_ROUGHNESS_NORMAL_VARIANCE_SCALE = 1.0
 _ORM_COMPOSITOR_CACHE_VERSION = b'orm-mips-v2-normal-variance'
 
 type _Image = tuple[bytes, int, int]
@@ -241,8 +229,8 @@ def composite_orm(
 
     # Write uncompressed RGBA32 KTX2
     try:
-        levels = generate_orm_mip_chain(bytes(rgba), width, height, normal_rgba)
-        write_rgba8_ktx2_levels(levels, width, height, out_path)
+        levels = texture.orm_mip_chain(bytes(rgba), width, height, normal_rgba=normal_rgba)
+        texture.encode_rgba8_ktx2(levels, width, height, out=out_path)
         log_buffer.log(
             'ORM',
             f'Composited [{", ".join(applied)}] → {out_path.name} ({width}×{height})',
@@ -257,36 +245,10 @@ def composite_orm(
 
 def _decode_texture_rgba(path: Path) -> _Image:
     """Decode a normal image or supported KTX/KTX2 base level to RGBA8."""
-    data = path.read_bytes()
-    decoded = texture.decode_texture_slot(data, libktx=_get_ktx_dll())
+    decoded = texture.decode_texture_slot(path)
     if decoded is not None:
         return decoded
 
-    with Image.open(io.BytesIO(data)) as image:
+    with Image.open(path) as image:
         rgba = image.convert('RGBA')
         return rgba.tobytes(), rgba.width, rgba.height
-
-
-def generate_orm_mip_chain(
-    rgba: bytes,
-    width: int,
-    height: int,
-    normal_rgba: bytes | None = None,
-    *,
-    roughness_variance_scale: float = _ROUGHNESS_NORMAL_VARIANCE_SCALE,
-) -> list[bytes]:
-    """Generate Roblox-style packed material mips.
-
-    Metalness, emissive and height are sequentially BOX-filtered. Roughness is
-    accumulated in squared/perceptual-roughness space and each transition adds
-    the variance of the corresponding current normal level. Normal levels used
-    for the next transition are bilinearly resampled from the base and
-    renormalized, matching Fleasion's standalone Normal mip path.
-    """
-    return texture.orm_mip_chain(
-        rgba,
-        width,
-        height,
-        normal_rgba=normal_rgba,
-        roughness_variance_scale=roughness_variance_scale,
-    )

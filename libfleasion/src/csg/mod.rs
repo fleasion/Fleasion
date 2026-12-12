@@ -11,8 +11,9 @@
 //! # Ok::<(), libfleasion::mesh::MeshError>(())
 //! ```
 //!
-//! Errors are [`MeshError`](crate::mesh::MeshError)s, shared with the mesh
-//! area. With the `python` feature, this is also `libfleasion.csg`.
+//! OBJ input is a [`TextSource`], text or a file. Errors are
+//! [`MeshError`](crate::mesh::MeshError)s, shared with the mesh area. With
+//! the `python` feature, this is also `libfleasion.csg`.
 
 mod model;
 mod obj;
@@ -26,9 +27,13 @@ mod v5;
 use pyo3::prelude::*;
 
 use crate::mesh::{Invalid, Mesh, Reader, Result};
+use crate::source::TextSource;
 
-pub use model::{child_document, decompose, has_mesh, intermediary, replace_mesh, visual_mesh};
-pub use obj::{Part, Transform, multi_obj};
+pub use model::{
+    Decomposition, child_document, decompose, decompose_to, has_mesh, intermediary, replace_mesh,
+    visual_mesh,
+};
+pub use obj::{MATERIALS, Part, Transform, multi_obj};
 
 /// The size of the masked header: `CSGMDL`, then a `u32` version
 const HEADER_SIZE: usize = 10;
@@ -119,9 +124,9 @@ pub fn version(data: &[u8]) -> Option<u32> {
     return (2..=5).contains(&version).then_some(version);
 }
 
-/// OBJ text as a CSGMDL blob of the given version. Fails if the OBJ has no
-/// faces
-pub fn from_obj(text: &str, version: u32) -> Result<Vec<u8>> {
+/// OBJ text or an OBJ file as a CSGMDL blob of the given version. Fails if
+/// the OBJ has no faces
+pub fn from_obj<'a>(text: impl Into<TextSource<'a>>, version: u32) -> Result<Vec<u8>> {
     let mesh = CsgMesh::from_obj(text)?;
     if mesh.indices.is_empty() {
         return Err(Invalid("OBJ produced no usable geometry"));

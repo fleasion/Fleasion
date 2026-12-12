@@ -1,11 +1,14 @@
 //! The Python side of meshes: forwarders that release the GIL, `MeshError`,
 //! and the `libfleasion.mesh` module
 
+use std::path::PathBuf;
+
 use pyo3::create_exception;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
 use super::{Bone, Influence, Mesh, Result, RiggedMesh, Vertex};
+use crate::python::{PySource, PyTextSource};
 
 create_exception!(
     libfleasion.mesh,
@@ -16,7 +19,10 @@ create_exception!(
 
 impl From<super::MeshError> for PyErr {
     fn from(error: super::MeshError) -> Self {
-        MeshError::new_err(error.to_string())
+        return match error {
+            super::MeshError::File(error) => error.into(),
+            error => MeshError::new_err(error.to_string()),
+        };
     }
 }
 
@@ -36,33 +42,34 @@ impl Vertex {
 
 #[pymethods]
 impl Mesh {
-    /// The highest level of detail of a FileMesh, gzipped or not. Skinning
-    /// and facial animation data are skipped, not validated
+    /// The highest level of detail of a FileMesh, from data or a file.
+    /// Skinning and facial animation data are skipped, not validated
     #[staticmethod]
     #[pyo3(name = "read")]
-    fn py_read(py: Python<'_>, data: &[u8]) -> Result<Self> {
-        py.detach(|| Self::read(data))
+    fn py_read(py: Python<'_>, source: PySource) -> Result<Self> {
+        py.detach(|| Self::read(source.as_source()))
     }
 
-    /// The geometry in OBJ text. Comments, groups, materials and other
-    /// records this module has no use for are skipped
+    /// The geometry in OBJ text or an OBJ file. Comments, groups, materials
+    /// and other records this module has no use for are skipped
     #[staticmethod]
     #[pyo3(name = "from_obj")]
-    fn py_from_obj(py: Python<'_>, text: &str) -> Result<Self> {
-        py.detach(|| Self::from_obj(text))
+    fn py_from_obj(py: Python<'_>, text: PyTextSource) -> Result<Self> {
+        py.detach(|| Self::from_obj(text.as_source()))
     }
 
     /// The mesh as a FileMesh v2, with 40-byte vertices that keep their
-    /// colors and tangent bytes
-    #[pyo3(name = "to_v2")]
-    fn py_to_v2(&self, py: Python<'_>) -> Result<Vec<u8>> {
-        py.detach(|| self.to_v2())
+    /// colors and tangent bytes, or `None` once written to `out`
+    #[pyo3(name = "to_v2", signature = (*, out = None))]
+    fn py_to_v2(&self, py: Python<'_>, out: Option<PathBuf>) -> PyResult<Option<Vec<u8>>> {
+        py.detach(|| crate::python::output(self.to_v2()?, out.as_deref()))
     }
 
-    /// The mesh as OBJ text, with vertex colors on the `v` records
-    #[pyo3(name = "to_obj")]
-    fn py_to_obj(&self, py: Python<'_>) -> String {
-        py.detach(|| self.to_obj())
+    /// The mesh as OBJ, with vertex colors on the `v` records, or `None`
+    /// once written to `out`
+    #[pyo3(name = "to_obj", signature = (*, out = None))]
+    fn py_to_obj(&self, py: Python<'_>, out: Option<PathBuf>) -> PyResult<Option<Vec<u8>>> {
+        py.detach(|| crate::python::output(self.to_obj(), out.as_deref()))
     }
 
     fn __repr__(&self) -> String {
@@ -98,12 +105,12 @@ impl Influence {
 
 #[pymethods]
 impl RiggedMesh {
-    /// The skinned mesh in a FileMesh, gzipped or not, or `None` if it has
-    /// no skeleton
+    /// The skinned mesh in a FileMesh, from data or a file, or `None` if
+    /// it has no skeleton
     #[staticmethod]
     #[pyo3(name = "read")]
-    fn py_read(py: Python<'_>, data: &[u8]) -> Result<Option<Self>> {
-        py.detach(|| Self::read(data))
+    fn py_read(py: Python<'_>, source: PySource) -> Result<Option<Self>> {
+        py.detach(|| Self::read(source.as_source()))
     }
 
     fn __repr__(&self) -> String {
@@ -126,37 +133,39 @@ pub(crate) fn bytes_repr(bytes: &[u8]) -> String {
     return format!("bytes({bytes:?})");
 }
 
-/// Whether the data is a FileMesh of a version this module reads, gzipped or
-/// not. Only checks the header
+/// Whether some data or a file is a FileMesh of a version this module
+/// reads. Only checks the header; a file that can't be read is not a mesh
 #[pyfunction]
-fn is_mesh(py: Python<'_>, data: &[u8]) -> bool {
-    py.detach(|| super::is_mesh(data))
+fn is_mesh(py: Python<'_>, source: PySource) -> bool {
+    py.detach(|| super::is_mesh(source.as_source()))
 }
 
-/// The highest level of detail of a FileMesh, gzipped or not, as OBJ text
-#[pyfunction]
-fn to_obj(py: Python<'_>, data: &[u8]) -> Result<String> {
-    py.detach(|| super::to_obj(data))
+/// The highest level of detail of a FileMesh as OBJ, or `None` once
+/// written to `out`
+#[pyfunction(signature = (source, *, out = None))]
+fn to_obj(py: Python<'_>, source: PySource, out: Option<PathBuf>) -> PyResult<Option<Vec<u8>>> {
+    py.detach(|| crate::python::output(super::to_obj(source.as_source())?, out.as_deref()))
 }
 
-/// OBJ text as a FileMesh v2, keeping vertex colors
-#[pyfunction]
-fn from_obj(py: Python<'_>, text: &str) -> Result<Vec<u8>> {
-    py.detach(|| super::from_obj(text))
+/// OBJ text or an OBJ file as a FileMesh v2, keeping vertex colors, or
+/// `None` once written to `out`
+#[pyfunction(signature = (text, *, out = None))]
+fn from_obj(py: Python<'_>, text: PyTextSource, out: Option<PathBuf>) -> PyResult<Option<Vec<u8>>> {
+    py.detach(|| crate::python::output(super::from_obj(text.as_source())?, out.as_deref()))
 }
 
-/// Whether a FileMesh, gzipped or not, has a skeleton. Reads only the
-/// skeleton, not the geometry
+/// Whether a FileMesh has a skeleton. Reads only the skeleton, not the
+/// geometry; a file that can't be read has none
 #[pyfunction]
-fn is_rigged(py: Python<'_>, data: &[u8]) -> bool {
-    py.detach(|| super::is_rigged(data))
+fn is_rigged(py: Python<'_>, source: PySource) -> bool {
+    py.detach(|| super::is_rigged(source.as_source()))
 }
 
-/// A skinned mesh, gzipped or not, as a binary glTF 2.0 file. Fails if the
-/// mesh has no skeleton or no faces
-#[pyfunction]
-fn export_glb(py: Python<'_>, data: &[u8]) -> Result<Vec<u8>> {
-    py.detach(|| super::export_glb(data))
+/// A skinned mesh as a binary glTF 2.0 file, or `None` once written to
+/// `out`. Fails if the mesh has no skeleton or no faces
+#[pyfunction(signature = (source, *, out = None))]
+fn export_glb(py: Python<'_>, source: PySource, out: Option<PathBuf>) -> PyResult<Option<Vec<u8>>> {
+    py.detach(|| crate::python::output(super::export_glb(source.as_source())?, out.as_deref()))
 }
 
 /// Roblox FileMesh: reading every version, writing v2, converting to and

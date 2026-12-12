@@ -95,7 +95,6 @@ from PySide6.QtWidgets import (
 )
 lazy import requests
 
-from fleasion.cache.tools.ktx_to_png import convert as ktx_to_png, strip_prefixed_ktx
 from fleasion.localization import tr, tr_count, translation_values
 from fleasion.modifications.fflag_profiles import FastFlagProfileManager
 from fleasion.modifications.fflag_static import (
@@ -166,7 +165,7 @@ lazy from fleasion.modifications.dds_to_png import tex_to_png_bytes
 lazy from fleasion.proxy.addons.custom_fflags import normalize_custom_fflags
 lazy from fleasion.proxy.addons.original_thumbnail import fetch_original_avatar_url
 lazy from fleasion.proxy.addons.profile_picture_spoofer import clean_local_path, is_remote_image_url
-lazy from libfleasion import mesh
+lazy from libfleasion import mesh, texture
 
 from .collapsible_section import CollapsibleSection
 from .compact_combo import CompactCellComboBox
@@ -1270,15 +1269,15 @@ class ModPreviewDialog(QDialog):
 
     def _build_mesh_preview(self, data: bytes, mode: str) -> QWidget:
         try:
-            obj_text = mesh.to_obj(data)
+            obj = mesh.to_obj(data)
         except mesh.MeshError:
             return QLabel(tr('ui.gui.modifications_tab.could_not_convert_mesh_for_preview'))
         if mode == 'mod':
-            self._mod_converted_bytes = obj_text.encode()
+            self._mod_converted_bytes = obj
             self._mod_converted_ext = '.obj'
 
         viewer = ObjViewerPanel()
-        viewer.load_obj(obj_text)
+        viewer.load_obj(obj)
         return viewer
 
     def _build_audio_preview(self, data: bytes) -> QWidget:
@@ -1328,9 +1327,12 @@ class ModPreviewDialog(QDialog):
             label = QLabel()
             label.setAlignment(Qt.AlignmentFlag.AlignCenter)
             display_bytes = data
-            ktx_payload = strip_prefixed_ktx(data)
+            ktx_payload = texture.strip_ktx_prefix(data)
             if ktx_payload is not None:
-                converted = ktx_to_png(ktx_payload)
+                try:
+                    converted = texture.ktx_to_png(ktx_payload)
+                except texture.TextureError:
+                    converted = None
                 if converted:
                     display_bytes = converted
                     if mode == 'mod':

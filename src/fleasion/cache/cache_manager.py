@@ -17,14 +17,13 @@ lazy import requests
 from fleasion.utils import CONFIG_DIR, log_buffer
 from fleasion.utils.roblox.asset_types import ASSET_TYPES
 from fleasion.utils.roblox.auth import get_roblosecurity
-lazy from libfleasion import animation, mesh, rbx
+lazy from libfleasion import animation, mesh, rbx, texture
 
 from .roblox_document import (
     export_roblox_document,
     get_default_roblox_document_export_format,
     get_roblox_document_export_formats,
 )
-lazy from .tools.ktx_to_png import convert as ktx_convert
 lazy from .tools.solidmodel_converter.converter import extracted_rbxmx, solidmodel_obj
 
 if TYPE_CHECKING:
@@ -661,7 +660,8 @@ class CacheManager:
         if not data:
             return formats
 
-        if effective_type == 4 and mesh.is_rigged(data) and 'converted_rigged_glb' not in formats:
+        source = self.get_asset_path(asset_id, asset_type)
+        if effective_type == 4 and mesh.is_rigged(source) and 'converted_rigged_glb' not in formats:
             formats.insert(0, 'converted_rigged_glb')
 
         document_formats = get_roblox_document_export_formats(data, asset_type=asset_type)
@@ -708,6 +708,7 @@ class CacheManager:
     def _export_primary_format(
         self,
         data: bytes,
+        source: Path,
         asset_id: str,
         asset_type: int,
         *,
@@ -751,23 +752,23 @@ class CacheManager:
             handled = True
         elif export_format == 'converted_rigged_glb':
             result = export_type_dir / f'{filename}.glb'
-            result.write_bytes(mesh.export_glb(data))
+            mesh.export_glb(source, out=result)
             handled = True
         return handled, result
 
     def _try_export_solidmodel_conversion(
         self,
-        data: bytes,
+        source: Path,
         output_path: Path,
         *,
         as_rbxmx: bool,
     ) -> bool:
         try:
-            doc = rbx.Document.read(data)
+            doc = rbx.Document.read(source)
             if as_rbxmx:
                 output_path.write_bytes(extracted_rbxmx(doc))
             else:
-                output_path.write_text(solidmodel_obj(doc), encoding='utf-8')
+                output_path.write_bytes(solidmodel_obj(doc))
         except (ImportError, OSError, RuntimeError, TypeError, ValueError) as exc:
             label = 'RBXMX' if as_rbxmx else 'OBJ'
             log_buffer.log('Export', f'Failed to export SolidModel {label}: {exc}')
@@ -777,6 +778,7 @@ class CacheManager:
     def _export_special_format(
         self,
         data: bytes,
+        source: Path,
         asset_id: str,
         asset_type: int,
         *,
@@ -790,9 +792,8 @@ class CacheManager:
 
         if export_format == 'converted_obj' and mesh.is_mesh(data):
             try:
-                obj_data = mesh.to_obj(data)
                 direct_result = export_type_dir / f'{filename}.obj'
-                direct_result.write_text(obj_data, encoding='utf-8')
+                mesh.to_obj(source, out=direct_result)
                 direct_handled = True
             except (mesh.MeshError, OSError) as exc:
                 log_buffer.log('Export', f'Failed to convert mesh to OBJ: {exc}')
@@ -800,12 +801,12 @@ class CacheManager:
                 output_path = export_type_dir / f'{filename}.mesh'
         elif export_format == 'converted_obj' and asset_type == 39:
             output_path = export_type_dir / f'{filename}.obj'
-            if self._try_export_solidmodel_conversion(data, output_path, as_rbxmx=False):
+            if self._try_export_solidmodel_conversion(source, output_path, as_rbxmx=False):
                 direct_result = output_path
                 direct_handled = True
         elif export_format == 'converted_rbxmx_model' and asset_type == 39:
             output_path = export_type_dir / f'{filename}.rbxmx'
-            if self._try_export_solidmodel_conversion(data, output_path, as_rbxmx=True):
+            if self._try_export_solidmodel_conversion(source, output_path, as_rbxmx=True):
                 direct_result = output_path
                 direct_handled = True
         elif export_format == 'converted_audio':
@@ -816,17 +817,11 @@ class CacheManager:
             else:
                 output_path = export_type_dir / f'{filename}.ogg'
         elif export_format == 'converted_png':
-            ktx_magic = (
-                b'\xabKTX 11\xbb\r\n\x1a\n',
-                b'\xabKTX 20\xbb\r\n\x1a\n',
-            )
-            export_data = data
-            if data[:12] in ktx_magic:
-                converted = ktx_convert(data)
-                if converted:
-                    export_data = converted
             direct_result = export_type_dir / f'{filename}.png'
-            direct_result.write_bytes(export_data)
+            try:
+                texture.ktx_to_png(source, out=direct_result)
+            except texture.TextureError:
+                direct_result.write_bytes(data)
             direct_handled = True
         elif export_format == 'converted' and asset_type == 63:
             xml_data = gzip.decompress(data) if data.startswith(b'\x1f\x8b') else data
@@ -838,11 +833,13 @@ class CacheManager:
             direct_handled = True
         elif export_format in {'converted_rbxmx', 'converted_rbxmx_curve'} and asset_type == 24:
             output_path = export_type_dir / f'{filename}.rbxmx'
-            curve = export_format == 'converted_rbxmx_curve'
+            convert = (
+                animation.to_curves
+                if export_format == 'converted_rbxmx_curve'
+                else animation.to_keyframes
+            )
             try:
-                output_path.write_bytes(
-                    animation.to_curves(data) if curve else animation.to_keyframes(data)
-                )
+                convert(source, out=output_path)
             except (animation.AnimationError, OSError) as exc:
                 log_buffer.log('Export', f'Failed to convert animation to RBXMX: {exc}')
             else:
@@ -886,8 +883,12 @@ class CacheManager:
             resolved_name,
             export_format,
         )
+
+        # Conversions read the cached file themselves, as Rust unwraps it
+        source = self.get_asset_path(asset_id, asset_type)
         handled, result = self._export_primary_format(
             data,
+            source,
             asset_id,
             asset_type,
             export_format=export_format,
@@ -898,6 +899,7 @@ class CacheManager:
             return result
         return self._export_special_format(
             data,
+            source,
             asset_id,
             asset_type,
             export_format=export_format,

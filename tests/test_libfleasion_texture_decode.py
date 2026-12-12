@@ -6,7 +6,8 @@ from compression.zstd import compress as zstd_compress
 
 from PIL import Image
 
-from fleasion.cache.tools.ktx_to_png.ktx_to_png import KTX2_MAGIC, convert
+import pytest
+from libfleasion import texture
 
 # What Fleasion's former Python ETC decoder produced for the blocks below
 ETC2_RGB_PIXELS = bytes.fromhex(
@@ -41,7 +42,7 @@ def _make_etc2_ktx2(
     level_offset = 80 + 24 + len(kvd)
     return b''.join(
         (
-            KTX2_MAGIC,
+            texture.KTX2_MAGIC,
             struct.pack(
                 '<9I',
                 vk_format,
@@ -71,9 +72,8 @@ def test_convert_ktx2_etc2_rgb_without_supercompression() -> None:
     raw_blocks = bytes.fromhex('0011223344556677')
     data = _make_etc2_ktx2(147, raw_blocks, zstd=False)
 
-    png = convert(data)
+    png = texture.ktx_to_png(data)
 
-    assert png is not None
     assert _png_rgba(png) == ETC2_RGB_PIXELS
 
 
@@ -81,9 +81,8 @@ def test_convert_ktx2_etc2_rgba_with_zstd_supercompression() -> None:
     raw_blocks = bytes.fromhex('00112233445566778899aabbccddeeff')
     data = _make_etc2_ktx2(151, raw_blocks, zstd=True)
 
-    png = convert(data)
+    png = texture.ktx_to_png(data)
 
-    assert png is not None
     assert _png_rgba(png) == ETC2_RGBA_PIXELS
 
 
@@ -96,9 +95,8 @@ def test_convert_ktx2_etc2_undoes_roblox_gamma2_ycocg_layout() -> None:
         color_space='Gamma2YCoCg',
     )
 
-    png = convert(data)
+    png = texture.ktx_to_png(data)
 
-    assert png is not None
     assert _png_rgba(png) == ETC2_RGB_YCOCG_PIXELS
 
 
@@ -106,4 +104,5 @@ def test_convert_ktx2_etc2_rejects_wrong_uncompressed_length() -> None:
     data = bytearray(_make_etc2_ktx2(147, bytes(8), zstd=True))
     struct.pack_into('<Q', data, 80 + 16, 16)
 
-    assert convert(bytes(data)) is None
+    with pytest.raises(texture.TextureError):
+        texture.ktx_to_png(bytes(data))

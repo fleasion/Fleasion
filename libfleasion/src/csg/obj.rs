@@ -6,6 +6,7 @@ use std::fmt::Write;
 use glam::{DVec2, DVec3};
 
 use super::{CsgMesh, Invalid, Mesh, Result, Vertex, validate};
+use crate::source::TextSource;
 
 /// A CFrame: its translation, then the three rows of its rotation matrix
 pub type Transform = [[f64; 3]; 4];
@@ -23,10 +24,25 @@ pub struct Part<'a> {
     pub transform: Option<Transform>,
 }
 
-/// OBJ text with an object per part, each moved into model space and
-/// given a material from the `mtl` library: `UnionMaterial`, or
+/// The material library [`multi_obj`]'s materials come from: a solid grey
+/// union, with negative operations in translucent red
+pub const MATERIALS: &str = "# Roblox CSG materials
+
+newmtl UnionMaterial
+Kd 0.639 0.636 0.647
+d 1.0
+illum 1
+
+newmtl NegativePartMaterial
+Kd 0.9 0.15 0.15
+d 0.5
+illum 1
+";
+
+/// OBJ with an object per part, each moved into model space and given a
+/// material from the `mtl` library, [`MATERIALS`]: `UnionMaterial`, or
 /// `NegativePartMaterial` for a negative part
-pub fn multi_obj(parts: &[Part<'_>], mtl: &str) -> Result<String> {
+pub fn multi_obj(parts: &[Part<'_>], mtl: &str) -> Result<Vec<u8>> {
     let mut out = format!(
         "# Exported from Roblox SolidModel CSG data (per-operation meshes)\n# Objects: {}\nmtllib {}\n\n",
         parts.len(),
@@ -47,12 +63,13 @@ pub fn multi_obj(parts: &[Part<'_>], mtl: &str) -> Result<String> {
         offset += part.mesh.vertices.len();
         out.push('\n');
     }
-    return Ok(out);
+    return Ok(out.into_bytes());
 }
 
 impl CsgMesh {
-    /// The geometry in OBJ text, with a tangent computed for every vertex
-    pub fn from_obj(text: &str) -> Result<Self> {
+    /// The geometry in OBJ text or an OBJ file, with a tangent computed for
+    /// every vertex
+    pub fn from_obj<'a>(text: impl Into<TextSource<'a>>) -> Result<Self> {
         let mesh = Mesh::from_obj(text)?;
         let mut vertices: Vec<_> = mesh
             .vertices
@@ -96,10 +113,10 @@ impl CsgMesh {
         self.boundaries.clear();
     }
 
-    /// OBJ text to edit and import again with [`CsgMesh::from_obj`], with V
+    /// OBJ to edit and import again with [`CsgMesh::from_obj`], with V
     /// flipped to point up. Keeps every submesh. Fails if the mesh has no
     /// triangles
-    pub fn intermediary(&self) -> Result<String> {
+    pub fn intermediary(&self) -> Result<Vec<u8>> {
         validate(self.vertices.len(), &self.indices)?;
         if self.indices.is_empty() {
             return Err(Invalid("CSGMDL produced no usable geometry"));
@@ -116,10 +133,10 @@ impl CsgMesh {
         return Ok(crate::mesh::write_obj(vertices, faces, "CSGMDL", false));
     }
 
-    /// OBJ text for viewing, as one object named `name` with a group per
+    /// OBJ for viewing, as one object named `name` with a group per
     /// submesh. Texture coordinates stay in Roblox orientation, and
     /// triangles with a repeated index are left out
-    pub fn to_obj(&self, name: &str) -> Result<String> {
+    pub fn to_obj(&self, name: &str) -> Result<Vec<u8>> {
         let faces = self.indices.as_chunks::<3>().0;
         let kept = faces
             .iter()
@@ -136,7 +153,7 @@ impl CsgMesh {
 
         let _ = writeln!(out, "o {}\n", obj_name(name));
         self.write(&mut out, name, None, 0)?;
-        return Ok(out);
+        return Ok(out.into_bytes());
     }
 
     /// Appends the mesh's `v`, `vn`, `vt` and `f` records, moved by the

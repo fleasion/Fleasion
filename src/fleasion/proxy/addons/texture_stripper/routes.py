@@ -15,8 +15,9 @@ from threading import Lock
 from typing import TYPE_CHECKING, Final, Literal
 from weakref import WeakSet
 
+from libfleasion.animation import Rig
+
 from fleasion.utils import log_buffer
-from fleasion.utils.animation.rig import Rig
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -58,7 +59,7 @@ type RequiredRig = frozenset[Rig]
 type AnimRoute = tuple[str, RequiredRig]
 type FilteredRoutes = tuple[FilteredRoute, ...]
 
-ANY_RIG: Final[RequiredRig] = frozenset(Rig)
+ANY_RIG: Final[RequiredRig] = frozenset({Rig.R6, Rig.R15, Rig.UNKNOWN})
 """Rigs for an animation replacement that applies whatever rig the original targets."""
 type FileAction = Literal[
     RouteAction.LOCAL, RouteAction.CDN, RouteAction.SOLID, RouteAction.SOLID_V3

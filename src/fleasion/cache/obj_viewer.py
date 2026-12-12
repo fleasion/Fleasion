@@ -160,7 +160,7 @@ class ObjViewerWidget(OffscreenOpenGLWidget):
             refresh = 60.0
         return max(1, round(1000.0 / refresh))
 
-    def load_obj_data(self, obj_content: str) -> None:
+    def load_obj_data(self, obj_content: bytes) -> None:
         """Load OBJ file content."""
         self._discard_mesh_display_list()
         self.vertices = []
@@ -169,7 +169,7 @@ class ObjViewerWidget(OffscreenOpenGLWidget):
         self.normals = []
         self.face_normals = []
 
-        for raw_line in obj_content.splitlines():
+        for raw_line in obj_content.decode('utf-8', errors='replace').splitlines():
             line = raw_line.strip()
             if not line or line.startswith('#'):
                 continue
@@ -1052,7 +1052,7 @@ class ObjViewerPanel(QWidget):
             self.config_manager.settings['obj_show_grid'] = enabled
             self.config_manager.save()
 
-    def load_obj(self, obj_content: str, asset_id: str = '') -> None:
+    def load_obj(self, obj_content: bytes, asset_id: str = '') -> None:
         """Load OBJ file content."""
         del asset_id
         self.viewer.load_obj_data(obj_content)

@@ -3,6 +3,7 @@
 
 use std::io;
 
+use super::discovery::Client;
 use super::{
     AndroidScanner, RosemaryScanner, SecretMap, SoberScan, SoberScanner, StopToken, Target,
     WindowsScanner,
@@ -67,18 +68,9 @@ pub fn find_sober_pid() -> Option<u32> {
 }
 
 /// This user's community Android player, of `client` or of any community
-/// client, with the client it runs. Never off Linux, or for an unknown
-/// client
-pub fn find_android_community_pid(client: Option<&str>) -> Option<(u32, &'static str)> {
-    use super::discovery::COMMUNITY_CLIENTS;
-
-    let targets: Vec<&str> = match client.map(|client| client.trim().to_lowercase()) {
-        Some(client) if !client.is_empty() => {
-            let known = COMMUNITY_CLIENTS.iter().find(|known| **known == client)?;
-            vec![*known]
-        }
-        _ => COMMUNITY_CLIENTS.to_vec(),
-    };
+/// client, with the client it runs. Never off Linux
+pub fn find_android_community_pid(client: Option<Client>) -> Option<(u32, Client)> {
+    let targets = client.map_or_else(|| Client::ALL.to_vec(), |client| vec![client]);
     #[cfg(target_os = "linux")]
     {
         // SAFETY: getuid cannot fail
@@ -89,11 +81,9 @@ pub fn find_android_community_pid(client: Option<&str>) -> Option<(u32, &'static
             &targets,
             || {
                 let home = std::env::home_dir().unwrap_or_default();
-                let data_dirs = std::env::var("XDG_DATA_DIRS");
-                let data_dirs = data_dirs
-                    .as_deref()
-                    .unwrap_or(super::discovery::DEFAULT_DATA_DIRS);
-                return super::discovery::native_nightcap_desktop(&home, data_dirs);
+                let data_dirs = std::env::var("XDG_DATA_DIRS").ok();
+                let data_dirs = super::discovery::data_dirs(data_dirs.as_deref());
+                return super::discovery::native_nightcap_desktop(&home, &data_dirs);
             },
         );
     }

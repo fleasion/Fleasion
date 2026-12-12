@@ -31,6 +31,7 @@ from xml.parsers.expat import ExpatError
 
 from defusedxml import ElementTree as DefusedElementTree, minidom as safe_minidom
 from defusedxml.common import DefusedXmlException
+from libfleasion.animation import Rig
 from PySide6.QtCore import (
     QEvent,
     QMimeData,
@@ -86,7 +87,6 @@ lazy from PIL import Image
 
 from fleasion.localization import tr, tr_count
 from fleasion.utils import format_count, log_buffer, open_folder
-from fleasion.utils.animation.rig import Rig
 from fleasion.utils.formats.json_types import JsonValue
 from fleasion.utils.qt.clipboard import copy_pixmap_to_clipboard
 from fleasion.utils.qt.gui_work import GuiWork
@@ -104,7 +104,7 @@ lazy from fleasion.proxy.addons.cache_scraper import (
     CREATOR_GAME_PAGE_LIMITS,
     creator_game_base_paths,
 )
-lazy from libfleasion import animation, mesh, rbx
+lazy from libfleasion import animation, mesh, rbx, texture
 
 from . import asset_type_filter as _asset_type_filter
 from .asset_type_filter import CategoryFilterPopup
@@ -117,7 +117,6 @@ from .rbxm_preview import RbxmPreviewWidget, is_rbx_model_data
 from .roblox_document import export_roblox_document, get_roblox_document_export_formats
 lazy from .animation_viewer import AnimationViewerPanel
 lazy from .obj_viewer import ObjViewerPanel
-lazy from .tools.ktx_to_png import convert as ktx_convert
 lazy from .tools.solidmodel_converter.converter import solidmodel_obj
 
 if TYPE_CHECKING:
@@ -4227,10 +4226,10 @@ class CacheViewerTab(QWidget):
                             convert_anim_asset['id'], convert_anim_asset['type']
                         )
                         if anim_data:
-                            rig = Rig(animation.detect_rig(anim_data))
-                            target_rig = Rig.R6 if rig is Rig.R15 else Rig.R15
+                            rig = animation.detect_rig(anim_data)
+                            target_rig = Rig.R6 if rig == Rig.R15 else Rig.R15
                             target_rig_label = (
-                                tr('cache.rig.r6') if target_rig is Rig.R6 else tr('cache.rig.r15')
+                                tr('cache.rig.r6') if target_rig == Rig.R6 else tr('cache.rig.r15')
                             )
                             convert_anim_action = menu.addAction(
                                 tr(
@@ -4306,7 +4305,7 @@ class CacheViewerTab(QWidget):
         """Convert an animation between R6 and R15 and save to a user-chosen path."""
 
         asset_id = asset.get('id', 'animation')
-        default_name = f'{asset_id}_{target.lower()}.rbxmx'
+        default_name = f'{asset_id}_{str(target).lower()}.rbxmx'
         out_str, _ = QFileDialog.getSaveFileName(
             self,
             tr('ui.cache.cache_viewer.save_converted_animation'),
@@ -4317,15 +4316,15 @@ class CacheViewerTab(QWidget):
             return
 
         def _do_convert() -> None:
-            anim_data = self.cache_manager.get_asset(asset['id'], asset['type'])
-            if not anim_data:
+            source = self.cache_manager.get_asset_path(asset['id'], asset['type'])
+            if not source.exists():
                 self._conversion_warning_requested.emit(
                     tr('ui.cache.cache_viewer.could_not_load_asset_data')
                 )
                 return
 
             try:
-                Path(out_str).write_bytes(animation.convert_rig(anim_data, target))
+                animation.convert_rig(source, target, out=out_str)
             except (animation.AnimationError, OSError) as exc:
                 self._conversion_warning_requested.emit(
                     tr('ui.cache.cache_viewer.conversion_failed_value', value0=exc)
@@ -4519,8 +4518,9 @@ class CacheViewerTab(QWidget):
         return cast('_AssetRecord', asset)
 
     def _copy_mesh_temp(self, data: bytes, temp_dir: Path, safe_base: str) -> Path | None:
+        temp_file = temp_dir / f'{safe_base}.obj'
         try:
-            obj_content = mesh.to_obj(data)
+            mesh.to_obj(data, out=temp_file)
         except mesh.MeshError:
             QMessageBox.warning(
                 self,
@@ -4528,10 +4528,6 @@ class CacheViewerTab(QWidget):
                 tr('ui.cache.cache_viewer.failed_to_convert_mesh_to_obj'),
             )
             return None
-
-        temp_file = temp_dir / f'{safe_base}.obj'
-        try:
-            temp_file.write_text(obj_content, encoding='utf-8')
         except OSError as exc:
             QMessageBox.warning(
                 self,
@@ -4543,13 +4539,12 @@ class CacheViewerTab(QWidget):
 
     @staticmethod
     def _image_export_data(data: bytes) -> bytes:
-        if data[:12] not in {
-            b'\xabKTX 11\xbb\r\n\x1a\n',
-            b'\xabKTX 20\xbb\r\n\x1a\n',
-        }:
+        if data[:12] not in {texture.KTX1_MAGIC, texture.KTX2_MAGIC}:
             return data
-
-        return ktx_convert(data) or data
+        try:
+            return texture.ktx_to_png(data)
+        except texture.TextureError:
+            return data
 
     def _copy_image_temp(self, data: bytes, temp_dir: Path, safe_base: str) -> Path | None:
         temp_file = temp_dir / f'{safe_base}.png'
@@ -4610,8 +4605,7 @@ class CacheViewerTab(QWidget):
         temp_file = temp_dir / f'{safe_base}.obj'
 
         def copy_temp() -> Path:
-            obj_content = solidmodel_obj(rbx.Document.read(data))
-            temp_file.write_text(obj_content, encoding='utf-8')
+            temp_file.write_bytes(solidmodel_obj(rbx.Document.read(data)))
             return temp_file
 
         return _ui_boundary(
@@ -5163,7 +5157,7 @@ class CacheViewerTab(QWidget):
         self._mesh_loader.error.connect(on_mesh_error)
         self._mesh_loader.start()
 
-    def _on_mesh_ready(self, obj_content: str) -> None:
+    def _on_mesh_ready(self, obj_content: bytes) -> None:
         """Handle mesh loaded from background thread."""
         # Ignore if selection has changed since loader started
         with contextlib.suppress(Exception):

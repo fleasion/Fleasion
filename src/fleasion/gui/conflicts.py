@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+lazy from libfleasion.animation import Rig
 
 from fleasion.config.manager import (
     ANIMATION_TYPE_KEYS,
@@ -36,7 +37,7 @@ from fleasion.config.manager import (
 )
 from fleasion.config.types import ReplacementMode as Mode
 from fleasion.localization import tr
-from fleasion.utils.animation.rig import VIRTUAL_ANIMATION_RIGS, Rig
+from fleasion.utils.animation.rig import VIRTUAL_ANIMATION_RIGS
 from fleasion.widgets.state_motion import HOVER, level
 from fleasion.widgets.text import tone_color
 

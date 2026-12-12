@@ -5,6 +5,7 @@ use glam::DMat4;
 use serde_json::{Value, json};
 
 use super::{Bone, Invalid, Result, RiggedMesh, Vertex};
+use crate::source::Source;
 
 /// glTF component type of `u8` values
 const UNSIGNED_BYTE: u32 = 5121;
@@ -24,10 +25,10 @@ const ARRAY_BUFFER: u32 = 34962;
 /// glTF buffer view target of triangle indices
 const ELEMENT_ARRAY_BUFFER: u32 = 34963;
 
-/// A skinned mesh, gzipped or not, as a binary glTF 2.0 file. Fails if the
-/// mesh has no skeleton or no faces
-pub fn export_glb(data: &[u8]) -> Result<Vec<u8>> {
-    let rig = RiggedMesh::read(data)?.ok_or(Invalid("mesh does not contain an embedded rig"))?;
+/// A skinned mesh as a binary glTF 2.0 file. Fails if the mesh has no
+/// skeleton or no faces
+pub fn export_glb<'a>(source: impl Into<Source<'a>>) -> Result<Vec<u8>> {
+    let rig = RiggedMesh::read(source)?.ok_or(Invalid("mesh does not contain an embedded rig"))?;
     if rig.mesh.vertices.is_empty() || rig.mesh.faces.is_empty() {
         return Err(Invalid("empty rig geometry"));
     }

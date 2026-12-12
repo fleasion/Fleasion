@@ -23,9 +23,13 @@ pub mod csg;
 pub mod keyscan;
 pub mod mesh;
 pub mod rbx;
+pub mod source;
 pub mod spring;
 pub mod texture;
 pub mod tls;
+
+#[cfg(feature = "python")]
+mod python;
 
 /// Fleasion's native core. Import from the area modules, such as
 /// `libfleasion.spring`, rather than from here

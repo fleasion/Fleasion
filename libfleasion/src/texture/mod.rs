@@ -14,15 +14,18 @@
 //!
 //! Every computation reproduces the Python tools it replaced bit for bit,
 //! including the Pillow resampling and the NumPy float32 arithmetic they
-//! relied on, so a texture converts to the same bytes as before. With the
-//! `python` feature, this is also `libfleasion.texture`.
+//! relied on, so a texture converts to the same bytes as before. Every
+//! reader takes a [`Source`](crate::source::Source), data or a file, and
+//! reads a texture as Roblox delivers it, after a CDN metadata header or
+//! Zstandard or gzip compression. With the `python` feature, this is also
+//! `libfleasion.texture`.
 
 mod bc;
 pub mod decode;
 mod etc;
 pub mod ktx;
 pub mod ktx2;
-pub mod libktx;
+mod libktx;
 pub mod mips;
 pub mod orm;
 #[cfg(feature = "python")]
@@ -34,14 +37,17 @@ mod tests;
 use std::fmt;
 
 use crate::compression::CompressionError;
+use crate::source::FileError;
 
 pub use decode::{decode_ktx, decode_texture_slot, encode_png, ktx_to_png};
-pub use libktx::Libktx;
 pub use mips::MipmapMode;
 
 /// The most pixels a decoded image may have, as Pillow refuses past it.
 /// Bounds the memory a hostile header can make a decoder allocate
 pub const MAX_PIXELS: u64 = 178_956_970;
+
+/// The largest a compressed texture file may decompress to
+pub(crate) const MAX_WRAPPED_SIZE: usize = 256 << 20;
 
 /// An image of tightly packed 8-bit RGBA pixels, row by row from the top
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -119,6 +125,8 @@ pub enum TextureError {
     Compression(CompressionError),
     /// PNG encoding failed
     Png(String),
+    /// The texture's file could not be read
+    File(FileError),
 }
 
 impl fmt::Display for TextureError {
@@ -129,11 +137,18 @@ impl fmt::Display for TextureError {
                 f.write_str(detail)
             }
             Self::Compression(error) => error.fmt(f),
+            Self::File(error) => error.fmt(f),
         }
     }
 }
 
 impl std::error::Error for TextureError {}
+
+impl From<FileError> for TextureError {
+    fn from(error: FileError) -> Self {
+        Self::File(error)
+    }
+}
 
 impl From<CompressionError> for TextureError {
     fn from(error: CompressionError) -> Self {

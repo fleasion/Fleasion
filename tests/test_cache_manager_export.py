@@ -54,12 +54,12 @@ def _asset_cache(manager: CacheManager) -> dict[str, bytes]:
     return cast('dict[str, bytes]', manager.__dict__['_asset_cache'])
 
 
-def _has_embedded_rig(data: bytes) -> bool:
-    return data == b'rigged mesh'
+def _has_embedded_rig(path: Path) -> bool:
+    return path.stem == 'rigged'
 
 
-def _export_glb(_data: bytes) -> bytes:
-    return b'glTF rig data'
+def _export_glb(_path: Path, *, out: Path) -> None:
+    out.write_bytes(b'glTF rig data')
 
 
 class _Config:

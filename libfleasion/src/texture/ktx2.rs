@@ -3,11 +3,21 @@
 //! libktx-style files Fleasion's Python version wrote
 
 use super::ktx::{KTX2_HEADER_SIZE, KTX2_LEVEL_ENTRY_SIZE, KTX2_MAGIC, Ktx2Header, Ktx2Level};
-use super::mips::{full_level_count, level_size};
-use super::{TextureError, rgba_size};
+use super::mips::{self, MipmapMode, full_level_count, level_size};
+use super::{RgbaImage, TextureError, rgba_size};
+use crate::source::Source;
 
 /// The Vulkan format of uncompressed 8-bit RGBA
 pub const VK_FORMAT_R8G8B8A8_UNORM: u32 = 37;
+
+/// The mip levels of an RGBA8 KTX2 file, level 0 first, with its width and
+/// height
+pub type Levels = (Vec<Vec<u8>>, u32, u32);
+
+/// Names the way [`encode_rgba8_with_mips`] filters and lays out a file. It
+/// changes whenever the bytes written for the same image would, so caches
+/// of converted files can be keyed on it
+pub const RGBA8_MIPS_VERSION: &[u8] = b"rgba8-mips-v3-normal-base-renorm";
 
 /// The KTXwriter entry, naming the libktx version Roblox's own files carry
 const KTX_WRITER: &[u8] = b"KTXwriter\0Unidentified app / libktx v4.4.2-10-gac2edf19\0";
@@ -48,6 +58,15 @@ fn kvd() -> Vec<u8> {
     entry.extend_from_slice(KTX_WRITER);
     entry.resize(entry.len() + padding(entry.len(), 4), 0);
     return entry;
+}
+
+/// A KTX2 file of an image and its full mip chain, filtered with `mode`
+pub fn encode_rgba8_with_mips(
+    image: &RgbaImage,
+    mode: MipmapMode,
+) -> Result<Vec<u8>, TextureError> {
+    let levels = mips::rgba8_chain(image, mode);
+    return encode_rgba8(&levels, image.width(), image.height());
 }
 
 /// A KTX2 file holding the given mip levels, level 0 first, unchanged
@@ -136,10 +155,21 @@ pub fn encode_rgba8(levels: &[Vec<u8>], width: u32, height: u32) -> Result<Vec<u
 }
 
 /// The mip levels of an uncompressed RGBA8 KTX2 file, level 0 first, with
-/// its width and height, or `None` for any other kind of file
+/// its width and height, or `None` for any other kind of file. Fails only
+/// if the source is a file that can't be read
 ///
 /// A level count of zero is read as one level, as older files had it.
-pub fn read_rgba8(data: &[u8]) -> Option<(Vec<Vec<u8>>, u32, u32)> {
+pub fn read_rgba8<'a>(source: impl Into<Source<'a>>) -> Result<Option<Levels>, TextureError> {
+    let data = source.into().read()?;
+    let Ok(unwrapped) = crate::compression::unwrap(&data, super::MAX_WRAPPED_SIZE) else {
+        return Ok(None);
+    };
+    return Ok(parse_rgba8(&unwrapped));
+}
+
+/// The mip levels of uncompressed RGBA8 KTX2 data, as [`read_rgba8`] reads
+/// them, without unwrapping it first
+pub(super) fn parse_rgba8(data: &[u8]) -> Option<Levels> {
     if data.len() < KTX2_HEADER_SIZE + KTX2_LEVEL_ENTRY_SIZE || data[..12] != KTX2_MAGIC {
         return None;
     }

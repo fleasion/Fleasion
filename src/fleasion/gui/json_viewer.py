@@ -1020,7 +1020,7 @@ class JsonTreeViewer(QDialog):
         self._mesh_loader.error.connect(self._on_mesh_error)
         self._mesh_loader.start()
 
-    def _on_mesh_ready(self, obj_content: str) -> None:
+    def _on_mesh_ready(self, obj_content: bytes) -> None:
         self._hide_loading()
         self.obj_viewer.load_obj(obj_content, '')
         self.obj_viewer.show()

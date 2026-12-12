@@ -12,7 +12,9 @@ from fleasion.proxy.assets import texpack_slots
 from fleasion.proxy.addons.texture_stripper import TextureStripper, animations, textures
 from fleasion.utils.roblox.asset_types import ASSET_TYPE_IDS_BY_NAME, ASSET_TYPES
 from fleasion.utils.animation.rig import VIRTUAL_ANIMATION_RIGS
-from libfleasion import animation
+from libfleasion import animation, texture
+from libfleasion.texture import MipmapMode
+from libfleasion.animation import Rig
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -298,17 +300,17 @@ def test_animation_precheck_deduplicates_paths_in_first_seen_order(
     stripper = _make_stripper(_LocalConfig())
     stripper.precheck.predownloaded = {9999: str(first)}
     stripper.animations.cache_dir = tmp_path / 'converted'
-    seen: list[tuple[str, str, str]] = []
+    seen: list[tuple[str, str, Rig]] = []
 
-    def detect(_data: bytes) -> str:
-        return 'R6'
+    def detect(_data: bytes) -> Rig:
+        return Rig.R6
 
-    def convert(path: str, rig: str, data: bytes | None = None) -> str | None:
+    def convert(path: str, rig: Rig, data: bytes | None = None) -> str | None:
         assert data is not None
         seen.append(('keyframe', path, rig))
         return None
 
-    def convert_curve(path: str, rig: str, data: bytes | None = None) -> str | None:
+    def convert_curve(path: str, rig: Rig, data: bytes | None = None) -> str | None:
         assert data is not None
         seen.append(('curve', path, rig))
         return None
@@ -320,7 +322,7 @@ def test_animation_precheck_deduplicates_paths_in_first_seen_order(
     assert seen == [
         (kind, str(path), rig)
         for path in (first, second)
-        for kind, rig in (('keyframe', 'R15'), ('curve', 'R6'), ('curve', 'R15'))
+        for kind, rig in (('keyframe', Rig.R15), ('curve', Rig.R6), ('curve', Rig.R15))
     ]
 
 
@@ -489,15 +491,15 @@ def test_unmatched_channel_rule_still_composites_orm_slot(monkeypatch: pytest.Mo
     assert routed[0][0][1:3] == (1234, '/composite.ktx2')
 
 
-def test_animation_replacement_rig_detection_strips_bin_metadata(tmp_path: Path) -> None:
+def test_animation_replacement_rig_detection_hands_the_file_to_rust(tmp_path: Path) -> None:
     replacement = tmp_path / 'replacement.bin'
     replacement.write_bytes(b'RBXH amazon metadata' + b'<roblox!binary animation')
     stripper = _make_stripper(_Config())
 
-    with patch('libfleasion.animation.detect_rig', return_value='R15') as detect_rig:
-        assert stripper.animations.detect_replacement_rig(str(replacement)) == 'R15'
+    with patch('libfleasion.animation.detect_rig', return_value=Rig.R15) as detect_rig:
+        assert stripper.animations.detect_replacement_rig(str(replacement)) == Rig.R15
 
-    detect_rig.assert_called_once_with(b'<roblox!binary animation')
+    detect_rig.assert_called_once_with(replacement)
 
 
 def test_disabling_config_invalidates_queued_local_route(tmp_path: Path) -> None:
@@ -634,20 +636,21 @@ def test_convert_texpack_local_uses_slot_specific_mipmap_modes(
 
     source = tmp_path / 'replacement.png'
     source.write_bytes(b'not-decoded-by-this-test')
-    seen_modes: list[str] = []
+    seen_modes: list[MipmapMode] = []
 
-    def fake_convert(path: Path, *, mipmap_mode: str) -> Path:
+    def fake_convert(path: Path, *, mipmap_mode: MipmapMode) -> Path:
         seen_modes.append(mipmap_mode)
         return path
 
-    def preserve_normalized(path: Path, *, mipmap_mode: str) -> Path:
+    def preserve_normalized(path: Path, *, mipmap_mode: MipmapMode) -> Path:
         _ = mipmap_mode
         return path
 
     monkeypatch.setattr(image_converter, 'get_or_create_ktx2_from_image', fake_convert)
     monkeypatch.setattr(textures, 'normalize_rgba8_ktx2', preserve_normalized)
 
-    for map_index, expected_mode in ((0, 'color'), (1, 'normal'), (2, 'linear')):
+    modes = ((0, MipmapMode.COLOR), (1, MipmapMode.NORMAL), (2, MipmapMode.LINEAR))
+    for map_index, expected_mode in modes:
         assert textures.convert_texpack_local(str(source), map_index=map_index) == str(source)
         assert seen_modes[-1] == expected_mode
 
@@ -655,38 +658,28 @@ def test_convert_texpack_local_uses_slot_specific_mipmap_modes(
 def test_rgba8_normalization_preserves_authored_mip_chain(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    from fleasion.cache.tools.rgba_ktx2 import (
-        read_rgba8_ktx2_levels,
-        write_rgba8_ktx2_levels,
-    )
-
     monkeypatch.setattr(textures, 'APP_CACHE_DIR', tmp_path / 'cache')
     source = tmp_path / 'authored.ktx2'
     base = bytes(range(16))
     tail = bytes((9, 8, 7, 6))
-    write_rgba8_ktx2_levels([base, tail], 2, 2, source)
+    source.write_bytes(texture.encode_rgba8_ktx2([base, tail], 2, 2))
 
-    normalized = textures.normalize_rgba8_ktx2(source, mipmap_mode='color')
+    normalized = textures.normalize_rgba8_ktx2(source, mipmap_mode=MipmapMode.COLOR)
 
     assert normalized == source
-    assert read_rgba8_ktx2_levels(normalized.read_bytes()) == ([base, tail], 2, 2)
+    assert texture.read_rgba8_ktx2_levels(normalized.read_bytes()) == ([base, tail], 2, 2)
 
 
 def test_rgba8_normalization_generates_missing_mips(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    from fleasion.cache.tools.rgba_ktx2 import (
-        read_rgba8_ktx2_levels,
-        write_rgba8_ktx2_levels,
-    )
-
     monkeypatch.setattr(textures, 'APP_CACHE_DIR', tmp_path / 'cache')
     source = tmp_path / 'single-level.ktx2'
     base = bytes(range(16))
-    write_rgba8_ktx2_levels([base], 2, 2, source)
+    source.write_bytes(texture.encode_rgba8_ktx2([base], 2, 2))
 
-    normalized = textures.normalize_rgba8_ktx2(source, mipmap_mode='linear')
-    parsed = read_rgba8_ktx2_levels(normalized.read_bytes())
+    normalized = textures.normalize_rgba8_ktx2(source, mipmap_mode=MipmapMode.LINEAR)
+    parsed = texture.read_rgba8_ktx2_levels(normalized.read_bytes())
 
     assert parsed is not None
     levels, width, height = parsed

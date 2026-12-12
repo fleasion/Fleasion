@@ -46,6 +46,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(feature = "python")]
 use pyo3::prelude::*;
 
+pub use discovery::Client;
 pub use keylog::KeyLog;
 pub use memory::Memory;
 #[cfg(target_os = "linux")]
@@ -120,17 +121,15 @@ pub enum Target {
     ClientRandom([u8; CLIENT_RANDOM_SIZE]),
 }
 
-impl Target {
-    /// The target for an optional client random in hex. `None` when the hex
-    /// is not exactly one client random, which a scan must then skip
-    pub fn from_hex(client_random: Option<&str>) -> Option<Self> {
-        let Some(hex) = client_random else {
-            return Some(Self::AnyTls13);
-        };
-        let random = keylog::decode_hex(hex)?.try_into().ok()?;
-        return Some(Self::ClientRandom(random));
+impl From<Option<[u8; CLIENT_RANDOM_SIZE]>> for Target {
+    /// The connection with a client random, or every TLS 1.3 connection
+    /// without one
+    fn from(client_random: Option<[u8; CLIENT_RANDOM_SIZE]>) -> Self {
+        return client_random.map_or(Self::AnyTls13, Self::ClientRandom);
     }
+}
 
+impl Target {
     pub const fn is_targeted(&self) -> bool {
         matches!(self, Self::ClientRandom(_))
     }
@@ -229,7 +228,7 @@ pub struct Found {
 }
 
 /// Recovered secrets by client random. In Python, a dict from the client
-/// random in lowercase hex to a dict of NSS key log labels and secrets
+/// random to its `Secrets`
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SecretMap(pub BTreeMap<[u8; CLIENT_RANDOM_SIZE], Secrets>);
 

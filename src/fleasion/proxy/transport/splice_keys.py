@@ -9,6 +9,8 @@ import time
 from typing import TYPE_CHECKING
 
 from libfleasion.keyscan import (
+    Client,
+    Secrets,
     StopToken,
     find_android_community_pid,
     find_rosemary_pid,
@@ -33,15 +35,23 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-type ConnectionSecrets = dict[str, bytes]
-type SecretMap = dict[str, ConnectionSecrets]
+type SecretMap = dict[bytes, Secrets]
 
 MIN_REFRESH_INTERVAL = 0.1
 MAX_CACHED_CONNECTIONS = 4096
 MAX_PENDING_SCANS = 16
 
+_COMMUNITY_CLIENTS = {
+    LinuxClientKey.CORDIAL: Client.CORDIAL,
+    LinuxClientKey.NIGHTCAP: Client.NIGHTCAP,
+    LinuxClientKey.MOCKTAIL: Client.MOCKTAIL,
+}
+"""The community Android player each Linux client key runs."""
 
-def _scan_rosemary_reporting_denial(pid: int, *, stop: StopToken, client_random: str) -> SecretMap:
+
+def _scan_rosemary_reporting_denial(
+    pid: int, *, stop: StopToken, client_random: bytes
+) -> SecretMap:
     """Scan Rosemary, reporting a Yama ptrace denial once per player."""
     try:
         return scan_rosemary(pid, client_random=client_random, stop=stop)
@@ -53,7 +63,7 @@ def _scan_rosemary_reporting_denial(pid: int, *, stop: StopToken, client_random:
         return {}
 
 
-def _scan_sober_logging_skips(pid: int, *, stop: StopToken, client_random: str) -> SecretMap:
+def _scan_sober_logging_skips(pid: int, *, stop: StopToken, client_random: bytes) -> SecretMap:
     """Scan Sober, logging large allocator arenas a missed lookup skipped."""
     found, skipped = scan_sober(pid, client_random=client_random, stop=stop)
     if skipped is not None:
@@ -82,13 +92,13 @@ class KeyProvider:
         self.sober_native_keylog = sober_native_keylog
         self._keys: SecretMap = {}
         self._scan_slots = asyncio.Semaphore(2)
-        self._inflight: dict[str, asyncio.Task[None]] = {}
-        self._running_scans: set[str] = set()
-        self._waiters: dict[str, int] = {}
-        self._last_refresh: dict[str, float] = {}
+        self._inflight: dict[bytes, asyncio.Task[None]] = {}
+        self._running_scans: set[bytes] = set()
+        self._waiters: dict[bytes, int] = {}
+        self._last_refresh: dict[bytes, float] = {}
         self._stop = StopToken()
 
-    def _read(self, client_random: str) -> SecretMap:  # ruff: ignore[too-many-return-statements]
+    def _read(self, client_random: bytes) -> SecretMap:  # ruff: ignore[too-many-return-statements]
         if self.keylog is not None:
             return read_keylog(self.keylog)
         native_keys: SecretMap = {}
@@ -109,8 +119,8 @@ class KeyProvider:
             # Never read another client's secrets merely because its process
             # is running. The active Fleasion selection owns this proxy.
             key = self.linux_client_key
-            if key in {LinuxClientKey.MOCKTAIL, LinuxClientKey.NIGHTCAP, LinuxClientKey.CORDIAL}:
-                match = find_android_community_pid(key)
+            if key is not None and (client := _COMMUNITY_CLIENTS.get(key)) is not None:
+                match = find_android_community_pid(client)
                 return (
                     scan_android(match[0], client_random=client_random, stop=stop) if match else {}
                 )
@@ -139,13 +149,13 @@ class KeyProvider:
         msg = f'Live splice key recovery is not supported on {sys.platform}'
         raise RuntimeError(msg)
 
-    async def get(self, client_random: str, label: str, *, wait_seconds: float = 10.0) -> bytes:
+    async def get(self, client_random: bytes, label: str, *, wait_seconds: float = 10.0) -> bytes:
         """Wait for and retrieve a secret for the given client_random and label.
 
         Parameters
         ----------
-        client_random : str
-            Hexadecimal 32-byte TLS client random.
+        client_random : bytes
+            The connection's 32-byte TLS client random.
         label : str
             Secret label name (e.g. 'CLIENT_TRAFFIC_SECRET_0').
         wait_seconds : float, optional
@@ -156,7 +166,6 @@ class KeyProvider:
         bytes
             The recovered traffic secret.
         """
-        client_random = client_random.lower()
         self._waiters[client_random] = self._waiters.get(client_random, 0) + 1
         try:
             async with asyncio.timeout(wait_seconds):
@@ -174,7 +183,7 @@ class KeyProvider:
                     task.cancel()
                     self._inflight.pop(client_random, None)
 
-    async def _scan_for_secret(self, client_random: str) -> None:
+    async def _scan_for_secret(self, client_random: bytes) -> None:
         """Bound process scans without blocking unrelated TLS connections."""
         started = time.monotonic()
         entered_scan = False
@@ -210,12 +219,13 @@ class KeyProvider:
             if self._inflight.get(client_random) is asyncio.current_task():
                 self._inflight.pop(client_random, None)
 
-    async def _wait_for_secret(self, client_random: str, label: str) -> bytes:
+    async def _wait_for_secret(self, client_random: bytes, label: str) -> bytes:
         while True:
             if self._stop.is_set():
                 msg = 'Splice key provider has stopped'
                 raise ConnectionAbortedError(msg)
-            secret = self._keys.get(client_random, {}).get(label)
+            secrets = self._keys.get(client_random)
+            secret = secrets.get(label) if secrets is not None else None
             if secret is not None:
                 return secret
             scan_task = self._inflight.get(client_random)

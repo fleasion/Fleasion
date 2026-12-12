@@ -3,14 +3,14 @@
 //! module
 
 use std::collections::BTreeMap;
-use std::convert::Infallible;
+use std::path::PathBuf;
 
 use pyo3::create_exception;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use pyo3::types::PyString;
 
 use super::{Keyframe, Rig};
+use crate::python::PySource;
 
 create_exception!(
     libfleasion.animation,
@@ -21,33 +21,18 @@ create_exception!(
 
 impl From<super::AnimationError> for PyErr {
     fn from(error: super::AnimationError) -> Self {
-        AnimationError::new_err(error.to_string())
-    }
-}
-
-// A rig is its name in Python: 'R6', 'R15' or 'unknown'
-impl<'py> IntoPyObject<'py> for Rig {
-    type Target = PyString;
-    type Output = Bound<'py, PyString>;
-    type Error = Infallible;
-
-    fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
-        Ok(PyString::new(py, self.name()))
-    }
-}
-
-// Accepts 'R6' or 'R15', including Fleasion's Rig members, which are strings
-impl<'a, 'py> FromPyObject<'a, 'py> for Rig {
-    type Error = PyErr;
-
-    fn extract(object: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
-        return match object.extract::<&str>()? {
-            "R6" => Ok(Self::R6),
-            "R15" => Ok(Self::R15),
-            other => Err(PyValueError::new_err(format!(
-                "the target rig must be 'R6' or 'R15', not {other:?}"
-            ))),
+        return match error {
+            super::AnimationError::Rbx(crate::rbx::RbxError::File(error)) => error.into(),
+            error => AnimationError::new_err(error.to_string()),
         };
+    }
+}
+
+#[pymethods]
+impl Rig {
+    /// The rig's name: `R6`, `R15` or `unknown`
+    fn __str__(&self) -> &'static str {
+        self.name()
     }
 }
 
@@ -60,12 +45,12 @@ impl Keyframe {
     }
 
     /// The transform of each posed part relative to its joint's rest pose,
-    /// by part name, as X, Y, Z and the rotation matrix row by row
+    /// by part name
     #[getter]
-    fn get_poses(&self) -> BTreeMap<&str, [f64; 12]> {
+    fn get_poses(&self) -> BTreeMap<&str, crate::rbx::CFrame> {
         self.poses
             .iter()
-            .map(|(part, frame)| (part.as_str(), frame.components()))
+            .map(|(part, &frame)| (part.as_str(), frame.into()))
             .collect()
     }
 
@@ -79,37 +64,52 @@ impl Keyframe {
 }
 
 /// The keyframes of every KeyframeSequence and CurveAnimation in a
-/// document, for playback, with every part posed in every keyframe
+/// document, from data or a file, for playback, with every part posed in
+/// every keyframe
 #[pyfunction]
-fn keyframes(py: Python<'_>, data: &[u8]) -> Result<Vec<Keyframe>, super::AnimationError> {
-    py.detach(|| super::keyframes(data))
+fn keyframes(py: Python<'_>, source: PySource) -> Result<Vec<Keyframe>, super::AnimationError> {
+    py.detach(|| super::keyframes(source.as_source()))
 }
 
 /// The rig an animation's poses move. With `strict`, a pose of anything but
-/// a player body part makes the rig unknown
-#[pyfunction(signature = (data, *, strict = true))]
-fn detect_rig(py: Python<'_>, data: &[u8], strict: bool) -> Rig {
-    py.detach(|| super::detect_rig(data, strict))
+/// a player body part makes the rig unknown; so does a file that can't be
+/// read
+#[pyfunction(signature = (source, *, strict = true))]
+fn detect_rig(py: Python<'_>, source: PySource, strict: bool) -> Rig {
+    py.detach(|| super::detect_rig(source.as_source(), strict))
 }
 
 /// The document as XML with every CurveAnimation converted to a
-/// KeyframeSequence
-#[pyfunction]
-fn to_keyframes(py: Python<'_>, data: &[u8]) -> Result<Vec<u8>, super::AnimationError> {
-    py.detach(|| super::to_keyframes(data))
+/// KeyframeSequence, or `None` once written to `out`
+#[pyfunction(signature = (source, *, out = None))]
+fn to_keyframes(
+    py: Python<'_>,
+    source: PySource,
+    out: Option<PathBuf>,
+) -> PyResult<Option<Vec<u8>>> {
+    py.detach(|| crate::python::output(super::to_keyframes(source.as_source())?, out.as_deref()))
 }
 
 /// The document as XML with every KeyframeSequence converted to a
-/// CurveAnimation
-#[pyfunction]
-fn to_curves(py: Python<'_>, data: &[u8]) -> Result<Vec<u8>, super::AnimationError> {
-    py.detach(|| super::to_curves(data))
+/// CurveAnimation, or `None` once written to `out`
+#[pyfunction(signature = (source, *, out = None))]
+fn to_curves(py: Python<'_>, source: PySource, out: Option<PathBuf>) -> PyResult<Option<Vec<u8>>> {
+    py.detach(|| crate::python::output(super::to_curves(source.as_source())?, out.as_deref()))
 }
 
-/// The animation as XML keyframes retargeted to the `target` rig, R6 or R15
-#[pyfunction]
-fn convert_rig(py: Python<'_>, data: &[u8], target: Rig) -> Result<Vec<u8>, super::AnimationError> {
-    py.detach(|| super::convert_rig(data, target))
+/// The animation as XML keyframes retargeted to the `target` rig, R6 or
+/// R15, or `None` once written to `out`
+#[pyfunction(signature = (source, target, *, out = None))]
+fn convert_rig(
+    py: Python<'_>,
+    source: PySource,
+    target: Rig,
+    out: Option<PathBuf>,
+) -> PyResult<Option<Vec<u8>>> {
+    py.detach(|| {
+        let converted = super::convert_rig(source.as_source(), target)?;
+        return crate::python::output(converted, out.as_deref());
+    })
 }
 
 /// Roblox animations: poses for playback, rig detection, CurveAnimation
@@ -119,7 +119,7 @@ pub mod animation {
     use pyo3::prelude::*;
 
     #[pymodule_export]
-    use super::{Keyframe, convert_rig, detect_rig, keyframes, to_curves, to_keyframes};
+    use super::{Keyframe, Rig, convert_rig, detect_rig, keyframes, to_curves, to_keyframes};
 
     #[pymodule_init]
     fn init(module: &Bound<'_, PyModule>) -> PyResult<()> {

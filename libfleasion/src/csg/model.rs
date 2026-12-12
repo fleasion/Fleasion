@@ -1,9 +1,29 @@
 //! SolidModel documents: finding the CSG meshes in a union's properties,
 //! the operations embedded in its `ChildData`, and replacing its geometry
 
-use crate::rbx::{self, Document, Instance, Variant};
+use std::path::Path;
 
-use super::{CsgMesh, Invalid, Part, Result, Transform, from_obj, multi_obj, version};
+#[cfg(feature = "python")]
+use pyo3::prelude::*;
+
+use crate::rbx::{self, Color3uint8, Document, Instance, Variant};
+
+use super::{CsgMesh, Invalid, MATERIALS, Part, Result, Transform, from_obj, multi_obj, version};
+use crate::source::TextSource;
+
+/// A SolidModel's operations as OBJ, from [`decompose`], and the material
+/// library it names
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "python",
+    pyclass(module = "libfleasion.csg", frozen, eq, get_all)
+)]
+pub struct Decomposition {
+    /// The operations as OBJ, an object per operation
+    pub obj: Vec<u8>,
+    /// The material library, [`MATERIALS`]
+    pub mtl: Vec<u8>,
+}
 
 /// The embedded document in a SolidModel's `ChildData`, holding the
 /// operations the union was built from, or `None` if it has none. With
@@ -48,9 +68,9 @@ pub fn visual_mesh(document: &Document) -> Result<(&str, CsgMesh)> {
 }
 
 /// The CSG mesh of the first operation or union in the document, as OBJ
-/// text from [`CsgMesh::intermediary`]. With `roots_only`, only root
-/// instances are looked at
-pub fn intermediary(document: &Document, roots_only: bool) -> Result<String> {
+/// from [`CsgMesh::intermediary`]. With `roots_only`, only root instances
+/// are looked at
+pub fn intermediary(document: &Document, roots_only: bool) -> Result<Vec<u8>> {
     let data = document
         .instances()
         .filter(|instance| injectable(instance) && (!roots_only || instance.parent().is_none()))
@@ -59,10 +79,10 @@ pub fn intermediary(document: &Document, roots_only: bool) -> Result<String> {
     return CsgMesh::read(data)?.intermediary();
 }
 
-/// The operations in a SolidModel's `ChildData` as OBJ text from
-/// [`multi_obj`], each in place in the model, or `None` if there are no
-/// operations with geometry
-pub fn decompose(document: &Document, mtl: &str) -> Result<Option<String>> {
+/// The operations in a SolidModel's `ChildData` as OBJ from [`multi_obj`],
+/// each in place in the model, with the material library the OBJ names as
+/// `mtl_name`. `None` if there are no operations with geometry
+pub fn decompose(document: &Document, mtl_name: &str) -> Result<Option<Decomposition>> {
     let Some(child) = child_document(document, false)? else {
         return Ok(None);
     };
@@ -94,7 +114,26 @@ pub fn decompose(document: &Document, mtl: &str) -> Result<Option<String>> {
             transform: transform(instance),
         })
         .collect();
-    return multi_obj(&parts, mtl).map(Some);
+    let obj = multi_obj(&parts, mtl_name)?;
+    let mtl = MATERIALS.as_bytes().to_vec();
+    return Ok(Some(Decomposition { obj, mtl }));
+}
+
+/// Writes [`decompose`]'s OBJ to `path` and its material library beside it,
+/// named after `path` with an `.mtl` extension. Returns `false` and writes
+/// nothing if there are no operations with geometry
+pub fn decompose_to(document: &Document, path: impl AsRef<Path>) -> Result<bool> {
+    let path = path.as_ref();
+    let library = path.with_extension("mtl");
+    let mtl_name = library
+        .file_name()
+        .map_or_else(|| "materials.mtl".into(), |name| name.to_string_lossy());
+    let Some(decomposition) = decompose(document, &mtl_name)? else {
+        return Ok(false);
+    };
+    crate::source::write(&library, &decomposition.mtl)?;
+    crate::source::write(path, &decomposition.obj)?;
+    return Ok(true);
 }
 
 /// Whether any root operation or union has a CSG mesh of a version this
@@ -112,9 +151,9 @@ pub fn has_mesh(document: &Document) -> bool {
 /// CSGMDL version is `requested`, or else the first root's, or else 3.
 /// Returns how many roots changed and the version written. On failure the
 /// document is left unchanged
-pub fn replace_mesh(
+pub fn replace_mesh<'a>(
     document: &mut Document,
-    text: &str,
+    text: impl Into<TextSource<'a>>,
     requested: Option<u32>,
 ) -> Result<(usize, u32)> {
     let roots: Vec<_> = document
@@ -138,7 +177,14 @@ pub fn replace_mesh(
         if let Some(instance) = document.get_mut(referent) {
             let properties = &mut instance.properties;
             properties.insert("MeshData".into(), Variant::BinaryString(data.clone()));
-            properties.insert("Color".into(), Variant::Color3uint8([255; 3]));
+            properties.insert(
+                "Color".into(),
+                Variant::Color3uint8(Color3uint8 {
+                    r: 255,
+                    g: 255,
+                    b: 255,
+                }),
+            );
         }
     }
     return Ok((roots.len(), format));

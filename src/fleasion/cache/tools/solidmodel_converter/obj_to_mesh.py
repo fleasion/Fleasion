@@ -22,9 +22,6 @@ def get_or_create_mesh_from_obj(obj_path: str | Path) -> Path:
     if cached.exists() and cached.stat().st_mtime_ns >= source.stat().st_mtime_ns:
         return cached
 
-    # Allow non-UTF-8 comments and object names in otherwise valid OBJ files
     log.info('Converting OBJ to FileMesh v2: %s -> %s', source, cached)
-    text = source.read_text(encoding='utf-8', errors='replace')
-    cached.parent.mkdir(parents=True, exist_ok=True)
-    cached.write_bytes(mesh.from_obj(text))
+    mesh.from_obj(source, out=cached)
     return cached

@@ -9,9 +9,10 @@
 //! assert_eq!(animation::detect_rig(b"not an animation", true), Rig::Unknown);
 //! ```
 //!
-//! Every function takes a binary or XML document, gzipped or not, and
-//! returns XML. With the `python` feature, this is also
-//! `libfleasion.animation`.
+//! Every function takes a [`Source`], data or a file, holding a binary or
+//! XML document as Roblox delivers it, after a CDN metadata header or
+//! compression, and returns XML. With the
+//! `python` feature, this is also `libfleasion.animation`.
 
 mod curves;
 mod keyframes;
@@ -25,8 +26,11 @@ use std::fmt;
 use std::ops::Mul;
 
 use glam::{DMat3, DQuat, DVec3};
+#[cfg(feature = "python")]
+use pyo3::prelude::*;
 
 use crate::rbx::{self, Document, Instance, RbxError, Referent, Variant};
+use crate::source::Source;
 
 pub use keyframes::Keyframe;
 
@@ -101,6 +105,17 @@ impl From<RbxError> for AnimationError {
 }
 
 /// The avatar rig an animation moves
+#[cfg_attr(
+    feature = "python",
+    pyclass(
+        module = "libfleasion.animation",
+        frozen,
+        eq,
+        hash,
+        from_py_object,
+        rename_all = "UPPERCASE"
+    )
+)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Rig {
     /// The classic six-part rig
@@ -236,22 +251,24 @@ impl From<&rbx::variant::CFrame> for CFrame {
     }
 }
 
+impl From<CFrame> for rbx::CFrame {
+    /// The frame as a document stores it, in single precision
+    fn from(frame: CFrame) -> Self {
+        return Self::from_components(frame.components().map(|value| value as f32));
+    }
+}
+
 impl From<CFrame> for Variant {
     fn from(frame: CFrame) -> Self {
-        let [x, y, z, r00, r01, r02, r10, r11, r12, r20, r21, r22] =
-            frame.components().map(|value| value as f32);
-        return Variant::CFrame(rbx::variant::CFrame {
-            position: rbx::variant::Vector3 { x, y, z },
-            orientation: [[r00, r01, r02], [r10, r11, r12], [r20, r21, r22]],
-        });
+        return Variant::CFrame(frame.into());
     }
 }
 
 /// The keyframes of every KeyframeSequence and CurveAnimation in a
 /// document, for playback. Curves are sampled at their keys, and a part
 /// missing from a keyframe takes its pose from the keyframes around it
-pub fn keyframes(data: &[u8]) -> Result<Vec<Keyframe>, AnimationError> {
-    let mut document = rbx::decode(data)?;
+pub fn keyframes<'a>(source: impl Into<Source<'a>>) -> Result<Vec<Keyframe>, AnimationError> {
+    let mut document = rbx::decode(source)?;
     curves::to_keyframes(&mut document)?;
     return Ok(keyframes::read(&document));
 }
@@ -259,8 +276,8 @@ pub fn keyframes(data: &[u8]) -> Result<Vec<Keyframe>, AnimationError> {
 /// The rig an animation's poses move. With `strict`, a pose of anything but
 /// a player body part makes the rig unknown, so tool and prop animations
 /// that also move an arm don't count as player animations
-pub fn detect_rig(data: &[u8], strict: bool) -> Rig {
-    let Ok(keyframes) = keyframes(data) else {
+pub fn detect_rig<'a>(source: impl Into<Source<'a>>, strict: bool) -> Rig {
+    let Ok(keyframes) = keyframes(source) else {
         return Rig::Unknown;
     };
     let mut names = keyframes
@@ -296,8 +313,8 @@ pub fn detect_rig(data: &[u8], strict: bool) -> Rig {
 
 /// The document as XML with every CurveAnimation converted to a
 /// KeyframeSequence. Fails if it has no animation of either kind
-pub fn to_keyframes(data: &[u8]) -> Result<Vec<u8>, AnimationError> {
-    let mut document = rbx::decode(data)?;
+pub fn to_keyframes<'a>(source: impl Into<Source<'a>>) -> Result<Vec<u8>, AnimationError> {
+    let mut document = rbx::decode(source)?;
     require_animation(&document)?;
     curves::to_keyframes(&mut document)?;
     return Ok(rbx::xml::encode(&document));
@@ -305,8 +322,8 @@ pub fn to_keyframes(data: &[u8]) -> Result<Vec<u8>, AnimationError> {
 
 /// The document as XML with every KeyframeSequence converted to a
 /// CurveAnimation. Fails if it has no animation of either kind
-pub fn to_curves(data: &[u8]) -> Result<Vec<u8>, AnimationError> {
-    let mut document = rbx::decode(data)?;
+pub fn to_curves<'a>(source: impl Into<Source<'a>>) -> Result<Vec<u8>, AnimationError> {
+    let mut document = rbx::decode(source)?;
     require_animation(&document)?;
     curves::to_curves(&mut document)?;
     return Ok(rbx::xml::encode(&document));
@@ -315,8 +332,11 @@ pub fn to_curves(data: &[u8]) -> Result<Vec<u8>, AnimationError> {
 /// The animation as XML keyframes retargeted to the `target` rig, R6 or
 /// R15. CurveAnimations are converted to keyframes first. Fails if there are
 /// no keyframes, or `target` is [`Rig::Unknown`]
-pub fn convert_rig(data: &[u8], target: Rig) -> Result<Vec<u8>, AnimationError> {
-    let mut document = rbx::decode(data)?;
+pub fn convert_rig<'a>(
+    source: impl Into<Source<'a>>,
+    target: Rig,
+) -> Result<Vec<u8>, AnimationError> {
+    let mut document = rbx::decode(source)?;
     require_animation(&document)?;
     curves::to_keyframes(&mut document)?;
     retarget::retarget(&mut document, target)?;

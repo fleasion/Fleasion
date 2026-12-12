@@ -10,6 +10,8 @@ from typing import TYPE_CHECKING, Literal, cast
 
 import pytest
 
+from libfleasion.keyscan import Client, Secrets
+
 from fleasion.utils.linux.launch import mocktail_interceptor as mocktail_launch_interceptor
 from fleasion.utils.linux import desktop as platform_linux
 from fleasion.utils.roblox import auth as roblox_auth
@@ -149,14 +151,14 @@ def test_tls_key_lookup_follows_the_selected_community_client(
 ) -> None:
     from fleasion.proxy.transport import splice_keys
 
-    received: list[str | None] = []
+    received: list[Client | None] = []
     monkeypatch.setattr(splice_keys, 'find_android_community_pid',
-                        lambda key: received.append(key) or (101, str(key)))
+                        lambda client: received.append(client) or (101, client))
     monkeypatch.setattr(splice_keys, 'scan_android',
-                        lambda _pid, **_kwargs: {'synthetic': {}})
+                        lambda _pid, **_kwargs: {b'synthetic': Secrets({})})
     for client in (LinuxClientKey.NIGHTCAP, LinuxClientKey.CORDIAL, LinuxClientKey.MOCKTAIL):
-        assert splice_keys.KeyProvider(linux_client_key=client)._read('aa' * 32)
-    assert received == [LinuxClientKey.NIGHTCAP, LinuxClientKey.CORDIAL, LinuxClientKey.MOCKTAIL]
+        assert splice_keys.KeyProvider(linux_client_key=client)._read(b'\xaa' * 32)
+    assert received == [Client.NIGHTCAP, Client.CORDIAL, Client.MOCKTAIL]
 
 
 def test_nightcap_local_cookie_provider_preserves_isolated_path(

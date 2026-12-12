@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use glam::DVec3;
 
 use super::{AnimationError, CFrame, Rig, add, children, name, of_class};
-use crate::rbx::{Document, Instance, Referent, Variant};
+use crate::rbx::{Document, EnumValue, Instance, Referent, Variant};
 
 /// A Motor6D of a reference rig
 struct Joint {
@@ -978,7 +978,11 @@ impl Pose {
     fn rest() -> Self {
         return Self {
             frame: CFrame::IDENTITY,
-            easing: [Variant::Enum(0), Variant::Enum(0), Variant::Float32(1.)],
+            easing: [
+                Variant::Enum(EnumValue { value: 0 }),
+                Variant::Enum(EnumValue { value: 0 }),
+                Variant::Float32(1.),
+            ],
         };
     }
 
@@ -998,8 +1002,8 @@ impl Pose {
         return Self {
             frame,
             easing: [
-                property("EasingDirection", Variant::Enum(0)),
-                property("EasingStyle", Variant::Enum(0)),
+                property("EasingDirection", Variant::Enum(EnumValue { value: 0 })),
+                property("EasingStyle", Variant::Enum(EnumValue { value: 0 })),
                 property("Weight", Variant::Float32(1.)),
             ],
         };

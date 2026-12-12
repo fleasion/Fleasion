@@ -212,9 +212,15 @@ jobs:
             'fleasion.cache.obj_viewer',
             'fleasion.cache.animation_viewer',
             'libfleasion',
+            'libfleasion.animation',
+            'libfleasion.compression',
             'libfleasion.csg',
+            'libfleasion.keyscan',
             'libfleasion.mesh',
+            'libfleasion.rbx',
             'libfleasion.spring',
+            'libfleasion.texture',
+            'libfleasion.tls',
             'soundfile',
             'sounddevice',
             'cryptography.fernet',
@@ -249,6 +255,9 @@ jobs:
           }
           if ($listing -notmatch "(?im)(^|[\\/\s'])libfleasion[\\/]_native(?:\.[^\\/\s']+)?\.pyd([\s']|$)") {
             throw 'Windows package is missing the compiled libfleasion module.'
+          }
+          if ($listing -notmatch "(?im)(^|[\\/\s'])libfleasion[\\/]ktx\.dll([\s']|$)") {
+            throw 'Windows package is missing libktx beside the compiled libfleasion module.'
           }
           foreach ($requiredDllPrefix in @('pythoncom', 'pywintypes')) {
             $dllPattern = "(?im)(^|[\\/\s'])$([regex]::Escape($requiredDllPrefix))\d+\.dll([\s']|$)"
@@ -291,9 +300,15 @@ jobs:
           for required_module in \
             fleasion.utils.qt.diagnostics \
             libfleasion \
+            libfleasion.animation \
+            libfleasion.compression \
             libfleasion.csg \
+            libfleasion.keyscan \
             libfleasion.mesh \
+            libfleasion.rbx \
             libfleasion.spring \
+            libfleasion.texture \
+            libfleasion.tls \
             soundfile \
             sounddevice \
             cryptography.fernet \

@@ -1,8 +1,9 @@
 import unittest
 
+from libfleasion import rbx
+
 from fleasion.cache.roblox_document import (
     RBXM_MAGIC,
-    classify_roblox_document,
     export_roblox_document,
     get_default_roblox_document_export_format,
     get_roblox_document_export_formats,
@@ -42,7 +43,7 @@ TEXTUREPACK_XML = b"""<roblox>
 
 class RobloxDocumentTests(unittest.TestCase):
     def test_model_xml_exports_as_rbxm_or_rbxmx(self) -> None:
-        self.assertEqual(classify_roblox_document(MODEL_XML), 'rbxmx')
+        self.assertEqual(rbx.classify(MODEL_XML), rbx.DocumentKind.RBXMX)
         self.assertEqual(
             get_default_roblox_document_export_format(MODEL_XML), 'converted_document_rbxmx'
         )
@@ -54,7 +55,7 @@ class RobloxDocumentTests(unittest.TestCase):
         rbxm_data, rbxm_ext = export_roblox_document(MODEL_XML, 'converted_document_rbxm')
         self.assertEqual(rbxm_ext, '.rbxm')
         self.assertTrue(rbxm_data.startswith(RBXM_MAGIC))
-        self.assertEqual(classify_roblox_document(rbxm_data), 'rbxm')
+        self.assertEqual(rbx.classify(rbxm_data), rbx.DocumentKind.RBXM)
         self.assertEqual(
             get_default_roblox_document_export_format(rbxm_data), 'converted_document_rbxm'
         )
@@ -64,7 +65,7 @@ class RobloxDocumentTests(unittest.TestCase):
         self.assertIn(b'<Item class="Folder"', rbxmx_data)
 
     def test_xml_declaration_does_not_block_document_detection(self) -> None:
-        self.assertEqual(classify_roblox_document(DECLARED_MODEL_XML), 'rbxmx')
+        self.assertEqual(rbx.classify(DECLARED_MODEL_XML), rbx.DocumentKind.RBXMX)
         export_data, export_ext = export_roblox_document(
             DECLARED_MODEL_XML,
             'converted_document_rbxmx',
@@ -73,12 +74,12 @@ class RobloxDocumentTests(unittest.TestCase):
         self.assertTrue(export_data.startswith(b'<?xml'))
 
     def test_texturepack_xml_is_not_classified_as_rbxmx(self) -> None:
-        self.assertIsNone(classify_roblox_document(TEXTUREPACK_XML))
+        self.assertIsNone(rbx.classify(TEXTUREPACK_XML))
         self.assertEqual(get_roblox_document_export_formats(TEXTUREPACK_XML), [])
         self.assertIsNone(get_default_roblox_document_export_format(TEXTUREPACK_XML))
 
     def test_datamodel_document_exports_only_as_rbxl(self) -> None:
-        self.assertEqual(classify_roblox_document(PLACE_XML), 'rbxl')
+        self.assertEqual(rbx.classify(PLACE_XML), rbx.DocumentKind.RBXL)
         self.assertEqual(
             get_default_roblox_document_export_format(PLACE_XML), 'converted_document_rbxl'
         )
@@ -90,7 +91,7 @@ class RobloxDocumentTests(unittest.TestCase):
         rbxl_data, rbxl_ext = export_roblox_document(PLACE_XML, 'converted_document_rbxl')
         self.assertEqual(rbxl_ext, '.rbxl')
         self.assertTrue(rbxl_data.startswith(RBXM_MAGIC))
-        self.assertEqual(classify_roblox_document(rbxl_data), 'rbxl')
+        self.assertEqual(rbx.classify(rbxl_data), rbx.DocumentKind.RBXL)
 
     def test_place_asset_type_exports_only_as_rbxl_even_with_model_payload(self) -> None:
         self.assertEqual(

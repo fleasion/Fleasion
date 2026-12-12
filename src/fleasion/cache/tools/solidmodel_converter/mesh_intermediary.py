@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-import gzip
 from hashlib import md5
 from typing import TYPE_CHECKING, Literal
 
 from fleasion.utils import APP_CACHE_DIR, log_buffer
-from fleasion.utils.formats.zstd import ZSTD_MAGIC, zstd_decompress_frame
 from libfleasion import csg, mesh, rbx
 
 if TYPE_CHECKING:
@@ -28,24 +26,15 @@ def cached_obj(source: Path, kind: MeshFormat) -> Path:
     if cached.exists() and cached.stat().st_mtime_ns >= source.stat().st_mtime_ns:
         return cached
 
-    # Read the source only on a cache miss, since CDN assets can be large
+    # The cache entry is only written once a conversion succeeds
     log_buffer.log('Intermediary', f'Converting .{kind} → OBJ: {source.name}')
-    data = source.read_bytes()
     if kind == 'mesh':
-        obj = mesh.to_obj(data)
-    else:
-        if data.startswith(ZSTD_MAGIC):
-            data = zstd_decompress_frame(data, max_size=64 * 1024 * 1024)
-        elif data.startswith(b'\x1f\x8b'):
-            data = gzip.decompress(data)
+        mesh.to_obj(source, out=cached)
+        return cached
 
-        # Look for root operations in binary assets and allow nested operations in XML exports
-        if kind == 'bin' and not data.startswith(b'<roblox!'):
-            msg = f'Expected a binary RBXM in {source}'
-            raise ValueError(msg)
-        obj = csg.intermediary(rbx.Document.read(data), roots_only=kind == 'bin')
-
-    # Keep the previous cache entry intact if decoding fails
-    cached.parent.mkdir(parents=True, exist_ok=True)
-    cached.write_text(obj, encoding='utf-8')
+    # Binary assets keep their surface on a root, while XML exports may nest operations
+    if kind == 'bin' and rbx.classify(source) != rbx.DocumentKind.RBXM:
+        msg = f'Expected a binary RBXM in {source}'
+        raise ValueError(msg)
+    csg.intermediary(rbx.Document.read(source), roots_only=kind == 'bin', out=cached)
     return cached

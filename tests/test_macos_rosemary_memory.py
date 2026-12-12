@@ -10,6 +10,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from libfleasion.keyscan import Secrets
+
 from fleasion.utils.macos.rosemary import memory
 
 if TYPE_CHECKING:
@@ -51,28 +53,28 @@ def test_managed_pid_is_only_externally_scanned_for_its_client_random(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     pid = 5321
-    seen: list[tuple[int, str, object]] = []
-    expected = {'a1' * 32: {'CLIENT_RANDOM': b'abc'}}
+    seen: list[tuple[int, bytes, object]] = []
+    expected = {b'\xa1' * 32: Secrets({'CLIENT_RANDOM': b'abc'})}
     token = SimpleNamespace(is_set=lambda: False)
     session = SimpleNamespace(running=True, process=SimpleNamespace(pid=pid, poll=lambda: None))
     monkeypatch.setattr(memory, 'active_session', lambda: session)
 
-    def scan(scanned_pid: int, *, client_random: str, stop: object) -> dict[str, dict[str, bytes]]:
+    def scan(scanned_pid: int, *, client_random: bytes, stop: object) -> dict[bytes, Secrets]:
         seen.append((scanned_pid, client_random, stop))
         return expected
 
     monkeypatch.setattr(memory, 'scan_rosemary', scan)
-    assert memory.scan_active(client_random='a1' * 32, stop=token) == expected  # type: ignore[arg-type]
-    assert seen == [(pid, 'a1' * 32, token)]
+    assert memory.scan_active(client_random=b'\xa1' * 32, stop=token) == expected  # type: ignore[arg-type]
+    assert seen == [(pid, b'\xa1' * 32, token)]
 
 
 def test_does_not_scan_unowned_process_or_when_stopped(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(memory, 'active_session', lambda: None)
     monkeypatch.setattr(memory, 'scan_rosemary', lambda *_a, **_kw: pytest.fail('unowned PID'))
-    assert memory.scan_active(client_random='b1' * 32) == {}
+    assert memory.scan_active(client_random=b'\xb1' * 32) == {}
     session = SimpleNamespace(running=True, process=SimpleNamespace(pid=5321))
     monkeypatch.setattr(memory, 'active_session', lambda: session)
-    assert memory.scan_active(client_random='b1' * 32, stop=SimpleNamespace(is_set=lambda: True)) == {}  # type: ignore[arg-type]
+    assert memory.scan_active(client_random=b'\xb1' * 32, stop=SimpleNamespace(is_set=lambda: True)) == {}  # type: ignore[arg-type]
 
 
 def test_access_probe_uses_owned_process_pid(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -183,4 +185,4 @@ def test_native_scanner_failure_is_not_silently_reported_as_missing_keys(
         lambda *_a, **_kw: (_ for _ in ()).throw(PermissionError('Mach task denied')),
     )
     with pytest.raises(PermissionError, match='Mach task denied'):
-        memory.scan_active(client_random='b5' * 32)
+        memory.scan_active(client_random=b'\xb5' * 32)

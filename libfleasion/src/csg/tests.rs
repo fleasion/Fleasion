@@ -13,7 +13,8 @@ fn all_versions_preserve_visual_geometry() -> Result<()> {
         assert_eq!(decoded.vertices[1].position, [1., 0., 0.]);
         assert_eq!(decoded.vertices[2].uv, [0., 0.]);
         assert_eq!(decoded.vertices[0].tangent, [1., 0., 0.]);
-        assert!(decoded.intermediary()?.contains("vt 0.000000 1.000000"));
+        let obj = decoded.intermediary()?;
+        assert!(String::from_utf8_lossy(&obj).contains("vt 0.000000 1.000000"));
     }
     return Ok(());
 }
@@ -93,6 +94,7 @@ fn multi_obj_places_parts_in_world_space() -> Result<()> {
         },
     ];
     let obj = multi_obj(&parts, "a.mtl")?;
+    let obj = String::from_utf8_lossy(&obj);
     assert!(obj.contains("mtllib a.mtl"));
     assert!(obj.contains("o B\nusemtl NegativePartMaterial"));
     assert!(obj.contains("v 2 4 4 "));

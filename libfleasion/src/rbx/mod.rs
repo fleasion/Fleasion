@@ -15,9 +15,10 @@
 //! # Ok::<(), libfleasion::rbx::RbxError>(())
 //! ```
 //!
-//! Chunks and property types this does not know are kept raw, so a binary
-//! document round-trips. With the `python` feature, this is also
-//! `libfleasion.rbx`.
+//! Documents are read from a [`Source`], data or a file, as Roblox delivers
+//! them, after a CDN metadata header or Zstandard or gzip compression. Chunks and property types this does
+//! not know are kept raw, so a binary document round-trips. With the
+//! `python` feature, this is also `libfleasion.rbx`.
 
 pub mod binary;
 mod document;
@@ -30,10 +31,19 @@ pub mod xml;
 
 use std::fmt;
 
-use crate::compression::{CompressionError, gzip};
+#[cfg(feature = "python")]
+use pyo3::prelude::*;
+
+use crate::compression::CompressionError;
+use crate::source::{FileError, Source};
 
 pub use document::{Document, Instance, RawChunk, RawProperty, Referent};
-pub use variant::{Format, Variant};
+pub use variant::{
+    Axes, BrickColor, CFrame, Color3, Color3uint8, ColorSequence, ColorSequenceKeypoint, Content,
+    CustomPhysicalProperties, EnumValue, Faces, Font, Format, NumberRange, NumberSequence,
+    NumberSequenceKeypoint, PhysicalProperties, Ray, Rect, SecurityCapabilities, UDim, UDim2,
+    UniqueId, Variant, Vector2, Vector2int16, Vector3, Vector3int16,
+};
 
 /// String properties Roblox types as binary strings, kept as bytes even when
 /// their bytes are text
@@ -47,11 +57,22 @@ pub(crate) const BINARY_STRING_PROPERTIES: [&str; 7] = [
     "ValuesAndTimes",
 ];
 
-/// The largest gzip-wrapped document unwrapped
+/// The largest a compressed document may decompress to
 const MAX_DOCUMENT_SIZE: usize = 1 << 30;
 
 /// What kind of Roblox document some data is
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(
+    feature = "python",
+    pyclass(
+        module = "libfleasion.rbx",
+        frozen,
+        eq,
+        hash,
+        from_py_object,
+        rename_all = "UPPERCASE"
+    )
+)]
 pub enum DocumentKind {
     /// A binary model
     Rbxm,
@@ -62,6 +83,7 @@ pub enum DocumentKind {
 }
 
 impl DocumentKind {
+    /// The kind's usual file extension, without the dot
     pub const fn name(self) -> &'static str {
         match self {
             Self::Rbxm => "rbxm",
@@ -81,6 +103,8 @@ pub enum RbxError {
     Invalid(String),
     /// A chunk or wrapper failed to decompress
     Compression(CompressionError),
+    /// The document's file could not be read
+    File(FileError),
 }
 
 impl fmt::Display for RbxError {
@@ -88,11 +112,18 @@ impl fmt::Display for RbxError {
         match self {
             Self::Malformed(detail) | Self::Invalid(detail) => f.write_str(detail),
             Self::Compression(error) => error.fmt(f),
+            Self::File(error) => error.fmt(f),
         }
     }
 }
 
 impl std::error::Error for RbxError {}
+
+impl From<FileError> for RbxError {
+    fn from(error: FileError) -> Self {
+        Self::File(error)
+    }
+}
 
 impl From<CompressionError> for RbxError {
     fn from(error: CompressionError) -> Self {
@@ -108,9 +139,10 @@ fn looks_like_xml(data: &[u8]) -> bool {
     return trimmed.trim_ascii_start().starts_with(b"<");
 }
 
-/// Read a document in either format, unwrapping gzip first
-pub fn decode(data: &[u8]) -> Result<Document, RbxError> {
-    let data = gzip::decompress_if_gzip(data, MAX_DOCUMENT_SIZE)?;
+/// Read a document in either format, from data or a file
+pub fn decode<'a>(source: impl Into<Source<'a>>) -> Result<Document, RbxError> {
+    let data = source.into().read()?;
+    let data = crate::compression::unwrap(&data, MAX_DOCUMENT_SIZE)?;
     if data.starts_with(binary::MAGIC) {
         return binary::decode(&data);
     }
@@ -166,10 +198,12 @@ fn binary_declares_datamodel(data: &[u8]) -> Result<bool, RbxError> {
     return Ok(false);
 }
 
-/// Tell what kind of Roblox document some data is, unwrapping gzip first, or
-/// `None` when it is none. An XML document must hold at least one instance
-pub fn classify(data: &[u8]) -> Option<DocumentKind> {
-    let data = gzip::decompress_if_gzip(data, MAX_DOCUMENT_SIZE).ok()?;
+/// Tell what kind of Roblox document some data or a file is, or `None` when
+/// it is none or the file can't be read. An XML document must hold at least
+/// one instance
+pub fn classify<'a>(source: impl Into<Source<'a>>) -> Option<DocumentKind> {
+    let data = source.into().read().ok()?;
+    let data = crate::compression::unwrap(&data, MAX_DOCUMENT_SIZE).ok()?;
     if data.starts_with(binary::MAGIC) {
         let is_place = binary_declares_datamodel(&data).unwrap_or_else(|_| {
             binary::decode(&data).is_ok_and(|document| {

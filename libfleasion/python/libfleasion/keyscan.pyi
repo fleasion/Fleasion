@@ -1,24 +1,25 @@
 """Read-only recovery of TLS secrets from the memory of a running Roblox client, for the splice proxy.
 
-Each scan looks for the connection with `client_random`, given in hex, or for
-every TLS 1.3 connection when it is `None`. A malformed `client_random`
-finds nothing without reading memory. Scans release the GIL, and remember
-where they last validated a connection in each process so the next lookup
-starts nearby.
+Each scan looks for the connection with `client_random`, its 32 bytes, or
+for every TLS 1.3 connection when it is `None`. Scans release the GIL, and
+remember where they last validated a connection in each process so the next
+lookup starts nearby.
 
-A scan returns a dict from each connection's client random, in lowercase hex,
-to its secrets by NSS key log label: the five TLS 1.3 secrets, such as
-`CLIENT_TRAFFIC_SECRET_0`, or a TLS 1.2 master secret under `CLIENT_RANDOM`.
-`read_keylog` and the native memory scanners return the same shape.
+A scan returns a dict from each connection's client random to its `Secrets`:
+the five TLS 1.3 secrets, such as ``CLIENT_TRAFFIC_SECRET_0``, or a TLS 1.2
+master secret under ``CLIENT_RANDOM``. `read_keylog` returns the same shape.
 
 The `find_*` functions locate each client's player process, and never pick
 up Roblox Studio, a zombie, or a process that only mentions a client.
 """
 
+from collections.abc import Sequence
 from os import PathLike
-from typing import Self, final
+from typing import ClassVar, Self, final
 
 __all__ = [
+    'Client',
+    'Secrets',
     'SkippedMemory',
     'StopToken',
     'find_android_community_pid',
@@ -34,7 +35,47 @@ __all__ = [
     'scan_windows',
 ]
 
-type _SecretMap = dict[str, dict[str, bytes]]
+type _SecretMap = dict[bytes, Secrets]
+
+@final
+class Client:
+    """A community Android player for Linux. ``str()`` gives its name, as Fleasion's client keys spell it."""
+
+    CORDIAL: ClassVar[Client]
+    """Cordial, which runs ``cordial-run``."""
+
+    NIGHTCAP: ClassVar[Client]
+    """Nightcap, which runs a ``mocktail`` engine of its own."""
+
+    MOCKTAIL: ClassVar[Client]
+    """Mocktail."""
+
+    def __eq__(self, other: object, /) -> bool: ...
+    def __hash__(self) -> int: ...
+
+@final
+class Secrets:
+    """The secrets of one connection, by NSS key log label, such as ``CLIENT_TRAFFIC_SECRET_0``.
+
+    A scan finds all five TLS 1.3 secrets or a TLS 1.2 master secret under
+    ``CLIENT_RANDOM``; a key log may hold fewer. The repr shows the labels
+    only, never the secrets. Compares equal to another with the same
+    secrets. Not hashable.
+    """
+
+    __hash__: ClassVar[None]  # pyright: ignore[reportIncompatibleMethodOverride]
+
+    def __new__(cls, secrets: dict[str, bytes]) -> Self:
+        """Hold secrets by label."""
+    def get(self, label: str) -> bytes | None:
+        """Get the secret under a label, or None."""
+    @property
+    def labels(self) -> list[str]:
+        """The labels of the secrets held, in order."""
+    def __getitem__(self, label: str) -> bytes: ...
+    def __contains__(self, label: str) -> bool: ...
+    def __len__(self) -> int: ...
+    def __eq__(self, other: object, /) -> bool: ...
 
 @final
 class StopToken:
@@ -64,7 +105,7 @@ class SkippedMemory:
         """How many bytes the lookup scanned."""
 
 def scan_windows(
-    pid: int, *, client_random: str | None = None, stop: StopToken | None = None
+    pid: int, *, client_random: bytes | None = None, stop: StopToken | None = None
 ) -> _SecretMap:
     """Scan the Windows player.
 
@@ -73,8 +114,7 @@ def scan_windows(
     pid
         The player's process ID.
     client_random
-        The connection to look for, in hex, or `None` for every TLS 1.3
-        connection.
+        The connection to look for, or `None` for every TLS 1.3 connection.
     stop
         Stops the scan when set.
 
@@ -83,10 +123,15 @@ def scan_windows(
     _SecretMap
         The secrets found, empty on other platforms or when the process
         cannot be opened.
+
+    Raises
+    ------
+    ValueError
+        If `client_random` is not 32 bytes.
     """
 
 def scan_rosemary(
-    pid: int, *, client_random: str | None = None, stop: StopToken | None = None
+    pid: int, *, client_random: bytes | None = None, stop: StopToken | None = None
 ) -> _SecretMap:
     """Scan the macOS player under Rosemary on Linux or macOS.
 
@@ -95,8 +140,7 @@ def scan_rosemary(
     pid
         The player's process ID.
     client_random
-        The connection to look for, in hex, or `None` for every TLS 1.3
-        connection.
+        The connection to look for, or `None` for every TLS 1.3 connection.
     stop
         Stops the scan when set.
 
@@ -109,6 +153,8 @@ def scan_rosemary(
     ------
     PermissionError
         If the process's memory cannot be inspected under Yama or macOS Mach permissions.
+    ValueError
+        If `client_random` is not 32 bytes.
     """
 
 def rosemary_memory_ready(pid: int) -> bool:
@@ -131,7 +177,7 @@ def rosemary_memory_ready(pid: int) -> bool:
     """
 
 def scan_android(
-    pid: int, *, client_random: str | None = None, stop: StopToken | None = None
+    pid: int, *, client_random: bytes | None = None, stop: StopToken | None = None
 ) -> _SecretMap:
     """Scan a community Android player: Cordial, Nightcap or Mocktail.
 
@@ -140,8 +186,7 @@ def scan_android(
     pid
         The player's process ID.
     client_random
-        The connection to look for, in hex, or `None` for every TLS 1.3
-        connection.
+        The connection to look for, or `None` for every TLS 1.3 connection.
     stop
         Stops the scan when set.
 
@@ -149,10 +194,15 @@ def scan_android(
     -------
     _SecretMap
         The secrets found, empty on other platforms.
+
+    Raises
+    ------
+    ValueError
+        If `client_random` is not 32 bytes.
     """
 
 def scan_sober(
-    pid: int, *, client_random: str | None = None, stop: StopToken | None = None
+    pid: int, *, client_random: bytes | None = None, stop: StopToken | None = None
 ) -> tuple[_SecretMap, SkippedMemory | None]:
     """Scan the Android player under Sober.
 
@@ -161,8 +211,7 @@ def scan_sober(
     pid
         The player's process ID.
     client_random
-        The connection to look for, in hex, or `None` for every TLS 1.3
-        connection.
+        The connection to look for, or `None` for every TLS 1.3 connection.
     stop
         Stops the scan when set.
 
@@ -171,6 +220,11 @@ def scan_sober(
     tuple[_SecretMap, SkippedMemory | None]
         The secrets found, empty on other platforms, and the large arenas
         the first targeted miss in a process skipped.
+
+    Raises
+    ------
+    ValueError
+        If `client_random` is not 32 bytes.
     """
 
 def find_windows_player_pid() -> int | None:
@@ -203,24 +257,24 @@ def find_sober_pid() -> int | None:
         most resident memory, or `None` when none is running or off Linux.
     """
 
-def find_android_community_pid(client: str | None = None) -> tuple[int, str] | None:
+def find_android_community_pid(client: Client | None = None) -> tuple[int, Client] | None:
     """Find this user's community Android player on Linux.
 
     Parameters
     ----------
     client
-        `'cordial'`, `'nightcap'` or `'mocktail'`, or `None` for any of them.
+        The client to look for, or `None` for any of them.
 
     Returns
     -------
-    tuple[int, str] | None
+    tuple[int, Client] | None
         The PID of the live player with libroblox mapped and the most
         resident memory, and the client it runs. `None` when none is
-        running, off Linux, or for an unknown client.
+        running, or off Linux.
     """
 
 def native_nightcap_desktop(
-    home: str | PathLike[str], data_dirs: str = '/usr/local/share:/usr/share'
+    home: str | PathLike[str], data_dirs: Sequence[str | PathLike[str]] | None = None
 ) -> bool:
     """Tell whether a native Nightcap package is installed.
 
@@ -232,7 +286,8 @@ def native_nightcap_desktop(
     home
         The user's home directory.
     data_dirs
-        The `XDG_DATA_DIRS` search list.
+        The data directories `XDG_DATA_DIRS` lists, or None for the ones it
+        falls back to, ``/usr/local/share`` and ``/usr/share``.
 
     Returns
     -------

@@ -10,8 +10,10 @@ use std::collections::HashMap;
 use md5::{Digest, Md5};
 
 use super::variant::{
-    CFrame, Color3, ColorSequenceKeypoint, Content, CustomPhysicalProperties, Font,
-    NumberSequenceKeypoint, PhysicalProperties, UDim, UniqueId, Vector2, Vector3,
+    Axes, BrickColor, CFrame, Color3, Color3uint8, ColorSequence, ColorSequenceKeypoint, Content,
+    CustomPhysicalProperties, EnumValue, Faces, Font, NumberRange, NumberSequence,
+    NumberSequenceKeypoint, PhysicalProperties, Ray, Rect, SecurityCapabilities, UDim, UDim2,
+    UniqueId, Vector2, Vector2int16, Vector3, Vector3int16,
 };
 use super::{Document, Format, RawChunk, RawProperty, RbxError, Referent, Variant};
 use crate::compression::{lz4, zstd};
@@ -454,16 +456,16 @@ fn read_values(
             let y_offsets = reader.interleaved_i32(count)?;
             (0..count)
                 .map(|index| {
-                    Variant::UDim2(
-                        UDim {
+                    Variant::UDim2(UDim2 {
+                        x: UDim {
                             scale: x_scales[index],
                             offset: x_offsets[index],
                         },
-                        UDim {
+                        y: UDim {
                             scale: y_scales[index],
                             offset: y_offsets[index],
                         },
-                    )
+                    })
                 })
                 .collect()
         }
@@ -473,7 +475,7 @@ fn read_values(
                 for value in &mut floats {
                     *value = reader.f32()?;
                 }
-                Ok(Variant::Ray {
+                Ok(Variant::Ray(Ray {
                     origin: Vector3 {
                         x: floats[0],
                         y: floats[1],
@@ -484,23 +486,23 @@ fn read_values(
                         y: floats[4],
                         z: floats[5],
                     },
-                })
+                }))
             })
             .collect::<Result<_, RbxError>>()?,
         0x09 => reader
             .bytes(count)?
             .iter()
-            .map(|&mask| Variant::Faces(mask))
+            .map(|&bits| Variant::Faces(Faces { bits }))
             .collect(),
         0x0a => reader
             .bytes(count)?
             .iter()
-            .map(|&mask| Variant::Axes(mask))
+            .map(|&bits| Variant::Axes(Axes { bits }))
             .collect(),
         0x0b => reader
             .interleaved_u32(count)?
             .into_iter()
-            .map(Variant::BrickColor)
+            .map(|number| Variant::BrickColor(BrickColor { number }))
             .collect(),
         0x0c => read_vector3s(reader, count)?
             .into_iter()
@@ -525,7 +527,12 @@ fn read_values(
             .map(Variant::Vector3)
             .collect(),
         0x0f => (0..count)
-            .map(|_| Ok(Variant::Vector2int16([reader.i16()?, reader.i16()?])))
+            .map(|_| {
+                Ok(Variant::Vector2int16(Vector2int16 {
+                    x: reader.i16()?,
+                    y: reader.i16()?,
+                }))
+            })
             .collect::<Result<_, RbxError>>()?,
         0x10 | 0x11 => read_cframes(reader, count, type_id == 0x11)?
             .into_iter()
@@ -534,7 +541,7 @@ fn read_values(
         0x12 => reader
             .interleaved_u32(count)?
             .into_iter()
-            .map(Variant::Enum)
+            .map(|value| Variant::Enum(EnumValue { value }))
             .collect(),
         0x13 => reader
             .referents(count)?
@@ -543,11 +550,11 @@ fn read_values(
             .collect(),
         0x14 => (0..count)
             .map(|_| {
-                Ok(Variant::Vector3int16([
-                    reader.i16()?,
-                    reader.i16()?,
-                    reader.i16()?,
-                ]))
+                Ok(Variant::Vector3int16(Vector3int16 {
+                    x: reader.i16()?,
+                    y: reader.i16()?,
+                    z: reader.i16()?,
+                }))
             })
             .collect::<Result<_, RbxError>>()?,
         0x15 => (0..count)
@@ -562,7 +569,7 @@ fn read_values(
                         })
                     })
                     .collect::<Result<_, RbxError>>()?;
-                Ok(Variant::NumberSequence(keypoints))
+                Ok(Variant::NumberSequence(NumberSequence { keypoints }))
             })
             .collect::<Result<_, RbxError>>()?,
         0x16 => (0..count)
@@ -580,15 +587,15 @@ fn read_values(
                         Ok(ColorSequenceKeypoint { time, color })
                     })
                     .collect::<Result<_, RbxError>>()?;
-                Ok(Variant::ColorSequence(keypoints))
+                Ok(Variant::ColorSequence(ColorSequence { keypoints }))
             })
             .collect::<Result<_, RbxError>>()?,
         0x17 => (0..count)
             .map(|_| {
-                Ok(Variant::NumberRange {
+                Ok(Variant::NumberRange(NumberRange {
                     min: reader.f32()?,
                     max: reader.f32()?,
-                })
+                }))
             })
             .collect::<Result<_, RbxError>>()?,
         0x18 => {
@@ -596,15 +603,17 @@ fn read_values(
                 .map(|_| reader.interleaved_f32(count))
                 .collect::<Result<_, _>>()?;
             (0..count)
-                .map(|index| Variant::Rect {
-                    min: Vector2 {
-                        x: planes[0][index],
-                        y: planes[1][index],
-                    },
-                    max: Vector2 {
-                        x: planes[2][index],
-                        y: planes[3][index],
-                    },
+                .map(|index| {
+                    Variant::Rect(Rect {
+                        min: Vector2 {
+                            x: planes[0][index],
+                            y: planes[1][index],
+                        },
+                        max: Vector2 {
+                            x: planes[2][index],
+                            y: planes[3][index],
+                        },
+                    })
                 })
                 .collect()
         }
@@ -637,11 +646,11 @@ fn read_values(
             let planes = reader.bytes(count.checked_mul(3).ok_or_else(truncated)?)?;
             (0..count)
                 .map(|index| {
-                    Variant::Color3uint8([
-                        planes[index],
-                        planes[count + index],
-                        planes[2 * count + index],
-                    ])
+                    Variant::Color3uint8(Color3uint8 {
+                        r: planes[index],
+                        g: planes[count + index],
+                        b: planes[2 * count + index],
+                    })
                 })
                 .collect()
         }
@@ -704,7 +713,7 @@ fn read_values(
         0x21 => reader
             .interleaved_u64(count)?
             .into_iter()
-            .map(Variant::SecurityCapabilities)
+            .map(|bits| Variant::SecurityCapabilities(SecurityCapabilities { bits }))
             .collect(),
         0x22 => read_contents(reader, count)?,
         _ => return Ok(None),
@@ -1096,29 +1105,31 @@ fn write_values(
             writer.interleaved_i32(each!(Variant::UDim(udim) => udim.offset));
         }
         Format::UDim2 => {
-            writer.interleaved_f32(each!(Variant::UDim2(x, _) => x.scale));
-            writer.interleaved_f32(each!(Variant::UDim2(_, y) => y.scale));
-            writer.interleaved_i32(each!(Variant::UDim2(x, _) => x.offset));
-            writer.interleaved_i32(each!(Variant::UDim2(_, y) => y.offset));
+            writer.interleaved_f32(each!(Variant::UDim2(udim) => udim.x.scale));
+            writer.interleaved_f32(each!(Variant::UDim2(udim) => udim.y.scale));
+            writer.interleaved_i32(each!(Variant::UDim2(udim) => udim.x.offset));
+            writer.interleaved_i32(each!(Variant::UDim2(udim) => udim.y.offset));
         }
         Format::Ray => {
-            for (origin, direction) in each!(Variant::Ray { origin, direction } => (origin, direction)) {
+            for Ray { origin, direction } in each!(Variant::Ray(ray) => *ray) {
                 for value in [origin.x, origin.y, origin.z, direction.x, direction.y, direction.z] {
                     writer.f32(value);
                 }
             }
         }
         Format::Faces => {
-            for mask in each!(Variant::Faces(mask) => *mask) {
-                writer.u8(mask);
+            for faces in each!(Variant::Faces(faces) => *faces) {
+                writer.u8(faces.bits);
             }
         }
         Format::Axes => {
-            for mask in each!(Variant::Axes(mask) => *mask) {
-                writer.u8(mask);
+            for axes in each!(Variant::Axes(axes) => *axes) {
+                writer.u8(axes.bits);
             }
         }
-        Format::BrickColor => writer.interleaved_u32(each!(Variant::BrickColor(value) => *value)),
+        Format::BrickColor => {
+            writer.interleaved_u32(each!(Variant::BrickColor(color) => color.number));
+        }
         Format::Color3 => {
             writer.interleaved_f32(each!(Variant::Color3(color) => color.r));
             writer.interleaved_f32(each!(Variant::Color3(color) => color.g));
@@ -1134,7 +1145,7 @@ fn write_values(
             writer.interleaved_f32(each!(Variant::Vector3(vector) => vector.z));
         }
         Format::Vector2int16 => {
-            for [x, y] in each!(Variant::Vector2int16(vector) => *vector) {
+            for Vector2int16 { x, y } in each!(Variant::Vector2int16(vector) => *vector) {
                 writer.i16(x);
                 writer.i16(y);
             }
@@ -1143,21 +1154,21 @@ fn write_values(
             let cframes: Vec<CFrame> = each!(Variant::CFrame(cframe) => *cframe).collect();
             writer.cframes(&cframes);
         }
-        Format::Enum => writer.interleaved_u32(each!(Variant::Enum(value) => *value)),
+        Format::Enum => writer.interleaved_u32(each!(Variant::Enum(item) => item.value)),
         Format::Ref => {
             let referents: Vec<Referent> =
                 each!(Variant::Ref(referent) => remap(*referent).unwrap_or(-1)).collect();
             writer.referents(&referents);
         }
         Format::Vector3int16 => {
-            for [x, y, z] in each!(Variant::Vector3int16(vector) => *vector) {
+            for Vector3int16 { x, y, z } in each!(Variant::Vector3int16(vector) => *vector) {
                 writer.i16(x);
                 writer.i16(y);
                 writer.i16(z);
             }
         }
         Format::NumberSequence => {
-            for keypoints in each!(Variant::NumberSequence(keypoints) => keypoints) {
+            for keypoints in each!(Variant::NumberSequence(sequence) => &sequence.keypoints) {
                 writer.length(keypoints.len());
                 for keypoint in keypoints {
                     writer.f32(keypoint.time);
@@ -1167,7 +1178,7 @@ fn write_values(
             }
         }
         Format::ColorSequence => {
-            for keypoints in each!(Variant::ColorSequence(keypoints) => keypoints) {
+            for keypoints in each!(Variant::ColorSequence(sequence) => &sequence.keypoints) {
                 writer.length(keypoints.len());
                 for keypoint in keypoints {
                     writer.f32(keypoint.time);
@@ -1179,16 +1190,16 @@ fn write_values(
             }
         }
         Format::NumberRange => {
-            for (min, max) in each!(Variant::NumberRange { min, max } => (*min, *max)) {
+            for NumberRange { min, max } in each!(Variant::NumberRange(range) => *range) {
                 writer.f32(min);
                 writer.f32(max);
             }
         }
         Format::Rect => {
-            writer.interleaved_f32(each!(Variant::Rect { min, .. } => min.x));
-            writer.interleaved_f32(each!(Variant::Rect { min, .. } => min.y));
-            writer.interleaved_f32(each!(Variant::Rect { max, .. } => max.x));
-            writer.interleaved_f32(each!(Variant::Rect { max, .. } => max.y));
+            writer.interleaved_f32(each!(Variant::Rect(rect) => rect.min.x));
+            writer.interleaved_f32(each!(Variant::Rect(rect) => rect.min.y));
+            writer.interleaved_f32(each!(Variant::Rect(rect) => rect.max.x));
+            writer.interleaved_f32(each!(Variant::Rect(rect) => rect.max.y));
         }
         Format::PhysicalProperties => {
             for properties in each!(Variant::PhysicalProperties(properties) => properties) {
@@ -1215,9 +1226,11 @@ fn write_values(
             }
         }
         Format::Color3uint8 => {
-            for channel in 0..3 {
+            let channels: [fn(Color3uint8) -> u8; 3] =
+                [|color| color.r, |color| color.g, |color| color.b];
+            for channel in channels {
                 for color in each!(Variant::Color3uint8(color) => *color) {
-                    writer.u8(color[channel]);
+                    writer.u8(channel(color));
                 }
             }
         }
@@ -1258,7 +1271,7 @@ fn write_values(
             }
         }
         Format::SecurityCapabilities => {
-            writer.interleaved_u64(each!(Variant::SecurityCapabilities(value) => *value));
+            writer.interleaved_u64(each!(Variant::SecurityCapabilities(capabilities) => capabilities.bits));
         }
         Format::Content => write_contents(writer, values, remap),
     }

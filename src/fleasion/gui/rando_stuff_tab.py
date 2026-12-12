@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, TypedDict, cast, override
 from urllib.parse import parse_qs, quote, urlencode, urlparse
 
+from libfleasion.animation import Rig
 from PySide6.QtCore import QEvent, QObject, QPoint, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -40,7 +41,6 @@ lazy import requests as _requests
 
 from fleasion.localization import tr, tr_count
 from fleasion.utils import desktop as _platform_windows
-from fleasion.utils.animation.rig import Rig
 from fleasion.utils.formats.json_types import require_object_dict
 from fleasion.utils.linux.client_keys import LinuxClientKey
 from fleasion.utils.logging import log_buffer
@@ -2715,26 +2715,21 @@ class RandoStuffTab(QWidget):
             return
         p = Path(path)
         try:
-            data = p.read_bytes()
+            rig = animation.detect_rig(p)
         except OSError as exc:
             self._ac_status_lbl.setText(tr('ui.gui.rando_stuff_tab.read_error_value', value0=exc))
             return
-
-        rig = Rig(animation.detect_rig(data))
-        self._ac_data = data
         self._ac_source_path = p
 
         self._ac_status_lbl.setText('')
-        rig_label = tr('rando.rig.unknown') if rig is Rig.UNKNOWN else rig
+        rig_label = tr('rando.rig.unknown') if rig == Rig.UNKNOWN else rig
         self._ac_rig_lbl.setText(tr('ui.gui.rando_stuff_tab.detected_rig_value', value0=rig_label))
         self._ac_file_lbl.setText(p.name)
-        self._ac_to_r6_btn.setEnabled(rig is Rig.R15)
-        self._ac_to_r15_btn.setEnabled(rig is Rig.R6)
+        self._ac_to_r6_btn.setEnabled(rig == Rig.R15)
+        self._ac_to_r15_btn.setEnabled(rig == Rig.R6)
 
     def _convert_loaded_animation(self, target: Rig) -> None:
-        converted = animation.convert_rig(self._ac_data, target)
-
-        suffix = '_r6' if target is Rig.R6 else '_r15'
+        suffix = '_r6' if target == Rig.R6 else '_r15'
         default_name = self._ac_source_path.stem + suffix + '.rbxmx'
         default_dir = str(self._ac_source_path.parent)
         out_str, _ = QFileDialog.getSaveFileName(
@@ -2747,11 +2742,11 @@ class RandoStuffTab(QWidget):
             self._ac_status_lbl.setText(tr('ui.gui.rando_stuff_tab.cancelled'))
             return
         out_path = Path(out_str)
-        out_path.write_bytes(converted)
+        animation.convert_rig(self._ac_source_path, target, out=out_path)
         self._ac_status_lbl.setText(tr('ui.gui.rando_stuff_tab.saved_value', value0=out_path.name))
 
     def _ac_convert(self, target: Rig) -> None:
-        if not hasattr(self, '_ac_data'):
+        if not hasattr(self, '_ac_source_path'):
             self._ac_status_lbl.setText(tr('ui.gui.rando_stuff_tab.no_file_loaded_2'))
             return
 

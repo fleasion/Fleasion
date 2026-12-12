@@ -6,6 +6,7 @@ use pyo3::prelude::*;
 
 use super::decode::{self, Chunks, Fixed};
 use super::{Invalid, MAX_SIZE, Mesh, Reader, Result, unwrap_mesh, version};
+use crate::source::Source;
 
 /// The size of a bone record: a name offset, two parent indices, a culling
 /// distance, then a 3×3 rotation and a translation
@@ -72,10 +73,13 @@ pub struct RiggedMesh {
     pub has_facs: bool,
 }
 
-/// Whether a FileMesh, gzipped or not, has a skeleton. Reads only the
-/// skeleton, not the geometry
-pub fn is_rigged(data: &[u8]) -> bool {
-    let Ok(data) = unwrap_mesh(data) else {
+/// Whether a FileMesh has a skeleton. Reads only the skeleton, not the
+/// geometry; a file that can't be read has none
+pub fn is_rigged<'a>(source: impl Into<Source<'a>>) -> bool {
+    let Ok(data) = source.into().read() else {
+        return false;
+    };
+    let Ok(data) = unwrap_mesh(&data) else {
         return false;
     };
     let Ok((version, body)) = decode::split(&data) else {
@@ -93,10 +97,10 @@ pub fn is_rigged(data: &[u8]) -> bool {
 }
 
 impl RiggedMesh {
-    /// The skinned mesh in a FileMesh, gzipped or not, or `None` if it has
-    /// no skeleton
-    pub fn read(data: &[u8]) -> Result<Option<Self>> {
-        let data = unwrap_mesh(data)?;
+    /// The skinned mesh in a FileMesh, or `None` if it has no skeleton
+    pub fn read<'a>(source: impl Into<Source<'a>>) -> Result<Option<Self>> {
+        let data = source.into().read()?;
+        let data = unwrap_mesh(&data)?;
         let Some(version) = version(&data) else {
             return Ok(None);
         };

@@ -22,7 +22,6 @@ from fleasion.app import qt_runtime as qt_runtime_module
 from fleasion.app.dialogs import proxy as dialogs_proxy_module
 from fleasion.app import elevation as elevation_module
 from fleasion.cache import cache_viewer
-from fleasion.cache.roblox_document import classify_roblox_document
 from fleasion.cache.tools.solidmodel_converter import converter as solidmodel_converter
 from fleasion.gui import json_viewer, prejsons_dialog
 from fleasion.proxy import master as proxy_master
@@ -107,7 +106,7 @@ def test_hosts_direct_write_does_not_run_atomic_fallback(
 
 def test_invalid_gzip_remains_opaque_for_proxy_and_document_detection() -> None:
     assert decompress_body(_BAD_GZIP, {b'content-encoding': b'gzip'}) == _BAD_GZIP
-    assert classify_roblox_document(_BAD_GZIP) is None
+    assert rbx.classify(_BAD_GZIP) is None
 
 
 def test_json_viewer_invalid_gzip_detection_does_not_raise() -> None:
@@ -430,7 +429,7 @@ def test_solidmodel_converter_mirrors_messages_to_ui_log(
     document = rbx.Document()
     root = document.create('PartOperationAsset')
     triangle = 'v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n'
-    root.set_property('MeshData', 'BinaryString', csg.from_obj(triangle, 5))
+    root.set_property('MeshData', csg.from_obj(triangle, 5))
 
     solidmodel_converter.solidmodel_obj(document)
 

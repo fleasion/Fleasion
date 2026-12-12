@@ -9,9 +9,8 @@ lazy from PIL import Image
 
 from fleasion.localization import tr
 from fleasion.utils import log_buffer
-lazy from libfleasion import mesh, rbx
+lazy from libfleasion import mesh, rbx, texture
 
-lazy from .tools.ktx_to_png import convert as ktx_convert, strip_prefixed_ktx
 lazy from .tools.solidmodel_converter.converter import solidmodel_obj
 
 
@@ -33,11 +32,12 @@ class ImageLoaderThread(QThread):
         log_buffer.log('Preview', f'Loading image ({len(self.data)} bytes)')
         data = self.data
 
-        ktx_payload = strip_prefixed_ktx(data)
+        ktx_payload = texture.strip_ktx_prefix(data)
         if ktx_payload is not None:
             log_buffer.log('Preview', 'KTX detected, converting to PNG...')
-            data = ktx_convert(ktx_payload)
-            if data is None:
+            try:
+                data = texture.ktx_to_png(ktx_payload)
+            except texture.TextureError:
                 if not self._stop_requested:
                     self.error.emit(tr('cache.preview.ktx_conversion_failed'))
                 return None
@@ -69,7 +69,7 @@ class ImageLoaderThread(QThread):
 class MeshLoaderThread(QThread):
     """Worker thread for loading and converting meshes."""
 
-    mesh_ready = Signal(str)  # OBJ content
+    mesh_ready = Signal(bytes)  # OBJ content
     error = Signal(str)
 
     def __init__(self, data: bytes, asset_id: str = '') -> None:
@@ -99,7 +99,7 @@ class MeshLoaderThread(QThread):
 class SolidModelLoaderThread(QThread):
     """Worker thread for loading and converting solid models (CSG)."""
 
-    mesh_ready = Signal(str)  # OBJ content
+    mesh_ready = Signal(bytes)  # OBJ content
     error = Signal(str)
 
     def __init__(self, data: bytes, asset_id: str = '') -> None:
@@ -111,7 +111,7 @@ class SolidModelLoaderThread(QThread):
     def stop(self) -> None:
         self._stop_requested = True
 
-    def _convert_solid_model(self) -> str | None:
+    def _convert_solid_model(self) -> bytes | None:
         log_buffer.log(
             'Preview',
             f'Loading SolidModel {self.asset_id} ({len(self.data)} bytes)',

@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import gzip
 import math
-from typing import cast
 
 import pytest
 from libfleasion import rbx
@@ -28,24 +27,21 @@ def _shape(document: rbx.Document) -> Shape:
         queue.extend(instance.children)
     position = {instance.referent: index for index, instance in enumerate(order)}
 
-    def comparable(value: object) -> object:
-        # NaN never equals itself, so it compares as text
+    def comparable(value: rbx.Value) -> object:
+        # NaN never equals itself, so it compares as text, as value classes do by repr
         if isinstance(value, float) and math.isnan(value):
             return 'nan'
-        if isinstance(value, dict):
-            fields = cast('dict[str, object]', value)
-            return {key: comparable(item) for key, item in fields.items()}
-        if isinstance(value, list):
-            return [comparable(item) for item in cast('list[object]', value)]
-        return value
+        if value is None or isinstance(value, (str, bytes, bool, int, float)):
+            return value
+        return repr(value)
 
     def value(prop: rbx.Property) -> object:
-        if prop.format == 'Ref':
+        if prop.format == rbx.Format.Ref:
             return position.get(prop.value) if isinstance(prop.value, int) else None
-        if prop.format in {'String', 'BinaryString', 'Bytecode'}:
+        if prop.format in {rbx.Format.String, rbx.Format.BinaryString, rbx.Format.Bytecode}:
             # XML keeps bytecode, and text it cannot hold, as binary strings
             raw = prop.value
-            return ('String', raw.encode() if isinstance(raw, str) else raw)
+            return (rbx.Format.String, raw.encode() if isinstance(raw, str) else raw)
         return (prop.format, comparable(prop.value))
 
     return [
@@ -59,13 +55,13 @@ def _sample() -> rbx.Document:
     document.metadata = [('ExplicitAutoJoints', 'true')]
     model = document.create('Model')
     part = document.create('Part', parent=model)
-    part.set_property('Name', 'String', 'Brick')
-    part.set_property('Size', 'Vector3', {'X': 4, 'Y': 1.5, 'Z': 2})
-    part.set_property('Anchored', 'Bool', True)
-    part.set_property('Target', 'Ref', model.referent)
-    part.set_property('MeshData', 'BinaryString', b'\x00\xff')
-    part.set_property('Color', 'Color3uint8', {'R': 255, 'G': 0, 'B': 10})
-    part.set_property('CFrame', 'CFrame', {'X': 1, 'R00': 1, 'R11': 1, 'R22': 1})
+    part.set_property('Name', 'Brick')
+    part.set_property('Size', rbx.Vector3(4, 1.5, 2))
+    part.set_property('Anchored', True)
+    part.set_property('Target', model.referent, format=rbx.Format.Ref)
+    part.set_property('MeshData', b'\x00\xff')
+    part.set_property('Color', rbx.Color3uint8(255, 0, 10))
+    part.set_property('CFrame', rbx.CFrame(rbx.Vector3(1.0)))
     return document
 
 
@@ -82,8 +78,8 @@ def test_values_keep_their_shapes() -> None:
     assert part.get_property('Size') is not None
     size = part.get_property('Size')
     assert size is not None
-    assert size.format == 'Vector3'
-    assert size.value == {'X': 4.0, 'Y': 1.5, 'Z': 2.0}
+    assert size.format == rbx.Format.Vector3
+    assert size.value == rbx.Vector3(4.0, 1.5, 2.0)
     target = part.get_property('Target')
     assert target is not None
     assert target.value == 0
@@ -106,18 +102,102 @@ def test_tree_editing() -> None:
         _ = first.class_name
 
 
+def test_formats_are_inferred_from_values() -> None:
+    cases: list[tuple[rbx.Value, rbx.Format]] = [
+        ('x', rbx.Format.String),
+        (b'x', rbx.Format.BinaryString),
+        (True, rbx.Format.Bool),
+        (1, rbx.Format.Int32),
+        (1.5, rbx.Format.Float32),
+        (rbx.UDim2(rbx.UDim(0.5, 2)), rbx.Format.UDim2),
+        (rbx.EnumValue(3), rbx.Format.Enum),
+        (rbx.Faces(0b101), rbx.Format.Faces),
+        (rbx.NumberSequence([rbx.NumberSequenceKeypoint(0, 1)]), rbx.Format.NumberSequence),
+        (rbx.PhysicalProperties(), rbx.Format.PhysicalProperties),
+        (rbx.Content.from_uri('rbxassetid://1'), rbx.Format.Content),
+    ]
+    for value, fmt in cases:
+        prop = rbx.Property(value)
+        assert prop.format == fmt, value
+        assert prop.value == value
+    assert rbx.Property(5, format=rbx.Format.Int64).format == rbx.Format.Int64
+    assert rbx.Property(b'x', format=rbx.Format.SharedString).value == b'x'
+    assert rbx.Property(None, format=rbx.Format.OptionalCFrame).value is None
+
+
+def test_values_round_trip_through_both_formats() -> None:
+    document = rbx.Document()
+    part = document.create('Part')
+    values: dict[str, rbx.Value] = {
+        'Offset': rbx.UDim2(rbx.UDim(0.25, -3), rbx.UDim(1.0, 2)),
+        'Ray': rbx.Ray(rbx.Vector3(1, 2, 3), rbx.Vector3(0, -1, 0)),
+        'Faces': rbx.Faces(0b101101),
+        'Axes': rbx.Axes(0b101),
+        'BrickColor': rbx.BrickColor(194),
+        'Grid': rbx.Vector2int16(-5, 7),
+        'Cell': rbx.Vector3int16(1, -2, 3),
+        'Material': rbx.EnumValue(256),
+        'Size': rbx.NumberSequence([
+            rbx.NumberSequenceKeypoint(0, 1),
+            rbx.NumberSequenceKeypoint(1, 0.5, 0.25),
+        ]),
+        'Tint': rbx.ColorSequence([rbx.ColorSequenceKeypoint(0, rbx.Color3(1, 0, 0.5))]),
+        'Range': rbx.NumberRange(-1, 2),
+        'Slice': rbx.Rect(rbx.Vector2(0, 1), rbx.Vector2(2, 3)),
+        'Physics': rbx.PhysicalProperties(
+            rbx.CustomPhysicalProperties(0.7, 0.25, 0.5, 1, 1, 0.75)
+        ),
+        'Id': rbx.UniqueId(7, 1_700_000_000, 0x8123_4567_89AB_CDEF),
+        'Font': rbx.Font('rbxasset://fonts/families/SourceSansPro.json', 700, 1),
+        'Capabilities': rbx.SecurityCapabilities(12),
+        'Image': rbx.Content.from_uri('rbxassetid://123'),
+    }
+    for name, value in values.items():
+        part.set_property(name, value)
+    for data in (document.to_rbxm(), document.to_rbxmx()):
+        read = rbx.Document.read(data).roots[0]
+        for name, value in values.items():
+            prop = read.get_property(name)
+            assert prop is not None and prop.value == value, name
+
+
+def test_value_classes() -> None:
+    frame = rbx.CFrame.from_components([1, 2, 3, 0, 1, 0, -1, 0, 0, 0, 0, 1])
+    assert frame.position == rbx.Vector3(1, 2, 3)
+    assert frame.orientation == [[0, 1, 0], [-1, 0, 0], [0, 0, 1]]
+    assert frame.components() == [1, 2, 3, 0, 1, 0, -1, 0, 0, 0, 0, 1]
+    assert rbx.CFrame() == rbx.CFrame.from_components([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1])
+    faces = rbx.Faces(0b100001)
+    assert (faces.right, faces.top, faces.front) == (True, False, True)
+    assert rbx.Axes(0b110).y
+    assert rbx.PhysicalProperties(acoustic_absorption=True).acoustic_absorption
+    with pytest.raises(ValueError, match='own acoustic absorption'):
+        rbx.PhysicalProperties(rbx.CustomPhysicalProperties(1, 1, 1), acoustic_absorption=True)
+    content = rbx.Content.from_object(4, external=True)
+    assert (content.source_type, content.referent, content.external) == (2, 4, True)
+    assert repr(rbx.Vector3(1, 2, 3)) == 'Vector3(x=1.0, y=2.0, z=3.0)'
+    assert str(rbx.Format.CFrame) == 'CFrame'
+    assert len(rbx.FORMATS) == 34
+
+
 def test_properties_are_checked() -> None:
     instance = rbx.Document().create('Part')
-    with pytest.raises(rbx.RbxError, match='unknown property format'):
-        instance.set_property('Size', 'Vector4', {})  # pyright: ignore[reportArgumentType]
+    with pytest.raises(TypeError, match='not a property value'):
+        instance.set_property('Size', {'X': 1.0})  # pyright: ignore[reportArgumentType]
+    with pytest.raises(TypeError, match='needs a format'):
+        instance.set_property('Target', None)
     with pytest.raises(TypeError):
-        instance.set_property('Size', 'Vector3', 'not a dict')
+        instance.set_property('Size', 'not a vector', format=rbx.Format.Vector3)
+    with pytest.raises(TypeError):
+        instance.set_property('Size', rbx.Vector3(), format='Vector3')  # pyright: ignore[reportArgumentType]
+    with pytest.raises(TypeError):
+        instance.set_property('Data', 'text', format=rbx.Format.BinaryString)
     with pytest.raises(OverflowError):
-        instance.set_property('Count', 'Int32', 2**40)
-    instance.set_property('Name', 'String', 'x')
+        instance.set_property('Count', 2**40)
+    instance.set_property('Name', 'x')
     assert instance.remove_property('Name')
     assert not instance.remove_property('Name')
-    assert rbx.Property('Bool', True).value is True
+    assert rbx.Property(True).value is True
 
 
 def test_documents_do_not_mix() -> None:
@@ -137,11 +217,11 @@ def test_unknown_data_can_be_kept() -> None:
 
 def test_classification() -> None:
     model = _sample()
-    assert rbx.classify(model.to_rbxm()) == 'rbxm'
-    assert rbx.classify(model.to_rbxmx()) == 'rbxmx'
+    assert rbx.classify(model.to_rbxm()) == rbx.DocumentKind.RBXM
+    assert rbx.classify(model.to_rbxmx()) == rbx.DocumentKind.RBXMX
     place = rbx.Document()
     place.create('DataModel')
-    assert rbx.classify(place.to_rbxm()) == 'rbxl'
+    assert rbx.classify(place.to_rbxm()) == rbx.DocumentKind.RBXL
     assert rbx.classify(b'not a document') is None
     with pytest.raises(rbx.RbxError):
         rbx.Document.read(b'not a document')
@@ -154,6 +234,6 @@ def test_corpus_documents_round_trip() -> None:
         shape = _shape(document)
         assert _shape(rbx.Document.read(document.to_rbxm())) == shape, asset
         assert _shape(rbx.Document.read(document.to_rbxmx())) == shape, asset
-        assert rbx.classify(asset.data) in {'rbxm', 'rbxl'}, asset
+        assert rbx.classify(asset.data) in {rbx.DocumentKind.RBXM, rbx.DocumentKind.RBXL}, asset
         checked += 1
     assert checked

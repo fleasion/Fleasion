@@ -1,17 +1,26 @@
 //! The Python side of documents: a `Document` class owning the tree,
-//! `Instance` handles into it, `Property` values in plain Python shapes, and
-//! the `libfleasion.rbx` module
+//! `Instance` handles into it, `Property` values as typed classes, and the
+//! `libfleasion.rbx` module
+
+use std::path::PathBuf;
 
 use pyo3::create_exception;
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyBytes, PyDict, PyList, PyString};
+use pyo3::types::{PyBool, PyByteArray, PyBytes, PyDict, PyFloat, PyInt, PyString};
 
 use super::variant::{
-    CFrame, Color3, ColorSequenceKeypoint, Content, CustomPhysicalProperties, Font,
-    NumberSequenceKeypoint, PhysicalProperties, UDim, UniqueId, Vector2, Vector3,
+    Axes, BrickColor, CFrame, Color3, Color3uint8, ColorSequence, ColorSequenceKeypoint,
+    CustomPhysicalProperties, EnumValue, Faces, Font, NumberRange, NumberSequence,
+    NumberSequenceKeypoint, Ray, Rect, SecurityCapabilities, UDim, UDim2, UniqueId, Vector2,
+    Vector2int16, Vector3, Vector3int16,
 };
-use super::{Format, Referent, Variant, binary, xml};
+use super::{DocumentKind, Format, Referent, Variant, binary, xml};
+use crate::python::PySource;
+
+mod values;
+
+use values::{PyContent, PyPhysicalProperties};
 
 create_exception!(
     libfleasion.rbx,
@@ -22,537 +31,246 @@ create_exception!(
 
 impl From<super::RbxError> for PyErr {
     fn from(error: super::RbxError) -> Self {
-        RbxError::new_err(error.to_string())
+        return match error {
+            super::RbxError::File(error) => error.into(),
+            error => RbxError::new_err(error.to_string()),
+        };
     }
 }
 
 // Values to Python
 
-fn vector3_dict<'py>(py: Python<'py>, vector: Vector3) -> PyResult<Bound<'py, PyDict>> {
-    let dict = PyDict::new(py);
-    dict.set_item("X", vector.x)?;
-    dict.set_item("Y", vector.y)?;
-    dict.set_item("Z", vector.z)?;
-    return Ok(dict);
-}
-
-fn vector2_dict<'py>(py: Python<'py>, vector: Vector2) -> PyResult<Bound<'py, PyDict>> {
-    let dict = PyDict::new(py);
-    dict.set_item("X", vector.x)?;
-    dict.set_item("Y", vector.y)?;
-    return Ok(dict);
-}
-
-fn cframe_dict<'py>(py: Python<'py>, cframe: &CFrame) -> PyResult<Bound<'py, PyDict>> {
-    let dict = vector3_dict(py, cframe.position)?;
-    for (row, values) in cframe.orientation.iter().enumerate() {
-        for (column, value) in values.iter().enumerate() {
-            dict.set_item(format!("R{row}{column}"), value)?;
-        }
-    }
-    return Ok(dict);
-}
-
-fn color3_dict<'py>(py: Python<'py>, color: Color3) -> PyResult<Bound<'py, PyDict>> {
-    let dict = PyDict::new(py);
-    dict.set_item("R", color.r)?;
-    dict.set_item("G", color.g)?;
-    dict.set_item("B", color.b)?;
-    return Ok(dict);
-}
-
-/// A value as Python sees it: numbers, strings, bytes, `None`, or dicts and
-/// lists of them
+/// A value as Python sees it: a `str`, `bytes`, `bool`, `int` or `float`
+/// for the plain formats, a referent or `None` for a Ref, and a value class
+/// for the rest
 fn to_python<'py>(py: Python<'py>, value: &Variant) -> PyResult<Bound<'py, PyAny>> {
     let object = match value {
         Variant::String(text) => PyString::new(py, text).into_any(),
         Variant::BinaryString(bytes) | Variant::SharedString(bytes) | Variant::Bytecode(bytes) => {
             PyBytes::new(py, bytes).into_any()
         }
-        Variant::Bool(value) => value.into_pyobject(py)?.to_owned().into_any(),
+        Variant::Bool(value) => PyBool::new(py, *value).to_owned().into_any(),
         Variant::Int32(value) => value.into_pyobject(py)?.into_any(),
+        Variant::Int64(value) => value.into_pyobject(py)?.into_any(),
         Variant::Float32(value) => value.into_pyobject(py)?.into_any(),
         Variant::Float64(value) => value.into_pyobject(py)?.into_any(),
-        Variant::Faces(mask) | Variant::Axes(mask) => mask.into_pyobject(py)?.into_any(),
-        Variant::BrickColor(value) | Variant::Enum(value) => value.into_pyobject(py)?.into_any(),
-        Variant::Int64(value) => value.into_pyobject(py)?.into_any(),
-        Variant::SecurityCapabilities(value) => value.into_pyobject(py)?.into_any(),
         Variant::Ref(referent) => referent.into_pyobject(py)?.into_any(),
-        Variant::UDim(udim) => {
-            let dict = PyDict::new(py);
-            dict.set_item("S", udim.scale)?;
-            dict.set_item("O", udim.offset)?;
-            dict.into_any()
+        Variant::UDim(value) => Bound::new(py, *value)?.into_any(),
+        Variant::UDim2(value) => Bound::new(py, *value)?.into_any(),
+        Variant::Ray(value) => Bound::new(py, *value)?.into_any(),
+        Variant::Faces(value) => Bound::new(py, *value)?.into_any(),
+        Variant::Axes(value) => Bound::new(py, *value)?.into_any(),
+        Variant::BrickColor(value) => Bound::new(py, *value)?.into_any(),
+        Variant::Color3(value) => Bound::new(py, *value)?.into_any(),
+        Variant::Color3uint8(value) => Bound::new(py, *value)?.into_any(),
+        Variant::Vector2(value) => Bound::new(py, *value)?.into_any(),
+        Variant::Vector3(value) => Bound::new(py, *value)?.into_any(),
+        Variant::Vector2int16(value) => Bound::new(py, *value)?.into_any(),
+        Variant::Vector3int16(value) => Bound::new(py, *value)?.into_any(),
+        Variant::CFrame(value) => Bound::new(py, *value)?.into_any(),
+        Variant::OptionalCFrame(value) => value.into_pyobject(py)?.into_any(),
+        Variant::Enum(value) => Bound::new(py, *value)?.into_any(),
+        Variant::NumberSequence(value) => Bound::new(py, value.clone())?.into_any(),
+        Variant::ColorSequence(value) => Bound::new(py, value.clone())?.into_any(),
+        Variant::NumberRange(value) => Bound::new(py, *value)?.into_any(),
+        Variant::Rect(value) => Bound::new(py, *value)?.into_any(),
+        Variant::PhysicalProperties(value) => {
+            Bound::new(py, PyPhysicalProperties(*value))?.into_any()
         }
-        Variant::UDim2(x, y) => {
-            let dict = PyDict::new(py);
-            dict.set_item("XS", x.scale)?;
-            dict.set_item("XO", x.offset)?;
-            dict.set_item("YS", y.scale)?;
-            dict.set_item("YO", y.offset)?;
-            dict.into_any()
-        }
-        Variant::Ray { origin, direction } => {
-            let dict = PyDict::new(py);
-            dict.set_item("origin", vector3_dict(py, *origin)?)?;
-            dict.set_item("direction", vector3_dict(py, *direction)?)?;
-            dict.into_any()
-        }
-        Variant::Color3(color) => color3_dict(py, *color)?.into_any(),
-        Variant::Color3uint8([r, g, b]) => {
-            let dict = PyDict::new(py);
-            dict.set_item("R", r)?;
-            dict.set_item("G", g)?;
-            dict.set_item("B", b)?;
-            dict.into_any()
-        }
-        Variant::Vector2(vector) => vector2_dict(py, *vector)?.into_any(),
-        Variant::Vector3(vector) => vector3_dict(py, *vector)?.into_any(),
-        Variant::Vector2int16([x, y]) => {
-            let dict = PyDict::new(py);
-            dict.set_item("X", x)?;
-            dict.set_item("Y", y)?;
-            dict.into_any()
-        }
-        Variant::Vector3int16([x, y, z]) => {
-            let dict = PyDict::new(py);
-            dict.set_item("X", x)?;
-            dict.set_item("Y", y)?;
-            dict.set_item("Z", z)?;
-            dict.into_any()
-        }
-        Variant::CFrame(cframe) => cframe_dict(py, cframe)?.into_any(),
-        Variant::OptionalCFrame(cframe) => match cframe {
-            Some(cframe) => cframe_dict(py, cframe)?.into_any(),
-            None => py.None().into_bound(py),
-        },
-        Variant::NumberSequence(keypoints) => {
-            let list = PyList::empty(py);
-            for keypoint in keypoints {
-                let dict = PyDict::new(py);
-                dict.set_item("Time", keypoint.time)?;
-                dict.set_item("Value", keypoint.value)?;
-                dict.set_item("Envelope", keypoint.envelope)?;
-                list.append(dict)?;
-            }
-            list.into_any()
-        }
-        Variant::ColorSequence(keypoints) => {
-            let list = PyList::empty(py);
-            for keypoint in keypoints {
-                let dict = color3_dict(py, keypoint.color)?;
-                dict.set_item("Time", keypoint.time)?;
-                list.append(dict)?;
-            }
-            list.into_any()
-        }
-        Variant::NumberRange { min, max } => {
-            let dict = PyDict::new(py);
-            dict.set_item("Min", min)?;
-            dict.set_item("Max", max)?;
-            dict.into_any()
-        }
-        Variant::Rect { min, max } => {
-            let dict = PyDict::new(py);
-            dict.set_item("min", vector2_dict(py, *min)?)?;
-            dict.set_item("max", vector2_dict(py, *max)?)?;
-            dict.into_any()
-        }
-        Variant::PhysicalProperties(properties) => match properties {
-            PhysicalProperties::Default {
-                acoustic_absorption: false,
-            } => py.None().into_bound(py),
-            PhysicalProperties::Default {
-                acoustic_absorption: true,
-            } => {
-                let dict = PyDict::new(py);
-                dict.set_item("CustomPhysics", false)?;
-                dict.set_item("HasAcousticAbsorption", true)?;
-                dict.into_any()
-            }
-            PhysicalProperties::Custom(custom) => {
-                let dict = PyDict::new(py);
-                dict.set_item("CustomPhysics", true)?;
-                dict.set_item("Density", custom.density)?;
-                dict.set_item("Friction", custom.friction)?;
-                dict.set_item("Elasticity", custom.elasticity)?;
-                dict.set_item("FrictionWeight", custom.friction_weight)?;
-                dict.set_item("ElasticityWeight", custom.elasticity_weight)?;
-                if let Some(absorption) = custom.acoustic_absorption {
-                    dict.set_item("AcousticAbsorption", absorption)?;
-                }
-                dict.into_any()
-            }
-        },
-        Variant::UniqueId(id) => {
-            let dict = PyDict::new(py);
-            dict.set_item("Index", id.index)?;
-            dict.set_item("Time", id.time)?;
-            dict.set_item("Random", id.random)?;
-            dict.into_any()
-        }
-        Variant::Font(font) => {
-            let dict = PyDict::new(py);
-            dict.set_item("Family", &font.family)?;
-            dict.set_item("Weight", font.weight)?;
-            dict.set_item("Style", font.style)?;
-            dict.set_item("CachedFaceId", &font.cached_face_id)?;
-            dict.into_any()
-        }
-        Variant::Content(content) => match content {
-            Content::None => py.None().into_bound(py),
-            Content::Uri(uri) => {
-                let dict = PyDict::new(py);
-                dict.set_item("SourceType", "Uri")?;
-                dict.set_item("Uri", uri)?;
-                dict.into_any()
-            }
-            Content::Object(referent) | Content::ExternalObject(referent) => {
-                let dict = PyDict::new(py);
-                dict.set_item("SourceType", "Object")?;
-                dict.set_item("Ref", referent)?;
-                if matches!(content, Content::ExternalObject(_)) {
-                    dict.set_item("External", true)?;
-                }
-                dict.into_any()
-            }
-            Content::Other(source_type) => {
-                let dict = PyDict::new(py);
-                dict.set_item("SourceType", source_type)?;
-                dict.into_any()
-            }
-        },
+        Variant::UniqueId(value) => Bound::new(py, *value)?.into_any(),
+        Variant::Font(value) => Bound::new(py, value.clone())?.into_any(),
+        Variant::SecurityCapabilities(value) => Bound::new(py, *value)?.into_any(),
+        Variant::Content(value) => Bound::new(py, PyContent(value.clone()))?.into_any(),
     };
     return Ok(object);
 }
 
 // Values from Python
 
-/// A field of a value dict, or `None` when absent
-fn field<'py>(value: &Bound<'py, PyAny>, key: &str) -> PyResult<Option<Bound<'py, PyAny>>> {
-    let Ok(dict) = value.cast::<PyDict>() else {
-        let type_name = value.get_type().name()?;
-        return Err(PyTypeError::new_err(format!(
-            "expected a dict, not {type_name}"
-        )));
-    };
-    return dict.get_item(key);
-}
-
-/// A field extracted to `T`, or `default` when absent
-fn get<'py, T>(value: &Bound<'py, PyAny>, key: &str, default: T) -> PyResult<T>
-where
-    T: for<'a> FromPyObject<'a, 'py, Error = PyErr>,
-{
-    match field(value, key)? {
-        Some(item) => item.extract(),
-        None => Ok(default),
-    }
-}
-
-/// A float field, accepting ints, stored as float32
-fn float(value: &Bound<'_, PyAny>, key: &str, default: f32) -> PyResult<f32> {
-    Ok(get::<f64>(value, key, f64::from(default))? as f32)
-}
-
-fn vector3_from(value: &Bound<'_, PyAny>) -> PyResult<Vector3> {
-    Ok(Vector3 {
-        x: float(value, "X", 0.0)?,
-        y: float(value, "Y", 0.0)?,
-        z: float(value, "Z", 0.0)?,
-    })
-}
-
-fn vector2_from(value: &Bound<'_, PyAny>) -> PyResult<Vector2> {
-    Ok(Vector2 {
-        x: float(value, "X", 0.0)?,
-        y: float(value, "Y", 0.0)?,
-    })
-}
-
-fn color3_from(value: &Bound<'_, PyAny>) -> PyResult<Color3> {
-    Ok(Color3 {
-        r: float(value, "R", 0.0)?,
-        g: float(value, "G", 0.0)?,
-        b: float(value, "B", 0.0)?,
-    })
-}
-
-fn cframe_from(value: &Bound<'_, PyAny>) -> PyResult<CFrame> {
-    let mut cframe = CFrame {
-        position: vector3_from(value)?,
-        orientation: CFrame::IDENTITY,
-    };
-    for (row, values) in cframe.orientation.iter_mut().enumerate() {
-        for (column, entry) in values.iter_mut().enumerate() {
-            *entry = float(value, &format!("R{row}{column}"), *entry)?;
-        }
-    }
-    return Ok(cframe);
-}
-
-/// Bytes from `bytes`, or the UTF-8 of a `str`
+/// Bytes from a `bytes` or `bytearray`, refusing a `str`
 fn bytes_from(value: &Bound<'_, PyAny>) -> PyResult<Vec<u8>> {
-    if let Ok(text) = value.cast::<PyString>() {
-        return Ok(text.to_str()?.as_bytes().to_vec());
+    if let Ok(bytes) = value.cast::<PyBytes>() {
+        return Ok(bytes.as_bytes().to_vec());
     }
-    return value.extract::<Vec<u8>>();
+    if let Ok(bytes) = value.cast::<PyByteArray>() {
+        return Ok(bytes.to_vec());
+    }
+    let type_name = value.get_type().name()?;
+    return Err(PyTypeError::new_err(format!(
+        "expected bytes or bytearray, not {type_name}"
+    )));
 }
 
-/// A value of `format` from its Python shape
-fn from_python(format: Format, value: &Bound<'_, PyAny>) -> PyResult<Variant> {
+/// A value of `format`, which must be the Python type that format reads as
+fn from_python_as(format: Format, value: &Bound<'_, PyAny>) -> PyResult<Variant> {
     let variant = match format {
-        Format::String => {
-            if let Ok(bytes) = value.cast::<PyBytes>() {
-                // Text in a bytes object stays text; anything else is binary
-                match std::str::from_utf8(bytes.as_bytes()) {
-                    Ok(text) => Variant::String(text.to_owned()),
-                    Err(_) => Variant::BinaryString(bytes.as_bytes().to_vec()),
-                }
-            } else {
-                Variant::String(value.extract()?)
-            }
-        }
+        Format::String => Variant::String(value.extract()?),
         Format::BinaryString => Variant::BinaryString(bytes_from(value)?),
         Format::SharedString => Variant::SharedString(bytes_from(value)?),
         Format::Bytecode => Variant::Bytecode(bytes_from(value)?),
-        Format::Bool => Variant::Bool(value.is_truthy()?),
+        Format::Bool => Variant::Bool(value.extract()?),
         Format::Int32 => Variant::Int32(value.extract()?),
-        Format::Float32 => Variant::Float32(value.extract::<f64>()? as f32),
+        Format::Int64 => Variant::Int64(value.extract()?),
+        Format::Float32 => Variant::Float32(value.extract()?),
         Format::Float64 => Variant::Float64(value.extract()?),
+        Format::Ref => Variant::Ref(value.extract()?),
+        Format::UDim => Variant::UDim(value.extract()?),
+        Format::UDim2 => Variant::UDim2(value.extract()?),
+        Format::Ray => Variant::Ray(value.extract()?),
         Format::Faces => Variant::Faces(value.extract()?),
         Format::Axes => Variant::Axes(value.extract()?),
         Format::BrickColor => Variant::BrickColor(value.extract()?),
+        Format::Color3 => Variant::Color3(value.extract()?),
+        Format::Color3uint8 => Variant::Color3uint8(value.extract()?),
+        Format::Vector2 => Variant::Vector2(value.extract()?),
+        Format::Vector3 => Variant::Vector3(value.extract()?),
+        Format::Vector2int16 => Variant::Vector2int16(value.extract()?),
+        Format::Vector3int16 => Variant::Vector3int16(value.extract()?),
+        Format::CFrame => Variant::CFrame(value.extract()?),
+        Format::OptionalCFrame => Variant::OptionalCFrame(value.extract()?),
         Format::Enum => Variant::Enum(value.extract()?),
-        Format::Int64 => Variant::Int64(value.extract()?),
+        Format::NumberSequence => Variant::NumberSequence(value.extract()?),
+        Format::ColorSequence => Variant::ColorSequence(value.extract()?),
+        Format::NumberRange => Variant::NumberRange(value.extract()?),
+        Format::Rect => Variant::Rect(value.extract()?),
+        Format::PhysicalProperties => {
+            Variant::PhysicalProperties(value.extract::<PyPhysicalProperties>()?.0)
+        }
+        Format::UniqueId => Variant::UniqueId(value.extract()?),
+        Format::Font => Variant::Font(value.extract()?),
         Format::SecurityCapabilities => Variant::SecurityCapabilities(value.extract()?),
-        Format::Ref => Variant::Ref(value.extract::<Option<Referent>>()?),
-        Format::UDim => Variant::UDim(UDim {
-            scale: float(value, "S", 0.0)?,
-            offset: get(value, "O", 0)?,
-        }),
-        Format::UDim2 => Variant::UDim2(
-            UDim {
-                scale: float(value, "XS", 0.0)?,
-                offset: get(value, "XO", 0)?,
-            },
-            UDim {
-                scale: float(value, "YS", 0.0)?,
-                offset: get(value, "YO", 0)?,
-            },
-        ),
-        Format::Ray => {
-            let part = |key: &str| -> PyResult<Vector3> {
-                field(value, key)?.map_or(Ok(Vector3::default()), |item| vector3_from(&item))
-            };
-            Variant::Ray {
-                origin: part("origin")?,
-                direction: part("direction")?,
-            }
-        }
-        Format::Color3 => Variant::Color3(color3_from(value)?),
-        Format::Color3uint8 => Variant::Color3uint8([
-            get(value, "R", 0)?,
-            get(value, "G", 0)?,
-            get(value, "B", 0)?,
-        ]),
-        Format::Vector2 => Variant::Vector2(vector2_from(value)?),
-        Format::Vector3 => Variant::Vector3(vector3_from(value)?),
-        Format::Vector2int16 => Variant::Vector2int16([get(value, "X", 0)?, get(value, "Y", 0)?]),
-        Format::Vector3int16 => Variant::Vector3int16([
-            get(value, "X", 0)?,
-            get(value, "Y", 0)?,
-            get(value, "Z", 0)?,
-        ]),
-        Format::CFrame => Variant::CFrame(cframe_from(value)?),
-        Format::OptionalCFrame => Variant::OptionalCFrame(if value.is_none() {
-            None
-        } else {
-            Some(cframe_from(value)?)
-        }),
-        Format::NumberSequence => Variant::NumberSequence(
-            value
-                .try_iter()?
-                .map(|item| {
-                    let item = item?;
-                    Ok(NumberSequenceKeypoint {
-                        time: float(&item, "Time", 0.0)?,
-                        value: float(&item, "Value", 0.0)?,
-                        envelope: float(&item, "Envelope", 0.0)?,
-                    })
-                })
-                .collect::<PyResult<_>>()?,
-        ),
-        Format::ColorSequence => Variant::ColorSequence(
-            value
-                .try_iter()?
-                .map(|item| {
-                    let item = item?;
-                    Ok(ColorSequenceKeypoint {
-                        time: float(&item, "Time", 0.0)?,
-                        color: color3_from(&item)?,
-                    })
-                })
-                .collect::<PyResult<_>>()?,
-        ),
-        Format::NumberRange => Variant::NumberRange {
-            min: float(value, "Min", 0.0)?,
-            max: float(value, "Max", 0.0)?,
-        },
-        Format::Rect => {
-            let part = |key: &str| -> PyResult<Vector2> {
-                field(value, key)?.map_or(Ok(Vector2::default()), |item| vector2_from(&item))
-            };
-            Variant::Rect {
-                min: part("min")?,
-                max: part("max")?,
-            }
-        }
-        Format::PhysicalProperties => Variant::PhysicalProperties(if value.is_none() {
-            PhysicalProperties::Default {
-                acoustic_absorption: false,
-            }
-        } else if !get(value, "CustomPhysics", true)? {
-            PhysicalProperties::Default {
-                acoustic_absorption: get(value, "HasAcousticAbsorption", false)?,
-            }
-        } else {
-            let absorption = field(value, "AcousticAbsorption")?
-                .map(|item| item.extract::<f64>().map(|wide| wide as f32))
-                .transpose()?;
-            PhysicalProperties::Custom(CustomPhysicalProperties {
-                density: float(value, "Density", 0.0)?,
-                friction: float(value, "Friction", 0.0)?,
-                elasticity: float(value, "Elasticity", 0.0)?,
-                friction_weight: float(value, "FrictionWeight", 0.0)?,
-                elasticity_weight: float(value, "ElasticityWeight", 0.0)?,
-                acoustic_absorption: absorption,
-            })
-        }),
-        Format::UniqueId => Variant::UniqueId(UniqueId {
-            index: get(value, "Index", 0)?,
-            time: get(value, "Time", 0)?,
-            random: get(value, "Random", 0)?,
-        }),
-        Format::Font => {
-            let style = match field(value, "Style")? {
-                Some(style) if style.is_instance_of::<PyString>() => {
-                    match style.extract::<String>()?.as_str() {
-                        "Italic" => 1,
-                        _ => 0,
-                    }
-                }
-                Some(style) => style.extract()?,
-                None => 0,
-            };
-            Variant::Font(Font {
-                family: get(value, "Family", String::new())?,
-                weight: get(value, "Weight", 400)?,
-                style,
-                cached_face_id: get(value, "CachedFaceId", String::new())?,
-            })
-        }
-        Format::Content => Variant::Content(content_from(value)?),
+        Format::Content => Variant::Content(value.extract::<PyContent>()?.0),
     };
     return Ok(variant);
 }
 
-fn content_from(value: &Bound<'_, PyAny>) -> PyResult<Content> {
+/// The format a Python value reads as when none is given: `String` for a
+/// `str`, `BinaryString` for bytes, `Int32` for an `int`, `Float32` for a
+/// `float`, and the format of a value class. `None` is refused, as several
+/// formats read as it
+fn inferred_format(value: &Bound<'_, PyAny>) -> PyResult<Format> {
     if value.is_none() {
-        return Ok(Content::None);
+        return Err(PyTypeError::new_err(
+            "None needs a format, such as Format.Ref or Format.OptionalCFrame",
+        ));
     }
-    if let Ok(text) = value.cast::<PyString>() {
-        let text = text.to_str()?;
-        return Ok(if text.is_empty() {
-            Content::None
-        } else {
-            Content::Uri(text.to_owned())
-        });
-    }
-    let source = field(value, "SourceType")?;
-    if let Some(source) = &source
-        && source.is_instance_of::<PyString>()
-    {
-        return Ok(match source.extract::<String>()?.as_str() {
-            "Uri" => Content::Uri(get(value, "Uri", String::new())?),
-            "Object" => {
-                let referent = get::<Option<Referent>>(value, "Ref", None)?;
-                if get(value, "External", false)? {
-                    Content::ExternalObject(referent)
-                } else {
-                    Content::Object(referent)
-                }
-            }
-            _ => Content::None,
-        });
-    }
-    return Ok(match source {
-        Some(source) => match source.extract::<u32>()? {
-            0 => Content::None,
-            other => Content::Other(other),
-        },
-        None => Content::None,
-    });
+
+    // A bool is an int in Python, so it is checked first
+    let format = if value.is_instance_of::<PyBool>() {
+        Format::Bool
+    } else if value.is_instance_of::<PyInt>() {
+        Format::Int32
+    } else if value.is_instance_of::<PyFloat>() {
+        Format::Float32
+    } else if value.is_instance_of::<PyString>() {
+        Format::String
+    } else if value.is_instance_of::<PyBytes>() || value.is_instance_of::<PyByteArray>() {
+        Format::BinaryString
+    } else {
+        let classes = [
+            (value.is_instance_of::<UDim>(), Format::UDim),
+            (value.is_instance_of::<UDim2>(), Format::UDim2),
+            (value.is_instance_of::<Ray>(), Format::Ray),
+            (value.is_instance_of::<Faces>(), Format::Faces),
+            (value.is_instance_of::<Axes>(), Format::Axes),
+            (value.is_instance_of::<BrickColor>(), Format::BrickColor),
+            (value.is_instance_of::<Color3>(), Format::Color3),
+            (value.is_instance_of::<Color3uint8>(), Format::Color3uint8),
+            (value.is_instance_of::<Vector2>(), Format::Vector2),
+            (value.is_instance_of::<Vector3>(), Format::Vector3),
+            (value.is_instance_of::<Vector2int16>(), Format::Vector2int16),
+            (value.is_instance_of::<Vector3int16>(), Format::Vector3int16),
+            (value.is_instance_of::<CFrame>(), Format::CFrame),
+            (value.is_instance_of::<EnumValue>(), Format::Enum),
+            (
+                value.is_instance_of::<NumberSequence>(),
+                Format::NumberSequence,
+            ),
+            (
+                value.is_instance_of::<ColorSequence>(),
+                Format::ColorSequence,
+            ),
+            (value.is_instance_of::<NumberRange>(), Format::NumberRange),
+            (value.is_instance_of::<Rect>(), Format::Rect),
+            (
+                value.is_instance_of::<PyPhysicalProperties>(),
+                Format::PhysicalProperties,
+            ),
+            (value.is_instance_of::<UniqueId>(), Format::UniqueId),
+            (value.is_instance_of::<Font>(), Format::Font),
+            (
+                value.is_instance_of::<SecurityCapabilities>(),
+                Format::SecurityCapabilities,
+            ),
+            (value.is_instance_of::<PyContent>(), Format::Content),
+        ];
+        let Some((_, format)) = classes.into_iter().find(|(matches, _)| *matches) else {
+            let type_name = value.get_type().name()?;
+            return Err(PyTypeError::new_err(format!(
+                "a {type_name} is not a property value"
+            )));
+        };
+        format
+    };
+    return Ok(format);
 }
 
-// Formats as names
-
-impl<'a, 'py> FromPyObject<'a, 'py> for Format {
-    type Error = PyErr;
-
-    fn extract(obj: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
-        let name: &str = obj.extract()?;
-        return Ok(name.parse()?);
-    }
-}
-
-impl<'py> IntoPyObject<'py> for Format {
-    type Target = PyString;
-    type Output = Bound<'py, PyString>;
-    type Error = std::convert::Infallible;
-
-    fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
-        Ok(PyString::intern(py, self.name()))
-    }
+/// A value from Python, of `format` if given, or else of the format its
+/// type reads as
+fn from_python(value: &Bound<'_, PyAny>, format: Option<Format>) -> PyResult<Variant> {
+    let format = match format {
+        Some(format) => format,
+        None => inferred_format(value)?,
+    };
+    return from_python_as(format, value);
 }
 
 // Classes
 
 /// A property's value and its format
-#[pyclass(name = "Property", module = "libfleasion.rbx", frozen)]
+#[pyclass(name = "Property", module = "libfleasion.rbx", frozen, eq)]
+#[derive(PartialEq)]
 pub struct PyProperty {
-    #[pyo3(get)]
-    format: Format,
-    #[pyo3(get)]
-    value: Py<PyAny>,
+    variant: Variant,
 }
 
 #[pymethods]
 impl PyProperty {
+    /// Pair a value with a format: the one given, or the one its type reads
+    /// as. Fails if the value does not fit the format
     #[new]
-    fn new(py: Python<'_>, format_name: Format, value: Py<PyAny>) -> PyResult<Self> {
-        // Check the value fits the format now rather than on writing
-        from_python(format_name, value.bind(py))?;
-        return Ok(Self {
-            format: format_name,
-            value,
-        });
+    #[pyo3(signature = (value, *, format = None))]
+    fn new(value: &Bound<'_, PyAny>, format: Option<Format>) -> PyResult<Self> {
+        let variant = from_python(value, format)?;
+        return Ok(Self { variant });
+    }
+
+    /// The value's format
+    #[getter]
+    fn format(&self) -> Format {
+        self.variant.format()
+    }
+
+    /// The value, as a new Python object
+    #[getter]
+    fn value<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        to_python(py, &self.variant)
     }
 
     fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
-        Ok(format!(
-            "Property({:?}, {})",
-            self.format.name(),
-            self.value.bind(py).repr()?
-        ))
+        let value = to_python(py, &self.variant)?;
+        return Ok(format!(
+            "Property({}, format=Format.{})",
+            value.repr()?,
+            self.variant.format().name()
+        ));
     }
 }
 
-fn property(py: Python<'_>, value: &Variant) -> PyResult<PyProperty> {
-    Ok(PyProperty {
-        format: value.format(),
-        value: to_python(py, value)?.unbind(),
-    })
+fn property(value: &Variant) -> PyProperty {
+    PyProperty {
+        variant: value.clone(),
+    }
 }
 
 /// A Roblox document: a tree of instances, read from and written to binary
@@ -601,23 +319,28 @@ impl PyDocument {
         }
     }
 
-    /// Read a binary or XML document, gzip-wrapped or not, without the GIL
+    /// Read a binary or XML document, as Roblox delivers it, from data or a
+    /// file, without the GIL
     #[staticmethod]
-    fn read(py: Python<'_>, data: &[u8]) -> PyResult<Self> {
-        let document = py.detach(|| super::decode(data))?;
+    fn read(py: Python<'_>, source: PySource) -> PyResult<Self> {
+        let document = py.detach(|| super::decode(source.as_source()))?;
         return Ok(Self { document });
     }
 
-    /// The document as a binary model or place, without the GIL
-    fn to_rbxm(&self, py: Python<'_>) -> Vec<u8> {
+    /// The document as a binary model or place, or `None` once written to
+    /// `out`, without the GIL
+    #[pyo3(signature = (*, out = None))]
+    fn to_rbxm(&self, py: Python<'_>, out: Option<PathBuf>) -> PyResult<Option<Vec<u8>>> {
         let document = &self.document;
-        py.detach(|| binary::encode(document))
+        py.detach(|| crate::python::output(binary::encode(document), out.as_deref()))
     }
 
-    /// The document as an XML model or place, without the GIL
-    fn to_rbxmx(&self, py: Python<'_>) -> Vec<u8> {
+    /// The document as an XML model or place, or `None` once written to
+    /// `out`, without the GIL
+    #[pyo3(signature = (*, out = None))]
+    fn to_rbxmx(&self, py: Python<'_>, out: Option<PathBuf>) -> PyResult<Option<Vec<u8>>> {
         let document = &self.document;
-        py.detach(|| xml::encode(document))
+        py.detach(|| crate::python::output(xml::encode(document), out.as_deref()))
     }
 
     fn __len__(&self) -> usize {
@@ -828,34 +551,27 @@ impl PyInstance {
             .ok_or_else(|| gone(self.referent))?;
         let dict = PyDict::new(py);
         for (name, value) in &instance.properties {
-            dict.set_item(name, property(py, value)?)?;
+            dict.set_item(name, property(value))?;
         }
         return Ok(dict);
     }
 
     /// One property, or `None` when the instance lacks it
     fn get_property(&self, py: Python<'_>, name: &str) -> PyResult<Option<PyProperty>> {
-        let document = self.document.borrow(py);
-        let instance = document
-            .document
-            .get(self.referent)
-            .ok_or_else(|| gone(self.referent))?;
-        return instance
-            .properties
-            .get(name)
-            .map(|value| property(py, value))
-            .transpose();
+        self.with(py, |instance| instance.properties.get(name).map(property))
     }
 
-    /// Set a property to a value of a format
+    /// Set a property to a value: of `format` if given, or else of the
+    /// format the value's type reads as
+    #[pyo3(signature = (name, value, *, format = None))]
     fn set_property(
         &self,
         py: Python<'_>,
         name: String,
-        format_name: Format,
         value: &Bound<'_, PyAny>,
+        format: Option<Format>,
     ) -> PyResult<()> {
-        let variant = from_python(format_name, value)?;
+        let variant = from_python(value, format)?;
         self.with_mut(py, |instance| {
             instance.properties.insert(name, variant);
         })
@@ -890,11 +606,11 @@ impl PyInstance {
     }
 }
 
-/// What kind of Roblox document some data is: `'rbxm'`, `'rbxmx'`, `'rbxl'`
-/// for a place, or `None`, without the GIL
+/// What kind of Roblox document some data or a file is, or `None`, without
+/// the GIL
 #[pyfunction]
-fn classify(py: Python<'_>, data: &[u8]) -> Option<&'static str> {
-    py.detach(|| super::classify(data).map(super::DocumentKind::name))
+fn classify(py: Python<'_>, source: PySource) -> Option<DocumentKind> {
+    py.detach(|| super::classify(source.as_source()))
 }
 
 /// Roblox documents: binary and XML models and places
@@ -903,17 +619,19 @@ pub mod rbx {
     use pyo3::prelude::*;
 
     #[pymodule_export]
-    use super::{PyDocument, PyInstance, PyProperty, classify};
+    use super::{
+        Axes, BrickColor, CFrame, Color3, Color3uint8, ColorSequence, ColorSequenceKeypoint,
+        CustomPhysicalProperties, DocumentKind, EnumValue, Faces, Font, Format, NumberRange,
+        NumberSequence, NumberSequenceKeypoint, PyContent, PyDocument, PyInstance,
+        PyPhysicalProperties, PyProperty, Ray, Rect, SecurityCapabilities, UDim, UDim2, UniqueId,
+        Vector2, Vector2int16, Vector3, Vector3int16, classify,
+    };
 
     #[pymodule_init]
     fn init(module: &Bound<'_, PyModule>) -> PyResult<()> {
         let py = module.py();
         module.add("RbxError", py.get_type::<super::RbxError>())?;
-        let formats: Vec<&str> = crate::rbx::Format::ALL
-            .iter()
-            .map(|format| format.name())
-            .collect();
-        module.add("FORMATS", formats)?;
+        module.add("FORMATS", crate::rbx::Format::ALL)?;
         return Ok(());
     }
 }

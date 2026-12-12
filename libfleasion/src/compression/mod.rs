@@ -23,7 +23,50 @@ pub(crate) mod python;
 mod tests;
 pub mod zstd;
 
+use std::borrow::Cow;
 use std::fmt;
+
+/// The magic of the metadata header Roblox's CDN cache puts before an
+/// asset, holding its URL and HTTP headers
+const METADATA_MAGIC: &[u8] = b"RBXH";
+
+/// The starts of the payloads a metadata header can precede. All are long
+/// enough not to turn up by chance among the header's own bytes
+const PAYLOAD_MAGICS: [&[u8]; 5] = [
+    b"<roblox",
+    b"version ",
+    b"\xabKTX 11\xbb\r\n\x1a\n",
+    b"\xabKTX 20\xbb\r\n\x1a\n",
+    &zstd::MAGIC,
+];
+
+/// The payload of an asset as Roblox delivers it, after any CDN metadata
+/// header, a Zstandard frame and a gzip wrapper, in that order. Data
+/// without any of them is returned as it is. Each decompression is bounded
+/// by `max_size`
+pub fn unwrap(data: &[u8], max_size: usize) -> Result<Cow<'_, [u8]>, CompressionError> {
+    let mut data = Cow::Borrowed(strip_metadata(data));
+    if data.starts_with(&zstd::MAGIC) {
+        data = Cow::Owned(zstd::decompress_frame(&data, max_size)?);
+    }
+    if data.starts_with(&gzip::MAGIC) {
+        data = Cow::Owned(gzip::decompress(&data, max_size)?);
+    }
+    return Ok(data);
+}
+
+/// The data from the first known payload after a CDN metadata header, or
+/// the data itself if it has no header or no payload follows one
+fn strip_metadata(data: &[u8]) -> &[u8] {
+    if !data.starts_with(METADATA_MAGIC) {
+        return data;
+    }
+    let start = PAYLOAD_MAGICS
+        .iter()
+        .filter_map(|magic| memchr::memmem::find(data, magic))
+        .min();
+    return start.map_or(data, |start| &data[start..]);
+}
 
 /// A compression format, named in errors
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

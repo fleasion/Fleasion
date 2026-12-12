@@ -1,6 +1,22 @@
-"""Roblox FileMesh: reading every version, writing v2, converting to and from Wavefront OBJ, and exporting skinned meshes as binary glTF."""
+"""Roblox FileMesh: reading every version, writing v2, converting to and from Wavefront OBJ, and exporting skinned meshes as binary glTF.
 
-from typing import ClassVar, final
+Every reader takes the data itself or an ``os.PathLike`` such as a
+``pathlib.Path``, which Rust opens and reads itself, and reads a mesh as
+Roblox delivers it: after a CDN metadata header, compressed with Zstandard or
+gzip, or neither. OBJ input is text, its bytes, or a path; a ``str`` is
+always text, and bytes and files are decoded as UTF-8 with invalid sequences
+replaced. OBJ output is UTF-8 bytes. A path that can't be read raises the
+matching ``OSError``, such as ``FileNotFoundError``, except in `is_mesh` and
+`is_rigged`, which return False. Every converter can write its result to an
+``out`` path instead of returning it.
+"""
+
+from os import PathLike
+from typing import ClassVar, final, overload
+
+type _Path = str | PathLike[str]
+type _Source = bytes | bytearray | PathLike[str]
+type _Text = str | bytes | bytearray | PathLike[str]
 
 __all__ = [
     'Bone',
@@ -59,15 +75,15 @@ class Mesh:
     def faces(self) -> list[list[int]]:
         """Triangles as three indices into `vertices`."""
     @staticmethod
-    def read(data: bytes) -> Mesh:
+    def read(source: _Source) -> Mesh:
         """Read the highest level of detail of a FileMesh.
 
         Skinning and facial animation data are skipped, not validated.
 
         Parameters
         ----------
-        data
-            The FileMesh, gzipped or not.
+        source
+            The FileMesh, as data or a path.
 
         Raises
         ------
@@ -75,8 +91,8 @@ class Mesh:
             If the mesh is malformed or of an unknown version.
         """
     @staticmethod
-    def from_obj(text: str) -> Mesh:
-        """Read the geometry in OBJ text.
+    def from_obj(text: _Text) -> Mesh:
+        """Read the geometry in OBJ text or an OBJ file.
 
         Comments, groups, materials and other records with no use here are
         skipped.
@@ -86,10 +102,23 @@ class Mesh:
         MeshError
             If a record is malformed or references past the end of a table.
         """
-    def to_v2(self) -> bytes:
-        """Write the mesh as a FileMesh v2, keeping vertex colors and tangent bytes."""
-    def to_obj(self) -> str:
-        """Write the mesh as OBJ text, with vertex colors on the `v` records."""
+    @overload
+    def to_v2(self, *, out: None = None) -> bytes:
+        """Write the mesh as a FileMesh v2, keeping vertex colors and tangent bytes.
+
+        With `out`, the file is written there, creating missing directories,
+        and None is returned.
+        """
+    @overload
+    def to_v2(self, *, out: _Path) -> None: ...
+    @overload
+    def to_obj(self, *, out: None = None) -> bytes:
+        """Write the mesh as OBJ, with vertex colors on the `v` records.
+
+        With `out`, the OBJ is written there and None is returned.
+        """
+    @overload
+    def to_obj(self, *, out: _Path) -> None: ...
 
 @final
 class Bone:
@@ -154,13 +183,13 @@ class RiggedMesh:
     def has_facs(self) -> bool:
         """Whether the file has facial animation data."""
     @staticmethod
-    def read(data: bytes) -> RiggedMesh | None:
+    def read(source: _Source) -> RiggedMesh | None:
         """Read the skinned mesh in a FileMesh.
 
         Parameters
         ----------
-        data
-            The FileMesh, gzipped or not.
+        source
+            The FileMesh, as data or a path.
 
         Returns
         -------
@@ -173,14 +202,27 @@ class RiggedMesh:
             If the mesh or its skeleton is malformed.
         """
 
-def is_mesh(data: bytes) -> bool:
-    """Whether the data is a FileMesh of a version this module reads, gzipped or not.
+def is_mesh(source: _Source) -> bool:
+    """Whether data or a file is a FileMesh of a version this module reads.
 
     Only checks the header.
     """
 
-def to_obj(data: bytes) -> str:
-    """Convert the highest level of detail of a FileMesh, gzipped or not, to OBJ text.
+@overload
+def to_obj(source: _Source, *, out: None = None) -> bytes:
+    """Convert the highest level of detail of a FileMesh to OBJ.
+
+    Parameters
+    ----------
+    source
+        The FileMesh, as data or a path.
+    out
+        A path to write the OBJ to instead, creating missing directories.
+
+    Returns
+    -------
+    bytes | None
+        The OBJ, or None once it is written to `out`.
 
     Raises
     ------
@@ -188,8 +230,14 @@ def to_obj(data: bytes) -> str:
         If the mesh is malformed or of an unknown version.
     """
 
-def from_obj(text: str) -> bytes:
-    """Convert OBJ text to a FileMesh v2, keeping vertex colors.
+@overload
+def to_obj(source: _Source, *, out: _Path) -> None: ...
+@overload
+def from_obj(text: _Text, *, out: None = None) -> bytes:
+    """Convert OBJ text or an OBJ file to a FileMesh v2, keeping vertex colors.
+
+    With `out`, the mesh is written there, creating missing directories,
+    and None is returned.
 
     Raises
     ------
@@ -197,17 +245,26 @@ def from_obj(text: str) -> bytes:
         If a record is malformed or references past the end of a table.
     """
 
-def is_rigged(data: bytes) -> bool:
-    """Whether a FileMesh, gzipped or not, has a skeleton.
+@overload
+def from_obj(text: _Text, *, out: _Path) -> None: ...
+def is_rigged(source: _Source) -> bool:
+    """Whether a FileMesh has a skeleton.
 
     Reads only the skeleton, not the geometry.
     """
 
-def export_glb(data: bytes) -> bytes:
-    """Convert a skinned FileMesh, gzipped or not, to a binary glTF 2.0 file.
+@overload
+def export_glb(source: _Source, *, out: None = None) -> bytes:
+    """Convert a skinned FileMesh to a binary glTF 2.0 file.
+
+    With `out`, the file is written there, creating missing directories,
+    and None is returned.
 
     Raises
     ------
     MeshError
         If the mesh is malformed, has no skeleton or has no faces.
     """
+
+@overload
+def export_glb(source: _Source, *, out: _Path) -> None: ...

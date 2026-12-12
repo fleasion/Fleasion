@@ -231,7 +231,7 @@ def test_tls13_missing_secret_must_fail_closed_after_interception_begins(
             keys=KeyProvider(),
         )
         connection.cipher = 0x1301
-        connection.client_random = 'ab' * 32
+        connection.client_random = b'\xab' * 32
         connection.client.input_keys = TrafficKeys(bytes(32), 0x1301)
         with pytest.raises(TimeoutError):
             await connection._application_record(connection.server, b'\x17\x03\x03\x00\x10' + bytes(16))  # pyright: ignore[reportPrivateUsage]
@@ -273,7 +273,7 @@ def test_required_interception_never_silently_passes_through_missing_keys(
             keys=KeyProvider(), require_interception=True,
         )
         connection.cipher = 0xC02F if tls12 else 0x1301
-        connection.client_random = 'ab' * 32
+        connection.client_random = b'\xab' * 32
         connection.server_random = bytes(range(32))
         with pytest.raises(TimeoutError, match='missing managed session key'):
             await connection._application_record(

@@ -52,8 +52,8 @@ from fleasion.utils.formats.json_types import (
 )
 from fleasion.utils.formats.zstd import ZstdError, zstd_decompress_frame
 from fleasion.utils.roblox.asset_types import ASSET_TYPE_IDS_BY_NAME
-lazy from fleasion.cache.tools import ktx_to_png
 lazy from fleasion.utils.roblox import auth as roblox_auth
+lazy from libfleasion import texture
 
 try:
     import orjson
@@ -1204,10 +1204,8 @@ class CacheScraper:
         if request.asset_type not in {1, 13} or not request.inner_content:
             return False
         try:
-            png_bytes = ktx_to_png.convert(request.inner_content)
-        except ImportError, OSError, ValueError:
-            return False
-        if not png_bytes or png_bytes[:4] != b'\x89PNG':
+            png_bytes = texture.ktx_to_png(request.inner_content)
+        except texture.TextureError:
             return False
 
         request.metadata['content_length'] = len(png_bytes)

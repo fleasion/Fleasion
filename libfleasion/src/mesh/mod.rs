@@ -10,7 +10,10 @@
 //! # Ok::<(), libfleasion::mesh::MeshError>(())
 //! ```
 //!
-//! With the `python` feature, this is also `libfleasion.mesh`.
+//! Every reader takes a [`Source`], data or a file, and reads a mesh as
+//! Roblox delivers it: after a CDN metadata header, compressed with
+//! Zstandard or gzip, or neither. OBJ input is a [`TextSource`]. With the
+//! `python` feature, this is also `libfleasion.mesh`.
 
 mod decode;
 mod glb;
@@ -27,7 +30,8 @@ use std::fmt;
 #[cfg(feature = "python")]
 use pyo3::prelude::*;
 
-use crate::compression::{CompressionError, gzip};
+use crate::compression::{self, CompressionError};
+use crate::source::{FileError, Source, TextSource};
 
 pub use glb::export_glb;
 pub(crate) use obj::write_obj;
@@ -46,26 +50,35 @@ const MAX_SIZE: usize = 256 << 20;
 pub enum MeshError {
     /// A field is malformed, or one table references past the end of another
     Invalid(&'static str),
-    /// The gzip wrapper is corrupt or decompresses past [`MAX_SIZE`]
-    Gzip(CompressionError),
+    /// The compressed mesh is corrupt or decompresses past 256 MiB
+    Compression(CompressionError),
     /// The Draco stream inside a v7 COREMESH chunk failed to decode
     Draco(draco_core::DracoError),
     /// The OBJ document has a malformed record on this one-based line
     Obj(usize),
+    /// The mesh's or OBJ's file could not be read
+    File(FileError),
 }
 
 impl fmt::Display for MeshError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Invalid(message) => f.write_str(message),
-            Self::Gzip(error) => write!(f, "invalid gzip wrapper: {error}"),
+            Self::Compression(error) => write!(f, "invalid compressed mesh: {error}"),
             Self::Draco(error) => write!(f, "Draco decode failed: {error}"),
             Self::Obj(line) => write!(f, "invalid OBJ data on line {line}"),
+            Self::File(error) => error.fmt(f),
         }
     }
 }
 
 impl std::error::Error for MeshError {}
+
+impl From<FileError> for MeshError {
+    fn from(error: FileError) -> Self {
+        Self::File(error)
+    }
+}
 
 /// One mesh vertex, with its texture coordinates in OBJ orientation
 #[cfg_attr(
@@ -102,15 +115,19 @@ pub struct Mesh {
     pub faces: Vec<[u32; 3]>,
 }
 
-/// Whether the data is a FileMesh of a version this module reads, gzipped or
-/// not. Only checks the header
-pub fn is_mesh(data: &[u8]) -> bool {
-    return unwrap_mesh(data).is_ok_and(|bytes| version(&bytes).is_some());
+/// Whether the data is a FileMesh of a version this module reads. Only
+/// checks the header; a file that can't be read is not a mesh
+pub fn is_mesh<'a>(source: impl Into<Source<'a>>) -> bool {
+    let Ok(data) = source.into().read() else {
+        return false;
+    };
+    return unwrap_mesh(&data).is_ok_and(|bytes| version(&bytes).is_some());
 }
 
-/// The highest level of detail of a FileMesh, gzipped or not, as OBJ text
-pub fn to_obj(data: &[u8]) -> Result<String> {
-    let data = unwrap_mesh(data)?;
+/// The highest level of detail of a FileMesh, as OBJ
+pub fn to_obj<'a>(source: impl Into<Source<'a>>) -> Result<Vec<u8>> {
+    let data = source.into().read()?;
+    let data = unwrap_mesh(&data)?;
     let (version, body) = decode::split(&data)?;
     let mesh = decode::geometry(version, body)?;
 
@@ -118,14 +135,14 @@ pub fn to_obj(data: &[u8]) -> Result<String> {
     return Ok(mesh.obj(version.starts_with("version 1.")));
 }
 
-/// OBJ text as a FileMesh v2, keeping vertex colors
-pub fn from_obj(text: &str) -> Result<Vec<u8>> {
+/// OBJ text or an OBJ file as a FileMesh v2, keeping vertex colors
+pub fn from_obj<'a>(text: impl Into<TextSource<'a>>) -> Result<Vec<u8>> {
     return Mesh::from_obj(text)?.to_v2();
 }
 
-/// The data itself, or its decompressed contents if it is gzipped
+/// The mesh in the data, after any CDN metadata header and compression
 fn unwrap_mesh(data: &[u8]) -> Result<Cow<'_, [u8]>> {
-    return gzip::decompress_if_gzip(data, MAX_SIZE).map_err(MeshError::Gzip);
+    return compression::unwrap(data, MAX_SIZE).map_err(MeshError::Compression);
 }
 
 /// The twelve-byte version line at the start of the data, if it names a

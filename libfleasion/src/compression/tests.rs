@@ -1,7 +1,7 @@
 //! Each format against data written by its reference implementation: liblz4
 //! through cramjam, and Python's `compression.zstd` and `gzip`
 
-use super::{CompressionError, Format, gzip, lz4, zstd};
+use super::{CompressionError, Format, gzip, lz4, unwrap, zstd};
 
 const TEXT: &[u8] = b"Fleasion Fleasion Fleasion Fleasion caches Roblox assets.";
 
@@ -192,4 +192,23 @@ fn gzip_rejects_truncated_data() {
 fn gzip_passes_other_data_through() {
     assert_eq!(gzip::decompress_if_gzip(GZIP, 1024).as_deref(), Ok(TEXT));
     assert_eq!(gzip::decompress_if_gzip(TEXT, 1024).as_deref(), Ok(TEXT));
+}
+
+#[test]
+fn unwrap_strips_cdn_metadata_and_decompresses() -> Result<(), CompressionError> {
+    assert_eq!(unwrap(TEXT, 1 << 20)?, TEXT);
+    assert_eq!(unwrap(GZIP, 1 << 20)?, TEXT);
+    assert_eq!(unwrap(ZSTD, 1 << 20)?, TEXT);
+
+    // A metadata header before a document, and before a compressed payload
+    let document = b"RBXH\x10\0\0\0https://example\r\n<roblox!binary";
+    assert_eq!(unwrap(document, 1 << 20)?, b"<roblox!binary".as_slice());
+    let mut wrapped = b"RBXH metadata\r\n".to_vec();
+    wrapped.extend_from_slice(ZSTD);
+    assert_eq!(unwrap(&wrapped, 1 << 20)?, TEXT);
+
+    // A header with no known payload after it is left alone
+    assert_eq!(unwrap(b"RBXH only", 1 << 20)?, b"RBXH only".as_slice());
+    assert!(unwrap(GZIP, 4).is_err());
+    return Ok(());
 }

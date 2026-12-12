@@ -3,27 +3,13 @@
 from __future__ import annotations
 
 import shutil
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING
 
 from libfleasion import csg, rbx
 lazy from fleasion.utils.logging import log_buffer
 
 if TYPE_CHECKING:
     from pathlib import Path
-
-_MATERIALS: Final = """# Roblox CSG materials
-
-newmtl UnionMaterial
-Kd 0.639 0.636 0.647
-d 1.0
-illum 1
-
-newmtl NegativePartMaterial
-Kd 0.9 0.15 0.15
-d 0.5
-illum 1
-"""
-"""The MTL library of decomposed OBJs: a solid grey union with negative operations in translucent red."""
 
 
 def convert_file(
@@ -50,7 +36,7 @@ def convert_file(
     decompose
         Export each operation with its transform and material when available.
     """
-    doc = rbx.Document.read(input_path.read_bytes())
+    doc = rbx.Document.read(input_path)
     suffix = output_path.suffix.lower()
     if export_obj_mode or suffix == '.obj':
         export_obj_from_doc(doc, output_path, decompose=decompose)
@@ -67,8 +53,10 @@ def convert_file(
     # Extracted operations may have new geometry, so write a fresh XML document
     if extract_child_data and suffix == '.rbxm':
         output_path = output_path.with_suffix('.rbxmx')
-    xml = extracted_rbxmx(doc) if extract_child_data else doc.to_rbxmx()
-    output_path.write_bytes(xml)
+    if extract_child_data:
+        output_path.write_bytes(extracted_rbxmx(doc))
+    else:
+        doc.to_rbxmx(out=output_path)
 
 
 def extracted_rbxmx(doc: rbx.Document) -> bytes:
@@ -77,7 +65,7 @@ def extracted_rbxmx(doc: rbx.Document) -> bytes:
     return (child if child is not None else doc).to_rbxmx()
 
 
-def solidmodel_obj(doc: rbx.Document) -> str:
+def solidmodel_obj(doc: rbx.Document) -> bytes:
     """Render the combined surface for previews and single-object exports."""
     name, mesh = csg.visual_mesh(doc)
     log_buffer.log(
@@ -90,13 +78,8 @@ def solidmodel_obj(doc: rbx.Document) -> str:
 
 def export_obj_from_doc(doc: rbx.Document, output_path: Path, *, decompose: bool = False) -> None:
     """Export individual operations when available, otherwise use the combined surface."""
-    if decompose:
-        materials = output_path.with_suffix('.mtl')
-        parts = csg.decompose(doc, materials.name)
-        if parts is not None:
-            materials.write_text(_MATERIALS, encoding='utf-8')
-            output_path.write_text(parts, encoding='utf-8')
-            return
+    if decompose and csg.decompose_to(doc, output_path):
+        return
 
     # Fall back to the combined surface when the asset has no usable child geometry
-    output_path.write_text(solidmodel_obj(doc), encoding='utf-8')
+    output_path.write_bytes(solidmodel_obj(doc))

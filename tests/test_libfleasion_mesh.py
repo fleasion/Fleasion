@@ -28,7 +28,7 @@ def test_obj_to_filemesh_and_back() -> None:
     assert data == mesh.from_obj(OBJ)
     assert mesh.Mesh.read(data).vertices == source.vertices
     assert mesh.to_obj(gzip.compress(data)) == mesh.to_obj(data) == source.to_obj()
-    assert 'vt 0.250000 0.750000' in mesh.to_obj(data)
+    assert b'vt 0.250000 0.750000' in mesh.to_obj(data)
     assert not mesh.is_rigged(data)
     assert mesh.RiggedMesh.read(data) is None
 
@@ -53,8 +53,8 @@ def test_csg_attributes_and_intermediary(version: int) -> None:
     assert decoded.face_count == 1
     assert decoded.vertices[0].uv == [0.25, 0.25]
     assert decoded.indices == [0, 1, 2]
-    assert 'vt 0.25 0.25' in decoded.to_obj('Model')
-    assert 'vt 0.250000 0.750000' in decoded.intermediary()
+    assert b'vt 0.25 0.25' in decoded.to_obj('Model')
+    assert b'vt 0.250000 0.750000' in decoded.intermediary()
     assert csg.Mesh(decoded.vertices, decoded.indices).encode(version) == data
     with pytest.raises(mesh.MeshError):
         csg.Mesh.read(data[:24])
@@ -86,7 +86,7 @@ def test_cached_meshes() -> None:
     for asset in corpus_assets(AssetKind.MESH):
         assert mesh.is_mesh(asset.data), asset
         obj = mesh.to_obj(asset.data)
-        assert '# Vertices:' in obj, asset
+        assert b'# Vertices:' in obj, asset
         if mesh.is_rigged(asset.data):
             assert mesh.export_glb(asset.data).startswith(b'glTF'), asset
 

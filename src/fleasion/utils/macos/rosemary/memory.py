@@ -23,7 +23,7 @@ from . import diagnostics as macos_rosemary_diagnostics
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from libfleasion.keyscan import StopToken
+    from libfleasion.keyscan import Secrets, StopToken
 
 
 @dataclass(slots=True)
@@ -143,9 +143,7 @@ def verify_access(session: RosemarySession) -> None:
         raise OSError(msg)
 
 
-def scan_active(
-    *, client_random: str, stop: StopToken | None = None
-) -> dict[str, dict[str, bytes]]:
+def scan_active(*, client_random: bytes, stop: StopToken | None = None) -> dict[bytes, Secrets]:
     """Recover cryptographically validated TLS secrets from the owned process."""
     session = active_session()
     if session is None:

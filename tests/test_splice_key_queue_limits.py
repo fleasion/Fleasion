@@ -7,6 +7,8 @@ import threading
 
 import pytest
 
+from libfleasion.keyscan import Secrets
+
 from fleasion.proxy.transport.splice_keys import KeyProvider, MAX_PENDING_SCANS
 from fleasion.utils.linux.client_keys import LinuxClientKey
 
@@ -19,14 +21,14 @@ def test_timeout_cancels_scan_waiting_for_a_slot(monkeypatch: pytest.MonkeyPatch
         setattr(provider, '_scan_slots', asyncio.Semaphore(1))
         entered = threading.Event()
         release = threading.Event()
-        called: list[str] = []
-        first, second = 'aa' * 32, 'bb' * 32
+        called: list[bytes] = []
+        first, second = b'\xaa' * 32, b'\xbb' * 32
 
-        def scan_one(random: str) -> dict[str, dict[str, bytes]]:
+        def scan_one(random: bytes) -> dict[bytes, Secrets]:
             called.append(random)
             entered.set()
             release.wait(timeout=2)
-            return {random: {_LABEL: bytes.fromhex('cc' * 32)}}
+            return {random: Secrets({_LABEL: bytes.fromhex('cc' * 32)})}
 
         monkeypatch.setattr(provider, '_read', scan_one)
         task = asyncio.create_task(provider.get(first, _LABEL, wait_seconds=3))
@@ -54,15 +56,15 @@ def test_one_timeout_does_not_cancel_another_waiter(monkeypatch: pytest.MonkeyPa
         entered = threading.Event()
         release = threading.Event()
         calls = 0
-        blocked_random, target = '11' * 32, '22' * 32
+        blocked_random, target = b'\x11' * 32, b'\x22' * 32
 
-        def scan_one(random: str) -> dict[str, dict[str, bytes]]:
+        def scan_one(random: bytes) -> dict[bytes, Secrets]:
             nonlocal calls
             calls += 1
             if random == blocked_random:
                 entered.set()
                 release.wait(timeout=2)
-            return {random: {_LABEL: bytes.fromhex('cc' * 32)}}
+            return {random: Secrets({_LABEL: bytes.fromhex('cc' * 32)})}
 
         monkeypatch.setattr(provider, '_read', scan_one)
         blocking = asyncio.create_task(provider.get(blocked_random, _LABEL, wait_seconds=3))
@@ -90,15 +92,15 @@ def test_scan_queue_is_bounded_even_during_bursts(monkeypatch: pytest.MonkeyPatc
         running = threading.Event()
         release = threading.Event()
 
-        def scan_one(random: str) -> dict[str, dict[str, bytes]]:
+        def scan_one(random: bytes) -> dict[bytes, Secrets]:
             running.set()
             release.wait(timeout=2)
-            return {random: {_LABEL: bytes.fromhex('cc' * 32)}}
+            return {random: Secrets({_LABEL: bytes.fromhex('cc' * 32)})}
 
         monkeypatch.setattr(provider, '_read', scan_one)
         # All tasks expire promptly; only the first running scan may linger
         tasks = [
-            asyncio.create_task(provider.get(f'{number:064x}', _LABEL, wait_seconds=0.13))
+            asyncio.create_task(provider.get(number.to_bytes(32), _LABEL, wait_seconds=0.13))
             for number in range(1, 64)
         ]
         assert await asyncio.to_thread(running.wait, 1)
@@ -123,15 +125,15 @@ def test_replacement_waiter_does_not_inherit_cancelled_queued_scan(
         setattr(provider, '_scan_slots', asyncio.Semaphore(1))
         entered = threading.Event()
         release = threading.Event()
-        first, target = '33' * 32, '44' * 32
-        calls: list[str] = []
+        first, target = b'\x33' * 32, b'\x44' * 32
+        calls: list[bytes] = []
 
-        def scan_one(random: str) -> dict[str, dict[str, bytes]]:
+        def scan_one(random: bytes) -> dict[bytes, Secrets]:
             calls.append(random)
             if random == first:
                 entered.set()
                 release.wait(timeout=2)
-            return {random: {_LABEL: bytes.fromhex('cc' * 32)}}
+            return {random: Secrets({_LABEL: bytes.fromhex('cc' * 32)})}
 
         monkeypatch.setattr(provider, '_read', scan_one)
         blocking = asyncio.create_task(provider.get(first, _LABEL, wait_seconds=3))

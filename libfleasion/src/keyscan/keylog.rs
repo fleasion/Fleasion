@@ -2,7 +2,6 @@
 //! `SSLKEYLOGFILE`
 
 use std::collections::BTreeMap;
-use std::fmt::Write;
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
@@ -12,21 +11,29 @@ use super::CLIENT_RANDOM_SIZE;
 /// Larger files are not key logs Fleasion asked for, and are ignored
 const MAX_KEYLOG_SIZE: u64 = 8 * 1024 * 1024;
 
-/// Secrets by client random in lowercase hex, then by NSS label. In Python,
-/// the same dict as a scan returns
+/// Secrets by client random, then by NSS label. A log may hold only some of
+/// a connection's secrets, as clients write them as they go. In Python, the
+/// same dict as a scan returns
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct KeyLog(pub BTreeMap<String, BTreeMap<String, Vec<u8>>>);
+pub struct KeyLog(pub BTreeMap<[u8; CLIENT_RANDOM_SIZE], BTreeMap<String, Vec<u8>>>);
 
 impl KeyLog {
-    pub fn insert(&mut self, client_random: &[u8], label: &str, secret: Vec<u8>) {
-        let hex = encode_hex(client_random);
+    pub fn insert(
+        &mut self,
+        client_random: [u8; CLIENT_RANDOM_SIZE],
+        label: &str,
+        secret: Vec<u8>,
+    ) {
         self.0
-            .entry(hex)
+            .entry(client_random)
             .or_default()
             .insert(label.to_owned(), secret);
     }
 
-    pub fn get(&self, client_random: &str) -> Option<&BTreeMap<String, Vec<u8>>> {
+    pub fn get(
+        &self,
+        client_random: &[u8; CLIENT_RANDOM_SIZE],
+    ) -> Option<&BTreeMap<String, Vec<u8>>> {
         self.0.get(client_random)
     }
 
@@ -51,8 +58,11 @@ impl KeyLog {
         let (Some(random), Some(secret)) = (decode_hex(random), decode_hex(secret)) else {
             return;
         };
-        if random.len() == CLIENT_RANDOM_SIZE && matches!(secret.len(), 32 | 48) {
-            self.insert(&random, label, secret);
+        let Ok(random) = random.try_into() else {
+            return;
+        };
+        if matches!(secret.len(), 32 | 48) {
+            self.insert(random, label, secret);
         }
     }
 
@@ -89,15 +99,6 @@ impl KeyLog {
         }
         return log;
     }
-}
-
-/// Encode bytes as lowercase hex
-pub fn encode_hex(bytes: &[u8]) -> String {
-    let mut text = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        let _ = write!(text, "{byte:02x}");
-    }
-    return text;
 }
 
 /// Decode hex in either case, or `None`

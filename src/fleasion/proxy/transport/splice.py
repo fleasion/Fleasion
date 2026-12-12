@@ -192,7 +192,7 @@ class SpliceConnection:
         self.keys = keys
         self.client_records = client_records
         self.require_interception = require_interception
-        self.client_random = ''
+        self.client_random = b''
         self.server_random = b''
         self.cipher: int | None = None
         self._tls12_lock = asyncio.Lock()
@@ -211,7 +211,7 @@ class SpliceConnection:
             if kind == CLIENT_HELLO:
                 client_hello = ClientHello.parse(body)
                 if direction is self.client:
-                    self.client_random = client_hello.random.hex()
+                    self.client_random = client_hello.random
             elif kind == SERVER_HELLO:
                 server_hello = ServerHello.parse(body)
                 if direction is not self.server:
@@ -238,7 +238,7 @@ class SpliceConnection:
                 raise ValueError(msg)
             master = await self.keys.get(self.client_random, 'CLIENT_RANDOM')
             client_key, server_key, client_iv, server_iv = derive_tls12_keys(
-                master, self.cipher, bytes.fromhex(self.client_random), self.server_random
+                master, self.cipher, self.client_random, self.server_random
             )
             for direction, key, iv in (
                 (self.client, client_key, client_iv),

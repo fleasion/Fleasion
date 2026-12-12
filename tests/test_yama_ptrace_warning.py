@@ -7,6 +7,8 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from libfleasion.keyscan import Secrets
+
 from fleasion.utils.linux import yama_ptrace
 
 if TYPE_CHECKING:
@@ -139,8 +141,8 @@ def test_rosemary_scanner_warns_only_on_permission_denial(
     denied = True
 
     def scan_rosemary(
-        _pid: int, *, client_random: str | None, stop: keyscan.StopToken | None
-    ) -> dict[str, dict[str, bytes]]:
+        _pid: int, *, client_random: bytes | None, stop: keyscan.StopToken | None
+    ) -> dict[bytes, Secrets]:
         del client_random, stop
         if denied:
             raise PermissionError('unreadable')
@@ -154,12 +156,12 @@ def test_rosemary_scanner_warns_only_on_permission_denial(
     monkeypatch.setattr(splice_keys, 'report_memory_access_denied', warning)
     scan = splice_keys._scan_rosemary_reporting_denial  # pyright: ignore[reportPrivateUsage]
     stop = keyscan.StopToken()
-    assert scan(9191, client_random='a1' * 32, stop=stop) == {}
+    assert scan(9191, client_random=b'\xa1' * 32, stop=stop) == {}
     assert warnings == [9191]
 
     # A stopped scan and an ordinary miss stay quiet
     stop.set()
-    assert scan(9191, client_random='a1' * 32, stop=stop) == {}
+    assert scan(9191, client_random=b'\xa1' * 32, stop=stop) == {}
     denied = False
-    assert scan(9191, client_random='a1' * 32, stop=keyscan.StopToken()) == {}
+    assert scan(9191, client_random=b'\xa1' * 32, stop=keyscan.StopToken()) == {}
     assert warnings == [9191]

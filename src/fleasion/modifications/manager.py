@@ -31,9 +31,6 @@ lazy import winreg  # pyright: ignore[reportMissingModuleSource]
 from PySide6.QtCore import QObject, Signal
 lazy from PIL import Image
 
-from fleasion.cache.tools.ktx_to_png import (
-    strip_prefixed_ktx,
-)
 from fleasion.utils import (
     CONFIG_DIR,
     LOCAL_APPDATA,
@@ -48,11 +45,10 @@ from fleasion.utils.roblox.install_dirs import (
     save_saved_roblox_dirs,
 )
 from fleasion.utils.threading import run_in_thread
-lazy from fleasion.cache.tools import rgba_ktx2
 lazy from fleasion.utils.linux import desktop as platform_linux
 lazy from fleasion.utils.macos import desktop as platform_macos
 lazy from fleasion.utils.net.http import http_get
-lazy from libfleasion import mesh
+lazy from libfleasion import mesh, texture
 
 from .fflag_manager import (
     FastFlagManager,
@@ -1135,7 +1131,7 @@ class ModificationManager(QObject):
             return
 
         if target.lower().endswith('.mesh') and self._looks_like_obj(data):
-            data = mesh.from_obj(data.decode('utf-8', errors='replace'))
+            data = mesh.from_obj(data)
         data = self._coerce_replacement_for_target(target, data)
         self._stash_and_write(target, data)
         if entry.get('_apply_gen', 0) != apply_gen:
@@ -1265,26 +1261,22 @@ class ModificationManager(QObject):
 
     @staticmethod
     def _is_ktx(data: bytes) -> bool:
-        return strip_prefixed_ktx(data) is not None
+        return texture.strip_ktx_prefix(data) is not None
 
     def _convert_replacement_to_ktx2(self, target_path: str, data: bytes) -> bytes:
         image = Image.open(io.BytesIO(data)).convert('RGBA')
         width, height = image.size
-        mipmap_mode = rgba_ktx2.mipmap_mode_for_texture_name(target_path)
+        mipmap_mode = texture.mipmap_mode_for_texture_name(target_path)
         digest = hashlib.sha256(
             data
             + target_path.encode('utf-8')
-            + rgba_ktx2.RGBA8_KTX2_CACHE_VERSION
-            + mipmap_mode.encode('ascii')
+            + texture.RGBA8_MIPS_VERSION
+            + str(mipmap_mode).encode('ascii')
         ).hexdigest()[:16]
         out_path = MOD_CACHE_DIR / f'ktx2_{digest}.ktx2'
         if not out_path.exists():
-            rgba_ktx2.write_rgba8_ktx2(
-                image.tobytes(),
-                width,
-                height,
-                out_path,
-                mipmap_mode=mipmap_mode,
+            texture.rgba8_ktx2(
+                image.tobytes(), width, height, mipmap_mode=mipmap_mode, out=out_path
             )
         return out_path.read_bytes()
 

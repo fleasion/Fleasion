@@ -5,7 +5,7 @@ Fleasion's Rust code: one crate, usable from Rust as a plain library and built b
 ## Layout
 
 - One crate. Each area is a module under `src/<area>/`: `mod.rs` holds the logic, `python.rs` holds the Python bindings, wrappers and the area's Python module, and `tests.rs` holds Rust tests.
-- The logic never needs PyO3. Each area declares `#[cfg(feature = "python")] pub(crate) mod python;`, gates its `use pyo3::prelude::*;` the same way, and `lib.rs` gates `_native`. A helper that both the logic and the bindings use, such as `keylog::encode_hex`, lives with the logic, never in `python.rs`.
+- The logic never needs PyO3. Each area declares `#[cfg(feature = "python")] pub(crate) mod python;`, gates its `use pyo3::prelude::*;` the same way, and `lib.rs` gates `_native`. A helper that both the logic and the bindings use, such as `rbx::Format::name`, lives with the logic, never in `python.rs`.
 - Each area's Python module is an inline `#[pymodule(submodule, module = "libfleasion")] pub mod <area>` at the end of its `python.rs`. It lists the area's classes and constants with `#[pymodule_export]`, and its `///` comment becomes the module's `__doc__`.
 - `lib.rs` adds each area's module to `_native` with one `#[pymodule_export] use crate::<area>::python::<area>;`.
 - Each area has a `python/libfleasion/<area>.py`, the same three lines for every area: a docstring, `from ._native import adopt` and `adopt(__name__)`. On import, `adopt` puts the compiled module in `sys.modules` in its place, and importlib returns that instead. The file only exists so the import machinery and type checkers have a source to find; it names nothing.
@@ -30,6 +30,24 @@ Fleasion's Rust code: one crate, usable from Rust as a plain library and built b
 - A value with rules, such as a positive precision, is a newtype with `new() -> Result<Self, Error>`. Its `FromPyObject` checks Python input, and its `IntoPyObject` returns the plain Python value.
 - Each area has error enums with `Display` and `std::error::Error`, plus `From<Error> for PyErr` mapping each variant to a specific Python exception. Methods return `Result<T, Error>` rather than `PyResult`, unless they need Python objects.
 - Conversions from and to Python values and the `PyErr` mappings live in `python.rs`, next to the Python-only methods.
+
+## API shape
+
+- Closed sets are enums on both sides. A Rust `enum` of unit variants is a frozen PyO3 enum, `pyclass(module = ..., frozen, eq, hash, from_py_object, rename_all = "UPPERCASE")`, with a `__str__` in `python.rs` giving its name, such as `animation.Rig`, `rbx.DocumentKind` or `keyscan.Client`. `rbx.Format` keeps Roblox's type names, as its value classes do. No function takes a member's name as a `str` in its place.
+- Binary data is `bytes`, never hex: hex is only for display. Client randoms, secrets and file contents are bytes on both sides.
+- Values are typed classes, never dicts. A structured value is a frozen class compared by value, such as `rbx.Vector3` or `rbx.CFrame`; a collection of them is a `dict` or `list` of those classes. `rbx` property values are Python scalars for the plain formats and a class for every other, and `Instance.set_property` infers the format from the value's type, with `format=` only where one type stands for several formats.
+- `str` is for human text only: names, labels, URIs and messages. Text formats come out as UTF-8 bytes, such as `to_obj`, and go in as a `TextSource`.
+- Inputs take everything that makes sense: see Files below.
+- Rust owns whole outputs. A converter writes every file of its result, such as `csg.decompose_to` writing an OBJ and its material library, so Python never completes an output from templates of its own.
+
+## Files
+
+- A reader takes `impl Into<Source<'a>>` from `crate::source`: the data itself (`&[u8]`, `&Vec<u8>`, `&[u8; N]`) or a file (`&Path`, `&PathBuf`), which it reads itself. Text input, such as OBJ, takes `impl Into<TextSource<'a>>`: a `&str` is the text, bytes are its encoding, and a path is a file; bytes and files are decoded as UTF-8 with invalid sequences replaced. A `&str` is never a path.
+- Readers take an asset as Roblox delivers it: `compression::unwrap` removes a CDN metadata header (`RBXH`) and a Zstandard or gzip wrapper before any area parses the data, so callers never decompress or strip first.
+- A file that can't be read is a `source::FileError`, holding the path, the `io::ErrorKind` and the message. Each area's error has a `File` variant for it, and Python raises it as the matching `OSError` subclass, such as `FileNotFoundError`. Predicates such as `is_mesh` and `classify` answer no instead of failing.
+- Format-level functions that only ever see data in memory, such as `CsgMesh::read` on a MeshData blob or `strip_prefix`, keep taking `&[u8]`.
+- In Python, one function takes both: `crate::python::PySource` accepts `bytes`, `bytearray` or an `os.PathLike`, and refuses a `str`; `PyTextSource` accepts a `str`, `bytes`, `bytearray` or an `os.PathLike`. Their `as_source()` gives the Rust `Source`, read without the GIL. Stubs type them as `bytes | bytearray | PathLike[str]` and `str | bytes | bytearray | PathLike[str]`.
+- A Python function that returns a file's bytes or text takes `out: Option<PathBuf>` as a keyword. With it, `crate::python::output` writes the result there through `source::write`, which creates missing parent directories, and the function returns `None`. Stubs type both forms with `@overload`.
 
 ## Stubs, docs and checks
 

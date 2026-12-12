@@ -44,10 +44,10 @@ _TLS13_LABELS = {
     'EXPORTER_SECRET',
 }
 
-type _Scan = Callable[..., dict[str, dict[str, bytes]]]
+type _Scan = Callable[..., dict[bytes, keyscan.Secrets]]
 
 
-def _scan_sober(pid: int, **kwargs: object) -> dict[str, dict[str, bytes]]:
+def _scan_sober(pid: int, **kwargs: object) -> dict[bytes, keyscan.Secrets]:
     found, _skipped = keyscan.scan_sober(pid, **kwargs)  # pyright: ignore[reportArgumentType]
     return found
 
@@ -88,14 +88,14 @@ def _connection(client_random: bytes) -> tuple[bytes, bytes]:
 
 
 @pytest.fixture
-def planted() -> Iterator[tuple[str, bytes]]:
+def planted() -> Iterator[tuple[bytes, bytes]]:
     """Plant a connection in private anonymous memory, as a heap would hold it."""
     client_random = os.urandom(32)
     raw, client_traffic = _connection(client_random)
     memory = mmap.mmap(-1, 1 << 20, flags=mmap.MAP_PRIVATE | mmap.MAP_ANONYMOUS)
     try:
         memory[0x1234 : 0x1234 + len(raw)] = raw
-        yield client_random.hex(), client_traffic
+        yield client_random, client_traffic
     finally:
         memory.close()
 
@@ -103,17 +103,17 @@ def planted() -> Iterator[tuple[str, bytes]]:
 @linux_only
 @pytest.mark.parametrize('scan', _SCANNERS)
 def test_targeted_scan_finds_a_connection_in_this_process(
-    scan: _Scan, planted: tuple[str, bytes]
+    scan: _Scan, planted: tuple[bytes, bytes]
 ) -> None:
     client_random, client_traffic = planted
     found = scan(os.getpid(), client_random=client_random)
-    assert set(found[client_random]) == _TLS13_LABELS
+    assert set(found[client_random].labels) == _TLS13_LABELS
     assert found[client_random]['CLIENT_TRAFFIC_SECRET_0'] == client_traffic
 
 
 @linux_only
 @pytest.mark.parametrize('scan', _SCANNERS)
-def test_stopped_scan_finds_nothing(scan: _Scan, planted: tuple[str, bytes]) -> None:
+def test_stopped_scan_finds_nothing(scan: _Scan, planted: tuple[bytes, bytes]) -> None:
     client_random, _ = planted
     stop = keyscan.StopToken()
     stop.set()
@@ -121,14 +121,21 @@ def test_stopped_scan_finds_nothing(scan: _Scan, planted: tuple[str, bytes]) -> 
 
 
 @pytest.mark.parametrize('scan', [*_SCANNERS, keyscan.scan_windows])
-@pytest.mark.parametrize('client_random', ['invalid', 'zz' * 32, 'ab' * 31])
-def test_malformed_client_random_finds_nothing(scan: _Scan, client_random: str) -> None:
-    assert scan(os.getpid(), client_random=client_random) == {}
+@pytest.mark.parametrize('client_random', [b'\xab' * 31, b'\xab' * 33])
+def test_client_randoms_must_be_32_bytes(scan: _Scan, client_random: bytes) -> None:
+    with pytest.raises(ValueError, match='32 bytes'):
+        scan(os.getpid(), client_random=client_random)
+
+
+@pytest.mark.parametrize('scan', [*_SCANNERS, keyscan.scan_windows])
+def test_client_randoms_are_never_hex(scan: _Scan) -> None:
+    with pytest.raises(TypeError):
+        scan(os.getpid(), client_random='ab' * 32)
 
 
 @pytest.mark.parametrize('scan', [*_SCANNERS, keyscan.scan_windows])
 def test_missing_process_finds_nothing(scan: _Scan) -> None:
-    assert scan(2**31 - 1, client_random='ab' * 32) == {}
+    assert scan(2**31 - 1, client_random=b'\xab' * 32) == {}
 
 
 def test_stop_token_is_shared_between_holders() -> None:
@@ -150,8 +157,11 @@ def test_process_discovery_never_raises() -> None:
     for pid in (keyscan.find_rosemary_pid(), keyscan.find_sober_pid()):
         assert pid is None or pid > 0
     match = keyscan.find_android_community_pid()
-    assert match is None or match[1] in {'cordial', 'nightcap', 'mocktail'}
-    assert keyscan.find_android_community_pid('sober') is None
+    clients = {keyscan.Client.CORDIAL, keyscan.Client.NIGHTCAP, keyscan.Client.MOCKTAIL}
+    assert match is None or match[1] in clients
+    assert sorted(str(client) for client in clients) == ['cordial', 'mocktail', 'nightcap']
+    with pytest.raises(TypeError):
+        keyscan.find_android_community_pid('sober')  # pyright: ignore[reportArgumentType]
 
 
 @pytest.mark.skipif(sys.platform == 'linux', reason='Linux has live clients to find')
@@ -161,10 +171,10 @@ def test_linux_clients_are_never_found_elsewhere() -> None:
     assert keyscan.find_android_community_pid() is None
 
 
-def _assert_tls13_secrets(found: dict[str, dict[str, bytes]]) -> None:
+def _assert_tls13_secrets(found: dict[bytes, keyscan.Secrets]) -> None:
     for client_random, secrets in found.items():
-        assert len(client_random) == 64
-        assert 'CLIENT_RANDOM' in secrets or _TLS13_LABELS <= set(secrets)
+        assert len(client_random) == 32
+        assert 'CLIENT_RANDOM' in secrets or _TLS13_LABELS <= set(secrets.labels)
 
 
 def test_live_rosemary_player_scan() -> None:
@@ -198,13 +208,25 @@ def test_keylog_reads_only_well_formed_lines(tmp_path: Path) -> None:
         f'# comment\nCLIENT_TRAFFIC_SECRET_0 {random} {"11" * 32}\nSHORT {random} {"22" * 8}\n',
         encoding='ascii',
     )
-    assert keyscan.read_keylog(path) == {random.lower(): {'CLIENT_TRAFFIC_SECRET_0': b'\x11' * 32}}
+    secrets = keyscan.Secrets({'CLIENT_TRAFFIC_SECRET_0': b'\x11' * 32})
+    assert keyscan.read_keylog(path) == {b'\xab' * 32: secrets}
     assert keyscan.read_keylog(tmp_path / 'missing.log') == {}
+
+
+def test_secrets_are_looked_up_by_label_and_never_shown() -> None:
+    secrets = keyscan.Secrets({'CLIENT_RANDOM': b'\x01' * 48})
+    assert secrets.get('CLIENT_RANDOM') == b'\x01' * 48
+    assert secrets.get('EXPORTER_SECRET') is None
+    assert 'CLIENT_RANDOM' in secrets
+    assert len(secrets) == 1
+    with pytest.raises(KeyError):
+        _ = secrets['EXPORTER_SECRET']
+    assert repr(secrets) == "Secrets(labels=['CLIENT_RANDOM'])"
 
 
 def test_native_nightcap_desktop_reads_the_given_directories(tmp_path: Path) -> None:
     applications = tmp_path / 'share' / 'applications'
     applications.mkdir(parents=True)
     (applications / 'io.github.CoderDayton.nightcap.desktop').write_text('Exec=/usr/bin/mocktail\n')
-    assert keyscan.native_nightcap_desktop(tmp_path / 'home', str(tmp_path / 'share'))
-    assert not keyscan.native_nightcap_desktop(tmp_path / 'home', '')
+    assert keyscan.native_nightcap_desktop(tmp_path / 'home', [tmp_path / 'share'])
+    assert not keyscan.native_nightcap_desktop(tmp_path / 'home', [])

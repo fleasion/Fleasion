@@ -1,18 +1,29 @@
 """Roblox CSG meshes: the masked CSGMDL blobs in a SolidModel's `MeshData`, their conversion to and from Wavefront OBJ, and SolidModel documents.
 
-Errors are raised as `libfleasion.mesh.MeshError`.
+Errors are raised as `libfleasion.mesh.MeshError`. OBJ input is text, its
+bytes, or an ``os.PathLike`` such as a ``pathlib.Path``, which Rust opens and
+reads itself; bytes and files are decoded as UTF-8 with invalid sequences
+replaced, a ``str`` is always text, and a path that can't be read raises the
+matching ``OSError``. OBJ output is UTF-8 bytes. Every converter can write
+its result to an ``out`` path instead of returning it.
 """
 
 from collections.abc import Sequence
-from typing import ClassVar, Self, final
+from os import PathLike
+from typing import ClassVar, Self, final, overload
 
 from . import rbx
 
+type _Path = str | PathLike[str]
+type _Text = str | bytes | bytearray | PathLike[str]
+
 __all__ = [
+    'Decomposition',
     'Mesh',
     'Vertex',
     'child_document',
     'decompose',
+    'decompose_to',
     'from_obj',
     'has_mesh',
     'intermediary',
@@ -21,6 +32,22 @@ __all__ = [
     'visual_mesh',
     'xor_buffer',
 ]
+
+@final
+class Decomposition:
+    """A SolidModel's operations as OBJ, from `decompose`, and the material library it names.
+
+    Compares equal to another decomposition with the same bytes. Not hashable.
+    """
+
+    __hash__: ClassVar[None]  # pyright: ignore[reportIncompatibleMethodOverride]
+
+    @property
+    def obj(self) -> bytes:
+        """The operations as OBJ, an object per operation."""
+    @property
+    def mtl(self) -> bytes:
+        """The material library: a solid grey union, with negative operations in translucent red."""
 
 @final
 class Vertex:
@@ -130,8 +157,8 @@ class Mesh:
             If the blob is malformed or of an unknown version.
         """
     @staticmethod
-    def from_obj(text: str) -> Mesh:
-        """Read the geometry in OBJ text, with a tangent computed for every vertex.
+    def from_obj(text: _Text) -> Mesh:
+        """Read the geometry in OBJ text or an OBJ file, with a tangent computed for every vertex.
 
         Raises
         ------
@@ -160,8 +187,12 @@ class Mesh:
     @property
     def face_count(self) -> int:
         """How many triangles the mesh has."""
-    def encode(self, version: int) -> bytes:
+    @overload
+    def encode(self, version: int, *, out: None = None) -> bytes:
         """Write the mesh as a masked CSGMDL blob of the given version, from 2 to 5.
+
+        With `out`, the blob is written there, creating missing directories,
+        and None is returned.
 
         Raises
         ------
@@ -169,23 +200,38 @@ class Mesh:
             If the version is unsupported, an index is out of range, or the
             mesh is too large for it.
         """
-    def to_obj(self, name: str) -> str:
-        """Write OBJ text for viewing, as one object with a group per submesh.
+    @overload
+    def encode(self, version: int, *, out: _Path) -> None: ...
+    @overload
+    def to_obj(self, name: str, *, out: None = None) -> bytes:
+        """Write OBJ for viewing, as one object with a group per submesh.
 
         Texture coordinates stay in Roblox orientation, and triangles with a
-        repeated index are left out.
+        repeated index are left out. With `out`, the OBJ is written there
+        and None is returned.
         """
-    def intermediary(self) -> str:
-        """Write OBJ text to edit and import again, with V flipped to point up.
+    @overload
+    def to_obj(self, name: str, *, out: _Path) -> None: ...
+    @overload
+    def intermediary(self, *, out: None = None) -> bytes:
+        """Write OBJ to edit and import again, with V flipped to point up.
+
+        With `out`, the OBJ is written there and None is returned.
 
         Raises
         ------
         libfleasion.mesh.MeshError
             If the mesh has no triangles.
         """
+    @overload
+    def intermediary(self, *, out: _Path) -> None: ...
 
-def from_obj(text: str, version: int) -> bytes:
-    """Convert OBJ text to a masked CSGMDL blob of the given version.
+@overload
+def from_obj(text: _Text, version: int, *, out: None = None) -> bytes:
+    """Convert OBJ text or an OBJ file to a masked CSGMDL blob of the given version.
+
+    With `out`, the blob is written there, creating missing directories, and
+    None is returned.
 
     Raises
     ------
@@ -193,6 +239,8 @@ def from_obj(text: str, version: int) -> bytes:
         If the OBJ is malformed or has no faces.
     """
 
+@overload
+def from_obj(text: _Text, version: int, *, out: _Path) -> None: ...
 def child_document(document: rbx.Document, *, fill_missing: bool = False) -> rbx.Document | None:
     """Read the embedded document in a SolidModel's `ChildData`.
 
@@ -223,25 +271,59 @@ def visual_mesh(document: rbx.Document) -> tuple[str, Mesh]:
         If the document has no CSG mesh, or it is malformed.
     """
 
-def decompose(document: rbx.Document, mtl: str) -> str | None:
-    """Write the operations in a SolidModel's `ChildData` as OBJ text, each in place in the model.
+def decompose(document: rbx.Document, *, mtl_name: str = 'materials.mtl') -> Decomposition | None:
+    """Write the operations in a SolidModel's `ChildData` as OBJ, each in place in the model.
 
     Parameters
     ----------
     document
         The SolidModel.
-    mtl
-        The material library the OBJ names. Positive operations use
-        ``UnionMaterial`` and negative ones ``NegativePartMaterial``.
+    mtl_name
+        The file name the OBJ gives its material library. Positive operations
+        use ``UnionMaterial`` and negative ones ``NegativePartMaterial``.
 
     Returns
     -------
-    str | None
-        The OBJ text, or None if there are no operations with geometry.
+    Decomposition | None
+        The OBJ and its material library, or None if there are no operations
+        with geometry.
+
+    Raises
+    ------
+    libfleasion.mesh.MeshError
+        If `ChildData` or an operation's mesh is malformed.
     """
 
-def intermediary(document: rbx.Document, *, roots_only: bool = True) -> str:
-    """Write the CSG mesh of the first operation or union as OBJ text to edit and import again.
+def decompose_to(document: rbx.Document, path: _Path) -> bool:
+    """Write the decomposed OBJ to `path` and its material library beside it.
+
+    The library is named after `path`, with an ``.mtl`` extension. Missing
+    directories are created.
+
+    Parameters
+    ----------
+    document
+        The SolidModel.
+    path
+        Where to write the OBJ.
+
+    Returns
+    -------
+    bool
+        Whether anything was written: False if there are no operations with
+        geometry.
+
+    Raises
+    ------
+    OSError
+        If either file cannot be written.
+    libfleasion.mesh.MeshError
+        If `ChildData` or an operation's mesh is malformed.
+    """
+
+@overload
+def intermediary(document: rbx.Document, *, roots_only: bool = True, out: None = None) -> bytes:
+    """Write the CSG mesh of the first operation or union as OBJ to edit and import again.
 
     Parameters
     ----------
@@ -249,20 +331,31 @@ def intermediary(document: rbx.Document, *, roots_only: bool = True) -> str:
         A SolidModel, binary or XML.
     roots_only
         Look only at root instances.
+    out
+        A path to write the OBJ to instead, creating missing directories.
+
+    Returns
+    -------
+    bytes | None
+        The OBJ, or None once it is written to `out`.
 
     Raises
     ------
+    OSError
+        If `out` cannot be written.
     libfleasion.mesh.MeshError
         If no operation or union has a CSG mesh, or it is malformed.
     """
 
+@overload
+def intermediary(document: rbx.Document, *, roots_only: bool = True, out: _Path) -> None: ...
 def has_mesh(document: rbx.Document) -> bool:
     """Whether any root operation or union has a CSG mesh of a version this module reads."""
 
 def replace_mesh(
-    document: rbx.Document, text: str, *, version: int | None = None
+    document: rbx.Document, text: _Text, *, version: int | None = None
 ) -> tuple[int, int]:
-    """Replace the geometry of every root operation and union with OBJ text.
+    """Replace the geometry of every root operation and union with OBJ text or an OBJ file.
 
     Their color is reset to white so the OBJ's vertex colors show. On
     failure the document is left unchanged.
@@ -272,7 +365,7 @@ def replace_mesh(
     document
         The SolidModel, changed in place.
     text
-        The OBJ text.
+        The OBJ text, or a path to an OBJ file.
     version
         The CSGMDL version to write. Defaults to the first root's, or else 3.
 

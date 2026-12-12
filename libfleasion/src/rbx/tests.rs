@@ -2,8 +2,10 @@
 //! is checked from Python, in `tests/test_libfleasion_rbx.py`
 
 use super::variant::{
-    CFrame, Color3, ColorSequenceKeypoint, Content, CustomPhysicalProperties, Font,
-    NumberSequenceKeypoint, PhysicalProperties, UDim, UniqueId, Vector2, Vector3,
+    Axes, BrickColor, CFrame, Color3, Color3uint8, ColorSequence, ColorSequenceKeypoint, Content,
+    CustomPhysicalProperties, EnumValue, Faces, Font, NumberRange, NumberSequence,
+    NumberSequenceKeypoint, PhysicalProperties, Ray, Rect, SecurityCapabilities, UDim, UDim2,
+    UniqueId, Vector2, Vector2int16, Vector3, Vector3int16,
 };
 use super::{Document, DocumentKind, Format, RawChunk, Variant, binary, classify, decode, xml};
 
@@ -28,17 +30,17 @@ fn every_variant(target: i32) -> Vec<Variant> {
             scale: 0.5,
             offset: -10,
         }),
-        Variant::UDim2(
-            UDim {
+        Variant::UDim2(UDim2 {
+            x: UDim {
                 scale: 1.0,
                 offset: 2,
             },
-            UDim {
+            y: UDim {
                 scale: 0.25,
                 offset: -3,
             },
-        ),
-        Variant::Ray {
+        }),
+        Variant::Ray(Ray {
             origin: Vector3 {
                 x: 1.0,
                 y: 2.0,
@@ -49,10 +51,10 @@ fn every_variant(target: i32) -> Vec<Variant> {
                 y: -1.0,
                 z: 0.0,
             },
-        },
-        Variant::Faces(0b101101),
-        Variant::Axes(0b101),
-        Variant::BrickColor(194),
+        }),
+        Variant::Faces(Faces { bits: 0b101101 }),
+        Variant::Axes(Axes { bits: 0b101 }),
+        Variant::BrickColor(BrickColor { number: 194 }),
         Variant::Color3(Color3 {
             r: 0.2,
             g: 0.4,
@@ -64,39 +66,43 @@ fn every_variant(target: i32) -> Vec<Variant> {
             y: f32::MIN_POSITIVE,
             z: 0.0,
         }),
-        Variant::Vector2int16([-5, 7]),
+        Variant::Vector2int16(Vector2int16 { x: -5, y: 7 }),
         Variant::CFrame(cframe),
-        Variant::Enum(3),
+        Variant::Enum(EnumValue { value: 3 }),
         Variant::Ref(Some(target)),
-        Variant::Vector3int16([1, -2, 3]),
-        Variant::NumberSequence(vec![
-            NumberSequenceKeypoint {
+        Variant::Vector3int16(Vector3int16 { x: 1, y: -2, z: 3 }),
+        Variant::NumberSequence(NumberSequence {
+            keypoints: vec![
+                NumberSequenceKeypoint {
+                    time: 0.0,
+                    value: 1.0,
+                    envelope: 0.0,
+                },
+                NumberSequenceKeypoint {
+                    time: 1.0,
+                    value: 0.5,
+                    envelope: 0.25,
+                },
+            ],
+        }),
+        Variant::ColorSequence(ColorSequence {
+            keypoints: vec![ColorSequenceKeypoint {
                 time: 0.0,
-                value: 1.0,
-                envelope: 0.0,
-            },
-            NumberSequenceKeypoint {
-                time: 1.0,
-                value: 0.5,
-                envelope: 0.25,
-            },
-        ]),
-        Variant::ColorSequence(vec![ColorSequenceKeypoint {
-            time: 0.0,
-            color: Color3 {
-                r: 1.0,
-                g: 0.0,
-                b: 0.5,
-            },
-        }]),
-        Variant::NumberRange {
+                color: Color3 {
+                    r: 1.0,
+                    g: 0.0,
+                    b: 0.5,
+                },
+            }],
+        }),
+        Variant::NumberRange(NumberRange {
             min: -1.0,
             max: 2.0,
-        },
-        Variant::Rect {
+        }),
+        Variant::Rect(Rect {
             min: Vector2 { x: 0.0, y: 1.0 },
             max: Vector2 { x: 2.0, y: 3.0 },
-        },
+        }),
         Variant::PhysicalProperties(PhysicalProperties::Custom(CustomPhysicalProperties {
             density: 0.7,
             friction: 0.3,
@@ -105,7 +111,11 @@ fn every_variant(target: i32) -> Vec<Variant> {
             elasticity_weight: 1.0,
             acoustic_absorption: Some(0.8),
         })),
-        Variant::Color3uint8([10, 200, 30]),
+        Variant::Color3uint8(Color3uint8 {
+            r: 10,
+            g: 200,
+            b: 30,
+        }),
         Variant::Int64(-9_000_000_000),
         Variant::SharedString(b"shared payload".to_vec()),
         Variant::Bytecode(vec![1, 2, 3]),
@@ -121,7 +131,7 @@ fn every_variant(target: i32) -> Vec<Variant> {
             style: 1,
             cached_face_id: "rbxasset://fonts/SourceSansPro-Bold.ttf".to_owned(),
         }),
-        Variant::SecurityCapabilities(u64::MAX - 1),
+        Variant::SecurityCapabilities(SecurityCapabilities { bits: u64::MAX - 1 }),
         Variant::Content(Content::Uri("rbxassetid://123".to_owned())),
     ]
 }

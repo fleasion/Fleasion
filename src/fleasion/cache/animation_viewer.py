@@ -410,7 +410,10 @@ def load_animation_data(anim_data: bytes) -> list[Keyframe]:
         Keyframe(
             keyframe.time,
             {
-                name: mat_from_cframe((frame[0], frame[1], frame[2]), frame[3:])
+                name: mat_from_cframe(
+                    (frame.position.x, frame.position.y, frame.position.z),
+                    frame.components()[3:],
+                )
                 for name, frame in keyframe.poses.items()
             },
         )

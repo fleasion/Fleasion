@@ -2,15 +2,12 @@ import hashlib
 import io
 from typing import TYPE_CHECKING
 
+from libfleasion.texture import MipmapMode
 lazy from PIL import Image
 
-from fleasion.cache.tools.rgba_ktx2 import (
-    RGBA8_KTX2_CACHE_VERSION,
-    MipmapMode,
-    write_rgba8_ktx2,
-)
 from fleasion.utils import log_buffer
 from fleasion.utils.paths import APP_CACHE_DIR
+from libfleasion import texture
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -51,13 +48,7 @@ def _convert_image_bytes(
         return False
 
     try:
-        write_rgba8_ktx2(
-            rgba_bytes,
-            width,
-            height,
-            ktx2_path,
-            mipmap_mode=mipmap_mode,
-        )
+        texture.rgba8_ktx2(rgba_bytes, width, height, mipmap_mode=mipmap_mode, out=ktx2_path)
     except (OSError, OverflowError, ValueError) as exc:
         log_buffer.log('Proxy', f'image_to_ktx2: conversion failed for {image_path}: {exc}')
         log_buffer.log(
@@ -71,7 +62,7 @@ def _convert_image_bytes(
 def get_or_create_ktx2_from_image(
     image_path: Path,
     *,
-    mipmap_mode: MipmapMode = 'color',
+    mipmap_mode: MipmapMode = MipmapMode.COLOR,
 ) -> Path:
     """
     Given a local path to an image (.png, .jpg, etc.), converts it to an uncompressed
@@ -93,7 +84,7 @@ def get_or_create_ktx2_from_image(
 
     original_size = len(original_bytes)
     h = hashlib.md5(
-        original_bytes + RGBA8_KTX2_CACHE_VERSION + mipmap_mode.encode('ascii'),
+        original_bytes + texture.RGBA8_MIPS_VERSION + str(mipmap_mode).encode('ascii'),
         usedforsecurity=False,
     ).hexdigest()[:16]
 

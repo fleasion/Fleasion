@@ -339,7 +339,8 @@ datas: list[CollectionEntry] = [
 datas.extend(copy_metadata('fleasion'))
 binaries: list[CollectionEntry] = []
 if sys.platform == 'win32':
-    binaries.append(('src/fleasion/cache/tools/ktx_to_png/ktx.dll', '.'))
+    # libfleasion loads libktx from the directory of its own compiled module
+    binaries.append(('libfleasion/python/libfleasion/ktx.dll', 'libfleasion'))
 hiddenimports: list[str] = _runtime_fleasion_modules()
 
 # PyInstaller follows PEP 810 `lazy import` statements like eager ones, but a
@@ -357,6 +358,10 @@ hiddenimports: list[str] = _runtime_fleasion_modules()
 # app does not use, which more than doubles the one-file executable size
 hiddenimports.extend(_QT_HIDDEN_IMPORTS)
 hiddenimports.extend(_LAZY_RUNTIME_HIDDEN_IMPORTS)
+
+# Every libfleasion area is a module of its own, adopted from the compiled
+# one on import, and several are only imported lazily
+hiddenimports.extend(collect_submodules('libfleasion'))
 
 # PyOpenGL resolves platform backends dynamically. The upstream PyInstaller
 # hook includes GLX on Linux, but Wayland sessions can select EGL instead

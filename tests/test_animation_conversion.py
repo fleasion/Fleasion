@@ -124,7 +124,7 @@ def test_engine_binary_string_properties_keep_rbxmx_type() -> None:
         'Name': 'Animation',
         'Tags': 'plain-looking binary payload',
     }.items():
-        instance.set_property(name, 'String', value)
+        instance.set_property(name, value)
 
     root = ET.fromstring(document.to_rbxmx())
     properties = root.find('./Item/Properties')

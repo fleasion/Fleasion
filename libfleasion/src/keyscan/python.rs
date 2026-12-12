@@ -1,13 +1,74 @@
 //! The Python side of key scanning: conversions, GIL-free scan functions
 //! and the `libfleasion.keyscan` module
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use pyo3::exceptions::{PyKeyError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict};
 
-use super::keylog::encode_hex;
-use super::{KeyLog, SecretMap, SkippedMemory, StopToken, Target, discovery};
+use super::{
+    CLIENT_RANDOM_SIZE, Client, KeyLog, SecretMap, SkippedMemory, StopToken, Target, discovery,
+};
+
+/// The secrets of one connection, by NSS key log label, such as
+/// `CLIENT_TRAFFIC_SECRET_0`. A scan finds all five TLS 1.3 secrets or a
+/// TLS 1.2 master secret under `CLIENT_RANDOM`; a key log may hold fewer
+#[pyclass(name = "Secrets", module = "libfleasion.keyscan", frozen, eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PySecrets(BTreeMap<String, Vec<u8>>);
+
+#[pymethods]
+impl PySecrets {
+    /// Secrets by label
+    #[new]
+    fn py_new(secrets: BTreeMap<String, Vec<u8>>) -> Self {
+        Self(secrets)
+    }
+
+    /// The secret under a label, or `None`
+    fn get(&self, label: &str) -> Option<&[u8]> {
+        self.0.get(label).map(Vec::as_slice)
+    }
+
+    /// The labels of the secrets held, in order
+    #[getter]
+    fn labels(&self) -> Vec<&str> {
+        self.0.keys().map(String::as_str).collect()
+    }
+
+    fn __getitem__(&self, label: &str) -> PyResult<&[u8]> {
+        self.get(label)
+            .ok_or_else(|| PyKeyError::new_err(label.to_owned()))
+    }
+
+    fn __contains__(&self, label: &str) -> bool {
+        self.0.contains_key(label)
+    }
+
+    fn __len__(&self) -> usize {
+        self.0.len()
+    }
+
+    /// The labels only: the secrets themselves never appear in a repr
+    fn __repr__(&self) -> String {
+        let labels: Vec<String> = self.0.keys().map(|label| format!("'{label}'")).collect();
+        format!("Secrets(labels=[{}])", labels.join(", "))
+    }
+}
+
+/// A dict from each client random to its secrets
+fn secrets_dict<'py>(
+    py: Python<'py>,
+    entries: impl IntoIterator<Item = ([u8; CLIENT_RANDOM_SIZE], PySecrets)>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let dict = PyDict::new(py);
+    for (client_random, secrets) in entries {
+        dict.set_item(PyBytes::new(py, &client_random), secrets)?;
+    }
+    return Ok(dict);
+}
 
 impl<'py> IntoPyObject<'py> for SecretMap {
     type Target = PyDict;
@@ -15,15 +76,15 @@ impl<'py> IntoPyObject<'py> for SecretMap {
     type Error = PyErr;
 
     fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
-        let map = PyDict::new(py);
-        for (client_random, secrets) in &self.0 {
-            let labelled = PyDict::new(py);
-            for (label, secret) in secrets.labelled() {
-                labelled.set_item(label, PyBytes::new(py, secret))?;
-            }
-            map.set_item(encode_hex(client_random), labelled)?;
-        }
-        return Ok(map);
+        let entries = self.0.into_iter().map(|(client_random, secrets)| {
+            let labelled = secrets
+                .labelled()
+                .into_iter()
+                .map(|(label, secret)| (label.to_owned(), secret.to_vec()))
+                .collect();
+            return (client_random, PySecrets(labelled));
+        });
+        return secrets_dict(py, entries);
     }
 }
 
@@ -33,15 +94,19 @@ impl<'py> IntoPyObject<'py> for KeyLog {
     type Error = PyErr;
 
     fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
-        let map = PyDict::new(py);
-        for (client_random, secrets) in self.0 {
-            let labelled = PyDict::new(py);
-            for (label, secret) in secrets {
-                labelled.set_item(label, PyBytes::new(py, &secret))?;
-            }
-            map.set_item(client_random, labelled)?;
-        }
-        return Ok(map);
+        let entries = self
+            .0
+            .into_iter()
+            .map(|(client_random, secrets)| (client_random, PySecrets(secrets)));
+        return secrets_dict(py, entries);
+    }
+}
+
+#[pymethods]
+impl Client {
+    /// The client's name, as Fleasion's client keys spell it
+    fn __str__(&self) -> &'static str {
+        self.name()
     }
 }
 
@@ -70,11 +135,24 @@ impl SkippedMemory {
     }
 }
 
-/// The target and stop token for a scan, or `None` when the client random
-/// is malformed and memory must not be touched
-fn prepare(client_random: Option<&str>, stop: Option<&StopToken>) -> Option<(Target, StopToken)> {
-    let target = Target::from_hex(client_random)?;
-    return Some((target, stop.cloned().unwrap_or_default()));
+/// The stop token a scan watches: the one given, or one never set
+fn token(stop: Option<&StopToken>) -> StopToken {
+    stop.cloned().unwrap_or_default()
+}
+
+/// What a scan looks for: the connection with a client random, which must
+/// be 32 bytes, or every TLS 1.3 connection without one
+fn target(client_random: Option<&[u8]>) -> PyResult<Target> {
+    let Some(client_random) = client_random else {
+        return Ok(Target::AnyTls13);
+    };
+    let random: [u8; CLIENT_RANDOM_SIZE] = client_random.try_into().map_err(|_| {
+        PyValueError::new_err(format!(
+            "a client random is {CLIENT_RANDOM_SIZE} bytes, not {}",
+            client_random.len()
+        ))
+    })?;
+    return Ok(Target::ClientRandom(random));
 }
 
 /// Scan the Windows player with this PID, without the GIL
@@ -83,13 +161,11 @@ fn prepare(client_random: Option<&str>, stop: Option<&StopToken>) -> Option<(Tar
 fn scan_windows(
     py: Python<'_>,
     pid: u32,
-    client_random: Option<&str>,
+    client_random: Option<&[u8]>,
     stop: Option<&StopToken>,
-) -> SecretMap {
-    let Some((target, stop)) = prepare(client_random, stop) else {
-        return SecretMap::default();
-    };
-    return py.detach(|| super::scan_windows(pid, &target, &stop));
+) -> PyResult<SecretMap> {
+    let (target, stop) = (target(client_random)?, token(stop));
+    return Ok(py.detach(|| super::scan_windows(pid, &target, &stop)));
 }
 
 /// Scan the macOS player under Rosemary with this PID, without the GIL.
@@ -99,12 +175,10 @@ fn scan_windows(
 fn scan_rosemary(
     py: Python<'_>,
     pid: u32,
-    client_random: Option<&str>,
+    client_random: Option<&[u8]>,
     stop: Option<&StopToken>,
 ) -> PyResult<SecretMap> {
-    let Some((target, stop)) = prepare(client_random, stop) else {
-        return Ok(SecretMap::default());
-    };
+    let (target, stop) = (target(client_random)?, token(stop));
     return Ok(py.detach(|| super::scan_rosemary(pid, &target, &stop))?);
 }
 
@@ -120,13 +194,11 @@ fn rosemary_memory_ready(py: Python<'_>, pid: u32) -> PyResult<bool> {
 fn scan_android(
     py: Python<'_>,
     pid: u32,
-    client_random: Option<&str>,
+    client_random: Option<&[u8]>,
     stop: Option<&StopToken>,
-) -> SecretMap {
-    let Some((target, stop)) = prepare(client_random, stop) else {
-        return SecretMap::default();
-    };
-    return py.detach(|| super::scan_android(pid, &target, &stop));
+) -> PyResult<SecretMap> {
+    let (target, stop) = (target(client_random)?, token(stop));
+    return Ok(py.detach(|| super::scan_android(pid, &target, &stop)));
 }
 
 /// Scan the Sober player with this PID, without the GIL, returning the
@@ -136,14 +208,12 @@ fn scan_android(
 fn scan_sober(
     py: Python<'_>,
     pid: u32,
-    client_random: Option<&str>,
+    client_random: Option<&[u8]>,
     stop: Option<&StopToken>,
-) -> (SecretMap, Option<SkippedMemory>) {
-    let Some((target, stop)) = prepare(client_random, stop) else {
-        return (SecretMap::default(), None);
-    };
+) -> PyResult<(SecretMap, Option<SkippedMemory>)> {
+    let (target, stop) = (target(client_random)?, token(stop));
     let scan = py.detach(|| super::scan_sober(pid, &target, &stop));
-    return (scan.secrets, scan.skipped);
+    return Ok((scan.secrets, scan.skipped));
 }
 
 /// The PID of the macOS player under Rosemary, or `None`
@@ -161,16 +231,18 @@ fn find_sober_pid(py: Python<'_>) -> Option<u32> {
 /// This user's community Android player and the client it runs, or `None`
 #[pyfunction]
 #[pyo3(signature = (client = None))]
-fn find_android_community_pid(py: Python<'_>, client: Option<&str>) -> Option<(u32, &'static str)> {
+fn find_android_community_pid(py: Python<'_>, client: Option<Client>) -> Option<(u32, Client)> {
     py.detach(|| super::find_android_community_pid(client))
 }
 
 /// Whether a native Nightcap package is installed, from the desktop files
-/// under `home` and the `XDG_DATA_DIRS` list `data_dirs`
+/// under `home` and the `data_dirs`, by default those `XDG_DATA_DIRS`
+/// falls back to
 #[pyfunction]
-#[pyo3(signature = (home, data_dirs = discovery::DEFAULT_DATA_DIRS))]
-fn native_nightcap_desktop(py: Python<'_>, home: PathBuf, data_dirs: &str) -> bool {
-    py.detach(|| discovery::native_nightcap_desktop(&home, data_dirs))
+#[pyo3(signature = (home, data_dirs = None))]
+fn native_nightcap_desktop(py: Python<'_>, home: PathBuf, data_dirs: Option<Vec<PathBuf>>) -> bool {
+    let data_dirs = data_dirs.unwrap_or_else(|| discovery::data_dirs(None));
+    py.detach(|| discovery::native_nightcap_desktop(&home, &data_dirs))
 }
 
 /// The secrets in the NSS key log at `path`, without the GIL
@@ -198,5 +270,8 @@ pub mod keyscan {
     };
 
     #[pymodule_export]
-    use crate::keyscan::{SkippedMemory, StopToken};
+    use super::PySecrets;
+
+    #[pymodule_export]
+    use crate::keyscan::{Client, SkippedMemory, StopToken};
 }

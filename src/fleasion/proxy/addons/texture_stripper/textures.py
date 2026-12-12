@@ -15,8 +15,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final
 from urllib.parse import urlparse
 
+from libfleasion.texture import MipmapMode
+
 from fleasion.proxy.assets.texpack_slots import AssetKey, normalize_asset_id
 from fleasion.utils import APP_CACHE_DIR, log_buffer
+lazy from libfleasion import texture
 
 from . import converters
 from .boundary import BEST_EFFORT_ERRORS
@@ -25,7 +28,6 @@ from .scraper import download_remote_file
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
-    from .converters import MipmapMode
     from .scraper import CacheManagerLike
 
 type ChannelPaths = dict[str, str | None]
@@ -44,16 +46,16 @@ ORM_CHANNEL_BY_GLOBAL_INDEX: Final[Mapping[int, str]] = {
 }
 
 _MIPMAP_MODES: Final[Mapping[int | None, MipmapMode]] = {
-    None: 'color',
-    0: 'color',
-    1: 'normal',
-    2: 'linear',
+    None: MipmapMode.COLOR,
+    0: MipmapMode.COLOR,
+    1: MipmapMode.NORMAL,
+    2: MipmapMode.LINEAR,
 }
 
 
 def mipmap_mode(map_index: int | None) -> MipmapMode:
     """Mip filtering for a slot: normals and ORM data must not be gamma blended."""
-    return _MIPMAP_MODES.get(map_index, 'color')
+    return _MIPMAP_MODES.get(map_index, MipmapMode.COLOR)
 
 
 def file_label(value: object) -> str:
@@ -82,7 +84,7 @@ def _is_remote(value: object) -> bool:
 #
 
 
-def normalize_rgba8_ktx2(path: Path, *, mipmap_mode: MipmapMode = 'color') -> Path:
+def normalize_rgba8_ktx2(path: Path, *, mipmap_mode: MipmapMode = MipmapMode.COLOR) -> Path:
     """Give a single-level RGBA8 KTX2 a mip chain, keeping authored chains as they are."""
     try:
         return _normalized_rgba8_ktx2_path(path, mipmap_mode=mipmap_mode)
@@ -93,7 +95,7 @@ def normalize_rgba8_ktx2(path: Path, *, mipmap_mode: MipmapMode = 'color') -> Pa
 
 def _normalized_rgba8_ktx2_path(path: Path, *, mipmap_mode: MipmapMode) -> Path:
     data = path.read_bytes()
-    parsed = converters.read_rgba8_ktx2_levels(data)
+    parsed = texture.read_rgba8_ktx2_levels(data)
     if parsed is None:
         return path
     levels, width, height = parsed
@@ -101,12 +103,12 @@ def _normalized_rgba8_ktx2_path(path: Path, *, mipmap_mode: MipmapMode) -> Path:
         return path
 
     digest = hashlib.md5(
-        data + converters.rgba8_ktx2_cache_version() + mipmap_mode.encode('ascii'),
+        data + texture.RGBA8_MIPS_VERSION + str(mipmap_mode).encode('ascii'),
         usedforsecurity=False,
     ).hexdigest()[:16]
     out_path = APP_CACHE_DIR / f'{path.stem}_rgba8_{digest}.ktx2'
     if not out_path.exists():
-        converters.write_rgba8_ktx2(levels[0], width, height, out_path, mipmap_mode=mipmap_mode)
+        texture.rgba8_ktx2(levels[0], width, height, mipmap_mode=mipmap_mode, out=out_path)
     return out_path
 
 

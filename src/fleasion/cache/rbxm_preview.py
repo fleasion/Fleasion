@@ -2,12 +2,9 @@
 
 from __future__ import annotations
 
-import base64
 import gzip
-import html
-import re
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, override
+from typing import TYPE_CHECKING, override
 
 from PySide6.QtCore import QEvent, QObject, QPoint, Qt, QTimer
 from PySide6.QtGui import QKeySequence, QMouseEvent, QResizeEvent, QShortcut
@@ -36,18 +33,14 @@ from PySide6.QtWidgets import (
 )
 
 from fleasion.localization import tr, verbatim
-from fleasion.utils.formats.json_types import as_object_dict, as_object_list
 from fleasion.widgets.text import style_text
 from libfleasion import rbx
 
+from . import rbxm_values
 from .roblox_class_names import ROBLOX_CLASS_NAME_SET, ROBLOX_CLASS_NAMES
-from .roblox_document import classify_roblox_document
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-
-
-type NumberCaster = type[int | float]
 
 
 def _tree_item(value: QTreeWidgetItem | None) -> QTreeWidgetItem:
@@ -62,49 +55,11 @@ _ROW_KIND_ROLE = Qt.ItemDataRole.UserRole + 1
 _PROP_OBJECT_ROLE = Qt.ItemDataRole.UserRole + 2
 
 
-# The rbx format each type name the preview accepts stands for: rbx's own
-# names, the old Python names and the XML tag names, in any case
-_FORMAT_ALIASES: dict[str, rbx.Format] = {
-    **{name.lower(): name for name in rbx.FORMATS},
-    'string': 'String',
-    'protectedstring': 'String',
-    'binarystring': 'BinaryString',
-    'int': 'Int32',
-    'float': 'Float32',
-    'double': 'Float64',
-    'brick_color': 'BrickColor',
-    'cframe_matrix': 'CFrame',
-    'cframe_quat': 'CFrame',
-    'coordinateframe': 'CFrame',
-    'token': 'Enum',
-    'number_sequence': 'NumberSequence',
-    'color_sequence': 'ColorSequence',
-    'number_range': 'NumberRange',
-    'rect2d': 'Rect',
-    'physical_properties': 'PhysicalProperties',
-    'shared_string': 'SharedString',
-    'optional_cframe': 'OptionalCFrame',
-    'optionalcoordinateframe': 'OptionalCFrame',
-    'unique_id': 'UniqueId',
-    'security_capabilities': 'SecurityCapabilities',
-}
-
-# Type names that are not properties
-_NOT_PROPERTIES = frozenset({'class', 'refid'})
-
-_INTEGER_FORMATS: frozenset[rbx.Format] = frozenset(
-    {'Int32', 'Int64', 'Enum', 'BrickColor', 'SecurityCapabilities'}
-)
-_UNEDITABLE_FORMATS: frozenset[rbx.Format] = frozenset(
-    {'SharedString', 'Bytecode', 'NumberSequence', 'ColorSequence'}
-)
-
-
 @dataclass
 class PreviewProperty:
     name: str
-    type_name: str
-    value: Any
+    format: rbx.Format
+    value: rbx.Value
 
 
 def _new_preview_children() -> list[PreviewInstance]:
@@ -191,7 +146,7 @@ class ClassNameDialog(QDialog):
 
 def is_rbx_model_data(data: bytes) -> bool:
     """Return True if bytes look like gzip-wrapped or plain RBXM/RBXMX."""
-    return classify_roblox_document(data) in {'rbxm', 'rbxmx', 'rbxl'}
+    return rbx.classify(data) in {'rbxm', 'rbxmx', 'rbxl'}
 
 
 def _decompress_if_needed(data: bytes) -> bytes:
@@ -428,11 +383,9 @@ class RbxmPreviewWidget(QWidget):
             props: list[PreviewProperty] = []
             name = ''
             for prop_name, prop in inst.properties.items():
-                type_name: str = prop.format
-                prop_value: Any = prop.value
-                props.append(PreviewProperty(prop_name, type_name, prop_value))
-                if prop_name == 'Name' and isinstance(prop_value, str):
-                    name = prop_value
+                props.append(PreviewProperty(prop_name, prop.format, prop.value))
+                if prop_name == 'Name' and isinstance(prop.value, str):
+                    name = prop.value
             preview = PreviewInstance(inst.class_name, ref, name, props)
             instances[ref] = preview
             preview.children = [convert(child) for child in inst.children]
@@ -511,39 +464,40 @@ class RbxmPreviewWidget(QWidget):
         if inst is None:
             return
 
-        rows = [
-            PreviewProperty('ClassName', 'Class', inst.class_name),
-            PreviewProperty('Referent', 'RefId', inst.referent),
+        # The class name and referent come first, as rows that are not properties
+        rows: list[tuple[str, str, tuple[str, str, str], PreviewProperty | None]] = [
+            ('ClassName', 'Class', (inst.class_name, '', inst.class_name), None),
+            ('Referent', 'RefId', (inst.referent, '', inst.referent), None),
         ]
-        rows.extend(inst.properties)
+        rows.extend(
+            (prop.name, str(prop.format), self._value_texts(prop), prop) for prop in inst.properties
+        )
 
         self.properties_table.setRowCount(len(rows))
         self._updating = True
-        for row, prop in enumerate(rows):
-            value_text, tooltip = self._format_value(prop.value, prop.type_name)
-            copy_text = self._copy_text_for_value(prop.value, prop.type_name)
-            prop_item = QTableWidgetItem(prop.name)
+        for row, (name, type_name, texts, prop) in enumerate(rows):
+            value_text, tooltip, copy_text = texts
+            prop_item = QTableWidgetItem(name)
             value_item = QTableWidgetItem(value_text)
-            type_item = QTableWidgetItem(prop.type_name)
+            type_item = QTableWidgetItem(type_name)
             prop_item.setData(_ROW_KIND_ROLE, 'synthetic' if row < 2 else 'property')
-            prop_item.setData(_PROP_OBJECT_ROLE, prop if row >= 2 else None)
+            prop_item.setData(_PROP_OBJECT_ROLE, prop)
             value_item.setData(
                 _ROW_KIND_ROLE,
                 'class_name' if row == 0 else 'referent' if row == 1 else 'property',
             )
-            value_item.setData(_PROP_OBJECT_ROLE, prop if row >= 2 else None)
+            value_item.setData(_PROP_OBJECT_ROLE, prop)
             type_item.setData(_ROW_KIND_ROLE, 'synthetic' if row < 2 else 'property')
-            type_item.setData(_PROP_OBJECT_ROLE, prop if row >= 2 else None)
+            type_item.setData(_PROP_OBJECT_ROLE, prop)
             value_item.setData(_COPY_VALUE_ROLE, copy_text)
             if row < 2:
                 prop_item.setFlags(prop_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
                 type_item.setFlags(type_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
             if row == 0:
-                value_item.setFlags(value_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
                 value_item.setToolTip(
                     tr('ui.cache.rbxm_preview.double_click_to_choose_a_roblox_classname')
                 )
-            if row == 1 or (row >= 2 and not self._value_is_editable(prop.value, prop.type_name)):
+            if prop is None or prop.format in rbxm_values.UNEDITABLE_FORMATS:
                 value_item.setFlags(value_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
             if tooltip:
                 value_item.setToolTip(tooltip)
@@ -601,25 +555,24 @@ class RbxmPreviewWidget(QWidget):
                 return
             prop.name = new_name
             if new_name == 'Name':
-                inst.name = str(prop.value)
+                inst.name = rbxm_values.value_text(prop.value)
                 self._refresh_tree_label(inst)
             self.set_dirty(dirty=True)
         elif col == 1:
-            prop.value = self._parse_edited_value(item.text(), prop.type_name, prop.value)
+            prop.value = rbxm_values.parse_value(item.text(), prop.format, prop.value)
             if prop.name == 'Name':
-                inst.name = '' if prop.value is None else str(prop.value)
+                inst.name = rbxm_values.value_text(prop.value)
                 self._refresh_tree_label(inst)
             self.set_dirty(dirty=True)
             self._refresh_selected_properties_later()
             return
         elif col == 2:
-            prop.type_name = item.text().strip() or 'String'
-            prop.value = self._parse_edited_value(
-                self._copy_text_for_value(prop.value, prop.type_name),
-                prop.type_name,
-                prop.value,
-            )
-            self.set_dirty(dirty=True)
+            # A type name that names no format leaves the property as it was
+            fmt = rbxm_values.format_for_type_name(item.text())
+            if fmt is not None and fmt != prop.format:
+                prop.value = rbxm_values.convert_value(prop.value, fmt)
+                prop.format = fmt
+                self.set_dirty(dirty=True)
         self._refresh_selected_properties_later()
 
     def _on_property_item_changed(self, item: QTableWidgetItem) -> None:
@@ -706,8 +659,8 @@ class RbxmPreviewWidget(QWidget):
             referent=referent,
             name=class_name,
             properties=[
-                PreviewProperty('Archivable', 'BOOL', value=True),
-                PreviewProperty('Name', 'String', class_name),
+                PreviewProperty('Archivable', rbx.Format.Bool, value=True),
+                PreviewProperty('Name', rbx.Format.String, class_name),
             ],
         )
 
@@ -783,23 +736,20 @@ class RbxmPreviewWidget(QWidget):
         name = name.strip()
         if not name:
             return
-        default_type_label = tr('rbxm_preview.property.default_type_string')
         type_name, ok = QInputDialog.getText(
             self,
             tr('ui.cache.rbxm_preview.add_property'),
             tr('ui.cache.rbxm_preview.property_type'),
-            text=default_type_label,
+            text=tr('rbxm_preview.property.default_type_string'),
         )
         if not ok:
             return
-        type_name = type_name.strip() or default_type_label
-        if type_name == default_type_label:
-            type_name = 'String'
-        inst.properties.append(
-            PreviewProperty(name, type_name, self._default_preview_value(type_name))
-        )
+
+        # The default label, or a name that names no format, makes a String
+        fmt = rbxm_values.format_for_type_name(type_name) or rbx.Format.String
+        inst.properties.append(PreviewProperty(name, fmt, rbxm_values.default_value(fmt)))
         if name == 'Name':
-            inst.name = str(inst.properties[-1].value)
+            inst.name = rbxm_values.value_text(inst.properties[-1].value)
             self._refresh_tree_label(inst)
         self.set_dirty(dirty=True)
         self._refresh_selected_properties()
@@ -847,10 +797,10 @@ class RbxmPreviewWidget(QWidget):
     def _set_name_property(self, inst: PreviewInstance, name: str) -> None:
         for prop in inst.properties:
             if prop.name == 'Name':
+                prop.format = rbx.Format.String
                 prop.value = name
-                prop.type_name = prop.type_name or 'String'
                 return
-        inst.properties.append(PreviewProperty('Name', 'String', name))
+        inst.properties.append(PreviewProperty('Name', rbx.Format.String, name))
 
     def _remove_instance_refs(self, inst: PreviewInstance) -> None:
         if self.document is None:
@@ -931,567 +881,46 @@ class RbxmPreviewWidget(QWidget):
         for root in source_doc.roots:
             create(root, None)
 
-        def mapped_ref(ref: str) -> int:
+        def mapped(referent: int | None) -> int | None:
             # A Ref to an instance outside the document is written empty
-            target = created.get(ref)
-            return target.referent if target is not None else -1
+            target = created.get(str(referent)) if referent is not None else None
+            return target.referent if target is not None else None
 
         for inst, instance in pairs:
             for prop in inst.properties:
-                fmt = self._property_format_from_type_name(prop.type_name)
-                if fmt is None:
-                    continue
-                value = self._value_for_format(prop.value, fmt, mapped_ref)
+                value = self._exported_value(prop, mapped)
                 try:
-                    instance.set_property(prop.name, fmt, value)
-                except (TypeError, OverflowError) as exc:
-                    msg = f'Property {prop.name} cannot be saved as {fmt}: {exc}'
+                    instance.set_property(prop.name, value, format=prop.format)
+                except (TypeError, OverflowError, ValueError) as exc:
+                    msg = f'Property {prop.name} cannot be saved as {prop.format}: {exc}'
                     raise ValueError(msg) from exc
         return doc
 
     @staticmethod
-    def _property_format_from_type_name(type_name: str) -> rbx.Format | None:
-        key = type_name.strip().lower()
-        if not key:
-            return 'String'
-        if key in _NOT_PROPERTIES:
-            return None
-        return _FORMAT_ALIASES.get(key, 'String')
+    def _exported_value(
+        prop: PreviewProperty, mapped: Callable[[int | None], int | None]
+    ) -> rbx.Value:
+        """The value to write, with the referents it holds renumbered for the new document."""
+        value = prop.value
+        if prop.format == rbx.Format.Ref and (value is None or isinstance(value, int)):
+            return mapped(value)
+        if isinstance(value, rbx.Content) and value.source_type == 2 and not value.external:
+            return rbx.Content.from_object(mapped(value.referent))
+        return value
 
-    def _reference_value_for_format(
-        self,
-        value: Any,
-        ref_mapper: Callable[[str], int] | None,
-    ) -> int | None:
-        if value is None:
-            return None
-        value_map = as_object_dict(value)
-        if value_map is not None:
-            value = value_map.get('Ref') or value_map.get('referent') or value_map.get('id')
-        text = str(value or '').strip()
-        if text in {'', 'None', '-1', 'null'}:
-            return None
-        if '->' in text:
-            text = text.split('->', 1)[0].strip()
-        if ref_mapper is not None:
-            return ref_mapper(text)
-        return self._safe_int(text)
-
-    @staticmethod
-    def _unique_id_value_for_format(value: Any) -> Any:
-        value_map = as_object_dict(value)
-        if value_map is not None:
-            return value_map
+    def _value_texts(self, prop: PreviewProperty) -> tuple[str, str, str]:
+        """The text to show for a property's value, a tooltip, and the text to copy."""
+        value = prop.value
         if isinstance(value, bytes):
-            return value
-        text = str(value).strip().replace('-', '')
-        if len(text) == 32:
-            try:
-                xml_random = int(text[:16], 16)
-                random_bits = (xml_random >> 1) | ((xml_random & 1) << 63)
-                return {
-                    'Index': int(text[24:32], 16),
-                    'Time': int(text[16:24], 16),
-                    'Random': random_bits,
-                }
-            except ValueError:
-                pass
-        return {'Index': 0, 'Time': 0, 'Random': 0}
-
-    def _content_value_for_format(
-        self,
-        value: Any,
-        ref_mapper: Callable[[str], int] | None,
-    ) -> Any:
-        value_map = as_object_dict(value)
-        if value_map is None:
-            if value is None:
-                return value
-            text = str(value)
-            return {'SourceType': 'Uri', 'Uri': text} if text else None
-
-        uri = value_map.get('Uri') or value_map.get('uri') or value_map.get('url')
-        if uri:
-            return {'SourceType': 'Uri', 'Uri': str(uri)}
-        ref = value_map.get('Ref')
-        if ref is not None:
-            return {
-                'SourceType': 'Object',
-                'Ref': ref_mapper(str(ref)) if ref_mapper is not None else self._safe_int(ref),
-            }
-        return None if 'null' in value_map else value_map
-
-    def _value_for_format(
-        self,
-        value: Any,
-        fmt: rbx.Format,
-        ref_mapper: Callable[[str], int] | None = None,
-    ) -> Any:
-        if fmt in _INTEGER_FORMATS:
-            result: Any = self._safe_int(value)
-        elif fmt in {'Float32', 'Float64'}:
-            result = self._safe_float(value)
-        elif fmt == 'Bool':
-            result = self._safe_bool(value)
-        elif fmt == 'Ref':
-            result = self._reference_value_for_format(value, ref_mapper)
-        elif fmt == 'UniqueId':
-            result = self._unique_id_value_for_format(value)
-        elif fmt == 'Content':
-            result = self._content_value_for_format(value, ref_mapper)
-        elif fmt == 'UDim':
-            result = self._parse_udim_value(value)
-        elif fmt == 'UDim2':
-            result = self._parse_udim2_value(value)
-        elif fmt == 'Ray':
-            result = self._parse_ray_value(value)
-        elif fmt == 'Color3':
-            result = self._parse_vector_value(value, ('R', 'G', 'B'), float)
-        elif fmt == 'Vector2':
-            result = self._parse_vector_value(value, ('X', 'Y'), float)
-        elif fmt == 'Vector3':
-            result = self._parse_vector_value(value, ('X', 'Y', 'Z'), float)
-        elif fmt == 'Vector2int16':
-            result = self._parse_vector_value(value, ('X', 'Y'), int)
-        elif fmt == 'Vector3int16':
-            result = self._parse_vector_value(value, ('X', 'Y', 'Z'), int)
-        elif fmt in {'CFrame', 'OptionalCFrame'}:
-            result = self._parse_cframe_value(value)
-        elif fmt == 'NumberRange':
-            result = self._parse_number_range_value(value)
-        elif fmt == 'Rect':
-            result = self._parse_rect2d_value(value)
-        elif fmt == 'PhysicalProperties':
-            result = self._parse_physical_properties_value(value)
-        elif fmt == 'Color3uint8':
-            result = self._parse_vector_value(value, ('R', 'G', 'B'), int)
-        elif fmt == 'Font':
-            result = self._parse_font_value(value)
-        else:
-            result = value
-        return result
-
-    def _value_is_editable(self, value: Any, type_name: str) -> bool:
-        fmt = self._property_format_from_type_name(type_name)
-        if fmt is None:
-            return True
-        if fmt in _UNEDITABLE_FORMATS:
-            return False
-        return not isinstance(value, bytes)
-
-    def _parse_edited_value(self, text: str, type_name: str, old_value: Any) -> Any:
-        if not self._value_is_editable(old_value, type_name):
-            return old_value
-        fmt = self._property_format_from_type_name(type_name)
-        if fmt is None:
-            return text
-        if fmt in {'CFrame', 'OptionalCFrame'}:
-            return self._parse_cframe_value(text, old_value)
-        return self._value_for_format(text, fmt)
-
-    @staticmethod
-    def _default_preview_value(type_name: str) -> Any:
-        fmt = RbxmPreviewWidget._property_format_from_type_name(type_name)
-        if fmt == 'Bool':
-            result: Any = False
-        elif fmt in _INTEGER_FORMATS:
-            result = 0
-        elif fmt in {'Float32', 'Float64'}:
-            result = 0.0
-        elif fmt == 'UDim':
-            result = {'S': 0.0, 'O': 0}
-        elif fmt == 'UDim2':
-            result = {'XS': 0.0, 'XO': 0, 'YS': 0.0, 'YO': 0}
-        elif fmt == 'Color3':
-            result = {'R': 0.0, 'G': 0.0, 'B': 0.0}
-        elif fmt == 'Vector2':
-            result = {'X': 0.0, 'Y': 0.0}
-        elif fmt == 'Vector3':
-            result = {'X': 0.0, 'Y': 0.0, 'Z': 0.0}
-        elif fmt == 'Vector2int16':
-            result = {'X': 0, 'Y': 0}
-        elif fmt == 'Vector3int16':
-            result = {'X': 0, 'Y': 0, 'Z': 0}
-        elif fmt == 'Color3uint8':
-            result = {'R': 0, 'G': 0, 'B': 0}
-        elif fmt == 'NumberRange':
-            result = {'Min': 0.0, 'Max': 1.0}
-        elif fmt == 'Rect':
-            result = {'min': {'X': 0.0, 'Y': 0.0}, 'max': {'X': 0.0, 'Y': 0.0}}
-        elif fmt in {'CFrame', 'OptionalCFrame'}:
-            result = {
-                'X': 0.0,
-                'Y': 0.0,
-                'Z': 0.0,
-                'R00': 1.0,
-                'R01': 0.0,
-                'R02': 0.0,
-                'R10': 0.0,
-                'R11': 1.0,
-                'R12': 0.0,
-                'R20': 0.0,
-                'R21': 0.0,
-                'R22': 1.0,
-            }
-        elif fmt == 'Font':
-            result = {'Family': '', 'Weight': 400, 'Style': 0, 'CachedFaceId': ''}
-        else:
-            result = ''
-        return result
-
-    def _parse_udim_value(self, value: Any) -> dict[str, float | int]:
-        value_map = as_object_dict(value)
-        if value_map is not None:
-            return {
-                'S': self._safe_float(value_map.get('S', 0.0)),
-                'O': self._safe_int(value_map.get('O', 0)),
-            }
-        pairs = self._parse_key_values(str(value))
-        if pairs:
-            return {
-                'S': self._safe_float(pairs.get('S', 0.0)),
-                'O': self._safe_int(pairs.get('O', 0)),
-            }
-        numbers = self._parse_numbers(str(value))
-        return {
-            'S': numbers[0] if len(numbers) > 0 else 0.0,
-            'O': int(numbers[1]) if len(numbers) > 1 else 0,
-        }
-
-    def _parse_udim2_value(self, value: Any) -> dict[str, float | int]:
-        value_map = as_object_dict(value)
-        pairs: dict[str, Any]
-        pairs = value_map if value_map is not None else self._parse_key_values(str(value))
-        if pairs:
-            return {
-                'XS': self._safe_float(pairs.get('XS', 0.0)),
-                'XO': self._safe_int(pairs.get('XO', 0)),
-                'YS': self._safe_float(pairs.get('YS', 0.0)),
-                'YO': self._safe_int(pairs.get('YO', 0)),
-            }
-        numbers = self._parse_numbers(str(value))
-        return {
-            'XS': numbers[0] if len(numbers) > 0 else 0.0,
-            'XO': int(numbers[1]) if len(numbers) > 1 else 0,
-            'YS': numbers[2] if len(numbers) > 2 else 0.0,
-            'YO': int(numbers[3]) if len(numbers) > 3 else 0,
-        }
-
-    def _parse_vector_value(
-        self, value: Any, keys: tuple[str, ...], caster: NumberCaster
-    ) -> dict[str, int | float]:
-        value_map = as_object_dict(value)
-        pairs: dict[str, Any]
-        pairs = value_map if value_map is not None else self._parse_key_values(str(value))
-        if pairs:
-            return {key: self._cast_number(pairs.get(key, 0), caster) for key in keys}
-        numbers = self._parse_numbers(str(value))
-        return {
-            key: self._cast_number(numbers[index] if index < len(numbers) else 0, caster)
-            for index, key in enumerate(keys)
-        }
-
-    def _parse_ray_value(self, value: Any) -> dict[str, dict[str, float]]:
-        value_map = as_object_dict(value)
-        if value_map is not None:
-            origin = self._parse_vector_value(value_map.get('origin', {}), ('X', 'Y', 'Z'), float)
-            direction = self._parse_vector_value(
-                value_map.get('direction', {}), ('X', 'Y', 'Z'), float
-            )
-            return {'origin': origin, 'direction': direction}
-        numbers = self._parse_numbers(str(value))
-        padded = numbers + [0.0] * max(0, 6 - len(numbers))
-        return {
-            'origin': {'X': padded[0], 'Y': padded[1], 'Z': padded[2]},
-            'direction': {'X': padded[3], 'Y': padded[4], 'Z': padded[5]},
-        }
-
-    def _parse_cframe_value(self, value: Any, old_value: Any = None) -> dict[str, float] | None:
-        text = str(value).strip()
-        if value is None or text.lower() in {'', 'none', 'null'}:
-            return None
-
-        result = {
-            'X': 0.0,
-            'Y': 0.0,
-            'Z': 0.0,
-            'R00': 1.0,
-            'R01': 0.0,
-            'R02': 0.0,
-            'R10': 0.0,
-            'R11': 1.0,
-            'R12': 0.0,
-            'R20': 0.0,
-            'R21': 0.0,
-            'R22': 1.0,
-        }
-        old_map = as_object_dict(old_value)
-        if old_map is not None:
-            result.update({key: self._safe_float(old_map.get(key, result[key])) for key in result})
-        value_map = as_object_dict(value)
-        if value_map is not None:
-            result.update(
-                {key: self._safe_float(value_map.get(key, result[key])) for key in result}
-            )
-            return result
-
-        pairs = self._parse_key_values(text)
-        if pairs:
-            for key in result:
-                if key in pairs:
-                    result[key] = self._safe_float(pairs[key])
-            return result
-
-        numbers = self._parse_numbers(text)
-        if len(numbers) >= 12:
-            result.update(zip(result, numbers[:12], strict=False))
-        elif len(numbers) >= 3:
-            result['X'], result['Y'], result['Z'] = numbers[:3]
-        return result
-
-    def _parse_number_range_value(self, value: Any) -> dict[str, float]:
-        value_map = as_object_dict(value)
-        if value_map is not None:
-            return {
-                'Min': self._safe_float(value_map.get('Min', 0.0)),
-                'Max': self._safe_float(value_map.get('Max', 0.0)),
-            }
-        pairs = self._parse_key_values(str(value))
-        if pairs:
-            return {
-                'Min': self._safe_float(pairs.get('Min', 0.0)),
-                'Max': self._safe_float(pairs.get('Max', 0.0)),
-            }
-        numbers = self._parse_numbers(str(value))
-        return {
-            'Min': numbers[0] if len(numbers) > 0 else 0.0,
-            'Max': numbers[1] if len(numbers) > 1 else 0.0,
-        }
-
-    def _parse_rect2d_value(self, value: Any) -> dict[str, dict[str, float]]:
-        value_map = as_object_dict(value)
-        if value_map is not None:
-            return {
-                'min': self._parse_vector_value(value_map.get('min', {}), ('X', 'Y'), float),
-                'max': self._parse_vector_value(value_map.get('max', {}), ('X', 'Y'), float),
-            }
-        numbers = self._parse_numbers(str(value))
-        padded = numbers + [0.0] * max(0, 4 - len(numbers))
-        return {
-            'min': {'X': padded[0], 'Y': padded[1]},
-            'max': {'X': padded[2], 'Y': padded[3]},
-        }
-
-    def _parse_physical_properties_value(self, value: Any) -> dict[str, bool | float] | None:
-        text = str(value).strip()
-        if value is None or text.lower() in {'', 'none', 'null', 'default'}:
-            return None
-        value_map = as_object_dict(value)
-        if value_map is not None:
-            return {
-                'CustomPhysics': self._safe_bool(value_map.get('CustomPhysics', True)),
-                'Density': self._safe_float(value_map.get('Density', 0.0)),
-                'Friction': self._safe_float(value_map.get('Friction', 0.0)),
-                'Elasticity': self._safe_float(value_map.get('Elasticity', 0.0)),
-                'FrictionWeight': self._safe_float(value_map.get('FrictionWeight', 0.0)),
-                'ElasticityWeight': self._safe_float(value_map.get('ElasticityWeight', 0.0)),
-                'AcousticAbsorption': self._safe_float(value_map.get('AcousticAbsorption', 1.0)),
-            }
-        pairs = self._parse_key_values(text)
-        if pairs:
-            return self._parse_physical_properties_value(pairs)
-        numbers = self._parse_numbers(text)
-        if len(numbers) < 5:
-            return None
-        value_dict: dict[str, bool | float] = {
-            'CustomPhysics': True,
-            'Density': numbers[0],
-            'Friction': numbers[1],
-            'Elasticity': numbers[2],
-            'FrictionWeight': numbers[3],
-            'ElasticityWeight': numbers[4],
-        }
-        if len(numbers) > 5:
-            value_dict['AcousticAbsorption'] = numbers[5]
-        return value_dict
-
-    def _parse_font_value(self, value: Any) -> dict[str, str | int]:
-        value_map = as_object_dict(value)
-        if value_map is not None:
-            return {
-                'Family': str(value_map.get('Family', '')),
-                'Weight': self._safe_int(value_map.get('Weight', 400)),
-                'Style': self._safe_int(value_map.get('Style', 0)),
-                'CachedFaceId': str(value_map.get('CachedFaceId', '')),
-            }
-        pairs = self._parse_key_values(str(value))
-        if pairs:
-            return self._parse_font_value(pairs)
-        parts = [part.strip() for part in str(value).split(',')]
-        return {
-            'Family': parts[0] if len(parts) > 0 else '',
-            'Weight': self._safe_int(parts[1] if len(parts) > 1 else 400),
-            'Style': self._safe_int(parts[2] if len(parts) > 2 else 0),
-            'CachedFaceId': parts[3] if len(parts) > 3 else '',
-        }
-
-    @staticmethod
-    def _parse_key_values(text: str) -> dict[str, str]:
-        result: dict[str, str] = {}
-        for part in re.split(r'[,;]\s*', text.strip().strip('[]{}()')):
-            if '=' in part:
-                key, raw_value = part.split('=', 1)
-            elif ':' in part:
-                key, raw_value = part.split(':', 1)
-            else:
-                continue
-            key = key.strip().strip('"\'{}[]()')
-            raw_value = raw_value.strip().strip('"\'{}[]()')
-            if key:
-                result[key] = raw_value
-        return result
-
-    @staticmethod
-    def _parse_numbers(text: str) -> list[float]:
-        return [
-            float(match.group(0))
-            for match in re.finditer(r'[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?', text)
-        ]
-
-    @staticmethod
-    def _cast_number(value: Any, caster: NumberCaster) -> int | float:
-        number = float(value)
-        if caster is int:
-            return round(number)
-        return number
-
-    @staticmethod
-    def _safe_int(value: Any) -> int:
-        try:
-            return int(str(value).strip(), 0)
-        except TypeError, ValueError:
-            return 0
-
-    @staticmethod
-    def _safe_float(value: Any) -> float:
-        try:
-            return float(value)
-        except TypeError, ValueError:
-            return 0.0
-
-    @staticmethod
-    def _safe_bool(value: Any) -> bool:
-        if isinstance(value, bool):
-            return value
-        return str(value).strip().lower() in {'1', 'true', 'yes', 'on'}
-
-    def _format_value(self, value: Any, type_name: str) -> tuple[str, str]:
-        if isinstance(value, bytes):
-            size = len(value)
-            if size == 0:
-                result = ('<empty>', '')
-            else:
-                utf_preview = ''
-                try:
-                    decoded = value.decode('utf-8')
-                    if decoded and all(ch.isprintable() or ch.isspace() for ch in decoded[:200]):
-                        utf_preview = ' | text: ' + _compact(decoded, 120)
-                except UnicodeDecodeError:
-                    pass
-                b64 = base64.b64encode(value[:48]).decode('ascii')
-                hex_prefix = value[:32].hex(' ')
-                result = (f'<{size} bytes>{utf_preview} | base64: {b64}', f'hex: {hex_prefix}')
-        else:
-            value_map = as_object_dict(value)
-            if value_map is not None:
-                target = self._resolve_ref(value_map) if type_name == 'Ref' else ''
-                compact_vector = _format_vector_like(value_map)
-                if target:
-                    result = (target, target)
-                elif compact_vector:
-                    result = (compact_vector, compact_vector)
-                else:
-                    text = ', '.join(
-                        f'{key}={_compact(str(item_value), 60)}'
-                        for key, item_value in value_map.items()
-                    )
-                    result = (text, text)
-            else:
-                value_list = as_object_list(value)
-                if value_list is not None:
-                    text = '[' + ', '.join(_format_scalar(item) for item in value_list[:8])
-                    if len(value_list) > 8:
-                        text += f', ... +{len(value_list) - 8}'
-                    text += ']'
-                    result = (text, str(value_list))
-                elif isinstance(value, (bool, int, float)) or type_name.lower() in {
-                    'bool',
-                    'int',
-                    'int64',
-                    'float',
-                    'double',
-                }:
-                    compact_scalar = _format_scalar(value)
-                    result = (compact_scalar, compact_scalar)
-                else:
-                    text = '' if value is None else str(value)
-                    target = self._resolve_ref(text) if type_name == 'Ref' else ''
-                    if target:
-                        result = (target, target)
-                    else:
-                        compact = _compact(text, 500)
-                        tooltip = text if len(text) > len(compact) else ''
-                        result = (compact, tooltip)
-        return result
-
-    def _copy_text_for_value(self, value: Any, type_name: str) -> str:
-        if isinstance(value, bytes):
-            if not value:
-                result = ''
-            else:
-                try:
-                    decoded = value.decode('utf-8')
-                except UnicodeDecodeError:
-                    decoded = ''
-                if decoded and all(ch.isprintable() or ch.isspace() for ch in decoded):
-                    result = html.unescape(decoded)
-                else:
-                    result = base64.b64encode(value).decode('ascii')
-        else:
-            value_map = as_object_dict(value)
-            if value_map is not None:
-                target = self._resolve_ref(value_map) if type_name == 'Ref' else ''
-                compact_vector = _format_vector_like(value_map)
-                if target:
-                    result = target
-                elif compact_vector:
-                    result = compact_vector
-                else:
-                    result = ', '.join(
-                        f'{key}={self._copy_text_for_value(item_value, "")}'
-                        for key, item_value in value_map.items()
-                    )
-            else:
-                value_list = as_object_list(value)
-                if value_list is not None:
-                    result = (
-                        '['
-                        + ', '.join(self._copy_text_for_value(item, '') for item in value_list)
-                        + ']'
-                    )
-                elif isinstance(value, (bool, int, float)) or type_name.lower() in {
-                    'bool',
-                    'int',
-                    'int64',
-                    'float',
-                    'double',
-                }:
-                    result = _format_scalar(value)
-                else:
-                    text = '' if value is None else str(value)
-                    target = self._resolve_ref(text) if type_name == 'Ref' else ''
-                    result = target or html.unescape(text)
-        return result
+            text, tooltip = rbxm_values.bytes_text(value)
+            return text, tooltip, rbxm_values.copy_text(value)
+        if prop.format == rbx.Format.Ref and (value is None or isinstance(value, int)):
+            target = self._resolve_ref(value)
+            return target, target, target
+        text = rbxm_values.value_text(value)
+        shown = rbxm_values.compact(text, 500)
+        tooltip = text if len(text) > len(shown) else ''
+        return shown, tooltip, rbxm_values.copy_text(value)
 
     @override
     def resizeEvent(self, event: QResizeEvent) -> None:
@@ -1501,20 +930,12 @@ class RbxmPreviewWidget(QWidget):
     def _update_type_column_visibility(self) -> None:
         self.properties_table.horizontalHeader().showSection(2)
 
-    def _resolve_ref(self, value: Any) -> str:
-        if self.document is None:
+    def _resolve_ref(self, referent: int | None) -> str:
+        """A referent and the label of the instance it points at, if the document has it."""
+        if referent is None:
             return ''
-        ref = ''
-        value_map = as_object_dict(value)
-        if value_map is not None:
-            ref = str(
-                value_map.get('Ref') or value_map.get('referent') or value_map.get('id') or ''
-            )
-        else:
-            ref = str(value or '')
-        if not ref or ref in {'None', '-1', 'null'}:
-            return ref
-        target = self.document.instances.get(ref)
+        ref = str(referent)
+        target = self.document.instances.get(ref) if self.document is not None else None
         if target is None:
             return ref
         return f'{ref} -> {target.label()}'
@@ -1529,8 +950,8 @@ class RbxmPreviewWidget(QWidget):
             haystack = item.text(0)
             if inst is not None:
                 for prop in inst.properties:
-                    value_text, _ = self._format_value(prop.value, prop.type_name)
-                    haystack += f' {prop.name} {value_text} {prop.type_name}'
+                    value_text = self._value_texts(prop)[0]
+                    haystack += f' {prop.name} {value_text} {prop.format}'
             matched = bool(query and query in haystack.lower())
             font = item.font(0)
             font.setBold(matched)
@@ -1605,42 +1026,3 @@ class RbxmPreviewWidget(QWidget):
             QApplication.clipboard().setText(
                 str(copy_text if copy_text is not None else value_item.text())
             )
-
-
-def _compact(text: str, limit: int) -> str:
-    text = html.unescape(text)
-    text = re.sub(r'\s+', ' ', text).strip()
-    if len(text) <= limit:
-        return text
-    return text[: max(0, limit - 3)] + '...'
-
-
-def _format_scalar(value: Any) -> str:
-    if isinstance(value, bool):
-        return 'True' if value else 'False'
-    if isinstance(value, str) and value.lower() in {'true', 'false'}:
-        return 'True' if value.lower() == 'true' else 'False'
-    if isinstance(value, int):
-        return str(value)
-    try:
-        number = float(value)
-    except TypeError, ValueError:
-        return _compact(str(value), 80)
-    if abs(number) < 1e-8:
-        number = 0.0
-    if number.is_integer():
-        return str(int(number))
-    return f'{number:.6g}'
-
-
-def _format_vector_like(value: dict[str, Any]) -> str:
-    key_sets = (
-        ('X', 'Y', 'Z'),
-        ('x', 'y', 'z'),
-        ('R', 'G', 'B'),
-        ('r', 'g', 'b'),
-    )
-    for keys in key_sets:
-        if all(k in value for k in keys):
-            return ', '.join(_format_scalar(value[k]) for k in keys)
-    return ''

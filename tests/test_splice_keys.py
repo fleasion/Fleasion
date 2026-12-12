@@ -8,6 +8,8 @@ import threading
 from typing import TYPE_CHECKING
 import pytest
 
+from libfleasion.keyscan import Client, Secrets
+
 from fleasion.proxy.transport.splice_keys import KeyProvider
 from fleasion.utils.linux.client_keys import LinuxClientKey
 
@@ -19,14 +21,14 @@ def test_key_provider_retries_missing_or_partial_keylog(tmp_path: Path) -> None:
     async def run() -> None:
         keylog = tmp_path / 'keys.log'
         provider = KeyProvider(keylog)
-        client_random = 'ab' * 32
+        client_random = b'\xab' * 32
 
         async def publish() -> None:
             await asyncio.sleep(0.15)
             keylog.write_text(
                 '# Test keys only\nmalformed line\n'
-                f'CLIENT_TRAFFIC_SECRET_0 {client_random} not-hex\n'
-                f'CLIENT_TRAFFIC_SECRET_0 {client_random} {"cd" * 32}\n',
+                f'CLIENT_TRAFFIC_SECRET_0 {client_random.hex()} not-hex\n'
+                f'CLIENT_TRAFFIC_SECRET_0 {client_random.hex()} {"cd" * 32}\n',
                 encoding='ascii',
             )
 
@@ -46,7 +48,7 @@ def test_key_provider_timeout_raises(tmp_path: Path) -> None:
         keylog = tmp_path / 'missing.log'
         provider = KeyProvider(keylog)
         with pytest.raises(TimeoutError):
-            await provider.get('aa' * 32, 'CLIENT_TRAFFIC_SECRET_0', wait_seconds=0.1)
+            await provider.get(b'\xaa' * 32, 'CLIENT_TRAFFIC_SECRET_0', wait_seconds=0.1)
         provider.clear()
 
     asyncio.run(run())
@@ -71,52 +73,52 @@ def test_linux_splice_key_provider_scans_only_the_configured_client(
     )
     monkeypatch.setattr(
         keys, 'find_android_community_pid',
-        lambda client=None: calls.append(('find-community', client)) or (333, 'mocktail'),
+        lambda client=None: calls.append(('find-community', client)) or (333, Client.MOCKTAIL),
     )
     monkeypatch.setattr(
         keys, 'scan_rosemary',
-        lambda pid, **_kwargs: calls.append(('scan-rosemary', pid)) or {'rosemary': {}},
+        lambda pid, **_kwargs: calls.append(('scan-rosemary', pid)) or {b'rosemary': Secrets({})},
     )
     monkeypatch.setattr(
         keys, 'scan_sober',
-        lambda pid, **_kwargs: (calls.append(('scan-sober', pid)) or {'sober': {}}, None),
+        lambda pid, **_kwargs: (calls.append(('scan-sober', pid)) or {b'sober': Secrets({})}, None),
     )
     monkeypatch.setattr(
         keys, 'scan_android',
-        lambda pid, **_kwargs: calls.append(('scan-mocktail', pid)) or {'mocktail': {}},
+        lambda pid, **_kwargs: calls.append(('scan-mocktail', pid)) or {b'mocktail': Secrets({})},
     )
     for selected, expected in [
         (LinuxClientKey.SOBER, [('find-sober', None), ('scan-sober', 222)]),
-        (LinuxClientKey.MOCKTAIL, [('find-community', 'mocktail'), ('scan-mocktail', 333)]),
+        (LinuxClientKey.MOCKTAIL, [('find-community', Client.MOCKTAIL), ('scan-mocktail', 333)]),
         (LinuxClientKey.ROSEMARY, [('find-rosemary', None), ('scan-rosemary', 111)]),
     ]:
         calls.clear()
         provider = KeyProvider(linux_client_key=selected)
-        result = provider._read('aa' * 32)
-        assert selected in result
+        result = provider._read(b'\xaa' * 32)
+        assert selected.encode() in result
         assert calls == expected
         provider.clear()
 
     calls.clear()
     monkeypatch.setattr(keys, 'find_android_community_pid', lambda _client: None)
-    assert KeyProvider(linux_client_key=LinuxClientKey.MOCKTAIL)._read('aa' * 32) == {}
+    assert KeyProvider(linux_client_key=LinuxClientKey.MOCKTAIL)._read(b'\xaa' * 32) == {}
     assert calls == []
 
 
 def test_slow_missing_key_does_not_starve_other_connections(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    missing, available = 'aa' * 32, 'bb' * 32
+    missing, available = b'\xaa' * 32, b'\xbb' * 32
     label = 'CLIENT_TRAFFIC_SECRET_0'
     started, release = threading.Event(), threading.Event()
     provider = KeyProvider(linux_client_key=LinuxClientKey.ROSEMARY)
 
-    def fake_scan(client_random: str) -> dict[str, dict[str, bytes]]:
+    def fake_scan(client_random: bytes) -> dict[bytes, Secrets]:
         if client_random == missing:
             started.set()
             release.wait(timeout=2)
             return {}
-        return {available: {label: b'c' * 32}}
+        return {available: Secrets({label: b'c' * 32})}
 
     monkeypatch.setattr(provider, '_read', fake_scan)
 

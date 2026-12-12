@@ -50,8 +50,8 @@ fn rgba8_ktx2_round_trips() {
     let image = RgbaImage::new(3, 2, (0..24).collect()).expect("image");
     let levels = rgba8_chain(&image, MipmapMode::Color);
     let file = ktx2::encode_rgba8(&levels, 3, 2).expect("encode");
-    assert_eq!(ktx2::read_rgba8(&file), Some((levels, 3, 2)));
-    assert_eq!(decode_ktx(&file, None), Ok(image));
+    assert_eq!(ktx2::read_rgba8(&file), Ok(Some((levels, 3, 2))));
+    assert_eq!(decode_ktx(&file), Ok(image));
 }
 
 #[test]
@@ -84,5 +84,14 @@ fn numpy_sum_sums_in_numpy_order() {
 
 #[test]
 fn not_ktx_is_reported() {
-    assert_eq!(decode_ktx(b"plain bytes", None), Err(TextureError::NotKtx));
+    assert_eq!(decode_ktx(b"plain bytes"), Err(TextureError::NotKtx));
+}
+
+#[cfg(windows)]
+#[test]
+fn libktx_is_looked_for_beside_this_binary() {
+    let exe_directory = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(std::path::Path::to_path_buf));
+    assert_eq!(super::libktx::module_directory(), exe_directory);
 }

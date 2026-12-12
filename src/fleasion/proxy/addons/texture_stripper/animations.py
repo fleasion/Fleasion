@@ -13,9 +13,11 @@ from pathlib import Path
 from threading import Lock
 from typing import TYPE_CHECKING
 
+from libfleasion.animation import Rig
+
 from fleasion.proxy.http.local_file import strip_roblox_metadata
 from fleasion.utils import APP_CACHE_DIR, format_count, log_buffer
-from fleasion.utils.animation.rig import PLAYER_RIGS, Rig
+from fleasion.utils.animation.rig import PLAYER_RIGS
 lazy from libfleasion import animation
 
 from .boundary import BEST_EFFORT_ERRORS
@@ -54,15 +56,15 @@ def looks_like_animation(head: bytes) -> bool:
 
 def write_rig_converted_animation(data: bytes, out_path: Path, target_rig: Rig) -> None:
     """Write ``data`` retargeted to ``target_rig`` as a KeyframeSequence."""
-    out_path.write_bytes(animation.convert_rig(data, target_rig))
+    animation.convert_rig(data, target_rig, out=out_path)
 
 
 def write_curve_converted_animation(data: bytes, out_path: Path, target_rig: Rig) -> None:
     """Write ``data`` for ``target_rig`` as a CurveAnimation, retargeting it if it moves the other rig."""
-    source_rig = Rig(animation.detect_rig(data))
+    source_rig = animation.detect_rig(data)
     if source_rig not in {Rig.UNKNOWN, target_rig}:
         data = animation.convert_rig(data, target_rig)
-    out_path.write_bytes(animation.to_curves(data))
+    animation.to_curves(data, out=out_path)
 
 
 #
@@ -89,8 +91,7 @@ class AnimationRigs:
             if local_path in self._replacement_rigs:
                 return self._replacement_rigs[local_path]
         try:
-            path = Path(local_path)
-            rig = Rig(animation.detect_rig(strip_roblox_metadata(path, path.read_bytes())))
+            rig = animation.detect_rig(Path(local_path))
         except BEST_EFFORT_ERRORS:
             rig = Rig.UNKNOWN
         with self._lock:
@@ -167,8 +168,8 @@ class AnimationRigs:
             data = read_replacement_bytes(path) if path.exists() else None
             if data is None:
                 continue
-            rig = Rig(animation.detect_rig(data))
-            if rig is Rig.UNKNOWN:
+            rig = animation.detect_rig(data)
+            if rig == Rig.UNKNOWN:
                 continue
             with self._lock:
                 self._replacement_rigs[local_path] = rig
