@@ -20,11 +20,11 @@ TRIANGLE = 'v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0.5 0.25\nf 1/1 2 3\n'
 
 def test_csgmdl_v5_quantized_vectors_roundtrip_with_offset_encoding() -> None:
     vertices = [
-        csg.Vertex((0.0, 0.0, 0.0), normal=(1.0, 0.0, 0.0), tangent=(0, 1, 0)),
-        csg.Vertex((1.0, 0.0, 0.0), normal=(0.0, -1.0, 0.0), tangent=(0, 1, 0)),
-        csg.Vertex((0.0, 1.0, 0.0), normal=(0.0, 0.0, 1.0), tangent=(0, 1, 0)),
+        csg.CsgVertex((0.0, 0.0, 0.0), normal=(1.0, 0.0, 0.0), tangent=(0, 1, 0)),
+        csg.CsgVertex((1.0, 0.0, 0.0), normal=(0.0, -1.0, 0.0), tangent=(0, 1, 0)),
+        csg.CsgVertex((0.0, 1.0, 0.0), normal=(0.0, 0.0, 1.0), tangent=(0, 1, 0)),
     ]
-    parsed = csg.Mesh.read(csg.Mesh(vertices, [0, 1, 2]).encode(5)).vertices
+    parsed = csg.CsgMesh.read(csg.CsgMesh(vertices, [0, 1, 2]).encode(5)).vertices
     assert math.isclose(parsed[0].normal[0], 1.0)
     assert math.isclose(parsed[0].normal[1], 0.0, abs_tol=1e-6)
     assert math.isclose(parsed[1].normal[1], -1.0)
@@ -35,16 +35,16 @@ def test_csgmdl_v5_quantized_vectors_roundtrip_with_offset_encoding() -> None:
 
 def test_csgmdl_v4_counted_range_list_is_used_as_submesh_boundaries() -> None:
     vertices = [
-        csg.Vertex((0.0, 0.0, 0.0)),
-        csg.Vertex((1.0, 0.0, 0.0)),
-        csg.Vertex((0.0, 1.0, 0.0)),
-        csg.Vertex((1.0, 1.0, 0.0)),
+        csg.CsgVertex((0.0, 0.0, 0.0)),
+        csg.CsgVertex((1.0, 0.0, 0.0)),
+        csg.CsgVertex((0.0, 1.0, 0.0)),
+        csg.CsgVertex((1.0, 1.0, 0.0)),
     ]
-    encrypted_v2 = csg.Mesh(vertices, [0, 1, 2, 1, 3, 2]).encode(2)
+    encrypted_v2 = csg.CsgMesh(vertices, [0, 1, 2, 1, 3, 2]).encode(2)
     plain = bytearray(csg.xor_buffer(encrypted_v2))
     plain[6:10] = struct.pack('<i', 4)
     plain.extend(struct.pack('<4I', 3, 0, 3, 6))
-    parsed = csg.Mesh.read(csg.xor_buffer(bytes(plain)))
+    parsed = csg.CsgMesh.read(csg.xor_buffer(bytes(plain)))
     assert parsed.version == 4
     assert parsed.indices == [0, 1, 2, 1, 3, 2]
     assert parsed.boundaries == [0, 3, 6]
@@ -52,7 +52,7 @@ def test_csgmdl_v4_counted_range_list_is_used_as_submesh_boundaries() -> None:
 
 def test_solidmodel_conversions_keep_uv_orientation_and_transform_parts(tmp_path: Path) -> None:
     data = csg.from_obj(TRIANGLE, version=5)
-    assert data == csg.Mesh.from_obj(TRIANGLE).encode(5)
+    assert data == csg.CsgMesh.from_obj(TRIANGLE).encode(5)
     document = rbx.Document()
     root = document.create('PartOperationAsset')
     root.set_property('Name', 'Example')

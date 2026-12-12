@@ -46,8 +46,8 @@ def test_invalid_mesh_is_a_value_error() -> None:
 def test_csg_attributes_and_intermediary(version: int) -> None:
     data = csg.from_obj(OBJ, version)
     assert csg.version(data) == version
-    assert csg.Mesh.from_obj(OBJ).encode(version) == data
-    decoded = csg.Mesh.read(data)
+    assert csg.CsgMesh.from_obj(OBJ).encode(version) == data
+    decoded = csg.CsgMesh.read(data)
     assert decoded.version == version
     assert decoded.vertex_count == 3
     assert decoded.face_count == 1
@@ -55,9 +55,9 @@ def test_csg_attributes_and_intermediary(version: int) -> None:
     assert decoded.indices == [0, 1, 2]
     assert b'vt 0.25 0.25' in decoded.to_obj('Model')
     assert b'vt 0.250000 0.750000' in decoded.intermediary()
-    assert csg.Mesh(decoded.vertices, decoded.indices).encode(version) == data
+    assert csg.CsgMesh(decoded.vertices, decoded.indices).encode(version) == data
     with pytest.raises(mesh.MeshError):
-        csg.Mesh.read(data[:24])
+        csg.CsgMesh.read(data[:24])
 
 
 def test_csg_v5_matches_the_original_writer() -> None:
@@ -70,14 +70,14 @@ def test_csg_v5_matches_the_original_writer() -> None:
         '00'
     )
     assert csg.from_obj(OBJ, 5) == expected
-    assert csg.Mesh.read(expected).indices == [0, 1, 2]
+    assert csg.CsgMesh.read(expected).indices == [0, 1, 2]
 
 
 def test_csg_visual_only_drops_physics_submeshes() -> None:
-    source = csg.Mesh.from_obj(OBJ)
-    parts = csg.Mesh(source.vertices, [0, 1, 2, 2, 1, 0], [0, 3, 6])
-    assert csg.Mesh.read(parts.encode(4)).boundaries == [0, 3, 6]
-    visual = csg.Mesh.read(parts.encode(4), visual_only=True)
+    source = csg.CsgMesh.from_obj(OBJ)
+    parts = csg.CsgMesh(source.vertices, [0, 1, 2, 2, 1, 0], [0, 3, 6])
+    assert csg.CsgMesh.read(parts.encode(4)).boundaries == [0, 3, 6]
+    visual = csg.CsgMesh.read(parts.encode(4), visual_only=True)
     assert visual.indices == [0, 1, 2]
     assert visual.boundaries == []
 
@@ -96,8 +96,8 @@ def test_cached_csg_geometry() -> None:
         for instance in rbx.Document.read(asset.data).instances:
             prop = instance.get_property('MeshData')
             if prop and isinstance(prop.value, bytes) and csg.version(prop.value):
-                original = csg.Mesh.read(prop.value)
-                decoded = csg.Mesh.read(original.encode(original.version))
+                original = csg.CsgMesh.read(prop.value)
+                decoded = csg.CsgMesh.read(original.encode(original.version))
                 assert decoded.indices == original.indices, asset
                 assert decoded.boundaries == original.boundaries, asset
                 assert decoded.vertices == original.vertices, asset
@@ -134,7 +134,19 @@ def test_geometry_lays_out_triangle_corners_for_opengl() -> None:
 
 def test_csg_geometry_drops_repeated_corners() -> None:
     blob = csg.from_obj(OBJ, 5)
-    surface = csg.Mesh.read(blob)
+    surface = csg.CsgMesh.read(blob)
     geometry = surface.geometry()
     assert geometry.triangle_count == 1
     assert geometry.vertex_count == len(surface.vertices)
+
+
+@pytest.mark.parametrize('kind', [mesh.Mesh, csg.CsgMesh], ids=lambda kind: kind.__name__)
+def test_both_meshes_satisfy_the_shared_contract(kind: type[mesh.Mesh | csg.CsgMesh]) -> None:
+    source: mesh.TriangleMesh = kind.from_obj(OBJ)
+    assert isinstance(source, mesh.TriangleMesh)
+    assert all(isinstance(vertex, mesh.MeshVertex) for vertex in source.vertices)
+    assert (source.vertex_count, source.face_count) == (3, 1)
+    assert [list(face) for face in source.faces] == [[0, 1, 2]]
+    assert source.geometry().triangle_count == 1
+    assert source.to_obj().startswith(b'# ')
+    assert not isinstance(b'', mesh.TriangleMesh)

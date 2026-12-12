@@ -23,7 +23,7 @@ def solidmodel_geometry(document: rbx.Document) -> mesh.Geometry:
     return surface.geometry()
 
 
-def _visual_mesh(document: rbx.Document) -> tuple[str, csg.Mesh]:
+def _visual_mesh(document: rbx.Document) -> tuple[str, csg.CsgMesh]:
     """Decode a SolidModel's combined surface, logging its size."""
     name, surface = csg.visual_mesh(document)
     log_buffer.log(

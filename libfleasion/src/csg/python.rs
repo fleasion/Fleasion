@@ -6,13 +6,14 @@ use std::path::PathBuf;
 
 use pyo3::prelude::*;
 
-use super::{CsgMesh, Decomposition, Result, Vertex};
+use super::{CsgMesh, CsgVertex, DEFAULT_NAME, Decomposition, Result};
 use crate::mesh::python::bytes_repr;
+use crate::mesh::{Geometry, TriangleMesh};
 use crate::python::PyTextSource;
 use crate::rbx::python::PyDocument;
 
 #[pymethods]
-impl Vertex {
+impl CsgVertex {
     #[new]
     #[allow(clippy::too_many_arguments)]
     #[pyo3(signature = (
@@ -59,7 +60,7 @@ impl Vertex {
 
     fn __repr__(&self) -> String {
         format!(
-            "Vertex(position={:?}, normal={:?}, color={}, extra={}, uv={:?}, studs={:?}, decal={:?}, tangent={:?}, edges={:?})",
+            "CsgVertex(position={:?}, normal={:?}, color={}, extra={}, uv={:?}, studs={:?}, decal={:?}, tangent={:?}, edges={:?})",
             self.position,
             self.normal,
             bytes_repr(&self.color),
@@ -105,7 +106,7 @@ impl Vertex {
 impl CsgMesh {
     #[new]
     #[pyo3(signature = (vertices, indices, boundaries = None))]
-    fn py_new(vertices: Vec<Vertex>, indices: Vec<u32>, boundaries: Option<Vec<u32>>) -> Self {
+    fn py_new(vertices: Vec<CsgVertex>, indices: Vec<u32>, boundaries: Option<Vec<u32>>) -> Self {
         Self {
             vertices,
             indices,
@@ -139,7 +140,7 @@ impl CsgMesh {
 
     /// Vertices in file order
     #[getter]
-    fn get_vertices(&self) -> Vec<Vertex> {
+    fn get_vertices(&self) -> Vec<CsgVertex> {
         self.vertices.clone()
     }
 
@@ -162,16 +163,29 @@ impl CsgMesh {
         self.version
     }
 
+    /// Triangles, three indices into `vertices` each, across every submesh
+    #[getter]
+    fn get_faces(&self) -> Vec<[u32; 3]> {
+        self.faces().to_vec()
+    }
+
     /// How many vertices the mesh has
     #[getter]
     fn get_vertex_count(&self) -> usize {
-        self.vertices.len()
+        TriangleMesh::vertex_count(self)
     }
 
     /// How many triangles the mesh has
     #[getter]
     fn get_face_count(&self) -> usize {
-        self.indices.len() / 3
+        TriangleMesh::face_count(self)
+    }
+
+    /// The mesh's triangles, as flat arrays ready to draw. Triangles that
+    /// repeat a vertex are left out, as they are from `to_obj`
+    #[pyo3(name = "geometry")]
+    fn py_geometry(&self) -> Geometry {
+        TriangleMesh::geometry(self)
     }
 
     /// The mesh as a CSGMDL blob of the given version, from 2 to 5, or
@@ -188,14 +202,14 @@ impl CsgMesh {
 
     /// OBJ for viewing, as one object named `name` with a group per
     /// submesh, or `None` once written to `out`
-    #[pyo3(name = "to_obj", signature = (name, *, out = None))]
+    #[pyo3(name = "to_obj", signature = (name = DEFAULT_NAME, *, out = None))]
     fn py_to_obj(
         &self,
         py: Python<'_>,
         name: &str,
         out: Option<PathBuf>,
     ) -> PyResult<Option<Vec<u8>>> {
-        py.detach(|| crate::python::output(self.to_obj(name)?, out.as_deref()))
+        py.detach(|| crate::python::output(self.to_named_obj(name)?, out.as_deref()))
     }
 
     /// OBJ to edit and import again, with V flipped to point up, or `None`
@@ -207,7 +221,7 @@ impl CsgMesh {
 
     fn __repr__(&self) -> String {
         format!(
-            "<Mesh v{} with {} vertices and {} faces>",
+            "<CsgMesh v{} with {} vertices and {} faces>",
             self.version,
             self.vertices.len(),
             self.indices.len() / 3
@@ -339,7 +353,7 @@ fn xor_buffer(py: Python<'_>, data: &[u8]) -> Vec<u8> {
 pub mod csg {
     #[pymodule_export]
     use super::{
-        CsgMesh, Decomposition, Vertex, child_document, decompose, decompose_to, from_obj,
+        CsgMesh, CsgVertex, Decomposition, child_document, decompose, decompose_to, from_obj,
         has_mesh, intermediary, replace_mesh, version, visual_mesh, xor_buffer,
     };
 }

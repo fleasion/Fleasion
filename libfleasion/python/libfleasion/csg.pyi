@@ -18,9 +18,9 @@ type _Path = str | PathLike[str]
 type _Text = str | bytes | bytearray | PathLike[str]
 
 __all__ = [
+    'CsgMesh',
+    'CsgVertex',
     'Decomposition',
-    'Mesh',
-    'Vertex',
     'child_document',
     'decompose',
     'decompose_to',
@@ -50,7 +50,7 @@ class Decomposition:
         """The material library: a solid grey union, with negative operations in translucent red."""
 
 @final
-class Vertex:
+class CsgVertex:
     """One CSG vertex, with its texture coordinates in Roblox orientation, V pointing down.
 
     Compares equal to another vertex with the same values. Not hashable.
@@ -72,7 +72,7 @@ class Vertex:
     ) -> Self:
         """Create a vertex. Unset fields face up, are opaque white and have a +X tangent."""
     @staticmethod
-    def read(data: bytes) -> Vertex:
+    def read(data: bytes) -> CsgVertex:
         """Read one unmasked v2 to v4 vertex record."""
     @property
     def position(self) -> list[float]:
@@ -122,8 +122,10 @@ class Vertex:
     ]: ...
 
 @final
-class Mesh:
+class CsgMesh:
     """The geometry of a CSG mesh, as vertices and a flat list of zero-based triangle indices.
+
+    Satisfies `libfleasion.mesh.TriangleMesh`, as `libfleasion.mesh.Mesh` does.
 
     Parameters
     ----------
@@ -137,10 +139,10 @@ class Mesh:
     """
 
     def __new__(
-        cls, vertices: list[Vertex], indices: list[int], boundaries: list[int] | None = None
+        cls, vertices: list[CsgVertex], indices: list[int], boundaries: list[int] | None = None
     ) -> Self: ...
     @staticmethod
-    def read(data: bytes, *, visual_only: bool = False) -> Mesh:
+    def read(data: bytes, *, visual_only: bool = False) -> CsgMesh:
         """Read a CSGMDL blob.
 
         Parameters
@@ -157,7 +159,7 @@ class Mesh:
             If the blob is malformed or of an unknown version.
         """
     @staticmethod
-    def from_obj(text: _Text) -> Mesh:
+    def from_obj(text: _Text) -> CsgMesh:
         """Read the geometry in OBJ text or an OBJ file, with a tangent computed for every vertex.
 
         Raises
@@ -166,11 +168,14 @@ class Mesh:
             If a record is malformed or references past the end of a table.
         """
     @property
-    def vertices(self) -> list[Vertex]:
+    def vertices(self) -> list[CsgVertex]:
         """Vertices in file order."""
     @property
     def indices(self) -> list[int]:
-        """Triangles, three indices into `vertices` each."""
+        """Triangles, three indices into `vertices` each, flattened."""
+    @property
+    def faces(self) -> list[list[int]]:
+        """Triangles, three indices into `vertices` each, across every submesh."""
     @property
     def boundaries(self) -> list[int]:
         """Where each submesh starts and ends in `indices`.
@@ -203,15 +208,16 @@ class Mesh:
     @overload
     def encode(self, version: int, *, out: _Path) -> None: ...
     @overload
-    def to_obj(self, name: str, *, out: None = None) -> bytes:
+    def to_obj(self, name: str = ..., *, out: None = None) -> bytes:
         """Write OBJ for viewing, as one object with a group per submesh.
 
-        Texture coordinates stay in Roblox orientation, and triangles with a
-        repeated index are left out. With `out`, the OBJ is written there
-        and None is returned.
+        The object is named `name`, ``CSGMesh`` by default. Texture
+        coordinates stay in Roblox orientation, and triangles with a repeated
+        index are left out. With `out`, the OBJ is written there and None is
+        returned.
         """
     @overload
-    def to_obj(self, name: str, *, out: _Path) -> None: ...
+    def to_obj(self, name: str = ..., *, out: _Path) -> None: ...
     def geometry(self) -> mesh.Geometry:
         """Lay the mesh's triangles out as flat arrays, ready to draw.
 
@@ -262,12 +268,12 @@ def child_document(document: rbx.Document, *, fill_missing: bool = False) -> rbx
         The operations the union was built from, or None if it has none.
     """
 
-def visual_mesh(document: rbx.Document) -> tuple[str, Mesh]:
+def visual_mesh(document: rbx.Document) -> tuple[str, CsgMesh]:
     """Read the visible surface of a SolidModel.
 
     Returns
     -------
-    tuple[str, Mesh]
+    tuple[str, CsgMesh]
         The name of the first named root, or ``CSGMesh``, and the surface.
 
     Raises

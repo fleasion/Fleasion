@@ -1,4 +1,4 @@
-use super::{CsgMesh, Part, Result, Vertex, from_obj, multi_obj, version, xor_buffer};
+use super::{CsgMesh, CsgVertex, Part, Result, from_obj, multi_obj, version, xor_buffer};
 use crate::rbx::{Document, Variant};
 
 const TRIANGLE: &str = "v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nf 1/1 2/2 3/3";
@@ -22,7 +22,7 @@ fn all_versions_preserve_visual_geometry() -> Result<()> {
 #[test]
 fn faces5_large_deltas_wrap_and_compact_unused_positions() -> Result<()> {
     let vertices = (0..150)
-        .map(|x| Vertex {
+        .map(|x| CsgVertex {
             position: [f64::from(x), 0., 0.],
             ..Default::default()
         })

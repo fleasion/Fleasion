@@ -1,7 +1,7 @@
 //! The CSGMDL v5 layout: a separate stream per vertex attribute, then the
 //! triangle indices as variable-width deltas. Only the header is masked
 
-use super::{CsgMesh, Invalid, Reader, Result, Vertex, read_u32s, write_floats};
+use super::{CsgMesh, CsgVertex, Invalid, Reader, Result, read_u32s, write_floats};
 
 /// Reads the body of a v5 blob after its header. Keeps only the visible
 /// surface, the first range the face markers name
@@ -109,10 +109,10 @@ impl<'a> Attributes<'a> {
     /// The vertex at an index into the positions. v5 stores no stud or
     /// decal coordinates, so the studs repeat the texture coordinates and
     /// the decal coordinates are zero
-    fn vertex(&self, index: usize) -> Vertex {
+    fn vertex(&self, index: usize) -> CsgVertex {
         let uv = self.uvs.get(index).copied().unwrap_or_default();
         let normal_id = self.normal_ids.get(index).copied().unwrap_or_default();
-        return Vertex {
+        return CsgVertex {
             position: self.positions[index],
             normal: self.normals.get(index).copied().unwrap_or([0., 1., 0.]),
             color: self
@@ -195,7 +195,7 @@ fn write_directions(out: &mut Vec<u8>, count: u16, directions: impl Iterator<Ite
 
 /// The `NormalId` of a vertex: its own if it has a valid one, or else the
 /// face of a cube its normal points at most
-fn normal_id(vertex: &Vertex) -> u8 {
+fn normal_id(vertex: &CsgVertex) -> u8 {
     if (1..=6).contains(&vertex.extra[0]) {
         return vertex.extra[0];
     }

@@ -5,11 +5,8 @@ use std::fmt::Write;
 
 use glam::{DVec2, DVec3};
 
-#[cfg(feature = "python")]
-use pyo3::prelude::*;
-
-use super::{CsgMesh, Invalid, Mesh, Result, Vertex, validate};
-use crate::mesh::{Corner, Geometry};
+use super::{CsgMesh, CsgVertex, DEFAULT_NAME, Invalid, Mesh, Result, validate};
+use crate::mesh::{MeshVertex, TriangleMesh};
 use crate::source::TextSource;
 
 /// A CFrame: its translation, then the three rows of its rotation matrix
@@ -70,17 +67,37 @@ pub fn multi_obj(parts: &[Part<'_>], mtl: &str) -> Result<Vec<u8>> {
     return Ok(out.into_bytes());
 }
 
-#[cfg_attr(feature = "python", pymethods)]
-impl CsgMesh {
-    /// The mesh's triangles, as flat arrays ready to draw. Triangles that
-    /// repeat a vertex are left out, as they are from [`CsgMesh::to_obj`]
-    pub fn geometry(&self) -> Geometry {
-        let corners = self.vertices.iter().map(|vertex| Corner {
-            position: vertex.position,
-            normal: Some(vertex.normal),
-            color: vertex.color,
-        });
-        return Geometry::from_corners(corners.collect(), self.indices.as_chunks::<3>().0);
+impl MeshVertex for CsgVertex {
+    fn position(&self) -> [f64; 3] {
+        self.position
+    }
+
+    fn normal(&self) -> [f64; 3] {
+        self.normal
+    }
+
+    fn color(&self) -> [u8; 4] {
+        self.color
+    }
+}
+
+impl TriangleMesh for CsgMesh {
+    type Vertex = CsgVertex;
+
+    fn vertices(&self) -> &[CsgVertex] {
+        &self.vertices
+    }
+
+    /// Triangles, three indices into the vertices each, across every
+    /// submesh
+    fn faces(&self) -> &[[u32; 3]] {
+        self.indices.as_chunks::<3>().0
+    }
+
+    /// OBJ for viewing, as one object named `CSGMesh`. See
+    /// [`CsgMesh::to_named_obj`]
+    fn to_obj(&self) -> Result<Vec<u8>> {
+        return self.to_named_obj(DEFAULT_NAME);
     }
 }
 
@@ -92,7 +109,7 @@ impl CsgMesh {
         let mut vertices: Vec<_> = mesh
             .vertices
             .into_iter()
-            .map(|vertex| Vertex {
+            .map(|vertex| CsgVertex {
                 position: vertex.position,
                 normal: vertex.normal,
                 color: vertex.color,
@@ -154,7 +171,7 @@ impl CsgMesh {
     /// OBJ for viewing, as one object named `name` with a group per
     /// submesh. Texture coordinates stay in Roblox orientation, and
     /// triangles with a repeated index are left out
-    pub fn to_obj(&self, name: &str) -> Result<Vec<u8>> {
+    pub fn to_named_obj(&self, name: &str) -> Result<Vec<u8>> {
         let faces = self.indices.as_chunks::<3>().0;
         let kept = faces
             .iter()
@@ -220,7 +237,7 @@ impl CsgMesh {
 
 /// The tangent of a triangle: the direction its texture U increases in, or
 /// +X when its texture coordinates don't span an area
-fn triangle_tangent([a, b, c]: [&Vertex; 3]) -> DVec3 {
+fn triangle_tangent([a, b, c]: [&CsgVertex; 3]) -> DVec3 {
     let uv_ab = DVec2::from(b.uv) - DVec2::from(a.uv);
     let uv_ac = DVec2::from(c.uv) - DVec2::from(a.uv);
     let determinant = uv_ab.perp_dot(uv_ac);

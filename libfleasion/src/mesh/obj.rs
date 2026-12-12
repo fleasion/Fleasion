@@ -197,11 +197,6 @@ impl Mesh {
         return Ok(out);
     }
 
-    /// The mesh as OBJ, with vertex colors on the `v` records
-    pub fn to_obj(&self) -> Vec<u8> {
-        return self.obj(false);
-    }
-
     /// The mesh as OBJ text. `early` writes the format v1 meshes convert
     /// to: full-precision numbers, three texture components and no colors
     pub(super) fn obj(&self, early: bool) -> Vec<u8> {

@@ -8,7 +8,10 @@ use pyo3::prelude::*;
 
 use crate::rbx::{self, Color3uint8, Document, Instance, Variant};
 
-use super::{CsgMesh, Invalid, MATERIALS, Part, Result, Transform, from_obj, multi_obj, version};
+use super::{
+    CsgMesh, DEFAULT_NAME, Invalid, MATERIALS, Part, Result, Transform, from_obj, multi_obj,
+    version,
+};
 use crate::source::TextSource;
 
 /// A SolidModel's operations as OBJ, from [`decompose`], and the material
@@ -63,7 +66,7 @@ pub fn visual_mesh(document: &Document) -> Result<(&str, CsgMesh)> {
     let data = surface(document).ok_or(Invalid("no MeshData found in the document"))?;
     let mut mesh = CsgMesh::read(data)?;
     mesh.retain_visual();
-    let name = document.roots().find_map(name).unwrap_or("CSGMesh");
+    let name = document.roots().find_map(name).unwrap_or(DEFAULT_NAME);
     return Ok((name, mesh));
 }
 

@@ -24,6 +24,7 @@ pub(crate) mod python;
 mod rig;
 #[cfg(test)]
 mod tests;
+mod triangles;
 
 use std::borrow::Cow;
 use std::fmt;
@@ -34,11 +35,11 @@ use pyo3::prelude::*;
 use crate::compression::{self, CompressionError};
 use crate::source::{FileError, Source, TextSource};
 
-pub(crate) use geometry::Corner;
 pub use geometry::Geometry;
 pub use glb::export_glb;
 pub(crate) use obj::write_obj;
 pub use rig::{Bone, Influence, RiggedMesh, is_rigged};
+pub use triangles::{MeshVertex, TriangleMesh};
 
 pub(crate) use MeshError::Invalid;
 pub(crate) type Result<T> = std::result::Result<T, MeshError>;

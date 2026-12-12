@@ -36,6 +36,10 @@ pub use model::{
 pub use obj::{MATERIALS, Part, Transform, multi_obj};
 
 /// The size of the masked header: `CSGMDL`, then a `u32` version
+/// The name a CSG mesh's OBJ object takes when its document names no
+/// part
+pub const DEFAULT_NAME: &str = "CSGMesh";
+
 const HEADER_SIZE: usize = 10;
 
 /// The size of a v2 to v4 vertex record
@@ -62,7 +66,7 @@ const KEY: [u8; 31] = {
     pyclass(module = "libfleasion.csg", frozen, eq, get_all, from_py_object)
 )]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Vertex {
+pub struct CsgVertex {
     /// Position in object space
     pub position: [f64; 3],
     /// Surface normal in object space
@@ -87,14 +91,11 @@ pub struct Vertex {
 
 /// The geometry of a CSG mesh, as vertices and a flat list of zero-based
 /// triangle indices, split into submeshes by `boundaries`
-#[cfg_attr(
-    feature = "python",
-    pyclass(name = "Mesh", module = "libfleasion.csg", frozen)
-)]
+#[cfg_attr(feature = "python", pyclass(module = "libfleasion.csg", frozen))]
 #[derive(Debug, Default)]
 pub struct CsgMesh {
     /// Vertices in file order
-    pub vertices: Vec<Vertex>,
+    pub vertices: Vec<CsgVertex>,
     /// Triangles, three indices into `vertices` each
     pub indices: Vec<u32>,
     /// Where each submesh starts and ends in `indices`, from 0 to the
@@ -134,7 +135,7 @@ pub fn from_obj<'a>(text: impl Into<TextSource<'a>>, version: u32) -> Result<Vec
     return mesh.encode(version);
 }
 
-impl Vertex {
+impl CsgVertex {
     /// Reads one unmasked v2 to v4 vertex record
     pub fn read(data: &[u8]) -> Result<Self> {
         let mut record = Reader(data);
@@ -193,7 +194,7 @@ impl CsgMesh {
             .as_chunks::<VERTEX_SIZE>()
             .0
             .iter()
-            .map(|record| Vertex::read(record))
+            .map(|record| CsgVertex::read(record))
             .collect::<Result<_>>()?;
 
         // The index table, then the submesh boundaries in v3 and v4

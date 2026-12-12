@@ -1,4 +1,4 @@
-use super::{Geometry, Mesh, Result, from_obj, to_obj};
+use super::{Geometry, Mesh, Result, TriangleMesh as _, from_obj, to_obj};
 
 const TRIANGLE: &str = "v 0 0 0 1 0 0\nv 1 0 0\nv 0 1 0\nvt 0.25 0.75\nf 1/1 2 3\n";
 

@@ -4,7 +4,7 @@
 #[cfg(feature = "python")]
 use pyo3::prelude::*;
 
-use super::{Mesh, Result, decode, obj};
+use super::{Result, TriangleMesh as _, decode, obj};
 use crate::source::{Source, TextSource};
 
 /// A mesh as flat arrays of triangle corners, three per triangle, each
@@ -38,7 +38,7 @@ impl Geometry {
         let data = source.into().read()?;
         let data = super::unwrap_mesh(&data)?;
         let (version, body) = decode::split(&data)?;
-        return Ok(Self::from_mesh(&decode::geometry(version, body)?));
+        return Ok(decode::geometry(version, body)?.geometry());
     }
 
     /// The geometry of OBJ text or an OBJ file. Corners without a normal
@@ -55,16 +55,6 @@ impl Geometry {
                 color: vertex.color,
             });
         return Ok(Self::from_corners(corners.collect(), &mesh.faces));
-    }
-
-    /// The geometry of a mesh
-    pub fn from_mesh(mesh: &Mesh) -> Self {
-        let corners = mesh.vertices.iter().map(|vertex| Corner {
-            position: vertex.position,
-            normal: Some(vertex.normal),
-            color: vertex.color,
-        });
-        return Self::from_corners(corners.collect(), &mesh.faces);
     }
 
     /// A white box of `size` centered on the origin, with flat faces
@@ -185,14 +175,6 @@ impl Geometry {
             centroid: [0.; 3],
             ..self.clone()
         };
-    }
-}
-
-#[cfg_attr(feature = "python", pymethods)]
-impl Mesh {
-    /// The mesh's triangles, as flat arrays ready to draw
-    pub fn geometry(&self) -> Geometry {
-        Geometry::from_mesh(self)
     }
 }
 

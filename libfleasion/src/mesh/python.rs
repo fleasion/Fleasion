@@ -9,7 +9,7 @@ use pyo3::prelude::*;
 
 use pyo3::types::PyBytes;
 
-use super::{Bone, Geometry, Influence, Mesh, Result, RiggedMesh, Vertex};
+use super::{Bone, Geometry, Influence, Mesh, Result, RiggedMesh, TriangleMesh, Vertex};
 use crate::python::{PySource, PyTextSource};
 
 create_exception!(
@@ -71,7 +71,25 @@ impl Mesh {
     /// once written to `out`
     #[pyo3(name = "to_obj", signature = (*, out = None))]
     fn py_to_obj(&self, py: Python<'_>, out: Option<PathBuf>) -> PyResult<Option<Vec<u8>>> {
-        py.detach(|| crate::python::output(self.to_obj(), out.as_deref()))
+        py.detach(|| crate::python::output(TriangleMesh::to_obj(self)?, out.as_deref()))
+    }
+
+    /// How many vertices the mesh has
+    #[getter]
+    fn get_vertex_count(&self) -> usize {
+        TriangleMesh::vertex_count(self)
+    }
+
+    /// How many triangles the mesh has
+    #[getter]
+    fn get_face_count(&self) -> usize {
+        TriangleMesh::face_count(self)
+    }
+
+    /// The mesh's triangles, as flat arrays ready to draw
+    #[pyo3(name = "geometry")]
+    fn py_geometry(&self) -> Geometry {
+        TriangleMesh::geometry(self)
     }
 
     fn __repr__(&self) -> String {
@@ -260,6 +278,14 @@ pub mod mesh {
 
     #[pymodule_init]
     fn init(module: &Bound<'_, PyModule>) -> PyResult<()> {
-        module.add("MeshError", module.py().get_type::<super::MeshError>())
+        let py = module.py();
+        module.add("MeshError", py.get_type::<super::MeshError>())?;
+
+        // The protocols are typing constructs, so they are declared in Python
+        let protocols = py.import("libfleasion._mesh_protocols")?;
+        for name in ["MeshVertex", "TriangleMesh"] {
+            module.add(name, protocols.getattr(name)?)?;
+        }
+        return Ok(());
     }
 }

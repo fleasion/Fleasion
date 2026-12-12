@@ -14,6 +14,8 @@ matching ``OSError``, such as ``FileNotFoundError``, except in `is_mesh` and
 from os import PathLike
 from typing import ClassVar, final, overload
 
+from ._mesh_protocols import MeshVertex as MeshVertex, TriangleMesh as TriangleMesh
+
 type _Path = str | PathLike[str]
 type _Source = bytes | bytearray | PathLike[str]
 type _Text = str | bytes | bytearray | PathLike[str]
@@ -24,7 +26,9 @@ __all__ = [
     'Influence',
     'Mesh',
     'MeshError',
+    'MeshVertex',
     'RiggedMesh',
+    'TriangleMesh',
     'Vertex',
     'export_glb',
     'from_obj',
@@ -67,7 +71,10 @@ class Vertex:
 
 @final
 class Mesh:
-    """The highest level of detail of a mesh, as vertices and zero-based triangles indexing them."""
+    """The highest level of detail of a mesh, as vertices and zero-based triangles indexing them.
+
+    Satisfies `TriangleMesh`, as `libfleasion.csg.CsgMesh` does.
+    """
 
     @property
     def vertices(self) -> list[Vertex]:
@@ -75,6 +82,12 @@ class Mesh:
     @property
     def faces(self) -> list[list[int]]:
         """Triangles as three indices into `vertices`."""
+    @property
+    def vertex_count(self) -> int:
+        """How many vertices the mesh has."""
+    @property
+    def face_count(self) -> int:
+        """How many triangles the mesh has."""
     @staticmethod
     def read(source: _Source) -> Mesh:
         """Read the highest level of detail of a FileMesh.
