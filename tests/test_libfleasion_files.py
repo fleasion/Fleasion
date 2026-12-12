@@ -11,7 +11,7 @@ from compression import zstd
 from typing import TYPE_CHECKING
 
 import pytest
-from libfleasion import animation, csg, mesh, rbx, texture
+from libfleasion import animation, asset, csg, mesh, rbx, texture
 
 from libfleasion.animation import Rig
 
@@ -87,7 +87,7 @@ def test_documents_and_csg_meshes_are_read_from_wrapped_files(tmp_path: Path) ->
     data = _solid_model().to_rbxm()
 
     for path in _write_each(tmp_path, data):
-        assert rbx.classify(path) == rbx.DocumentKind.RBXM, path.name
+        assert asset.classify(path) is asset.AssetKind.RBXM, path.name
         assert csg.has_mesh(rbx.Document.read(path)), path.name
 
     document = rbx.Document.read(tmp_path / 'metadata_zstd')
@@ -99,7 +99,7 @@ def test_documents_and_csg_meshes_are_read_from_wrapped_files(tmp_path: Path) ->
     blob = csg.obj_to_csgmdl(obj, 3)
     assert csg.version(blob) == 3
     assert document.to_rbxmx(out=tmp_path / 'model.rbxmx') is None
-    assert rbx.classify(tmp_path / 'model.rbxmx') == rbx.DocumentKind.RBXMX
+    assert asset.classify(tmp_path / 'model.rbxmx') is asset.AssetKind.RBXMX
 
 
 def test_animations_convert_from_file_to_file(tmp_path: Path) -> None:
@@ -151,7 +151,7 @@ def test_checks_answer_no_for_missing_files(tmp_path: Path) -> None:
     missing = tmp_path / 'missing.bin'
     assert not mesh.is_mesh(missing)
     assert not mesh.is_rigged(missing)
-    assert rbx.classify(missing) is None
+    assert asset.classify(missing) is asset.AssetKind.UNKNOWN
     assert animation.detect_rig(missing) == Rig.UNKNOWN
 
 

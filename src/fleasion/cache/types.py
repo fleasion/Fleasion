@@ -15,7 +15,8 @@ class AssetEntry(TypedDict):
     hash: str
     cached_at: str
     metadata: dict[str, object]
-    detected_type: NotRequired[str]
+    content: NotRequired[str]
+    """What the payload holds in place of the type, as an ``AssetContent`` value."""
     raw_size: NotRequired[int]
 
 

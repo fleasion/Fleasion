@@ -10,7 +10,7 @@ from __future__ import annotations
 import gzip
 
 import pytest
-from libfleasion import animation, rbx
+from libfleasion import animation, asset, rbx
 
 from libfleasion.animation import Rig
 
@@ -53,7 +53,7 @@ def test_rigs_are_an_enum_with_plain_names() -> None:
 
 def test_retargeting_takes_a_rig_and_returns_xml() -> None:
     converted = animation.convert_rig(_sequence(['Torso', 'Left Arm'], [0.0]), Rig.R15)
-    assert rbx.classify(converted) == rbx.DocumentKind.RBXMX
+    assert asset.classify(converted) is asset.AssetKind.RBXMX
     assert animation.detect_rig(converted) == Rig.R15
     with pytest.raises(animation.AnimationError, match='R6 or R15'):
         animation.convert_rig(converted, Rig.UNKNOWN)

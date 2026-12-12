@@ -27,17 +27,11 @@ from PySide6.QtWidgets import (
 )
 lazy from libfleasion.animation import Rig
 
-from fleasion.config.manager import (
-    ANIMATION_TYPE_KEYS,
-    ASSET_TYPE_KEYS,
-    ASSET_TYPE_NAMES,
-    TEXTUREPACK_TYPE_KEY,
-    VIRTUAL_ANIMATION_KEYS,
-    replacement_rule_claims,
-)
+from fleasion.config.manager import VIRTUAL_ANIMATION_KEYS, replacement_rule_claims
 from fleasion.config.types import ReplacementMode as Mode
 from fleasion.localization import tr
 from fleasion.utils.animation.rig import VIRTUAL_ANIMATION_RIGS
+from fleasion.utils.roblox.asset_types import ANIMATION_TYPES, AssetType
 from fleasion.widgets.state_motion import HOVER, level
 from fleasion.widgets.text import tone_color
 
@@ -150,10 +144,10 @@ def _request_scope(key: str) -> _RequestScope | None:
     """
     if key in VIRTUAL_ANIMATION_KEYS:
         rig = VIRTUAL_ANIMATION_RIGS[key]
-        return _RequestScope(asset_types=ANIMATION_TYPE_KEYS, animation_rigs=frozenset({rig}))
+        return _RequestScope(asset_types=ANIMATION_TYPES, animation_rigs=frozenset({rig}))
     if key.isdigit():
         value = int(key)
-        if value in ASSET_TYPE_KEYS:
+        if value in AssetType:
             return _RequestScope(asset_types=frozenset({value}))
         return _RequestScope(asset_id=value)
     prefix, sep, suffix = key.partition(':')
@@ -165,7 +159,7 @@ def _request_scope(key: str) -> _RequestScope | None:
         and suffix == str(int(suffix))
         and (not prefix.isdigit() or prefix == str(int(prefix)))
     ):
-        texturepack_types = frozenset({TEXTUREPACK_TYPE_KEY})
+        texturepack_types = frozenset({AssetType.TexturePack})
         if prefix == 'TexturePack':
             return _RequestScope(asset_types=texturepack_types, texpack_slot=int(suffix))
         if prefix.isdigit():
@@ -173,6 +167,12 @@ def _request_scope(key: str) -> _RequestScope | None:
                 asset_id=int(prefix), asset_types=texturepack_types, texpack_slot=int(suffix)
             )
     return None
+
+
+def _key_label(key: str) -> str:
+    """A rule key as a conflict names it: an asset type by its name, anything else as it is."""
+    asset_type = AssetType.of(int(key)) if key.isdigit() else None
+    return key if asset_type is None else asset_type.name
 
 
 def find_conflicts(source: RuleSource) -> list[Conflict]:
@@ -227,17 +227,8 @@ def find_conflicts(source: RuleSource) -> list[Conflict]:
         found = [*claims[left], *claims[right]]
         if len({claim.config for claim in found}) <= 1:
             continue
-        left_label = (
-            ASSET_TYPE_NAMES.get(int(left), left).title()
-            if left.isdigit() and int(left) in ASSET_TYPE_KEYS
-            else left
-        )
-        right_label = (
-            ASSET_TYPE_NAMES.get(int(right), right).title()
-            if right.isdigit() and int(right) in ASSET_TYPE_KEYS
-            else right
-        )
-        conflicts.append(Conflict(f'{left_label} / {right_label}', found, potential=True))
+        label = f'{_key_label(left)} / {_key_label(right)}'
+        conflicts.append(Conflict(label, found, potential=True))
 
     conflicts.sort(key=lambda conflict: (conflict.winner.config, conflict.asset))
     return conflicts

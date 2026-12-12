@@ -340,10 +340,10 @@ def test_conflict_overlap_follows_possible_proxy_request(
 
 
 def test_animated_proxy_type_ids_use_shared_matching_constraints() -> None:
-    from fleasion.config.manager import ANIMATION_TYPE_KEYS
     from fleasion.proxy.addons.texture_stripper import entries
+    from fleasion.utils.roblox.asset_types import ANIMATION_TYPES
 
-    assert all(entries.is_animation({'assetTypeId': type_id}) for type_id in ANIMATION_TYPE_KEYS)
+    assert all(entries.is_animation({'assetTypeId': type_id}) for type_id in ANIMATION_TYPES)
     assert not entries.is_animation({'assetTypeId': 1})
 
 

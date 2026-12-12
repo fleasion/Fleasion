@@ -4,9 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Final
 
-from fleasion.config.manager import ANIMATION_TYPE_KEYS
-from fleasion.proxy.assets.texpack_slots import TEXTUREPACK_TYPE_ID
-from fleasion.utils.roblox.asset_types import ASSET_TYPE_IDS_BY_NAME
+from fleasion.utils.roblox.asset_types import ANIMATION_TYPES, AssetType
 
 if TYPE_CHECKING:
     from fleasion.proxy.assets.texpack_slots import AssetKey
@@ -15,7 +13,7 @@ if TYPE_CHECKING:
 SOLIDMODEL_TYPE_ID: Final = 39
 
 _SOLIDMODEL: Final = frozenset({SOLIDMODEL_TYPE_ID})
-_TEXTUREPACK: Final = frozenset({TEXTUREPACK_TYPE_ID})
+_TEXTUREPACK: Final = frozenset({AssetType.TexturePack})
 
 
 def type_id(entry: JsonObject) -> AssetKey | None:
@@ -23,7 +21,7 @@ def type_id(entry: JsonObject) -> AssetKey | None:
     value = entry.get('assetTypeId')
     if isinstance(value, int | str) and not isinstance(value, bool) and value:
         return value
-    return ASSET_TYPE_IDS_BY_NAME.get(str(entry.get('assetType', '')).lower())
+    return AssetType.from_name(str(entry.get('assetType', '')))
 
 
 def type_keys(entry: JsonObject) -> list[AssetKey]:
@@ -35,7 +33,7 @@ def type_keys(entry: JsonObject) -> list[AssetKey]:
     name = entry.get('assetType')
     if isinstance(name, int | str) and not isinstance(name, bool) and name:
         keys.append(name)
-        mapped = ASSET_TYPE_IDS_BY_NAME.get(str(name).lower())
+        mapped = AssetType.from_name(str(name))
         if mapped is not None:
             keys.append(mapped)
     return keys
@@ -46,11 +44,11 @@ def _has_type(entry: JsonObject, type_ids: frozenset[int]) -> bool:
     value = entry.get('assetTypeId')
     if isinstance(value, int) and value in type_ids:
         return True
-    return ASSET_TYPE_IDS_BY_NAME.get(str(entry.get('assetType', '')).lower()) in type_ids
+    return AssetType.from_name(str(entry.get('assetType', ''))) in type_ids
 
 
 def is_animation(entry: JsonObject) -> bool:
-    return _has_type(entry, ANIMATION_TYPE_KEYS)
+    return _has_type(entry, ANIMATION_TYPES)
 
 
 def is_solidmodel(entry: JsonObject) -> bool:

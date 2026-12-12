@@ -15,7 +15,7 @@ libfleasion directly:
 | `cache/tools/rgba_ktx2.py` | `libfleasion.texture`: `rgba8_ktx2`, `rgba8_mip_chain`, `encode_rgba8_ktx2`, `read_rgba8_ktx2_levels` |
 | `cache/tools/orm_compositor.py` | `libfleasion.texture`: `composite_orm`, `decode_image`, `orm_mip_chain` |
 | `cache/tools/solidmodel_converter/rbxm/` | `libfleasion.rbx`: `Document.read`, `to_rbxm`, `to_rbxmx` |
-| `cache/roblox_document.py` | `libfleasion.rbx`: `classify`, `Document.read` (the RBXMX reader) |
+| `cache/roblox_document.py` | `libfleasion.asset.classify`, which tells places from models, and `libfleasion.rbx.convert` |
 | `cache/mesh_processing.py` | `libfleasion.mesh`: `is_mesh`, `to_obj`, `Mesh` |
 | `cache/mesh_rig.py` | `libfleasion.mesh`: `is_rigged`, `RiggedMesh`, `export_glb` |
 | `cache/tools/solidmodel_converter/obj_to_mesh.py` | `libfleasion.mesh` for OBJ import and FileMesh v2 output |

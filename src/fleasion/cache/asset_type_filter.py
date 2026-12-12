@@ -15,38 +15,105 @@ from PySide6.QtWidgets import (
 )
 
 from fleasion.localization import tr
+from fleasion.utils.roblox.asset_types import AssetType
 from fleasion.widgets.menu_items import sync_widget_menu_surface
 from fleasion.widgets.scrolling_menu import ScrollingMenu
 from fleasion.widgets.text import style_text
 
-type AssetType = int | str
+from .asset_content import AssetContent
+
+type TypeFilter = int | str
+"""An asset type ID, or the name of a virtual type such as ``R6Animation`` or ``Json``."""
+
+_JSON = AssetContent.JSON.type_name or ''
+"""The filter for assets whose payload is JSON."""
 
 
-_CATEGORY_TYPES: dict[str, list[AssetType]] = {
-    'models_3d': [4, 10, 39, 40, 32, 17, 79, 75],
-    'images_textures': [1, 13, 63, 21, 22, 18],
-    'audio_video': [3, 62, 33],
+_CATEGORY_TYPES: dict[str, list[TypeFilter]] = {
+    'models_3d': [
+        AssetType.Mesh,
+        AssetType.Model,
+        AssetType.SolidModel,
+        AssetType.MeshPart,
+        AssetType.Package,
+        AssetType.Head,
+        AssetType.DynamicHead,
+        AssetType.MeshHiddenSurfaceRemoval,
+    ],
+    'images_textures': [
+        AssetType.Image,
+        AssetType.Decal,
+        AssetType.TexturePack,
+        AssetType.Badge,
+        AssetType.GroupEmblem,
+        AssetType.Face,
+    ],
+    'audio_video': [AssetType.Audio, AssetType.Video, AssetType.YouTubeVideo],
     'animations': [
-        24,
+        AssetType.Animation,
         'R6Animation',
         'R15Animation',
         'NonPlayerAnimation',
-        48,
-        49,
-        50,
-        51,
-        52,
-        53,
-        54,
-        55,
-        56,
-        61,
-        78,
+        AssetType.ClimbAnimation,
+        AssetType.DeathAnimation,
+        AssetType.FallAnimation,
+        AssetType.IdleAnimation,
+        AssetType.JumpAnimation,
+        AssetType.RunAnimation,
+        AssetType.SwimAnimation,
+        AssetType.WalkAnimation,
+        AssetType.PoseAnimation,
+        AssetType.EmoteAnimation,
+        AssetType.MoodAnimation,
     ],
-    'avatar_parts': [16, 25, 26, 27, 28, 29, 30, 31],
-    'clothing': [2, 11, 12, 8, 19],
-    'accessories': [41, 42, 43, 44, 45, 46, 47, 57, 58, 64, 65, 66, 67, 68, 69, 70, 71, 72, 76, 77],
-    'scripts_data': [5, 6, 7, 37, 38, 80, 59, 74, 73, 35, 34, 9, 'Json'],
+    'avatar_parts': [
+        AssetType.Avatar,
+        AssetType.Arms,
+        AssetType.Legs,
+        AssetType.Torso,
+        AssetType.RightArm,
+        AssetType.LeftArm,
+        AssetType.LeftLeg,
+        AssetType.RightLeg,
+    ],
+    'clothing': [AssetType.TShirt, AssetType.Shirt, AssetType.Pants, AssetType.Hat, AssetType.Gear],
+    'accessories': [
+        AssetType.HairAccessory,
+        AssetType.FaceAccessory,
+        AssetType.NeckAccessory,
+        AssetType.ShoulderAccessory,
+        AssetType.FrontAccessory,
+        AssetType.BackAccessory,
+        AssetType.WaistAccessory,
+        AssetType.EarAccessory,
+        AssetType.EyeAccessory,
+        AssetType.TShirtAccessory,
+        AssetType.ShirtAccessory,
+        AssetType.PantsAccessory,
+        AssetType.JacketAccessory,
+        AssetType.SweaterAccessory,
+        AssetType.ShortsAccessory,
+        AssetType.LeftShoeAccessory,
+        AssetType.RightShoeAccessory,
+        AssetType.DressSkirtAccessory,
+        AssetType.EyebrowAccessory,
+        AssetType.EyelashAccessory,
+    ],
+    'scripts_data': [
+        AssetType.Lua,
+        AssetType.HTML,
+        AssetType.Text,
+        AssetType.Code,
+        AssetType.Plugin,
+        AssetType.CodeSnippet,
+        AssetType.LocalizationTableManifest,
+        AssetType.FontFace,
+        AssetType.FontFamily,
+        AssetType.App,
+        AssetType.GamePass,
+        AssetType.Place,
+        _JSON,
+    ],
 }
 
 
@@ -63,90 +130,90 @@ def _category_label(category: str) -> str:
     }[category]
 
 
-def asset_type_display_name(type_id: AssetType) -> str:
+def asset_type_display_name(type_id: TypeFilter) -> str:
     if type_id == 'R6Animation':
         return tr('asset_filter.type.r6_animation')
     if type_id == 'R15Animation':
         return tr('asset_filter.type.r15_animation')
     if type_id == 'NonPlayerAnimation':
         return tr('asset_filter.type.non_player_animation')
-    if type_id == 'Json':
+    if type_id == _JSON:
         return tr('asset_filter.type.json')
-    labels: dict[AssetType, str] = {
-        1: tr('asset_filter.type.1'),
-        2: tr('asset_filter.type.2'),
-        3: tr('asset_filter.type.3'),
-        4: tr('asset_filter.type.4'),
-        5: tr('asset_filter.type.5'),
-        6: tr('asset_filter.type.6'),
-        7: tr('asset_filter.type.7'),
-        8: tr('asset_filter.type.8'),
-        9: tr('asset_filter.type.9'),
-        10: tr('asset_filter.type.10'),
-        11: tr('asset_filter.type.11'),
-        12: tr('asset_filter.type.12'),
-        13: tr('asset_filter.type.13'),
-        16: tr('asset_filter.type.16'),
-        17: tr('asset_filter.type.17'),
-        18: tr('asset_filter.type.18'),
-        19: tr('asset_filter.type.19'),
-        21: tr('asset_filter.type.21'),
-        22: tr('asset_filter.type.22'),
-        24: tr('asset_filter.type.24'),
-        25: tr('asset_filter.type.25'),
-        26: tr('asset_filter.type.26'),
-        27: tr('asset_filter.type.27'),
-        28: tr('asset_filter.type.28'),
-        29: tr('asset_filter.type.29'),
-        30: tr('asset_filter.type.30'),
-        31: tr('asset_filter.type.31'),
-        32: tr('asset_filter.type.32'),
-        33: tr('asset_filter.type.33'),
-        34: tr('asset_filter.type.34'),
-        35: tr('asset_filter.type.35'),
-        37: tr('asset_filter.type.37'),
-        38: tr('asset_filter.type.38'),
-        39: tr('asset_filter.type.39'),
-        40: tr('asset_filter.type.40'),
-        41: tr('asset_filter.type.41'),
-        42: tr('asset_filter.type.42'),
-        43: tr('asset_filter.type.43'),
-        44: tr('asset_filter.type.44'),
-        45: tr('asset_filter.type.45'),
-        46: tr('asset_filter.type.46'),
-        47: tr('asset_filter.type.47'),
-        48: tr('asset_filter.type.48'),
-        49: tr('asset_filter.type.49'),
-        50: tr('asset_filter.type.50'),
-        51: tr('asset_filter.type.51'),
-        52: tr('asset_filter.type.52'),
-        53: tr('asset_filter.type.53'),
-        54: tr('asset_filter.type.54'),
-        55: tr('asset_filter.type.55'),
-        56: tr('asset_filter.type.56'),
-        57: tr('asset_filter.type.57'),
-        58: tr('asset_filter.type.58'),
-        59: tr('asset_filter.type.59'),
-        61: tr('asset_filter.type.61'),
-        62: tr('asset_filter.type.62'),
-        63: tr('asset_filter.type.63'),
-        64: tr('asset_filter.type.64'),
-        65: tr('asset_filter.type.65'),
-        66: tr('asset_filter.type.66'),
-        67: tr('asset_filter.type.67'),
-        68: tr('asset_filter.type.68'),
-        69: tr('asset_filter.type.69'),
-        70: tr('asset_filter.type.70'),
-        71: tr('asset_filter.type.71'),
-        72: tr('asset_filter.type.72'),
-        73: tr('asset_filter.type.73'),
-        74: tr('asset_filter.type.74'),
-        75: tr('asset_filter.type.75'),
-        76: tr('asset_filter.type.76'),
-        77: tr('asset_filter.type.77'),
-        78: tr('asset_filter.type.78'),
-        79: tr('asset_filter.type.79'),
-        80: tr('asset_filter.type.80'),
+    labels: dict[TypeFilter, str] = {
+        AssetType.Image: tr('asset_filter.type.1'),
+        AssetType.TShirt: tr('asset_filter.type.2'),
+        AssetType.Audio: tr('asset_filter.type.3'),
+        AssetType.Mesh: tr('asset_filter.type.4'),
+        AssetType.Lua: tr('asset_filter.type.5'),
+        AssetType.HTML: tr('asset_filter.type.6'),
+        AssetType.Text: tr('asset_filter.type.7'),
+        AssetType.Hat: tr('asset_filter.type.8'),
+        AssetType.Place: tr('asset_filter.type.9'),
+        AssetType.Model: tr('asset_filter.type.10'),
+        AssetType.Shirt: tr('asset_filter.type.11'),
+        AssetType.Pants: tr('asset_filter.type.12'),
+        AssetType.Decal: tr('asset_filter.type.13'),
+        AssetType.Avatar: tr('asset_filter.type.16'),
+        AssetType.Head: tr('asset_filter.type.17'),
+        AssetType.Face: tr('asset_filter.type.18'),
+        AssetType.Gear: tr('asset_filter.type.19'),
+        AssetType.Badge: tr('asset_filter.type.21'),
+        AssetType.GroupEmblem: tr('asset_filter.type.22'),
+        AssetType.Animation: tr('asset_filter.type.24'),
+        AssetType.Arms: tr('asset_filter.type.25'),
+        AssetType.Legs: tr('asset_filter.type.26'),
+        AssetType.Torso: tr('asset_filter.type.27'),
+        AssetType.RightArm: tr('asset_filter.type.28'),
+        AssetType.LeftArm: tr('asset_filter.type.29'),
+        AssetType.LeftLeg: tr('asset_filter.type.30'),
+        AssetType.RightLeg: tr('asset_filter.type.31'),
+        AssetType.Package: tr('asset_filter.type.32'),
+        AssetType.YouTubeVideo: tr('asset_filter.type.33'),
+        AssetType.GamePass: tr('asset_filter.type.34'),
+        AssetType.App: tr('asset_filter.type.35'),
+        AssetType.Code: tr('asset_filter.type.37'),
+        AssetType.Plugin: tr('asset_filter.type.38'),
+        AssetType.SolidModel: tr('asset_filter.type.39'),
+        AssetType.MeshPart: tr('asset_filter.type.40'),
+        AssetType.HairAccessory: tr('asset_filter.type.41'),
+        AssetType.FaceAccessory: tr('asset_filter.type.42'),
+        AssetType.NeckAccessory: tr('asset_filter.type.43'),
+        AssetType.ShoulderAccessory: tr('asset_filter.type.44'),
+        AssetType.FrontAccessory: tr('asset_filter.type.45'),
+        AssetType.BackAccessory: tr('asset_filter.type.46'),
+        AssetType.WaistAccessory: tr('asset_filter.type.47'),
+        AssetType.ClimbAnimation: tr('asset_filter.type.48'),
+        AssetType.DeathAnimation: tr('asset_filter.type.49'),
+        AssetType.FallAnimation: tr('asset_filter.type.50'),
+        AssetType.IdleAnimation: tr('asset_filter.type.51'),
+        AssetType.JumpAnimation: tr('asset_filter.type.52'),
+        AssetType.RunAnimation: tr('asset_filter.type.53'),
+        AssetType.SwimAnimation: tr('asset_filter.type.54'),
+        AssetType.WalkAnimation: tr('asset_filter.type.55'),
+        AssetType.PoseAnimation: tr('asset_filter.type.56'),
+        AssetType.EarAccessory: tr('asset_filter.type.57'),
+        AssetType.EyeAccessory: tr('asset_filter.type.58'),
+        AssetType.LocalizationTableManifest: tr('asset_filter.type.59'),
+        AssetType.EmoteAnimation: tr('asset_filter.type.61'),
+        AssetType.Video: tr('asset_filter.type.62'),
+        AssetType.TexturePack: tr('asset_filter.type.63'),
+        AssetType.TShirtAccessory: tr('asset_filter.type.64'),
+        AssetType.ShirtAccessory: tr('asset_filter.type.65'),
+        AssetType.PantsAccessory: tr('asset_filter.type.66'),
+        AssetType.JacketAccessory: tr('asset_filter.type.67'),
+        AssetType.SweaterAccessory: tr('asset_filter.type.68'),
+        AssetType.ShortsAccessory: tr('asset_filter.type.69'),
+        AssetType.LeftShoeAccessory: tr('asset_filter.type.70'),
+        AssetType.RightShoeAccessory: tr('asset_filter.type.71'),
+        AssetType.DressSkirtAccessory: tr('asset_filter.type.72'),
+        AssetType.FontFamily: tr('asset_filter.type.73'),
+        AssetType.FontFace: tr('asset_filter.type.74'),
+        AssetType.MeshHiddenSurfaceRemoval: tr('asset_filter.type.75'),
+        AssetType.EyebrowAccessory: tr('asset_filter.type.76'),
+        AssetType.EyelashAccessory: tr('asset_filter.type.77'),
+        AssetType.MoodAnimation: tr('asset_filter.type.78'),
+        AssetType.DynamicHead: tr('asset_filter.type.79'),
+        AssetType.CodeSnippet: tr('asset_filter.type.80'),
     }
     return labels.get(type_id, str(type_id))
 
@@ -157,12 +224,12 @@ class CategoryFilterPopup(ScrollingMenu):
     def __init__(
         self,
         parent: QWidget | None = None,
-        active_filters: set[AssetType] | None = None,
+        active_filters: set[TypeFilter] | None = None,
     ) -> None:
         super().__init__(parent, horizontal_scroll=True)
         self.scroll_area.setObjectName('FilterScrollArea')
 
-        self.active_filters: set[AssetType] = set(active_filters) if active_filters else set()
+        self.active_filters: set[TypeFilter] = set(active_filters) if active_filters else set()
         self._updating = False
 
         self.container = QWidget()
@@ -174,11 +241,11 @@ class CategoryFilterPopup(ScrollingMenu):
         grid.setHorizontalSpacing(4)
         grid.setVerticalSpacing(4)
 
-        self.categories: dict[str, list[AssetType]] = {
+        self.categories: dict[str, list[TypeFilter]] = {
             key: list(type_ids) for key, type_ids in _CATEGORY_TYPES.items()
         }
 
-        self.checkboxes: dict[AssetType, QCheckBox] = {}
+        self.checkboxes: dict[TypeFilter, QCheckBox] = {}
         self.category_checkboxes: dict[str, QCheckBox] = {}
 
         col = 0
@@ -213,7 +280,7 @@ class CategoryFilterPopup(ScrollingMenu):
             )
             vbox.addWidget(line)
 
-            cat_types: list[AssetType] = []
+            cat_types: list[TypeFilter] = []
             for tid in type_ids:
                 name = asset_type_display_name(tid)
                 elided = fm.elidedText(name, Qt.TextElideMode.ElideRight, 130)
@@ -227,7 +294,7 @@ class CategoryFilterPopup(ScrollingMenu):
 
             def toggle_category(
                 _checked: bool = False,
-                category_types: list[AssetType] = cat_types,
+                category_types: list[TypeFilter] = cat_types,
                 category_name: str = cat_name,
             ) -> None:
                 self._on_category_clicked(category_types, category_name)
@@ -238,7 +305,7 @@ class CategoryFilterPopup(ScrollingMenu):
 
                 def toggle_type(
                     checked: bool = False,
-                    type_id: AssetType = tid,
+                    type_id: TypeFilter = tid,
                     category_name: str = cat_name,
                 ) -> None:
                     self._on_type_clicked(type_id, category_name, checked)
@@ -272,9 +339,9 @@ class CategoryFilterPopup(ScrollingMenu):
     def _sync_surface(self) -> None:
         sync_widget_menu_surface(self, self.container, checkbox_padding='1px')
 
-    def set_active_filters(self, active_filters: set[AssetType] | None) -> None:
+    def set_active_filters(self, active_filters: set[TypeFilter] | None) -> None:
         """Update the popup checks without rebuilding the widget."""
-        self.active_filters: set[AssetType] = set(active_filters) if active_filters else set()
+        self.active_filters: set[TypeFilter] = set(active_filters) if active_filters else set()
         self._updating = True
         for tid, cb in self.checkboxes.items():
             with QSignalBlocker(cb):
@@ -283,7 +350,7 @@ class CategoryFilterPopup(ScrollingMenu):
             self._update_category_state(cat_name)
         self._updating = False
 
-    def _on_category_clicked(self, type_ids: list[AssetType], cat_name: str) -> None:
+    def _on_category_clicked(self, type_ids: list[TypeFilter], cat_name: str) -> None:
         if self._updating:
             return
         self._updating = True
@@ -308,7 +375,7 @@ class CategoryFilterPopup(ScrollingMenu):
         self._updating = False
         self.filters_changed.emit(self.active_filters)
 
-    def _on_type_clicked(self, tid: AssetType, cat_name: str, checked: bool) -> None:
+    def _on_type_clicked(self, tid: TypeFilter, cat_name: str, checked: bool) -> None:
         if self._updating:
             return
         self._updating = True

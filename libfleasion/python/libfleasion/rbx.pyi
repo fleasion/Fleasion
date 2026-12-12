@@ -24,6 +24,7 @@ from collections.abc import Sequence
 from typing import ClassVar, Self, final, overload
 
 from ._types import Path as _Path, Source as _Source
+from .asset import AssetKind
 
 __all__ = [
     'Axes',
@@ -36,7 +37,6 @@ __all__ = [
     'Content',
     'CustomPhysicalProperties',
     'Document',
-    'DocumentKind',
     'EnumValue',
     'Faces',
     'Font',
@@ -59,7 +59,7 @@ __all__ = [
     'Vector2int16',
     'Vector3',
     'Vector3int16',
-    'classify',
+    'convert',
     'strip_prefix',
 ]
 
@@ -67,22 +67,6 @@ class RbxError(ValueError):
     """A Roblox document is malformed, or a change does not fit it."""
 
 # Enums
-
-class DocumentKind(enum.Enum):
-    """What kind of Roblox document some data is.
-
-    Each value is the kind's usual extension, such as ``'rbxm'``, which
-    ``str()`` also gives.
-    """
-
-    RBXM = 'rbxm'
-    """A binary model."""
-
-    RBXMX = 'rbxmx'
-    """An XML model."""
-
-    RBXL = 'rbxl'
-    """A place, binary or XML: a document holding a DataModel."""
 
 class Format(enum.Enum):
     """A property value's type.
@@ -192,6 +176,22 @@ class Format(enum.Enum):
 
     Content = 'Content'
     """An asset or instance a property points at: `Content`."""
+
+    @property
+    def default(self) -> Value:
+        """The value a property of the format holds when nothing set it.
+
+        It is what an instance without the property stores for it, such as
+        ``0`` for `Int32`, ``Vector3()`` for `Vector3` or ``None`` for `Ref`.
+        """
+    @staticmethod
+    def from_name(name: str) -> Format | None:
+        """The format a type name stands for, in any case, or None.
+
+        The name is the format's own, such as ``'Vector3'``, or the tag XML
+        documents write it with, such as ``'CoordinateFrame'`` or ``'token'``.
+        Surrounding whitespace is ignored.
+        """
 
 # Vectors and colors
 
@@ -550,6 +550,15 @@ class UniqueId:
         """Random bits telling apart IDs made at once on different machines."""
     def __eq__(self, other: object, /) -> bool: ...
     def __getnewargs__(self) -> tuple[int, int, int]: ...
+    def to_hex(self) -> str:
+        """The ID as XML documents write it, as 32 hexadecimal digits.
+
+        The random bits come first, rotated left by one, then the time and
+        the index.
+        """
+    @staticmethod
+    def from_hex(text: str) -> UniqueId | None:
+        """An ID from the text `to_hex` gives, dashes allowed, or None when it is not 32 hexadecimal digits."""
 
 # Frames
 
@@ -799,6 +808,9 @@ class Content:
     def referent(self) -> int | None:
         """The instance's referent, if the content points at one."""
     @property
+    def is_object(self) -> bool:
+        """Whether the content points at an instance, in the document or outside it."""
+    @property
     def external(self) -> bool:
         """Whether the instance pointed at is outside the document."""
     def __eq__(self, other: object, /) -> bool: ...
@@ -912,6 +924,9 @@ class Document:
     def to_rbxmx(self, *, out: _Path) -> None: ...
     def __len__(self) -> int: ...
     @property
+    def is_place(self) -> bool:
+        """Whether the document is a place rather than a model: whether it holds a service, such as Workspace, or a DataModel."""
+    @property
     def roots(self) -> list[Instance]:
         """The instances without a parent, in the order they were added."""
     @property
@@ -1012,17 +1027,35 @@ def strip_prefix(data: bytes) -> bytes:
         the data itself if it has no marker or already starts with markup.
     """
 
-def classify(source: _Source) -> DocumentKind | None:
-    """Tell what kind of Roblox document some data or a file is.
+@overload
+def convert(source: _Source, to: AssetKind) -> bytes: ...
+@overload
+def convert(source: _Source, to: AssetKind, *, out: _Path) -> None: ...
+def convert(source: _Source, to: AssetKind, *, out: _Path | None = None) -> bytes | None:
+    """Write a document as another document kind, binary or XML.
 
-    Telling a place from a model needs the whole document, and sometimes
-    decoding it. To ask only whether data is a binary or XML document, use
-    `libfleasion.asset.classify`, which reads just its start.
+    The kind only chooses the encoding: a model can't be written as a place,
+    nor a place as a model. A payload already in that encoding is returned
+    as it is, unwrapped but not rewritten. Releases the GIL.
+
+    Parameters
+    ----------
+    source
+        The document, as data or a path, as Roblox delivers it.
+    to
+        One of `AssetKind.RBXM`, `AssetKind.RBXMX`, `AssetKind.RBXL` and
+        `AssetKind.RBXLX`.
+    out
+        Write the document here instead of returning it.
 
     Returns
     -------
-    DocumentKind | None
-        A binary model, an XML model, a place in either format, or None when
-        the data is not a Roblox document holding an instance, or the path
-        can't be read.
+    bytes | None
+        The document, or None once written to `out`.
+
+    Raises
+    ------
+    RbxError
+        If the data is no document, `to` is no document kind, or a model
+        would become a place or a place a model.
     """

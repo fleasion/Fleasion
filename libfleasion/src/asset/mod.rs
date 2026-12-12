@@ -10,8 +10,10 @@
 //!
 //! [`classify`] looks at the payload: it reads only the start of a file and
 //! removes a CDN metadata header and a Zstandard or gzip wrapper from that,
-//! so it costs the same for any size of file. [`sniff`] looks at the bytes as
-//! they are. Neither ever fails: what can't be read or recognized is
+//! so it costs the same for any size of file, except for a Roblox document:
+//! telling a place from a model reads on, through the chunks of a binary
+//! document up to its instance lists, or through the elements of an XML
+//! one until an instance tells. [`sniff`] looks at the bytes as they are. Neither ever fails: what can't be read or recognized is
 //! [`AssetKind::Unknown`]. With the `python` feature, this is also
 //! `libfleasion.asset`.
 
@@ -51,10 +53,14 @@ pub enum AssetKind {
     Ktx2,
     /// A Roblox FileMesh
     Mesh,
-    /// A binary Roblox model or place
+    /// A binary Roblox model
     Rbxm,
-    /// An XML Roblox model or place
+    /// An XML Roblox model
     Rbxmx,
+    /// A binary Roblox place
+    Rbxl,
+    /// An XML Roblox place
+    Rbxlx,
     /// A TexturePack, naming a material's maps
     TexturePack,
     /// A Wavefront OBJ model
@@ -85,7 +91,7 @@ pub enum AssetKind {
 
 impl AssetKind {
     /// Every kind, the unknown one last
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 24] = [
         Self::Png,
         Self::Jpeg,
         Self::Gif,
@@ -95,6 +101,8 @@ impl AssetKind {
         Self::Mesh,
         Self::Rbxm,
         Self::Rbxmx,
+        Self::Rbxl,
+        Self::Rbxlx,
         Self::TexturePack,
         Self::Obj,
         Self::Ogg,
@@ -122,6 +130,8 @@ impl AssetKind {
             Self::Mesh => "mesh",
             Self::Rbxm => "rbxm",
             Self::Rbxmx => "rbxmx",
+            Self::Rbxl => "rbxl",
+            Self::Rbxlx => "rbxlx",
             Self::TexturePack => "texture_pack",
             Self::Obj => "obj",
             Self::Ogg => "ogg",
@@ -151,6 +161,8 @@ impl AssetKind {
             Self::Mesh => ".mesh",
             Self::Rbxm => ".rbxm",
             Self::Rbxmx => ".rbxmx",
+            Self::Rbxl => ".rbxl",
+            Self::Rbxlx => ".rbxlx",
             Self::TexturePack => ".xml",
             Self::Obj => ".obj",
             Self::Ogg => ".ogg",
@@ -190,29 +202,59 @@ impl AssetKind {
         matches!(self, Self::Ttf | Self::Otf | Self::Ttc)
     }
 
-    /// Whether the kind is a Roblox document, binary or XML
+    /// Whether the kind is a Roblox document: a model or place, binary or
+    /// XML
     pub const fn is_document(self) -> bool {
-        matches!(self, Self::Rbxm | Self::Rbxmx)
+        matches!(self, Self::Rbxm | Self::Rbxmx | Self::Rbxl | Self::Rbxlx)
+    }
+
+    /// Whether the kind is a Roblox place, binary or XML
+    pub const fn is_place(self) -> bool {
+        matches!(self, Self::Rbxl | Self::Rbxlx)
+    }
+
+    /// The place kind in the same encoding, for a model kind, or the kind
+    /// itself
+    const fn as_place(self) -> Self {
+        match self {
+            Self::Rbxm => Self::Rbxl,
+            Self::Rbxmx => Self::Rbxlx,
+            other => other,
+        }
     }
 }
 
 /// The kind of an asset's payload, as Roblox delivers it: the start of the
 /// data, or of a file, after any CDN metadata header and Zstandard or gzip
-/// wrapper. A file that can't be read is [`AssetKind::Unknown`]
+/// wrapper. A file that can't be read is [`AssetKind::Unknown`]. A Roblox
+/// document is read further, to tell a place from a model
 pub fn classify<'a>(source: impl Into<Source<'a>>) -> AssetKind {
-    let Ok(raw) = source.into().read_prefix(RAW_PREFIX_SIZE) else {
+    let source = source.into();
+    let Ok(raw) = source.read_prefix(RAW_PREFIX_SIZE) else {
         return AssetKind::Unknown;
     };
     let payload = crate::compression::unwrap_prefix(&raw, PAYLOAD_PREFIX_SIZE);
 
     // A payload cut short by the prefix may end mid-document
     let complete = payload.len() < PAYLOAD_PREFIX_SIZE && raw.len() < RAW_PREFIX_SIZE;
-    return kind_of(&payload, complete);
+    let kind = kind_of(&payload, complete);
+    if !kind.is_document() {
+        return kind;
+    }
+
+    // Telling a place needs more than the start, unless the start is all
+    let is_place = if complete {
+        crate::rbx::is_place(&mut &payload[..])
+    } else {
+        crate::compression::payload_reader(source)
+            .is_ok_and(|mut reader| crate::rbx::is_place(&mut *reader))
+    };
+    return if is_place { kind.as_place() } else { kind };
 }
 
 /// The kind of some bytes as they are, without removing any wrapper, so
 /// compressed data is [`AssetKind::Gzip`] or [`AssetKind::Zstd`]. Only the
-/// start of the data matters
+/// start of the data matters, except to tell a place from a model
 pub fn sniff(data: &[u8]) -> AssetKind {
     if data.starts_with(&gzip::MAGIC) {
         return AssetKind::Gzip;
@@ -221,7 +263,11 @@ pub fn sniff(data: &[u8]) -> AssetKind {
         return AssetKind::Zstd;
     }
     let prefix = &data[..data.len().min(PAYLOAD_PREFIX_SIZE)];
-    return kind_of(prefix, prefix.len() == data.len());
+    let kind = kind_of(prefix, prefix.len() == data.len());
+    if kind.is_document() && crate::rbx::is_place(&mut &data[..]) {
+        return kind.as_place();
+    }
+    return kind;
 }
 
 /// The kind of a payload's start. `complete` says whether it is the whole

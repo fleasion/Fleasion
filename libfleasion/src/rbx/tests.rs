@@ -7,9 +7,8 @@ use super::variant::{
     NumberSequenceKeypoint, PhysicalProperties, Ray, Rect, SecurityCapabilities, UDim, UDim2,
     UniqueId, Vector2, Vector2int16, Vector3, Vector3int16,
 };
-use super::{
-    Document, DocumentKind, Format, RawChunk, Variant, binary, classify, decode, strip_prefix, xml,
-};
+use super::{Document, Format, RawChunk, Variant, binary, convert, decode, strip_prefix, xml};
+use crate::asset::AssetKind;
 
 /// A value of every format
 fn every_variant(target: i32) -> Vec<Variant> {
@@ -253,19 +252,57 @@ fn unknown_chunks_survive() {
 }
 
 #[test]
-fn classification() {
+fn places_hold_services_or_place_classes() {
     let model = sample();
-    assert_eq!(classify(&binary::encode(&model)), Some(DocumentKind::Rbxm));
-    assert_eq!(classify(&xml::encode(&model)), Some(DocumentKind::Rbxmx));
+    assert!(!model.is_place());
+
+    let mut by_class = Document::new();
+    by_class.insert("Workspace", None).expect("workspace");
+    assert!(by_class.is_place());
+
+    // Binary places mark their services, whatever their class
+    let mut by_service = Document::new();
+    let service = by_service.insert("AssetService", None).expect("service");
+    assert!(!by_service.is_place());
+    by_service.get_mut(service).expect("service").is_service = true;
+    assert!(by_service.is_place());
+    assert!(
+        binary::decode(&binary::encode(&by_service))
+            .expect("decode")
+            .is_place()
+    );
+    assert!(decode(b"plain").is_err());
+}
+
+#[test]
+fn conversion_changes_only_the_encoding() {
+    let model = binary::encode(&sample());
+    let xml_model = convert(&model, AssetKind::Rbxmx).expect("to XML");
+    assert!(xml_model.starts_with(b"<?xml"));
+    assert_eq!(convert(&model, AssetKind::Rbxm).expect("as it is"), model);
+    let back = decode(&convert(&xml_model, AssetKind::Rbxm).expect("back")).expect("decode");
+    assert_eq!(back.len(), sample().len());
+
+    // A kind can't turn a model into a place, nor name a format that is no document
+    assert!(matches!(
+        convert(&model, AssetKind::Rbxl),
+        Err(super::RbxError::Invalid(_))
+    ));
+    assert!(matches!(
+        convert(&model, AssetKind::Png),
+        Err(super::RbxError::Invalid(_))
+    ));
+    assert!(convert(b"plain", AssetKind::Rbxm).is_err());
 
     let mut place = Document::new();
-    place.insert("DataModel", None).expect("datamodel");
-    assert_eq!(classify(&binary::encode(&place)), Some(DocumentKind::Rbxl));
-    assert_eq!(classify(&xml::encode(&place)), Some(DocumentKind::Rbxl));
-
-    assert_eq!(classify(b"<roblox></roblox>"), None);
-    assert_eq!(classify(b"plain"), None);
-    assert!(decode(b"plain").is_err());
+    place.insert("Workspace", None).expect("workspace");
+    let place = xml::encode(&place);
+    assert!(
+        convert(&place, AssetKind::Rbxl)
+            .expect("to binary")
+            .starts_with(binary::MAGIC)
+    );
+    assert!(convert(&place, AssetKind::Rbxm).is_err());
 }
 
 #[test]

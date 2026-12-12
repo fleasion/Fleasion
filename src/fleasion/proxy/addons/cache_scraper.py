@@ -46,7 +46,7 @@ from fleasion.utils.formats.json_types import (
     require_object_dict,
     require_object_list,
 )
-from fleasion.utils.roblox.asset_types import ASSET_TYPE_IDS_BY_NAME
+from fleasion.utils.roblox.creator_types import CreatorType
 lazy from fleasion.utils.roblox import auth as roblox_auth
 lazy from libfleasion import compression, texture
 
@@ -170,12 +170,12 @@ def _int_value(value: object) -> int:
 
 def creator_game_base_paths(creator_id: int, creator_type: int, limit: int) -> list[str]:
     """Return games.roblox.com paths for a creator using a Roblox-supported page size."""
-    if creator_type == 1:
+    if creator_type == CreatorType.User:
         return [
             f'/v2/users/{creator_id}/games?sortOrder=Asc&limit={limit}',
             f'/v2/users/{creator_id}/games?accessFilter=Public&sortOrder=Asc&limit={limit}',
         ]
-    if creator_type == 2:
+    if creator_type == CreatorType.Group:
         return [
             f'/v2/groups/{creator_id}/gamesV2?accessFilter=2&limit={limit}&sortOrder=Asc',
             f'/v2/groups/{creator_id}/gamesV2?accessFilter=1&limit={limit}&sortOrder=Asc',
@@ -302,7 +302,7 @@ class CacheScraper:
         to_copy: list[tuple[AssetId, AssetId, int, str]] = []  # source, dest, type, URL
         # Both supported JSON decoders produce dictionaries with string keys
         texpack_request_slots = request_slot_map(
-            cast('JsonArray', req_items), ASSET_TYPE_IDS_BY_NAME, infer_repeated_assets=True
+            cast('JsonArray', req_items), infer_repeated_assets=True
         )
 
         with self._lock:

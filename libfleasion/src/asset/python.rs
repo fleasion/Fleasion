@@ -50,11 +50,17 @@ impl PyEnum for AssetKind {
             "Whether the kind is a font.",
             Self::is_font,
         )?;
-        return add_property(
+        add_property(
             namespace,
             "is_document",
-            "Whether the kind is a Roblox document, binary or XML.",
+            "Whether the kind is a Roblox document: a model or place, binary or XML.",
             Self::is_document,
+        )?;
+        return add_property(
+            namespace,
+            "is_place",
+            "Whether the kind is a Roblox place, binary or XML.",
+            Self::is_place,
         );
     }
 

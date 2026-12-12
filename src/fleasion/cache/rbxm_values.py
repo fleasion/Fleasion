@@ -1,129 +1,58 @@
-"""Roblox property values as the RBXM preview shows and edits them: text to show, to copy, and to read back."""
+"""Roblox property values as the RBXM preview shows and edits them.
+
+Each format has one `ValueCodec` in `CODECS`, which writes its values as the
+text to show and to copy, and reads edited text back. Codecs read text
+leniently: numbers are found wherever they are, missing ones count as zero,
+and text that can't say more keeps the old value.
+"""
 
 from __future__ import annotations
 
 import base64
 import html
 import re
+from abc import ABC, abstractmethod
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, ClassVar, Final, override
 
 from libfleasion import rbx
 
-FORMAT_NAMES: dict[str, rbx.Format] = {
-    **{str(fmt).lower(): fmt for fmt in rbx.Format},
-    'protectedstring': rbx.Format.String,
-    'int': rbx.Format.Int32,
-    'float': rbx.Format.Float32,
-    'double': rbx.Format.Float64,
-    'brick_color': rbx.Format.BrickColor,
-    'cframe_matrix': rbx.Format.CFrame,
-    'cframe_quat': rbx.Format.CFrame,
-    'coordinateframe': rbx.Format.CFrame,
-    'token': rbx.Format.Enum,
-    'number_sequence': rbx.Format.NumberSequence,
-    'color_sequence': rbx.Format.ColorSequence,
-    'number_range': rbx.Format.NumberRange,
-    'rect2d': rbx.Format.Rect,
-    'physical_properties': rbx.Format.PhysicalProperties,
-    'shared_string': rbx.Format.SharedString,
-    'optional_cframe': rbx.Format.OptionalCFrame,
-    'optionalcoordinateframe': rbx.Format.OptionalCFrame,
-    'unique_id': rbx.Format.UniqueId,
-    'security_capabilities': rbx.Format.SecurityCapabilities,
-}
-"""The format each type name the preview accepts stands for, lowercased: rbx's own names, the old Python names and the XML tag names."""
-
-UNEDITABLE_FORMATS = frozenset(
-    {
-        rbx.Format.BinaryString,
-        rbx.Format.SharedString,
-        rbx.Format.Bytecode,
-        rbx.Format.NumberSequence,
-        rbx.Format.ColorSequence,
-    }
-)
-"""Formats whose values can't be edited as text."""
-
-_BYTES_FORMATS = frozenset({rbx.Format.BinaryString, rbx.Format.SharedString, rbx.Format.Bytecode})
-"""Formats whose values are bytes."""
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterable, Mapping, Sequence
 
 _FACE_NAMES = ('Right', 'Top', 'Back', 'Left', 'Bottom', 'Front')
 _AXIS_NAMES = ('X', 'Y', 'Z')
 _EMPTY_WORDS = frozenset({'', 'none', 'null', '-1'})
+_TRUE_WORDS = frozenset({'1', 'true', 'yes', 'on'})
 _NUMBER = re.compile(r'[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?')
-_U64 = (1 << 64) - 1
+_WORD_SEPARATORS = re.compile(r'[,;|\s]+')
+
+_INT16 = (-(1 << 15), (1 << 15) - 1)
+_INT32 = (-(1 << 31), (1 << 31) - 1)
+_INT64 = (-(1 << 63), (1 << 63) - 1)
+_U8 = (0, 255)
+_U16 = (0, (1 << 16) - 1)
+_U64_MASK = (1 << 64) - 1
+
+_SHOWN_LIMIT = 500
+"""How many characters of a value the properties table shows."""
 
 
-def format_for_type_name(type_name: str) -> rbx.Format | None:
-    """Find the format a type name stands for, in any case, or None if it names none."""
-    return FORMAT_NAMES.get(type_name.strip().lower())
+@dataclass(frozen=True, slots=True)
+class ValueText:
+    """A value as the properties table shows it."""
+
+    shown: str
+    """The text in the cell, cut short when long."""
+
+    tooltip: str
+    """More of the value, or empty when the cell shows all of it."""
+
+    copied: str
+    """The text Copy puts on the clipboard."""
 
 
-def default_value(fmt: rbx.Format) -> rbx.Value:  # ruff: ignore[too-many-return-statements] - one case per format
-    """Make the value a new property of a format starts with."""
-    match fmt:
-        case rbx.Format.String:
-            return ''
-        case rbx.Format.BinaryString | rbx.Format.SharedString | rbx.Format.Bytecode:
-            return b''
-        case rbx.Format.Bool:
-            return False
-        case rbx.Format.Int32 | rbx.Format.Int64:
-            return 0
-        case rbx.Format.Float32 | rbx.Format.Float64:
-            return 0.0
-        case rbx.Format.Ref | rbx.Format.OptionalCFrame:
-            return None
-        case rbx.Format.UDim:
-            return rbx.UDim()
-        case rbx.Format.UDim2:
-            return rbx.UDim2()
-        case rbx.Format.Ray:
-            return rbx.Ray()
-        case rbx.Format.Faces:
-            return rbx.Faces()
-        case rbx.Format.Axes:
-            return rbx.Axes()
-        case rbx.Format.BrickColor:
-            return rbx.BrickColor(194)
-        case rbx.Format.Color3:
-            return rbx.Color3()
-        case rbx.Format.Color3uint8:
-            return rbx.Color3uint8()
-        case rbx.Format.Vector2:
-            return rbx.Vector2()
-        case rbx.Format.Vector3:
-            return rbx.Vector3()
-        case rbx.Format.Vector2int16:
-            return rbx.Vector2int16()
-        case rbx.Format.Vector3int16:
-            return rbx.Vector3int16()
-        case rbx.Format.CFrame:
-            return rbx.CFrame()
-        case rbx.Format.Enum:
-            return rbx.EnumValue(0)
-        case rbx.Format.NumberSequence:
-            return rbx.NumberSequence([])
-        case rbx.Format.ColorSequence:
-            return rbx.ColorSequence([])
-        case rbx.Format.NumberRange:
-            return rbx.NumberRange(0.0, 1.0)
-        case rbx.Format.Rect:
-            return rbx.Rect()
-        case rbx.Format.PhysicalProperties:
-            return rbx.PhysicalProperties()
-        case rbx.Format.UniqueId:
-            return rbx.UniqueId(0, 0, 0)
-        case rbx.Format.Font:
-            return rbx.Font('')
-        case rbx.Format.SecurityCapabilities:
-            return rbx.SecurityCapabilities()
-        case rbx.Format.Content:
-            return rbx.Content.none()
-        case _:
-            return ''
-
-
-# Text to show
+# Text helpers
 
 
 def compact(text: str, limit: int) -> str:
@@ -145,153 +74,35 @@ def _number(value: float) -> str:
     return f'{value:.6g}'
 
 
-def _numbers(*values: float) -> str:
+def _numbers(values: Iterable[float]) -> str:
     return ', '.join(_number(value) for value in values)
 
 
-def _bits_names(bits: int, names: tuple[str, ...]) -> str:
-    return ', '.join(name for index, name in enumerate(names) if bits & (1 << index))
-
-
-def _unique_id_hex(unique_id: rbx.UniqueId) -> str:
-    # XML stores the random bits rotated left by one
-    random = ((unique_id.random << 1) | (unique_id.random >> 63)) & _U64
-    return f'{random:016x}{unique_id.time:08x}{unique_id.index:08x}'
-
-
-def bytes_text(value: bytes) -> tuple[str, str]:
-    """Describe bytes by size, any text they hold and their start in base64, with a hex tooltip."""
-    if not value:
-        return '<empty>', ''
-    text_preview = ''
-    try:
-        decoded = value.decode('utf-8')
-        if decoded and all(ch.isprintable() or ch.isspace() for ch in decoded[:200]):
-            text_preview = ' | text: ' + compact(decoded, 120)
-    except UnicodeDecodeError:
-        pass
-    b64 = base64.b64encode(value[:48]).decode('ascii')
-    return f'<{len(value)} bytes>{text_preview} | base64: {b64}', f'hex: {value[:32].hex(" ")}'
-
-
-def value_text(value: rbx.Value) -> str:  # ruff: ignore[too-many-return-statements] - one case per value class
-    """Write a value as the text the preview shows and edits."""
-    match value:
-        case None:
-            return ''
-        case bool():
-            return 'True' if value else 'False'
-        case int() | float():
-            return _number(value)
-        case str():
-            return value
-        case bytes():
-            return bytes_text(value)[0]
-        case rbx.Vector2() | rbx.Vector2int16():
-            return _numbers(value.x, value.y)
-        case rbx.Vector3() | rbx.Vector3int16():
-            return _numbers(value.x, value.y, value.z)
-        case rbx.Color3() | rbx.Color3uint8():
-            return _numbers(value.r, value.g, value.b)
-        case rbx.UDim():
-            return _numbers(value.scale, value.offset)
-        case rbx.UDim2():
-            return _numbers(value.x.scale, value.x.offset, value.y.scale, value.y.offset)
-        case rbx.Ray():
-            origin, direction = value.origin, value.direction
-            return _numbers(origin.x, origin.y, origin.z, direction.x, direction.y, direction.z)
-        case rbx.Rect():
-            return _numbers(value.min.x, value.min.y, value.max.x, value.max.y)
-        case rbx.NumberRange():
-            return _numbers(value.min, value.max)
-        case rbx.CFrame():
-            return _numbers(*value.components())
-        case rbx.Faces():
-            return _bits_names(value.bits, _FACE_NAMES)
-        case rbx.Axes():
-            return _bits_names(value.bits, _AXIS_NAMES)
-        case rbx.BrickColor():
-            return str(value.number)
-        case rbx.EnumValue():
-            return str(value.value)
-        case rbx.SecurityCapabilities():
-            return str(value.bits)
-        case rbx.UniqueId():
-            return _unique_id_hex(value)
-        case rbx.Font():
-            return f'{value.family}, {value.weight}, {value.style}, {value.cached_face_id}'
-        case rbx.PhysicalProperties():
-            custom = value.custom
-            if custom is None:
-                return 'Default'
-            numbers = [
-                custom.density,
-                custom.friction,
-                custom.elasticity,
-                custom.friction_weight,
-                custom.elasticity_weight,
-            ]
-            if custom.acoustic_absorption is not None:
-                numbers.append(custom.acoustic_absorption)
-            return _numbers(*numbers)
-        case rbx.Content():
-            if value.uri is not None:
-                return value.uri
-            if value.source_type == 2:
-                prefix = 'external ' if value.external else ''
-                return f'{prefix}{"None" if value.referent is None else value.referent}'
-            return ''
-        case rbx.NumberSequence():
-            return ', '.join(
-                f'{_number(key.time)}: {_number(key.value)}' for key in value.keypoints
-            )
-        case rbx.ColorSequence():
-            return ', '.join(
-                f'{_number(key.time)}: ({_numbers(key.color.r, key.color.g, key.color.b)})'
-                for key in value.keypoints
-            )
-    return str(value)
-
-
-def copy_text(value: rbx.Value) -> str:
-    """Write a value as the text Copy puts on the clipboard: bytes as their text, or else as base64."""
-    if isinstance(value, bytes):
-        try:
-            decoded = value.decode('utf-8')
-        except UnicodeDecodeError:
-            decoded = ''
-        if decoded and all(ch.isprintable() or ch.isspace() for ch in decoded):
-            return html.unescape(decoded)
-        return base64.b64encode(value).decode('ascii')
-    return html.unescape(value_text(value))
-
-
-# Text to read back
+def _found(text: str) -> list[float]:
+    """Every number in the text, in order."""
+    return [float(match.group(0)) for match in _NUMBER.finditer(text)]
 
 
 def _floats(text: str, count: int) -> list[float]:
-    numbers = [float(match.group(0)) for match in _NUMBER.finditer(text)]
-    return (numbers + [0.0] * count)[:count]
+    """The first `count` numbers in the text, with zeros for the missing ones."""
+    return (_found(text) + [0.0] * count)[:count]
 
 
-def _ints(text: str, count: int, low: int, high: int) -> list[int]:
-    return [min(max(round(number), low), high) for number in _floats(text, count)]
+def _clamp(number: int, bounds: tuple[int, int]) -> int:
+    low, high = bounds
+    return min(max(number, low), high)
+
+
+def _rounded(numbers: Iterable[float], bounds: tuple[int, int]) -> list[int]:
+    return [_clamp(round(number), bounds) for number in numbers]
 
 
 def _integer(text: str) -> int:
+    """The text as an integer in any base Python writes, or its first number rounded."""
     try:
         return int(text.strip(), 0)
     except ValueError:
-        numbers = _floats(text, 1)
-        return round(numbers[0])
-
-
-def _bits(text: str, names: tuple[str, ...]) -> int:
-    words = [word.strip().lower() for word in re.split(r'[,;|\s]+', text) if word.strip()]
-    if len(words) == 1 and words[0].isdigit():
-        return int(words[0])
-    lowered = [name.lower() for name in names]
-    return sum(1 << lowered.index(word) for word in set(words) if word in lowered)
+        return round(_floats(text, 1)[0])
 
 
 def _referent(text: str) -> int | None:
@@ -301,142 +112,447 @@ def _referent(text: str) -> int | None:
     return _integer(text)
 
 
-def _cframe(text: str, old: rbx.Value) -> rbx.CFrame:
-    base = old if isinstance(old, rbx.CFrame) else rbx.CFrame()
-    numbers = [float(match.group(0)) for match in _NUMBER.finditer(text)]
-    if len(numbers) >= 12:
-        return rbx.CFrame.from_components(numbers[:12])
-    if len(numbers) >= 3:
-        return rbx.CFrame(rbx.Vector3(*numbers[:3]), base.orientation)
-    return base
-
-
-def _unique_id(text: str, old: rbx.Value) -> rbx.Value:
-    digits = text.strip().replace('-', '')
+def _printable(data: bytes, limit: int | None = None) -> str | None:
+    """The bytes as text, if they are UTF-8 and printable up to `limit` characters."""
     try:
-        xml_random = int(digits[:16], 16)
-        time, index = int(digits[16:24], 16), int(digits[24:32], 16)
-    except ValueError:
+        decoded = data.decode('utf-8')
+    except UnicodeDecodeError:
+        return None
+    head = decoded if limit is None else decoded[:limit]
+    if decoded and all(ch.isprintable() or ch.isspace() for ch in head):
+        return decoded
+    return None
+
+
+# Codecs
+
+
+class ValueCodec(ABC):
+    """How one format's values are shown, copied and read back from edited text."""
+
+    editable: ClassVar[bool] = True
+    """Whether values of the format can be edited as text."""
+
+    @abstractmethod
+    def show(self, value: rbx.Value) -> str:
+        """Write a value as the text the preview shows and edits."""
+
+    def parse(self, text: str, old: rbx.Value) -> rbx.Value:  # ruff: ignore[unused-method-argument] - `text` is read by every editable codec
+        """Read edited text back as a value, keeping `old` where the text can't say more."""
         return old
-    if len(digits) != 32:
-        return old
-    random = (xml_random >> 1) | ((xml_random & 1) << 63)
-    return rbx.UniqueId(index, time, random)
+
+    def copy(self, value: rbx.Value) -> str:
+        """Write a value as the text Copy puts on the clipboard."""
+        return html.unescape(self.show(value))
+
+    def describe(self, value: rbx.Value) -> ValueText:
+        """Show a value in the properties table, cut short with the rest in a tooltip."""
+        text = self.show(value)
+        shown = compact(text, _SHOWN_LIMIT)
+        tooltip = text if len(text) > len(shown) else ''
+        return ValueText(shown, tooltip, self.copy(value))
 
 
-def _font(text: str) -> rbx.Font:
-    parts = [part.strip() for part in text.split(',')]
-    parts += [''] * (4 - len(parts))
-    weight = _integer(parts[1]) if parts[1] else 400
-    style = _integer(parts[2]) if parts[2] else 0
-    return rbx.Font(parts[0], weight, style, parts[3])
+class _Text(ValueCodec):
+    """Text, shown and edited as it is."""
+
+    @override
+    def show(self, value: rbx.Value) -> str:
+        return value if isinstance(value, str) else str(value)
+
+    @override
+    def parse(self, text: str, old: rbx.Value) -> rbx.Value:
+        return text
 
 
-def _physical_properties(text: str) -> rbx.PhysicalProperties:
-    numbers = [float(match.group(0)) for match in _NUMBER.finditer(text)]
-    if len(numbers) < 5:
-        return rbx.PhysicalProperties()
-    density, friction, elasticity, friction_weight, elasticity_weight = numbers[:5]
-    custom = rbx.CustomPhysicalProperties(
-        density,
-        friction,
-        elasticity,
-        friction_weight,
-        elasticity_weight,
-        numbers[5] if len(numbers) > 5 else None,
-    )
-    return rbx.PhysicalProperties(custom)
+class _Bytes(ValueCodec):
+    """Bytes, shown by size, any text they hold and their start in base64, with a hex tooltip."""
+
+    editable = False
+
+    @override
+    def show(self, value: rbx.Value) -> str:
+        if not isinstance(value, bytes):
+            return str(value)
+        if not value:
+            return '<empty>'
+        text = _printable(value, 200)
+        text_preview = '' if text is None else ' | text: ' + compact(text, 120)
+        b64 = base64.b64encode(value[:48]).decode('ascii')
+        return f'<{len(value)} bytes>{text_preview} | base64: {b64}'
+
+    @override
+    def copy(self, value: rbx.Value) -> str:
+        """The text the bytes hold, or else the bytes in base64."""
+        if not isinstance(value, bytes):
+            return str(value)
+        text = _printable(value)
+        if text is not None:
+            return html.unescape(text)
+        return base64.b64encode(value).decode('ascii')
+
+    @override
+    def describe(self, value: rbx.Value) -> ValueText:
+        tooltip = f'hex: {value[:32].hex(" ")}' if isinstance(value, bytes) and value else ''
+        return ValueText(self.show(value), tooltip, self.copy(value))
 
 
-def _content(text: str, old: rbx.Value) -> rbx.Content:
-    text = text.strip()
-    if not text:
-        return rbx.Content.none()
-    external = text.lower().startswith('external ')
-    target = text.removeprefix('external ').strip() if external else text
-    was_object = isinstance(old, rbx.Content) and old.source_type == 2
-    if was_object and (target.lower() in _EMPTY_WORDS or target.lstrip('-').isdigit()):
-        return rbx.Content.from_object(_referent(target), external=external)
-    return rbx.Content.from_uri(text)
+class _Bool(ValueCodec):
+    @override
+    def show(self, value: rbx.Value) -> str:
+        return 'True' if value else 'False'
+
+    @override
+    def parse(self, text: str, old: rbx.Value) -> rbx.Value:
+        return text.strip().lower() in _TRUE_WORDS
 
 
-def parse_value(text: str, fmt: rbx.Format, old: rbx.Value) -> rbx.Value:  # ruff: ignore[too-many-return-statements] - one case per format
-    """Read edited text back as a value of a format, keeping `old` where the text can't say more."""
-    if fmt in UNEDITABLE_FORMATS:
-        return old
-    match fmt:
-        case rbx.Format.String:
-            return text
-        case rbx.Format.Bool:
-            return text.strip().lower() in {'1', 'true', 'yes', 'on'}
-        case rbx.Format.Int32:
-            return min(max(_integer(text), -(1 << 31)), (1 << 31) - 1)
-        case rbx.Format.Int64:
-            return min(max(_integer(text), -(1 << 63)), (1 << 63) - 1)
-        case rbx.Format.Float32 | rbx.Format.Float64:
-            return _floats(text, 1)[0]
-        case rbx.Format.Ref:
-            return _referent(text)
-        case rbx.Format.Enum:
-            return rbx.EnumValue(max(_integer(text), 0))
-        case rbx.Format.BrickColor:
-            return rbx.BrickColor(max(_integer(text), 0))
-        case rbx.Format.SecurityCapabilities:
-            return rbx.SecurityCapabilities(_integer(text) & _U64)
-        case rbx.Format.Vector2:
-            return rbx.Vector2(*_floats(text, 2))
-        case rbx.Format.Vector3:
-            return rbx.Vector3(*_floats(text, 3))
-        case rbx.Format.Vector2int16:
-            return rbx.Vector2int16(*_ints(text, 2, -(1 << 15), (1 << 15) - 1))
-        case rbx.Format.Vector3int16:
-            return rbx.Vector3int16(*_ints(text, 3, -(1 << 15), (1 << 15) - 1))
-        case rbx.Format.Color3:
-            return rbx.Color3(*_floats(text, 3))
-        case rbx.Format.Color3uint8:
-            return rbx.Color3uint8(*_ints(text, 3, 0, 255))
-        case rbx.Format.UDim:
-            scale, offset = _floats(text, 2)
-            return rbx.UDim(scale, round(offset))
-        case rbx.Format.UDim2:
-            x_scale, x_offset, y_scale, y_offset = _floats(text, 4)
-            return rbx.UDim2(rbx.UDim(x_scale, round(x_offset)), rbx.UDim(y_scale, round(y_offset)))
-        case rbx.Format.Ray:
-            values = _floats(text, 6)
-            return rbx.Ray(rbx.Vector3(*values[:3]), rbx.Vector3(*values[3:]))
-        case rbx.Format.Rect:
-            values = _floats(text, 4)
-            return rbx.Rect(rbx.Vector2(*values[:2]), rbx.Vector2(*values[2:]))
-        case rbx.Format.NumberRange:
-            found = [float(match.group(0)) for match in _NUMBER.finditer(text)]
-            low = found[0] if found else 0.0
-            return rbx.NumberRange(low, found[1] if len(found) > 1 else low)
-        case rbx.Format.CFrame:
-            return _cframe(text, old)
-        case rbx.Format.OptionalCFrame:
-            return None if text.strip().lower() in _EMPTY_WORDS else _cframe(text, old)
-        case rbx.Format.Faces:
-            return rbx.Faces(_bits(text, _FACE_NAMES) & 0x3F)
-        case rbx.Format.Axes:
-            return rbx.Axes(_bits(text, _AXIS_NAMES) & 0x7)
-        case rbx.Format.UniqueId:
-            return _unique_id(text, old)
-        case rbx.Format.Font:
-            return _font(text)
-        case rbx.Format.PhysicalProperties:
-            return _physical_properties(text)
-        case rbx.Format.Content:
-            return _content(text, old)
-        case _:
-            return old
+class _Float(ValueCodec):
+    @override
+    def show(self, value: rbx.Value) -> str:
+        return _number(value) if isinstance(value, int | float) else str(value)
+
+    @override
+    def parse(self, text: str, old: rbx.Value) -> rbx.Value:
+        return _floats(text, 1)[0]
 
 
-def convert_value(value: rbx.Value, fmt: rbx.Format) -> rbx.Value:
-    """Carry a value over to another format: through its text, or between text and bytes as UTF-8."""
-    if fmt in _BYTES_FORMATS:
+class _Integer[V](ValueCodec):
+    """A value that is one integer, such as an Int32 or a BrickColor's number."""
+
+    def __init__(self, kind: type[V], read: Callable[[V], int], build: Callable[[int], V]) -> None:
+        self._kind = kind
+        self._read = read
+        self._build = build
+
+    @override
+    def show(self, value: rbx.Value) -> str:
+        return str(self._read(value)) if isinstance(value, self._kind) else str(value)
+
+    @override
+    def parse(self, text: str, old: rbx.Value) -> rbx.Value:
+        return self._build(_integer(text))  # pyright: ignore[reportReturnType] - every V is a value class
+
+
+class _Components[V](ValueCodec):
+    """A value written as a list of numbers, such as a vector, a color or a UDim2."""
+
+    def __init__(
+        self,
+        kind: type[V],
+        count: int,
+        read: Callable[[V], Sequence[float]],
+        build: Callable[[list[float]], V],
+    ) -> None:
+        self._kind = kind
+        self._count = count
+        self._read = read
+        self._build = build
+
+    @override
+    def show(self, value: rbx.Value) -> str:
+        return _numbers(self._read(value)) if isinstance(value, self._kind) else str(value)
+
+    @override
+    def parse(self, text: str, old: rbx.Value) -> rbx.Value:
+        return self._build(_floats(text, self._count))  # pyright: ignore[reportReturnType] - every V is a value class
+
+
+class _Bits[V](ValueCodec):
+    """A set of named flags, such as Faces or Axes, written as their names."""
+
+    def __init__(
+        self,
+        kind: type[V],
+        names: tuple[str, ...],
+        read: Callable[[V], int],
+        build: Callable[[int], V],
+    ) -> None:
+        self._kind = kind
+        self._names = names
+        self._read = read
+        self._build = build
+
+    @override
+    def show(self, value: rbx.Value) -> str:
+        if not isinstance(value, self._kind):
+            return str(value)
+        bits = self._read(value)
+        return ', '.join(name for index, name in enumerate(self._names) if bits & (1 << index))
+
+    @override
+    def parse(self, text: str, old: rbx.Value) -> rbx.Value:
+        words = [word.lower() for word in _WORD_SEPARATORS.split(text) if word]
+        if len(words) == 1 and words[0].isdigit():
+            bits = int(words[0])
+        else:
+            lowered = [name.lower() for name in self._names]
+            bits = sum(1 << lowered.index(word) for word in set(words) if word in lowered)
+        return self._build(bits & ((1 << len(self._names)) - 1))  # pyright: ignore[reportReturnType] - every V is a value class
+
+
+class _Ref(ValueCodec):
+    @override
+    def show(self, value: rbx.Value) -> str:
+        return '' if value is None else str(value)
+
+    @override
+    def parse(self, text: str, old: rbx.Value) -> rbx.Value:
+        return _referent(text)
+
+
+class _CFrame(ValueCodec):
+    """A CFrame as its twelve components, or with `optional`, an OptionalCFrame that may be none."""
+
+    def __init__(self, *, optional: bool) -> None:
+        self._optional = optional
+
+    @override
+    def show(self, value: rbx.Value) -> str:
+        if value is None:
+            return ''
+        return _numbers(value.components()) if isinstance(value, rbx.CFrame) else str(value)
+
+    @override
+    def parse(self, text: str, old: rbx.Value) -> rbx.Value:
+        if self._optional and text.strip().lower() in _EMPTY_WORDS:
+            return None
+
+        # Three numbers move the frame and keep its rotation
+        base = old if isinstance(old, rbx.CFrame) else rbx.CFrame()
+        numbers = _found(text)
+        if len(numbers) >= 12:
+            return rbx.CFrame.from_components(numbers[:12])
+        if len(numbers) >= 3:
+            return rbx.CFrame(rbx.Vector3(*numbers[:3]), base.orientation)
+        return base
+
+
+class _NumberRange(ValueCodec):
+    @override
+    def show(self, value: rbx.Value) -> str:
+        return (
+            _numbers((value.min, value.max)) if isinstance(value, rbx.NumberRange) else str(value)
+        )
+
+    @override
+    def parse(self, text: str, old: rbx.Value) -> rbx.Value:
+        # One number is a range of just that number
+        found = _found(text)
+        low = found[0] if found else 0.0
+        return rbx.NumberRange(low, found[1] if len(found) > 1 else low)
+
+
+class _NumberSequence(ValueCodec):
+    editable = False
+
+    @override
+    def show(self, value: rbx.Value) -> str:
+        if not isinstance(value, rbx.NumberSequence):
+            return str(value)
+        return ', '.join(f'{_number(key.time)}: {_number(key.value)}' for key in value.keypoints)
+
+
+class _ColorSequence(ValueCodec):
+    editable = False
+
+    @override
+    def show(self, value: rbx.Value) -> str:
+        if not isinstance(value, rbx.ColorSequence):
+            return str(value)
+        return ', '.join(
+            f'{_number(key.time)}: ({_numbers((key.color.r, key.color.g, key.color.b))})'
+            for key in value.keypoints
+        )
+
+
+class _PhysicalProperties(ValueCodec):
+    """Default, or the five custom numbers and an optional acoustic absorption."""
+
+    @override
+    def show(self, value: rbx.Value) -> str:
+        if not isinstance(value, rbx.PhysicalProperties):
+            return str(value)
+        custom = value.custom
+        if custom is None:
+            return 'Default'
+        numbers = [
+            custom.density,
+            custom.friction,
+            custom.elasticity,
+            custom.friction_weight,
+            custom.elasticity_weight,
+        ]
+        if custom.acoustic_absorption is not None:
+            numbers.append(custom.acoustic_absorption)
+        return _numbers(numbers)
+
+    @override
+    def parse(self, text: str, old: rbx.Value) -> rbx.Value:
+        numbers = _found(text)
+        if len(numbers) < 5:
+            return rbx.PhysicalProperties()
+        density, friction, elasticity, friction_weight, elasticity_weight = numbers[:5]
+        acoustic_absorption = numbers[5] if len(numbers) > 5 else None
+        return rbx.PhysicalProperties(
+            rbx.CustomPhysicalProperties(
+                density,
+                friction,
+                elasticity,
+                friction_weight,
+                elasticity_weight,
+                acoustic_absorption,
+            )
+        )
+
+
+class _UniqueId(ValueCodec):
+    """A UniqueId as the 32 hexadecimal digits XML documents write."""
+
+    @override
+    def show(self, value: rbx.Value) -> str:
+        return value.to_hex() if isinstance(value, rbx.UniqueId) else str(value)
+
+    @override
+    def parse(self, text: str, old: rbx.Value) -> rbx.Value:
+        return rbx.UniqueId.from_hex(text) or old
+
+
+class _Font(ValueCodec):
+    """A Font as its family, weight, style and cached face, separated by commas."""
+
+    @override
+    def show(self, value: rbx.Value) -> str:
+        if not isinstance(value, rbx.Font):
+            return str(value)
+        return f'{value.family}, {value.weight}, {value.style}, {value.cached_face_id}'
+
+    @override
+    def parse(self, text: str, old: rbx.Value) -> rbx.Value:
+        family, weight, style, cached_face_id = (
+            [part.strip() for part in text.split(',')] + [''] * 4
+        )[:4]
+        return rbx.Font(
+            family,
+            _clamp(_integer(weight), _U16) if weight else 400,
+            _clamp(_integer(style), _U8) if style else 0,
+            cached_face_id,
+        )
+
+
+class _Content(ValueCodec):
+    """A Content as its URI, or as the referent of the instance it points at."""
+
+    @override
+    def show(self, value: rbx.Value) -> str:
+        if not isinstance(value, rbx.Content):
+            return str(value)
+        if value.uri is not None:
+            return value.uri
+        if value.is_object:
+            prefix = 'external ' if value.external else ''
+            return f'{prefix}{"None" if value.referent is None else value.referent}'
+        return ''
+
+    @override
+    def parse(self, text: str, old: rbx.Value) -> rbx.Value:
+        text = text.strip()
+        if not text:
+            return rbx.Content.none()
+
+        # Content pointing at an instance stays so while the text is a referent
+        external = text.lower().startswith('external ')
+        target = text.removeprefix('external ').strip() if external else text
+        was_object = isinstance(old, rbx.Content) and old.is_object
+        if was_object and (target.lower() in _EMPTY_WORDS or target.lstrip('-').isdigit()):
+            return rbx.Content.from_object(_referent(target), external=external)
+        return rbx.Content.from_uri(text)
+
+
+_F = rbx.Format
+
+CODECS: Final[Mapping[rbx.Format, ValueCodec]] = {
+    # Text, bytes and scalars
+    _F.String: _Text(),
+    _F.BinaryString: _Bytes(),
+    _F.SharedString: _Bytes(),
+    _F.Bytecode: _Bytes(),
+    _F.Bool: _Bool(),
+    _F.Int32: _Integer(int, int, lambda n: _clamp(n, _INT32)),
+    _F.Int64: _Integer(int, int, lambda n: _clamp(n, _INT64)),
+    _F.Float32: _Float(),
+    _F.Float64: _Float(),
+    _F.Ref: _Ref(),
+    _F.Enum: _Integer(rbx.EnumValue, lambda v: v.value, lambda n: rbx.EnumValue(max(n, 0))),
+    _F.BrickColor: _Integer(
+        rbx.BrickColor, lambda v: v.number, lambda n: rbx.BrickColor(max(n, 0))
+    ),
+    _F.SecurityCapabilities: _Integer(
+        rbx.SecurityCapabilities,
+        lambda v: v.bits,
+        lambda n: rbx.SecurityCapabilities(n & _U64_MASK),
+    ),
+    # Vectors and colors
+    _F.Vector2: _Components(rbx.Vector2, 2, lambda v: (v.x, v.y), lambda n: rbx.Vector2(*n)),
+    _F.Vector3: _Components(rbx.Vector3, 3, lambda v: (v.x, v.y, v.z), lambda n: rbx.Vector3(*n)),
+    _F.Vector2int16: _Components(
+        rbx.Vector2int16, 2, lambda v: (v.x, v.y), lambda n: rbx.Vector2int16(*_rounded(n, _INT16))
+    ),
+    _F.Vector3int16: _Components(
+        rbx.Vector3int16,
+        3,
+        lambda v: (v.x, v.y, v.z),
+        lambda n: rbx.Vector3int16(*_rounded(n, _INT16)),
+    ),
+    _F.Color3: _Components(rbx.Color3, 3, lambda v: (v.r, v.g, v.b), lambda n: rbx.Color3(*n)),
+    _F.Color3uint8: _Components(
+        rbx.Color3uint8, 3, lambda v: (v.r, v.g, v.b), lambda n: rbx.Color3uint8(*_rounded(n, _U8))
+    ),
+    # GUI lengths, rays and rectangles
+    _F.UDim: _Components(
+        rbx.UDim, 2, lambda v: (v.scale, v.offset), lambda n: rbx.UDim(n[0], round(n[1]))
+    ),
+    _F.UDim2: _Components(
+        rbx.UDim2,
+        4,
+        lambda v: (v.x.scale, v.x.offset, v.y.scale, v.y.offset),
+        lambda n: rbx.UDim2(rbx.UDim(n[0], round(n[1])), rbx.UDim(n[2], round(n[3]))),
+    ),
+    _F.Ray: _Components(
+        rbx.Ray,
+        6,
+        lambda v: (v.origin.x, v.origin.y, v.origin.z, v.direction.x, v.direction.y, v.direction.z),
+        lambda n: rbx.Ray(rbx.Vector3(*n[:3]), rbx.Vector3(*n[3:])),
+    ),
+    _F.Rect: _Components(
+        rbx.Rect,
+        4,
+        lambda v: (v.min.x, v.min.y, v.max.x, v.max.y),
+        lambda n: rbx.Rect(rbx.Vector2(*n[:2]), rbx.Vector2(*n[2:])),
+    ),
+    _F.NumberRange: _NumberRange(),
+    # Frames, flags and sequences
+    _F.CFrame: _CFrame(optional=False),
+    _F.OptionalCFrame: _CFrame(optional=True),
+    _F.Faces: _Bits(rbx.Faces, _FACE_NAMES, lambda v: v.bits, rbx.Faces),
+    _F.Axes: _Bits(rbx.Axes, _AXIS_NAMES, lambda v: v.bits, rbx.Axes),
+    _F.NumberSequence: _NumberSequence(),
+    _F.ColorSequence: _ColorSequence(),
+    # Everything else
+    _F.PhysicalProperties: _PhysicalProperties(),
+    _F.UniqueId: _UniqueId(),
+    _F.Font: _Font(),
+    _F.Content: _Content(),
+}
+"""The codec of every format."""
+
+
+def convert(value: rbx.Value, source: rbx.Format, target: rbx.Format) -> rbx.Value:
+    """Carry a value over to another format: through its copied text, or between text and bytes as UTF-8."""
+    if isinstance(CODECS[target], _Bytes):
         if isinstance(value, bytes):
             return value
-        return value.encode() if isinstance(value, str) else default_value(fmt)
-    if fmt == rbx.Format.String and isinstance(value, bytes):
+        return value.encode() if isinstance(value, str) else target.default
+    if target is rbx.Format.String and isinstance(value, bytes):
         return value.decode('utf-8', errors='replace')
-    return parse_value(copy_text(value), fmt, default_value(fmt))
+    return CODECS[target].parse(CODECS[source].copy(value), target.default)

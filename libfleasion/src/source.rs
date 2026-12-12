@@ -181,7 +181,7 @@ pub struct FileError {
 }
 
 impl FileError {
-    fn new(path: &Path, error: &io::Error) -> Self {
+    pub(crate) fn new(path: &Path, error: &io::Error) -> Self {
         return Self {
             path: path.to_path_buf(),
             kind: error.kind(),

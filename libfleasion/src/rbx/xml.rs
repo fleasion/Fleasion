@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
+use std::io::BufRead;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -424,15 +425,7 @@ fn write_property<'a>(
             let key = context.share(bytes);
             xml.plain_leaf("SharedString", &attributes, &key);
         }
-        Variant::UniqueId(id) => {
-            let text = format!(
-                "{:016x}{:08x}{:08x}",
-                id.random.rotate_left(1),
-                id.time,
-                id.index
-            );
-            xml.leaf("UniqueId", &attributes, &text);
-        }
+        Variant::UniqueId(id) => xml.leaf("UniqueId", &attributes, &id.to_hex()),
         Variant::Font(font) => {
             xml.open("Font", &attributes);
             xml.open("Family", &[]);
@@ -981,21 +974,7 @@ fn read_property(element: &Element, context: &ReadContext<'_>) -> Option<Variant
         "sharedstring" => {
             Variant::SharedString(context.shared.get(trimmed).cloned().unwrap_or_default())
         }
-        "uniqueid" => {
-            let hex: String = trimmed
-                .chars()
-                .filter(|character| *character != '-')
-                .collect();
-            if hex.len() != 32 || !hex.is_ascii() {
-                return None;
-            }
-            let field = |range: std::ops::Range<usize>| u64::from_str_radix(&hex[range], 16).ok();
-            Variant::UniqueId(UniqueId {
-                random: field(0..16)?.rotate_right(1),
-                time: field(16..24)? as u32,
-                index: field(24..32)? as u32,
-            })
-        }
+        "uniqueid" => Variant::UniqueId(UniqueId::from_hex(trimmed)?),
         "font" => {
             let style = element.child_text("Style").unwrap_or("Normal");
             Variant::Font(Font {
@@ -1146,17 +1125,31 @@ fn read_items_by_position(
     return walk(root, None, document, context, &mut next);
 }
 
-/// Whether XML data is a Roblox document holding at least one instance, and
-/// whether one of them is a DataModel, which makes it a place
-pub(crate) fn scan(data: &[u8]) -> Option<bool> {
-    let root = parse_roblox(data).ok()?;
-    fn walk(element: &Element, found_item: &mut bool) -> bool {
-        element.children_named("Item").any(|item| {
-            *found_item = true;
-            item.attribute("class") == Some("DataModel") || walk(item, found_item)
-        })
+/// Whether an XML document is a place: whether one of its instances is of
+/// a class only places hold. Reads elements only until one tells, so a
+/// place usually stops at its first few, and a model is read to its end
+pub(crate) fn is_place(data: &mut dyn BufRead) -> bool {
+    let mut reader = Reader::from_reader(data);
+    let mut buffer = Vec::new();
+    loop {
+        let item = match reader.read_event_into(&mut buffer) {
+            Ok(Event::Start(start) | Event::Empty(start)) => {
+                (start.local_name().as_ref() == "Item").then(|| item_class(&start))
+            }
+            Ok(Event::Eof) | Err(_) => return false,
+            Ok(_) => None,
+        };
+        if let Some(Some(class)) = item
+            && super::PLACE_CLASSES.contains(&class.as_str())
+        {
+            return true;
+        }
+        buffer.clear();
     }
-    let mut found_item = false;
-    let is_place = walk(&root, &mut found_item);
-    return found_item.then_some(is_place);
+}
+
+/// An `Item` element's class attribute
+fn item_class(start: &BytesStart<'_>) -> Option<String> {
+    let attribute = start.try_get_attribute("class").ok()??;
+    return Some(attribute.value.into_owned());
 }

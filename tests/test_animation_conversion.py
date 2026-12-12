@@ -8,7 +8,8 @@ import pytest
 from libfleasion import animation, rbx
 
 from fleasion.cache import cache_manager as cache_manager_module
-from fleasion.cache.roblox_document import export_roblox_document
+from fleasion.cache.export_formats import ExportFormat
+from libfleasion.asset import AssetKind
 
 
 def _pose_xml(name: str, x: float, weight: float) -> str:
@@ -95,16 +96,12 @@ def test_curve_animation_export_preserves_sparse_track() -> None:
 def test_cache_manager_exports_binary_keyframes_as_curve_animation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    source_binary, _ = export_roblox_document(
-        _sparse_weight_animation(),
-        'converted_document_rbxm',
-        asset_type=24,
-    )
+    source_binary = rbx.convert(_sparse_weight_animation(), AssetKind.RBXM)
     monkeypatch.setattr(cache_manager_module, 'CONFIG_DIR', tmp_path)
     manager = cache_manager_module.CacheManager()
     assert manager.store_asset('weighted', 24, source_binary)
 
-    exported = manager.export_asset('weighted', 24, export_format='converted_rbxmx_curve')
+    exported = manager.export_asset('weighted', 24, export_format=ExportFormat.CURVES_RBXMX)
 
     assert exported is not None
     assert exported.suffix == '.rbxmx'

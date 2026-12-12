@@ -91,6 +91,7 @@ from fleasion.utils.formats.json_types import as_object_list, require_json_value
 from fleasion.utils.macos.rosemary import gate as macos_rosemary_gate
 from fleasion.utils.net.http import http_head_status
 from fleasion.utils.qt.gui_work import GuiWork
+from fleasion.utils.roblox.asset_types import AssetType
 from fleasion.widgets.dialog_defaults import mark_main_window
 from fleasion.widgets.menu_items import draw_menu_item
 from fleasion.widgets.scrolling_menu import ScrollingMenu
@@ -98,7 +99,7 @@ from fleasion.widgets.spacing import GAP, page_content_margins
 from fleasion.widgets.style import LayoutStyle
 from fleasion.widgets.tab_footer import TabFooter
 from fleasion.widgets.text import style_text
-lazy from fleasion.cache import asset_type_filter, cache_manager as cache_manager_module
+lazy from fleasion.cache import asset_type_filter
 
 from . import command_palette, glass
 from .command_palette import Command
@@ -2663,21 +2664,16 @@ class ReplacerConfigWindow(QDialog):
                     if isinstance(item, int):
                         new_ids.append(item)
                     else:
-                        is_mapped = False
-                        if item in virtual_anim_types:
-                            is_mapped = True
-                        else:
-                            for name in cache_manager_module.CacheManager.ASSET_TYPES.values():
-                                if name.lower() == item.lower():
-                                    is_mapped = True
-                                    break
+                        is_mapped = (
+                            item in virtual_anim_types or AssetType.from_name(item) is not None
+                        )
                         if not is_mapped:
                             new_ids.append(item)
                 for tid in filters:
                     if tid in virtual_anim_types:
                         new_ids.append(tid)
-                    elif tid in cache_manager_module.CacheManager.ASSET_TYPES:
-                        new_ids.append(cache_manager_module.CacheManager.ASSET_TYPES[tid])
+                    elif isinstance(tid, int) and (asset_type := AssetType.of(tid)) is not None:
+                        new_ids.append(asset_type.name)
 
                 if new_ids:
                     text_edit.setPlainText('\n'.join(str(i) for i in new_ids))
@@ -2698,10 +2694,8 @@ class ReplacerConfigWindow(QDialog):
                     if item in virtual_anim_types:
                         active_filters.add(item)
                         continue
-                    for tid, name in cache_manager_module.CacheManager.ASSET_TYPES.items():
-                        if name.lower() == item.lower():
-                            active_filters.add(tid)
-                            break
+                    if (asset_type := AssetType.from_name(item)) is not None:
+                        active_filters.add(int(asset_type))
 
             popup = getattr(self, '_dialog_asset_types_popup', None)
             if popup is not None:
@@ -2985,10 +2979,8 @@ class ReplacerConfigWindow(QDialog):
                     active_filters.add(item)
                     continue
                 # Reverse lookup the asset type integer from name
-                for tid, name in cache_manager_module.CacheManager.ASSET_TYPES.items():
-                    if name.lower() == item.lower():
-                        active_filters.add(tid)
-                        break
+                if (asset_type := AssetType.from_name(item)) is not None:
+                    active_filters.add(int(asset_type))
 
         # Reuse the existing popup instance and update its current selection.
         popup = self.asset_types_popup
@@ -3033,14 +3025,8 @@ class ReplacerConfigWindow(QDialog):
             if isinstance(item, int):
                 new_ids.append(item)
             else:
-                is_mapped = False
-                for name in cache_manager_module.CacheManager.ASSET_TYPES.values():
-                    if name.lower() == item.lower():
-                        is_mapped = True
-                        break
-                # Also treat virtual anim type strings as mapped (so they get removed/re-added cleanly)
-                if item in virtual_anim_types:
-                    is_mapped = True
+                # Virtual anim type strings count as mapped, so they get removed and re-added cleanly
+                is_mapped = item in virtual_anim_types or AssetType.from_name(item) is not None
                 if not is_mapped:
                     new_ids.append(item)
 
@@ -3048,8 +3034,8 @@ class ReplacerConfigWindow(QDialog):
         for tid in filters:
             if tid in virtual_anim_types:
                 new_ids.append(tid)
-            elif tid in cache_manager_module.CacheManager.ASSET_TYPES:
-                new_ids.append(cache_manager_module.CacheManager.ASSET_TYPES[tid])
+            elif isinstance(tid, int) and (asset_type := AssetType.of(tid)) is not None:
+                new_ids.append(asset_type.name)
 
         if new_ids:
             self.replace_entry.setText(', '.join(str(i) for i in new_ids).strip(', '))

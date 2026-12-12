@@ -106,7 +106,7 @@ def test_hosts_direct_write_does_not_run_atomic_fallback(
 
 def test_invalid_gzip_remains_opaque_for_proxy_and_document_detection() -> None:
     assert decompress_body(_BAD_GZIP, {b'content-encoding': b'gzip'}) == _BAD_GZIP
-    assert rbx.classify(_BAD_GZIP) is None
+    assert not asset.classify(_BAD_GZIP).is_document
 
 
 def test_invalid_gzip_classifies_as_unknown_without_raising() -> None:

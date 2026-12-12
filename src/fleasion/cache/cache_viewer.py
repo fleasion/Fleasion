@@ -16,6 +16,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import (
     TYPE_CHECKING,
+    Final,
     Literal,
     NotRequired,
     Protocol,
@@ -87,7 +88,9 @@ from fleasion.utils import format_count, log_buffer, open_folder
 from fleasion.utils.formats.json_types import JsonValue
 from fleasion.utils.qt.clipboard import copy_pixmap_to_clipboard
 from fleasion.utils.qt.gui_work import GuiWork
+from fleasion.utils.roblox.asset_types import AssetType
 from fleasion.utils.roblox.auth import get_roblosecurity as _get_roblosecurity
+from fleasion.utils.roblox.creator_types import CreatorType
 from fleasion.widgets.image_preview import ImagePreviewLabel
 from fleasion.widgets.menu_items import sync_widget_menu_surface
 from fleasion.widgets.spacing import GAP, PANEL_MARGINS, page_content_margins
@@ -104,20 +107,21 @@ lazy from fleasion.proxy.addons.cache_scraper import (
 lazy from libfleasion import animation, compression, mesh, rbx, texture
 
 from . import asset_type_filter as _asset_type_filter
+from .asset_content import AssetContent, content_of, payload_override
 from .asset_type_filter import CategoryFilterPopup
 from .audio_player import AudioPlayerWidget
 from .cache_json_viewer import CacheJsonViewer
-from .cache_manager import CacheManager
+from .cache_manager import CacheManager, entry_content
+from .export_formats import ExportFormat, in_menu_order
 from .font_viewer import FontViewerWidget
 from .preview_loaders import ImageLoaderThread, MeshLoaderThread, SolidModelLoaderThread
 from .rbxm_preview import RbxmPreviewWidget
-from .roblox_document import export_roblox_document, get_roblox_document_export_formats
 lazy from .animation_viewer import AnimationViewerPanel
 lazy from .obj_viewer import ObjViewerPanel
 lazy from .solidmodel import solidmodel_obj
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Collection, Generator, Iterator, Sequence
+    from collections.abc import Callable, Collection, Generator, Iterator, Mapping, Sequence
 
     from fleasion.gui.replacer_config import ReplacerConfigWindow
 
@@ -126,7 +130,7 @@ if TYPE_CHECKING:
 
 type _AssetTypeFilter = int | str
 type _TypeProbeKey = tuple[str, int, str]
-type _TypeProbeResult = tuple[str, int, str, str | None]
+type _TypeProbeResult = tuple[str, int, str, AssetContent | None]
 type _ScraperColumn = tuple[str, bool, int]
 type _ResolvedScraperColumn = tuple[str, str, bool, int]
 type _SearchColumn = tuple[str, bool]
@@ -161,7 +165,7 @@ class _AssetRecord(TypedDict):
     hash: NotRequired[str]
     cached_at: NotRequired[str]
     metadata: NotRequired[dict[str, object]]
-    detected_type: NotRequired[str]
+    content: NotRequired[str]
     resolved_name: NotRequired[str | None]
     resolved_creator_id: NotRequired[int | None]
     resolved_creator_name: NotRequired[str | None]
@@ -377,46 +381,43 @@ def _open_export_path(target: Path, *, select_file: bool, export_dir: Path) -> N
 
 asset_type_display_name = _asset_type_filter.asset_type_display_name
 
+_JSON_FILTER = AssetContent.JSON.type_name or ''
+"""The type filter's name for assets whose payload is JSON."""
 
-def _localized_asset_type_name(asset_type: int | str | None, raw_name: str | None = None) -> str:
-    raw_overrides: dict[str, _AssetTypeFilter] = {
-        'Mesh': 4,
-        'Audio': 3,
-        'Json': 'Json',
-    }
-    if raw_name in raw_overrides:
-        return asset_type_display_name(raw_overrides[raw_name])
-    if raw_name == 'RBXM/RBXMX':
+_CONTENT_TYPES: Final[Mapping[AssetContent, AssetType]] = {
+    AssetContent.IMAGE: AssetType.Image,
+    AssetContent.MESH: AssetType.Mesh,
+    AssetContent.AUDIO: AssetType.Audio,
+}
+"""The asset type a payload's content is listed as, when it overrides the declared one."""
+
+_MODIFIED_FORMATS = frozenset({ExportFormat.MODIFIED_RBXM, ExportFormat.MODIFIED_RBXMX})
+"""The formats that write the document as edited in the RBXM preview."""
+
+_LOADING_CONTENTS = frozenset(
+    {AssetContent.IMAGE, AssetContent.MESH, AssetContent.SOLID_MODEL, AssetContent.TEXTURE_PACK}
+)
+"""The contents whose previews load in the background, behind the loading label."""
+
+
+def _asset_type_label(asset_type: int, content: AssetContent | None = None) -> str:
+    """An asset's type as the table shows it: what its payload holds instead, or its type's name."""
+    if content is AssetContent.DOCUMENT:
         return tr('ui.cache.cache_viewer.rbxm_rbxmx')
-    if isinstance(asset_type, int):
-        canonical = CacheManager.ASSET_TYPES.get(asset_type)
-        if raw_name is None or raw_name == canonical:
-            return asset_type_display_name(asset_type)
-        if raw_name.startswith('Unknown'):
-            return tr('cache.asset_type.unknown', type_id=asset_type)
-    return raw_name or str(asset_type or '')
+    if content is AssetContent.JSON:
+        return asset_type_display_name(_JSON_FILTER)
+    shown = _CONTENT_TYPES.get(content, asset_type) if content is not None else asset_type
+    if shown in AssetType:
+        return asset_type_display_name(shown)
+    return tr('cache.asset_type.unknown', type_id=asset_type)
 
 
-def _export_format_label(export_format: str) -> str:
-    return {
-        'converted_rigged_glb': tr('cache.export_format.rigged_mesh_glb'),
-        'converted_obj': tr('cache.export_format.converted_obj'),
-        'converted_rbxmx': tr('cache.export_format.keyframe_sequence_rbxmx'),
-        'converted_rbxmx_curve': tr('cache.export_format.curve_animation_rbxmx'),
-        'converted_rbxmx_model': tr('cache.export_format.converted_rbxmx'),
-        'converted_document_rbxm': tr('cache.export_format.roblox_document_rbxm'),
-        'converted_document_rbxmx': tr('cache.export_format.roblox_document_rbxmx'),
-        'converted_document_rbxl': tr('cache.export_format.roblox_place_rbxl'),
-        'converted_modified_rbxm': tr('cache.export_format.modified_rbxm'),
-        'converted_modified_rbxmx': tr('cache.export_format.modified_rbxmx'),
-        'converted_png': tr('cache.export_format.converted_png'),
-        'converted_audio': tr('cache.export_format.converted_audio'),
-        'converted': tr('cache.export_format.converted_xml'),
-        'converted_images': tr('cache.export_format.converted_images'),
-        'slot_ktx2': tr('cache.export_format.slot_ktx2_files'),
-        'bin': tr('cache.export_format.binary_decompressed'),
-        'raw': tr('cache.export_format.raw_original_cache'),
-    }.get(export_format, export_format)
+def _record_type_label(asset: Mapping[str, object]) -> str:
+    """An asset record's type as the table shows it, or its type name if it has no type ID."""
+    asset_type = asset.get('type')
+    if not isinstance(asset_type, int):
+        return str(asset.get('type_name') or '')
+    return _asset_type_label(asset_type, entry_content(asset))
 
 
 def _format_table_timestamp(value: object) -> str:
@@ -598,14 +599,12 @@ class TypeProbeWorker(QThread):
                 return
 
             try:
-                detected_type = self.cache_manager.detect_asset_type_from_header(
-                    asset_id, asset_type
-                )
+                content = self.cache_manager.probe_content(asset_id, asset_type)
             except (OSError, RuntimeError, TypeError, ValueError) as exc:
                 log_buffer.log('Scraper', f'Failed to detect type for {asset_id}: {exc}')
-                detected_type = None
+                content = None
 
-            results.append((asset_id, asset_type, cache_hash, detected_type))
+            results.append((asset_id, asset_type, cache_hash, content))
 
         if not self._stop_requested:
             self.results_ready.emit(results)
@@ -968,8 +967,12 @@ class AssetLoaderThread(QThread):
             )
 
             # Batch-resolve users
-            user_ids = [cid for cid, ctype in creators_to_resolve.items() if ctype == 1]
-            group_ids = [cid for cid, ctype in creators_to_resolve.items() if ctype == 2]
+            user_ids = [
+                cid for cid, ctype in creators_to_resolve.items() if ctype == CreatorType.User
+            ]
+            group_ids = [
+                cid for cid, ctype in creators_to_resolve.items() if ctype == CreatorType.Group
+            ]
 
             if user_ids:
                 try:
@@ -2549,12 +2552,7 @@ class CacheViewerTab(QWidget):
                 # Column 4: Type
                 # Use persisted metadata only while building the table. Payload
                 # correction is lazy and runs for rows near the viewport.
-                raw_type_name = (
-                    asset.get('detected_type')
-                    or asset.get('type_name')
-                    or self.cache_manager.get_asset_type_name(asset['type'])
-                )
-                type_name = _localized_asset_type_name(asset['type'], raw_type_name)
+                type_name = _record_type_label(asset)
                 fm = self.table.fontMetrics()
                 max_w = max(100, int(self.width() * 0.15))
                 elided_type = fm.elidedText(type_name, Qt.TextElideMode.ElideRight, max_w)
@@ -2567,7 +2565,7 @@ class CacheViewerTab(QWidget):
                 # For TexturePack show the combined on-disk slot KTX2 sizes so the
                 # user sees the real texture data footprint, not the tiny XML size.
                 size = asset.get('raw_size', asset.get('size', 0))
-                if asset['type'] == 63:
+                if asset['type'] == AssetType.TexturePack:
                     with contextlib.suppress(Exception):
                         pack_files = self.cache_manager.get_texturepack_slot_pack_paths(asset_id)
                         if pack_files:
@@ -2710,9 +2708,9 @@ class CacheViewerTab(QWidget):
             if not isinstance(asset, dict):
                 continue
             asset_record = cast('_AssetRecord', asset)
-            if asset_record.get('type') not in {1, 13}:
+            if asset_record.get('type') not in {AssetType.Image, AssetType.Decal}:
                 continue
-            if asset_record.get('detected_type'):
+            if 'content' in asset_record:
                 continue
 
             asset_id = str(asset_record.get('id', ''))
@@ -2746,12 +2744,12 @@ class CacheViewerTab(QWidget):
         """Apply header-probe results and update only rows still in the table."""
         self.table.setUpdatesEnabled(False)
         try:
-            for asset_id, asset_type, cache_hash, detected_type in results:
+            for asset_id, asset_type, cache_hash, content in results:
                 key = (asset_id, asset_type, cache_hash)
                 self._type_probe_inflight.discard(key)
                 self._type_probe_checked.add(key)
 
-                if not detected_type:
+                if content is None:
                     continue
 
                 current_info = cast(
@@ -2762,7 +2760,7 @@ class CacheViewerTab(QWidget):
 
                 # Persist the correction once, after the cheap header probe,
                 # so future sessions do not need to inspect this payload.
-                self.cache_manager.set_detected_type(asset_id, asset_type, detected_type)
+                self.cache_manager.set_content(asset_id, asset_type, content)
 
                 row = self._asset_row_cache.get(asset_id)
                 if row is None or row >= self.table.rowCount():
@@ -2779,17 +2777,7 @@ class CacheViewerTab(QWidget):
                 ):
                     continue
 
-                asset_record['detected_type'] = detected_type
-                asset_record['type_name'] = detected_type
-                type_item = self.table.item(row, 4)
-                if type_item is None:
-                    continue
-
-                fm = self.table.fontMetrics()
-                max_w = max(100, int(self.width() * 0.15))
-                elided_type = fm.elidedText(detected_type, Qt.TextElideMode.ElideRight, max_w)
-                type_item.setText(elided_type)
-                type_item.setToolTip(detected_type if elided_type != detected_type else '')
+                self._show_record_content(row, asset_record, content)
         finally:
             self.table.setUpdatesEnabled(True)
             self.table.viewport().update()
@@ -3347,7 +3335,7 @@ class CacheViewerTab(QWidget):
             result[str(aid)] = {
                 'name': cast('str', item.get('name', 'Unknown')),
                 'creator_id': creator_id,
-                'creator_type': creator_type,  # 1 = User, 2 = Group
+                'creator_type': creator_type,
                 'created_at': cast('str', item.get('created') or ''),
                 'updated_at': cast('str', item.get('updated') or ''),
             }
@@ -3371,8 +3359,8 @@ class CacheViewerTab(QWidget):
         if not creators:
             return result
 
-        user_ids = [cid for cid, ctype in creators.items() if ctype == 1]
-        group_ids = [cid for cid, ctype in creators.items() if ctype == 2]
+        user_ids = [cid for cid, ctype in creators.items() if ctype == CreatorType.User]
+        group_ids = [cid for cid, ctype in creators.items() if ctype == CreatorType.Group]
 
         # Batch-resolve users via POST /v1/users
         if user_ids:
@@ -3952,51 +3940,60 @@ class CacheViewerTab(QWidget):
         if not data:
             self._show_text_preview(tr('cache.preview.failed_to_load_asset', asset_id=asset_id))
             return
-        detected_type_name = self.cache_manager.get_type_name_for_asset(asset_id, asset_type)
-        declared_type_name = self.cache_manager.get_asset_type_name(asset_type)
-        if detected_type_name != declared_type_name:
-            asset['type_name'] = detected_type_name
-            type_item = self.table.item(self.table.currentRow(), 4)
-            if type_item is not None:
-                type_item.setText(_localized_asset_type_name(asset_type, detected_type_name))
-        if asset_type == 63 and detected_type_name == declared_type_name:
-            self._show_loading()
-            self._preview_texturepack(data, asset_id)
-            return
         kind = classify(data)
-        is_rbx_document = kind.is_document
-        if asset_type in {24, 39} and is_rbx_document:
-            self.rbxm_view_btn.show()
-        elif is_rbx_document:
-            self._preview_rbxm(data, asset)
-            return
-        is_mesh_payload = kind == AssetKind.MESH
-        if detected_type_name in {'Image', 'Mesh'} or is_mesh_payload or asset_type in {13, 39, 63}:
-            self._show_loading()
+        override = payload_override(asset_type, kind)
+        if override is not None and entry_content(asset) is not override:
+            self.cache_manager.set_content(asset_id, asset_type, override)
+            self._show_record_content(self.table.currentRow(), asset, override)
 
-        if detected_type_name == 'Mesh' or is_mesh_payload:
-            self._preview_mesh(data, asset_id)
-        elif detected_type_name == 'Image':
-            self._preview_image(data)
-        elif asset_type == 39:
-            self._preview_solidmodel(data, asset_id)
-        elif detected_type_name == 'Audio':
-            self._preview_audio(data, asset_id)
-        elif asset_type in {1, 13}:
-            self._preview_image(data)
-        elif asset_type == 24:
-            self._preview_animation(data, asset_id)
-        elif asset_type == 74:
-            self._preview_font(data)
-        elif asset_type == 73:
-            if kind == AssetKind.JSON:
-                self._preview_json(data, asset)
-            else:
-                self._show_text_preview(tr('cache.preview.fontfamily_json_parse_failed'))
-        elif kind == AssetKind.JSON:
+        content = content_of(asset_type, kind)
+        if kind.is_document and content in {AssetContent.ANIMATION, AssetContent.SOLID_MODEL}:
+            self.rbxm_view_btn.show()
+        if content in _LOADING_CONTENTS:
+            self._show_loading()
+        self._previewer(content)(data, asset)
+
+    def _previewer(self, content: AssetContent) -> Callable[[bytes, _AssetRecord], None]:
+        """The preview that shows an asset holding some content."""
+        previewers: dict[AssetContent, Callable[[bytes, _AssetRecord], None]] = {
+            AssetContent.IMAGE: lambda data, _asset: self._preview_image(data),
+            AssetContent.MESH: lambda data, asset: self._preview_mesh(data, asset['id']),
+            AssetContent.AUDIO: lambda data, asset: self._preview_audio(data, asset['id']),
+            AssetContent.ANIMATION: lambda data, asset: self._preview_animation(data, asset['id']),
+            AssetContent.SOLID_MODEL: lambda data, asset: self._preview_solidmodel(
+                data, asset['id']
+            ),
+            AssetContent.TEXTURE_PACK: lambda data, asset: self._preview_texturepack(
+                data, asset['id']
+            ),
+            AssetContent.FONT: lambda data, _asset: self._preview_font(data),
+            AssetContent.FONT_FAMILY: self._preview_font_family,
+            AssetContent.DOCUMENT: self._preview_rbxm,
+            AssetContent.JSON: self._preview_json,
+            AssetContent.BINARY: self._preview_hex,
+        }
+        return previewers[content]
+
+    def _preview_font_family(self, data: bytes, asset: _AssetRecord) -> None:
+        """Show a FontFamily's JSON, or why it isn't JSON."""
+        if classify(data) is AssetKind.JSON:
             self._preview_json(data, asset)
         else:
-            self._preview_hex(data, asset)
+            self._show_text_preview(tr('cache.preview.fontfamily_json_parse_failed'))
+
+    def _show_record_content(self, row: int, asset: _AssetRecord, content: AssetContent) -> None:
+        """Name a listed asset for what its payload holds, in its record and its row."""
+        asset['content'] = content.value
+        asset['type_name'] = content.type_name or asset['type_name']
+        type_item = self.table.item(row, 4) if row >= 0 else None
+        if type_item is None:
+            return
+        type_name = _asset_type_label(asset['type'], content)
+        fm = self.table.fontMetrics()
+        max_w = max(100, int(self.width() * 0.15))
+        elided_type = fm.elidedText(type_name, Qt.TextElideMode.ElideRight, max_w)
+        type_item.setText(elided_type)
+        type_item.setToolTip(type_name if elided_type != type_name else '')
 
     def _on_selection_changed(self) -> None:
         """Handle table selection change to preview asset."""
@@ -4113,7 +4110,7 @@ class CacheViewerTab(QWidget):
                     asset_types.add(asset['type'])
 
         # Determine available formats (intersection of all selected types)
-        available_formats = None
+        available_formats: set[ExportFormat] | None = None
         for asset in selected_assets:
             formats = set(
                 self.cache_manager.get_available_export_formats_for_asset(
@@ -4127,7 +4124,7 @@ class CacheViewerTab(QWidget):
                 available_formats &= formats
 
         if not available_formats:
-            available_formats = {'raw', 'bin'}
+            available_formats = {ExportFormat.BIN, ExportFormat.RAW}
 
         modified_asset = None
         if len(selected_rows) == 1:
@@ -4137,39 +4134,18 @@ class CacheViewerTab(QWidget):
                 candidate = item.data(Qt.ItemDataRole.UserRole)
                 if (
                     candidate
-                    and candidate.get('type') != 9
+                    and candidate.get('type') != AssetType.Place
                     and self._get_modified_rbxm_draft(candidate) is not None
                 ):
                     modified_asset = candidate
                     available_formats = set(available_formats)
-                    available_formats.update(
-                        {'converted_modified_rbxm', 'converted_modified_rbxmx'}
-                    )
+                    available_formats.update(_MODIFIED_FORMATS)
 
         # Add format options
-        export_actions: dict[QAction, str] = {}
-        for fmt in [
-            'converted_modified_rbxm',
-            'converted_modified_rbxmx',
-            'converted_document_rbxl',
-            'converted_document_rbxm',
-            'converted_document_rbxmx',
-            'slot_ktx2',
-            'converted_rigged_glb',
-            'converted_obj',
-            'converted_rbxmx_model',
-            'converted_rbxmx',
-            'converted_rbxmx_curve',
-            'converted_png',
-            'converted_audio',
-            'converted',
-            'converted_images',
-            'bin',
-            'raw',
-        ]:
-            if fmt in available_formats:
-                action = export_menu.addAction(_export_format_label(fmt))
-                export_actions[action] = fmt
+        export_actions: dict[QAction, ExportFormat] = {}
+        for fmt in in_menu_order(available_formats):
+            action = export_menu.addAction(fmt.label)
+            export_actions[action] = fmt
 
         menu.addSeparator()
 
@@ -4184,7 +4160,7 @@ class CacheViewerTab(QWidget):
 
         # Add "Copy Converted" if at least one selected asset supports conversion
         copy_converted_action: QAction | None = None
-        if any(f.startswith('converted') for f in available_formats):
+        if any(f.is_conversion for f in available_formats):
             copy_menu.addSeparator()
             copy_converted_action = copy_menu.addAction(tr('ui.cache.cache_viewer.converted_data'))
 
@@ -4198,7 +4174,7 @@ class CacheViewerTab(QWidget):
         convert_anim_action: QAction | None = None
         convert_anim_asset: _AssetRecord | None = None
         target_rig: Rig | None = None
-        if len(selected_rows) == 1 and asset_types == {24}:
+        if len(selected_rows) == 1 and asset_types == {AssetType.Animation}:
             row = selected_rows[0].row()
             item = self.table.item(row, 1)
             if item:
@@ -4235,16 +4211,16 @@ class CacheViewerTab(QWidget):
             self._add_latest_as_replace_with()
         elif action in export_actions:
             fmt_ = export_actions[action]
-            if fmt_ == 'slot_ktx2':
+            if fmt_ is ExportFormat.SLOT_KTX2:
                 # Export slot KTX2 files for all selected TexturePack rows
                 for row_index in selected_rows:
                     row_ = row_index.row()
                     item_ = self.table.item(row_, 1)
                     if item_:
                         asset_ = item_.data(Qt.ItemDataRole.UserRole)
-                        if asset_ and asset_.get('type') == 63:
+                        if asset_ and asset_.get('type') == AssetType.TexturePack:
                             self._export_texpack_slot_ktx2(str(asset_['id']))
-            elif fmt_ in {'converted_modified_rbxm', 'converted_modified_rbxmx'} and modified_asset:
+            elif fmt_ in _MODIFIED_FORMATS and modified_asset:
                 path = self._export_modified_rbxm_asset(modified_asset, fmt_)
                 if path:
                     self._show_export_complete_message(
@@ -4602,27 +4578,20 @@ class CacheViewerTab(QWidget):
             ),
         )
 
-    @staticmethod
-    def _document_export_payload(data: bytes, asset_type: int) -> tuple[bytes, str] | None:
-        formats = get_roblox_document_export_formats(data, asset_type=asset_type)
-        if not formats:
+    def _copy_document_temp(self, data: bytes, temp_dir: Path, safe_base: str) -> Path | None:
+        """Write a document to copy: a place as binary, a model as XML, or None for no document."""
+        kind = classify(data)
+        if not kind.is_document:
             return None
-        export_format = (
-            'converted_document_rbxl'
-            if 'converted_document_rbxl' in formats
-            else 'converted_document_rbxmx'
-        )
-        return export_roblox_document(data, export_format, asset_type=asset_type)
+        target = AssetKind.RBXL if kind.is_place else AssetKind.RBXMX
+        temp_file = temp_dir / f'{safe_base}{target.extension}'
 
-    def _copy_document_temp(
-        self,
-        data: bytes,
-        asset_type: int,
-        temp_dir: Path,
-        safe_base: str,
-    ) -> Path | None:
-        payload = _ui_boundary(
-            lambda: self._document_export_payload(data, asset_type),
+        def copy_temp() -> Path:
+            rbx.convert(data, target, out=temp_file)
+            return temp_file
+
+        return _ui_boundary(
+            copy_temp,
             fallback=None,
             on_error=lambda exc: QMessageBox.warning(
                 self,
@@ -4630,20 +4599,6 @@ class CacheViewerTab(QWidget):
                 tr('ui.cache.cache_viewer.roblox_document_save_error_value', value0=exc),
             ),
         )
-        if payload is None:
-            return None
-        export_data, ext = payload
-        temp_file = temp_dir / f'{safe_base}{ext}'
-        try:
-            temp_file.write_bytes(export_data)
-        except OSError as exc:
-            QMessageBox.warning(
-                self,
-                tr('ui.cache.cache_viewer.error'),
-                tr('ui.cache.cache_viewer.roblox_document_save_error_value', value0=exc),
-            )
-            return None
-        return temp_file
 
     def _converted_temp_file(
         self,
@@ -4651,24 +4606,18 @@ class CacheViewerTab(QWidget):
         asset_type: int,
         temp_dir: Path,
         safe_base: str,
-        *,
-        detected_type_name: str | None = None,
     ) -> Path | None:
-        if detected_type_name == 'Mesh' or mesh.is_mesh(data):
-            temp_file = self._copy_mesh_temp(data, temp_dir, safe_base)
-        elif detected_type_name == 'Image' or asset_type in {1, 13}:
-            temp_file = self._copy_image_temp(data, temp_dir, safe_base)
-        elif detected_type_name == 'Audio' or asset_type == 3:
-            temp_file = self._copy_audio_temp(data, temp_dir, safe_base)
-        elif asset_type == 24:
-            temp_file = self._copy_animation_temp(data, temp_dir, safe_base)
-        elif asset_type == 63:
-            temp_file = self._copy_texturepack_temp(data, temp_dir, safe_base)
-        elif asset_type == 39:
-            temp_file = self._copy_solidmodel_temp(data, temp_dir, safe_base)
-        else:
-            temp_file = self._copy_document_temp(data, asset_type, temp_dir, safe_base)
-        return temp_file
+        """Write an asset's conversion to copy, by what it holds."""
+        copiers: dict[AssetContent, Callable[[bytes, Path, str], Path | None]] = {
+            AssetContent.MESH: self._copy_mesh_temp,
+            AssetContent.IMAGE: self._copy_image_temp,
+            AssetContent.AUDIO: self._copy_audio_temp,
+            AssetContent.ANIMATION: self._copy_animation_temp,
+            AssetContent.TEXTURE_PACK: self._copy_texturepack_temp,
+            AssetContent.SOLID_MODEL: self._copy_solidmodel_temp,
+        }
+        copier = copiers.get(content_of(asset_type, classify(data)), self._copy_document_temp)
+        return copier(data, temp_dir, safe_base)
 
     def _copy_converted_impl(self, asset: _AssetRecord) -> Path | None:
         asset_id = asset['id']
@@ -4685,14 +4634,7 @@ class CacheViewerTab(QWidget):
         temp_dir.mkdir(exist_ok=True)
         resolved_name = self._asset_info.get(asset_id, {}).get('resolved_name')
         safe_base = self._sanitize_filename(resolved_name or asset_id)
-        detected_type_name = self.cache_manager.get_type_name_for_asset(asset_id, asset_type)
-        temp_file = self._converted_temp_file(
-            data,
-            asset_type,
-            temp_dir,
-            safe_base,
-            detected_type_name=detected_type_name,
-        )
+        temp_file = self._converted_temp_file(data, asset_type, temp_dir, safe_base)
         if temp_file is None or not temp_file.exists():
             return None
         mime_data = QMimeData()
@@ -4726,7 +4668,7 @@ class CacheViewerTab(QWidget):
             ),
         )
 
-    def _export_selected_multiple(self, export_format: str = 'converted') -> None:
+    def _export_selected_multiple(self, export_format: ExportFormat) -> None:
         """Export multiple selected assets."""
         selected_rows = self.table.selectionModel().selectedRows()
         if not selected_rows:
@@ -4772,7 +4714,7 @@ class CacheViewerTab(QWidget):
 
         log_buffer.log(
             'Scraper',
-            f'Exported {exported_count}/{len(assets_to_export)} assets as {export_format}',
+            f'Exported {exported_count}/{len(assets_to_export)} assets as {export_format.name}',
         )
         location, _ = self._get_export_open_target(exported_paths)
         self._show_export_complete_message(
@@ -4782,7 +4724,7 @@ class CacheViewerTab(QWidget):
                 if exported_count == 1
                 else 'cache.export.assets_as_format',
                 count=exported_count,
-                export_format=_export_format_label(export_format),
+                export_format=export_format.label,
                 location=location,
             ),
             exported_paths,
@@ -4830,7 +4772,7 @@ class CacheViewerTab(QWidget):
     def _export_modified_rbxm_asset_impl(
         self,
         asset: _AssetRecord,
-        export_format: str,
+        export_format: ExportFormat,
     ) -> Path | None:
         asset_id = str(asset.get('id', ''))
         asset_type = cast('int | str | None', cast('object', asset.get('type')))
@@ -4848,7 +4790,7 @@ class CacheViewerTab(QWidget):
             if isinstance(asset_type, int)
             else 'RBXM'
         )
-        export_dir = self.cache_manager.export_dir / 'converted' / type_name
+        export_dir = self.cache_manager.export_dir / export_format.folder / type_name
         export_dir.mkdir(parents=True, exist_ok=True)
         resolved_name = (
             self._asset_info[asset_id].get('resolved_name')
@@ -4857,7 +4799,7 @@ class CacheViewerTab(QWidget):
         )
         base_name = self._sanitize_filename(resolved_name) if resolved_name else asset_id
         suffix = '_MODIFIED'
-        if export_format == 'converted_modified_rbxm':
+        if export_format is ExportFormat.MODIFIED_RBXM:
             data = self._ensure_rbxm_viewer().export_rbxm_bytes(draft_document)
             output_path = export_dir / f'{base_name}{suffix}.rbxm'
         else:
@@ -4867,7 +4809,9 @@ class CacheViewerTab(QWidget):
         log_buffer.log('Scraper', f'Exported modified RBXM/RBXMX to {output_path}')
         return output_path
 
-    def _export_modified_rbxm_asset(self, asset: _AssetRecord, export_format: str) -> Path | None:
+    def _export_modified_rbxm_asset(
+        self, asset: _AssetRecord, export_format: ExportFormat
+    ) -> Path | None:
         try:
             return self._export_modified_rbxm_asset_impl(asset, export_format)
         except (OSError, RuntimeError, TypeError, ValueError) as exc:
@@ -5099,7 +5043,7 @@ class CacheViewerTab(QWidget):
         if not asset:
             return
         asset_type = asset.get('type')
-        if asset_type not in {24, 39}:
+        if asset_type not in {AssetType.Animation, AssetType.SolidModel}:
             return
         asset_id = asset.get('id')
         data = self.cache_manager.get_asset(asset_id, asset_type)
@@ -5123,7 +5067,7 @@ class CacheViewerTab(QWidget):
 
         title = (
             tr('cache.preview.animation_structure')
-            if asset_type == 24
+            if asset_type == AssetType.Animation
             else tr('cache.preview.solidmodel_structure')
         )
         self._preview_rbxm(data, asset, title_prefix=title)
@@ -5183,7 +5127,11 @@ class CacheViewerTab(QWidget):
         if classify(data).is_document:
             self._preview_rbxm(
                 data,
-                {'id': asset_id, 'type': 39, 'type_name': 'SolidModel'},
+                {
+                    'id': asset_id,
+                    'type': AssetType.SolidModel,
+                    'type_name': AssetType.SolidModel.name,
+                },
                 title_prefix=tr('cache.preview.solidmodel_structure'),
             )
             return
@@ -5636,7 +5584,11 @@ class CacheViewerTab(QWidget):
             asset_id = getattr(self, '_animation_loader_asset_id', '') or ''
             self._preview_rbxm(
                 data,
-                {'id': asset_id, 'type': 24, 'type_name': 'Animation'},
+                {
+                    'id': asset_id,
+                    'type': AssetType.Animation,
+                    'type_name': AssetType.Animation.name,
+                },
                 title_prefix=tr('cache.preview.animation_structure'),
             )
             return
@@ -5673,7 +5625,11 @@ class CacheViewerTab(QWidget):
         else:
             # Binary format, show hex
             reason = tr('cache.preview.animation_unsupported_format')
-            self._preview_hex(data, {'id': '', 'type_name': 'Animation'}, reason=reason)
+            self._preview_hex(
+                data,
+                {'id': '', 'type': AssetType.Animation, 'type_name': AssetType.Animation.name},
+                reason=reason,
+            )
 
     def _on_animation_ready(self, data: bytes) -> None:
         """Handle animation data ready from background thread."""
@@ -5749,13 +5705,7 @@ class CacheViewerTab(QWidget):
         if title_prefix is None:
             title_prefix = tr('cache.preview.rbxm_structure')
         asset_id = str(asset.get('id', ''))
-        asset_type = cast('int | str | None', cast('object', asset.get('type')))
-        raw_type_name = asset.get('type_name') or (
-            self.cache_manager.get_asset_type_name(asset_type)
-            if isinstance(asset_type, int)
-            else 'RBXM/RBXMX'
-        )
-        type_name = _localized_asset_type_name(asset_type, raw_type_name)
+        type_name = _record_type_label(asset) or tr('ui.cache.cache_viewer.rbxm_rbxmx')
         asset_label = f'{type_name} {asset_id}'.strip()
         asset_key = self._rbxm_asset_key(asset)
         cached_at = self._rbxm_asset_cached_at(asset)
@@ -5774,18 +5724,6 @@ class CacheViewerTab(QWidget):
             rbxm_viewer.load_bytes(data, asset_label=asset_label)
         self._rbxm_preview_asset_key = asset_key
         self._rbxm_preview_cached_at = cached_at
-
-        # Persist detected type only after a successful parse, matching JSON detection behavior.
-        with contextlib.suppress(Exception):
-            if isinstance(asset_type, int) and self.cache_manager.get_asset_type_name(
-                asset_type
-            ).startswith('Unknown'):
-                self.cache_manager.set_detected_type(asset_id, asset_type, 'RBXM/RBXMX')
-                current_row = self.table.currentRow()
-                if current_row >= 0:
-                    type_item = self.table.item(current_row, 4)
-                    if type_item:
-                        type_item.setText(tr('ui.cache.cache_viewer.rbxm_rbxmx'))
 
         self._hide_loading()
         rbxm_viewer.show()
@@ -5818,20 +5756,6 @@ class CacheViewerTab(QWidget):
             self._preview_hex(data, asset)
             return
 
-        # Persist the detected JSON type to the cache index
-        asset_id = asset['id']
-        asset_type = asset['type']
-        with contextlib.suppress(Exception):
-            self.cache_manager.set_detected_type(asset_id, asset_type, 'Json')
-
-            # Update the table type display immediately to show "Json"
-            current_row = self.table.currentRow()
-            if current_row >= 0:
-                type_item = self.table.item(current_row, 4)  # Type column is index 4
-                if type_item:
-                    # Update to 'Json' (now persistent)
-                    type_item.setText(tr('ui.cache.cache_viewer.json'))
-
         # Load and display in JSON viewer
         json_viewer = self._ensure_json_viewer()
         json_viewer.load_json(parsed_data)
@@ -5842,7 +5766,7 @@ class CacheViewerTab(QWidget):
     def _preview_hex(
         self,
         data: bytes,
-        asset: _AssetRecord | dict[str, str],
+        asset: Mapping[str, object],
         reason: str | None = None,
     ) -> None:
         """Show hex dump preview."""
@@ -5850,8 +5774,8 @@ class CacheViewerTab(QWidget):
         preview_size = min(1024, len(data))
         hex_lines: list[str] = []
 
-        hex_lines.append(tr('cache.preview.hex.asset_id', asset_id=asset['id']))
-        display_type_name = _localized_asset_type_name(asset.get('type'), asset.get('type_name'))
+        hex_lines.append(tr('cache.preview.hex.asset_id', asset_id=asset.get('id', '')))
+        display_type_name = _record_type_label(asset)
         hex_lines.extend(
             (
                 tr('cache.preview.hex.type', type_name=display_type_name),

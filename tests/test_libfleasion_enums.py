@@ -13,7 +13,6 @@ ENUMS = [
     animation.Rig,
     asset.AssetKind,
     keyscan.Client,
-    rbx.DocumentKind,
     rbx.Format,
     texture.MipmapMode,
     texture.TextureMap,

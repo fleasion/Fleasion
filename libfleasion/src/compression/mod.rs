@@ -25,10 +25,20 @@ pub mod zstd;
 
 use std::borrow::Cow;
 use std::fmt;
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
+
+use flate2::read::MultiGzDecoder;
+use ruzstd::decoding::StreamingDecoder;
+
+use crate::source::{FileError, Source};
 
 /// The largest an asset may decompress to by default: larger than any
 /// Roblox serves, small enough to refuse a compression bomb
 pub const MAX_ASSET_SIZE: usize = 1 << 30;
+
+/// How much of an asset's start [`payload_reader`] searches for the end of
+/// a metadata header, which holds a URL and some HTTP headers
+const METADATA_SEARCH_SIZE: usize = 64 * 1024;
 
 /// The magic of the metadata header Roblox's CDN cache puts before an
 /// asset, holding its URL and HTTP headers
@@ -74,6 +84,47 @@ pub fn unwrap_prefix(data: &[u8], limit: usize) -> Cow<'_, [u8]> {
         data = Cow::Owned(data[..limit].to_vec());
     }
     return data;
+}
+
+/// A reader over the payload [`unwrap`] would give, decompressing as it is
+/// read, so a caller can look through a large asset without holding it
+/// whole. A file is opened and read only as far as the caller reads. A
+/// damaged wrapper reads as an error where the damage is, as it would to
+/// [`unwrap`]
+pub fn payload_reader<'a>(source: Source<'a>) -> Result<Box<dyn BufRead + 'a>, FileError> {
+    let head = source.read_prefix(METADATA_SEARCH_SIZE)?;
+    let start = head.len() - strip_metadata(&head).len();
+    let raw: Box<dyn Read + 'a> = match source {
+        Source::Bytes(data) => Box::new(&data[start..]),
+        Source::Path(path) => {
+            let open = || -> io::Result<std::fs::File> {
+                let mut file = std::fs::File::open(path)?;
+                file.seek(SeekFrom::Start(start as u64))?;
+                return Ok(file);
+            };
+            Box::new(open().map_err(|error| FileError::new(path, &error))?)
+        }
+    };
+
+    // A Zstandard frame comes before a gzip wrapper, as in `unwrap`
+    let mut reader: Box<dyn BufRead + 'a> = Box::new(BufReader::new(raw));
+    if starts_with(&mut *reader, &zstd::MAGIC) {
+        reader = match StreamingDecoder::new(reader) {
+            Ok(decoder) => Box::new(BufReader::new(decoder)),
+            Err(_) => Box::new(io::empty()),
+        };
+    }
+    if starts_with(&mut *reader, &gzip::MAGIC) {
+        reader = Box::new(BufReader::new(MultiGzDecoder::new(reader)));
+    }
+    return Ok(reader);
+}
+
+/// Whether what a reader holds next starts with `magic`, without consuming it
+fn starts_with(reader: &mut dyn BufRead, magic: &[u8]) -> bool {
+    return reader
+        .fill_buf()
+        .is_ok_and(|buffer| buffer.starts_with(magic));
 }
 
 /// The data from the first known payload after a CDN metadata header, or

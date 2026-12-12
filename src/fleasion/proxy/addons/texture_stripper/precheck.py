@@ -16,11 +16,10 @@ from typing import TYPE_CHECKING, Final
 
 lazy from libfleasion.asset import classify
 
-from fleasion.config.manager import ANIMATION_TYPE_KEYS
 from fleasion.proxy.assets.texpack_slots import normalize_asset_id
 from fleasion.utils import APP_CACHE_DIR, format_count, log_buffer
 from fleasion.utils.animation.rig import VIRTUAL_ANIMATION_RIGS
-from fleasion.utils.roblox.asset_types import ASSET_TYPE_IDS_BY_NAME, ASSET_TYPES
+from fleasion.utils.roblox.asset_types import ANIMATION_TYPES, AssetType
 
 from . import scraper as scraper_api
 
@@ -370,7 +369,7 @@ class ReplacementPrecheck:
             )
             if data:
                 info = json.loads(data)
-                return int(info.get('AssetTypeId', -1)) in ANIMATION_TYPE_KEYS
+                return int(info.get('AssetTypeId', -1)) in ANIMATION_TYPES
         except OSError, RuntimeError, TypeError, ValueError:
             pass
         return False
@@ -382,8 +381,8 @@ class ReplacementPrecheck:
                 return True
 
             # Named animation types match only their canonical spelling
-            type_id = ASSET_TYPE_IDS_BY_NAME.get(key.lower())
-            if type_id in ANIMATION_TYPE_KEYS and ASSET_TYPES.get(type_id or 0) == key:
+            asset_type = AssetType.from_name(key)
+            if asset_type is not None and asset_type.is_animation and asset_type.name == key:
                 return True
 
             # TexturePack slot keys such as "12345:2" are never animations

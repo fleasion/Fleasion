@@ -15,12 +15,7 @@ from threading import Thread
 from typing import TYPE_CHECKING, Literal, cast
 from urllib.parse import parse_qsl, urlparse
 
-from fleasion.config.manager import (
-    ANIMATION_TYPE_KEYS,
-    ASSET_TYPE_KEYS,
-    TEXTUREPACK_TYPE_KEY,
-    VIRTUAL_ANIMATION_KEYS,
-)
+from fleasion.config.manager import VIRTUAL_ANIMATION_KEYS
 from fleasion.config.replacement_filters import choose_route
 from fleasion.config.types import ReplacementMode
 from fleasion.proxy.addons.profile_picture_spoofer import lookup_local_image
@@ -34,7 +29,7 @@ from fleasion.proxy.assets.texpack_slots import request_slot_map
 from fleasion.utils import format_count, log_buffer
 from fleasion.utils.formats import fast_json
 from fleasion.utils.formats.json_types import as_json_object
-from fleasion.utils.roblox.asset_types import ASSET_TYPE_IDS_BY_NAME
+from fleasion.utils.roblox.asset_types import ANIMATION_TYPES, AssetType
 
 from . import meshes, textures
 from .animations import AnimationRigs
@@ -190,7 +185,7 @@ class TextureStripper:
         self, items: JsonArray, slot_target_ids: set[int] | None = None
     ) -> dict[int, int]:
         """TexturePack slot of each batch request entry, by index."""
-        return request_slot_map(items, ASSET_TYPE_IDS_BY_NAME, slot_target_ids)
+        return request_slot_map(items, slot_target_ids)
 
     def route_slot_replacement(
         self,
@@ -698,9 +693,7 @@ class TextureStripper:
 
         def has_rule(asset: PrewarmAsset) -> bool:
             requested_type = (
-                ASSET_TYPE_IDS_BY_NAME.get(asset.requested_type.lower())
-                if asset.requested_type
-                else None
+                AssetType.from_name(asset.requested_type) if asset.requested_type else None
             )
             return (
                 asset.asset_id in asset_ids
@@ -725,15 +718,15 @@ def _add_prewarm_rule_key(key: AssetKey, asset_ids: set[int], type_ids: set[int]
     """Record which assets or asset types one rule key covers."""
     if isinstance(key, int):
         # Small numbers name asset types, as in the config parser
-        (type_ids if key in ASSET_TYPE_KEYS else asset_ids).add(key)
+        (type_ids if key in AssetType else asset_ids).add(key)
         return
     prefix, separator, suffix = key.partition(':')
     if separator and suffix.isdigit():
         if prefix.isdigit():
             asset_ids.add(int(prefix))
         elif prefix == textures.WILDCARD_PACK:
-            type_ids.add(TEXTUREPACK_TYPE_KEY)
+            type_ids.add(AssetType.TexturePack)
     elif key in VIRTUAL_ANIMATION_KEYS:
-        type_ids.update(ANIMATION_TYPE_KEYS)
-    elif (type_id := ASSET_TYPE_IDS_BY_NAME.get(key.lower())) is not None:
+        type_ids.update(ANIMATION_TYPES)
+    elif (type_id := AssetType.from_name(key)) is not None:
         type_ids.add(type_id)

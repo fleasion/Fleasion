@@ -2,7 +2,9 @@
 
 `classify` takes the data itself or an ``os.PathLike`` such as a
 ``pathlib.Path``, and reads only the start of a file, so it costs the same for
-any size of file. It never fails: data or a file it can't read or recognize
+any size of file, except for a Roblox document: telling a place from a model
+reads on, through a binary document's chunks up to its instance lists, or an
+XML document's elements until an instance tells. It never fails: data or a file it can't read or recognize
 is `AssetKind.UNKNOWN`. It releases the GIL.
 """
 
@@ -40,10 +42,16 @@ class AssetKind(Enum):
     """A Roblox FileMesh."""
 
     RBXM = 'rbxm'
-    """A binary Roblox model or place."""
+    """A binary Roblox model."""
 
     RBXMX = 'rbxmx'
-    """An XML Roblox model or place."""
+    """An XML Roblox model."""
+
+    RBXL = 'rbxl'
+    """A binary Roblox place."""
+
+    RBXLX = 'rbxlx'
+    """An XML Roblox place."""
 
     TEXTURE_PACK = 'texture_pack'
     """A TexturePack, naming a material's maps."""
@@ -101,7 +109,10 @@ class AssetKind(Enum):
         """Whether the kind is a font."""
     @property
     def is_document(self) -> bool:
-        """Whether the kind is a Roblox document, binary or XML."""
+        """Whether the kind is a Roblox document: a model or place, binary or XML."""
+    @property
+    def is_place(self) -> bool:
+        """Whether the kind is a Roblox place, binary or XML."""
 
 def classify(source: _Source, *, unwrap: bool = True) -> AssetKind:
     """Tell what kind of asset some data or a file is.

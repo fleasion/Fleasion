@@ -8,11 +8,16 @@ from __future__ import annotations
 
 import gzip
 import math
+from typing import TYPE_CHECKING
 
 import pytest
 from libfleasion import rbx
+from libfleasion.asset import AssetKind as Kind, classify
 
 from tests.asset_corpus import AssetKind, corpus_assets
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 type Shape = list[tuple[str, dict[str, object]]]
 
@@ -175,6 +180,7 @@ def test_value_classes() -> None:
         rbx.PhysicalProperties(rbx.CustomPhysicalProperties(1, 1, 1), acoustic_absorption=True)
     content = rbx.Content.from_object(4, external=True)
     assert (content.source_type, content.referent, content.external) == (2, 4, True)
+    assert content.is_object and not rbx.Content.from_uri('rbxassetid://1').is_object
     assert repr(rbx.Vector3(1, 2, 3)) == 'Vector3(x=1.0, y=2.0, z=3.0)'
     assert str(rbx.Format.CFrame) == 'CFrame'
     assert len(rbx.Format) == 34
@@ -215,16 +221,57 @@ def test_unknown_data_can_be_kept() -> None:
     assert len(copy) == 0
 
 
-def test_classification() -> None:
+def test_places_are_told_from_models() -> None:
     model = _sample()
-    assert rbx.classify(model.to_rbxm()) == rbx.DocumentKind.RBXM
-    assert rbx.classify(model.to_rbxmx()) == rbx.DocumentKind.RBXMX
+    assert classify(model.to_rbxm()) is Kind.RBXM
+    assert classify(model.to_rbxmx()) is Kind.RBXMX
+    assert not model.is_place
+
+    # Places read from Roblox hold services, not a DataModel
     place = rbx.Document()
-    place.create('DataModel')
-    assert rbx.classify(place.to_rbxm()) == rbx.DocumentKind.RBXL
-    assert rbx.classify(b'not a document') is None
+    place.create('AssetService').is_service = True
+    assert place.is_place
+    assert classify(place.to_rbxm()) is Kind.RBXL
+    workspace = rbx.Document()
+    workspace.create('Workspace')
+    assert classify(workspace.to_rbxmx()) is Kind.RBXLX
+    assert classify(b'not a document') is Kind.UNKNOWN
     with pytest.raises(rbx.RbxError):
         rbx.Document.read(b'not a document')
+
+
+def test_conversion_keeps_models_and_places_apart(tmp_path: Path) -> None:
+    model = _sample().to_rbxm()
+    assert rbx.convert(model, Kind.RBXM) == model
+    assert classify(rbx.convert(model, Kind.RBXMX)) is Kind.RBXMX
+    assert rbx.convert(gzip.compress(model), Kind.RBXMX, out=tmp_path / 'm.rbxmx') is None
+    assert classify(tmp_path / 'm.rbxmx') is Kind.RBXMX
+    with pytest.raises(rbx.RbxError, match='as a place'):
+        rbx.convert(model, Kind.RBXL)
+    with pytest.raises(rbx.RbxError, match='not a Roblox document kind'):
+        rbx.convert(model, Kind.PNG)
+
+    workspace = rbx.Document()
+    workspace.create('Workspace')
+    place = workspace.to_rbxmx()
+    assert classify(rbx.convert(place, Kind.RBXL)) is Kind.RBXL
+    with pytest.raises(rbx.RbxError, match='as a model'):
+        rbx.convert(place, Kind.RBXM)
+
+
+def test_formats_know_their_names_and_defaults() -> None:
+    assert rbx.Format.from_name(' vector3 ') is rbx.Format.Vector3
+    assert rbx.Format.from_name('CoordinateFrame') is rbx.Format.CFrame
+    assert rbx.Format.from_name('token') is rbx.Format.Enum
+    assert rbx.Format.from_name('nothing') is None
+    assert rbx.Format.Int32.default == 0
+    assert rbx.Format.Vector3.default == rbx.Vector3()
+    assert rbx.Format.Ref.default is None
+    assert rbx.Format.NumberRange.default == rbx.NumberRange(0.0, 1.0)
+    unique = rbx.UniqueId(7, 1_700_000_000, 0x8123_4567_89AB_CDEF)
+    assert rbx.UniqueId.from_hex(unique.to_hex()) == unique
+    assert rbx.UniqueId.from_hex('not hex') is None
+
 
 
 def test_corpus_documents_round_trip() -> None:
@@ -234,7 +281,7 @@ def test_corpus_documents_round_trip() -> None:
         shape = _shape(document)
         assert _shape(rbx.Document.read(document.to_rbxm())) == shape, asset
         assert _shape(rbx.Document.read(document.to_rbxmx())) == shape, asset
-        assert rbx.classify(asset.data) in {rbx.DocumentKind.RBXM, rbx.DocumentKind.RBXL}, asset
+        assert classify(asset.data).is_document, asset
         checked += 1
     assert checked
 

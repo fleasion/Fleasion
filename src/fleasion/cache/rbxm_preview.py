@@ -35,7 +35,7 @@ from fleasion.localization import tr, verbatim
 from fleasion.widgets.text import style_text
 from libfleasion import asset, rbx
 
-from . import rbxm_values
+from .rbxm_values import CODECS, ValueText, convert
 from .roblox_class_names import ROBLOX_CLASS_NAME_SET, ROBLOX_CLASS_NAMES
 
 if TYPE_CHECKING:
@@ -59,6 +59,23 @@ class PreviewProperty:
     name: str
     format: rbx.Format
     value: rbx.Value
+
+
+@dataclass(slots=True)
+class _PropertyRow:
+    """A row of the properties table: a property, or the class name or referent before them."""
+
+    name: str
+    """The text in the name column."""
+
+    type_name: str
+    """The text in the type column."""
+
+    text: ValueText
+    """The value's text, tooltip and copied text."""
+
+    prop: PreviewProperty | None = None
+    """The property the row shows, or None for the class name and referent."""
 
 
 def _new_preview_children() -> list[PreviewInstance]:
@@ -452,21 +469,22 @@ class RbxmPreviewWidget(QWidget):
             return
 
         # The class name and referent come first, as rows that are not properties
-        rows: list[tuple[str, str, tuple[str, str, str], PreviewProperty | None]] = [
-            ('ClassName', 'Class', (inst.class_name, '', inst.class_name), None),
-            ('Referent', 'RefId', (inst.referent, '', inst.referent), None),
+        rows = [
+            _PropertyRow('ClassName', 'Class', ValueText(inst.class_name, '', inst.class_name)),
+            _PropertyRow('Referent', 'RefId', ValueText(inst.referent, '', inst.referent)),
         ]
         rows.extend(
-            (prop.name, str(prop.format), self._value_texts(prop), prop) for prop in inst.properties
+            _PropertyRow(prop.name, str(prop.format), self._value_texts(prop), prop)
+            for prop in inst.properties
         )
 
         self.properties_table.setRowCount(len(rows))
         self._updating = True
-        for row, (name, type_name, texts, prop) in enumerate(rows):
-            value_text, tooltip, copy_text = texts
-            prop_item = QTableWidgetItem(name)
-            value_item = QTableWidgetItem(value_text)
-            type_item = QTableWidgetItem(type_name)
+        for row, entry in enumerate(rows):
+            prop = entry.prop
+            prop_item = QTableWidgetItem(entry.name)
+            value_item = QTableWidgetItem(entry.text.shown)
+            type_item = QTableWidgetItem(entry.type_name)
             prop_item.setData(_ROW_KIND_ROLE, 'synthetic' if row < 2 else 'property')
             prop_item.setData(_PROP_OBJECT_ROLE, prop)
             value_item.setData(
@@ -476,7 +494,7 @@ class RbxmPreviewWidget(QWidget):
             value_item.setData(_PROP_OBJECT_ROLE, prop)
             type_item.setData(_ROW_KIND_ROLE, 'synthetic' if row < 2 else 'property')
             type_item.setData(_PROP_OBJECT_ROLE, prop)
-            value_item.setData(_COPY_VALUE_ROLE, copy_text)
+            value_item.setData(_COPY_VALUE_ROLE, entry.text.copied)
             if row < 2:
                 prop_item.setFlags(prop_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
                 type_item.setFlags(type_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
@@ -484,10 +502,10 @@ class RbxmPreviewWidget(QWidget):
                 value_item.setToolTip(
                     tr('ui.cache.rbxm_preview.double_click_to_choose_a_roblox_classname')
                 )
-            if prop is None or prop.format in rbxm_values.UNEDITABLE_FORMATS:
+            if prop is None or not CODECS[prop.format].editable:
                 value_item.setFlags(value_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
-            if tooltip:
-                value_item.setToolTip(tooltip)
+            if entry.text.tooltip:
+                value_item.setToolTip(entry.text.tooltip)
             self.properties_table.setItem(row, 0, prop_item)
             self.properties_table.setItem(row, 1, value_item)
             self.properties_table.setItem(row, 2, type_item)
@@ -542,22 +560,22 @@ class RbxmPreviewWidget(QWidget):
                 return
             prop.name = new_name
             if new_name == 'Name':
-                inst.name = rbxm_values.value_text(prop.value)
+                inst.name = CODECS[prop.format].show(prop.value)
                 self._refresh_tree_label(inst)
             self.set_dirty(dirty=True)
         elif col == 1:
-            prop.value = rbxm_values.parse_value(item.text(), prop.format, prop.value)
+            prop.value = CODECS[prop.format].parse(item.text(), prop.value)
             if prop.name == 'Name':
-                inst.name = rbxm_values.value_text(prop.value)
+                inst.name = CODECS[prop.format].show(prop.value)
                 self._refresh_tree_label(inst)
             self.set_dirty(dirty=True)
             self._refresh_selected_properties_later()
             return
         elif col == 2:
             # A type name that names no format leaves the property as it was
-            fmt = rbxm_values.format_for_type_name(item.text())
-            if fmt is not None and fmt != prop.format:
-                prop.value = rbxm_values.convert_value(prop.value, fmt)
+            fmt = rbx.Format.from_name(item.text())
+            if fmt is not None and fmt is not prop.format:
+                prop.value = convert(prop.value, prop.format, fmt)
                 prop.format = fmt
                 self.set_dirty(dirty=True)
         self._refresh_selected_properties_later()
@@ -733,10 +751,10 @@ class RbxmPreviewWidget(QWidget):
             return
 
         # The default label, or a name that names no format, makes a String
-        fmt = rbxm_values.format_for_type_name(type_name) or rbx.Format.String
-        inst.properties.append(PreviewProperty(name, fmt, rbxm_values.default_value(fmt)))
+        fmt = rbx.Format.from_name(type_name) or rbx.Format.String
+        inst.properties.append(PreviewProperty(name, fmt, fmt.default))
         if name == 'Name':
-            inst.name = rbxm_values.value_text(inst.properties[-1].value)
+            inst.name = CODECS[fmt].show(fmt.default)
             self._refresh_tree_label(inst)
         self.set_dirty(dirty=True)
         self._refresh_selected_properties()
@@ -891,23 +909,17 @@ class RbxmPreviewWidget(QWidget):
         value = prop.value
         if prop.format == rbx.Format.Ref and (value is None or isinstance(value, int)):
             return mapped(value)
-        if isinstance(value, rbx.Content) and value.source_type == 2 and not value.external:
+        if isinstance(value, rbx.Content) and value.is_object and not value.external:
             return rbx.Content.from_object(mapped(value.referent))
         return value
 
-    def _value_texts(self, prop: PreviewProperty) -> tuple[str, str, str]:
+    def _value_texts(self, prop: PreviewProperty) -> ValueText:
         """The text to show for a property's value, a tooltip, and the text to copy."""
         value = prop.value
-        if isinstance(value, bytes):
-            text, tooltip = rbxm_values.bytes_text(value)
-            return text, tooltip, rbxm_values.copy_text(value)
-        if prop.format == rbx.Format.Ref and (value is None or isinstance(value, int)):
+        if prop.format is rbx.Format.Ref and (value is None or isinstance(value, int)):
             target = self._resolve_ref(value)
-            return target, target, target
-        text = rbxm_values.value_text(value)
-        shown = rbxm_values.compact(text, 500)
-        tooltip = text if len(text) > len(shown) else ''
-        return shown, tooltip, rbxm_values.copy_text(value)
+            return ValueText(target, target, target)
+        return CODECS[prop.format].describe(value)
 
     @override
     def resizeEvent(self, event: QResizeEvent) -> None:
@@ -937,8 +949,8 @@ class RbxmPreviewWidget(QWidget):
             haystack = item.text(0)
             if inst is not None:
                 for prop in inst.properties:
-                    value_text = self._value_texts(prop)[0]
-                    haystack += f' {prop.name} {value_text} {prop.format}'
+                    shown = self._value_texts(prop).shown
+                    haystack += f' {prop.name} {shown} {prop.format}'
             matched = bool(query and query in haystack.lower())
             font = item.font(0)
             font.setBold(matched)

@@ -31,7 +31,7 @@ from fleasion.utils.formats.json_types import JsonObject, JsonValue, as_json_obj
 from fleasion.utils.linux.client_keys import LinuxClientKey
 from fleasion.utils.macos.rosemary import gate as macos_rosemary_gate
 from fleasion.utils.paths import CONFIG_DIR, CONFIG_FILE, CONFIGS_FOLDER
-from fleasion.utils.roblox.asset_types import ASSET_TYPE_IDS_BY_NAME
+from fleasion.utils.roblox.asset_types import AssetType
 lazy from fleasion.localization import normalize_language
 lazy from fleasion.utils.linux import client_registry as linux_clients
 
@@ -186,11 +186,7 @@ def local_replacement_path_for_storage(value: str | Path) -> str:
     return f'/{relative.as_posix()}'
 
 
-_ASSET_TYPE_IDS = ASSET_TYPE_IDS_BY_NAME
-_RESERVED_ASSET_TYPE_ID_MAX = max(_ASSET_TYPE_IDS.values())
-ASSET_TYPE_KEYS = frozenset(_ASSET_TYPE_IDS.values())
-ASSET_TYPE_NAMES = {code: name for name, code in _ASSET_TYPE_IDS.items()}
-TEXTUREPACK_TYPE_KEY = _ASSET_TYPE_IDS['texturepack']
+_RESERVED_ASSET_TYPE_ID_MAX = max(AssetType)
 _VIRTUAL_ANIM_TYPES = {
     'r6animation': 'R6Animation',
     'r15animation': 'R15Animation',
@@ -200,24 +196,6 @@ _VIRTUAL_ANIM_TYPES = {
     'non-player animation': 'NonPlayerAnimation',
 }
 
-# Keep the GUI's overlap predicates aligned with the proxy's animation entry check
-ANIMATION_TYPE_KEYS = frozenset(
-    _ASSET_TYPE_IDS[name]
-    for name in (
-        'animation',
-        'climbanimation',
-        'deathanimation',
-        'fallanimation',
-        'idleanimation',
-        'jumpanimation',
-        'runanimation',
-        'swimanimation',
-        'walkanimation',
-        'poseanimation',
-        'emoteanimation',
-        'moodanimation',
-    )
-)
 VIRTUAL_ANIMATION_KEYS = frozenset(_VIRTUAL_ANIM_TYPES.values())
 
 
@@ -261,8 +239,8 @@ def _parse_replacement_keys(values: ReplacementRules) -> list[ReplacementKey]:
             value_lower = value.lower()
             if value_lower in _VIRTUAL_ANIM_TYPES:
                 parsed_ids.append(_VIRTUAL_ANIM_TYPES[value_lower])
-            elif value_lower in _ASSET_TYPE_IDS:
-                parsed_ids.append(_ASSET_TYPE_IDS[value_lower])
+            elif (asset_type := AssetType.from_name(value_lower)) is not None:
+                parsed_ids.append(int(asset_type))
     return parsed_ids
 
 

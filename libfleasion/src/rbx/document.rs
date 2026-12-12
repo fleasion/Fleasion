@@ -95,6 +95,15 @@ impl Document {
             .filter(|instance| instance.parent.is_none())
     }
 
+    /// Whether the document is a place rather than a model: whether it holds
+    /// a service or a DataModel, as [`crate::asset::classify`] tells from a
+    /// file
+    pub fn is_place(&self) -> bool {
+        self.instances().any(|instance| {
+            instance.is_service || super::PLACE_CLASSES.contains(&instance.class_name.as_str())
+        })
+    }
+
     /// An instance and all its descendants, breadth first
     pub fn descendants(&self, referent: Referent) -> Vec<Referent> {
         let mut found = Vec::new();

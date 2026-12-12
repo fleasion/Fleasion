@@ -5,8 +5,11 @@ from typing import Never, cast
 import pytest
 
 from fleasion.cache import cache_manager as cache_manager_module
-from libfleasion import mesh
-from fleasion.cache.cache_manager import CacheManager
+from libfleasion import mesh, rbx
+from libfleasion.asset import AssetKind, classify
+from fleasion.cache.asset_content import AssetContent
+from fleasion.cache.cache_manager import CacheManager, entry_content
+from fleasion.cache.export_formats import ExportFormat
 from fleasion.cache.types import AssetEntry
 
 MODEL_XML = b"""<roblox version="4">
@@ -36,10 +39,18 @@ def _asset_info(manager: CacheManager, asset_id: str, asset_type: int) -> AssetE
     return info
 
 
-def _detected_type(info: AssetEntry) -> str:
-    value = info.get('detected_type')
-    assert value is not None
-    return value
+def _content(info: AssetEntry) -> AssetContent:
+    content = entry_content(info)
+    assert content is not None
+    return content
+
+
+def _place() -> bytes:
+    # Places from Roblox hold services and no DataModel
+    document = rbx.Document()
+    document.create('Workspace')
+    document.create('Lighting')
+    return document.to_rbxm()
 
 
 def _detect_extension(manager: CacheManager, data: bytes, asset_type: int) -> str:
@@ -66,22 +77,43 @@ class _Config:
     export_naming = ['id']
 
 
-def test_place_asset_formats_are_limited_to_rbxl(
+def test_places_export_only_as_places(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cache_manager_module, 'CONFIG_DIR', tmp_path)
+    manager = cache_manager_module.CacheManager(config_manager=_Config())
+
+    assert manager.store_asset('123', 9, _place())
+    formats = manager.get_available_export_formats_for_asset('123', 9)
+
+    assert ExportFormat.DOCUMENT_RBXL in formats
+    assert ExportFormat.DOCUMENT_RBXLX in formats
+    assert ExportFormat.DOCUMENT_RBXM not in formats
+    assert ExportFormat.DOCUMENT_RBXMX not in formats
+
+    exported = manager.export_asset('123', 9, export_format=ExportFormat.DOCUMENT_RBXLX)
+    assert exported is not None
+    assert exported.suffix == '.rbxlx'
+    assert classify(exported) is AssetKind.RBXLX
+
+    # Without a format, a document is written in its own kind
+    exported = manager.export_asset('123', 9)
+    assert exported is not None
+    assert exported.suffix == '.rbxl'
+
+
+def test_models_export_as_either_model_kind(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(cache_manager_module, 'CONFIG_DIR', tmp_path)
     manager = cache_manager_module.CacheManager(config_manager=_Config())
 
-    assert manager.store_asset('123', 9, MODEL_XML)
-    formats = manager.get_available_export_formats_for_asset('123', 9)
+    assert manager.store_asset('124', 10, MODEL_XML)
+    formats = manager.get_available_export_formats_for_asset('124', 10)
+    assert formats[:2] == [ExportFormat.DOCUMENT_RBXM, ExportFormat.DOCUMENT_RBXMX]
+    assert formats[-2:] == [ExportFormat.BIN, ExportFormat.RAW]
 
-    assert 'converted_document_rbxl' in formats
-    assert 'converted_document_rbxm' not in formats
-    assert 'converted_document_rbxmx' not in formats
-
-    exported = manager.export_asset('123', 9, export_format='converted_document_rbxl')
+    exported = manager.export_asset('124', 10, export_format=ExportFormat.DOCUMENT_RBXM)
     assert exported is not None
-    assert exported.suffix == '.rbxl'
+    assert classify(exported) is AssetKind.RBXM
 
 
 def test_image_typed_mesh_payload_is_displayed_as_mesh(
@@ -94,12 +126,12 @@ def test_image_typed_mesh_payload_is_displayed_as_mesh(
 
     assert manager.get_type_name_for_asset('456', 1) == 'Mesh'
     info = _asset_info(manager, '456', 1)
-    assert _detected_type(info) == 'Mesh'
+    assert _content(info) is AssetContent.MESH
     assert info['type_name'] == 'Mesh'
 
     formats = manager.get_available_export_formats_for_asset('456', 1)
-    assert 'converted_obj' in formats
-    assert 'converted_png' not in formats
+    assert ExportFormat.OBJ in formats
+    assert ExportFormat.PNG not in formats
 
 
 def test_old_image_typed_mesh_payload_is_healed_lazily(
@@ -110,11 +142,11 @@ def test_old_image_typed_mesh_payload_is_healed_lazily(
     assert manager.store_asset('789', 1, MESH_PAYLOAD)
 
     info = _asset_info(manager, '789', 1)
-    info.pop('detected_type', None)
+    info.pop('content', None)
     info['type_name'] = 'Image'
 
     assert manager.get_type_name_for_asset('789', 1) == 'Mesh'
-    assert _detected_type(info) == 'Mesh'
+    assert _content(info) is AssetContent.MESH
     assert info['type_name'] == 'Mesh'
 
 
@@ -126,7 +158,7 @@ def test_old_image_typed_mesh_payload_uses_only_a_header_for_type_detection(
     assert manager.store_asset('790', 1, MESH_PAYLOAD + (b'x' * 20_000))
 
     info = _asset_info(manager, '790', 1)
-    info.pop('detected_type', None)
+    info.pop('content', None)
     info['type_name'] = 'Image'
 
     def fail_full_asset_read(*_args: object, **_kwargs: object) -> Never:
@@ -136,7 +168,7 @@ def test_old_image_typed_mesh_payload_uses_only_a_header_for_type_detection(
     manager.get_asset = fail_full_asset_read
 
     assert manager.get_type_name_for_asset('790', 1) == 'Mesh'
-    assert _detected_type(info) == 'Mesh'
+    assert _content(info) is AssetContent.MESH
 
 
 def test_image_typed_audio_payload_is_displayed_as_audio(
@@ -149,7 +181,7 @@ def test_image_typed_audio_payload_is_displayed_as_audio(
 
     assert manager.get_type_name_for_asset('101', 1) == 'Audio'
     info = _asset_info(manager, '101', 1)
-    assert _detected_type(info) == 'Audio'
+    assert _content(info) is AssetContent.AUDIO
     assert info['type_name'] == 'Audio'
     assert _detect_extension(manager, AUDIO_PAYLOAD, 3) == '.ogg'
 
@@ -168,12 +200,12 @@ def test_mesh_typed_image_payload_is_displayed_and_exported_as_image(
 
     assert manager.get_type_name_for_asset('81504106', 4) == 'Image'
     info = _asset_info(manager, '81504106', 4)
-    assert _detected_type(info) == 'Image'
+    assert _content(info) is AssetContent.IMAGE
     assert info['type_name'] == 'Image'
 
     formats = manager.get_available_export_formats_for_asset('81504106', 4)
-    assert 'converted_png' in formats
-    assert 'converted_obj' not in formats
+    assert ExportFormat.PNG in formats
+    assert ExportFormat.OBJ not in formats
     assert _detect_extension(manager, payload, 4) == expected_extension
 
 
@@ -186,7 +218,7 @@ def test_old_mesh_typed_image_payload_is_healed_lazily_from_header(
     assert manager.store_asset('81504106', 4, payload)
 
     info = _asset_info(manager, '81504106', 4)
-    info.pop('detected_type', None)
+    info.pop('content', None)
     info['type_name'] = 'Mesh'
 
     def fail_full_asset_read(*_args: object, **_kwargs: object) -> Never:
@@ -196,7 +228,7 @@ def test_old_mesh_typed_image_payload_is_healed_lazily_from_header(
     manager.get_asset = fail_full_asset_read
 
     assert manager.get_type_name_for_asset('81504106', 4) == 'Image'
-    assert _detected_type(info) == 'Image'
+    assert _content(info) is AssetContent.IMAGE
     assert info['type_name'] == 'Image'
 
 
@@ -222,8 +254,9 @@ def test_rigged_glb_is_only_offered_for_payloads_with_embedded_skinning(
     assert manager.store_asset('static', 4, b'static mesh')
     monkeypatch.setattr(mesh, 'is_rigged', _has_embedded_rig)
 
-    assert 'converted_rigged_glb' in manager.get_available_export_formats_for_asset('rigged', 4)
-    assert 'converted_rigged_glb' not in manager.get_available_export_formats_for_asset('static', 4)
+    rigged = manager.get_available_export_formats_for_asset('rigged', 4)
+    assert ExportFormat.RIGGED_GLB in rigged
+    assert ExportFormat.RIGGED_GLB not in manager.get_available_export_formats_for_asset('static', 4)
 
 
 def test_rigged_glb_exports_as_a_separate_converted_file(
@@ -234,7 +267,7 @@ def test_rigged_glb_exports_as_a_separate_converted_file(
     assert manager.store_asset('123', 4, b'rigged mesh')
     monkeypatch.setattr(mesh, 'export_glb', _export_glb)
 
-    exported = manager.export_asset('123', 4, export_format='converted_rigged_glb')
+    exported = manager.export_asset('123', 4, export_format=ExportFormat.RIGGED_GLB)
 
     assert exported is not None
     assert exported.suffix == '.glb'
@@ -283,3 +316,25 @@ def test_deleting_texturepack_removes_persistent_raw_and_slot_archives(
     assert not manager.get_raw_asset_path(asset_id, 63).exists()
     assert not canonical.exists()
     assert not archived.exists()
+
+
+def test_old_indexes_keep_their_detected_types_as_contents(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cache_manager_module, 'CONFIG_DIR', tmp_path)
+    manager = cache_manager_module.CacheManager(config_manager=_Config())
+    assert manager.store_asset('555', 1, MESH_PAYLOAD)
+    assert manager.store_asset('556', 777, b'{"a": 1}')
+    index = manager.index_file
+    manager.save_index()
+    text = index.read_text(encoding='utf-8')
+    text = text.replace('"content": "mesh"', '"detected_type": "Mesh"')
+    text = text.replace('"content": "json"', '"detected_type": "Json"')
+    assert '"detected_type"' in text
+    index.write_text(text, encoding='utf-8')
+
+    reloaded = cache_manager_module.CacheManager(config_manager=_Config())
+    assert reloaded.get_content('555', 1) is AssetContent.MESH
+    assert reloaded.get_content('556', 777) is AssetContent.JSON
+    assert 'detected_type' not in _asset_info(reloaded, '555', 1)
+    assert [asset['id'] for asset in reloaded.list_assets({'Json'})] == ['556']

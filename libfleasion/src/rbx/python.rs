@@ -15,7 +15,8 @@ use super::variant::{
     NumberSequenceKeypoint, Ray, Rect, SecurityCapabilities, UDim, UDim2, UniqueId, Vector2,
     Vector2int16, Vector3, Vector3int16,
 };
-use super::{DocumentKind, Format, Referent, Variant, binary, xml};
+use super::{Format, Referent, Variant, binary, xml};
+use crate::asset::AssetKind;
 use crate::python::PySource;
 
 mod values;
@@ -83,6 +84,19 @@ fn to_python<'py>(py: Python<'py>, value: &Variant) -> PyResult<Bound<'py, PyAny
         Variant::Content(value) => Bound::new(py, PyContent(value.clone()))?.into_any(),
     };
     return Ok(object);
+}
+
+/// A value on its way to Python, converted as [`to_python`] does
+pub(crate) struct PyValue(pub(crate) Variant);
+
+impl<'py> IntoPyObject<'py> for PyValue {
+    type Target = PyAny;
+    type Output = Bound<'py, PyAny>;
+    type Error = PyErr;
+
+    fn into_pyobject(self, py: Python<'py>) -> PyResult<Self::Output> {
+        to_python(py, &self.0)
+    }
 }
 
 // Values from Python
@@ -347,6 +361,13 @@ impl PyDocument {
         self.document.len()
     }
 
+    /// Whether the document is a place rather than a model: whether it
+    /// holds a service or a DataModel
+    #[getter]
+    fn is_place(&self) -> bool {
+        self.document.is_place()
+    }
+
     /// The instances without a parent, in the order they were added
     #[getter]
     fn roots(slf: &Bound<'_, Self>) -> Vec<PyInstance> {
@@ -606,15 +627,19 @@ impl PyInstance {
     }
 }
 
-/// Tell what kind of Roblox document some data or a file is, or `None` when
-/// it is none or the file can't be read, without the GIL.
-///
-/// Telling a place from a model needs the whole document, and sometimes
-/// decoding it. To ask only whether data is a binary or XML document, use
-/// `libfleasion.asset.classify`, which reads just its start
+/// A document written as `to`, one of the four document kinds of
+/// `libfleasion.asset.AssetKind`, or `None` once written to `out`, without
+/// the GIL. A payload already in that encoding is returned unwrapped but not
+/// rewritten; a model can't be written as a place, nor a place as a model
 #[pyfunction]
-fn classify(py: Python<'_>, source: PySource) -> Option<DocumentKind> {
-    py.detach(|| super::classify(source.as_source()))
+#[pyo3(signature = (source, to, *, out = None))]
+fn convert(
+    py: Python<'_>,
+    source: PySource,
+    to: AssetKind,
+    out: Option<PathBuf>,
+) -> PyResult<Option<Vec<u8>>> {
+    py.detach(|| crate::python::output(super::convert(source.as_source(), to)?, out.as_deref()))
 }
 
 /// The data from its first `<roblox` marker, which starts both formats,
@@ -636,14 +661,13 @@ pub mod rbx {
         CustomPhysicalProperties, EnumValue, Faces, Font, NumberRange, NumberSequence,
         NumberSequenceKeypoint, PyContent, PyDocument, PyInstance, PyPhysicalProperties,
         PyProperty, Ray, Rect, SecurityCapabilities, UDim, UDim2, UniqueId, Vector2, Vector2int16,
-        Vector3, Vector3int16, classify, strip_prefix,
+        Vector3, Vector3int16, convert, strip_prefix,
     };
 
     #[pymodule_init]
     fn init(module: &Bound<'_, PyModule>) -> PyResult<()> {
         let py = module.py();
         module.add("RbxError", py.get_type::<super::RbxError>())?;
-        crate::python::enums::add::<crate::rbx::DocumentKind>(module)?;
         crate::python::enums::add::<crate::rbx::Format>(module)?;
         return Ok(());
     }

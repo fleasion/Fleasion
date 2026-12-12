@@ -9,13 +9,15 @@ use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
 
 use crate::python::enums::{EnumClass, PyEnum, py_enum};
+use crate::python::enums::{add_property, add_static_method};
+use crate::rbx::python::PyValue;
 use crate::rbx::variant::{
     Axes, BrickColor, CFrame, Color3, Color3uint8, ColorSequence, ColorSequenceKeypoint, Content,
     CustomPhysicalProperties, EnumValue, Faces, Font, NumberRange, NumberSequence,
     NumberSequenceKeypoint, PhysicalProperties, Ray, Rect, SecurityCapabilities, UDim, UDim2,
     UniqueId, Vector2, Vector2int16, Vector3, Vector3int16,
 };
-use crate::rbx::{DocumentKind, Format, Referent};
+use crate::rbx::{Format, Referent, Variant};
 
 // Enums
 
@@ -36,6 +38,21 @@ impl PyEnum for Format {
         self.name()
     }
 
+    fn extend_class(namespace: &Bound<'_, PyAny>) -> PyResult<()> {
+        add_property(
+            namespace,
+            "default",
+            "The value a property of the format holds when nothing set it, as an instance without the property stores it.",
+            |format: Self| PyValue(Variant::default_for(format)),
+        )?;
+        return add_static_method(
+            namespace,
+            "from_name",
+            "The format a type name stands for, in any case: its own name, such as `Vector3`, or the tag XML documents write it with, such as `CoordinateFrame` or `token`, or `None`.",
+            |name: String| Self::from_name(&name),
+        );
+    }
+
     fn class_cell() -> &'static PyOnceLock<EnumClass> {
         static CLASS: PyOnceLock<EnumClass> = PyOnceLock::new();
         &CLASS
@@ -43,25 +60,6 @@ impl PyEnum for Format {
 }
 
 py_enum!(Format);
-
-impl PyEnum for DocumentKind {
-    const NAME: &'static str = "DocumentKind";
-    const MODULE: &'static str = "libfleasion.rbx";
-    const DOC: &'static str = "What kind of Roblox document some data is. The value is its usual file extension, without the dot.";
-    const VARIANTS: &'static [Self] = &Self::ALL;
-
-    /// The kind's usual file extension, without the dot
-    fn value(self) -> &'static str {
-        self.name()
-    }
-
-    fn class_cell() -> &'static PyOnceLock<EnumClass> {
-        static CLASS: PyOnceLock<EnumClass> = PyOnceLock::new();
-        &CLASS
-    }
-}
-
-py_enum!(DocumentKind);
 
 // Vectors and colors
 
@@ -427,6 +425,14 @@ impl UniqueId {
 
     fn __getnewargs__(&self) -> (u32, u32, u64) {
         (self.index, self.time, self.random)
+    }
+
+    /// An ID from the text `to_hex` gives, dashes allowed, or `None` when it
+    /// is not 32 hexadecimal digits
+    #[staticmethod]
+    #[pyo3(name = "from_hex")]
+    fn py_from_hex(text: &str) -> Option<Self> {
+        Self::from_hex(text)
     }
 }
 
@@ -797,6 +803,13 @@ impl PyContent {
             Content::Object(referent) | Content::ExternalObject(referent) => referent,
             _ => None,
         }
+    }
+
+    /// Whether the content points at an instance, in the document or
+    /// outside it
+    #[getter]
+    fn is_object(&self) -> bool {
+        matches!(self.0, Content::Object(_) | Content::ExternalObject(_))
     }
 
     /// Whether the instance pointed at is outside the document

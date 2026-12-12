@@ -83,6 +83,38 @@ pub enum Format {
     Content,
 }
 
+/// The XML tag names that differ from a format's own name, lowercased
+const XML_TAGS: [(&str, Format); 8] = [
+    ("protectedstring", Format::String),
+    ("int", Format::Int32),
+    ("float", Format::Float32),
+    ("double", Format::Float64),
+    ("token", Format::Enum),
+    ("coordinateframe", Format::CFrame),
+    ("optionalcoordinateframe", Format::OptionalCFrame),
+    ("rect2d", Format::Rect),
+];
+
+impl Format {
+    /// The format a type name stands for, in any case: its own name, such
+    /// as `Vector3`, or the tag XML documents write it with, such as
+    /// `CoordinateFrame` or `token`. Surrounding whitespace is ignored
+    pub fn from_name(name: &str) -> Option<Self> {
+        let name = name.trim();
+        if let Some(format) = Self::ALL
+            .into_iter()
+            .find(|format| format.name().eq_ignore_ascii_case(name))
+        {
+            return Some(format);
+        }
+        let lowered = name.to_ascii_lowercase();
+        return XML_TAGS
+            .into_iter()
+            .find(|(tag, _)| *tag == lowered)
+            .map(|(_, format)| format);
+    }
+}
+
 impl Format {
     /// Every format, in the order of their binary type IDs
     pub const ALL: [Self; 34] = [
@@ -361,10 +393,17 @@ value_class! {
 
 value_class! {
     /// One of Roblox's named part colors, by its number in the palette
-    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub struct BrickColor {
         /// The color's number, such as 194 for Medium stone grey
         pub number: u32,
+    }
+}
+
+impl Default for BrickColor {
+    /// Medium stone grey, the color Roblox gives a part by default
+    fn default() -> Self {
+        Self { number: 194 }
     }
 }
 
@@ -539,6 +578,41 @@ value_class! {
         pub time: u32,
         /// Random bits telling apart IDs made at once on different machines
         pub random: u64,
+    }
+}
+
+impl UniqueId {
+    /// An ID from the text [`UniqueId::to_hex`] gives, dashes allowed, or
+    /// `None` when it is not 32 hexadecimal digits
+    pub fn from_hex(text: &str) -> Option<Self> {
+        let hex: String = text
+            .trim()
+            .chars()
+            .filter(|&character| character != '-')
+            .collect();
+        if hex.len() != 32 || !hex.is_ascii() {
+            return None;
+        }
+        let field = |range: std::ops::Range<usize>| u64::from_str_radix(&hex[range], 16).ok();
+        return Some(Self {
+            random: field(0..16)?.rotate_right(1),
+            time: u32::try_from(field(16..24)?).ok()?,
+            index: u32::try_from(field(24..32)?).ok()?,
+        });
+    }
+}
+
+#[cfg_attr(feature = "python", pymethods)]
+impl UniqueId {
+    /// The ID as XML documents write it: the random bits rotated left by
+    /// one, the time and the index, as 32 hexadecimal digits
+    pub fn to_hex(&self) -> String {
+        return format!(
+            "{:016x}{:08x}{:08x}",
+            self.random.rotate_left(1),
+            self.time,
+            self.index
+        );
     }
 }
 

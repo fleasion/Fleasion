@@ -30,6 +30,7 @@ from typing import TYPE_CHECKING, Final
 
 from fleasion.utils.formats import fast_json
 from fleasion.utils.formats.json_types import as_object_dict
+from fleasion.utils.roblox.asset_types import AssetType
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -39,8 +40,6 @@ if TYPE_CHECKING:
 type BuildType = int | str
 type AssetKey = int | str
 type Entry = Mapping[str, object]
-
-TEXTUREPACK_TYPE_ID: Final = 63
 
 SLOT_NAMES: Final[Mapping[int, str]] = {0: 'Color', 1: 'Normal', 2: 'ORM'}
 
@@ -96,12 +95,11 @@ def normalize_asset_id(asset_id: object) -> AssetKey | None:
     return asset_id if isinstance(asset_id, str) else None
 
 
-def is_texturepack_entry(entry: Entry, type_ids_by_name: Mapping[str, int]) -> bool:
+def is_texturepack_entry(entry: Entry) -> bool:
     """Whether a batch entry names the TexturePack asset type."""
-    if entry.get('assetTypeId') == TEXTUREPACK_TYPE_ID:
+    if entry.get('assetTypeId') == AssetType.TexturePack:
         return True
-    name = str(entry.get('assetType', '')).lower()
-    return type_ids_by_name.get(name) == TEXTUREPACK_TYPE_ID
+    return AssetType.from_name(str(entry.get('assetType', ''))) is AssetType.TexturePack
 
 
 def _b64decode_padded(value: object) -> bytes:
@@ -254,7 +252,6 @@ def decode_selected_slot_quality(entry: Entry) -> tuple[int, int] | None:
 
 def request_slot_map(
     entries: Sequence[object],
-    type_ids_by_name: Mapping[str, int],
     slot_target_ids: set[int] | None = None,
     *,
     infer_repeated_assets: bool = False,
@@ -270,8 +267,6 @@ def request_slot_map(
     ----------
     entries
         The decoded batch request.
-    type_ids_by_name
-        Lowercase asset type names to type IDs.
     slot_target_ids
         Asset IDs that rules target by slot, treated as TexturePacks.
     infer_repeated_assets
@@ -288,7 +283,7 @@ def request_slot_map(
         if not isinstance(asset_id, int):
             continue
         asset_counts[asset_id] = asset_counts.get(asset_id, 0) + 1
-        if is_texturepack_entry(entry, type_ids_by_name):
+        if is_texturepack_entry(entry):
             texpack_ids.add(asset_id)
 
     if infer_repeated_assets:

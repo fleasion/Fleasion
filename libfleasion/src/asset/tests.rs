@@ -83,3 +83,47 @@ fn files_are_read_only_at_their_start() {
     assert_eq!(classify(&dir.join("missing")), AssetKind::Unknown);
     std::fs::remove_dir_all(&dir).expect("cleanup");
 }
+
+#[test]
+fn documents_are_models_or_places() {
+    use crate::rbx::{Document, Variant, binary, xml};
+
+    let mut model = Document::new();
+    model.insert("Part", None).expect("part");
+    assert_eq!(classify(&binary::encode(&model)), AssetKind::Rbxm);
+    assert_eq!(classify(&xml::encode(&model)), AssetKind::Rbxmx);
+
+    let mut place = Document::new();
+    let workspace = place.insert("Workspace", None).expect("workspace");
+    assert_eq!(classify(&binary::encode(&place)), AssetKind::Rbxl);
+    assert_eq!(classify(&xml::encode(&place)), AssetKind::Rbxlx);
+    assert_eq!(sniff(&binary::encode(&place)), AssetKind::Rbxl);
+    assert!(AssetKind::Rbxlx.is_document() && AssetKind::Rbxlx.is_place());
+
+    // Shared strings come before the instance lists, so a large one pushes
+    // them past the start that is read. Pseudo-random bytes keep gzip from
+    // shrinking it back under
+    let mut state = 0x2545_f491_u32;
+    let noise: Vec<u8> = (0..1_000_000)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            state as u8
+        })
+        .collect();
+    place
+        .get_mut(workspace)
+        .expect("workspace")
+        .properties
+        .insert("Data".to_owned(), Variant::SharedString(noise));
+    let file = gzipped(&binary::encode(&place));
+    assert!(file.len() > 512 * 1024);
+    assert_eq!(classify(&file), AssetKind::Rbxl);
+
+    let path = std::env::temp_dir().join(format!("libfleasion-place-{}.rbxl", std::process::id()));
+    std::fs::write(&path, &file).expect("write");
+    let kind = classify(path.as_path());
+    std::fs::remove_file(&path).expect("remove");
+    assert_eq!(kind, AssetKind::Rbxl);
+}

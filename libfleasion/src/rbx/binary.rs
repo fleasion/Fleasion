@@ -6,6 +6,7 @@
 //! to parents. Integers and floats in property chunks are byte-interleaved.
 
 use std::collections::HashMap;
+use std::io::{self, Read};
 
 use md5::{Digest, Md5};
 
@@ -239,12 +240,7 @@ pub fn decode(data: &[u8]) -> Result<Document, RbxError> {
         let chunk = if compressed_size == 0 {
             file.bytes(uncompressed_size)?.to_vec()
         } else {
-            let stored = file.bytes(compressed_size)?;
-            if stored.starts_with(&zstd::MAGIC) {
-                zstd::decompress_frame(stored, uncompressed_size)?
-            } else {
-                lz4::decompress_block(stored, uncompressed_size)?
-            }
+            decompress_chunk(file.bytes(compressed_size)?, uncompressed_size)?
         };
 
         let mut reader = Reader::new(&chunk);
@@ -286,6 +282,76 @@ pub fn decode(data: &[u8]) -> Result<Document, RbxError> {
         }
     }
     return Ok(document);
+}
+
+/// A compressed chunk's data, in Zstandard or LZ4 as its start tells
+fn decompress_chunk(stored: &[u8], uncompressed_size: usize) -> Result<Vec<u8>, RbxError> {
+    if stored.starts_with(&zstd::MAGIC) {
+        return Ok(zstd::decompress_frame(stored, uncompressed_size)?);
+    }
+    return Ok(lz4::decompress_block(stored, uncompressed_size)?);
+}
+
+/// Whether a binary document is a place: whether one of its INST chunks
+/// declares services, or instances of a class only places hold. Reads the
+/// chunks only as far as the last INST chunk, which come before every
+/// property, and skips the others' data unread
+pub(crate) fn is_place(reader: &mut dyn Read) -> Result<bool, RbxError> {
+    let mut header = [0; HEADER_SIZE];
+    reader.read_exact(&mut header).map_err(|_| truncated())?;
+    if !header.starts_with(MAGIC) {
+        return Ok(false);
+    }
+    loop {
+        let mut chunk_header = [0; 16];
+        reader
+            .read_exact(&mut chunk_header)
+            .map_err(|_| truncated())?;
+        let mut fields = Reader::new(&chunk_header);
+        let name: [u8; 4] = fields.array()?;
+        let compressed_size = fields.u32()? as usize;
+        let uncompressed_size = fields.u32()? as usize;
+        let stored_size = if compressed_size == 0 {
+            uncompressed_size
+        } else {
+            compressed_size
+        };
+        match &name {
+            b"INST" => {}
+            b"PROP" | b"PRNT" | b"END\0" => return Ok(false),
+            _ => {
+                let skipped = io::copy(&mut reader.take(stored_size as u64), &mut io::sink())
+                    .map_err(|_| truncated())?;
+                if skipped != stored_size as u64 {
+                    return Err(truncated());
+                }
+                continue;
+            }
+        }
+        if uncompressed_size > MAX_CHUNK_SIZE {
+            return Err(RbxError::Malformed(format!(
+                "chunk declares {uncompressed_size} bytes"
+            )));
+        }
+
+        let mut stored = Vec::new();
+        reader
+            .take(stored_size as u64)
+            .read_to_end(&mut stored)
+            .map_err(|_| truncated())?;
+        let chunk = if compressed_size == 0 {
+            stored
+        } else {
+            decompress_chunk(&stored, uncompressed_size)?
+        };
+        let mut instances = Reader::new(&chunk);
+        instances.u32()?;
+        let class_name = instances.string()?;
+        let has_services = instances.u8()? != 0;
+        if has_services || super::PLACE_CLASSES.contains(&class_name.as_str()) {
+            return Ok(true);
+        }
+    }
 }
 
 fn read_instances(

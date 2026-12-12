@@ -30,7 +30,9 @@ pub mod variant;
 pub mod xml;
 
 use std::fmt;
+use std::io::BufRead;
 
+use crate::asset::AssetKind;
 use crate::compression::CompressionError;
 use crate::source::{FileError, Source};
 
@@ -56,31 +58,6 @@ pub(crate) const BINARY_STRING_PROPERTIES: [&str; 7] = [
 
 /// The largest a compressed document may decompress to
 const MAX_DOCUMENT_SIZE: usize = 1 << 30;
-
-/// What kind of Roblox document some data is
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum DocumentKind {
-    /// A binary model
-    Rbxm,
-    /// An XML model
-    Rbxmx,
-    /// A place, binary or XML: a document holding a DataModel
-    Rbxl,
-}
-
-impl DocumentKind {
-    /// Every kind
-    pub const ALL: [Self; 3] = [Self::Rbxm, Self::Rbxmx, Self::Rbxl];
-
-    /// The kind's usual file extension, without the dot
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Rbxm => "rbxm",
-            Self::Rbxmx => "rbxmx",
-            Self::Rbxl => "rbxl",
-        }
-    }
-}
 
 /// Why a document could not be read or changed. Raised in Python as
 /// `libfleasion.rbx.RbxError`, a `ValueError`
@@ -157,83 +134,80 @@ pub fn decode<'a>(source: impl Into<Source<'a>>) -> Result<Document, RbxError> {
     return Err(RbxError::Malformed("not a Roblox document".to_owned()));
 }
 
-/// Whether a binary document declares a DataModel, read from its INST
-/// chunks alone
-fn binary_declares_datamodel(data: &[u8]) -> Result<bool, RbxError> {
-    let malformed = || RbxError::Malformed("binary data is truncated".to_owned());
-    let mut offset = 32;
-    while offset + 16 <= data.len() {
-        let name = &data[offset..offset + 4];
-        let size = |at: usize| -> Result<usize, RbxError> {
-            let bytes = data.get(at..at + 4).ok_or_else(malformed)?;
-            Ok(u32::from_le_bytes(bytes.try_into().map_err(|_| malformed())?) as usize)
-        };
-        let compressed = size(offset + 4)?;
-        let uncompressed = size(offset + 8)?;
-        offset += 16;
-        if name == b"END\0" {
-            break;
-        }
-        let stored_size = if compressed == 0 {
-            uncompressed
-        } else {
-            compressed
-        };
-        let stored = data
-            .get(offset..offset + stored_size)
-            .ok_or_else(malformed)?;
-        offset += stored_size;
-        if name != b"INST" {
-            continue;
-        }
+/// The classes whose instances only a place holds: the DataModel, and the
+/// services every place has. Binary files mark services, but XML has no such
+/// mark, and its roots may come in any order, so any of these tells
+pub(crate) const PLACE_CLASSES: [&str; 13] = [
+    "DataModel",
+    "Workspace",
+    "Lighting",
+    "Players",
+    "ReplicatedFirst",
+    "ReplicatedStorage",
+    "ServerScriptService",
+    "ServerStorage",
+    "SoundService",
+    "StarterGui",
+    "StarterPack",
+    "StarterPlayer",
+    "Teams",
+];
 
-        let chunk = if compressed == 0 {
-            stored.to_vec()
-        } else if stored.starts_with(&crate::compression::zstd::MAGIC) {
-            crate::compression::zstd::decompress_frame(stored, uncompressed)?
-        } else {
-            crate::compression::lz4::decompress_block(stored, uncompressed)?
-        };
-        let length = chunk.get(4..8).ok_or_else(malformed)?;
-        let length = u32::from_le_bytes(length.try_into().map_err(|_| malformed())?) as usize;
-        if chunk.get(8..8 + length) == Some(b"DataModel".as_slice()) {
-            return Ok(true);
-        }
+/// Whether a document's payload, already unwrapped, is a place rather than
+/// a model: whether it holds a service or a DataModel. Reads
+/// only as far as it must: a binary document's chunks up to its last
+/// instance list, skipping the rest, or an XML document's elements until an
+/// instance tells. Data that is no document, or damaged, is not a place
+pub(crate) fn is_place(payload: &mut dyn BufRead) -> bool {
+    let Ok(head) = payload.fill_buf() else {
+        return false;
+    };
+    if head.starts_with(binary::MAGIC) {
+        return binary::is_place(payload).unwrap_or(false);
     }
-    return Ok(false);
+    return xml::is_place(payload);
 }
 
-/// Tell what kind of Roblox document some data or a file is, or `None` when
-/// it is none or the file can't be read. An XML document must hold at least
-/// one instance.
+/// A document written as `to`, one of the four document kinds, read from
+/// data or a file as Roblox delivers it. A payload already in that encoding
+/// is returned as it is, unwrapped but not rewritten.
 ///
-/// Telling a place from a model needs the whole document, and sometimes
-/// decoding it. To ask only whether data is a binary or XML document, use
-/// [`crate::asset::classify`], which reads just its start
-pub fn classify<'a>(source: impl Into<Source<'a>>) -> Option<DocumentKind> {
-    let data = source.into().read().ok()?;
-    let data = crate::compression::unwrap(&data, MAX_DOCUMENT_SIZE).ok()?;
-    if data.starts_with(binary::MAGIC) {
-        let is_place = binary_declares_datamodel(&data).unwrap_or_else(|_| {
-            binary::decode(&data).is_ok_and(|document| {
-                document
-                    .instances()
-                    .any(|instance| instance.class_name == "DataModel")
-            })
-        });
-        return Some(if is_place {
-            DocumentKind::Rbxl
+/// A model can't be written as a place, nor a place as a model: the kind
+/// only chooses the encoding, binary or XML
+pub fn convert<'a>(source: impl Into<Source<'a>>, to: AssetKind) -> Result<Vec<u8>, RbxError> {
+    if !to.is_document() {
+        return Err(RbxError::Invalid(format!(
+            "{} is not a Roblox document kind",
+            to.name()
+        )));
+    }
+    let data = source.into().read()?;
+    let payload = crate::compression::unwrap(&data, MAX_DOCUMENT_SIZE)?;
+    let binary = payload.starts_with(binary::MAGIC);
+    if !binary && !looks_like_xml(&payload) {
+        return Err(RbxError::Malformed("not a Roblox document".to_owned()));
+    }
+    if to.is_place() != is_place(&mut &payload[..]) {
+        let detail = if to.is_place() {
+            "a model can't be written as a place"
         } else {
-            DocumentKind::Rbxm
-        });
+            "a place can't be written as a model"
+        };
+        return Err(RbxError::Invalid(detail.to_owned()));
     }
-    if !looks_like_xml(&data) {
-        return None;
+
+    let to_binary = matches!(to, AssetKind::Rbxm | AssetKind::Rbxl);
+    if to_binary == binary {
+        return Ok(payload.into_owned());
     }
-    let is_place = xml::scan(&data)?;
-    return Some(if is_place {
-        DocumentKind::Rbxl
+    let document = if binary {
+        binary::decode(&payload)?
     } else {
-        DocumentKind::Rbxmx
+        xml::decode(&payload)?
+    };
+    return Ok(if to_binary {
+        binary::encode(&document)
+    } else {
+        xml::encode(&document)
     });
 }

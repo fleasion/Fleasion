@@ -8,22 +8,20 @@ import json
 import threading
 import zlib
 from contextlib import suppress
+from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, ClassVar, Protocol, cast
+from typing import TYPE_CHECKING, Final, Protocol, cast
 
 lazy import requests
 lazy from libfleasion.asset import AssetKind, classify
 
 from fleasion.utils import CONFIG_DIR, log_buffer
-from fleasion.utils.roblox.asset_types import ASSET_TYPES
+from fleasion.utils.roblox.asset_types import AssetType
 from fleasion.utils.roblox.auth import get_roblosecurity
 lazy from libfleasion import animation, compression, mesh, rbx, texture
 
-from .roblox_document import (
-    export_roblox_document,
-    get_default_roblox_document_export_format,
-    get_roblox_document_export_formats,
-)
+from .asset_content import AssetContent, content_of, payload_override
+from .export_formats import CONVERSIONS, ExportFormat, document_formats, in_menu_order
 lazy from .solidmodel import extracted_rbxmx, solidmodel_obj
 
 if TYPE_CHECKING:
@@ -76,11 +74,84 @@ except ImportError:
         return json.loads(data)
 
 
+_PROBED_TYPES: Final = frozenset({AssetType.Image, AssetType.Mesh, AssetType.Decal})
+"""The types whose payloads are probed for another content, as Roblox's metadata gets them wrong."""
+
+_FIXED_EXTENSIONS: Final[Mapping[int, str]] = {
+    AssetType.SolidModel: '.bin',
+    AssetType.FontFamily: '.json',
+}
+"""The extensions some types' bytes are written with, whatever they look like."""
+
+_LEGACY_CONTENTS: Final[Mapping[str, AssetContent]] = {
+    'Image': AssetContent.IMAGE,
+    'Mesh': AssetContent.MESH,
+    'Audio': AssetContent.AUDIO,
+    'Json': AssetContent.JSON,
+    'RBXM/RBXMX': AssetContent.DOCUMENT,
+}
+"""The ``detected_type`` names older indexes stored, by the content each meant."""
+
+
+def entry_content(entry: Mapping[str, object]) -> AssetContent | None:
+    """What an index entry or asset record says its payload holds in place of its type, or None."""
+    value = entry.get('content')
+    if not isinstance(value, str):
+        return None
+    try:
+        return AssetContent(value)
+    except ValueError:
+        return None
+
+
+def _migrated(index: CacheIndex) -> CacheIndex:
+    """An index with the ``detected_type`` names older versions stored turned into contents."""
+    for entry in index.get('assets', {}).values():
+        legacy = cast('dict[str, object]', entry).pop('detected_type', None)
+        content = _LEGACY_CONTENTS.get(legacy) if isinstance(legacy, str) else None
+        if content is not None and 'content' not in entry:
+            entry['content'] = content.value
+    return index
+
+
+@dataclass(frozen=True, slots=True)
+class _ExportJob:
+    """One asset on its way out: its payload and cached file, and where it is written."""
+
+    data: bytes
+    """The payload, decompressed."""
+
+    source: Path
+    """The cached file, which Rust converters read and unwrap themselves."""
+
+    asset_id: str
+    """The asset's ID."""
+
+    asset_type: int
+    """The asset's Roblox type ID."""
+
+    kind: AssetKind
+    """What the payload is."""
+
+    directory: Path
+    """The folder the export goes into."""
+
+    filename: str
+    """The export's file name, without its extension."""
+
+    def path(self, extension: str) -> Path:
+        """The export's path with an extension."""
+        return self.directory / f'{self.filename}{extension}'
+
+    def write(self, extension: str, data: bytes) -> Path:
+        """Write data as the export, with an extension."""
+        path = self.path(extension)
+        path.write_bytes(data)
+        return path
+
+
 class CacheManager:
     """Manages cached Roblox assets organized by type."""
-
-    # Asset types mapping
-    ASSET_TYPES: ClassVar[dict[int, str]] = ASSET_TYPES
 
     def __init__(self, config_manager: _ExportConfig | None = None) -> None:
         """Initialize cache manager."""
@@ -121,7 +192,7 @@ class CacheManager:
         if self.index_file.exists():
             try:
                 with self.index_file.open('r', encoding='utf-8') as f:
-                    return cast('CacheIndex', json_loads(f.read()))
+                    return _migrated(cast('CacheIndex', json_loads(f.read())))
             except (
                 ValueError,
                 OSError,
@@ -174,8 +245,9 @@ class CacheManager:
             self._index_commit_timer = None
 
     def get_asset_type_name(self, type_id: int) -> str:
-        """Get asset type name from ID."""
-        return self.ASSET_TYPES.get(type_id, f'Unknown({type_id})')
+        """Get asset type name from ID, or ``Unknown(<id>)`` for an ID this does not know."""
+        asset_type = AssetType.of(type_id)
+        return f'Unknown({type_id})' if asset_type is None else asset_type.name
 
     def get_asset_path(self, asset_id: str, asset_type: int) -> Path:
         """Get storage path for an asset."""
@@ -294,24 +366,6 @@ class CacheManager:
             log_buffer.log('Scraper', f'Failed to retrieve raw asset {asset_id}: {e}')
         return None
 
-    def _detect_payload_type(self, source: bytes | Path, asset_type: int) -> str | None:
-        """Return a display type override when the payload's kind identifies better."""
-        kind = classify(source)
-        if asset_type not in {1, 13} and kind.is_image:
-            return 'Image'
-
-        if asset_type != 4 and kind == AssetKind.MESH:
-            return 'Mesh'
-
-        if asset_type != 3 and kind.is_audio:
-            return 'Audio'
-
-        type_name = self.get_asset_type_name(asset_type)
-        if type_name.startswith('Unknown') and kind == AssetKind.JSON:
-            return 'Json'
-
-        return None
-
     def _store_asset_impl(
         self,
         asset_id: str,
@@ -329,7 +383,7 @@ class CacheManager:
             asset_path.write_bytes(data)
             compressed = False
 
-        detected_type = self._detect_payload_type(data, asset_type)
+        override = payload_override(asset_type, classify(data))
         type_name = self.get_asset_type_name(asset_type)
         asset_entry: AssetEntry = {
             'id': asset_id,
@@ -342,9 +396,9 @@ class CacheManager:
             'cached_at': datetime.now(UTC).astimezone().replace(tzinfo=None).isoformat(),
             'metadata': metadata or {},
         }
-        if detected_type:
-            asset_entry['detected_type'] = detected_type
-            asset_entry['type_name'] = detected_type
+        if override is not None:
+            asset_entry['content'] = override.value
+            asset_entry['type_name'] = override.type_name or type_name
 
         with self._lock:
             self.index['assets'][f'{asset_type}_{asset_id}'] = asset_entry
@@ -433,66 +487,61 @@ class CacheManager:
             self._asset_cache.clear()
         return count
 
-    def detect_asset_type_from_header(self, asset_id: str, asset_type: int) -> str | None:
-        """Detect a corrected display type from the start of the cached payload alone."""
-        if asset_type not in {1, 4, 13}:
-            return None
+    def probe_content(self, asset_id: str, asset_type: int) -> AssetContent | None:
+        """What a cached payload shows it holds in place of its type, for the types Roblox gets wrong.
 
-        # Rust reads only the start of the file, whether or not it is stored compressed
+        Only Images, Meshes and Decals are probed. Rust reads only the start of
+        the file, whether or not it is stored compressed.
+        """
+        if asset_type not in _PROBED_TYPES:
+            return None
         asset_path = self.get_asset_path(asset_id, asset_type)
         if not asset_path.exists():
             return None
-        return self._detect_payload_type(asset_path, asset_type)
+        return payload_override(asset_type, classify(asset_path))
 
     def get_asset_info(self, asset_id: str, asset_type: int) -> AssetEntry | None:
         """Get metadata about a cached asset."""
         asset_key = f'{asset_type}_{asset_id}'
         return self.index['assets'].get(asset_key)
 
-    def _set_detected_type_locked(self, asset_id: str, asset_type: int, detected_type: str) -> None:
+    def set_content(self, asset_id: str, asset_type: int, content: AssetContent) -> None:
+        """Store what an asset's payload holds in place of its type, which its listing then shows."""
+        try:
+            self._set_content_locked(asset_id, asset_type, content)
+        except RuntimeError as exc:
+            log_buffer.log('Scraper', f'Failed to store the content of {asset_id}: {exc}')
+
+    def _set_content_locked(self, asset_id: str, asset_type: int, content: AssetContent) -> None:
+        type_name = content.type_name or self.get_asset_type_name(asset_type)
         with self._lock:
-            asset_key = f'{asset_type}_{asset_id}'
-            if asset_key in self.index['assets']:
-                self.index['assets'][asset_key]['detected_type'] = detected_type
-                self.index['assets'][asset_key]['type_name'] = detected_type
+            entry = self.index['assets'].get(f'{asset_type}_{asset_id}')
+            if entry is not None:
+                entry['content'] = content.value
+                entry['type_name'] = type_name
                 self._schedule_index_commit()
 
-    def set_detected_type(self, asset_id: str, asset_type: int, detected_type: str) -> None:
-        """
-        Store a detected asset type (e.g., 'Json' for unknown types that are actually JSON).
-        This persists to the cache index and overrides the default type name.
-
-        Args:
-            asset_id: Asset ID
-            asset_type: Asset type ID
-            detected_type: Detected type name (e.g., 'Json')
-        """
-        try:
-            self._set_detected_type_locked(asset_id, asset_type, detected_type)
-        except RuntimeError as exc:
-            log_buffer.log('Scraper', f'Failed to set detected type for {asset_id}: {exc}')
+    def get_content(self, asset_id: str, asset_type: int) -> AssetContent | None:
+        """What the cache index says an asset's payload holds in place of its type, or None."""
+        entry = self.index['assets'].get(f'{asset_type}_{asset_id}')
+        return None if entry is None else entry_content(entry)
 
     def get_type_name_for_asset(
         self, asset_id: str, asset_type: int, *, probe_payload: bool = True
     ) -> str:
-        """Get the type name for an asset, considering detected type."""
-        asset_key = f'{asset_type}_{asset_id}'
-        asset_info = self.index['assets'].get(asset_key)
-
-        # Return detected type if available, otherwise use standard type name
-        if asset_info is not None and 'detected_type' in asset_info:
-            return asset_info['detected_type']
+        """The name an asset is listed and exported under: what its payload holds, or its type's."""
+        content = self.get_content(asset_id, asset_type)
 
         # Roblox metadata can disagree with the CDN payload type (for example,
         # RenderMesh bytes reported as Image and legacy PNG textures reported
         # as Mesh). Heal persisted entries lazily without requiring a re-download
-        if probe_payload and asset_type in {1, 4, 13}:
-            detected_type = self.detect_asset_type_from_header(asset_id, asset_type)
-            if detected_type:
-                self.set_detected_type(asset_id, asset_type, detected_type)
-                return detected_type
+        if content is None and probe_payload:
+            content = self.probe_content(asset_id, asset_type)
+            if content is not None:
+                self.set_content(asset_id, asset_type, content)
 
-        return self.get_asset_type_name(asset_type)
+        type_name = None if content is None else content.type_name
+        return type_name or self.get_asset_type_name(asset_type)
 
     def list_assets(self, asset_types: set[int | str] | None = None) -> list[AssetEntry]:
         """
@@ -502,7 +551,7 @@ class CacheManager:
             asset_types: Optional set of asset type IDs to filter by
 
         Returns:
-            List of asset metadata dictionaries (with type_name updated for detected types)
+            List of asset metadata dictionaries, named for what their payloads hold
         """
         # Take a snapshot to avoid dictionary changed during iteration
         assets = list(dict(self.index['assets']).values())
@@ -514,93 +563,55 @@ class CacheManager:
             def _matches(a: AssetEntry) -> bool:
                 if int_filters and a['type'] in int_filters:
                     return True
-                return bool(str_filters and a.get('detected_type') in str_filters)
+                content = entry_content(a)
+                return bool(
+                    str_filters and content is not None and content.type_name in str_filters
+                )
 
             assets = [a for a in assets if _matches(a)]
 
-        # Update type_name with detected_type if available (this makes detected types persistent in listings)
+        # A payload's content names the listing, as it does on disk
         for asset in assets:
-            if 'detected_type' in asset:
-                asset['type_name'] = asset['detected_type']
+            content = entry_content(asset)
+            if content is not None and content.type_name is not None:
+                asset['type_name'] = content.type_name
 
         # Sort by cached_at descending (newest first)
         assets.sort(key=lambda a: a.get('cached_at', ''), reverse=True)
 
         return assets
 
-    def get_available_export_formats(self, asset_type: int) -> list[str]:
-        """
-        Get available export formats for an asset type.
-
-        Args:
-            asset_type: Asset type ID
-
-        Returns:
-            List of available formats with extensions e.g: 'converted_obj', 'bin', 'raw'
-        """
-        formats = ['raw']  # Raw is always available (original cached data)
-
-        # Add 'bin' for decompressed data if applicable
-        formats.append('bin')
-
-        # Add 'converted' for types that support conversion
-        if asset_type == 4:  # Mesh - can convert to OBJ
-            formats.insert(0, 'converted_obj')
-        elif asset_type == 3:  # Audio - proper extension (ogg/mp3 handled in export)
-            formats.insert(0, 'converted_audio')
-        elif asset_type in {1, 13}:  # Image, Decal
-            formats.insert(0, 'converted_png')
-        elif asset_type == 63:  # TexturePack
-            formats.insert(0, 'slot_ktx2')
-            formats.insert(0, 'converted_images')
-            formats.insert(0, 'converted')
-        elif asset_type == 24:  # Animation
-            formats.insert(0, 'converted_rbxmx')
-            formats.insert(1, 'converted_rbxmx_curve')
-        elif asset_type == 39:  # SolidModel
-            formats.insert(0, 'converted_rbxmx_model')
-            formats.insert(0, 'converted_obj')
-        elif asset_type == 73:  # FontFamily - JSON metadata
-            formats.insert(0, 'converted_json')
-        elif asset_type == 74:  # FontFace - actual font file
-            formats.insert(0, 'converted_font')
-
-        return formats
-
-    def get_available_export_formats_for_asset(self, asset_id: str, asset_type: int) -> list[str]:
-        """Get export formats for an asset, including payload-detected document formats."""
-        detected_type = self.get_type_name_for_asset(asset_id, asset_type)
-        effective_type = {'Audio': 3, 'Image': 1, 'Mesh': 4}.get(detected_type, asset_type)
-        formats = self.get_available_export_formats(effective_type)
+    def get_available_export_formats_for_asset(
+        self, asset_id: str, asset_type: int
+    ) -> list[ExportFormat]:
+        """The formats an asset can be exported as, in menu order: its conversions, then its bytes."""
+        formats = {ExportFormat.BIN, ExportFormat.RAW}
         data = self.get_asset(asset_id, asset_type)
         if not data:
-            return formats
+            return in_menu_order(formats)
 
-        source = self.get_asset_path(asset_id, asset_type)
-        if effective_type == 4 and mesh.is_rigged(source) and 'converted_rigged_glb' not in formats:
-            formats.insert(0, 'converted_rigged_glb')
+        kind = classify(data)
+        content = content_of(asset_type, kind)
+        formats.update(CONVERSIONS.get(content, ()))
+        formats.update(document_formats(kind))
+        if content is AssetContent.MESH and mesh.is_rigged(
+            self.get_asset_path(asset_id, asset_type)
+        ):
+            formats.add(ExportFormat.RIGGED_GLB)
+        return in_menu_order(formats)
 
-        document_formats = get_roblox_document_export_formats(data, asset_type=asset_type)
-        for fmt in reversed(document_formats):
-            if fmt not in formats:
-                formats.insert(0, fmt)
-        return formats
-
-    def _export_directory_and_filename(
+    def _export_job(
         self,
         asset_id: str,
         asset_type: int,
+        data: bytes,
         resolved_name: str | None,
-        export_format: str,
-    ) -> tuple[Path, str]:
+        folder: str,
+    ) -> _ExportJob:
+        """Where an asset exports to: a folder per format and type, and a name from the naming options."""
         type_name = self.get_type_name_for_asset(asset_id, asset_type)
-        if export_format.startswith('converted'):
-            export_type_dir = self.export_dir / 'converted' / type_name
-        elif export_format == 'bin':
-            export_type_dir = self.export_dir / 'bin' / type_name
-        else:
-            export_type_dir = self.export_dir / 'raw' / type_name
-        export_type_dir.mkdir(parents=True, exist_ok=True)
+        directory = self.export_dir / folder / type_name
+        directory.mkdir(parents=True, exist_ok=True)
 
         asset_info = self.get_asset_info(asset_id, asset_type)
         hash_val = asset_info.get('hash', '') if asset_info else ''
@@ -619,58 +630,15 @@ class CacheManager:
                 filename_parts.append(hash_val)
         if not filename_parts:
             filename_parts.append(asset_id or hash_val)
-        return export_type_dir, '_'.join(filename_parts)[:200]
-
-    def _export_primary_format(
-        self,
-        data: bytes,
-        source: Path,
-        asset_id: str,
-        asset_type: int,
-        *,
-        export_format: str,
-        export_type_dir: Path,
-        filename: str,
-    ) -> tuple[bool, Path | None]:
-        handled = False
-        result: Path | None = None
-        if export_format == 'converted':
-            document_format = get_default_roblox_document_export_format(data, asset_type=asset_type)
-            if document_format is not None:
-                export_data, ext = export_roblox_document(
-                    data, document_format, asset_type=asset_type
-                )
-                result = export_type_dir / f'{filename}{ext}'
-                result.write_bytes(export_data)
-                handled = True
-        elif export_format == 'raw':
-            result = export_type_dir / f'{filename}.bin'
-            result.write_bytes(data)
-            handled = True
-        elif export_format in {
-            'converted_document_rbxm',
-            'converted_document_rbxmx',
-            'converted_document_rbxl',
-        }:
-            export_data, ext = export_roblox_document(data, export_format, asset_type=asset_type)
-            result = export_type_dir / f'{filename}{ext}'
-            result.write_bytes(export_data)
-            handled = True
-        elif export_format == 'bin':
-            raw_data = self.get_raw_asset(asset_id, asset_type) if asset_type == 63 else None
-            if raw_data is not None:
-                result = export_type_dir / f'{filename}.ktx2'
-                result.write_bytes(raw_data)
-            else:
-                ext = self._detect_extension(data, asset_type)
-                result = export_type_dir / f'{filename}{ext}'
-                result.write_bytes(data)
-            handled = True
-        elif export_format == 'converted_rigged_glb':
-            result = export_type_dir / f'{filename}.glb'
-            mesh.export_glb(source, out=result)
-            handled = True
-        return handled, result
+        return _ExportJob(
+            data=data,
+            source=self.get_asset_path(asset_id, asset_type),
+            asset_id=asset_id,
+            asset_type=asset_type,
+            kind=classify(data),
+            directory=directory,
+            filename='_'.join(filename_parts)[:200],
+        )
 
     def _try_export_solidmodel_conversion(
         self,
@@ -691,88 +659,117 @@ class CacheManager:
             return False
         return True
 
-    def _export_special_format(
-        self,
-        data: bytes,
-        source: Path,
-        asset_id: str,
-        asset_type: int,
-        *,
-        export_format: str,
-        export_type_dir: Path,
-        filename: str,
-    ) -> Path | None:
-        output_path: Path | None = None
-        direct_result: Path | None = None
-        direct_handled = False
+    # Exporters, one per format
 
-        if export_format == 'converted_obj' and mesh.is_mesh(data):
-            try:
-                direct_result = export_type_dir / f'{filename}.obj'
-                mesh.to_obj(source, out=direct_result)
-                direct_handled = True
-            except (mesh.MeshError, OSError) as exc:
-                log_buffer.log('Export', f'Failed to convert mesh to OBJ: {exc}')
-            if not direct_handled:
-                output_path = export_type_dir / f'{filename}.mesh'
-        elif export_format == 'converted_obj' and asset_type == 39:
-            output_path = export_type_dir / f'{filename}.obj'
-            if self._try_export_solidmodel_conversion(source, output_path, as_rbxmx=False):
-                direct_result = output_path
-                direct_handled = True
-        elif export_format == 'converted_rbxmx_model' and asset_type == 39:
-            output_path = export_type_dir / f'{filename}.rbxmx'
-            if self._try_export_solidmodel_conversion(source, output_path, as_rbxmx=True):
-                direct_result = output_path
-                direct_handled = True
-        elif export_format == 'converted_audio':
-            kind = classify(data)
-            extension = kind.extension if kind.is_audio else '.ogg'
-            output_path = export_type_dir / f'{filename}{extension}'
-        elif export_format == 'converted_png':
-            direct_result = export_type_dir / f'{filename}.png'
-            try:
-                texture.ktx_to_png(source, out=direct_result)
-            except texture.TextureError:
-                direct_result.write_bytes(data)
-            direct_handled = True
-        elif export_format == 'converted' and asset_type == 63:
-            direct_result = export_type_dir / f'{filename}.xml'
-            compression.unwrap(data, out=direct_result)
-            direct_handled = True
-        elif export_format == 'converted_images' and asset_type == 63:
-            direct_result = self._export_texturepack(data, asset_id, export_type_dir, filename)
-            direct_handled = True
-        elif export_format in {'converted_rbxmx', 'converted_rbxmx_curve'} and asset_type == 24:
-            output_path = export_type_dir / f'{filename}.rbxmx'
-            convert = (
-                animation.to_curves
-                if export_format == 'converted_rbxmx_curve'
-                else animation.to_keyframes
-            )
-            try:
-                convert(source, out=output_path)
-            except (animation.AnimationError, OSError) as exc:
-                log_buffer.log('Export', f'Failed to convert animation to RBXMX: {exc}')
-            else:
-                direct_result = output_path
-                direct_handled = True
-        elif export_format == 'converted_json' and asset_type == 73:
-            direct_result = export_type_dir / f'{filename}.json'
-            direct_result.write_bytes(data)
-            direct_handled = True
-        elif export_format == 'converted_font' and asset_type == 74:
-            output_path = export_type_dir / f'{filename}{self._detect_extension(data, asset_type)}'
-        else:
-            output_path = export_type_dir / f'{filename}.bin'
+    def _export_raw(self, job: _ExportJob) -> Path | None:
+        return job.write('.bin', job.data)
 
-        if direct_handled:
-            return direct_result
-        if output_path is None:
-            msg = 'Export path was not resolved'
-            raise RuntimeError(msg)
-        output_path.write_bytes(data)
-        return output_path
+    def _export_bin(self, job: _ExportJob) -> Path | None:
+        # A TexturePack's decompressed bytes are its slot KTX2, kept beside the XML
+        raw_data = (
+            self.get_raw_asset(job.asset_id, job.asset_type)
+            if job.asset_type == AssetType.TexturePack
+            else None
+        )
+        if raw_data is not None:
+            return job.write('.ktx2', raw_data)
+        return job.write(self._detect_extension(job.data, job.asset_type), job.data)
+
+    def _export_document(self, job: _ExportJob, kind: AssetKind) -> Path | None:
+        return job.write(kind.extension, rbx.convert(job.data, kind))
+
+    def _export_rigged_glb(self, job: _ExportJob) -> Path | None:
+        result = job.path('.glb')
+        mesh.export_glb(job.source, out=result)
+        return result
+
+    def _export_obj(self, job: _ExportJob) -> Path | None:
+        if not mesh.is_mesh(job.data):
+            result = job.path('.obj')
+            converted = self._try_export_solidmodel_conversion(job.source, result, as_rbxmx=False)
+            return result if converted else None
+        try:
+            result = job.path('.obj')
+            mesh.to_obj(job.source, out=result)
+        except (mesh.MeshError, OSError) as exc:
+            # The mesh itself, unconverted, is still worth having
+            log_buffer.log('Export', f'Failed to convert mesh to OBJ: {exc}')
+            return job.write('.mesh', job.data)
+        return result
+
+    def _export_solid_model_rbxmx(self, job: _ExportJob) -> Path | None:
+        result = job.path('.rbxmx')
+        converted = self._try_export_solidmodel_conversion(job.source, result, as_rbxmx=True)
+        return result if converted else None
+
+    def _export_animation(self, job: _ExportJob, *, curves: bool) -> Path | None:
+        result = job.path('.rbxmx')
+        convert = animation.to_curves if curves else animation.to_keyframes
+        try:
+            convert(job.source, out=result)
+        except (animation.AnimationError, OSError) as exc:
+            log_buffer.log('Export', f'Failed to convert animation to RBXMX: {exc}')
+            return None
+        return result
+
+    def _export_png(self, job: _ExportJob) -> Path | None:
+        result = job.path('.png')
+        try:
+            texture.ktx_to_png(job.source, out=result)
+        except texture.TextureError:
+            # Pictures that are no KTX texture are written as they are
+            result.write_bytes(job.data)
+        return result
+
+    def _export_audio(self, job: _ExportJob) -> Path | None:
+        extension = job.kind.extension if job.kind.is_audio else '.ogg'
+        return job.write(extension, job.data)
+
+    def _export_texture_pack_xml(self, job: _ExportJob) -> Path | None:
+        result = job.path('.xml')
+        compression.unwrap(job.data, out=result)
+        return result
+
+    def _export_texture_pack_images(self, job: _ExportJob) -> Path | None:
+        return self._export_texturepack(job.data, job.asset_id, job.directory, job.filename)
+
+    def _export_json(self, job: _ExportJob) -> Path | None:
+        return job.write('.json', job.data)
+
+    def _export_font(self, job: _ExportJob) -> Path | None:
+        return job.write(self._detect_extension(job.data, job.asset_type), job.data)
+
+    def _exporter(self, export_format: ExportFormat) -> Callable[[_ExportJob], Path | None] | None:
+        """The exporter that writes a format, or None for those the cache viewer writes itself."""
+        document_kind = export_format.document_kind
+        if document_kind is not None and not export_format.name.startswith('MODIFIED_'):
+            return lambda job: self._export_document(job, document_kind)
+        exporters: dict[ExportFormat, Callable[[_ExportJob], Path | None]] = {
+            ExportFormat.RAW: self._export_raw,
+            ExportFormat.BIN: self._export_bin,
+            ExportFormat.RIGGED_GLB: self._export_rigged_glb,
+            ExportFormat.OBJ: self._export_obj,
+            ExportFormat.SOLID_MODEL_RBXMX: self._export_solid_model_rbxmx,
+            ExportFormat.KEYFRAMES_RBXMX: lambda job: self._export_animation(job, curves=False),
+            ExportFormat.CURVES_RBXMX: lambda job: self._export_animation(job, curves=True),
+            ExportFormat.PNG: self._export_png,
+            ExportFormat.AUDIO: self._export_audio,
+            ExportFormat.TEXTURE_PACK_XML: self._export_texture_pack_xml,
+            ExportFormat.TEXTURE_PACK_IMAGES: self._export_texture_pack_images,
+            ExportFormat.JSON: self._export_json,
+            ExportFormat.FONT: self._export_font,
+        }
+        return exporters.get(export_format)
+
+    @staticmethod
+    def _default_format(asset_type: int, kind: AssetKind) -> ExportFormat | None:
+        """What exporting without a format writes: a document as its own kind, a TexturePack as XML."""
+        document_format = ExportFormat.for_document(kind)
+        if document_format is not None:
+            return document_format
+        if content_of(asset_type, kind) is AssetContent.TEXTURE_PACK:
+            return ExportFormat.TEXTURE_PACK_XML
+        return None
 
     def _export_asset_impl(
         self,
@@ -780,7 +777,7 @@ class CacheManager:
         asset_type: int,
         output_path: Path | None,
         resolved_name: str | None,
-        export_format: str,
+        export_format: ExportFormat | None,
     ) -> Path | None:
         data = self.get_asset(asset_id, asset_type)
         if not data:
@@ -789,35 +786,20 @@ class CacheManager:
             output_path.write_bytes(data)
             return output_path
 
-        export_type_dir, filename = self._export_directory_and_filename(
-            asset_id,
-            asset_type,
-            resolved_name,
-            export_format,
-        )
+        # Without a format, anything that has no default is written as it is
+        if export_format is None:
+            export_format = self._default_format(asset_type, classify(data))
+            if export_format is None:
+                return self._export_job(
+                    asset_id, asset_type, data, resolved_name, 'converted'
+                ).write('.bin', data)
 
-        # Conversions read the cached file themselves, as Rust unwraps it
-        source = self.get_asset_path(asset_id, asset_type)
-        handled, result = self._export_primary_format(
-            data,
-            source,
-            asset_id,
-            asset_type,
-            export_format=export_format,
-            export_type_dir=export_type_dir,
-            filename=filename,
-        )
-        if handled:
-            return result
-        return self._export_special_format(
-            data,
-            source,
-            asset_id,
-            asset_type,
-            export_format=export_format,
-            export_type_dir=export_type_dir,
-            filename=filename,
-        )
+        exporter = self._exporter(export_format)
+        if exporter is None:
+            msg = f'{export_format.name} is exported by the cache viewer'
+            raise ValueError(msg)
+        job = self._export_job(asset_id, asset_type, data, resolved_name, export_format.folder)
+        return exporter(job)
 
     def export_asset(
         self,
@@ -825,20 +807,28 @@ class CacheManager:
         asset_type: int,
         output_path: Path | None = None,
         resolved_name: str | None = None,
-        export_format: str = 'converted',
+        export_format: ExportFormat | None = None,
     ) -> Path | None:
-        """
-        Export an asset to the exports folder.
+        """Export an asset to the exports folder, or to `output_path` as it is.
 
-        Args:
-            asset_id: Asset ID
-            asset_type: Asset type ID
-            output_path: Optional custom output path
-            resolved_name: Optional resolved asset name for filename
-            export_format: Export format - 'converted', 'bin', or 'raw'
+        Parameters
+        ----------
+        asset_id
+            The asset's ID.
+        asset_type
+            The asset's Roblox type ID.
+        output_path
+            Write the payload here unconverted, instead of into the exports folder.
+        resolved_name
+            The asset's name, for the file name.
+        export_format
+            How to export it. Without one, a document is written in its own
+            kind, a TexturePack as XML and anything else as it is.
 
-        Returns:
-            Path to exported file or None on failure
+        Returns
+        -------
+        Path | None
+            The file written, or None on failure.
         """
         return _export_boundary(
             lambda: self._export_asset_impl(
@@ -856,17 +846,14 @@ class CacheManager:
     @staticmethod
     def _detect_extension(data: bytes, asset_type: int) -> str:
         """Pick a file extension for raw bytes from their kind and the asset type."""
-        fixed_asset_extensions = {39: '.bin', 73: '.json'}
-        extension = fixed_asset_extensions.get(asset_type)
+        extension = _FIXED_EXTENSIONS.get(asset_type)
         if extension is not None:
             return extension
 
         # The bytes are written as they are, so a compressed asset keeps its wrapper's extension
         kind = classify(data, unwrap=False)
-        if asset_type == 74 and not kind.is_font:
+        if asset_type == AssetType.FontFace and not kind.is_font:
             return '.ttf'
-        if asset_type == 9 and kind.is_document:
-            return '.rbxl' if kind == AssetKind.RBXM else '.rbxlx'
         return kind.extension
 
     def _fetch_texture_for_export(self, map_name: str, map_id: str) -> bytes | None:
@@ -994,7 +981,7 @@ class CacheManager:
         raw_path = self.get_raw_asset_path(asset_id, asset_type)
         if raw_path.exists():
             raw_path.unlink()
-        if asset_type == 63:
+        if asset_type == AssetType.TexturePack:
             self.delete_texturepack_slot_files(asset_id)
 
     def _delete_asset_impl(self, asset_id: str, asset_type: int) -> None:

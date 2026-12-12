@@ -9,10 +9,9 @@ from unittest.mock import patch
 import pytest
 
 from fleasion.cache import conversions
-from fleasion.config.manager import ANIMATION_TYPE_KEYS
 from fleasion.proxy.assets import texpack_slots
 from fleasion.proxy.addons.texture_stripper import TextureStripper, textures
-from fleasion.utils.roblox.asset_types import ASSET_TYPE_IDS_BY_NAME, ASSET_TYPES
+from fleasion.utils.roblox.asset_types import AssetType
 from fleasion.utils.animation.rig import VIRTUAL_ANIMATION_RIGS
 from libfleasion import animation, texture
 from libfleasion.texture import MipChain, MipmapMode, TextureMap
@@ -62,7 +61,7 @@ def _set_cache_scraper(stripper: TextureStripper, scraper: object) -> None:
 
 def _infer_slots(entries: list[_JsonValue] | list[object]) -> dict[int, int]:
     """Slot inference as the cache scraper runs it, guessing packs from repeats."""
-    return texpack_slots.request_slot_map(entries, ASSET_TYPE_IDS_BY_NAME, infer_repeated_assets=True)
+    return texpack_slots.request_slot_map(entries, infer_repeated_assets=True)
 
 
 def test_batch_request_ignores_dummy_id_replacements() -> None:
@@ -266,10 +265,8 @@ def test_animation_precheck_only_reads_prefix_of_non_animation_download(tmp_path
 def test_animation_type_lookup_preserves_exact_name_matching() -> None:
     stripper = _make_stripper(_Config())
     virtual = VIRTUAL_ANIMATION_RIGS
-    expected = {
-        name for type_id, name in ASSET_TYPES.items() if type_id in ANIMATION_TYPE_KEYS
-    } | set(virtual)
-    names = set(ASSET_TYPES.values()) | set(virtual)
+    expected = {asset_type.name for asset_type in AssetType if asset_type.is_animation} | set(virtual)
+    names = {asset_type.name for asset_type in AssetType} | set(virtual)
     variants = names | {name.lower() for name in names} | {name.upper() for name in names}
     callback = stripper.precheck.is_animation_key
     for name in variants:
