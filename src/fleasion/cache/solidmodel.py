@@ -13,25 +13,25 @@ if TYPE_CHECKING:
 
 def solidmodel_obj(document: rbx.Document) -> bytes:
     """Return the combined surface of a SolidModel as OBJ, for single-object exports."""
-    name, surface = _visual_mesh(document)
-    return surface.to_obj(name)
+    visual = _visual_mesh(document)
+    return visual.mesh.to_obj(visual.name)
 
 
 def solidmodel_geometry(document: rbx.Document) -> mesh.Geometry:
     """Return the combined surface of a SolidModel as triangles, for previews."""
-    _, surface = _visual_mesh(document)
-    return surface.geometry()
+    return _visual_mesh(document).mesh.geometry()
 
 
-def _visual_mesh(document: rbx.Document) -> tuple[str, csg.CsgMesh]:
+def _visual_mesh(document: rbx.Document) -> csg.VisualMesh:
     """Decode a SolidModel's combined surface, logging its size."""
-    name, surface = csg.visual_mesh(document)
+    visual = csg.visual_mesh(document)
+    surface = visual.mesh
     log_buffer.log(
         'SolidModel',
         f'Decoded CSGMDL v{surface.version}: {surface.vertex_count:,} vertices, '
         f'{surface.face_count:,} faces (visual)',
     )
-    return name, surface
+    return visual
 
 
 def extracted_rbxmx(document: rbx.Document) -> bytes:

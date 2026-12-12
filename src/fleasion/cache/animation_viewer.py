@@ -138,8 +138,7 @@ def part_geometry(rig: Rig, part: animation.RigPart) -> mesh.Geometry:
             return mesh.Geometry.from_obj(path)
         except (OSError, mesh.MeshError) as exc:
             log_buffer.log('AnimationViewer', f'Error loading mesh {path}: {exc}')
-    size = part.size
-    return mesh.Geometry.cuboid((size[0], size[1], size[2]))
+    return mesh.Geometry.cuboid(part.size)
 
 
 def _delete_display_list_ids(display_lists: tuple[int, ...]) -> None:

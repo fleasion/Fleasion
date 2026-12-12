@@ -6,8 +6,8 @@ use pyo3::prelude::*;
 
 use super::{
     AeadKind, CONTENT_ALERT, CONTENT_APPLICATION, CONTENT_HANDSHAKE, HEADER_SIZE, HashAlgorithm,
-    LEGACY_VERSION, MAX_CIPHERTEXT, MAX_PLAINTEXT, NONCE_SIZE, RecordAead, TAG_SIZE, TlsError,
-    expand_label, invalid, record_header,
+    LEGACY_VERSION, MAX_CIPHERTEXT, MAX_PLAINTEXT, NONCE_SIZE, RecordAead, RecordCipher, TAG_SIZE,
+    TlsError, expand_label, invalid, record_header,
 };
 
 /// Every TLS 1.3 cipher suite these records support
@@ -153,11 +153,6 @@ impl TrafficKeys {
         });
     }
 
-    /// The IANA number of the cipher suite
-    pub fn cipher(&self) -> u16 {
-        self.suite.id()
-    }
-
     /// The current traffic secret, which changes on [`TrafficKeys::update`]
     pub fn secret(&self) -> &[u8] {
         &self.secret
@@ -167,18 +162,23 @@ impl TrafficKeys {
     pub fn iv(&self) -> &[u8] {
         &self.protection.iv
     }
+}
 
-    /// The sequence number of the next record
-    pub fn sequence(&self) -> u64 {
+impl RecordCipher for TrafficKeys {
+    fn cipher(&self) -> u16 {
+        self.suite.id()
+    }
+
+    fn sequence(&self) -> u64 {
         self.protection.sequence
     }
 
-    pub fn set_sequence(&mut self, sequence: u64) {
+    fn set_sequence(&mut self, sequence: u64) {
         self.protection.set_sequence(sequence);
     }
 
     /// Encrypt content into one framed application data record
-    pub fn encrypt(
+    fn encrypt(
         &mut self,
         content: &[u8],
         content_type: u8,
@@ -193,13 +193,10 @@ impl TrafficKeys {
         self.protection.advance();
         return Ok(record);
     }
-}
 
-#[cfg_attr(feature = "python", pymethods)]
-impl TrafficKeys {
-    /// Authenticate and decrypt one framed record, returning its inner
-    /// content type and content without padding
-    pub fn decrypt(&mut self, record: &[u8]) -> Result<(u8, Vec<u8>), TlsError> {
+    /// Authenticate and decrypt one framed record. Post-handshake messages
+    /// are left to the caller, so `key_update_requested` is always false
+    fn decrypt(&mut self, record: &[u8]) -> Result<DecryptedRecord, TlsError> {
         if record.len() < HEADER_SIZE + TAG_SIZE {
             return Err(TlsError::Authentication);
         }
@@ -212,9 +209,12 @@ impl TrafficKeys {
             .filter(|(content_type, _)| known_content_type(*content_type))
             .ok_or(TlsError::Record("Invalid TLS inner content type"))?;
         self.protection.advance();
-        return Ok((content_type, content));
+        return Ok(DecryptedRecord::new(content_type, content, false));
     }
+}
 
+#[cfg_attr(feature = "python", pymethods)]
+impl TrafficKeys {
     /// Move to the next traffic secret, as after a KeyUpdate
     pub fn update(&mut self) -> Result<(), TlsError> {
         let hash = self.suite.hash();
@@ -251,7 +251,7 @@ fn valid_header(header: &[u8]) -> bool {
         && length <= MAX_CIPHERTEXT;
 }
 
-/// One decrypted TLS 1.3 record
+/// One decrypted TLS record
 #[cfg_attr(feature = "python", pyclass(module = "libfleasion.tls", frozen, eq))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DecryptedRecord {
@@ -343,10 +343,7 @@ impl EncryptedRecordFramer {
 /// its own sequence numbers and KeyUpdate generations, reassembles
 /// NewSessionTicket messages and rejects anything else after the handshake.
 /// After any error it refuses further records.
-#[cfg_attr(
-    feature = "python",
-    pyclass(name = "TLS13RecordCipher", module = "libfleasion.tls")
-)]
+#[cfg_attr(feature = "python", pyclass(module = "libfleasion.tls"))]
 pub struct Tls13RecordCipher {
     suite: Tls13Suite,
     traffic_secret: Vec<u8>,
@@ -378,23 +375,33 @@ impl Tls13RecordCipher {
         });
     }
 
-    /// The IANA number of the cipher suite
-    pub fn cipher(&self) -> u16 {
+    /// Send a KeyUpdate, then move to the next generation
+    pub fn send_key_update(&mut self, request_peer_update: bool) -> Result<Vec<u8>, TlsError> {
+        let mut message = KEY_UPDATE_HEADER.to_vec();
+        message.push(u8::from(request_peer_update));
+        let record = self.encrypt(&message, CONTENT_HANDSHAKE, 0)?;
+        self.next_generation()?;
+        return Ok(record);
+    }
+}
+
+impl RecordCipher for Tls13RecordCipher {
+    fn cipher(&self) -> u16 {
         self.suite.id()
     }
 
     /// The sequence number of the next record in this generation
-    pub fn sequence(&self) -> u64 {
+    fn sequence(&self) -> u64 {
         self.protection.sequence
     }
 
-    pub fn set_sequence(&mut self, sequence: u64) {
+    fn set_sequence(&mut self, sequence: u64) {
         self.protection.set_sequence(sequence);
     }
 
     /// Encrypt one record. Handshake and alert content must not be empty,
     /// and an alert is exactly two bytes
-    pub fn encrypt_record(
+    fn encrypt(
         &mut self,
         content: &[u8],
         content_type: u8,
@@ -422,13 +429,15 @@ impl Tls13RecordCipher {
         return Ok(record);
     }
 
-    /// Send a KeyUpdate, then move to the next generation
-    pub fn send_key_update(&mut self, request_peer_update: bool) -> Result<Vec<u8>, TlsError> {
-        let mut message = KEY_UPDATE_HEADER.to_vec();
-        message.push(u8::from(request_peer_update));
-        let record = self.encrypt_record(&message, CONTENT_HANDSHAKE, 0)?;
-        self.next_generation()?;
-        return Ok(record);
+    /// Authenticate and decrypt one complete record. A received KeyUpdate
+    /// moves this direction to its next generation
+    fn decrypt(&mut self, record: &[u8]) -> Result<DecryptedRecord, TlsError> {
+        self.check_usable()?;
+        let result = self.decrypt_checked(record);
+        if result.is_err() {
+            self.failed = true;
+        }
+        return result;
     }
 }
 
@@ -438,24 +447,13 @@ impl Tls13RecordCipher {
     /// allowed, without changing it. Empty content gives one empty record
     pub fn encrypt_application(&mut self, content: &[u8]) -> Result<Vec<u8>, TlsError> {
         if content.is_empty() {
-            return self.encrypt_record(b"", CONTENT_APPLICATION, 0);
+            return self.encrypt(b"", CONTENT_APPLICATION, 0);
         }
         let mut wire = Vec::new();
         for chunk in content.chunks(MAX_PLAINTEXT) {
-            wire.extend(self.encrypt_record(chunk, CONTENT_APPLICATION, 0)?);
+            wire.extend(self.encrypt(chunk, CONTENT_APPLICATION, 0)?);
         }
         return Ok(wire);
-    }
-
-    /// Authenticate and decrypt one complete record. A received KeyUpdate
-    /// moves this direction to its next generation
-    pub fn decrypt_record(&mut self, record: &[u8]) -> Result<DecryptedRecord, TlsError> {
-        self.check_usable()?;
-        let result = self.decrypt_checked(record);
-        if result.is_err() {
-            self.failed = true;
-        }
-        return result;
     }
 
     /// Reject a post-handshake message left unfinished at the end of the
@@ -713,7 +711,7 @@ impl SessionState {
             if self.inbound_closed {
                 return Err(TlsError::Record("TLS record received after close_notify"));
             }
-            let decoded = inbound.decrypt_record(&record)?;
+            let decoded = inbound.decrypt(&record)?;
             if decoded.key_update_requested {
                 self.key_update_response_pending = true;
             }
@@ -776,7 +774,7 @@ impl SessionState {
                 "TLS KeyUpdate response must precede close_notify",
             ));
         }
-        let record = outbound.encrypt_record(&CLOSE_NOTIFY, CONTENT_ALERT, 0)?;
+        let record = outbound.encrypt(&CLOSE_NOTIFY, CONTENT_ALERT, 0)?;
         self.outbound_closed = true;
         return Ok(record);
     }

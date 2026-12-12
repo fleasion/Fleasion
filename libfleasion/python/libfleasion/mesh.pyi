@@ -11,14 +11,11 @@ matching ``OSError``, such as ``FileNotFoundError``, except in `is_mesh` and
 ``out`` path instead of returning it.
 """
 
-from os import PathLike
 from typing import ClassVar, final, overload
 
+from . import rbx
 from ._mesh_protocols import MeshVertex as MeshVertex, TriangleMesh as TriangleMesh
-
-type _Path = str | PathLike[str]
-type _Source = bytes | bytearray | PathLike[str]
-type _Text = str | bytes | bytearray | PathLike[str]
+from ._types import Path as _Path, Source as _Source, Text as _Text
 
 __all__ = [
     'Bone',
@@ -31,9 +28,9 @@ __all__ = [
     'TriangleMesh',
     'Vertex',
     'export_glb',
-    'from_obj',
     'is_mesh',
     'is_rigged',
+    'obj_to_mesh',
     'to_obj',
 ]
 
@@ -184,7 +181,7 @@ class Geometry:
             If a record is malformed or references past the end of a table.
         """
     @staticmethod
-    def cuboid(size: tuple[float, float, float]) -> Geometry:
+    def cuboid(size: rbx.Vector3) -> Geometry:
         """Make a white box of `size` centered on the origin, with flat faces."""
     def normalized(self) -> Geometry:
         """Frame the geometry as a viewer shows it.
@@ -219,8 +216,8 @@ class Bone:
     def culling_distance(self) -> float:
         """The camera distance past which the joint may be culled."""
     @property
-    def world_matrix(self) -> list[float]:
-        """The bind transform from joint space to model space, as a row-major 4 by 4 matrix."""
+    def world_cframe(self) -> rbx.CFrame:
+        """The bind transform from joint space to model space, as Roblox's ``Bone.WorldCFrame``."""
     def __eq__(self, other: object, /) -> bool: ...
 
 @final
@@ -310,7 +307,7 @@ def to_obj(source: _Source, *, out: None = None) -> bytes:
 @overload
 def to_obj(source: _Source, *, out: _Path) -> None: ...
 @overload
-def from_obj(text: _Text, *, out: None = None) -> bytes:
+def obj_to_mesh(text: _Text, *, out: None = None) -> bytes:
     """Convert OBJ text or an OBJ file to a FileMesh v2, keeping vertex colors.
 
     With `out`, the mesh is written there, creating missing directories,
@@ -323,7 +320,7 @@ def from_obj(text: _Text, *, out: None = None) -> bytes:
     """
 
 @overload
-def from_obj(text: _Text, *, out: _Path) -> None: ...
+def obj_to_mesh(text: _Text, *, out: _Path) -> None: ...
 def is_rigged(source: _Source) -> bool:
     """Whether a FileMesh has a skeleton.
 

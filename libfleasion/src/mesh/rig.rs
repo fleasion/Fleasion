@@ -7,6 +7,7 @@ use pyo3::prelude::*;
 use super::decode::{self, Chunks, Fixed};
 use super::{Invalid, MAX_SIZE, Mesh, Reader, Result, unwrap_mesh, version};
 use crate::source::Source;
+use crate::transform::Transform;
 
 /// The size of a bone record: a name offset, two parent indices, a culling
 /// distance, then a 3×3 rotation and a translation
@@ -36,9 +37,9 @@ pub struct Bone {
     pub lod_parent: Option<usize>,
     /// The camera distance past which the joint may be culled
     pub culling_distance: f64,
-    /// The bind transform from joint space to model space, as a row-major
-    /// 4×4 matrix
-    pub world_matrix: [f64; 16],
+    /// The bind transform from joint space to model space, as Roblox's
+    /// `Bone.WorldCFrame`
+    pub world_cframe: Transform,
 }
 
 /// The joints that move one vertex, and how much each one counts
@@ -274,9 +275,9 @@ fn bones(records: &[u8], names: &[u8]) -> Result<Vec<Bone>> {
             parent: parent_index,
             lod_parent,
             culling_distance,
-            world_matrix: [
-                r00, r01, r02, x, r10, r11, r12, y, r20, r21, r22, z, 0., 0., 0., 1.,
-            ],
+            world_cframe: Transform::from_components([
+                x, y, z, r00, r01, r02, r10, r11, r12, r20, r21, r22,
+            ]),
         });
     }
 

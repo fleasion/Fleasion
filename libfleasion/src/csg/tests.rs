@@ -1,12 +1,13 @@
-use super::{CsgMesh, CsgVertex, Part, Result, from_obj, multi_obj, version, xor_buffer};
+use super::{CsgMesh, CsgVertex, Part, Result, multi_obj, obj_to_csgmdl, version, xor_buffer};
 use crate::rbx::{Document, Variant};
+use crate::transform::Transform;
 
 const TRIANGLE: &str = "v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nf 1/1 2/2 3/3";
 
 #[test]
 fn all_versions_preserve_visual_geometry() -> Result<()> {
     for format in 2..=5 {
-        let bytes = from_obj(TRIANGLE, format)?;
+        let bytes = obj_to_csgmdl(TRIANGLE, format)?;
         assert_eq!(version(&bytes), Some(format));
         let decoded = CsgMesh::read(&bytes)?;
         assert_eq!(decoded.indices, [0, 1, 2]);
@@ -41,7 +42,7 @@ fn faces5_large_deltas_wrap_and_compact_unused_positions() -> Result<()> {
 
 #[test]
 fn faces5_rejects_truncations_and_invalid_markers() -> Result<()> {
-    let mut bytes = from_obj(TRIANGLE, 5)?;
+    let mut bytes = obj_to_csgmdl(TRIANGLE, 5)?;
     for end in 0..bytes.len() {
         assert!(CsgMesh::read(&bytes[..end]).is_err(), "prefix {end}");
     }
@@ -67,7 +68,7 @@ fn visual_ranges_exclude_auxiliary_faces() -> Result<()> {
 
 #[test]
 fn oversized_tables_do_not_allocate_from_unchecked_counts() -> Result<()> {
-    let mut bytes = from_obj(TRIANGLE, 2)?;
+    let mut bytes = obj_to_csgmdl(TRIANGLE, 2)?;
     xor_buffer(&mut bytes);
     bytes[42..46].fill(255);
     xor_buffer(&mut bytes);
@@ -78,7 +79,7 @@ fn oversized_tables_do_not_allocate_from_unchecked_counts() -> Result<()> {
 #[test]
 fn multi_obj_places_parts_in_world_space() -> Result<()> {
     let mesh = CsgMesh::from_obj(TRIANGLE)?;
-    let transform = [[2., 3., 4.], [0., -1., 0.], [1., 0., 0.], [0., 0., 1.]];
+    let transform = Transform::from_components([2., 3., 4., 0., -1., 0., 1., 0., 0., 0., 0., 1.]);
     let parts = [
         Part {
             name: "A".to_owned(),
@@ -107,7 +108,7 @@ fn multi_obj_places_parts_in_world_space() -> Result<()> {
 fn invalid_obj_keeps_the_original_mesh() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let mut document = Document::new();
     let root = document.insert("PartOperationAsset", None)?;
-    let data = from_obj(TRIANGLE, 5)?;
+    let data = obj_to_csgmdl(TRIANGLE, 5)?;
     let asset = document.get_mut(root).ok_or("missing asset")?;
     asset
         .properties
@@ -116,7 +117,15 @@ fn invalid_obj_keeps_the_original_mesh() -> std::result::Result<(), Box<dyn std:
     let original = document.clone();
     assert!(super::replace_mesh(&mut document, "f 1 2 3", None).is_err());
     assert_eq!(document, original);
-    assert_eq!(super::replace_mesh(&mut document, TRIANGLE, None)?, (1, 5));
-    assert_eq!(super::visual_mesh(&document)?.1.indices, [0, 1, 2]);
+    assert_eq!(
+        super::replace_mesh(&mut document, TRIANGLE, None)?,
+        super::MeshReplacement {
+            roots: 1,
+            version: 5
+        }
+    );
+    let visual = super::visual_mesh(&document)?;
+    assert_eq!(visual.mesh.indices, [0, 1, 2]);
+    assert_eq!(visual.name, super::DEFAULT_NAME);
     return Ok(());
 }

@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use pyo3::prelude::*;
 
-use super::{CsgMesh, CsgVertex, DEFAULT_NAME, Decomposition, Result};
+use super::{CsgMesh, CsgVertex, DEFAULT_NAME, Decomposition, MeshReplacement, Result};
 use crate::mesh::python::bytes_repr;
 use crate::mesh::{Geometry, TriangleMesh};
 use crate::python::PyTextSource;
@@ -232,14 +232,14 @@ impl CsgMesh {
 /// OBJ text or an OBJ file as a CSGMDL blob of the given version, or `None`
 /// once written to `out`. Fails if the OBJ has no faces
 #[pyfunction(signature = (text, version, *, out = None))]
-fn from_obj(
+fn obj_to_csgmdl(
     py: Python<'_>,
     text: PyTextSource,
     version: u32,
     out: Option<PathBuf>,
 ) -> PyResult<Option<Vec<u8>>> {
     py.detach(|| {
-        let blob = super::from_obj(text.as_source(), version)?;
+        let blob = super::obj_to_csgmdl(text.as_source(), version)?;
         return crate::python::output(blob, out.as_deref());
     })
 }
@@ -257,10 +257,60 @@ fn child_document(
     return Ok(child.map(|document| PyDocument { document }));
 }
 
-/// The visible surface of a SolidModel and the name of its first named root
+/// A SolidModel's visible surface, with the name to export it under. The
+/// mesh is one shared object, not copied on each access
+#[pyclass(name = "VisualMesh", module = "libfleasion.csg", frozen)]
+pub struct PyVisualMesh {
+    /// The name of the model's first named root, or `CSGMesh` if no root
+    /// has a name
+    #[pyo3(get)]
+    name: String,
+    /// The surface, without the faces Roblox hides
+    #[pyo3(get)]
+    mesh: Py<CsgMesh>,
+}
+
+#[pymethods]
+impl PyVisualMesh {
+    fn __repr__(&self, py: Python<'_>) -> String {
+        let mesh = self.mesh.borrow(py);
+        format!(
+            "<VisualMesh '{}' with {} vertices and {} faces>",
+            self.name,
+            mesh.vertices.len(),
+            mesh.indices.len() / 3
+        )
+    }
+}
+
+/// The visible surface of a SolidModel, named after its first named root,
+/// without the GIL
 #[pyfunction]
-fn visual_mesh<'a>(py: Python<'_>, document: &'a PyDocument) -> Result<(&'a str, CsgMesh)> {
-    py.detach(|| super::visual_mesh(&document.document))
+fn visual_mesh(py: Python<'_>, document: &PyDocument) -> PyResult<PyVisualMesh> {
+    let visual = py.detach(|| super::visual_mesh(&document.document))?;
+    return Ok(PyVisualMesh {
+        name: visual.name,
+        mesh: Py::new(py, visual.mesh)?,
+    });
+}
+
+#[pymethods]
+impl MeshReplacement {
+    #[new]
+    fn py_new(roots: usize, version: u32) -> Self {
+        Self { roots, version }
+    }
+
+    fn __getnewargs__(&self) -> (usize, u32) {
+        (self.roots, self.version)
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "MeshReplacement(roots={}, version={})",
+            self.roots, self.version
+        )
+    }
 }
 
 #[pymethods]
@@ -297,14 +347,14 @@ fn decompose_to(py: Python<'_>, document: &PyDocument, path: PathBuf) -> Result<
 /// The CSG mesh of the first operation or union in the document, as OBJ
 /// to edit and import again, or `None` once written to `out`
 #[pyfunction(signature = (document, *, roots_only = true, out = None))]
-fn intermediary(
+fn mesh_intermediary(
     py: Python<'_>,
     document: &PyDocument,
     roots_only: bool,
     out: Option<PathBuf>,
 ) -> PyResult<Option<Vec<u8>>> {
     py.detach(|| {
-        let obj = super::intermediary(&document.document, roots_only)?;
+        let obj = super::mesh_intermediary(&document.document, roots_only)?;
         return crate::python::output(obj, out.as_deref());
     })
 }
@@ -317,7 +367,7 @@ fn has_mesh(document: &PyDocument) -> bool {
 }
 
 /// Replaces the geometry of every root operation and union with OBJ text
-/// or an OBJ file. Returns how many roots changed and the CSGMDL version
+/// or an OBJ file, giving how many roots changed and the CSGMDL version
 /// written
 #[pyfunction(signature = (document, text, *, version = None))]
 fn replace_mesh(
@@ -325,7 +375,7 @@ fn replace_mesh(
     document: &mut PyDocument,
     text: PyTextSource,
     version: Option<u32>,
-) -> Result<(usize, u32)> {
+) -> Result<MeshReplacement> {
     py.detach(|| super::replace_mesh(&mut document.document, text.as_source(), version))
 }
 
@@ -353,7 +403,10 @@ fn xor_buffer(py: Python<'_>, data: &[u8]) -> Vec<u8> {
 pub mod csg {
     #[pymodule_export]
     use super::{
-        CsgMesh, CsgVertex, Decomposition, child_document, decompose, decompose_to, from_obj,
-        has_mesh, intermediary, replace_mesh, version, visual_mesh, xor_buffer,
+        CsgMesh, CsgVertex, Decomposition, PyVisualMesh, child_document, decompose, decompose_to,
+        has_mesh, mesh_intermediary, obj_to_csgmdl, replace_mesh, version, visual_mesh, xor_buffer,
     };
+
+    #[pymodule_export]
+    use crate::csg::MeshReplacement;
 }

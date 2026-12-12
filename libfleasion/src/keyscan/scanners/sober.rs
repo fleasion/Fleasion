@@ -55,6 +55,19 @@ struct ValidatedLocation {
     module: Option<ModuleBounds>,
 }
 
+/// One large named arena a missed lookup skipped
+#[cfg_attr(
+    feature = "python",
+    pyclass(module = "libfleasion.keyscan", frozen, eq, get_all)
+)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SkippedArena {
+    /// The arena's name, such as `[anon:scudo:primary]`
+    pub name: String,
+    /// Its resident bytes
+    pub size: u64,
+}
+
 /// Large named arenas a missed lookup skipped, which usually means an
 /// allocator renamed its heap
 #[cfg_attr(
@@ -63,8 +76,8 @@ struct ValidatedLocation {
 )]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SkippedMemory {
-    /// Each arena's name and resident bytes, largest first
-    pub arenas: Vec<(String, u64)>,
+    /// The arenas, largest first
+    pub arenas: Vec<SkippedArena>,
     /// How many regions the lookup scanned
     pub scanned_regions: usize,
     /// How many bytes the lookup scanned
@@ -72,8 +85,10 @@ pub struct SkippedMemory {
 }
 
 /// The result of a Sober scan
+#[cfg_attr(feature = "python", pyclass(module = "libfleasion.keyscan", frozen))]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SoberScan {
+    /// The secrets found, by client random
     pub secrets: SecretMap,
     /// Set on the first targeted miss in a process that skipped large arenas
     pub skipped: Option<SkippedMemory>,
@@ -287,13 +302,16 @@ impl SoberScanner {
             reported.push(generation);
         }
 
-        let mut arenas: Vec<(String, u64)> = process
+        let mut arenas: Vec<SkippedArena> = process
             .skipped_anon_rss()
             .into_iter()
             .filter(|(_, rss)| *rss >= REPORTED_ARENA_MIN_KIB)
-            .map(|(name, rss)| (name, rss * 1024))
+            .map(|(name, rss)| SkippedArena {
+                name,
+                size: rss * 1024,
+            })
             .collect();
-        arenas.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| b.0.cmp(&a.0)));
+        arenas.sort_by(|a, b| b.size.cmp(&a.size).then_with(|| b.name.cmp(&a.name)));
         arenas.truncate(MAX_REPORTED_ARENAS);
         if arenas.is_empty() {
             return None;

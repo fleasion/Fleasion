@@ -704,9 +704,9 @@ def test_ktx_backed_targets_convert_image_replacements_to_ktx2(
         buf.getvalue(),
     )
 
-    parsed = texture.read_rgba8_ktx2_levels(converted)
+    parsed = texture.MipChain.read(converted)
     assert parsed is not None
-    levels, width, height = parsed
+    levels, width, height = parsed.levels, parsed.width, parsed.height
     assert (width, height) == (4, 4)
     assert len(levels) == 3
     assert levels[0] == bytes((1, 2, 3, 4)) * 16
@@ -735,7 +735,7 @@ def test_prefixed_ktx_backed_targets_convert_image_replacements_to_ktx2(
         buf.getvalue(),
     )
 
-    assert texture.read_rgba8_ktx2_levels(converted) == ([bytes((9, 8, 7, 6))], 1, 1)
+    assert texture.MipChain.read(converted) == texture.MipChain(1, 1, [bytes((9, 8, 7, 6))])
 
 
 def test_windows_find_roblox_dirs_ignores_invalid_registry_key_and_keeps_scanning(

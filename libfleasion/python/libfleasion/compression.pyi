@@ -8,8 +8,9 @@ the GIL, and every decompressor is bounded, by the size the data must have or
 by a limit the caller gives.
 """
 
-from os import PathLike
 from typing import Final, overload
+
+from ._types import Path as _Path, Source as _Source
 
 __all__ = [
     'MAX_ASSET_SIZE',
@@ -20,9 +21,6 @@ __all__ = [
     'strip_metadata',
     'unwrap',
 ]
-
-type _Path = str | PathLike[str]
-type _Source = bytes | bytearray | PathLike[str]
 
 MAX_ASSET_SIZE: Final[int]
 """The largest an asset may decompress to by default, 1 GiB."""

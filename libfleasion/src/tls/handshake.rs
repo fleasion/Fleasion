@@ -19,6 +19,19 @@ const RANDOM_SIZE: usize = 32;
 const EXTENSION_SERVER_NAME: u64 = 0;
 const SERVER_NAME_PREFIX_SIZE: usize = 5;
 
+/// One complete handshake message
+#[cfg_attr(
+    feature = "python",
+    pyclass(module = "libfleasion.tls", frozen, eq, get_all)
+)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HandshakeMessage {
+    /// The handshake type, such as 1 for ClientHello or 24 for KeyUpdate
+    pub kind: u8,
+    /// The message body, without its four-byte header
+    pub body: Vec<u8>,
+}
+
 /// Reassembles TLS handshake messages fragmented across records
 #[cfg_attr(feature = "python", pyclass(module = "libfleasion.tls"))]
 #[derive(Clone, Debug, Default)]
@@ -39,9 +52,8 @@ impl HandshakeMessages {
 
 #[cfg_attr(feature = "python", pymethods)]
 impl HandshakeMessages {
-    /// Add a handshake record's body and return each message it completes,
-    /// as its type and body
-    pub fn feed(&mut self, content: &[u8]) -> Result<Vec<(u8, Vec<u8>)>, TlsError> {
+    /// Add a handshake record's body and return each message it completes
+    pub fn feed(&mut self, content: &[u8]) -> Result<Vec<HandshakeMessage>, TlsError> {
         self.buffer.extend_from_slice(content);
         if self.buffer.len() > MAX_BUFFERED {
             return Err(TlsError::Record(
@@ -58,10 +70,10 @@ impl HandshakeMessages {
             if self.buffer.len() < end {
                 break;
             }
-            messages.push((
-                header[0],
-                self.buffer[start + MESSAGE_HEADER_SIZE..end].to_vec(),
-            ));
+            messages.push(HandshakeMessage {
+                kind: header[0],
+                body: self.buffer[start + MESSAGE_HEADER_SIZE..end].to_vec(),
+            });
             start = end;
         }
         self.buffer.drain(..start);

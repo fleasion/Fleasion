@@ -7,6 +7,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+#[cfg(feature = "python")]
+use pyo3::prelude::*;
+
 /// Sober runs in a Flatpak whose cgroup names its app ID
 const SOBER_CGROUP: &str = "org.vinegarhq.sober";
 
@@ -250,14 +253,27 @@ fn active_libroblox_rss(entry: &Entry) -> Option<u64> {
     return entry.resident_pages();
 }
 
+/// A community Android player's process and the client it runs
+#[cfg_attr(
+    feature = "python",
+    pyclass(module = "libfleasion.keyscan", frozen, eq)
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AndroidProcess {
+    /// The process ID
+    pub pid: u32,
+    /// The client running the player
+    pub client: Client,
+}
+
 /// The community Android player owned by `uid` with the most resident
-/// memory, among `targets`, with the client it runs
+/// memory, among `targets`
 pub fn find_android(
     proc_root: &Path,
     uid: u32,
     targets: &[Client],
     mut native_nightcap: impl FnMut() -> bool,
-) -> Option<(u32, Client)> {
+) -> Option<AndroidProcess> {
     // The desktop files are read at most once per walk
     let mut cached: Option<bool> = None;
     let mut native = || *cached.get_or_insert_with(&mut native_nightcap);
@@ -282,7 +298,7 @@ pub fn find_android(
         };
         best = best.max(Some((rss, entry.pid, client)));
     }
-    return best.map(|(_, pid, client)| (pid, client));
+    return best.map(|(_, pid, client)| AndroidProcess { pid, client });
 }
 
 /// Whether a native Nightcap package is installed: its desktop file runs

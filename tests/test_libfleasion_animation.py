@@ -101,5 +101,6 @@ def test_playback_poses_the_bundled_rigs() -> None:
     blocks = animation.Playback.read(_sequence(['Sword'], [0.0]))
     assert blocks.rig == Rig.UNKNOWN
     assert [part.name for part in blocks.parts] == ['Sword']
+    assert blocks.parts[0].size == rbx.Vector3(0.5, 0.5, 0.5)
     with pytest.raises(animation.AnimationError, match='no keyframes'):
         animation.Playback.read(_sequence([], [0.0]))

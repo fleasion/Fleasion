@@ -51,7 +51,7 @@ def test_csgmdl_v4_counted_range_list_is_used_as_submesh_boundaries() -> None:
 
 
 def test_solidmodel_conversions_keep_uv_orientation_and_transform_parts(tmp_path: Path) -> None:
-    data = csg.from_obj(TRIANGLE, version=5)
+    data = csg.obj_to_csgmdl(TRIANGLE, version=5)
     assert data == csg.CsgMesh.from_obj(TRIANGLE).encode(5)
     document = rbx.Document()
     root = document.create('PartOperationAsset')
@@ -85,7 +85,7 @@ def test_obj_intermediary_undoes_texture_flip_for_binary_and_xml(
     monkeypatch.setattr(conversions, 'APP_CACHE_DIR', tmp_path / 'cache')
     document = rbx.Document()
     root = document.create('PartOperationAsset')
-    root.set_property('MeshData', csg.from_obj(TRIANGLE, 5))
+    root.set_property('MeshData', csg.obj_to_csgmdl(TRIANGLE, 5))
 
     # The document's contents pick the conversion, whatever the file is called
     for name, data in (('example.bin', document.to_rbxm()), ('example', document.to_rbxmx())):
@@ -131,15 +131,15 @@ def test_child_extraction_only_fills_missing_operation_surfaces() -> None:
 def test_replacement_matches_original_version_and_preserves_unrelated_roots() -> None:
     doc = rbx.Document()
     union = doc.create('UnionOperation')
-    union.set_property('MeshData', csg.from_obj(TRIANGLE, 5))
+    union.set_property('MeshData', csg.obj_to_csgmdl(TRIANGLE, 5))
     negative = doc.create('NegateOperation')
     folder = doc.create('Folder')
     assert csg.has_mesh(doc)
-    assert csg.replace_mesh(doc, TRIANGLE) == (2, 5)
-    assert csg.replace_mesh(doc, TRIANGLE, version=3) == (2, 3)
+    assert csg.replace_mesh(doc, TRIANGLE) == csg.MeshReplacement(2, 5)
+    assert csg.replace_mesh(doc, TRIANGLE, version=3) == csg.MeshReplacement(2, 3)
     for item in (union, negative):
         data = item.get_property('MeshData')
-        assert data is not None and data.value == csg.from_obj(TRIANGLE, 3)
+        assert data is not None and data.value == csg.obj_to_csgmdl(TRIANGLE, 3)
         color = item.get_property('Color')
         assert color is not None and color.value == rbx.Color3uint8(255, 255, 255)
     assert folder.get_property('MeshData') is None
@@ -148,7 +148,7 @@ def test_replacement_matches_original_version_and_preserves_unrelated_roots() ->
 def test_gzip_preview_shows_the_combined_surface_without_child_geometry(tmp_path: Path) -> None:
     doc = rbx.Document()
     root = doc.create('PartOperationAsset')
-    root.set_property('MeshData', csg.from_obj(TRIANGLE, 4))
+    root.set_property('MeshData', csg.obj_to_csgmdl(TRIANGLE, 4))
     source = tmp_path / 'asset.bin'
     source.write_bytes(gzip.compress(doc.to_rbxm()))
     preview = solidmodel_obj(rbx.Document.read(source))
@@ -161,11 +161,22 @@ def test_gzip_preview_shows_the_combined_surface_without_child_geometry(tmp_path
 def test_proxy_replaces_compressed_solidmodel_with_direct_obj(tmp_path: Path) -> None:
     doc = rbx.Document()
     root = doc.create('PartOperationAsset')
-    root.set_property('MeshData', csg.from_obj(TRIANGLE, 5))
+    root.set_property('MeshData', csg.obj_to_csgmdl(TRIANGLE, 5))
     original = gzip.compress(doc.to_rbxm())
     source = tmp_path / 'replacement.obj'
     source.write_text(TRIANGLE, encoding='utf-8')
     replaced = meshes.inject_obj_into_solidmodel(original, source, prefer_v3=True)
-    _, surface = csg.visual_mesh(rbx.Document.read(replaced))
+    surface = csg.visual_mesh(rbx.Document.read(replaced)).mesh
     assert surface.version == 3
     assert surface.indices == [0, 1, 2]
+
+
+def test_visual_mesh_names_its_surface() -> None:
+    doc = rbx.Document()
+    root = doc.create('PartOperationAsset')
+    root.set_property('MeshData', csg.obj_to_csgmdl(TRIANGLE, 5))
+    visual = csg.visual_mesh(doc)
+    assert visual.name == 'CSGMesh'
+    assert visual.mesh is visual.mesh
+    assert visual.mesh.indices == [0, 1, 2]
+    assert repr(visual) == "<VisualMesh 'CSGMesh' with 3 vertices and 1 faces>"

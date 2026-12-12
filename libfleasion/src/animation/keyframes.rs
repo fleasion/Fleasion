@@ -5,8 +5,9 @@ use std::collections::BTreeMap;
 #[cfg(feature = "python")]
 use pyo3::prelude::*;
 
-use super::{CFrame, name, number};
+use super::{name, number};
 use crate::rbx::{Document, Variant};
+use crate::transform::Transform;
 
 /// The poses of an animation at one moment
 #[cfg_attr(feature = "python", pyclass(module = "libfleasion.animation", frozen))]
@@ -16,7 +17,7 @@ pub struct Keyframe {
     pub time: f64,
     /// The transform of each posed part relative to its joint's rest pose,
     /// by part name
-    pub poses: BTreeMap<String, CFrame>,
+    pub poses: BTreeMap<String, Transform>,
 }
 
 /// The keyframes of every KeyframeSequence in the document, sorted by time,
@@ -41,7 +42,7 @@ pub(super) fn read(document: &Document) -> Vec<Keyframe> {
                         return None;
                     };
                     let part = name(pose);
-                    return (!part.is_empty()).then(|| (part.to_owned(), CFrame::from(frame)));
+                    return (!part.is_empty()).then(|| (part.to_owned(), Transform::from(frame)));
                 })
                 .collect();
             return Keyframe { time, poses };
@@ -65,7 +66,7 @@ fn fill_gaps(keyframes: &mut [Keyframe]) {
     }
 
     // The keyframes each part is keyed in, and its pose there
-    let mut tracks: BTreeMap<String, Vec<(usize, CFrame)>> = BTreeMap::new();
+    let mut tracks: BTreeMap<String, Vec<(usize, Transform)>> = BTreeMap::new();
     for (index, keyframe) in keyframes.iter().enumerate() {
         for (part, &pose) in &keyframe.poses {
             tracks.entry(part.clone()).or_default().push((index, pose));

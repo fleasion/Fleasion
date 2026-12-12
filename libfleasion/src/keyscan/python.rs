@@ -10,7 +10,8 @@ use pyo3::sync::PyOnceLock;
 use pyo3::types::{PyBytes, PyDict};
 
 use super::{
-    CLIENT_RANDOM_SIZE, Client, KeyLog, SecretMap, SkippedMemory, StopToken, Target, discovery,
+    AndroidProcess, CLIENT_RANDOM_SIZE, Client, KeyLog, SecretMap, SkippedArena, SkippedMemory,
+    SoberScan, StopToken, Target, discovery,
 };
 use crate::python::enums::{EnumClass, PyEnum, py_enum};
 
@@ -139,11 +140,89 @@ impl StopToken {
 }
 
 #[pymethods]
+impl SkippedArena {
+    #[new]
+    fn py_new(name: String, size: u64) -> Self {
+        Self { name, size }
+    }
+
+    fn __getnewargs__(&self) -> (String, u64) {
+        (self.name.clone(), self.size)
+    }
+
+    fn __repr__(&self) -> String {
+        format!("SkippedArena(name={:?}, size={})", self.name, self.size)
+    }
+}
+
+#[pymethods]
 impl SkippedMemory {
     fn __repr__(&self) -> String {
+        let arenas: Vec<String> = self.arenas.iter().map(SkippedArena::__repr__).collect();
         format!(
-            "SkippedMemory(arenas={:?}, scanned_regions={}, scanned_bytes={})",
-            self.arenas, self.scanned_regions, self.scanned_bytes
+            "SkippedMemory(arenas=[{}], scanned_regions={}, scanned_bytes={})",
+            arenas.join(", "),
+            self.scanned_regions,
+            self.scanned_bytes
+        )
+    }
+}
+
+#[pymethods]
+impl SoberScan {
+    /// The secrets found, by client random
+    #[getter]
+    fn get_secrets(&self) -> SecretMap {
+        self.secrets.clone()
+    }
+
+    /// Set on the first targeted miss in a process that skipped large arenas
+    #[getter]
+    fn get_skipped(&self) -> Option<SkippedMemory> {
+        self.skipped.clone()
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "<SoberScan with {} connections{}>",
+            self.secrets.0.len(),
+            if self.skipped.is_some() {
+                ", skipped memory"
+            } else {
+                ""
+            }
+        )
+    }
+}
+
+#[pymethods]
+impl AndroidProcess {
+    #[new]
+    fn py_new(pid: u32, client: Client) -> Self {
+        Self { pid, client }
+    }
+
+    fn __getnewargs__(&self) -> (u32, Client) {
+        (self.pid, self.client)
+    }
+
+    /// The process ID
+    #[getter]
+    fn get_pid(&self) -> u32 {
+        self.pid
+    }
+
+    /// The client running the player
+    #[getter]
+    fn get_client(&self) -> Client {
+        self.client
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "AndroidProcess(pid={}, client=Client.{})",
+            self.pid,
+            Client::member_name(self.client)
         )
     }
 }
@@ -214,7 +293,7 @@ fn scan_android(
     return Ok(py.detach(|| super::scan_android(pid, &target, &stop)));
 }
 
-/// Scan the Sober player with this PID, without the GIL, returning the
+/// Scan the Sober player with this PID, without the GIL, giving the
 /// secrets and any skipped memory to report
 #[pyfunction]
 #[pyo3(signature = (pid, *, client_random = None, stop = None))]
@@ -223,10 +302,9 @@ fn scan_sober(
     pid: u32,
     client_random: Option<&[u8]>,
     stop: Option<&StopToken>,
-) -> PyResult<(SecretMap, Option<SkippedMemory>)> {
+) -> PyResult<SoberScan> {
     let (target, stop) = (target(client_random)?, token(stop));
-    let scan = py.detach(|| super::scan_sober(pid, &target, &stop));
-    return Ok((scan.secrets, scan.skipped));
+    return Ok(py.detach(|| super::scan_sober(pid, &target, &stop)));
 }
 
 /// The PID of the macOS player under Rosemary, or `None`
@@ -241,11 +319,15 @@ fn find_sober_pid(py: Python<'_>) -> Option<u32> {
     py.detach(super::find_sober_pid)
 }
 
-/// This user's community Android player and the client it runs, or `None`
+/// This user's community Android player, of `client` or of any community
+/// client, with the client it runs, or `None`
 #[pyfunction]
 #[pyo3(signature = (client = None))]
-fn find_android_community_pid(py: Python<'_>, client: Option<Client>) -> Option<(u32, Client)> {
-    py.detach(|| super::find_android_community_pid(client))
+fn find_android_community_process(
+    py: Python<'_>,
+    client: Option<Client>,
+) -> Option<AndroidProcess> {
+    py.detach(|| super::find_android_community_process(client))
 }
 
 /// Whether a native Nightcap package is installed, from the desktop files
@@ -279,7 +361,7 @@ pub mod keyscan {
 
     #[pymodule_export]
     use super::{
-        find_android_community_pid, find_rosemary_pid, find_sober_pid, find_windows_player_pid,
+        find_android_community_process, find_rosemary_pid, find_sober_pid, find_windows_player_pid,
         native_nightcap_desktop, read_keylog, rosemary_memory_ready, scan_android, scan_rosemary,
         scan_sober, scan_windows,
     };
@@ -288,7 +370,7 @@ pub mod keyscan {
     use super::PySecrets;
 
     #[pymodule_export]
-    use crate::keyscan::{SkippedMemory, StopToken};
+    use crate::keyscan::{AndroidProcess, SkippedArena, SkippedMemory, SoberScan, StopToken};
 
     #[pymodule_init]
     fn init(module: &Bound<'_, PyModule>) -> PyResult<()> {

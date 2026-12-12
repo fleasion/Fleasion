@@ -8,8 +8,9 @@ use std::collections::BTreeMap;
 
 use glam::DVec3;
 
-use super::{AnimationError, CFrame, Rig, add, children, name, of_class};
+use super::{AnimationError, Rig, add, children, name, of_class};
 use crate::rbx::{Document, EnumValue, Instance, Referent, Variant};
+use crate::transform::Transform;
 
 /// A Motor6D of a reference rig
 struct Joint {
@@ -18,18 +19,18 @@ struct Joint {
     /// The part the joint moves
     part1: &'static str,
     /// The joint's offset from `part0`
-    c0: CFrame,
+    c0: Transform,
     /// The joint's offset from `part1`
-    c1: CFrame,
+    c1: Transform,
 }
 
 /// A CFrame from its twelve components, for the reference rig tables
-const fn cframe(values: [f64; 12]) -> CFrame {
-    return CFrame::from_components(values);
+const fn cframe(values: [f64; 12]) -> Transform {
+    return Transform::from_components(values);
 }
 
 /// The parts of the R6 reference rig in its T-pose, in world space
-const R6_PARTS: [(&str, CFrame); 7] = [
+const R6_PARTS: [(&str, Transform); 7] = [
     (
         "HumanoidRootPart",
         cframe([
@@ -298,7 +299,7 @@ const R6_JOINTS: [Joint; 6] = [
 ];
 
 /// The parts of the R15 reference rig in its T-pose, in world space
-const R15_PARTS: [(&str, CFrame); 16] = [
+const R15_PARTS: [(&str, Transform); 16] = [
     (
         "HumanoidRootPart",
         cframe([
@@ -968,7 +969,7 @@ const R15_FROM_R6: [(&str, &str); 6] = [
 #[derive(Clone)]
 struct Pose {
     /// The transform relative to the joint's rest pose
-    frame: CFrame,
+    frame: Transform,
     /// The `EasingDirection`, `EasingStyle` and `Weight` values
     easing: [Variant; 3],
 }
@@ -977,7 +978,7 @@ impl Pose {
     /// An identity pose with linear easing and full weight
     fn rest() -> Self {
         return Self {
-            frame: CFrame::IDENTITY,
+            frame: Transform::IDENTITY,
             easing: [
                 Variant::Enum(EnumValue { value: 0 }),
                 Variant::Enum(EnumValue { value: 0 }),
@@ -989,8 +990,8 @@ impl Pose {
     /// The pose a Pose instance holds, with defaults for missing values
     fn read(instance: &Instance) -> Self {
         let frame = match instance.properties.get("CFrame") {
-            Some(Variant::CFrame(frame)) => CFrame::from(frame),
-            _ => CFrame::IDENTITY,
+            Some(Variant::CFrame(frame)) => Transform::from(frame),
+            _ => Transform::IDENTITY,
         };
         let property = |property: &str, default: Variant| {
             instance
@@ -1063,7 +1064,7 @@ fn collect_poses(document: &Document, pose: &Instance, poses: &mut BTreeMap<Stri
 /// R15 rig's
 fn r15_to_r6(poses: &BTreeMap<String, Pose>) -> BTreeMap<&'static str, Pose> {
     let easing = |part: &str| poses.get(part).map(|pose| pose.easing.clone());
-    let frames: BTreeMap<&str, CFrame> = poses
+    let frames: BTreeMap<&str, Transform> = poses
         .iter()
         .map(|(part, pose)| (part.as_str(), pose.frame))
         .collect();
@@ -1073,7 +1074,7 @@ fn r15_to_r6(poses: &BTreeMap<String, Pose>) -> BTreeMap<&'static str, Pose> {
         converted.insert(
             "HumanoidRootPart",
             Pose {
-                frame: CFrame::IDENTITY,
+                frame: Transform::IDENTITY,
                 easing: root_easing,
             },
         );
@@ -1120,14 +1121,14 @@ fn r15_to_r6(poses: &BTreeMap<String, Pose>) -> BTreeMap<&'static str, Pose> {
 
 /// The world transform of each part of the R15 reference rig under these
 /// poses, from the root down. A part without a pose rests
-fn r15_world(poses: &BTreeMap<&str, CFrame>) -> BTreeMap<&'static str, CFrame> {
+fn r15_world(poses: &BTreeMap<&str, Transform>) -> BTreeMap<&'static str, Transform> {
     let mut world = BTreeMap::from([("HumanoidRootPart", part(&R15_PARTS, "HumanoidRootPart"))]);
     for part_name in R15_ORDER {
         let joint = joint(&R15_JOINTS, part_name);
         let Some(&parent) = world.get(joint.part0) else {
             continue;
         };
-        let pose = poses.get(part_name).copied().unwrap_or(CFrame::IDENTITY);
+        let pose = poses.get(part_name).copied().unwrap_or(Transform::IDENTITY);
         world.insert(part_name, parent * joint.c0 * pose * joint.c1.inverse());
     }
     return world;
@@ -1137,11 +1138,11 @@ fn r15_world(poses: &BTreeMap<&str, CFrame>) -> BTreeMap<&'static str, CFrame> {
 /// transform, moved by `offset`, and the limb's resulting world transform.
 /// The world transform is carried from the R15 rig's root to the R6 rig's
 fn solve_limb(
-    limb_world: CFrame,
+    limb_world: Transform,
     joint: &Joint,
-    torso_world: CFrame,
+    torso_world: Transform,
     offset: [f64; 3],
-) -> (CFrame, CFrame) {
+) -> (Transform, Transform) {
     let r6_root = part(&R6_PARTS, "HumanoidRootPart");
     let r15_root = part(&R15_PARTS, "HumanoidRootPart");
     let mut mapped = r6_root * r15_root.inverse() * limb_world;
@@ -1158,7 +1159,7 @@ fn r6_to_r15(poses: &BTreeMap<String, Pose>) -> BTreeMap<&'static str, Pose> {
         converted.insert(
             "HumanoidRootPart",
             Pose {
-                frame: CFrame::IDENTITY,
+                frame: Transform::IDENTITY,
                 easing: root.easing.clone(),
             },
         );
@@ -1185,10 +1186,10 @@ fn r6_to_r15(poses: &BTreeMap<String, Pose>) -> BTreeMap<&'static str, Pose> {
 /// The R15 joint transform matching an R6 joint transform. The R6 limb's
 /// pose is carried through the offsets between the two rigs' limbs and the
 /// parts they hang from, measured from each rig's root
-fn map_r6_joint(transform: CFrame, from: &Joint, to: &Joint) -> CFrame {
+fn map_r6_joint(transform: Transform, from: &Joint, to: &Joint) -> Transform {
     let r6_root = part(&R6_PARTS, "HumanoidRootPart");
     let r15_root = part(&R15_PARTS, "HumanoidRootPart");
-    let relative = |root: CFrame, frame: CFrame| root.inverse() * frame;
+    let relative = |root: Transform, frame: Transform| root.inverse() * frame;
 
     // How the R15 limb sits relative to the R6 limb
     let from_limb = relative(r6_root, part(&R6_PARTS, from.part1));
@@ -1262,11 +1263,11 @@ fn add_pose(
 }
 
 /// A reference rig part's world transform
-fn part(parts: &[(&str, CFrame)], part_name: &str) -> CFrame {
+fn part(parts: &[(&str, Transform)], part_name: &str) -> Transform {
     return parts
         .iter()
         .find(|(name, _)| *name == part_name)
-        .map_or(CFrame::IDENTITY, |(_, frame)| *frame);
+        .map_or(Transform::IDENTITY, |(_, frame)| *frame);
 }
 
 /// The reference rig joint that moves a part. Every part the converters

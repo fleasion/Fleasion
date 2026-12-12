@@ -132,8 +132,8 @@ impl Geometry {
     /// A white box of `size` centered on the origin, with flat faces
     #[staticmethod]
     #[pyo3(name = "cuboid")]
-    fn py_cuboid(size: [f64; 3]) -> Self {
-        Self::cuboid(size)
+    fn py_cuboid(size: crate::rbx::Vector3) -> Self {
+        Self::cuboid([size.x, size.y, size.z].map(f64::from))
     }
 
     /// Every corner's position, `x, y, z`, as native-endian `float32` bytes
@@ -246,8 +246,12 @@ fn to_obj(py: Python<'_>, source: PySource, out: Option<PathBuf>) -> PyResult<Op
 /// OBJ text or an OBJ file as a FileMesh v2, keeping vertex colors, or
 /// `None` once written to `out`
 #[pyfunction(signature = (text, *, out = None))]
-fn from_obj(py: Python<'_>, text: PyTextSource, out: Option<PathBuf>) -> PyResult<Option<Vec<u8>>> {
-    py.detach(|| crate::python::output(super::from_obj(text.as_source())?, out.as_deref()))
+fn obj_to_mesh(
+    py: Python<'_>,
+    text: PyTextSource,
+    out: Option<PathBuf>,
+) -> PyResult<Option<Vec<u8>>> {
+    py.detach(|| crate::python::output(super::obj_to_mesh(text.as_source())?, out.as_deref()))
 }
 
 /// Whether a FileMesh has a skeleton. Reads only the skeleton, not the
@@ -271,8 +275,8 @@ fn export_glb(py: Python<'_>, source: PySource, out: Option<PathBuf>) -> PyResul
 pub mod mesh {
     #[pymodule_export]
     use super::{
-        Bone, Geometry, Influence, Mesh, RiggedMesh, Vertex, export_glb, from_obj, is_mesh,
-        is_rigged, to_obj,
+        Bone, Geometry, Influence, Mesh, RiggedMesh, Vertex, export_glb, is_mesh, is_rigged,
+        obj_to_mesh, to_obj,
     };
     use pyo3::prelude::*;
 

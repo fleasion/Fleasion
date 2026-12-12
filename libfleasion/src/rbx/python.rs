@@ -606,8 +606,12 @@ impl PyInstance {
     }
 }
 
-/// What kind of Roblox document some data or a file is, or `None`, without
-/// the GIL
+/// Tell what kind of Roblox document some data or a file is, or `None` when
+/// it is none or the file can't be read, without the GIL.
+///
+/// Telling a place from a model needs the whole document, and sometimes
+/// decoding it. To ask only whether data is a binary or XML document, use
+/// `libfleasion.asset.classify`, which reads just its start
 #[pyfunction]
 fn classify(py: Python<'_>, source: PySource) -> Option<DocumentKind> {
     py.detach(|| super::classify(source.as_source()))

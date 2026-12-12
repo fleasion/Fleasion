@@ -5370,7 +5370,9 @@ class CacheViewerTab(QWidget):
         img_label.setProperty('map_hash', hash_val)
 
         # Load image
-        rgba, width, height = texture.decode_image(data)
+        # QImage reads the pixels in place, so they stay bound while it lives
+        image = texture.decode_image(data)
+        rgba, width, height = image.pixels, image.width, image.height
         qimage = QImage(rgba, width, height, QImage.Format.Format_RGBA8888)
 
         # Small maps are scaled up, unfiltered, to at least 512 on their shorter side

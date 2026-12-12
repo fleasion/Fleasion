@@ -189,7 +189,11 @@ fn binary_declares_datamodel(data: &[u8]) -> Result<bool, RbxError> {
 
 /// Tell what kind of Roblox document some data or a file is, or `None` when
 /// it is none or the file can't be read. An XML document must hold at least
-/// one instance
+/// one instance.
+///
+/// Telling a place from a model needs the whole document, and sometimes
+/// decoding it. To ask only whether data is a binary or XML document, use
+/// [`crate::asset::classify`], which reads just its start
 pub fn classify<'a>(source: impl Into<Source<'a>>) -> Option<DocumentKind> {
     let data = source.into().read().ok()?;
     let data = crate::compression::unwrap(&data, MAX_DOCUMENT_SIZE).ok()?;

@@ -10,7 +10,7 @@ from collections.abc import Awaitable, Callable
 
 import pytest
 
-from libfleasion.tls import TLS13_SUITES, TLS13RecordSession, TLSRecordError
+from libfleasion.tls import TLS13_SUITES, Tls13RecordSession, TlsRecordError
 
 _CLIENT_SECRET_256 = b'C' * 32
 _SERVER_SECRET_256 = b'S' * 32
@@ -18,14 +18,14 @@ _CLIENT_SECRET_384 = b'C' * 48
 _SERVER_SECRET_384 = b'S' * 48
 
 
-def _session(suite: int, *, client: bool) -> TLS13RecordSession:
+def _session(suite: int, *, client: bool) -> Tls13RecordSession:
     client_secret = (
         _CLIENT_SECRET_384 if suite == 0x1302 else _CLIENT_SECRET_256
     )
     server_secret = (
         _SERVER_SECRET_384 if suite == 0x1302 else _SERVER_SECRET_256
     )
-    return TLS13RecordSession(
+    return Tls13RecordSession(
         inbound_secret=server_secret if client else client_secret,
         outbound_secret=client_secret if client else server_secret,
         suite=suite,
@@ -132,9 +132,9 @@ def test_tcp_fatal_input_closes_session_without_response(fault: str) -> None:
                 while packet := await asyncio.wait_for(reader.read(9), timeout=1):
                     session.receive(packet)
                 session.finish()
-            except TLSRecordError:
+            except TlsRecordError:
                 failures.append('rejected')
-                with pytest.raises(TLSRecordError, match='failed'):
+                with pytest.raises(TlsRecordError, match='failed'):
                     session.send_application(b'must-not-send')
             finally:
                 writer.close()

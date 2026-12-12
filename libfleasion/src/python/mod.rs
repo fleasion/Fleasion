@@ -1,17 +1,21 @@
 //! What every area's Python bindings share: the input Python passes, as
-//! data or a path, and writing results where Python asks for them
+//! data or a path, writing results where Python asks for them, and
+//! transforms, which Python sees as `rbx.CFrame`
 
 pub(crate) mod enums;
 
 use std::io;
 use std::path::{Path, PathBuf};
 
+use pyo3::IntoPyObjectExt;
 use pyo3::exceptions::PyTypeError;
 use pyo3::prelude::*;
 use pyo3::pybacked::{PyBackedBytes, PyBackedStr};
 use pyo3::types::{PyByteArray, PyBytes, PyString};
 
+use crate::rbx;
 use crate::source::{FileError, Source, TextSource};
+use crate::transform::Transform;
 
 /// A reader's binary input as Python passes it: `bytes` or `bytearray`
 /// holding the data, or an `os.PathLike` naming a file. A `str` is refused,
@@ -96,5 +100,38 @@ impl From<FileError> for PyErr {
     /// `FileNotFoundError`, with the path in its message
     fn from(error: FileError) -> Self {
         return PyErr::from(io::Error::new(error.kind, error.to_string()));
+    }
+}
+
+impl<'py> IntoPyObject<'py> for Transform {
+    type Target = PyAny;
+    type Output = Bound<'py, PyAny>;
+    type Error = PyErr;
+
+    /// The transform as an `rbx.CFrame`, in single precision
+    fn into_pyobject(self, py: Python<'py>) -> PyResult<Self::Output> {
+        rbx::CFrame::from(self)
+            .into_py_any(py)
+            .map(|frame| frame.into_bound(py))
+    }
+}
+
+impl<'py> IntoPyObject<'py> for &Transform {
+    type Target = PyAny;
+    type Output = Bound<'py, PyAny>;
+    type Error = PyErr;
+
+    /// The transform as an `rbx.CFrame`, in single precision
+    fn into_pyobject(self, py: Python<'py>) -> PyResult<Self::Output> {
+        (*self).into_pyobject(py)
+    }
+}
+
+impl<'a, 'py> FromPyObject<'a, 'py> for Transform {
+    type Error = PyErr;
+
+    /// A transform from an `rbx.CFrame`
+    fn extract(object: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
+        Ok(Self::from(object.extract::<rbx::CFrame>()?))
     }
 }

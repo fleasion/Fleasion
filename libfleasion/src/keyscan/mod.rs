@@ -46,18 +46,18 @@ use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(feature = "python")]
 use pyo3::prelude::*;
 
-pub use discovery::Client;
+pub use discovery::{AndroidProcess, Client};
 pub use keylog::KeyLog;
 pub use memory::Memory;
 #[cfg(target_os = "linux")]
 pub use memory::ProcMemory;
 pub use platform::{
-    find_android_community_pid, find_rosemary_pid, find_sober_pid, find_windows_player_pid,
+    find_android_community_process, find_rosemary_pid, find_sober_pid, find_windows_player_pid,
     rosemary_memory_ready, scan_android, scan_rosemary, scan_sober, scan_windows,
 };
 pub use scanners::android::AndroidScanner;
 pub use scanners::rosemary::RosemaryScanner;
-pub use scanners::sober::{SkippedMemory, SoberProcess, SoberScan, SoberScanner};
+pub use scanners::sober::{SkippedArena, SkippedMemory, SoberProcess, SoberScan, SoberScanner};
 pub use scanners::windows::WindowsScanner;
 
 /// The size of a TLS client random

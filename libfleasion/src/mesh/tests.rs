@@ -1,10 +1,10 @@
-use super::{Geometry, Mesh, Result, TriangleMesh as _, from_obj, to_obj};
+use super::{Geometry, Mesh, Result, TriangleMesh as _, obj_to_mesh, to_obj};
 
 const TRIANGLE: &str = "v 0 0 0 1 0 0\nv 1 0 0\nv 0 1 0\nvt 0.25 0.75\nf 1/1 2 3\n";
 
 #[test]
 fn v2_preserves_colors_and_flips_texture_v_once() -> Result<()> {
-    let bytes = from_obj(TRIANGLE)?;
+    let bytes = obj_to_mesh(TRIANGLE)?;
     assert_eq!(&bytes[..17], b"version 2.00\n\x0c\0\x28\x0c");
     assert_eq!(&bytes[53..57], &0.25f32.to_le_bytes());
     let mesh = Mesh::read(&bytes)?;
@@ -27,7 +27,7 @@ fn relative_indices_seams_and_fan_triangulation() -> Result<()> {
 
 #[test]
 fn v3_reads_colorless_vertices_and_limits_faces_to_first_lod() -> Result<()> {
-    let original = from_obj(TRIANGLE)?;
+    let original = obj_to_mesh(TRIANGLE)?;
     let mut bytes = b"version 3.01\n\x10\0\x24\x0c\x04\0\x03\0".to_vec();
     bytes.extend(3u32.to_le_bytes());
     bytes.extend(2u32.to_le_bytes());
@@ -45,7 +45,7 @@ fn v3_reads_colorless_vertices_and_limits_faces_to_first_lod() -> Result<()> {
 
 #[test]
 fn short_tables_and_bad_indices_fail_before_export() -> Result<()> {
-    let mut bytes = from_obj(TRIANGLE)?;
+    let mut bytes = obj_to_mesh(TRIANGLE)?;
     for end in 0..bytes.len() {
         assert!(to_obj(&bytes[..end]).is_err(), "prefix {end}");
     }
@@ -75,9 +75,9 @@ fn readers_open_files_themselves() -> Result<()> {
     let obj = directory.join("triangle.obj");
     let mesh = directory.join("nested").join("triangle.mesh");
     crate::source::write(&obj, TRIANGLE.as_bytes())?;
-    crate::source::write(&mesh, &from_obj(&obj)?)?;
+    crate::source::write(&mesh, &obj_to_mesh(&obj)?)?;
 
-    assert_eq!(to_obj(&mesh)?, to_obj(&from_obj(TRIANGLE)?)?);
+    assert_eq!(to_obj(&mesh)?, to_obj(&obj_to_mesh(TRIANGLE)?)?);
     assert_eq!(Mesh::read(&mesh)?.faces, [[0, 1, 2]]);
     assert!(super::is_mesh(&mesh));
     assert!(!super::is_mesh(&directory.join("missing.mesh")));
@@ -101,9 +101,9 @@ fn geometry_lays_out_corners_with_their_normals_and_colors() -> Result<()> {
     assert_eq!(&geometry.colors()[..6], [1., 0., 0., 1., 1., 1.]);
 
     // A FileMesh keeps every vertex's own normal, and frames to -1 to 1
-    let mesh = Geometry::read(&from_obj(obj)?)?;
+    let mesh = Geometry::read(&obj_to_mesh(obj)?)?;
     assert_eq!(mesh.normals()[3..6], [0., 1., 0.]);
-    assert_eq!(mesh, Mesh::read(&from_obj(obj)?)?.geometry());
+    assert_eq!(mesh, Mesh::read(&obj_to_mesh(obj)?)?.geometry());
     let framed = mesh.normalized();
     let extent = framed
         .positions()

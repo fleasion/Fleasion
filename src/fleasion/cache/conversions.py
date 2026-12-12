@@ -74,7 +74,7 @@ def obj_intermediary(source: Path) -> Path:
             mesh.to_obj(source, out=out)
         case AssetKind.RBXM | AssetKind.RBXMX:
             document = rbx.Document.read(source)
-            csg.intermediary(document, roots_only=kind == AssetKind.RBXM, out=out)
+            csg.mesh_intermediary(document, roots_only=kind == AssetKind.RBXM, out=out)
         case _:
             msg = f'{source.name} is {kind}, not a mesh or SolidModel'
             raise ValueError(msg)
@@ -94,7 +94,7 @@ def mesh_from_obj(source: Path) -> Path:
     out = derived_path(CONVERTED_MESHES_DIR, source, suffix='.mesh')
     if not out.exists():
         log_buffer.log('Intermediary', f'Converting OBJ → FileMesh v2: {source.name}')
-        mesh.from_obj(source, out=out)
+        mesh.obj_to_mesh(source, out=out)
     return out
 
 

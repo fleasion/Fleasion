@@ -9,10 +9,10 @@ use pyo3::prelude::*;
 use crate::rbx::{self, Color3uint8, Document, Instance, Variant};
 
 use super::{
-    CsgMesh, DEFAULT_NAME, Invalid, MATERIALS, Part, Result, Transform, from_obj, multi_obj,
-    version,
+    CsgMesh, DEFAULT_NAME, Invalid, MATERIALS, Part, Result, multi_obj, obj_to_csgmdl, version,
 };
 use crate::source::TextSource;
+use crate::transform::Transform;
 
 /// A SolidModel's operations as OBJ, from [`decompose`], and the material
 /// library it names
@@ -26,6 +26,29 @@ pub struct Decomposition {
     pub obj: Vec<u8>,
     /// The material library, [`MATERIALS`]
     pub mtl: Vec<u8>,
+}
+
+/// A SolidModel's visible surface, with the name to export it under
+#[derive(Debug)]
+pub struct VisualMesh {
+    /// The name of the model's first named root, or `CSGMesh` if no root
+    /// has a name
+    pub name: String,
+    /// The surface, without the faces Roblox hides
+    pub mesh: CsgMesh,
+}
+
+/// What [`replace_mesh`] changed
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "python",
+    pyclass(module = "libfleasion.csg", frozen, eq, get_all)
+)]
+pub struct MeshReplacement {
+    /// How many root operations and unions were replaced
+    pub roots: usize,
+    /// The CSGMDL version written
+    pub version: u32,
 }
 
 /// The embedded document in a SolidModel's `ChildData`, holding the
@@ -60,20 +83,22 @@ pub fn child_document(document: &Document, fill_missing: bool) -> Result<Option<
     return Ok(Some(child));
 }
 
-/// The visible surface of a SolidModel and the name of its first named
-/// root, or `CSGMesh` if no root has a name
-pub fn visual_mesh(document: &Document) -> Result<(&str, CsgMesh)> {
+/// The visible surface of a SolidModel, named after its first named root
+pub fn visual_mesh(document: &Document) -> Result<VisualMesh> {
     let data = surface(document).ok_or(Invalid("no MeshData found in the document"))?;
     let mut mesh = CsgMesh::read(data)?;
     mesh.retain_visual();
     let name = document.roots().find_map(name).unwrap_or(DEFAULT_NAME);
-    return Ok((name, mesh));
+    return Ok(VisualMesh {
+        name: name.to_owned(),
+        mesh,
+    });
 }
 
 /// The CSG mesh of the first operation or union in the document, as OBJ
 /// from [`CsgMesh::intermediary`]. With `roots_only`, only root instances
 /// are looked at
-pub fn intermediary(document: &Document, roots_only: bool) -> Result<Vec<u8>> {
+pub fn mesh_intermediary(document: &Document, roots_only: bool) -> Result<Vec<u8>> {
     let data = document
         .instances()
         .filter(|instance| injectable(instance) && (!roots_only || instance.parent().is_none()))
@@ -152,13 +177,12 @@ pub fn has_mesh(document: &Document) -> bool {
 /// Replaces the geometry of every root operation and union with OBJ text,
 /// and resets their color to white so the OBJ's vertex colors show. The
 /// CSGMDL version is `requested`, or else the first root's, or else 3.
-/// Returns how many roots changed and the version written. On failure the
-/// document is left unchanged
+/// On failure the document is left unchanged
 pub fn replace_mesh<'a>(
     document: &mut Document,
     text: impl Into<TextSource<'a>>,
     requested: Option<u32>,
-) -> Result<(usize, u32)> {
+) -> Result<MeshReplacement> {
     let roots: Vec<_> = document
         .roots()
         .filter(|instance| injectable(instance))
@@ -174,7 +198,7 @@ pub fn replace_mesh<'a>(
 
     // Convert before touching the document, so a bad OBJ changes nothing
     let format = requested.or(first_version).unwrap_or(3);
-    let data = from_obj(text, format)?;
+    let data = obj_to_csgmdl(text, format)?;
 
     for &referent in &roots {
         if let Some(instance) = document.get_mut(referent) {
@@ -190,7 +214,10 @@ pub fn replace_mesh<'a>(
             );
         }
     }
-    return Ok((roots.len(), format));
+    return Ok(MeshReplacement {
+        roots: roots.len(),
+        version: format,
+    });
 }
 
 /// Whether the instance is one of the operations a union is built from
@@ -252,8 +279,5 @@ fn transform(instance: &Instance) -> Option<Transform> {
     let Variant::CFrame(frame) = instance.properties.get("CFrame")? else {
         return None;
     };
-    let position = frame.position;
-    let [row_x, row_y, row_z] = frame.orientation;
-    let rows = [[position.x, position.y, position.z], row_x, row_y, row_z];
-    return Some(rows.map(|row| row.map(f64::from)));
+    return Some(Transform::from(frame));
 }

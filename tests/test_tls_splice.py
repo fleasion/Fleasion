@@ -18,7 +18,8 @@ from fleasion.proxy.transport.splice_keys import KeyProvider
 from libfleasion.tls import (
     MAX_PLAINTEXT,
     AuthenticationError,
-    TLSRecordError,
+    DecryptedRecord,
+    TlsRecordError,
     TrafficKeys,
     expand_label,
 )
@@ -36,7 +37,7 @@ def test_padding_binary_zeros_and_key_update(cipher: int) -> None:
     secret = bytes(range(48 if cipher == 0x1302 else 32))
     writer, reader = TrafficKeys(secret, cipher), TrafficKeys(secret, cipher)
     content = b'\x14\x00\x00\x20' + bytes(32)
-    assert reader.decrypt(writer.encrypt(content, 22, padding=15)) == (22, content)
+    assert reader.decrypt(writer.encrypt(content, 22, padding=15)) == DecryptedRecord(22, content)
     old_secret = writer.secret
     writer.update()
     reader.update()
@@ -44,7 +45,7 @@ def test_padding_binary_zeros_and_key_update(cipher: int) -> None:
     assert writer.secret == expand_label(old_secret, b'traffic upd', len(secret), hash_name)
     assert len(writer.secret) == len(secret)
     assert writer.sequence == reader.sequence == 0
-    assert reader.decrypt(writer.encrypt(bytes(MAX_PLAINTEXT))) == (23, bytes(MAX_PLAINTEXT))
+    assert reader.decrypt(writer.encrypt(bytes(MAX_PLAINTEXT))) == DecryptedRecord(23, bytes(MAX_PLAINTEXT))
 
 
 @pytest.mark.skipif(os.name != 'posix', reason='Sober Flatpak session identity requires POSIX')
@@ -95,18 +96,18 @@ def test_bad_tag_does_not_advance_sequence() -> None:
     record = writer.encrypt(b'body')
     with pytest.raises(AuthenticationError):
         reader.decrypt(record[:-1] + bytes([record[-1] ^ 1]))
-    assert reader.decrypt(record) == (23, b'body')
+    assert reader.decrypt(record) == DecryptedRecord(23, b'body')
 
 
 def test_tls_splice_large_padding_preserves_trailing_content_zeros() -> None:
     writer, reader = TrafficKeys(bytes(32), 0x1301), TrafficKeys(bytes(32), 0x1301)
     content = b'content\x00\x00'
-    assert reader.decrypt(writer.encrypt(content, padding=16000)) == (23, content)
+    assert reader.decrypt(writer.encrypt(content, padding=16000)) == DecryptedRecord(23, content)
 
 
 def test_tls_splice_rejects_all_zero_inner_plaintext_without_advancing() -> None:
     writer, reader = TrafficKeys(bytes(32), 0x1301), TrafficKeys(bytes(32), 0x1301)
-    with pytest.raises(TLSRecordError, match='content type'):
+    with pytest.raises(TlsRecordError, match='content type'):
         reader.decrypt(writer.encrypt(b'', content_type=0, padding=100))
     assert reader.sequence == 0
 
@@ -371,7 +372,7 @@ def test_splice_closes_both_tls_directions_with_notify() -> None:
         await asyncio.wait_for(run_connection(connection), timeout=1.0)
         for wire in (client_wire, server_wire):
             assert wire.closed
-            assert TrafficKeys(secret, 0x1301).decrypt(bytes(wire.data)) == (21, b'\x01\x00')
+            assert TrafficKeys(secret, 0x1301).decrypt(bytes(wire.data)) == DecryptedRecord(21, b'\x01\x00')
 
     async def run_connection(connection: SpliceConnection) -> None:
         await connection.run(cast('FleasionProxy', Session()), 'splice.test')

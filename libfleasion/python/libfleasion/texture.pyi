@@ -1,7 +1,8 @@
 """Roblox textures: decoding KTX, KTX2 and ordinary images, and writing RGBA8 KTX2 files with Roblox-style mip chains.
 
-Images are tightly packed 8-bit RGBA bytes, row by row from the top, passed
-with their width and height. Everything reproduces Fleasion's former Python
+Images are `RgbaImage` values: tightly packed 8-bit RGBA pixels, row by row
+from the top, with their size, and `MipChain` holds an image's mip levels.
+Everything reproduces Fleasion's former Python
 tools bit for bit, including their Pillow resampling and NumPy float32
 arithmetic. Every function that does real work releases the GIL.
 
@@ -16,7 +17,9 @@ it.
 from collections.abc import Mapping
 from enum import Enum
 from os import PathLike
-from typing import ClassVar, Final, final, overload
+from typing import ClassVar, Final, Self, final, overload
+
+from ._types import Path as _Path, Source as _Source
 
 __all__ = [
     'DEFAULT_ORM_SIZE',
@@ -26,36 +29,20 @@ __all__ = [
     'RGBA8_MIPS_VERSION',
     'VK_FORMAT_R8G8B8A8_UNORM',
     'Ktx2Info',
+    'MipChain',
     'MipmapMode',
+    'RgbaImage',
     'TextureError',
     'TextureMap',
     'TexturePack',
     'TexturePackEntry',
     'composite_orm',
     'decode_image',
-    'decode_ktx',
-    'decode_texture_slot',
-    'encode_png',
-    'encode_rgba8_ktx2',
     'image_to_ktx2',
     'ktx_to_png',
     'mipmap_mode_for_texture_name',
-    'orm_mip_chain',
-    'read_rgba8_ktx2_levels',
-    'resize_gray8',
-    'resize_rgba8',
-    'rgba8_ktx2',
-    'rgba8_mip_chain',
     'strip_ktx_prefix',
 ]
-
-type _Image = tuple[bytes, int, int]
-
-type _Levels = tuple[list[bytes], int, int]
-
-type _Path = str | PathLike[str]
-
-type _Source = bytes | bytearray | PathLike[str]
 
 DEFAULT_ORM_SIZE: Final[int]
 """The width and height of an ORM composite made without a baseline."""
@@ -67,14 +54,14 @@ KTX2_MAGIC: Final[bytes]
 """The identifier that opens every KTX 2 file."""
 
 ORM_MIPS_VERSION: Final[bytes]
-"""Names the way `orm_mip_chain` and `composite_orm` filter an ORM texture.
+"""Names the way `RgbaImage.orm_mip_chain` and `composite_orm` filter an ORM texture.
 
 It changes whenever the bytes written for the same inputs would, so caches
 of composites can be keyed on it.
 """
 
 RGBA8_MIPS_VERSION: Final[bytes]
-"""Names the way `rgba8_ktx2` filters and lays out a file.
+"""Names the way `RgbaImage.to_ktx2` filters and lays out a file.
 
 It changes whenever the bytes written for the same image would, so caches of
 converted files can be keyed on it.
@@ -239,6 +226,145 @@ class Ktx2Info:
 class TextureError(ValueError):
     """A texture is not KTX, is in a format nothing here decodes, or is malformed."""
 
+@final
+class RgbaImage:
+    """An image of tightly packed 8-bit RGBA pixels, row by row from the top.
+
+    Compares equal to another image with the same pixels. Not hashable.
+
+    Parameters
+    ----------
+    width, height
+        The size, neither side zero.
+    pixels
+        Exactly ``width * height * 4`` bytes.
+
+    Raises
+    ------
+    TextureError
+        If the pixels do not fit the size, or it has more pixels than Pillow
+        would allow.
+    """
+
+    __hash__: ClassVar[None]  # pyright: ignore[reportIncompatibleMethodOverride]
+
+    def __new__(cls, width: int, height: int, pixels: bytes) -> Self: ...
+    @property
+    def width(self) -> int: ...
+    @property
+    def height(self) -> int: ...
+    @property
+    def pixels(self) -> bytes:
+        """The pixels, row by row from the top."""
+    def resize(self, width: int, height: int) -> RgbaImage:
+        """Resize the image bilinearly, exactly as Pillow resizes a mode ``RGBA`` image.
+
+        Pillow resizes RGBA with premultiplied alpha, and so does this.
+
+        Raises
+        ------
+        TextureError
+            If a new side is zero.
+        """
+    def mip_chain(self, *, mipmap_mode: MipmapMode = ...) -> MipChain:
+        """Generate the full RGBA8 mip chain, including the base level, filtered by `mipmap_mode`."""
+    def orm_mip_chain(
+        self, *, normal: RgbaImage | None = None, roughness_variance_scale: float = 1.0
+    ) -> MipChain:
+        """Generate the full mip chain of this image as a packed material (ORM) texture.
+
+        Metalness (R), emissive (B) and height (A) are box-filtered level by
+        level. Roughness (G) is filtered in squared space and broadened by
+        the variance of the matching normal level, read as RGB or as
+        Roblox's DXT5nm packing.
+
+        Parameters
+        ----------
+        normal
+            A normal map of the same size, which broadens roughness.
+        roughness_variance_scale
+            How strongly normal variance broadens roughness, non-negative.
+
+        Raises
+        ------
+        TextureError
+            If the normal map is another size, or the scale is negative.
+        """
+    @overload
+    def to_png(self, *, out: None = None) -> bytes:
+        """Encode the image as a PNG.
+
+        With `out`, the PNG is written there, creating missing directories,
+        and None is returned.
+        """
+    @overload
+    def to_png(self, *, out: _Path) -> None: ...
+    @overload
+    def to_ktx2(self, *, mipmap_mode: MipmapMode = ..., out: None = None) -> bytes:
+        """Write an uncompressed RGBA8 KTX2 file of the image and its full mip chain.
+
+        The chain is filtered as `mip_chain` filters it. With `out`, the file
+        is written there, creating missing directories, and None is
+        returned.
+        """
+    @overload
+    def to_ktx2(self, *, mipmap_mode: MipmapMode = ..., out: _Path) -> None: ...
+    def __eq__(self, other: object, /) -> bool: ...
+
+@final
+class MipChain:
+    """An image's mip levels, level 0 first, as an uncompressed RGBA8 KTX2 file holds them.
+
+    Compares equal to another chain with the same levels. Not hashable.
+
+    Parameters
+    ----------
+    width, height
+        The size of level 0.
+    levels
+        Level 0 first, each the exact RGBA size of its mip, at least one and
+        no more than a full chain.
+
+    Raises
+    ------
+    TextureError
+        If the levels do not fit the size.
+    """
+
+    __hash__: ClassVar[None]  # pyright: ignore[reportIncompatibleMethodOverride]
+
+    def __new__(cls, width: int, height: int, levels: list[bytes]) -> Self: ...
+    @staticmethod
+    def read(source: _Source) -> MipChain | None:
+        """Read the levels of an uncompressed RGBA8 KTX2 file.
+
+        Returns
+        -------
+        MipChain or None
+            The levels, or `None` for any other kind of file.
+        """
+    @property
+    def width(self) -> int:
+        """The width of level 0."""
+    @property
+    def height(self) -> int:
+        """The height of level 0."""
+    @property
+    def levels(self) -> list[bytes]:
+        """The levels, level 0 first, down to at most 1x1."""
+    def base(self) -> RgbaImage:
+        """Level 0 as an image."""
+    @overload
+    def to_ktx2(self, *, out: None = None) -> bytes:
+        """Write an uncompressed RGBA8 KTX2 file holding these levels unchanged.
+
+        Payloads are stored smallest level first. With `out`, the file is
+        written there, creating missing directories, and None is returned.
+        """
+    @overload
+    def to_ktx2(self, *, out: _Path) -> None: ...
+    def __eq__(self, other: object, /) -> bool: ...
+
 def strip_ktx_prefix(data: bytes) -> bytes | None:
     """Remove the short wrapper some Roblox textures carry before their KTX magic.
 
@@ -254,23 +380,17 @@ def strip_ktx_prefix(data: bytes) -> bytes | None:
         the first 76 bytes. A KTX 1 magic wins over a KTX2 one.
     """
 
-def decode_ktx(source: _Source) -> _Image:
-    """Decode a KTX or KTX2 texture's base level to RGBA.
+@overload
+def ktx_to_png(source: _Source, *, out: None = None) -> bytes:
+    """Decode a KTX or KTX2 texture's base level to a PNG.
 
     KTX 1 holds ETC1, ETC2 or EAC data. KTX2 is read as uncompressed RGBA8,
     then as raw or Zstandard-supercompressed ETC2, then as Basis through
     native libktx. libktx is loaded on first use: the ``ktx.dll`` bundled
     beside libfleasion on Windows, or the system's libktx 4 elsewhere.
 
-    Parameters
-    ----------
-    source
-        The texture as data or a path, possibly after a short wrapper.
-
-    Returns
-    -------
-    _Image
-        The pixels, width and height.
+    With `out`, the PNG is written there, creating missing directories, and
+    None is returned.
 
     Raises
     ------
@@ -280,43 +400,13 @@ def decode_ktx(source: _Source) -> _Image:
     """
 
 @overload
-def ktx_to_png(source: _Source, *, out: None = None) -> bytes:
-    """Decode a KTX or KTX2 texture's base level to a PNG, as `decode_ktx` reads it.
-
-    With `out`, the PNG is written there, creating missing directories, and
-    None is returned.
-
-    Raises
-    ------
-    TextureError
-        If the texture cannot be decoded.
-    """
-
-@overload
 def ktx_to_png(source: _Source, *, out: _Path) -> None: ...
-def decode_texture_slot(source: _Source) -> _Image | None:
-    """Decode a TexturePack slot texture's base level to RGBA.
-
-    A KTX2 texture is first tried as BC1 or BC3, raw or Zstandard
-    supercompressed, then as anything `decode_ktx` reads.
-
-    Returns
-    -------
-    _Image or None
-        The pixels, width and height, or `None` when the data is not KTX at
-        all, so it may be an ordinary image.
-
-    Raises
-    ------
-    TextureError
-        If the data is KTX but cannot be decoded.
-    """
-
-def decode_image(source: _Source) -> _Image:
+def decode_image(source: _Source) -> RgbaImage:
     """Decode an image to RGBA.
 
-    KTX and KTX2 textures decode their base level as `decode_texture_slot`
-    decodes it. Anything else is read as PNG, JPEG, GIF, WebP, BMP or TGA,
+    KTX and KTX2 textures decode their base level: KTX2 is first tried as
+    BC1 or BC3, raw or Zstandard supercompressed, then as anything
+    `ktx_to_png` reads. Anything else is read as PNG, JPEG, GIF, WebP, BMP or TGA,
     the first frame of an animation only. TGA has no magic, so only a path
     ending in ``.tga`` is read as one.
 
@@ -324,11 +414,6 @@ def decode_image(source: _Source) -> _Image:
     ----------
     source
         The image as data or a path, possibly wrapped as Roblox delivers it.
-
-    Returns
-    -------
-    _Image
-        The pixels, width and height.
 
     Raises
     ------
@@ -347,7 +432,7 @@ def image_to_ktx2(
     """Convert an image to an uncompressed RGBA8 KTX2 file with its full mip chain.
 
     The image is decoded as `decode_image` decodes it, and the chain is
-    filtered as `rgba8_mip_chain` filters it. With `out`, the file is written
+    filtered as `RgbaImage.mip_chain` filters it. With `out`, the file is written
     there, creating missing directories, and None is returned.
 
     Raises
@@ -377,7 +462,7 @@ def composite_orm(
     that is not metallic, fully rough, not emissive and at neutral height
     when there is no baseline or it does not decode. Each map then replaces
     its channel: metalness in red, roughness in green, emissive in blue and
-    height in alpha. The mip chain is built as `orm_mip_chain` builds it.
+    height in alpha. The mip chain is built as `RgbaImage.orm_mip_chain` builds it.
     With `out`, the file is written there, creating missing directories, and
     None is returned.
 
@@ -408,21 +493,6 @@ def composite_orm(
     normal: _Source | None = None,
     out: _Path,
 ) -> None: ...
-@overload
-def encode_png(rgba: bytes, width: int, height: int, *, out: None = None) -> bytes:
-    """Encode RGBA pixels as a PNG.
-
-    With `out`, the PNG is written there, creating missing directories, and
-    None is returned.
-
-    Raises
-    ------
-    TextureError
-        If the pixels do not fit the size.
-    """
-
-@overload
-def encode_png(rgba: bytes, width: int, height: int, *, out: _Path) -> None: ...
 def mipmap_mode_for_texture_name(name: str | PathLike[str]) -> MipmapMode:
     """Choose a texture's mipmap mode from its path or name.
 
@@ -437,149 +507,4 @@ def mipmap_mode_for_texture_name(name: str | PathLike[str]) -> MipmapMode:
         `MipmapMode.NORMAL` for normal maps, `MipmapMode.LINEAR` for
         roughness, metalness, specular, ORM and heightmaps, and
         `MipmapMode.COLOR` otherwise.
-    """
-
-def rgba8_mip_chain(
-    rgba: bytes, width: int, height: int, *, mipmap_mode: MipmapMode = ...
-) -> list[bytes]:
-    """Generate a full RGBA8 mip chain, including the base level, filtered by `mipmap_mode`.
-
-    Returns
-    -------
-    list[bytes]
-        Level 0 first, down to 1x1.
-
-    Raises
-    ------
-    TextureError
-        If the pixels do not fit the size.
-    """
-
-def orm_mip_chain(
-    rgba: bytes,
-    width: int,
-    height: int,
-    *,
-    normal_rgba: bytes | None = None,
-    roughness_variance_scale: float = 1.0,
-) -> list[bytes]:
-    """Generate a full mip chain for a packed material (ORM) texture.
-
-    Metalness (R), emissive (B) and height (A) are box-filtered level by
-    level. Roughness (G) is filtered in squared space and broadened by the
-    variance of the matching normal level, read as RGB or as Roblox's DXT5nm
-    packing.
-
-    Parameters
-    ----------
-    rgba
-        The base level.
-    width
-        Its width.
-    height
-        Its height.
-    normal_rgba
-        A normal map of the same size, which broadens roughness.
-    roughness_variance_scale
-        How strongly normal variance broadens roughness, non-negative.
-
-    Returns
-    -------
-    list[bytes]
-        Level 0 first, down to 1x1.
-
-    Raises
-    ------
-    TextureError
-        If an image does not fit the size, or the scale is negative.
-    """
-
-@overload
-def encode_rgba8_ktx2(levels: list[bytes], width: int, height: int, *, out: None = None) -> bytes:
-    """Write an uncompressed RGBA8 KTX2 file holding the given levels unchanged.
-
-    Parameters
-    ----------
-    levels
-        Level 0 first, each the exact RGBA size of its mip, no more than a
-        full chain.
-    width
-        The base width.
-    height
-        The base height.
-    out
-        A path to write the file to instead, creating missing directories.
-
-    Returns
-    -------
-    bytes | None
-        The file, with payloads stored smallest level first, or None once it
-        is written to `out`.
-
-    Raises
-    ------
-    TextureError
-        If the levels do not fit the size.
-    """
-
-@overload
-def encode_rgba8_ktx2(levels: list[bytes], width: int, height: int, *, out: _Path) -> None: ...
-@overload
-def rgba8_ktx2(
-    rgba: bytes,
-    width: int,
-    height: int,
-    *,
-    mipmap_mode: MipmapMode = ...,
-    out: None = None,
-) -> bytes:
-    """Write an uncompressed RGBA8 KTX2 file of an image and its full mip chain.
-
-    The chain is filtered as `rgba8_mip_chain` filters it. With `out`, the
-    file is written there, creating missing directories, and None is
-    returned.
-
-    Raises
-    ------
-    TextureError
-        If the pixels do not fit the size.
-    """
-
-@overload
-def rgba8_ktx2(
-    rgba: bytes,
-    width: int,
-    height: int,
-    *,
-    mipmap_mode: MipmapMode = ...,
-    out: _Path,
-) -> None: ...
-def read_rgba8_ktx2_levels(source: _Source) -> _Levels | None:
-    """Read the levels of an uncompressed RGBA8 KTX2 file.
-
-    Returns
-    -------
-    tuple[list[bytes], int, int] or None
-        The levels, level 0 first, then the width and height, or `None` for
-        any other kind of file.
-    """
-
-def resize_gray8(pixels: bytes, width: int, height: int, new_width: int, new_height: int) -> bytes:
-    """Resize an 8-bit gray image bilinearly, exactly as Pillow resizes a mode ``L`` image.
-
-    Raises
-    ------
-    TextureError
-        If the pixels do not fit the size, or a new side is zero.
-    """
-
-def resize_rgba8(pixels: bytes, width: int, height: int, new_width: int, new_height: int) -> bytes:
-    """Resize an RGBA image bilinearly, exactly as Pillow resizes a mode ``RGBA`` image.
-
-    Pillow resizes RGBA with premultiplied alpha, and so does this.
-
-    Raises
-    ------
-    TextureError
-        If the pixels do not fit the size, or a new side is zero.
     """

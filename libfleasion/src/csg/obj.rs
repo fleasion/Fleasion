@@ -8,9 +8,7 @@ use glam::{DVec2, DVec3};
 use super::{CsgMesh, CsgVertex, DEFAULT_NAME, Invalid, Mesh, Result, validate};
 use crate::mesh::{MeshVertex, TriangleMesh};
 use crate::source::TextSource;
-
-/// A CFrame: its translation, then the three rows of its rotation matrix
-pub type Transform = [[f64; 3]; 4];
+use crate::transform::Transform;
 
 /// One operation of a SolidModel, for writing with [`multi_obj`]
 pub struct Part<'a> {
@@ -205,12 +203,12 @@ impl CsgMesh {
 
         // Positions take the whole transform, normals only its rotation
         for vertex in &self.vertices {
-            let [x, y, z] = apply(transform, vertex.position, true);
+            let [x, y, z] = apply(transform, vertex.position, Transform::point);
             let [r, g, b, _] = vertex.color.map(|channel| f64::from(channel) / 255.);
             let _ = writeln!(out, "v {x} {y} {z} {r:.6} {g:.6} {b:.6}");
         }
         for vertex in &self.vertices {
-            let [x, y, z] = apply(transform, vertex.normal, false);
+            let [x, y, z] = apply(transform, vertex.normal, Transform::direction);
             let _ = writeln!(out, "vn {x} {y} {z}");
         }
         for vertex in &self.vertices {
@@ -281,18 +279,14 @@ fn obj_name(name: &str) -> String {
     return name.replace(['\r', '\n'], " ");
 }
 
-/// A point or direction moved by the transform: rotated, then translated if
-/// `translate` is set. Unchanged without a transform
-fn apply(transform: Option<&Transform>, vector: [f64; 3], translate: bool) -> [f64; 3] {
-    let Some(&[translation, rows @ ..]) = transform else {
-        return vector;
-    };
-    return std::array::from_fn(|axis| {
-        let rotated = DVec3::from(rows[axis]).dot(vector.into());
-        if translate {
-            rotated + translation[axis]
-        } else {
-            rotated
-        }
+/// A point or direction moved by `movement` of the transform, or unchanged
+/// without one
+fn apply(
+    transform: Option<&Transform>,
+    vector: [f64; 3],
+    movement: fn(&Transform, DVec3) -> DVec3,
+) -> [f64; 3] {
+    return transform.map_or(vector, |transform| {
+        movement(transform, vector.into()).to_array()
     });
 }

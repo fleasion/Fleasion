@@ -1129,7 +1129,7 @@ class ModificationManager(QObject):
             return
 
         if target.lower().endswith('.mesh') and self._looks_like_obj(data):
-            data = mesh.from_obj(data)
+            data = mesh.obj_to_mesh(data)
         data = self._coerce_replacement_for_target(target, data)
         self._stash_and_write(target, data)
         if entry.get('_apply_gen', 0) != apply_gen:

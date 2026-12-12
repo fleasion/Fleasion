@@ -7,11 +7,10 @@ is `AssetKind.UNKNOWN`. It releases the GIL.
 """
 
 from enum import Enum
-from os import PathLike
+
+from ._types import Source as _Source
 
 __all__ = ['AssetKind', 'classify']
-
-type _Source = bytes | bytearray | PathLike[str]
 
 class AssetKind(Enum):
     """The kinds of asset Fleasion meets, as their bytes show them.

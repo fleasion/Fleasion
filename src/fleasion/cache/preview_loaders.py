@@ -25,7 +25,7 @@ class ImageLoaderThread(QThread):
     def stop(self) -> None:
         self._stop_requested = True
 
-    def _load_rgba(self) -> tuple[bytes, int, int] | None:
+    def _load_rgba(self) -> texture.RgbaImage | None:
         log_buffer.log('Preview', f'Loading image ({len(self.data)} bytes)')
         try:
             return texture.decode_image(self.data)
@@ -46,9 +46,8 @@ class ImageLoaderThread(QThread):
                 self.error.emit(str(exc))
             return
         if result is not None and not self._stop_requested:
-            rgba, width, height = result
-            log_buffer.log('Preview', f'Image loaded: {width}x{height}')
-            self.image_ready.emit(rgba, width, height)
+            log_buffer.log('Preview', f'Image loaded: {result.width}x{result.height}')
+            self.image_ready.emit(result.pixels, result.width, result.height)
 
 
 class MeshLoaderThread(QThread):

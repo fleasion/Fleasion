@@ -178,8 +178,8 @@ fn decode_ktx2_etc(data: &[u8]) -> Option<RgbaImage> {
 
 /// Decode a KTX2 texture through every decoder in turn
 fn decode_ktx2(data: &[u8]) -> Result<RgbaImage, TextureError> {
-    if let Some((mut levels, width, height)) = ktx2::parse_rgba8(data) {
-        return RgbaImage::new(width, height, levels.swap_remove(0));
+    if let Some(chain) = ktx2::parse(data) {
+        return Ok(chain.base());
     }
     if let Some(image) = decode_ktx2_etc(data) {
         return Ok(image);

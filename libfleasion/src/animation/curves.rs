@@ -6,8 +6,9 @@ use std::ops::Bound;
 
 use glam::DVec3;
 
-use super::{AnimationError, CFrame, add, bytes, children, name, number, of_class};
+use super::{AnimationError, add, bytes, children, name, number, of_class};
 use crate::rbx::{Document, EnumValue, Instance, Referent, Variant};
+use crate::transform::Transform;
 
 /// How many curve ticks make a second
 const TICKS_PER_SECOND: f64 = 14400.;
@@ -137,9 +138,9 @@ impl Track {
                 let pose = if keyed {
                     let [x, y, z, rx, ry, rz] =
                         channels.each_ref().map(|channel| sample(channel, tick));
-                    CFrame::from_euler_xyz(DVec3::new(x, y, z), [rx, ry, rz])
+                    Transform::from_euler_xyz(DVec3::new(x, y, z), [rx, ry, rz])
                 } else {
-                    CFrame::IDENTITY
+                    Transform::IDENTITY
                 };
                 let properties = [
                     ("Name", Variant::String(name.clone())),
@@ -264,7 +265,7 @@ pub(super) fn to_curves(document: &mut Document) -> Result<(), AnimationError> {
         let bones: Vec<Bone> = children(document, keyframes[0])
             .filter_map(|child| Bone::read(document, child))
             .collect();
-        let mut keys: BTreeMap<String, Vec<(f64, CFrame)>> = BTreeMap::new();
+        let mut keys: BTreeMap<String, Vec<(f64, Transform)>> = BTreeMap::new();
         for keyframe in &keyframes {
             let time = number(keyframe, "Time").unwrap_or_default();
             collect_keys(document, keyframe, time, &mut keys);
@@ -323,14 +324,17 @@ impl Bone {
         &self,
         document: &mut Document,
         parent: Referent,
-        keys: &BTreeMap<String, Vec<(f64, CFrame)>>,
+        keys: &BTreeMap<String, Vec<(f64, Transform)>>,
         times: &[f64],
     ) -> Result<(), AnimationError> {
-        let rest: Vec<(f64, CFrame)>;
+        let rest: Vec<(f64, Transform)>;
         let bone_keys = match keys.get(&self.name) {
             Some(bone_keys) => bone_keys.as_slice(),
             None => {
-                rest = times.iter().map(|&time| (time, CFrame::IDENTITY)).collect();
+                rest = times
+                    .iter()
+                    .map(|&time| (time, Transform::IDENTITY))
+                    .collect();
                 rest.as_slice()
             }
         };
@@ -380,14 +384,14 @@ fn collect_keys(
     document: &Document,
     instance: &Instance,
     time: f64,
-    keys: &mut BTreeMap<String, Vec<(f64, CFrame)>>,
+    keys: &mut BTreeMap<String, Vec<(f64, Transform)>>,
 ) {
     for pose in children(document, instance).filter(|child| child.class_name == "Pose") {
         let part = name(pose);
         if !part.is_empty() && number(pose, "Weight").unwrap_or(1.) > 0. {
             let frame = match pose.properties.get("CFrame") {
-                Some(Variant::CFrame(frame)) => CFrame::from(frame),
-                _ => CFrame::IDENTITY,
+                Some(Variant::CFrame(frame)) => Transform::from(frame),
+                _ => Transform::IDENTITY,
             };
             keys.entry(part.to_owned()).or_default().push((time, frame));
         }

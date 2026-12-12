@@ -4,9 +4,9 @@
 use pyo3::prelude::*;
 
 use super::{
-    AeadKind, CONTENT_ALERT, CONTENT_APPLICATION, CONTENT_HANDSHAKE, HEADER_SIZE, HashAlgorithm,
-    LEGACY_VERSION, MAX_PLAINTEXT, NONCE_SIZE, RecordAead, TAG_SIZE, TlsError, invalid,
-    record_header,
+    AeadKind, CONTENT_ALERT, CONTENT_APPLICATION, CONTENT_HANDSHAKE, DecryptedRecord, HEADER_SIZE,
+    HashAlgorithm, LEGACY_VERSION, MAX_PLAINTEXT, NONCE_SIZE, RecordAead, RecordCipher, TAG_SIZE,
+    TlsError, invalid, record_header,
 };
 
 /// Every TLS 1.2 cipher suite these records support, all AES-GCM
@@ -55,11 +55,26 @@ fn prf(hash: HashAlgorithm, secret: &[u8], label: &[u8], seed: &[u8], length: us
     return output;
 }
 
-/// Client and server write keys, then client and server fixed write IVs
-pub type Tls12Keys = (Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>);
+/// The write keys and fixed write IVs of both sides of a TLS 1.2
+/// connection, from [`derive_tls12_keys`]
+#[cfg_attr(
+    feature = "python",
+    pyclass(module = "libfleasion.tls", frozen, eq, get_all)
+)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Tls12Keys {
+    /// The key the client encrypts with
+    pub client_key: Vec<u8>,
+    /// The key the server encrypts with
+    pub server_key: Vec<u8>,
+    /// The client's 4-byte fixed write IV
+    pub client_iv: Vec<u8>,
+    /// The server's 4-byte fixed write IV
+    pub server_iv: Vec<u8>,
+}
 
-/// The client and server write keys, then their 4-byte fixed write IVs, from
-/// a 48-byte master secret and the two 32-byte hello randoms
+/// Both sides' write keys and fixed write IVs, from a 48-byte master secret
+/// and the two 32-byte hello randoms
 pub fn derive_tls12_keys(
     master: &[u8],
     cipher: u16,
@@ -87,12 +102,12 @@ pub fn derive_tls12_keys(
     let (client_key, rest) = block.split_at(key_size);
     let (server_key, rest) = rest.split_at(key_size);
     let (client_iv, server_iv) = rest.split_at(FIXED_IV_SIZE);
-    return Ok((
-        client_key.to_vec(),
-        server_key.to_vec(),
-        client_iv.to_vec(),
-        server_iv.to_vec(),
-    ));
+    return Ok(Tls12Keys {
+        client_key: client_key.to_vec(),
+        server_key: server_key.to_vec(),
+        client_iv: client_iv.to_vec(),
+        server_iv: server_iv.to_vec(),
+    });
 }
 
 const fn tls12_content_type(content_type: u8) -> bool {
@@ -106,16 +121,12 @@ const fn tls12_content_type(content_type: u8) -> bool {
 ///
 /// Outgoing records use explicit nonces from a random starting point, so
 /// forwarding changed plaintext never reuses the original sender's nonces.
-#[cfg_attr(
-    feature = "python",
-    pyclass(name = "TLS12RecordCipher", module = "libfleasion.tls")
-)]
+#[cfg_attr(feature = "python", pyclass(module = "libfleasion.tls"))]
 pub struct Tls12RecordCipher {
     suite: Tls12Suite,
     aead: RecordAead,
     iv: [u8; FIXED_IV_SIZE],
-    /// The sequence number of the next record
-    pub sequence: u64,
+    sequence: u64,
     exhausted: bool,
     next_explicit_nonce: u64,
 }
@@ -143,15 +154,25 @@ impl Tls12RecordCipher {
             next_explicit_nonce: start,
         });
     }
+}
 
-    /// The IANA number of the cipher suite
-    pub fn cipher(&self) -> u16 {
+impl RecordCipher for Tls12RecordCipher {
+    fn cipher(&self) -> u16 {
         self.suite.id
+    }
+
+    fn sequence(&self) -> u64 {
+        self.sequence
+    }
+
+    fn set_sequence(&mut self, sequence: u64) {
+        self.sequence = sequence;
+        self.exhausted = false;
     }
 
     /// Encrypt one record with a fresh explicit nonce. TLS 1.2 records carry
     /// no padding, so `padding` must be zero
-    pub fn encrypt(
+    fn encrypt(
         &mut self,
         content: &[u8],
         content_type: u8,
@@ -174,13 +195,10 @@ impl Tls12RecordCipher {
         self.advance();
         return Ok([header.as_slice(), &explicit, &encrypted].concat());
     }
-}
 
-#[cfg_attr(feature = "python", pymethods)]
-impl Tls12RecordCipher {
-    /// Authenticate one record and advance the sequence number, returning
-    /// its content type and plaintext
-    pub fn decrypt(&mut self, record: &[u8]) -> Result<(u8, Vec<u8>), TlsError> {
+    /// Authenticate and decrypt one record, then advance the sequence
+    /// number
+    fn decrypt(&mut self, record: &[u8]) -> Result<DecryptedRecord, TlsError> {
         self.check_sequence()?;
         if record.len() < HEADER_SIZE
             || record[1..3] != LEGACY_VERSION
@@ -202,7 +220,7 @@ impl Tls12RecordCipher {
         let aad = self.aad(content_type, encrypted.len() - TAG_SIZE);
         let plaintext = self.aead.open(self.nonce(explicit), &aad, encrypted)?;
         self.advance();
-        return Ok((content_type, plaintext));
+        return Ok(DecryptedRecord::new(content_type, plaintext, false));
     }
 }
 

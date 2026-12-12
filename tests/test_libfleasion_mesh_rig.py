@@ -202,7 +202,7 @@ def test_v4_subset_indices_are_remapped_to_global_bones() -> None:
     assert rig.version == 'version 4.01'
     assert [bone.name for bone in rig.bones] == ['Root', 'Child']
     assert [bone.parent for bone in rig.bones] == [None, 0]
-    assert rig.bones[1].world_matrix[7] == 1.0
+    assert rig.bones[1].world_cframe.position.y == 1.0
     assert rig.influences[0].joints == [1, 0, 0, 0]
     assert rig.influences[1].joints == [0, 0, 0, 0]
     assert rig.influences[2].joints[:2] == [1, 0]

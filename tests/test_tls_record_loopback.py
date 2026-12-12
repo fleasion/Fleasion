@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, cast
 import pytest
 
 from fleasion.proxy.server import FleasionProxy
-from libfleasion.tls import TLS13_SUITES, TLS13RecordSession, TLSRecordError
+from libfleasion.tls import TLS13_SUITES, Tls13RecordSession, TlsRecordError
 from fleasion.proxy.types import AutoReplaceRule
 from fleasion.proxy.transport.upstream import UpstreamConnectResult
 from fleasion.utils.security.certs import generate_ca, generate_multi_host_cert
@@ -34,7 +34,7 @@ def _empty_replacements() -> tuple[
 class _RecordWriter(asyncio.StreamWriter):
     """Test-only plaintext writer backed by encrypted localhost records."""
 
-    def __init__(self, session: TLS13RecordSession, writer: asyncio.StreamWriter) -> None:
+    def __init__(self, session: Tls13RecordSession, writer: asyncio.StreamWriter) -> None:
         self.session = session
         self.writer = writer
         self.buffer = bytearray()
@@ -133,7 +133,7 @@ def test_synthetic_tls_records_drive_http_feature_engine(
         async def controlled_gateway(
             encrypted_reader: asyncio.StreamReader, encrypted_writer: asyncio.StreamWriter
         ) -> None:
-            session = TLS13RecordSession(
+            session = Tls13RecordSession(
                 inbound_secret=client_secret,
                 outbound_secret=server_secret,
                 suite=suite,
@@ -180,7 +180,7 @@ def test_synthetic_tls_records_drive_http_feature_engine(
         assert isinstance(gateway_port, int)
         try:
             reader, writer = await asyncio.open_connection('127.0.0.1', gateway_port)
-            session = TLS13RecordSession(
+            session = Tls13RecordSession(
                 inbound_secret=server_secret,
                 outbound_secret=client_secret,
                 suite=suite,
@@ -296,7 +296,7 @@ def test_synthetic_tls_records_drive_http2_feature_engine(
         async def controlled_gateway(
             encrypted_reader: asyncio.StreamReader, encrypted_writer: asyncio.StreamWriter
         ) -> None:
-            session = TLS13RecordSession(
+            session = Tls13RecordSession(
                 inbound_secret=client_secret,
                 outbound_secret=server_secret,
                 suite=suite,
@@ -315,7 +315,7 @@ def test_synthetic_tls_records_drive_http2_feature_engine(
                                 plaintext_reader.feed_eof()
                                 return
                     session.finish()
-                except TLSRecordError as exc:
+                except TlsRecordError as exc:
                     plaintext_reader.set_exception(exc)
                 finally:
                     if not plaintext_reader.at_eof():
@@ -352,7 +352,7 @@ def test_synthetic_tls_records_drive_http2_feature_engine(
         assert isinstance(gateway_port, int)
         try:
             reader, writer = await asyncio.open_connection('127.0.0.1', gateway_port)
-            session = TLS13RecordSession(
+            session = Tls13RecordSession(
                 inbound_secret=server_secret, outbound_secret=client_secret, suite=suite
             )
             h2 = H2Connection()

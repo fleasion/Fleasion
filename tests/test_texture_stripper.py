@@ -15,7 +15,7 @@ from fleasion.proxy.addons.texture_stripper import TextureStripper, textures
 from fleasion.utils.roblox.asset_types import ASSET_TYPE_IDS_BY_NAME, ASSET_TYPES
 from fleasion.utils.animation.rig import VIRTUAL_ANIMATION_RIGS
 from libfleasion import animation, texture
-from libfleasion.texture import MipmapMode, TextureMap
+from libfleasion.texture import MipChain, MipmapMode, TextureMap
 from libfleasion.animation import Rig
 
 if TYPE_CHECKING:
@@ -652,7 +652,7 @@ def test_blank_placeholder_is_a_white_rgba8_ktx2(
     monkeypatch.setattr(textures, 'APP_CACHE_DIR', tmp_path)
     path = textures.blank_ktx2_path()
     assert path is not None
-    assert texture.read_rgba8_ktx2_levels(Path(path)) == ([b'\xff' * 4], 1, 1)
+    assert MipChain.read(Path(path)) == MipChain(1, 1, [b'\xff' * 4])
     assert textures.blank_ktx2_path() == path
 
 

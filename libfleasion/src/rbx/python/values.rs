@@ -90,7 +90,7 @@ impl Vector3 {
         Self { x, y, z }
     }
 
-    fn __repr__(&self) -> String {
+    pub(crate) fn __repr__(&self) -> String {
         format!("Vector3(x={:?}, y={:?}, z={:?})", self.x, self.y, self.z)
     }
 

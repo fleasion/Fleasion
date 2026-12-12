@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, cast
 import pytest
 
 from fleasion.proxy.server import FleasionProxy
-from libfleasion.tls import TLS12RecordCipher, TLS12_SUITES, derive_tls12_keys
+from libfleasion.tls import TLS12_SUITES, DecryptedRecord, Tls12RecordCipher, derive_tls12_keys
 from fleasion.proxy.transport.upstream import UpstreamEndpoint
 from fleasion.utils.security.certs import generate_ca, generate_host_cert
 
@@ -113,13 +113,13 @@ def test_tls12_record_round_trip_and_nonce_separation() -> None:
         master = bytes(range(48))
         client_random = bytes(range(32))
         server_random = bytes(range(32, 64))
-        client, server, client_iv, server_iv = derive_tls12_keys(master, cipher, client_random, server_random)
-        assert client != server
-        assert client_iv != server_iv
-        sender = TLS12RecordCipher(client, client_iv, cipher, sequence=2)
-        receiver = TLS12RecordCipher(client, client_iv, cipher, sequence=2)
+        keys = derive_tls12_keys(master, cipher, client_random, server_random)
+        assert keys.client_key != keys.server_key
+        assert keys.client_iv != keys.server_iv
+        sender = Tls12RecordCipher(keys.client_key, keys.client_iv, cipher, sequence=2)
+        receiver = Tls12RecordCipher(keys.client_key, keys.client_iv, cipher, sequence=2)
         record = sender.encrypt(b'tls12 payload')
-        assert receiver.decrypt(record) == (23, b'tls12 payload')
+        assert receiver.decrypt(record) == DecryptedRecord(23, b'tls12 payload')
         assert sender.encrypt(b'tls12 payload')[5:13] != record[5:13]
         assert sender.sequence == receiver.sequence + 1
 

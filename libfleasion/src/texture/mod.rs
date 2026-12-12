@@ -5,11 +5,11 @@
 //! TexturePack replacements, ORM composites included
 //!
 //! ```
-//! use libfleasion::texture::{MipmapMode, RgbaImage, mips};
+//! use libfleasion::texture::{MipmapMode, RgbaImage};
 //!
 //! let image = RgbaImage::new(2, 2, vec![255; 16])?;
-//! let levels = mips::rgba8_chain(&image, MipmapMode::Color);
-//! assert_eq!(levels.len(), 2);
+//! let chain = image.mip_chain(MipmapMode::Color);
+//! assert_eq!(chain.levels().len(), 2);
 //! # Ok::<(), libfleasion::texture::TextureError>(())
 //! ```
 //!
@@ -39,12 +39,16 @@ mod tests;
 
 use std::fmt;
 
+#[cfg(feature = "python")]
+use pyo3::prelude::*;
+
 use crate::compression::CompressionError;
 use crate::source::FileError;
+use resample::Filter;
 
 pub use decode::{decode_ktx, decode_texture_slot, encode_png, ktx_to_png};
 pub use image::{composite_orm, decode_image, image_to_ktx2};
-pub use ktx2::Ktx2Info;
+pub use ktx2::{Ktx2Info, MipChain};
 pub use mips::MipmapMode;
 pub use pack::{TextureMap, TexturePack, TexturePackEntry};
 
@@ -56,6 +60,10 @@ pub const MAX_PIXELS: u64 = 178_956_970;
 pub(crate) const MAX_WRAPPED_SIZE: usize = 256 << 20;
 
 /// An image of tightly packed 8-bit RGBA pixels, row by row from the top
+#[cfg_attr(
+    feature = "python",
+    pyclass(module = "libfleasion.texture", frozen, eq)
+)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RgbaImage {
     width: u32,
@@ -100,6 +108,55 @@ impl RgbaImage {
 
     pub fn into_pixels(self) -> Vec<u8> {
         self.pixels
+    }
+
+    /// This image resized bilinearly to `width` by `height`, as Pillow
+    /// resizes a mode `RGBA` image, with premultiplied alpha
+    pub fn resize(&self, width: u32, height: u32) -> Result<Self, TextureError> {
+        if (width, height) == (self.width, self.height) {
+            return Ok(self.clone());
+        }
+        if width == 0 || height == 0 {
+            return Err(TextureError::Invalid(
+                "cannot resize to an empty image".to_owned(),
+            ));
+        }
+        rgba_size(width, height)?;
+        let pixels = resample::resize_rgba8(
+            &self.pixels,
+            (self.width as usize, self.height as usize),
+            (width as usize, height as usize),
+            Filter::Bilinear,
+        );
+        return Self::new(width, height, pixels);
+    }
+
+    /// The full mip chain, level 0 first, filtered with `mode`
+    pub fn mip_chain(&self, mode: MipmapMode) -> MipChain {
+        MipChain::of_image(self, mode)
+    }
+
+    /// The full mip chain of this image as a packed ORM texture, level 0
+    /// first. A `normal` map of the same size broadens the roughness mips by
+    /// `roughness_variance_scale` times its variance
+    pub fn orm_mip_chain(
+        &self,
+        normal: Option<&Self>,
+        roughness_variance_scale: f32,
+    ) -> Result<MipChain, TextureError> {
+        let levels = orm::mip_chain(self, normal, roughness_variance_scale)?;
+        return MipChain::new(self.width, self.height, levels);
+    }
+
+    /// The image as a PNG
+    pub fn to_png(&self) -> Result<Vec<u8>, TextureError> {
+        decode::encode_png(self)
+    }
+
+    /// An uncompressed RGBA8 KTX2 file of the image and its full mip chain,
+    /// filtered with `mode`
+    pub fn to_ktx2(&self, mode: MipmapMode) -> Vec<u8> {
+        self.mip_chain(mode).to_ktx2()
     }
 }
 

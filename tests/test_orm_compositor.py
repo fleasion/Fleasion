@@ -22,7 +22,7 @@ def test_orm_mips_filter_linear_channels_and_roughness_in_squared_space() -> Non
     flat_normal[:, :, 0] = 128
     flat_normal[:, :, 1] = 128
 
-    levels = texture.orm_mip_chain(orm.tobytes(), 2, 2, normal_rgba=flat_normal.tobytes())
+    levels = texture.RgbaImage(2, 2, orm.tobytes()).orm_mip_chain(normal=texture.RgbaImage(2, 2, flat_normal.tobytes())).levels
     child = _rgba_level(levels[1], 1, 1)[0, 0]
 
     # R/B/A remain ordinary linear BOX averages. Roughness is the RMS of the
@@ -40,9 +40,9 @@ def test_orm_roughness_mips_increase_with_normal_variance() -> None:
         dtype=np.uint8,
     )
 
-    without_normals = _rgba_level(texture.orm_mip_chain(orm.tobytes(), 2, 2)[1], 1, 1)[0, 0]
+    without_normals = _rgba_level(texture.RgbaImage(2, 2, orm.tobytes()).orm_mip_chain().levels[1], 1, 1)[0, 0]
     with_normals = _rgba_level(
-        texture.orm_mip_chain(orm.tobytes(), 2, 2, normal_rgba=divergent_normal.tobytes())[1], 1, 1
+        texture.RgbaImage(2, 2, orm.tobytes()).orm_mip_chain(normal=texture.RgbaImage(2, 2, divergent_normal.tobytes())).levels[1], 1, 1
     )[0, 0]
 
     assert without_normals[1] == 0
@@ -54,7 +54,7 @@ def test_composite_orm_uses_normal_source_for_roughness_mips(tmp_path: Path) -> 
     base_orm = np.zeros((2, 2, 4), dtype=np.uint8)
     base_orm[:, :, 1] = 64
     base_orm[:, :, 3] = 128
-    baseline.write_bytes(texture.encode_rgba8_ktx2([base_orm.tobytes()], 2, 2))
+    baseline.write_bytes(texture.MipChain(2, 2, [base_orm.tobytes()]).to_ktx2())
 
     roughness = tmp_path / 'roughness.png'
     Image.fromarray(np.zeros((2, 2), dtype=np.uint8), 'L').save(roughness)
@@ -73,9 +73,9 @@ def test_composite_orm_uses_normal_source_for_roughness_mips(tmp_path: Path) -> 
         {texture.TextureMap.ROUGHNESS: roughness}, baseline=baseline, normal=normal
     )
 
-    parsed = texture.read_rgba8_ktx2_levels(output)
+    parsed = texture.MipChain.read(output)
     assert parsed is not None
-    levels, width, height = parsed
+    levels, width, height = parsed.levels, parsed.width, parsed.height
     assert (width, height) == (2, 2)
     assert len(levels) == 2
     child = _rgba_level(levels[1], 1, 1)[0, 0]
@@ -91,7 +91,7 @@ def test_orm_roughness_variance_understands_roblox_dxt5nm_normals() -> None:
     dxt5nm[:, 0, 3] = 255
     dxt5nm[:, 1, 3] = 0
 
-    child = _rgba_level(texture.orm_mip_chain(orm.tobytes(), 2, 2, normal_rgba=dxt5nm.tobytes())[1], 1, 1)[
+    child = _rgba_level(texture.RgbaImage(2, 2, orm.tobytes()).orm_mip_chain(normal=texture.RgbaImage(2, 2, dxt5nm.tobytes())).levels[1], 1, 1)[
         0, 0
     ]
 

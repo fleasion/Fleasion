@@ -308,7 +308,7 @@ def test_required_interception_rejects_unsupported_cipher() -> None:
 
 def test_required_interception_rejects_unverified_tls12_master() -> None:
     from fleasion.proxy.transport.splice import SpliceConnection
-    from libfleasion.tls import TLS12RecordCipher
+    from libfleasion.tls import Tls12RecordCipher
 
     async def run() -> None:
         connection = SpliceConnection(
@@ -317,8 +317,8 @@ def test_required_interception_rejects_unverified_tls12_master() -> None:
             keys=KeyProvider(), require_interception=True,
         )
         connection.cipher = 0xC02F
-        connection.client.input_keys = TLS12RecordCipher(bytes(16), bytes(4), 0xC02F)
-        connection.client.writer.keys = TLS12RecordCipher(bytes(16), bytes(4), 0xC02F)
+        connection.client.input_keys = Tls12RecordCipher(bytes(16), bytes(4), 0xC02F)
+        connection.client.writer.keys = Tls12RecordCipher(bytes(16), bytes(4), 0xC02F)
         async def prepared() -> None:
             return
         connection._prepare_tls12_keys = prepared

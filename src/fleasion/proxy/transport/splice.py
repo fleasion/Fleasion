@@ -16,8 +16,8 @@ from libfleasion.tls import (
     ClientHello,
     HandshakeMessages,
     ServerHello,
-    TLS12RecordCipher,
-    TLSRecordError,
+    Tls12RecordCipher,
+    TlsRecordError,
     TrafficKeys,
     derive_tls12_keys,
 )
@@ -28,6 +28,8 @@ from .upstream import UpstreamConnectResult
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+
+    from libfleasion.tls import RecordCipher
 
     from fleasion.proxy.server import FleasionProxy
 
@@ -49,14 +51,14 @@ async def read_record(reader: asyncio.StreamReader) -> bytes:
 
     Raises
     ------
-    TLSRecordError
+    TlsRecordError
         If the record is longer than RFC 8446 allows.
     """
     header = await reader.readexactly(5)
     size = int.from_bytes(header[3:5], 'big')
     if size > MAX_CIPHERTEXT:
         msg = 'TLS record exceeds the RFC 8446 size limit'
-        raise TLSRecordError(msg)
+        raise TlsRecordError(msg)
     return header + await reader.readexactly(size)
 
 
@@ -81,11 +83,11 @@ async def read_client_hello(reader: asyncio.StreamReader) -> tuple[str, list[byt
             msg = 'Expected a TLS ClientHello on the direct splice listener'
             raise ValueError(msg)
         records.append(record)
-        for kind, body in messages.feed(record[5:]):
-            if kind != CLIENT_HELLO:
+        for message in messages.feed(record[5:]):
+            if message.kind != CLIENT_HELLO:
                 msg = 'Invalid TLS ClientHello'
                 raise ValueError(msg)
-            server_name = ClientHello.parse(body).server_name
+            server_name = ClientHello.parse(message.body).server_name
             if server_name is None:
                 msg = 'Direct TLS splice requires a visible server name in ClientHello'
                 raise ValueError(msg)
@@ -97,7 +99,7 @@ class _PlainWriter(asyncio.StreamWriter):
 
     def __init__(self, wire: asyncio.StreamWriter) -> None:
         self.wire = wire
-        self.keys: TrafficKeys | TLS12RecordCipher | None = None
+        self.keys: RecordCipher | None = None
         self.closed = False
 
     def write(self, data: bytes | bytearray | memoryview) -> None:
@@ -165,7 +167,7 @@ class _Direction:
         self.writer = _PlainWriter(wire)
         self.handshake_sequence = 0
         self.handshake_keys: TrafficKeys | None = None
-        self.input_keys: TrafficKeys | TLS12RecordCipher | None = None
+        self.input_keys: RecordCipher | None = None
         self.ccs_relayed = False
         self.handshake = HandshakeMessages()
         self.post_handshake = HandshakeMessages()
@@ -207,13 +209,13 @@ class SpliceConnection:
         self._plain_bytes = {'CLIENT': 0, 'SERVER': 0}
 
     def _hello(self, direction: _Direction, record: bytes) -> None:
-        for kind, body in direction.handshake.feed(record[5:]):
-            if kind == CLIENT_HELLO:
-                client_hello = ClientHello.parse(body)
+        for message in direction.handshake.feed(record[5:]):
+            if message.kind == CLIENT_HELLO:
+                client_hello = ClientHello.parse(message.body)
                 if direction is self.client:
                     self.client_random = client_hello.random
-            elif kind == SERVER_HELLO:
-                server_hello = ServerHello.parse(body)
+            elif message.kind == SERVER_HELLO:
+                server_hello = ServerHello.parse(message.body)
                 if direction is not self.server:
                     continue
                 self.cipher = server_hello.cipher
@@ -237,17 +239,15 @@ class SpliceConnection:
                 msg = 'Missing TLS 1.2 hello or supported cipher suite'
                 raise ValueError(msg)
             master = await self.keys.get(self.client_random, 'CLIENT_RANDOM')
-            client_key, server_key, client_iv, server_iv = derive_tls12_keys(
-                master, self.cipher, self.client_random, self.server_random
-            )
+            derived = derive_tls12_keys(master, self.cipher, self.client_random, self.server_random)
             for direction, key, iv in (
-                (self.client, client_key, client_iv),
-                (self.server, server_key, server_iv),
+                (self.client, derived.client_key, derived.client_iv),
+                (self.server, derived.server_key, derived.server_iv),
             ):
-                direction.input_keys = TLS12RecordCipher(
+                direction.input_keys = Tls12RecordCipher(
                     key, iv, self.cipher, sequence=direction.handshake_sequence
                 )
-                direction.writer.keys = TLS12RecordCipher(
+                direction.writer.keys = Tls12RecordCipher(
                     key, iv, self.cipher, sequence=direction.handshake_sequence
                 )
 
@@ -354,7 +354,7 @@ class SpliceConnection:
             msg = 'Splice traffic keys were not initialized'
             raise RuntimeError(msg)
         try:
-            content_type, content = incoming.decrypt(record)
+            decrypted = incoming.decrypt(record)
         except AuthenticationError:
             if is_tls12:
                 if not self._tls12_authenticated_application:
@@ -388,6 +388,7 @@ class SpliceConnection:
             await self._prepare_keys(self.server)
             self._application_ready.set()
             self._ready.set()
+        content_type, content = decrypted.content_type, decrypted.content
         if content_type == APPLICATION:
             if is_tls12:
                 self._tls12_authenticated_application = True
@@ -402,9 +403,9 @@ class SpliceConnection:
             if is_tls12:
                 await direction.wire.drain()
                 return True
-            for kind, body in direction.post_handshake.feed(content):
-                if kind == KEY_UPDATE:
-                    if body not in {b'\x00', b'\x01'}:
+            for message in direction.post_handshake.feed(content):
+                if message.kind == KEY_UPDATE:
+                    if message.body not in {b'\x00', b'\x01'}:
                         msg = 'Malformed TLS KeyUpdate'
                         raise ValueError(msg)
                     if not isinstance(incoming, TrafficKeys) or not isinstance(

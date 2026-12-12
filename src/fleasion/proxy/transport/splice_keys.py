@@ -12,7 +12,7 @@ from libfleasion.keyscan import (
     Client,
     Secrets,
     StopToken,
-    find_android_community_pid,
+    find_android_community_process,
     find_rosemary_pid,
     find_sober_pid,
     find_windows_player_pid,
@@ -65,16 +65,18 @@ def _scan_rosemary_reporting_denial(
 
 def _scan_sober_logging_skips(pid: int, *, stop: StopToken, client_random: bytes) -> SecretMap:
     """Scan Sober, logging large allocator arenas a missed lookup skipped."""
-    found, skipped = scan_sober(pid, client_random=client_random, stop=stop)
-    if skipped is not None:
-        names = ', '.join(f'{name} {size // (1024 * 1024)} MiB' for name, size in skipped.arenas)
+    scan = scan_sober(pid, client_random=client_random, stop=stop)
+    if (skipped := scan.skipped) is not None:
+        names = ', '.join(
+            f'{arena.name} {arena.size // (1024 * 1024)} MiB' for arena in skipped.arenas
+        )
         log_buffer.log(
             'TLS',
             f'Sober key lookup missed; skipped named anonymous memory: {names} '
             f'(scanned {skipped.scanned_regions} regions, '
             f'{skipped.scanned_bytes // (1024 * 1024)} MiB)',
         )
-    return found
+    return scan.secrets
 
 
 class KeyProvider:
@@ -120,9 +122,11 @@ class KeyProvider:
             # is running. The active Fleasion selection owns this proxy.
             key = self.linux_client_key
             if key is not None and (client := _COMMUNITY_CLIENTS.get(key)) is not None:
-                match = find_android_community_pid(client)
+                player = find_android_community_process(client)
                 return (
-                    scan_android(match[0], client_random=client_random, stop=stop) if match else {}
+                    scan_android(player.pid, client_random=client_random, stop=stop)
+                    if player
+                    else {}
                 )
             if key is LinuxClientKey.SOBER:
                 pid = find_sober_pid()
@@ -141,8 +145,8 @@ class KeyProvider:
                 )
             if pid := find_rosemary_pid():
                 return _scan_rosemary_reporting_denial(pid, stop=stop, client_random=client_random)
-            if match := find_android_community_pid():
-                return scan_android(match[0], client_random=client_random, stop=stop)
+            if player := find_android_community_process():
+                return scan_android(player.pid, client_random=client_random, stop=stop)
             if pid := find_sober_pid():
                 return _scan_sober_logging_skips(pid, stop=stop, client_random=client_random)
             return {}

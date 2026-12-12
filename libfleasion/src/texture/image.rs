@@ -14,8 +14,8 @@ use ::image::{DynamicImage, ImageDecoder as _, ImageError, ImageFormat, ImageRea
 use super::ktx::strip_prefix;
 use super::resample::{self, Filter};
 use super::{
-    MAX_PIXELS, MAX_WRAPPED_SIZE, MipmapMode, RgbaImage, TextureError, TextureMap, decode, ktx2,
-    orm, rgba_size,
+    MAX_PIXELS, MAX_WRAPPED_SIZE, MipmapMode, RgbaImage, TextureError, TextureMap, decode, orm,
+    rgba_size,
 };
 use crate::compression;
 use crate::source::Source;
@@ -55,7 +55,7 @@ pub fn image_to_ktx2<'a>(
     source: impl Into<Source<'a>>,
     mode: MipmapMode,
 ) -> Result<Vec<u8>, TextureError> {
-    return ktx2::encode_rgba8_with_mips(&decode_image(source)?, mode);
+    return Ok(decode_image(source)?.to_ktx2(mode));
 }
 
 /// An uncompressed RGBA8 KTX2 file of a packed ORM texture, with its
@@ -114,12 +114,12 @@ pub fn composite_orm<'a>(
     // The normal map, resized to the ORM texture's size
     let normal = normal
         .and_then(|source| decode_image(source).ok())
-        .map(|image| resized_rgba(image, width, height))
+        .map(|image| image.resize(width, height))
         .transpose()?;
 
     let orm = RgbaImage::new(width, height, pixels)?;
-    let levels = orm::mip_chain(&orm, normal.as_ref(), orm::DEFAULT_ROUGHNESS_VARIANCE_SCALE)?;
-    return ktx2::encode_rgba8(&levels, width, height);
+    let chain = orm.orm_mip_chain(normal.as_ref(), orm::DEFAULT_ROUGHNESS_VARIANCE_SCALE)?;
+    return Ok(chain.to_ktx2());
 }
 
 /// The value a cleared ORM map's channel takes
@@ -151,20 +151,6 @@ fn red_channel(source: Source<'_>, width: u32, height: u32) -> Result<Vec<u8>, T
         (width as usize, height as usize),
         Filter::Bilinear,
     ));
-}
-
-/// An image resized bilinearly to `width` by `height`, if it is not already
-fn resized_rgba(image: RgbaImage, width: u32, height: u32) -> Result<RgbaImage, TextureError> {
-    if (image.width(), image.height()) == (width, height) {
-        return Ok(image);
-    }
-    let pixels = resample::resize_rgba8(
-        image.pixels(),
-        (image.width() as usize, image.height() as usize),
-        (width as usize, height as usize),
-        Filter::Bilinear,
-    );
-    return RgbaImage::new(width, height, pixels);
 }
 
 /// Decode a PNG, JPEG, GIF, WebP, BMP or TGA image, refusing one with more

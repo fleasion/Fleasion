@@ -1,9 +1,10 @@
 //! Rust tests for TLS records
 
 use super::{
-    CONTENT_ALERT, CONTENT_APPLICATION, CONTENT_HANDSHAKE, ClientHello, EncryptedRecordFramer,
-    HandshakeMessages, HashAlgorithm, MAX_PLAINTEXT, ServerHello, Tls12RecordCipher,
-    Tls13RecordCipher, Tls13RecordSession, TlsError, TrafficKeys, derive_tls12_keys, expand_label,
+    CONTENT_ALERT, CONTENT_APPLICATION, CONTENT_HANDSHAKE, ClientHello, DecryptedRecord,
+    EncryptedRecordFramer, HandshakeMessage, HandshakeMessages, HashAlgorithm, MAX_PLAINTEXT,
+    RecordCipher, ServerHello, Tls12Keys, Tls12RecordCipher, Tls13RecordCipher, Tls13RecordSession,
+    TlsError, TrafficKeys, derive_tls12_keys, expand_label,
 };
 
 const SUITES: [u16; 3] = [0x1301, 0x1302, 0x1303];
@@ -83,7 +84,7 @@ fn traffic_keys_round_trip_every_suite_with_padding() {
             assert_eq!(record[..3], [CONTENT_APPLICATION, 3, 3]);
             assert_eq!(
                 receiver.decrypt(&record).expect("decrypts"),
-                (CONTENT_APPLICATION, content.to_vec())
+                DecryptedRecord::new(CONTENT_APPLICATION, content.to_vec(), false)
             );
         }
         assert_eq!((sender.sequence(), receiver.sequence()), (3, 3));
@@ -164,10 +165,10 @@ fn framer_reassembles_records_split_anywhere() {
     let (mut sender, _) = pair(0x1301);
     let wire = [
         sender
-            .encrypt_record(b"one", CONTENT_APPLICATION, 0)
+            .encrypt(b"one", CONTENT_APPLICATION, 0)
             .expect("encrypts"),
         sender
-            .encrypt_record(b"two", CONTENT_APPLICATION, 0)
+            .encrypt(b"two", CONTENT_APPLICATION, 0)
             .expect("encrypts"),
     ]
     .concat();
@@ -215,7 +216,7 @@ fn record_cipher_splits_large_messages_into_records() {
         assert_eq!(records.len(), 3);
         let content: Vec<u8> = records
             .iter()
-            .flat_map(|record| receiver.decrypt_record(record).expect("decrypts").content)
+            .flat_map(|record| receiver.decrypt(record).expect("decrypts").content)
             .collect();
         assert_eq!(content, message);
     }
@@ -224,29 +225,25 @@ fn record_cipher_splits_large_messages_into_records() {
 #[test]
 fn record_cipher_validates_content_it_encrypts() {
     let (mut sender, _) = pair(0x1301);
-    assert!(sender.encrypt_record(b"", CONTENT_HANDSHAKE, 0).is_err());
-    assert!(sender.encrypt_record(b"\x01", CONTENT_ALERT, 0).is_err());
-    assert!(sender.encrypt_record(b"x", 99, 0).is_err());
-    assert!(
-        sender
-            .encrypt_record(b"x", CONTENT_APPLICATION, 256)
-            .is_err()
-    );
-    assert!(sender.encrypt_record(b"", CONTENT_APPLICATION, 255).is_ok());
+    assert!(sender.encrypt(b"", CONTENT_HANDSHAKE, 0).is_err());
+    assert!(sender.encrypt(b"\x01", CONTENT_ALERT, 0).is_err());
+    assert!(sender.encrypt(b"x", 99, 0).is_err());
+    assert!(sender.encrypt(b"x", CONTENT_APPLICATION, 256).is_err());
+    assert!(sender.encrypt(b"", CONTENT_APPLICATION, 255).is_ok());
 }
 
 #[test]
 fn key_updates_move_both_directions_to_the_next_generation() {
     let (mut sender, mut receiver) = pair(0x1302);
     let update = sender.send_key_update(true).expect("sends");
-    let decoded = receiver.decrypt_record(&update).expect("decrypts");
+    let decoded = receiver.decrypt(&update).expect("decrypts");
     assert!(decoded.key_update_requested);
     assert_eq!((sender.generation, receiver.generation), (1, 1));
     let record = sender
-        .encrypt_record(b"next", CONTENT_APPLICATION, 0)
+        .encrypt(b"next", CONTENT_APPLICATION, 0)
         .expect("encrypts");
     assert_eq!(
-        receiver.decrypt_record(&record).expect("decrypts").content,
+        receiver.decrypt(&record).expect("decrypts").content,
         b"next"
     );
 }
@@ -267,17 +264,17 @@ fn fragmented_session_tickets_are_reassembled() {
     let (first, second) = message.split_at(5);
     for fragment in [first, second] {
         let record = sender
-            .encrypt_record(fragment, CONTENT_HANDSHAKE, 0)
+            .encrypt(fragment, CONTENT_HANDSHAKE, 0)
             .expect("encrypts");
-        assert!(receiver.decrypt_record(&record).is_ok());
+        assert!(receiver.decrypt(&record).is_ok());
     }
     assert!(receiver.finish().is_ok());
 
     // An unfinished message fails the direction at the end of the stream
     let record = sender
-        .encrypt_record(first, CONTENT_HANDSHAKE, 0)
+        .encrypt(first, CONTENT_HANDSHAKE, 0)
         .expect("encrypts");
-    assert!(receiver.decrypt_record(&record).is_ok());
+    assert!(receiver.decrypt(&record).is_ok());
     assert!(receiver.finish().is_err());
     assert!(receiver.failed);
 }
@@ -286,31 +283,25 @@ fn fragmented_session_tickets_are_reassembled() {
 fn record_cipher_refuses_records_after_a_failure() {
     let (mut sender, mut receiver) = pair(0x1301);
     let mut record = sender
-        .encrypt_record(b"x", CONTENT_APPLICATION, 0)
+        .encrypt(b"x", CONTENT_APPLICATION, 0)
         .expect("encrypts");
     record[6] ^= 1;
-    assert_eq!(
-        receiver.decrypt_record(&record),
-        Err(TlsError::Authentication)
-    );
+    assert_eq!(receiver.decrypt(&record), Err(TlsError::Authentication));
     assert!(receiver.failed);
     let fresh = sender
-        .encrypt_record(b"y", CONTENT_APPLICATION, 0)
+        .encrypt(b"y", CONTENT_APPLICATION, 0)
         .expect("encrypts");
-    assert!(matches!(
-        receiver.decrypt_record(&fresh),
-        Err(TlsError::Record(_))
-    ));
+    assert!(matches!(receiver.decrypt(&fresh), Err(TlsError::Record(_))));
 }
 
 #[test]
 fn unsupported_post_handshake_messages_are_rejected() {
     let (mut sender, mut receiver) = pair(0x1301);
     let record = sender
-        .encrypt_record(&[13, 0, 0, 0], CONTENT_HANDSHAKE, 0)
+        .encrypt(&[13, 0, 0, 0], CONTENT_HANDSHAKE, 0)
         .expect("encrypts");
     assert_eq!(
-        receiver.decrypt_record(&record),
+        receiver.decrypt(&record),
         Err(TlsError::Record(
             "Unsupported TLS post-handshake message type"
         ))
@@ -353,7 +344,7 @@ fn sessions_fail_on_fatal_alerts_and_truncated_streams() {
     let mut server_out = Tls13RecordCipher::new(&a, 0x1303).expect("valid cipher");
     let mut client = Tls13RecordSession::new(&a, &b, 0x1303).expect("valid session");
     let alert = server_out
-        .encrypt_record(&[2, 40], CONTENT_ALERT, 0)
+        .encrypt(&[2, 40], CONTENT_ALERT, 0)
         .expect("encrypts");
     assert!(client.receive(&alert).is_err());
     assert!(client.send_application(b"x").is_err());
@@ -361,7 +352,7 @@ fn sessions_fail_on_fatal_alerts_and_truncated_streams() {
     let mut client = Tls13RecordSession::new(&a, &b, 0x1303).expect("valid session");
     let record = Tls13RecordCipher::new(&a, 0x1303)
         .expect("valid cipher")
-        .encrypt_record(b"data", CONTENT_APPLICATION, 0)
+        .encrypt(b"data", CONTENT_APPLICATION, 0)
         .expect("encrypts");
     assert!(
         client
@@ -376,20 +367,27 @@ fn sessions_fail_on_fatal_alerts_and_truncated_streams() {
 
 #[test]
 fn tls12_keys_have_suite_lengths_and_differ_by_direction() {
-    let (client_key, server_key, client_iv, server_iv) =
-        derive_tls12_keys(&[5; 48], 0xC02F, &[1; 32], &[2; 32]).expect("valid inputs");
+    let Tls12Keys {
+        client_key,
+        server_key,
+        client_iv,
+        server_iv,
+    } = derive_tls12_keys(&[5; 48], 0xC02F, &[1; 32], &[2; 32]).expect("valid inputs");
     assert_eq!((client_key.len(), client_iv.len()), (16, 4));
     assert_ne!(client_key, server_key);
     assert_ne!(client_iv, server_iv);
-    let (key, ..) = derive_tls12_keys(&[5; 48], 0xC030, &[1; 32], &[2; 32]).expect("valid inputs");
-    assert_eq!(key.len(), 32);
+    let keys = derive_tls12_keys(&[5; 48], 0xC030, &[1; 32], &[2; 32]).expect("valid inputs");
+    assert_eq!(keys.client_key.len(), 32);
     assert!(derive_tls12_keys(&[5; 47], 0xC02F, &[1; 32], &[2; 32]).is_err());
 }
 
 #[test]
 fn tls12_records_round_trip_and_reject_tampering() {
-    let (key, _, iv, _) =
-        derive_tls12_keys(&[5; 48], 0xC02B, &[1; 32], &[2; 32]).expect("valid inputs");
+    let Tls12Keys {
+        client_key: key,
+        client_iv: iv,
+        ..
+    } = derive_tls12_keys(&[5; 48], 0xC02B, &[1; 32], &[2; 32]).expect("valid inputs");
     let mut sender = Tls12RecordCipher::new(&key, &iv, 0xC02B, 0).expect("valid keys");
     let mut receiver = Tls12RecordCipher::new(&key, &iv, 0xC02B, 0).expect("valid keys");
     let first = sender
@@ -402,14 +400,17 @@ fn tls12_records_round_trip_and_reject_tampering() {
     assert_ne!(first[5..13], second[5..13]);
     assert_eq!(
         receiver.decrypt(&first).expect("decrypts"),
-        (CONTENT_APPLICATION, b"GET /".to_vec())
+        DecryptedRecord::new(CONTENT_APPLICATION, b"GET /".to_vec(), false)
     );
 
     let mut tampered = second.clone();
     tampered[0] = CONTENT_HANDSHAKE;
     assert_eq!(receiver.decrypt(&tampered), Err(TlsError::Authentication));
-    assert_eq!(receiver.decrypt(&second).expect("decrypts").1, b"GET /");
-    assert_eq!(receiver.sequence, 2);
+    assert_eq!(
+        receiver.decrypt(&second).expect("decrypts").content,
+        b"GET /"
+    );
+    assert_eq!(receiver.sequence(), 2);
 
     assert!(sender.encrypt(b"x", CONTENT_APPLICATION, 1).is_err());
     assert!(Tls12RecordCipher::new(&key[..15], &iv, 0xC02B, 0).is_err());
@@ -446,12 +447,18 @@ fn handshake_messages_reassemble_across_records() {
     let first = [&[1, 0, 0, 3][..], b"abc", &[2, 0, 0, 2], b"x"].concat();
     assert_eq!(
         messages.feed(&first).expect("valid"),
-        vec![(1, b"abc".to_vec())]
+        vec![HandshakeMessage {
+            kind: 1,
+            body: b"abc".to_vec()
+        }]
     );
     assert_eq!(messages.buffered_bytes(), 5);
     assert_eq!(
         messages.feed(b"y").expect("valid"),
-        vec![(2, b"xy".to_vec())]
+        vec![HandshakeMessage {
+            kind: 2,
+            body: b"xy".to_vec()
+        }]
     );
     assert_eq!(messages.buffered_bytes(), 0);
     assert!(messages.feed(&vec![0; 1024 * 1024 + 1]).is_err());
@@ -504,5 +511,54 @@ fn server_hello_gives_its_random_and_cipher_suite() {
     assert_eq!(
         ServerHello::parse(&body[..30]),
         Err(TlsError::Record("Truncated TLS hello message"))
+    );
+}
+
+// Shared contract
+
+/// Round-trip two records through any cipher, as code that only needs
+/// `RecordCipher` does
+fn round_trip(sender: &mut dyn RecordCipher, receiver: &mut dyn RecordCipher) {
+    assert_eq!(sender.cipher(), receiver.cipher());
+    for content in [&b"first"[..], b"second"] {
+        let record = sender
+            .encrypt(content, CONTENT_APPLICATION, 0)
+            .expect("encrypts");
+        let decrypted = receiver.decrypt(&record).expect("decrypts");
+        assert_eq!(decrypted.content_type, CONTENT_APPLICATION);
+        assert_eq!(decrypted.content, content);
+    }
+    assert_eq!((sender.sequence(), receiver.sequence()), (2, 2));
+
+    // Taking over partway through
+    sender.set_sequence(7);
+    receiver.set_sequence(7);
+    let record = sender
+        .encrypt(b"later", CONTENT_APPLICATION, 0)
+        .expect("encrypts");
+    assert_eq!(
+        receiver.decrypt(&record).expect("decrypts").content,
+        b"later"
+    );
+    assert_eq!(receiver.sequence(), 8);
+}
+
+#[test]
+fn every_cipher_satisfies_the_record_cipher_contract() {
+    let secret = [3; 32];
+    round_trip(
+        &mut TrafficKeys::new(&secret, 0x1301).expect("valid suite"),
+        &mut TrafficKeys::new(&secret, 0x1301).expect("valid suite"),
+    );
+    round_trip(
+        &mut Tls13RecordCipher::new(&secret, 0x1301).expect("valid suite"),
+        &mut Tls13RecordCipher::new(&secret, 0x1301).expect("valid suite"),
+    );
+    let keys = derive_tls12_keys(&[5; 48], 0xC02F, &[1; 32], &[2; 32]).expect("valid inputs");
+    round_trip(
+        &mut Tls12RecordCipher::new(&keys.client_key, &keys.client_iv, 0xC02F, 0)
+            .expect("valid keys"),
+        &mut Tls12RecordCipher::new(&keys.client_key, &keys.client_iv, 0xC02F, 0)
+            .expect("valid keys"),
     );
 }

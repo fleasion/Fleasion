@@ -8,16 +8,20 @@
 //! TLS 1.2 connection, and [`expand_label`] and [`derive_tls12_keys`] derive
 //! keys from its secrets. [`Tls13RecordCipher`] and [`Tls13RecordSession`] are
 //! a strict TLS 1.3 record layer for controlled sessions, with KeyUpdate,
-//! NewSessionTicket and close_notify handling.
+//! NewSessionTicket and close_notify handling. All three ciphers implement
+//! [`RecordCipher`], so code that only encrypts and decrypts records takes
+//! any of them.
 //!
 //! ```
-//! use libfleasion::tls::{TrafficKeys, CONTENT_APPLICATION};
+//! use libfleasion::tls::{CONTENT_APPLICATION, RecordCipher, TrafficKeys};
 //!
 //! let secret = [7; 32];
 //! let mut writer = TrafficKeys::new(&secret, 0x1301)?;
 //! let mut reader = TrafficKeys::new(&secret, 0x1301)?;
 //! let record = writer.encrypt(b"hello", CONTENT_APPLICATION, 0)?;
-//! assert_eq!(reader.decrypt(&record)?, (CONTENT_APPLICATION, b"hello".to_vec()));
+//! let decrypted = reader.decrypt(&record)?;
+//! assert_eq!(decrypted.content_type, CONTENT_APPLICATION);
+//! assert_eq!(decrypted.content, b"hello");
 //! # Ok::<(), libfleasion::tls::TlsError>(())
 //! ```
 //!
@@ -40,12 +44,39 @@ use chacha20poly1305::ChaCha20Poly1305;
 use hmac::{Hmac, Mac};
 use sha2::{Sha256, Sha384};
 
-pub use handshake::{ClientHello, HandshakeMessages, ServerHello};
+pub use handshake::{ClientHello, HandshakeMessage, HandshakeMessages, ServerHello};
 pub use tls12::{TLS12_SUITES, Tls12Keys, Tls12RecordCipher, derive_tls12_keys};
 pub use tls13::{
     DecryptedRecord, EncryptedRecordFramer, TLS13_SUITES, Tls13RecordCipher, Tls13RecordSession,
     TrafficKeys,
 };
+
+/// One direction of protected TLS records, as [`TrafficKeys`],
+/// [`Tls12RecordCipher`] and [`Tls13RecordCipher`] all keep it
+pub trait RecordCipher {
+    /// The IANA number of the cipher suite
+    fn cipher(&self) -> u16;
+
+    /// The sequence number of the next record
+    fn sequence(&self) -> u64;
+
+    /// Continue from another sequence number, as when taking over a
+    /// connection partway through
+    fn set_sequence(&mut self, sequence: u64);
+
+    /// Encrypt content of `content_type` into one framed record, with
+    /// `padding` zero bytes where the version allows them
+    fn encrypt(
+        &mut self,
+        content: &[u8],
+        content_type: u8,
+        padding: usize,
+    ) -> Result<Vec<u8>, TlsError>;
+
+    /// Authenticate and decrypt one framed record, then advance the
+    /// sequence number
+    fn decrypt(&mut self, record: &[u8]) -> Result<DecryptedRecord, TlsError>;
+}
 
 /// The most plaintext one TLS record may carry
 pub const MAX_PLAINTEXT: usize = 1 << 14;

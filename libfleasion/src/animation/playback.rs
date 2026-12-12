@@ -9,8 +9,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 #[cfg(feature = "python")]
 use pyo3::prelude::*;
 
-use super::{AnimationError, CFrame, Keyframe, Rig, name, rig_of};
-use crate::rbx::{Document, Instance, Referent, Variant};
+use super::{AnimationError, Keyframe, Rig, name, rig_of};
+use crate::rbx::{Document, Instance, Referent, Variant, Vector3};
+use crate::transform::Transform;
 
 /// Parts that root a rig, best first. Otherwise the first part does
 const ROOT_PARTS: [&str; 5] = [
@@ -22,7 +23,7 @@ const ROOT_PARTS: [&str; 5] = [
 ];
 
 /// The size of each placeholder block, in studs
-const BLOCK_SIZE: f64 = 0.5;
+const BLOCK_SIZE: f32 = 0.5;
 
 /// Placeholder blocks per row, and the distance between them in studs
 const BLOCKS_PER_ROW: usize = 5;
@@ -38,7 +39,7 @@ pub struct RigPart {
     /// The part's name, which the animation's poses use
     pub name: String,
     /// The part's size in studs
-    pub size: [f64; 3],
+    pub size: Vector3,
 }
 
 /// A Motor6D, by the indices of the parts it joins
@@ -49,9 +50,9 @@ struct Joint {
     /// The part the joint moves
     part1: usize,
     /// The joint's offset from `part0`
-    c0: CFrame,
+    c0: Transform,
     /// The inverse of the joint's offset from `part1`
-    c1_inverse: CFrame,
+    c1_inverse: Transform,
 }
 
 /// An animation's keyframes on a rig, posing every part at any moment
@@ -61,7 +62,7 @@ pub struct Playback {
     rig: Rig,
     parts: Vec<RigPart>,
     /// Each part's rest pose, in world space
-    rest: Vec<CFrame>,
+    rest: Vec<Transform>,
     joints: Vec<Joint>,
     /// The part the joints hang from, or `None` for loose blocks
     root: Option<usize>,
@@ -102,7 +103,7 @@ impl Playback {
                 name: part_name,
                 size,
             });
-            rest.push(CFrame::from(frame));
+            rest.push(Transform::from(frame));
         }
         if parts.is_empty() {
             return Err(AnimationError::NoRigParts);
@@ -139,7 +140,11 @@ impl Playback {
             .iter()
             .map(|part_name| RigPart {
                 name: (*part_name).clone(),
-                size: [BLOCK_SIZE; 3],
+                size: Vector3 {
+                    x: BLOCK_SIZE,
+                    y: BLOCK_SIZE,
+                    z: BLOCK_SIZE,
+                },
             })
             .collect();
         let rest = (0..names.len())
@@ -147,10 +152,7 @@ impl Playback {
                 let column = (index % BLOCKS_PER_ROW) as f64;
                 let row = (index / BLOCKS_PER_ROW) as f64;
                 let position = [column * BLOCK_SPACING - 3., 0., row * BLOCK_SPACING];
-                return CFrame {
-                    position: position.into(),
-                    ..CFrame::IDENTITY
-                };
+                return Transform::from_position(position.into());
             })
             .collect();
         return Self {
@@ -180,21 +182,21 @@ impl Playback {
 
     /// Every part's world transform at `time` seconds, clamped to the
     /// animation. A part no joint reaches from the root stays at rest
-    pub fn transforms(&self, time: f64) -> Vec<CFrame> {
+    pub fn transforms(&self, time: f64) -> Vec<Transform> {
         let poses = self.poses(time);
         let pose = |part: usize| poses.get(&self.parts[part].name).copied();
 
         // Loose blocks move on their own
         let Some(root) = self.root else {
             return (0..self.parts.len())
-                .map(|part| self.rest[part] * pose(part).unwrap_or(CFrame::IDENTITY))
+                .map(|part| self.rest[part] * pose(part).unwrap_or(Transform::IDENTITY))
                 .collect();
         };
 
         // Each joint places its part from its parent's place, once the
         // parent has one: parent * C0 * pose * C1⁻¹
-        let mut world: Vec<Option<CFrame>> = vec![None; self.parts.len()];
-        world[root] = Some(self.rest[root] * pose(root).unwrap_or(CFrame::IDENTITY));
+        let mut world: Vec<Option<Transform>> = vec![None; self.parts.len()];
+        world[root] = Some(self.rest[root] * pose(root).unwrap_or(Transform::IDENTITY));
         loop {
             let mut changed = false;
             for joint in &self.joints {
@@ -204,7 +206,7 @@ impl Playback {
                 if world[joint.part1].is_some() {
                     continue;
                 }
-                let moved = pose(joint.part1).unwrap_or(CFrame::IDENTITY);
+                let moved = pose(joint.part1).unwrap_or(Transform::IDENTITY);
                 world[joint.part1] = Some(parent * joint.c0 * moved * joint.c1_inverse);
                 changed = true;
             }
@@ -220,7 +222,7 @@ impl Playback {
     }
 
     /// Each posed part's pose at `time`, between the keyframes around it
-    fn poses(&self, time: f64) -> BTreeMap<String, CFrame> {
+    fn poses(&self, time: f64) -> BTreeMap<String, Transform> {
         let (before, after, alpha) = self.around(time);
         let mut poses = after.poses.clone();
         for (part, start) in &before.poses {
@@ -270,7 +272,7 @@ fn joint(motor: &Instance, parts: &HashMap<Referent, usize>) -> Option<Joint> {
         _ => None,
     };
     let offset = |property| match motor.properties.get(property) {
-        Some(Variant::CFrame(frame)) => Some(CFrame::from(frame)),
+        Some(Variant::CFrame(frame)) => Some(Transform::from(frame)),
         _ => None,
     };
     let (part0, part1) = (part("Part0")?, part("Part1")?);
@@ -284,10 +286,10 @@ fn joint(motor: &Instance, parts: &HashMap<Referent, usize>) -> Option<Joint> {
 }
 
 /// A part's size, from whichever of Roblox's names for it the document uses
-fn size(instance: &Instance) -> Option<[f64; 3]> {
+fn size(instance: &Instance) -> Option<Vector3> {
     return ["Size", "size", "InitialSize"].iter().find_map(|property| {
         match instance.properties.get(*property) {
-            Some(Variant::Vector3(size)) => Some([size.x, size.y, size.z].map(f64::from)),
+            Some(Variant::Vector3(size)) => Some(*size),
             _ => None,
         }
     });

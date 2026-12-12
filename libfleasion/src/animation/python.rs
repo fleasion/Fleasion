@@ -15,6 +15,7 @@ use pyo3::types::{PyBytes, PyMapping};
 use super::{Keyframe, Playback, Rig, RigPart};
 use crate::python::PySource;
 use crate::python::enums::{EnumClass, PyEnum, py_enum};
+use crate::transform::Transform;
 
 create_exception!(
     libfleasion.animation,
@@ -62,11 +63,8 @@ impl Keyframe {
     /// The transform of each posed part relative to its joint's rest pose,
     /// by part name
     #[getter]
-    fn get_poses(&self) -> BTreeMap<&str, crate::rbx::CFrame> {
-        self.poses
-            .iter()
-            .map(|(part, &frame)| (part.as_str(), frame.into()))
-            .collect()
+    fn get_poses(&self) -> &BTreeMap<String, Transform> {
+        &self.poses
     }
 
     fn __repr__(&self) -> String {
@@ -81,7 +79,11 @@ impl Keyframe {
 #[pymethods]
 impl RigPart {
     fn __repr__(&self) -> String {
-        format!("RigPart(name={:?}, size={:?})", self.name, self.size)
+        format!(
+            "RigPart(name={:?}, size={})",
+            self.name,
+            self.size.__repr__()
+        )
     }
 }
 
@@ -142,15 +144,10 @@ impl Playback {
     #[pyo3(name = "transforms")]
     fn py_transforms<'py>(&self, py: Python<'py>, time: f64) -> Bound<'py, PyBytes> {
         let mut bytes = Vec::with_capacity(self.parts().len() * 64);
-        for frame in self.transforms(time) {
-            let [x, y, z] = frame.position.to_array();
-            let columns = frame.rotation.to_cols_array();
-            let matrix = [
-                columns[0], columns[1], columns[2], 0., columns[3], columns[4], columns[5], 0.,
-                columns[6], columns[7], columns[8], 0., x, y, z, 1.,
-            ];
+        for transform in self.transforms(time) {
             bytes.extend(
-                matrix
+                transform
+                    .to_cols_array()
                     .iter()
                     .flat_map(|&value| (value as f32).to_ne_bytes()),
             );

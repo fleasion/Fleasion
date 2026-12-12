@@ -9,13 +9,11 @@ use pyo3::sync::PyOnceLock;
 use pyo3::types::PyMapping;
 use std::path::PathBuf;
 
-use super::ktx2::Levels;
-use super::resample::{self, Filter};
 use std::collections::BTreeMap;
 
 use super::{
-    Ktx2Info, MipmapMode, RgbaImage, TextureMap, TexturePack, TexturePackEntry, decode, image, ktx,
-    ktx2, mips, orm,
+    Ktx2Info, MipChain, MipmapMode, RgbaImage, TextureMap, TexturePack, TexturePackEntry, decode,
+    image, ktx, orm,
 };
 use crate::python::PySource;
 use crate::python::enums::{EnumClass, PyEnum, add_property, add_static_method, py_enum};
@@ -56,31 +54,10 @@ impl PyEnum for MipmapMode {
 
 py_enum!(MipmapMode);
 
-/// An image as Python passes it: tightly packed RGBA bytes and their size
-fn rgba_image(pixels: &[u8], width: u32, height: u32) -> Result<RgbaImage, super::TextureError> {
-    RgbaImage::new(width, height, pixels.to_vec())
-}
-
-/// An image as Python receives it
-fn parts(image: RgbaImage) -> (Vec<u8>, u32, u32) {
-    let (width, height) = (image.width(), image.height());
-    (image.into_pixels(), width, height)
-}
-
 /// The KTX or KTX2 data after any short wrapper before its magic
 #[pyfunction]
 fn strip_ktx_prefix(data: &[u8]) -> Option<&[u8]> {
     ktx::strip_prefix(data)
-}
-
-/// Decode a KTX or KTX2 texture's base level to RGBA, from data or a file,
-/// without the GIL
-#[pyfunction]
-fn decode_ktx(
-    py: Python<'_>,
-    source: PySource,
-) -> Result<(Vec<u8>, u32, u32), super::TextureError> {
-    py.detach(|| decode::decode_ktx(source.as_source()).map(parts))
 }
 
 /// Decode a KTX or KTX2 texture's base level to a PNG, or `None` once
@@ -90,43 +67,14 @@ fn ktx_to_png(py: Python<'_>, source: PySource, out: Option<PathBuf>) -> PyResul
     py.detach(|| crate::python::output(decode::ktx_to_png(source.as_source())?, out.as_deref()))
 }
 
-/// Decode a TexturePack slot texture to RGBA, from data or a file, or
-/// `None` when it is not KTX, without the GIL
-#[pyfunction]
-fn decode_texture_slot(
-    py: Python<'_>,
-    source: PySource,
-) -> Result<Option<(Vec<u8>, u32, u32)>, super::TextureError> {
-    py.detach(|| decode::decode_texture_slot(source.as_source()).map(|image| image.map(parts)))
-}
-
-/// Encode RGBA pixels as a PNG, or `None` once written to `out`, without
-/// the GIL
-#[pyfunction(signature = (rgba, width, height, *, out = None))]
-fn encode_png(
-    py: Python<'_>,
-    rgba: &[u8],
-    width: u32,
-    height: u32,
-    out: Option<PathBuf>,
-) -> PyResult<Option<Vec<u8>>> {
-    py.detach(|| {
-        let png = decode::encode_png(&rgba_image(rgba, width, height)?)?;
-        return crate::python::output(png, out.as_deref());
-    })
-}
-
 /// Decode an image to RGBA, from data or a file, without the GIL
 ///
 /// The data may be wrapped as Roblox delivers it. KTX and KTX2 textures
 /// decode their base level, and anything else is read as PNG, JPEG, GIF,
 /// WebP, BMP or TGA.
 #[pyfunction]
-fn decode_image(
-    py: Python<'_>,
-    source: PySource,
-) -> Result<(Vec<u8>, u32, u32), super::TextureError> {
-    py.detach(|| image::decode_image(source.as_source()).map(parts))
+fn decode_image(py: Python<'_>, source: PySource) -> Result<RgbaImage, super::TextureError> {
+    py.detach(|| image::decode_image(source.as_source()))
 }
 
 /// An uncompressed RGBA8 KTX2 file of an image and its full mip chain,
@@ -188,172 +136,165 @@ fn mipmap_mode_for_texture_name(name: PathBuf) -> MipmapMode {
     MipmapMode::for_texture_name(name)
 }
 
-/// A full RGBA8 mip chain, level 0 first, without the GIL
-#[pyfunction]
-#[pyo3(signature = (rgba, width, height, *, mipmap_mode = MipmapMode::Color))]
-fn rgba8_mip_chain(
-    py: Python<'_>,
-    rgba: &[u8],
-    width: u32,
-    height: u32,
-    mipmap_mode: MipmapMode,
-) -> Result<Vec<Vec<u8>>, super::TextureError> {
-    py.detach(|| {
-        Ok(mips::rgba8_chain(
-            &rgba_image(rgba, width, height)?,
-            mipmap_mode,
-        ))
-    })
+#[pymethods]
+impl RgbaImage {
+    /// An image from its pixels, which must be exactly `width * height * 4`
+    /// bytes, with neither side zero
+    #[new]
+    fn py_new(width: u32, height: u32, pixels: &[u8]) -> Result<Self, super::TextureError> {
+        Self::new(width, height, pixels.to_vec())
+    }
+
+    #[getter]
+    fn get_width(&self) -> u32 {
+        self.width()
+    }
+
+    #[getter]
+    fn get_height(&self) -> u32 {
+        self.height()
+    }
+
+    /// The pixels, row by row from the top
+    #[getter]
+    fn get_pixels(&self) -> &[u8] {
+        self.pixels()
+    }
+
+    /// This image resized bilinearly to `width` by `height`, as Pillow
+    /// resizes a mode `RGBA` image, with premultiplied alpha, without the GIL
+    #[pyo3(name = "resize")]
+    fn py_resize(
+        &self,
+        py: Python<'_>,
+        width: u32,
+        height: u32,
+    ) -> Result<Self, super::TextureError> {
+        py.detach(|| self.resize(width, height))
+    }
+
+    /// The full mip chain, level 0 first, filtered with `mipmap_mode`,
+    /// without the GIL
+    #[pyo3(name = "mip_chain", signature = (*, mipmap_mode = MipmapMode::Color))]
+    fn py_mip_chain(&self, py: Python<'_>, mipmap_mode: MipmapMode) -> MipChain {
+        py.detach(|| self.mip_chain(mipmap_mode))
+    }
+
+    /// The full mip chain of this image as a packed ORM texture, level 0
+    /// first, without the GIL. A `normal` map of the same size broadens the
+    /// roughness mips by `roughness_variance_scale` times its variance
+    #[pyo3(name = "orm_mip_chain", signature = (
+        *,
+        normal = None,
+        roughness_variance_scale = orm::DEFAULT_ROUGHNESS_VARIANCE_SCALE,
+    ))]
+    fn py_orm_mip_chain(
+        &self,
+        py: Python<'_>,
+        normal: Option<PyRef<'_, Self>>,
+        roughness_variance_scale: f32,
+    ) -> Result<MipChain, super::TextureError> {
+        let normal = normal.as_deref();
+        py.detach(|| self.orm_mip_chain(normal, roughness_variance_scale))
+    }
+
+    /// The image as a PNG, or `None` once written to `out`, without the GIL
+    #[pyo3(name = "to_png", signature = (*, out = None))]
+    fn py_to_png(&self, py: Python<'_>, out: Option<PathBuf>) -> PyResult<Option<Vec<u8>>> {
+        py.detach(|| crate::python::output(self.to_png()?, out.as_deref()))
+    }
+
+    /// An uncompressed RGBA8 KTX2 file of the image and its full mip chain,
+    /// filtered with `mipmap_mode`, or `None` once written to `out`, without
+    /// the GIL
+    #[pyo3(name = "to_ktx2", signature = (*, mipmap_mode = MipmapMode::Color, out = None))]
+    fn py_to_ktx2(
+        &self,
+        py: Python<'_>,
+        mipmap_mode: MipmapMode,
+        out: Option<PathBuf>,
+    ) -> PyResult<Option<Vec<u8>>> {
+        py.detach(|| crate::python::output(self.to_ktx2(mipmap_mode), out.as_deref()))
+    }
+
+    fn __getnewargs__(&self) -> (u32, u32, &[u8]) {
+        (self.width(), self.height(), self.pixels())
+    }
+
+    fn __repr__(&self) -> String {
+        format!("<RgbaImage {}x{}>", self.width(), self.height())
+    }
 }
 
-/// A full ORM mip chain, level 0 first, without the GIL
-#[pyfunction]
-#[pyo3(signature = (
-    rgba,
-    width,
-    height,
-    *,
-    normal_rgba = None,
-    roughness_variance_scale = orm::DEFAULT_ROUGHNESS_VARIANCE_SCALE,
-))]
-fn orm_mip_chain(
-    py: Python<'_>,
-    rgba: &[u8],
-    width: u32,
-    height: u32,
-    normal_rgba: Option<&[u8]>,
-    roughness_variance_scale: f32,
-) -> Result<Vec<Vec<u8>>, super::TextureError> {
-    py.detach(|| {
-        let normal = normal_rgba
-            .map(|normal| rgba_image(normal, width, height))
-            .transpose()?;
-        orm::mip_chain(
-            &rgba_image(rgba, width, height)?,
-            normal.as_ref(),
-            roughness_variance_scale,
+#[pymethods]
+impl MipChain {
+    /// A chain from its levels, level 0 first. Each level must be the exact
+    /// RGBA8 size of its mip, there must be at least one, and there may be
+    /// no more than a full chain has
+    #[new]
+    fn py_new(
+        width: u32,
+        height: u32,
+        levels: Vec<PyBackedBytes>,
+    ) -> Result<Self, super::TextureError> {
+        Self::new(
+            width,
+            height,
+            levels.iter().map(|level| level.to_vec()).collect(),
         )
-    })
-}
-
-/// An uncompressed RGBA8 KTX2 file holding the given levels unchanged, or
-/// `None` once written to `out`, without the GIL
-#[pyfunction(signature = (levels, width, height, *, out = None))]
-fn encode_rgba8_ktx2(
-    py: Python<'_>,
-    levels: Vec<PyBackedBytes>,
-    width: u32,
-    height: u32,
-    out: Option<PathBuf>,
-) -> PyResult<Option<Vec<u8>>> {
-    py.detach(|| {
-        let levels: Vec<Vec<u8>> = levels.iter().map(|level| level.to_vec()).collect();
-        let file = ktx2::encode_rgba8(&levels, width, height)?;
-        return crate::python::output(file, out.as_deref());
-    })
-}
-
-/// An uncompressed RGBA8 KTX2 file of an image and its full mip chain, or
-/// `None` once written to `out`, without the GIL
-#[pyfunction]
-#[pyo3(signature = (rgba, width, height, *, mipmap_mode = MipmapMode::Color, out = None))]
-fn rgba8_ktx2(
-    py: Python<'_>,
-    rgba: &[u8],
-    width: u32,
-    height: u32,
-    mipmap_mode: MipmapMode,
-    out: Option<PathBuf>,
-) -> PyResult<Option<Vec<u8>>> {
-    py.detach(|| {
-        let file = ktx2::encode_rgba8_with_mips(&rgba_image(rgba, width, height)?, mipmap_mode)?;
-        return crate::python::output(file, out.as_deref());
-    })
-}
-
-/// The levels, width and height of an uncompressed RGBA8 KTX2 file, from
-/// data or a file, or `None` for any other kind
-#[pyfunction]
-fn read_rgba8_ktx2_levels(
-    py: Python<'_>,
-    source: PySource,
-) -> Result<Option<Levels>, super::TextureError> {
-    py.detach(|| ktx2::read_rgba8(source.as_source()))
-}
-
-/// Check a buffer against its declared image size
-fn checked_size(
-    pixels: &[u8],
-    width: usize,
-    height: usize,
-    channels: usize,
-) -> Result<(), super::TextureError> {
-    if width == 0
-        || height == 0
-        || width
-            .checked_mul(height)
-            .and_then(|n| n.checked_mul(channels))
-            != Some(pixels.len())
-    {
-        return Err(super::TextureError::Invalid(format!(
-            "a {width}x{height} image of {channels} channels does not fit {} bytes",
-            pixels.len()
-        )));
     }
-    return Ok(());
-}
 
-/// Bilinearly resize an 8-bit gray image as Pillow does, without the GIL
-#[pyfunction]
-fn resize_gray8(
-    py: Python<'_>,
-    pixels: &[u8],
-    width: usize,
-    height: usize,
-    new_width: usize,
-    new_height: usize,
-) -> Result<Vec<u8>, super::TextureError> {
-    checked_size(pixels, width, height, 1)?;
-    if new_width == 0 || new_height == 0 {
-        return Err(super::TextureError::Invalid(
-            "cannot resize to an empty image".to_owned(),
-        ));
+    /// The levels of an uncompressed RGBA8 KTX2 file, from data or a file,
+    /// or `None` for any other kind of file, without the GIL
+    #[staticmethod]
+    #[pyo3(name = "read")]
+    fn py_read(py: Python<'_>, source: PySource) -> Result<Option<Self>, super::TextureError> {
+        py.detach(|| Self::read(source.as_source()))
     }
-    py.detach(|| {
-        Ok(resample::resize_gray8(
-            pixels,
-            (width, height),
-            (new_width, new_height),
-            Filter::Bilinear,
-        ))
-    })
-}
 
-/// Bilinearly resize an 8-bit RGBA image as Pillow does, with premultiplied
-/// alpha, without the GIL
-#[pyfunction]
-fn resize_rgba8(
-    py: Python<'_>,
-    pixels: &[u8],
-    width: usize,
-    height: usize,
-    new_width: usize,
-    new_height: usize,
-) -> Result<Vec<u8>, super::TextureError> {
-    checked_size(pixels, width, height, 4)?;
-    if new_width == 0 || new_height == 0 {
-        return Err(super::TextureError::Invalid(
-            "cannot resize to an empty image".to_owned(),
-        ));
+    /// The width of level 0
+    #[getter]
+    fn get_width(&self) -> u32 {
+        self.width()
     }
-    py.detach(|| {
-        Ok(resample::resize_rgba8(
-            pixels,
-            (width, height),
-            (new_width, new_height),
-            Filter::Bilinear,
-        ))
-    })
+
+    /// The height of level 0
+    #[getter]
+    fn get_height(&self) -> u32 {
+        self.height()
+    }
+
+    /// The levels, level 0 first
+    #[getter]
+    fn get_levels(&self) -> Vec<&[u8]> {
+        self.levels().iter().map(Vec::as_slice).collect()
+    }
+
+    /// Level 0 as an image
+    #[pyo3(name = "base")]
+    fn py_base(&self) -> RgbaImage {
+        self.base()
+    }
+
+    /// An uncompressed RGBA8 KTX2 file holding these levels unchanged, or
+    /// `None` once written to `out`, without the GIL
+    #[pyo3(name = "to_ktx2", signature = (*, out = None))]
+    fn py_to_ktx2(&self, py: Python<'_>, out: Option<PathBuf>) -> PyResult<Option<Vec<u8>>> {
+        py.detach(|| crate::python::output(self.to_ktx2(), out.as_deref()))
+    }
+
+    fn __getnewargs__(&self) -> (u32, u32, Vec<&[u8]>) {
+        (self.width(), self.height(), self.get_levels())
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "<MipChain {}x{}, {} levels>",
+            self.width(),
+            self.height(),
+            self.levels().len()
+        )
+    }
 }
 
 impl PyEnum for TextureMap {
@@ -451,10 +392,8 @@ pub mod texture {
 
     #[pymodule_export]
     use super::{
-        Ktx2Info, TexturePack, TexturePackEntry, composite_orm, decode_image, decode_ktx,
-        decode_texture_slot, encode_png, encode_rgba8_ktx2, image_to_ktx2, ktx_to_png,
-        mipmap_mode_for_texture_name, orm_mip_chain, read_rgba8_ktx2_levels, resize_gray8,
-        resize_rgba8, rgba8_ktx2, rgba8_mip_chain, strip_ktx_prefix,
+        Ktx2Info, MipChain, RgbaImage, TexturePack, TexturePackEntry, composite_orm, decode_image,
+        image_to_ktx2, ktx_to_png, mipmap_mode_for_texture_name, strip_ktx_prefix,
     };
 
     #[pymodule_init]

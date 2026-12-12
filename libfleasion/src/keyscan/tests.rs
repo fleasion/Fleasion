@@ -11,8 +11,9 @@ use super::openssl::{
 };
 use super::procfs::{self, MapsEntry};
 use super::{
-    AndroidScanner, Client, KeyLog, Memory, ModuleBounds, Region, RosemaryScanner, SecretMap,
-    Secrets, SoberProcess, SoberScanner, StopToken, Target, WindowsScanner,
+    AndroidProcess, AndroidScanner, Client, KeyLog, Memory, ModuleBounds, Region, RosemaryScanner,
+    SecretMap, Secrets, SkippedArena, SoberProcess, SoberScanner, StopToken, Target,
+    WindowsScanner,
 };
 use crate::tls::{HashAlgorithm, expand_label};
 
@@ -1123,7 +1124,13 @@ fn sober_miss_reports_coverage_and_skipped_arenas_once_per_generation() {
     let scan = scan_sober(&scanner, &memory, &process, 1);
     assert!(scan.secrets.is_empty());
     let skipped = scan.skipped.expect("a skipped memory report");
-    assert_eq!(skipped.arenas, [("[anon:big]".to_owned(), 2048 * MIB)]);
+    assert_eq!(
+        skipped.arenas,
+        [SkippedArena {
+            name: "[anon:big]".to_owned(),
+            size: 2048 * MIB
+        }]
+    );
     assert_eq!(skipped.scanned_regions, 2);
     assert_eq!(skipped.scanned_bytes, prefix + (size - prefix + 31) + size);
 
@@ -1497,11 +1504,17 @@ fn android_discovery_needs_libroblox_a_live_process_and_the_selected_client() {
     let all = Client::ALL;
     assert_eq!(
         discovery::find_android(root.path(), uid, &all, || false),
-        Some((100, Client::Mocktail))
+        Some(AndroidProcess {
+            pid: 100,
+            client: Client::Mocktail
+        })
     );
     assert_eq!(
         discovery::find_android(root.path(), uid, &[Client::Mocktail], || false),
-        Some((100, Client::Mocktail))
+        Some(AndroidProcess {
+            pid: 100,
+            client: Client::Mocktail
+        })
     );
     assert_eq!(
         discovery::find_android(root.path(), uid, &[Client::Cordial], || false),
@@ -1514,7 +1527,10 @@ fn android_discovery_needs_libroblox_a_live_process_and_the_selected_client() {
     // A native Nightcap install claims the shared binary
     assert_eq!(
         discovery::find_android(root.path(), uid, &[Client::Nightcap], || true),
-        Some((100, Client::Nightcap))
+        Some(AndroidProcess {
+            pid: 100,
+            client: Client::Nightcap
+        })
     );
     // Another user's processes are never read
     assert_eq!(
@@ -1550,11 +1566,17 @@ fn android_identity_never_confuses_flatpak_nightcap_with_mocktail() {
     };
     assert_eq!(
         discovery::find_android(root.path(), uid, &[Client::Nightcap], &mut native),
-        Some((101, Client::Nightcap))
+        Some(AndroidProcess {
+            pid: 101,
+            client: Client::Nightcap
+        })
     );
     assert_eq!(
         discovery::find_android(root.path(), uid, &[Client::Mocktail], &mut native),
-        Some((102, Client::Mocktail))
+        Some(AndroidProcess {
+            pid: 102,
+            client: Client::Mocktail
+        })
     );
     // Flatpak identities never consult the native desktop files
     assert_eq!(asked, 0);
@@ -1566,7 +1588,10 @@ fn android_identity_never_confuses_flatpak_nightcap_with_mocktail() {
         .rss(100);
     assert_eq!(
         discovery::find_android(root.path(), uid, &[Client::Cordial], || false),
-        Some((104, Client::Cordial))
+        Some(AndroidProcess {
+            pid: 104,
+            client: Client::Cordial
+        })
     );
 }
 

@@ -3,15 +3,15 @@ use std::f64::consts::FRAC_PI_2;
 use glam::DVec3;
 
 use super::{
-    AnimationError, CFrame, Playback, Rig, convert_rig, detect_rig, keyframes, to_curves,
-    to_keyframes,
+    AnimationError, Playback, Rig, convert_rig, detect_rig, keyframes, to_curves, to_keyframes,
 };
-use crate::rbx::{self, Document, Referent, Variant};
+use crate::rbx::{self, Document, Referent, Variant, Vector3};
+use crate::transform::Transform;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 /// A keyframe's time, a part's name and its pose there
-type PoseAt = (f64, String, CFrame);
+type PoseAt = (f64, String, Transform);
 
 /// Adds an instance with a name and these properties
 fn add(
@@ -56,7 +56,7 @@ fn float_curve(keys: &[(u32, f32)]) -> Variant {
 fn sequence(
     parts: &[&str],
     times: &[f32],
-    frame: CFrame,
+    frame: Transform,
 ) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     let mut document = Document::new();
     let sequence = add(&mut document, "KeyframeSequence", "Walk", None, vec![])?;
@@ -102,14 +102,14 @@ fn poses(data: &[u8]) -> Result<Vec<PoseAt>, Box<dyn std::error::Error>> {
             if let (true, Some(Variant::CFrame(frame))) =
                 (pose.class_name == "Pose", pose.properties.get("CFrame"))
             {
-                found.push((time, super::name(pose).to_owned(), CFrame::from(frame)));
+                found.push((time, super::name(pose).to_owned(), Transform::from(frame)));
             }
         }
     }
     return Ok(found);
 }
 
-fn assert_close(left: &CFrame, right: &CFrame) {
+fn assert_close(left: &Transform, right: &Transform) {
     for (a, b) in left.components().iter().zip(right.components()) {
         assert!((a - b).abs() < 1e-4, "{left:?} != {right:?}");
     }
@@ -122,15 +122,15 @@ fn euler_angles_round_trip_including_gimbal_lock() {
         [0.4, FRAC_PI_2, 0.],
         [-0.9, -FRAC_PI_2, 0.],
     ] {
-        let frame = CFrame::from_euler_xyz(DVec3::ZERO, angles);
-        let rebuilt = CFrame::from_euler_xyz(DVec3::ZERO, frame.euler_xyz());
+        let frame = Transform::from_euler_xyz(DVec3::ZERO, angles);
+        let rebuilt = Transform::from_euler_xyz(DVec3::ZERO, frame.euler_xyz());
         assert_close(&frame, &rebuilt);
     }
 }
 
 #[test]
 fn rigs_are_detected_from_pose_names() -> TestResult {
-    let pose = CFrame::IDENTITY;
+    let pose = Transform::IDENTITY;
     let r6 = sequence(&["Torso", "Left Arm"], &[0., 1.], pose)?;
     let r15 = sequence(&["UpperTorso", "LeftUpperArm"], &[0., 1.], pose)?;
     let tool = sequence(&["Left Arm", "Handle"], &[0., 1.], pose)?;
@@ -146,8 +146,8 @@ fn rigs_are_detected_from_pose_names() -> TestResult {
 fn sparse_tracks_are_filled_between_and_beyond_their_keys() -> TestResult {
     let mut document = Document::new();
     let sequence = add(&mut document, "KeyframeSequence", "Walk", None, vec![])?;
-    let start = CFrame::from_components([0., 0., 0., 1., 0., 0., 0., 1., 0., 0., 0., 1.]);
-    let end = CFrame::from_components([2., 0., 0., 1., 0., 0., 0., 1., 0., 0., 0., 1.]);
+    let start = Transform::from_components([0., 0., 0., 1., 0., 0., 0., 1., 0., 0., 0., 1.]);
+    let end = Transform::from_components([2., 0., 0., 1., 0., 0., 0., 1., 0., 0., 0., 1.]);
     for (time, weight, frame) in [
         (0., 0., start),
         (1., 1., start),
@@ -283,7 +283,7 @@ fn curves_become_keyframes_with_each_axis_interpolated() -> TestResult {
 
 #[test]
 fn keyframes_survive_a_round_trip_through_curves() -> TestResult {
-    let frame = CFrame::from_euler_xyz(DVec3::new(1., -2., 0.5), [0.2, -0.4, 0.9]);
+    let frame = Transform::from_euler_xyz(DVec3::new(1., -2., 0.5), [0.2, -0.4, 0.9]);
     let original = sequence(&["Head", "Torso"], &[0., 0.5], frame)?;
     let round_trip = to_keyframes(&to_curves(&original)?)?;
     let poses = poses(&round_trip)?;
@@ -303,7 +303,7 @@ fn keyframes_survive_a_round_trip_through_curves() -> TestResult {
 
 #[test]
 fn retargeting_rebuilds_the_target_pose_tree() -> TestResult {
-    let r15 = sequence(&["UpperTorso", "LeftUpperArm"], &[0.], CFrame::IDENTITY)?;
+    let r15 = sequence(&["UpperTorso", "LeftUpperArm"], &[0.], Transform::IDENTITY)?;
     let r6 = convert_rig(&r15, Rig::R6)?;
     let names: Vec<String> = poses(&r6)?.into_iter().map(|(_, part, _)| part).collect();
     assert_eq!(names.len(), 7);
@@ -315,11 +315,11 @@ fn retargeting_rebuilds_the_target_pose_tree() -> TestResult {
     assert_eq!(detect_rig(&r6, true), Rig::R6);
 
     // A rest pose stays at rest both ways
-    let r6 = sequence(&["Torso", "Left Arm"], &[0.], CFrame::IDENTITY)?;
+    let r6 = sequence(&["Torso", "Left Arm"], &[0.], Transform::IDENTITY)?;
     let r15 = convert_rig(&r6, Rig::R15)?;
     assert_eq!(poses(&r15)?.len(), 16);
     for (_, _, pose) in poses(&r15)? {
-        assert_close(&pose, &CFrame::IDENTITY);
+        assert_close(&pose, &Transform::IDENTITY);
     }
     return Ok(());
 }
@@ -335,7 +335,7 @@ fn documents_without_animations_are_refused() -> TestResult {
         Err(AnimationError::NoAnimation)
     );
 
-    let empty = sequence(&[], &[], CFrame::IDENTITY)?;
+    let empty = sequence(&[], &[], Transform::IDENTITY)?;
     assert_eq!(
         convert_rig(&empty, Rig::R6),
         Err(AnimationError::NoKeyframes)
@@ -362,11 +362,14 @@ fn arm_rig() -> Result<Document, Box<dyn std::error::Error>> {
         "Part",
         "Torso",
         Some(model),
-        vec![("Size", size.clone()), ("CFrame", CFrame::IDENTITY.into())],
+        vec![
+            ("Size", size.clone()),
+            ("CFrame", Transform::IDENTITY.into()),
+        ],
     )?;
-    let at_arm = CFrame {
+    let at_arm = Transform {
         position: DVec3::new(1., 0., 0.),
-        ..CFrame::IDENTITY
+        ..Transform::IDENTITY
     };
     let arm = add(
         &mut document,
@@ -384,7 +387,7 @@ fn arm_rig() -> Result<Document, Box<dyn std::error::Error>> {
             ("Part0", Variant::Ref(Some(torso))),
             ("Part1", Variant::Ref(Some(arm))),
             ("C0", at_arm.into()),
-            ("C1", CFrame::IDENTITY.into()),
+            ("C1", Transform::IDENTITY.into()),
         ],
     )?;
     return Ok(document);
@@ -392,9 +395,9 @@ fn arm_rig() -> Result<Document, Box<dyn std::error::Error>> {
 
 #[test]
 fn playback_hangs_parts_from_their_joints() -> TestResult {
-    let raised = CFrame {
+    let raised = Transform {
         position: DVec3::new(0., 1., 0.),
-        ..CFrame::IDENTITY
+        ..Transform::IDENTITY
     };
     let animation = keyframes(&sequence(&["Left Arm"], &[0., 2.], raised)?)?;
     let rig = arm_rig()?;
@@ -407,13 +410,20 @@ fn playback_hangs_parts_from_their_joints() -> TestResult {
         .map(|part| part.name.as_str())
         .collect();
     assert_eq!(names, ["Torso", "Left Arm"]);
-    assert_eq!(playback.parts()[1].size, [2., 2., 1.]);
+    assert_eq!(
+        playback.parts()[1].size,
+        Vector3 {
+            x: 2.,
+            y: 2.,
+            z: 1.
+        }
+    );
 
     // The torso roots the rig and stays put, and the arm takes its pose
     let [torso, arm] = playback.transforms(1.)[..] else {
         return Err("two parts".into());
     };
-    assert_eq!(torso, CFrame::IDENTITY);
+    assert_eq!(torso, Transform::IDENTITY);
     assert_eq!(arm.position, DVec3::new(1., 1., 0.));
 
     // Without a rig, each posed part is a loose block
@@ -429,18 +439,19 @@ fn playback_hangs_parts_from_their_joints() -> TestResult {
 
 #[test]
 fn playback_interpolates_between_keyframes() -> TestResult {
-    let mut animation = keyframes(&sequence(&["Left Arm"], &[0.], CFrame::IDENTITY)?)?;
-    let turned = CFrame::from_euler_xyz(DVec3::new(0., 2., 0.), [0., FRAC_PI_2, 0.]);
+    let mut animation = keyframes(&sequence(&["Left Arm"], &[0.], Transform::IDENTITY)?)?;
+    let turned = Transform::from_euler_xyz(DVec3::new(0., 2., 0.), [0., FRAC_PI_2, 0.]);
     animation.extend(keyframes(&sequence(&["Left Arm"], &[1.], turned)?)?);
     let playback = Playback::new(animation, None)?;
 
     // Halfway, the arm is halfway up and turned by half the angle
     let halfway = playback.transforms(0.5)[0];
-    let rest = CFrame {
+    let rest = Transform {
         position: DVec3::new(-3., 0., 0.),
-        ..CFrame::IDENTITY
+        ..Transform::IDENTITY
     };
-    let expected = rest * CFrame::from_euler_xyz(DVec3::new(0., 1., 0.), [0., FRAC_PI_2 / 2., 0.]);
+    let expected =
+        rest * Transform::from_euler_xyz(DVec3::new(0., 1., 0.), [0., FRAC_PI_2 / 2., 0.]);
     assert!(halfway.position.abs_diff_eq(expected.position, 1e-9));
     assert!(halfway.rotation.abs_diff_eq(expected.rotation, 1e-9));
 

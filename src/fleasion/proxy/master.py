@@ -324,7 +324,7 @@ class ProxyMaster:
             return True
         if keyscan.find_rosemary_pid() is not None:
             return True
-        if keyscan.find_android_community_pid() is not None:
+        if keyscan.find_android_community_process() is not None:
             return True
         return keyscan.find_sober_pid() is not None
 

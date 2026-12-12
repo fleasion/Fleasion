@@ -21,8 +21,9 @@ renumbers Ref values to match.
 
 import enum
 from collections.abc import Sequence
-from os import PathLike
 from typing import ClassVar, Self, final, overload
+
+from ._types import Path as _Path, Source as _Source
 
 __all__ = [
     'Axes',
@@ -60,9 +61,6 @@ __all__ = [
     'Vector3int16',
     'classify',
 ]
-
-type _Path = str | PathLike[str]
-type _Source = bytes | bytearray | PathLike[str]
 
 class RbxError(ValueError):
     """A Roblox document is malformed, or a change does not fit it."""
@@ -1001,6 +999,10 @@ class Instance:
 
 def classify(source: _Source) -> DocumentKind | None:
     """Tell what kind of Roblox document some data or a file is.
+
+    Telling a place from a model needs the whole document, and sometimes
+    decoding it. To ask only whether data is a binary or XML document, use
+    `libfleasion.asset.classify`, which reads just its start.
 
     Returns
     -------

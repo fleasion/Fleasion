@@ -7,7 +7,8 @@ lookup starts nearby.
 
 A scan returns a dict from each connection's client random to its `Secrets`:
 the five TLS 1.3 secrets, such as ``CLIENT_TRAFFIC_SECRET_0``, or a TLS 1.2
-master secret under ``CLIENT_RANDOM``. `read_keylog` returns the same shape.
+master secret under ``CLIENT_RANDOM``. `read_keylog` returns the same shape,
+and `scan_sober` a `SoberScan` holding it.
 
 The `find_*` functions locate each client's player process, and never pick
 up Roblox Studio, a zombie, or a process that only mentions a client.
@@ -19,11 +20,14 @@ from os import PathLike
 from typing import ClassVar, Self, final
 
 __all__ = [
+    'AndroidProcess',
     'Client',
     'Secrets',
+    'SkippedArena',
     'SkippedMemory',
+    'SoberScan',
     'StopToken',
-    'find_android_community_pid',
+    'find_android_community_process',
     'find_rosemary_pid',
     'find_sober_pid',
     'find_windows_player_pid',
@@ -89,6 +93,24 @@ class StopToken:
         """Whether the scans should stop."""
 
 @final
+class SkippedArena:
+    """One large named arena a missed Sober lookup skipped.
+
+    Compares equal to another arena with the same values. Not hashable.
+    """
+
+    __hash__: ClassVar[None]  # pyright: ignore[reportIncompatibleMethodOverride]
+
+    def __new__(cls, name: str, size: int) -> Self: ...
+    @property
+    def name(self) -> str:
+        """The arena's name, such as ``[anon:scudo:primary]``."""
+    @property
+    def size(self) -> int:
+        """Its resident bytes."""
+    def __eq__(self, other: object, /) -> bool: ...
+
+@final
 class SkippedMemory:
     """Large named arenas a missed Sober lookup skipped.
 
@@ -96,14 +118,43 @@ class SkippedMemory:
     """
 
     @property
-    def arenas(self) -> list[tuple[str, int]]:
-        """Each arena's name and resident bytes, largest first."""
+    def arenas(self) -> list[SkippedArena]:
+        """The arenas, largest first."""
     @property
     def scanned_regions(self) -> int:
         """How many regions the lookup scanned."""
     @property
     def scanned_bytes(self) -> int:
         """How many bytes the lookup scanned."""
+
+@final
+class SoberScan:
+    """What a scan of the Android player under Sober found."""
+
+    @property
+    def secrets(self) -> _SecretMap:
+        """The secrets found, by client random, empty on other platforms."""
+    @property
+    def skipped(self) -> SkippedMemory | None:
+        """The large arenas the first targeted miss in a process skipped."""
+
+@final
+class AndroidProcess:
+    """A community Android player's process and the client it runs.
+
+    Compares equal to another process with the same values. Not hashable.
+    """
+
+    __hash__: ClassVar[None]  # pyright: ignore[reportIncompatibleMethodOverride]
+
+    def __new__(cls, pid: int, client: Client) -> Self: ...
+    @property
+    def pid(self) -> int:
+        """The process ID."""
+    @property
+    def client(self) -> Client:
+        """The client running the player."""
+    def __eq__(self, other: object, /) -> bool: ...
 
 def scan_windows(
     pid: int, *, client_random: bytes | None = None, stop: StopToken | None = None
@@ -204,7 +255,7 @@ def scan_android(
 
 def scan_sober(
     pid: int, *, client_random: bytes | None = None, stop: StopToken | None = None
-) -> tuple[_SecretMap, SkippedMemory | None]:
+) -> SoberScan:
     """Scan the Android player under Sober.
 
     Parameters
@@ -218,9 +269,9 @@ def scan_sober(
 
     Returns
     -------
-    tuple[_SecretMap, SkippedMemory | None]
-        The secrets found, empty on other platforms, and the large arenas
-        the first targeted miss in a process skipped.
+    SoberScan
+        The secrets found, and any large arenas the first targeted miss in
+        a process skipped.
 
     Raises
     ------
@@ -258,7 +309,7 @@ def find_sober_pid() -> int | None:
         most resident memory, or `None` when none is running or off Linux.
     """
 
-def find_android_community_pid(client: Client | None = None) -> tuple[int, Client] | None:
+def find_android_community_process(client: Client | None = None) -> AndroidProcess | None:
     """Find this user's community Android player on Linux.
 
     Parameters
@@ -268,10 +319,9 @@ def find_android_community_pid(client: Client | None = None) -> tuple[int, Clien
 
     Returns
     -------
-    tuple[int, Client] | None
-        The PID of the live player with libroblox mapped and the most
-        resident memory, and the client it runs. `None` when none is
-        running, or off Linux.
+    AndroidProcess | None
+        The live player with libroblox mapped and the most resident memory,
+        with the client it runs. `None` when none is running, or off Linux.
     """
 
 def native_nightcap_desktop(

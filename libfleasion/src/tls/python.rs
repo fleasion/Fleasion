@@ -7,14 +7,14 @@ use pyo3::prelude::*;
 
 use super::tls13::SessionState;
 use super::{
-    CONTENT_APPLICATION, ClientHello, DecryptedRecord, EncryptedRecordFramer, HandshakeMessages,
-    HashAlgorithm, ServerHello, Tls12Keys, Tls12RecordCipher, Tls13RecordCipher, TlsError,
-    TrafficKeys,
+    CONTENT_APPLICATION, ClientHello, DecryptedRecord, EncryptedRecordFramer, HandshakeMessage,
+    HandshakeMessages, HashAlgorithm, RecordCipher, ServerHello, Tls12Keys, Tls12RecordCipher,
+    Tls13RecordCipher, TlsError, TrafficKeys,
 };
 
 create_exception!(
     libfleasion.tls,
-    TLSRecordError,
+    TlsRecordError,
     PyValueError,
     "A record cannot be framed, authenticated or decoded safely."
 );
@@ -22,14 +22,14 @@ create_exception!(
 create_exception!(
     libfleasion.tls,
     AuthenticationError,
-    TLSRecordError,
+    TlsRecordError,
     "A record failed AEAD authentication with these keys."
 );
 
 impl From<TlsError> for PyErr {
     fn from(error: TlsError) -> Self {
         match error {
-            TlsError::Record(_) => TLSRecordError::new_err(error.to_string()),
+            TlsError::Record(_) => TlsRecordError::new_err(error.to_string()),
             TlsError::Authentication => AuthenticationError::new_err(error.to_string()),
             TlsError::Invalid(message) => PyValueError::new_err(message),
         }
@@ -55,8 +55,8 @@ fn py_expand_label(
     )
 }
 
-/// The client and server write keys, then their 4-byte fixed write IVs, from
-/// a 48-byte master secret and the two 32-byte hello randoms
+/// Both sides' write keys and fixed write IVs, from a 48-byte master secret
+/// and the two 32-byte hello randoms
 #[pyfunction]
 #[pyo3(name = "derive_tls12_keys")]
 fn py_derive_tls12_keys(
@@ -66,6 +66,29 @@ fn py_derive_tls12_keys(
     server_random: &[u8],
 ) -> Result<Tls12Keys, TlsError> {
     super::derive_tls12_keys(master, cipher, client_random, server_random)
+}
+
+#[pymethods]
+impl HandshakeMessage {
+    #[new]
+    fn py_new(kind: u8, body: &[u8]) -> Self {
+        Self {
+            kind,
+            body: body.to_vec(),
+        }
+    }
+
+    fn __getnewargs__(&self) -> (u8, &[u8]) {
+        (self.kind, &self.body)
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "HandshakeMessage(kind={}, body=<{} bytes>)",
+            self.kind,
+            self.body.len()
+        )
+    }
 }
 
 #[pymethods]
@@ -82,18 +105,74 @@ impl HandshakeMessages {
     }
 }
 
+/// The `RecordCipher` methods, the same for every cipher, so each one
+/// satisfies the `tls.RecordCipher` protocol
+macro_rules! record_cipher_methods {
+    ($cipher:ty) => {
+        #[pymethods]
+        impl $cipher {
+            /// The IANA number of the cipher suite
+            #[getter]
+            fn get_cipher(&self) -> u16 {
+                RecordCipher::cipher(self)
+            }
+
+            /// The sequence number of the next record
+            #[getter]
+            fn get_sequence(&self) -> u64 {
+                RecordCipher::sequence(self)
+            }
+
+            #[setter(sequence)]
+            fn py_set_sequence(&mut self, sequence: u64) {
+                RecordCipher::set_sequence(self, sequence);
+            }
+
+            /// Encrypt content of `content_type` into one framed record, with
+            /// `padding` zero bytes where the version allows them
+            #[pyo3(name = "encrypt", signature = (content, content_type = CONTENT_APPLICATION, padding = 0))]
+            fn py_encrypt(
+                &mut self,
+                content: &[u8],
+                content_type: u8,
+                padding: usize,
+            ) -> Result<Vec<u8>, TlsError> {
+                RecordCipher::encrypt(self, content, content_type, padding)
+            }
+
+            /// Authenticate and decrypt one framed record, then advance the
+            /// sequence number
+            #[pyo3(name = "decrypt")]
+            fn py_decrypt(&mut self, record: &[u8]) -> Result<DecryptedRecord, TlsError> {
+                RecordCipher::decrypt(self, record)
+            }
+        }
+    };
+}
+
+record_cipher_methods!(TrafficKeys);
+record_cipher_methods!(Tls12RecordCipher);
+record_cipher_methods!(Tls13RecordCipher);
+
+#[pymethods]
+impl Tls12Keys {
+    fn __repr__(&self) -> String {
+        format!(
+            "Tls12Keys(client_key=<{} bytes>, server_key=<{} bytes>, client_iv=<{} bytes>, server_iv=<{} bytes>)",
+            self.client_key.len(),
+            self.server_key.len(),
+            self.client_iv.len(),
+            self.server_iv.len(),
+        )
+    }
+}
+
 #[pymethods]
 impl TrafficKeys {
     /// Keys for a traffic secret of the cipher suite with this IANA number
     #[new]
     fn py_new(secret: &[u8], cipher: u16) -> Result<Self, TlsError> {
         Self::new(secret, cipher)
-    }
-
-    /// The IANA number of the cipher suite
-    #[getter]
-    fn get_cipher(&self) -> u16 {
-        self.cipher()
     }
 
     /// The current traffic secret, which changes on `update`
@@ -107,28 +186,6 @@ impl TrafficKeys {
     fn get_iv(&self) -> &[u8] {
         self.iv()
     }
-
-    /// The sequence number of the next record
-    #[getter]
-    fn get_sequence(&self) -> u64 {
-        self.sequence()
-    }
-
-    #[setter(sequence)]
-    fn py_set_sequence(&mut self, sequence: u64) {
-        self.set_sequence(sequence);
-    }
-
-    /// Encrypt content into one framed application data record
-    #[pyo3(name = "encrypt", signature = (content, content_type = CONTENT_APPLICATION, padding = 0))]
-    fn py_encrypt(
-        &mut self,
-        content: &[u8],
-        content_type: u8,
-        padding: usize,
-    ) -> Result<Vec<u8>, TlsError> {
-        self.encrypt(content, content_type, padding)
-    }
 }
 
 #[pymethods]
@@ -139,35 +196,6 @@ impl Tls12RecordCipher {
     #[pyo3(signature = (key, iv, cipher, *, sequence = 0))]
     fn py_new(key: &[u8], iv: &[u8], cipher: u16, sequence: u64) -> Result<Self, TlsError> {
         Self::new(key, iv, cipher, sequence)
-    }
-
-    /// The IANA number of the cipher suite
-    #[getter]
-    fn get_cipher(&self) -> u16 {
-        self.cipher()
-    }
-
-    /// The sequence number of the next record
-    #[getter]
-    fn get_sequence(&self) -> u64 {
-        self.sequence
-    }
-
-    #[setter]
-    fn set_sequence(&mut self, sequence: u64) {
-        self.sequence = sequence;
-    }
-
-    /// Encrypt one record with a fresh explicit nonce. TLS 1.2 records carry
-    /// no padding, so `padding` must be zero
-    #[pyo3(name = "encrypt", signature = (content, content_type = CONTENT_APPLICATION, padding = 0))]
-    fn py_encrypt(
-        &mut self,
-        content: &[u8],
-        content_type: u8,
-        padding: usize,
-    ) -> Result<Vec<u8>, TlsError> {
-        self.encrypt(content, content_type, padding)
     }
 }
 
@@ -180,23 +208,6 @@ impl Tls13RecordCipher {
         Self::new(traffic_secret, suite)
     }
 
-    /// The IANA number of the cipher suite
-    #[getter]
-    fn get_cipher(&self) -> u16 {
-        self.cipher()
-    }
-
-    /// The sequence number of the next record in this generation
-    #[getter]
-    fn get_sequence(&self) -> u64 {
-        self.sequence()
-    }
-
-    #[setter(sequence)]
-    fn py_set_sequence(&mut self, sequence: u64) {
-        self.set_sequence(sequence);
-    }
-
     /// How many KeyUpdates this direction has gone through
     #[getter]
     fn get_generation(&self) -> u64 {
@@ -207,18 +218,6 @@ impl Tls13RecordCipher {
     #[getter]
     fn get_failed(&self) -> bool {
         self.failed
-    }
-
-    /// Encrypt one record. Handshake and alert content must not be empty,
-    /// and an alert is exactly two bytes
-    #[pyo3(name = "encrypt_record", signature = (content, *, content_type = CONTENT_APPLICATION, padding = 0))]
-    fn py_encrypt_record(
-        &mut self,
-        content: &[u8],
-        content_type: u8,
-        padding: usize,
-    ) -> Result<Vec<u8>, TlsError> {
-        self.encrypt_record(content, content_type, padding)
     }
 
     /// Send a KeyUpdate, then move to the next generation
@@ -340,8 +339,8 @@ impl ServerHello {
 }
 
 /// A duplex TLS 1.3 application epoch whose two directions are shared
-/// `TLS13RecordCipher` objects
-#[pyclass(name = "TLS13RecordSession", module = "libfleasion.tls")]
+/// `Tls13RecordCipher` objects
+#[pyclass(name = "Tls13RecordSession", module = "libfleasion.tls")]
 pub struct PyTls13RecordSession {
     /// The receiving direction
     #[pyo3(get)]
@@ -438,8 +437,8 @@ pub mod tls {
 
     #[pymodule_export]
     use crate::tls::{
-        ClientHello, DecryptedRecord, EncryptedRecordFramer, HandshakeMessages, ServerHello,
-        Tls12RecordCipher, Tls13RecordCipher, TrafficKeys,
+        ClientHello, DecryptedRecord, EncryptedRecordFramer, HandshakeMessage, HandshakeMessages,
+        ServerHello, Tls12Keys, Tls12RecordCipher, Tls13RecordCipher, TrafficKeys,
     };
 
     #[pymodule_export]
@@ -457,11 +456,15 @@ pub mod tls {
     #[pymodule_init]
     fn init(module: &Bound<'_, PyModule>) -> PyResult<()> {
         let py = module.py();
-        module.add("TLSRecordError", py.get_type::<super::TLSRecordError>())?;
+        module.add("TlsRecordError", py.get_type::<super::TlsRecordError>())?;
         module.add(
             "AuthenticationError",
             py.get_type::<super::AuthenticationError>(),
         )?;
+
+        // The protocol is a typing construct, so it is declared in Python
+        let protocols = py.import("libfleasion._tls_protocols")?;
+        module.add("RecordCipher", protocols.getattr("RecordCipher")?)?;
         return Ok(());
     }
 }

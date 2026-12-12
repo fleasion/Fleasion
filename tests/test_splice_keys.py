@@ -5,10 +5,11 @@ from __future__ import annotations
 import asyncio
 import sys
 import threading
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 import pytest
 
-from libfleasion.keyscan import Client, Secrets
+from libfleasion.keyscan import AndroidProcess, Client, Secrets
 
 from fleasion.proxy.transport.splice_keys import KeyProvider
 from fleasion.utils.linux.client_keys import LinuxClientKey
@@ -72,8 +73,8 @@ def test_linux_splice_key_provider_scans_only_the_configured_client(
         lambda: calls.append(('find-sober', None)) or 222,
     )
     monkeypatch.setattr(
-        keys, 'find_android_community_pid',
-        lambda client=None: calls.append(('find-community', client)) or (333, Client.MOCKTAIL),
+        keys, 'find_android_community_process',
+        lambda client=None: calls.append(('find-community', client)) or AndroidProcess(333, Client.MOCKTAIL),
     )
     monkeypatch.setattr(
         keys, 'scan_rosemary',
@@ -81,7 +82,9 @@ def test_linux_splice_key_provider_scans_only_the_configured_client(
     )
     monkeypatch.setattr(
         keys, 'scan_sober',
-        lambda pid, **_kwargs: (calls.append(('scan-sober', pid)) or {b'sober': Secrets({})}, None),
+        lambda pid, **_kwargs: SimpleNamespace(
+            secrets=calls.append(('scan-sober', pid)) or {b'sober': Secrets({})}, skipped=None
+        ),
     )
     monkeypatch.setattr(
         keys, 'scan_android',
@@ -100,7 +103,7 @@ def test_linux_splice_key_provider_scans_only_the_configured_client(
         provider.clear()
 
     calls.clear()
-    monkeypatch.setattr(keys, 'find_android_community_pid', lambda _client: None)
+    monkeypatch.setattr(keys, 'find_android_community_process', lambda _client: None)
     assert KeyProvider(linux_client_key=LinuxClientKey.MOCKTAIL)._read(b'\xaa' * 32) == {}
     assert calls == []
 

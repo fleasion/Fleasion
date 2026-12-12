@@ -5,7 +5,7 @@
 //! ```
 //! use libfleasion::csg::{self, CsgMesh};
 //!
-//! let data = csg::from_obj("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n", 5)?;
+//! let data = csg::obj_to_csgmdl("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n", 5)?;
 //! assert_eq!(csg::version(&data), Some(5));
 //! assert_eq!(CsgMesh::read(&data)?.indices, [0, 1, 2]);
 //! # Ok::<(), libfleasion::mesh::MeshError>(())
@@ -30,10 +30,10 @@ use crate::mesh::{Invalid, Mesh, Reader, Result};
 use crate::source::TextSource;
 
 pub use model::{
-    Decomposition, child_document, decompose, decompose_to, has_mesh, intermediary, replace_mesh,
-    visual_mesh,
+    Decomposition, MeshReplacement, VisualMesh, child_document, decompose, decompose_to, has_mesh,
+    mesh_intermediary, replace_mesh, visual_mesh,
 };
-pub use obj::{MATERIALS, Part, Transform, multi_obj};
+pub use obj::{MATERIALS, Part, multi_obj};
 
 /// The size of the masked header: `CSGMDL`, then a `u32` version
 /// The name a CSG mesh's OBJ object takes when its document names no
@@ -127,7 +127,7 @@ pub fn version(data: &[u8]) -> Option<u32> {
 
 /// OBJ text or an OBJ file as a CSGMDL blob of the given version. Fails if
 /// the OBJ has no faces
-pub fn from_obj<'a>(text: impl Into<TextSource<'a>>, version: u32) -> Result<Vec<u8>> {
+pub fn obj_to_csgmdl<'a>(text: impl Into<TextSource<'a>>, version: u32) -> Result<Vec<u8>> {
     let mesh = CsgMesh::from_obj(text)?;
     if mesh.indices.is_empty() {
         return Err(Invalid("OBJ produced no usable geometry"));

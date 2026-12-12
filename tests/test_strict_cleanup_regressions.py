@@ -424,7 +424,7 @@ def test_solidmodel_obj_mirrors_messages_to_ui_log(
     document = rbx.Document()
     root = document.create('PartOperationAsset')
     triangle = 'v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n'
-    root.set_property('MeshData', csg.from_obj(triangle, 5))
+    root.set_property('MeshData', csg.obj_to_csgmdl(triangle, 5))
 
     solidmodel_obj(document)
 

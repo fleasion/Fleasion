@@ -28,6 +28,7 @@ pub mod source;
 pub mod spring;
 pub mod texture;
 pub mod tls;
+pub mod transform;
 
 #[cfg(feature = "python")]
 mod python;

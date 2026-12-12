@@ -25,7 +25,7 @@ def test_obj_to_filemesh_and_back() -> None:
     assert source.faces == [[0, 1, 2]]
 
     data = source.to_v2()
-    assert data == mesh.from_obj(OBJ)
+    assert data == mesh.obj_to_mesh(OBJ)
     assert mesh.Mesh.read(data).vertices == source.vertices
     assert mesh.to_obj(gzip.compress(data)) == mesh.to_obj(data) == source.to_obj()
     assert b'vt 0.250000 0.750000' in mesh.to_obj(data)
@@ -37,14 +37,14 @@ def test_invalid_mesh_is_a_value_error() -> None:
     with pytest.raises(mesh.MeshError, match='Draco size'):
         mesh.to_obj(b'version 7.00\nCOREMESH\x02\0\0\0\x04\0\0\0\x01\0\0\0')
     with pytest.raises(mesh.MeshError, match='line 2'):
-        mesh.from_obj('v 0 1 2\nf 1 2 3')
+        mesh.obj_to_mesh('v 0 1 2\nf 1 2 3')
     with pytest.raises(mesh.MeshError):
-        mesh.export_glb(mesh.from_obj(OBJ))
+        mesh.export_glb(mesh.obj_to_mesh(OBJ))
 
 
 @pytest.mark.parametrize('version', [2, 3, 4, 5])
 def test_csg_attributes_and_intermediary(version: int) -> None:
-    data = csg.from_obj(OBJ, version)
+    data = csg.obj_to_csgmdl(OBJ, version)
     assert csg.version(data) == version
     assert csg.CsgMesh.from_obj(OBJ).encode(version) == data
     decoded = csg.CsgMesh.read(data)
@@ -69,7 +69,7 @@ def test_csg_v5_matches_the_original_writer() -> None:
         '000000feffff7fff7ffeffff7fff7ffeffff7fff7f03000000030000000001010200000000030000'
         '00'
     )
-    assert csg.from_obj(OBJ, 5) == expected
+    assert csg.obj_to_csgmdl(OBJ, 5) == expected
     assert csg.CsgMesh.read(expected).indices == [0, 1, 2]
 
 
@@ -106,7 +106,7 @@ def test_cached_csg_geometry() -> None:
 def test_geometry_lays_out_triangle_corners_for_opengl() -> None:
     import numpy as np
 
-    data = mesh.from_obj(OBJ)
+    data = mesh.obj_to_mesh(OBJ)
     geometry = mesh.Geometry.read(gzip.compress(data))
     assert geometry == mesh.Mesh.read(data).geometry()
     assert (geometry.triangle_count, geometry.vertex_count) == (1, 3)
@@ -126,14 +126,14 @@ def test_geometry_lays_out_triangle_corners_for_opengl() -> None:
     framed = np.frombuffer(geometry.normalized().positions, dtype=np.float32)
     assert np.abs(framed).max() == pytest.approx(1.0)
 
-    cuboid = mesh.Geometry.cuboid((1.0, 2.0, 3.0))
+    cuboid = mesh.Geometry.cuboid(rbx.Vector3(1.0, 2.0, 3.0))
     assert cuboid.triangle_count == 12
     with pytest.raises(mesh.MeshError):
         mesh.Geometry.read(b'not a mesh')
 
 
 def test_csg_geometry_drops_repeated_corners() -> None:
-    blob = csg.from_obj(OBJ, 5)
+    blob = csg.obj_to_csgmdl(OBJ, 5)
     surface = csg.CsgMesh.read(blob)
     geometry = surface.geometry()
     assert geometry.triangle_count == 1

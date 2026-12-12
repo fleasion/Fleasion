@@ -3,7 +3,7 @@
 
 use std::io;
 
-use super::discovery::Client;
+use super::discovery::{AndroidProcess, Client};
 use super::{
     AndroidScanner, RosemaryScanner, SecretMap, SoberScan, SoberScanner, StopToken, Target,
     WindowsScanner,
@@ -69,7 +69,7 @@ pub fn find_sober_pid() -> Option<u32> {
 
 /// This user's community Android player, of `client` or of any community
 /// client, with the client it runs. Never off Linux
-pub fn find_android_community_pid(client: Option<Client>) -> Option<(u32, Client)> {
+pub fn find_android_community_process(client: Option<Client>) -> Option<AndroidProcess> {
     let targets = client.map_or_else(|| Client::ALL.to_vec(), |client| vec![client]);
     #[cfg(target_os = "linux")]
     {

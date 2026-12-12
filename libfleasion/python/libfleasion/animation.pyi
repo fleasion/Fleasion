@@ -10,10 +10,10 @@ converter can write its result to an ``out`` path instead of returning it.
 
 from collections.abc import Mapping
 from enum import Enum
-from os import PathLike
 from typing import final, overload
 
 from . import rbx
+from ._types import Path as _Path, Source as _Source
 
 __all__ = [
     'AnimationError',
@@ -27,10 +27,6 @@ __all__ = [
     'to_curves',
     'to_keyframes',
 ]
-
-type _Path = str | PathLike[str]
-
-type _Source = bytes | bytearray | PathLike[str]
 
 class AnimationError(ValueError):
     """An animation could not be read or converted."""
@@ -70,7 +66,7 @@ class RigPart:
     def name(self) -> str:
         """The part's name, which the animation's poses use."""
     @property
-    def size(self) -> list[float]:
+    def size(self) -> rbx.Vector3:
         """The part's size in studs."""
     def __eq__(self, other: object, /) -> bool: ...
 

@@ -9,24 +9,23 @@ its result to an ``out`` path instead of returning it.
 """
 
 from collections.abc import Sequence
-from os import PathLike
 from typing import ClassVar, Self, final, overload
 
 from . import mesh, rbx
-
-type _Path = str | PathLike[str]
-type _Text = str | bytes | bytearray | PathLike[str]
+from ._types import Path as _Path, Text as _Text
 
 __all__ = [
     'CsgMesh',
     'CsgVertex',
     'Decomposition',
+    'MeshReplacement',
+    'VisualMesh',
     'child_document',
     'decompose',
     'decompose_to',
-    'from_obj',
     'has_mesh',
-    'intermediary',
+    'mesh_intermediary',
+    'obj_to_csgmdl',
     'replace_mesh',
     'version',
     'visual_mesh',
@@ -48,6 +47,35 @@ class Decomposition:
     @property
     def mtl(self) -> bytes:
         """The material library: a solid grey union, with negative operations in translucent red."""
+
+@final
+class VisualMesh:
+    """A SolidModel's visible surface, from `visual_mesh`, with the name to export it under."""
+
+    @property
+    def name(self) -> str:
+        """The name of the model's first named root, or ``CSGMesh`` if no root has a name."""
+    @property
+    def mesh(self) -> CsgMesh:
+        """The surface, without the faces Roblox hides. One shared object, not a copy."""
+
+@final
+class MeshReplacement:
+    """What `replace_mesh` changed.
+
+    Compares equal to another replacement with the same values. Not hashable.
+    """
+
+    __hash__: ClassVar[None]  # pyright: ignore[reportIncompatibleMethodOverride]
+
+    def __new__(cls, roots: int, version: int) -> Self: ...
+    @property
+    def roots(self) -> int:
+        """How many root operations and unions were replaced."""
+    @property
+    def version(self) -> int:
+        """The CSGMDL version written."""
+    def __eq__(self, other: object, /) -> bool: ...
 
 @final
 class CsgVertex:
@@ -238,7 +266,7 @@ class CsgMesh:
     def intermediary(self, *, out: _Path) -> None: ...
 
 @overload
-def from_obj(text: _Text, version: int, *, out: None = None) -> bytes:
+def obj_to_csgmdl(text: _Text, version: int, *, out: None = None) -> bytes:
     """Convert OBJ text or an OBJ file to a masked CSGMDL blob of the given version.
 
     With `out`, the blob is written there, creating missing directories, and
@@ -251,7 +279,7 @@ def from_obj(text: _Text, version: int, *, out: None = None) -> bytes:
     """
 
 @overload
-def from_obj(text: _Text, version: int, *, out: _Path) -> None: ...
+def obj_to_csgmdl(text: _Text, version: int, *, out: _Path) -> None: ...
 def child_document(document: rbx.Document, *, fill_missing: bool = False) -> rbx.Document | None:
     """Read the embedded document in a SolidModel's `ChildData`.
 
@@ -268,13 +296,8 @@ def child_document(document: rbx.Document, *, fill_missing: bool = False) -> rbx
         The operations the union was built from, or None if it has none.
     """
 
-def visual_mesh(document: rbx.Document) -> tuple[str, CsgMesh]:
-    """Read the visible surface of a SolidModel.
-
-    Returns
-    -------
-    tuple[str, CsgMesh]
-        The name of the first named root, or ``CSGMesh``, and the surface.
+def visual_mesh(document: rbx.Document) -> VisualMesh:
+    """Read the visible surface of a SolidModel, named after its first named root.
 
     Raises
     ------
@@ -333,7 +356,9 @@ def decompose_to(document: rbx.Document, path: _Path) -> bool:
     """
 
 @overload
-def intermediary(document: rbx.Document, *, roots_only: bool = True, out: None = None) -> bytes:
+def mesh_intermediary(
+    document: rbx.Document, *, roots_only: bool = True, out: None = None
+) -> bytes:
     """Write the CSG mesh of the first operation or union as OBJ to edit and import again.
 
     Parameters
@@ -359,13 +384,13 @@ def intermediary(document: rbx.Document, *, roots_only: bool = True, out: None =
     """
 
 @overload
-def intermediary(document: rbx.Document, *, roots_only: bool = True, out: _Path) -> None: ...
+def mesh_intermediary(document: rbx.Document, *, roots_only: bool = True, out: _Path) -> None: ...
 def has_mesh(document: rbx.Document) -> bool:
     """Whether any root operation or union has a CSG mesh of a version this module reads."""
 
 def replace_mesh(
     document: rbx.Document, text: _Text, *, version: int | None = None
-) -> tuple[int, int]:
+) -> MeshReplacement:
     """Replace the geometry of every root operation and union with OBJ text or an OBJ file.
 
     Their color is reset to white so the OBJ's vertex colors show. On
@@ -382,7 +407,7 @@ def replace_mesh(
 
     Returns
     -------
-    tuple[int, int]
+    MeshReplacement
         How many roots changed, and the version written.
 
     Raises

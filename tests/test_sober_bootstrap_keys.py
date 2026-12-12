@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -221,10 +222,10 @@ def test_native_keylog_splice_provider_reads_bootstrap_and_android_sources(
     calls: list[tuple[str, object]] = []
     monkeypatch.setattr(splice_keys, 'find_sober_pid', lambda: calls.append(('find', None)) or 23)
 
-    def read_android(pid: int, **kwargs: object) -> tuple[dict[bytes, Secrets], None]:
+    def read_android(pid: int, **kwargs: object) -> SimpleNamespace:
         calls.append(('scan', pid))
         assert kwargs['client_random'] == android
-        return {android: Secrets({label: bytes.fromhex('d4' * 32)})}, None
+        return SimpleNamespace(secrets={android: Secrets({label: bytes.fromhex('d4' * 32)})}, skipped=None)
 
     monkeypatch.setattr(splice_keys, 'scan_sober', read_android)
     provider = KeyProvider(linux_client_key=LinuxClientKey.SOBER, sober_native_keylog=path)

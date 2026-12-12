@@ -7,7 +7,7 @@ from PIL import Image
 
 from fleasion.cache import conversions
 from libfleasion import texture
-from libfleasion.texture import MipmapMode, TextureMap
+from libfleasion.texture import MipChain, MipmapMode, TextureMap
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -42,13 +42,13 @@ def test_images_get_full_mips_cached_by_mode(tmp_path: Path) -> None:
     assert color_path != linear_path
     assert conversions.texture_ktx2(image_path, MipmapMode.COLOR) == color_path
 
-    color = texture.read_rgba8_ktx2_levels(color_path)
-    linear = texture.read_rgba8_ktx2_levels(linear_path)
+    color = MipChain.read(color_path)
+    linear = MipChain.read(linear_path)
     assert color is not None
     assert linear is not None
 
-    color_levels, width, height = color
-    linear_levels, linear_width, linear_height = linear
+    color_levels, width, height = color.levels, color.width, color.height
+    linear_levels, linear_width, linear_height = linear.levels, linear.width, linear.height
     assert (width, height) == (4, 4)
     assert (linear_width, linear_height) == (4, 4)
     assert len(color_levels) == len(linear_levels) == 3
@@ -65,14 +65,14 @@ def test_an_edited_image_converts_again(tmp_path: Path) -> None:
     second = conversions.texture_ktx2(image_path, MipmapMode.COLOR)
 
     assert second != first
-    assert texture.read_rgba8_ktx2_levels(second) is not None
+    assert MipChain.read(second) is not None
 
 
 def test_ktx2_keeps_an_authored_mip_chain(tmp_path: Path) -> None:
     source = tmp_path / 'authored.ktx2'
     base = bytes(range(16))
     tail = bytes((9, 8, 7, 6))
-    source.write_bytes(texture.encode_rgba8_ktx2([base, tail], 2, 2))
+    source.write_bytes(MipChain(2, 2, [base, tail]).to_ktx2())
 
     assert conversions.texture_ktx2(source, MipmapMode.COLOR) == source
 
@@ -80,12 +80,12 @@ def test_ktx2_keeps_an_authored_mip_chain(tmp_path: Path) -> None:
 def test_single_level_ktx2_gets_its_missing_mips(tmp_path: Path) -> None:
     source = tmp_path / 'single-level.ktx2'
     base = bytes(range(16))
-    source.write_bytes(texture.encode_rgba8_ktx2([base], 2, 2))
+    source.write_bytes(MipChain(2, 2, [base]).to_ktx2())
 
-    parsed = texture.read_rgba8_ktx2_levels(conversions.texture_ktx2(source, MipmapMode.LINEAR))
+    parsed = MipChain.read(conversions.texture_ktx2(source, MipmapMode.LINEAR))
 
     assert parsed is not None
-    levels, width, height = parsed
+    levels, width, height = parsed.levels, parsed.width, parsed.height
     assert (width, height) == (2, 2)
     assert levels[0] == base
     assert len(levels) == 2
@@ -110,8 +110,8 @@ def test_orm_composites_are_cached_by_their_inputs(tmp_path: Path) -> None:
     assert composite != cleared
     assert conversions.orm_composite({TextureMap.ROUGHNESS: roughness}) == composite
 
-    parsed = texture.read_rgba8_ktx2_levels(composite)
+    parsed = MipChain.read(composite)
     assert parsed is not None
-    levels, width, height = parsed
+    levels, width, height = parsed.levels, parsed.width, parsed.height
     assert (width, height) == (texture.DEFAULT_ORM_SIZE, texture.DEFAULT_ORM_SIZE)
     assert levels[0][:4] == bytes((0, 40, 0, 128))

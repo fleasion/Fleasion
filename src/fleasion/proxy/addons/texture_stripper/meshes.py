@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 from fleasion.utils import format_count, log_buffer
 lazy from fleasion.cache import conversions
-lazy from libfleasion import csg, rbx
+lazy from libfleasion import asset, csg, rbx
 
 from .boundary import BEST_EFFORT_ERRORS, dynamic_boundary
 
@@ -21,9 +21,12 @@ def inject_obj_into_solidmodel(
     # Keep decoding, replacement and serialization inside the same fallback boundary
     with dynamic_boundary:
         doc = rbx.Document.read(bin_data)
-        count, version = csg.replace_mesh(doc, obj_path, version=3 if prefer_v3 else None)
+        replaced = csg.replace_mesh(doc, obj_path, version=3 if prefer_v3 else None)
         result = doc.to_rbxm()
-    log_buffer.log('SolidModel', f'Injected CSGMDL v{version} into {format_count(count, "root")}')
+    log_buffer.log(
+        'SolidModel',
+        f'Injected CSGMDL v{replaced.version} into {format_count(replaced.roots, "root")}',
+    )
     return result
 
 
@@ -31,7 +34,8 @@ def is_csgmdl_bin(path: Path) -> bool:
     """Check whether a binary replacement has an injectable CSG surface."""
     try:
         with dynamic_boundary:
-            return rbx.classify(path) == rbx.DocumentKind.RBXM and csg.has_mesh(
+            # The prefix check turns away other assets before the full read
+            return asset.classify(path) is asset.AssetKind.RBXM and csg.has_mesh(
                 rbx.Document.read(path)
             )
     except BEST_EFFORT_ERRORS:

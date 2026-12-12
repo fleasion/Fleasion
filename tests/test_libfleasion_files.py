@@ -46,7 +46,7 @@ def _write_each(directory: Path, data: bytes) -> list[Path]:
 def _solid_model() -> rbx.Document:
     document = rbx.Document()
     root = document.create('PartOperationAsset')
-    root.set_property('MeshData', csg.from_obj(TRIANGLE, 5))
+    root.set_property('MeshData', csg.obj_to_csgmdl(TRIANGLE, 5))
     return document
 
 
@@ -65,7 +65,7 @@ def _r6_animation() -> bytes:
 def test_meshes_are_read_from_wrapped_files(tmp_path: Path) -> None:
     obj = tmp_path / 'triangle.obj'
     obj.write_text(TRIANGLE)
-    assert mesh.from_obj(obj, out=tmp_path / 'nested' / 'triangle.mesh') is None
+    assert mesh.obj_to_mesh(obj, out=tmp_path / 'nested' / 'triangle.mesh') is None
     data = (tmp_path / 'nested' / 'triangle.mesh').read_bytes()
 
     expected = mesh.to_obj(data)
@@ -91,12 +91,12 @@ def test_documents_and_csg_meshes_are_read_from_wrapped_files(tmp_path: Path) ->
         assert csg.has_mesh(rbx.Document.read(path)), path.name
 
     document = rbx.Document.read(tmp_path / 'metadata_zstd')
-    assert csg.replace_mesh(document, obj) == (1, 5)
-    assert csg.intermediary(document, out=tmp_path / 'surface.obj') is None
-    assert (tmp_path / 'surface.obj').read_bytes() == csg.intermediary(document)
+    assert csg.replace_mesh(document, obj) == csg.MeshReplacement(1, 5)
+    assert csg.mesh_intermediary(document, out=tmp_path / 'surface.obj') is None
+    assert (tmp_path / 'surface.obj').read_bytes() == csg.mesh_intermediary(document)
     assert csg.decompose_to(document, tmp_path / 'parts.obj') is False
 
-    blob = csg.from_obj(obj, 3)
+    blob = csg.obj_to_csgmdl(obj, 3)
     assert csg.version(blob) == 3
     assert document.to_rbxmx(out=tmp_path / 'model.rbxmx') is None
     assert rbx.classify(tmp_path / 'model.rbxmx') == rbx.DocumentKind.RBXMX
@@ -118,25 +118,26 @@ def test_animations_convert_from_file_to_file(tmp_path: Path) -> None:
 
 
 def test_textures_are_read_and_written_as_files(tmp_path: Path) -> None:
-    rgba = bytes(range(16))
+    image = texture.RgbaImage(2, 2, bytes(range(16)))
     ktx = tmp_path / 'image.ktx2'
-    assert texture.rgba8_ktx2(rgba, 2, 2, out=ktx) is None
+    assert image.to_ktx2(out=ktx) is None
 
     for path in _write_each(tmp_path, ktx.read_bytes()):
-        assert texture.decode_ktx(path) == (rgba, 2, 2), path.name
-        assert texture.decode_texture_slot(path) == (rgba, 2, 2), path.name
-        levels = texture.read_rgba8_ktx2_levels(path)
-        assert levels is not None and levels[0][0] == rgba, path.name
+        assert texture.decode_image(path) == image, path.name
+        chain = texture.MipChain.read(path)
+        assert chain is not None and chain.base() == image, path.name
 
     png = tmp_path / 'image.png'
     assert texture.ktx_to_png(tmp_path / 'gzip', out=png) is None
     assert png.read_bytes()[:4] == b'\x89PNG'
-    assert texture.encode_png(rgba, 2, 2) == png.read_bytes()
+    assert image.to_png() == png.read_bytes()
+    assert image.to_png(out=tmp_path / 'again.png') is None
+    assert (tmp_path / 'again.png').read_bytes() == png.read_bytes()
 
 
 @pytest.mark.parametrize(
     'read',
-    [mesh.to_obj, mesh.Mesh.read, rbx.Document.read, animation.keyframes, texture.decode_ktx],
+    [mesh.to_obj, mesh.Mesh.read, rbx.Document.read, animation.keyframes, texture.decode_image],
 )
 def test_missing_files_raise_file_not_found(
     tmp_path: Path, read: Callable[[Path], object]
@@ -157,6 +158,6 @@ def test_checks_answer_no_for_missing_files(tmp_path: Path) -> None:
 def test_a_str_is_text_never_a_path(tmp_path: Path) -> None:
     obj = tmp_path / 'triangle.obj'
     obj.write_text(TRIANGLE)
-    assert mesh.from_obj(TRIANGLE) == mesh.from_obj(obj)
+    assert mesh.obj_to_mesh(TRIANGLE) == mesh.obj_to_mesh(obj)
     with pytest.raises(TypeError, match='not str'):
         mesh.to_obj(str(obj))  # pyright: ignore[reportArgumentType]

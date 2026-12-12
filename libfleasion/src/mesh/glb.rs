@@ -204,11 +204,11 @@ impl Buffer {
     /// Appends the inverse bind matrices and returns the joint nodes and the
     /// skin. Fails on a bind matrix with no inverse
     fn add_skeleton(&mut self, rig: &RiggedMesh) -> Result<(Vec<Value>, Value)> {
-        // glam matrices are column-major, so the row-major poses transpose
+        // A bind pose may scale, so it inverts as a general matrix
         let world: Vec<_> = rig
             .bones
             .iter()
-            .map(|bone| DMat4::from_cols_array(&bone.world_matrix).transpose())
+            .map(|bone| DMat4::from_cols_array(&bone.world_cframe.to_cols_array()))
             .collect();
         let mut inverse = Vec::with_capacity(world.len());
         for matrix in &world {

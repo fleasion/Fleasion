@@ -118,7 +118,7 @@ def blank_ktx2_path() -> str | None:
         return str(path)
     try:
         with dynamic_boundary:
-            texture.rgba8_ktx2(b'\xff' * 4, 1, 1, out=path)
+            texture.RgbaImage(1, 1, b'\xff' * 4).to_ktx2(out=path)
     except BEST_EFFORT_ERRORS as exc:
         log_buffer.log('TexPack', f'Failed to create blank placeholder KTX2: {exc}')
         return None

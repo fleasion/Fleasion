@@ -5,15 +5,15 @@ from pathlib import Path
 from PIL import Image
 
 from libfleasion import texture
-from libfleasion.texture import MipmapMode
+from libfleasion.texture import MipChain, MipmapMode, RgbaImage
 
 
 def _base_level(data: bytes) -> tuple[bytes, int, int] | None:
     """The base level, width and height of an RGBA8 KTX2 file."""
-    parsed = texture.read_rgba8_ktx2_levels(data)
+    parsed = MipChain.read(data)
     if parsed is None:
         return None
-    levels, width, height = parsed
+    levels, width, height = parsed.levels, parsed.width, parsed.height
     return levels[0], width, height
 
 
@@ -40,7 +40,7 @@ def test_rgba8_ktx2_round_trips_to_png(tmp_path: Path) -> None:
     )
     ktx_path = tmp_path / 'sample.ktx2'
 
-    ktx_path.write_bytes(texture.rgba8_ktx2(rgba, 2, 2))
+    ktx_path.write_bytes(RgbaImage(2, 2, rgba).to_ktx2())
     data = ktx_path.read_bytes()
 
     assert data[:12] == texture.KTX2_MAGIC
@@ -62,7 +62,7 @@ def test_rgba8_ktx2_writes_full_level_index_smallest_level_first(tmp_path: Path)
     rgba = bytes(range(64))
     ktx_path = tmp_path / 'mipped.ktx2'
 
-    ktx_path.write_bytes(texture.rgba8_ktx2(rgba, 4, 4, mipmap_mode=MipmapMode.LINEAR))
+    ktx_path.write_bytes(RgbaImage(4, 4, rgba).to_ktx2(mipmap_mode=MipmapMode.LINEAR))
     data = ktx_path.read_bytes()
 
     assert struct.unpack_from('<I', data, 40)[0] == 3
@@ -71,9 +71,9 @@ def test_rgba8_ktx2_writes_full_level_index_smallest_level_first(tmp_path: Path)
     assert [entry[2] for entry in entries] == [64, 16, 4]
     assert entries[2][0] < entries[1][0] < entries[0][0]
 
-    parsed = texture.read_rgba8_ktx2_levels(data)
+    parsed = MipChain.read(data)
     assert parsed is not None
-    levels, width, height = parsed
+    levels, width, height = parsed.levels, parsed.width, parsed.height
     assert (width, height) == (4, 4)
     assert [len(level) for level in levels] == [64, 16, 4]
     assert levels[0] == rgba
@@ -101,7 +101,7 @@ def test_linear_mip_generation_uses_box_average_with_nearest_even_rounding() -> 
         )
     )
 
-    levels = texture.rgba8_mip_chain(rgba, 2, 2, mipmap_mode=MipmapMode.LINEAR)
+    levels = RgbaImage(2, 2, rgba).mip_chain(mipmap_mode=MipmapMode.LINEAR).levels
 
     assert levels == [rgba, bytes((2, 0, 128, 128))]
 
@@ -128,7 +128,7 @@ def test_color_mip_generation_filters_rgb_in_gamma2_space() -> None:
         )
     )
 
-    levels = texture.rgba8_mip_chain(rgba, 2, 2, mipmap_mode=MipmapMode.COLOR)
+    levels = RgbaImage(2, 2, rgba).mip_chain(mipmap_mode=MipmapMode.COLOR).levels
 
     assert levels == [rgba, bytes((180, 180, 180, 128))]
 
@@ -155,8 +155,8 @@ def test_normal_mip_generation_bilinearly_filters_and_renormalizes_vectors() -> 
         )
     )
 
-    normal_levels = texture.rgba8_mip_chain(rgba, 2, 2, mipmap_mode=MipmapMode.NORMAL)
-    linear_levels = texture.rgba8_mip_chain(rgba, 2, 2, mipmap_mode=MipmapMode.LINEAR)
+    normal_levels = RgbaImage(2, 2, rgba).mip_chain(mipmap_mode=MipmapMode.NORMAL).levels
+    linear_levels = RgbaImage(2, 2, rgba).mip_chain(mipmap_mode=MipmapMode.LINEAR).levels
 
     assert normal_levels == [rgba, bytes((218, 218, 128, 128))]
     assert linear_levels == [rgba, bytes((192, 192, 128, 128))]
@@ -232,7 +232,7 @@ def test_normal_mips_are_resampled_directly_from_base_level() -> None:
         )
     )
 
-    levels = texture.rgba8_mip_chain(rgba, 4, 4, mipmap_mode=MipmapMode.NORMAL)
+    levels = RgbaImage(4, 4, rgba).mip_chain(mipmap_mode=MipmapMode.NORMAL).levels
 
     assert levels[-1] == bytes((168, 174, 239, 255))
 
@@ -242,9 +242,9 @@ def test_explicit_rgba8_mips_round_trip_without_regeneration(tmp_path: Path) -> 
     authored_tail = bytes((9, 8, 7, 6))
     ktx_path = tmp_path / 'authored.ktx2'
 
-    ktx_path.write_bytes(texture.encode_rgba8_ktx2([base, authored_tail], 2, 2))
+    ktx_path.write_bytes(MipChain(2, 2, [base, authored_tail]).to_ktx2())
 
-    assert texture.read_rgba8_ktx2_levels(ktx_path.read_bytes()) == ([base, authored_tail], 2, 2)
+    assert MipChain.read(ktx_path.read_bytes()) == MipChain(2, 2, [base, authored_tail])
 
 
 def test_rgba8_ktx2_convert_handles_prefixed_magic(tmp_path: Path) -> None:
@@ -262,7 +262,7 @@ def test_rgba8_ktx2_convert_handles_prefixed_magic(tmp_path: Path) -> None:
     )
     ktx_path = tmp_path / 'sample.ktx2'
 
-    ktx_path.write_bytes(texture.rgba8_ktx2(rgba, 1, 2))
+    ktx_path.write_bytes(RgbaImage(1, 2, rgba).to_ktx2())
     data = b'WRAP' + ktx_path.read_bytes()
 
     png = texture.ktx_to_png(data)

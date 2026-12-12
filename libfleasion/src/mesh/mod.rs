@@ -5,7 +5,7 @@
 //! ```
 //! use libfleasion::mesh::{self, Mesh};
 //!
-//! let v2 = mesh::from_obj("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n")?;
+//! let v2 = mesh::obj_to_mesh("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n")?;
 //! assert_eq!(Mesh::read(&v2)?.faces, [[0, 1, 2]]);
 //! # Ok::<(), libfleasion::mesh::MeshError>(())
 //! ```
@@ -140,7 +140,7 @@ pub fn to_obj<'a>(source: impl Into<Source<'a>>) -> Result<Vec<u8>> {
 }
 
 /// OBJ text or an OBJ file as a FileMesh v2, keeping vertex colors
-pub fn from_obj<'a>(text: impl Into<TextSource<'a>>) -> Result<Vec<u8>> {
+pub fn obj_to_mesh<'a>(text: impl Into<TextSource<'a>>) -> Result<Vec<u8>> {
     return Mesh::from_obj(text)?.to_v2();
 }
 

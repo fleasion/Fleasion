@@ -48,8 +48,7 @@ type _Scan = Callable[..., dict[bytes, keyscan.Secrets]]
 
 
 def _scan_sober(pid: int, **kwargs: object) -> dict[bytes, keyscan.Secrets]:
-    found, _skipped = keyscan.scan_sober(pid, **kwargs)  # pyright: ignore[reportArgumentType]
-    return found
+    return keyscan.scan_sober(pid, **kwargs).secrets  # pyright: ignore[reportArgumentType]
 
 
 _SCANNERS: list[_Scan] = [keyscan.scan_rosemary, keyscan.scan_android, _scan_sober]
@@ -156,19 +155,19 @@ def test_windows_player_is_never_found_elsewhere() -> None:
 def test_process_discovery_never_raises() -> None:
     for pid in (keyscan.find_rosemary_pid(), keyscan.find_sober_pid()):
         assert pid is None or pid > 0
-    match = keyscan.find_android_community_pid()
+    player = keyscan.find_android_community_process()
     clients = {keyscan.Client.CORDIAL, keyscan.Client.NIGHTCAP, keyscan.Client.MOCKTAIL}
-    assert match is None or match[1] in clients
+    assert player is None or (player.pid > 0 and player.client in clients)
     assert sorted(str(client) for client in clients) == ['cordial', 'mocktail', 'nightcap']
     with pytest.raises(TypeError):
-        keyscan.find_android_community_pid('sober')  # pyright: ignore[reportArgumentType]
+        keyscan.find_android_community_process('sober')  # pyright: ignore[reportArgumentType]
 
 
 @pytest.mark.skipif(sys.platform == 'linux', reason='Linux has live clients to find')
 def test_linux_clients_are_never_found_elsewhere() -> None:
     assert keyscan.find_rosemary_pid() is None
     assert keyscan.find_sober_pid() is None
-    assert keyscan.find_android_community_pid() is None
+    assert keyscan.find_android_community_process() is None
 
 
 def _assert_tls13_secrets(found: dict[bytes, keyscan.Secrets]) -> None:
@@ -191,14 +190,14 @@ def test_live_sober_player_scan() -> None:
     pid = keyscan.find_sober_pid()
     if pid is None:
         pytest.skip('Sober is not running')
-    _assert_tls13_secrets(keyscan.scan_sober(pid)[0])
+    _assert_tls13_secrets(keyscan.scan_sober(pid).secrets)
 
 
 def test_live_community_android_player_scan() -> None:
-    match = keyscan.find_android_community_pid()
-    if match is None:
+    player = keyscan.find_android_community_process()
+    if player is None:
         pytest.skip('No community Android player is running')
-    _assert_tls13_secrets(keyscan.scan_android(match[0]))
+    _assert_tls13_secrets(keyscan.scan_android(player.pid))
 
 
 def test_keylog_reads_only_well_formed_lines(tmp_path: Path) -> None:

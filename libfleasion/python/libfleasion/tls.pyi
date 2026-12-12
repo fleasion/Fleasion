@@ -6,6 +6,8 @@ Nothing here performs a handshake: `HandshakeMessages`, `ClientHello` and
 
 from typing import ClassVar, Final, Self, final
 
+from ._tls_protocols import RecordCipher as RecordCipher
+
 __all__ = [
     'MAX_CIPHERTEXT',
     'MAX_PLAINTEXT',
@@ -15,12 +17,15 @@ __all__ = [
     'ClientHello',
     'DecryptedRecord',
     'EncryptedRecordFramer',
+    'HandshakeMessage',
     'HandshakeMessages',
+    'RecordCipher',
     'ServerHello',
-    'TLS12RecordCipher',
-    'TLS13RecordCipher',
-    'TLS13RecordSession',
-    'TLSRecordError',
+    'Tls12Keys',
+    'Tls12RecordCipher',
+    'Tls13RecordCipher',
+    'Tls13RecordSession',
+    'TlsRecordError',
     'TrafficKeys',
     'derive_tls12_keys',
     'expand_label',
@@ -38,10 +43,10 @@ TLS13_SUITES: Final[tuple[int, int, int]]
 TLS12_SUITES: Final[tuple[int, int, int, int, int, int, int, int]]
 """The IANA numbers of the supported TLS 1.2 ECDHE and RSA AES-GCM cipher suites."""
 
-class TLSRecordError(ValueError):
+class TlsRecordError(ValueError):
     """A record cannot be framed, authenticated or decoded safely."""
 
-class AuthenticationError(TLSRecordError):
+class AuthenticationError(TlsRecordError):
     """A record failed AEAD authentication with these keys."""
 
 def expand_label(
@@ -75,7 +80,7 @@ def expand_label(
 
 def derive_tls12_keys(
     master: bytes, cipher: int, client_random: bytes, server_random: bytes
-) -> tuple[bytes, bytes, bytes, bytes]:
+) -> Tls12Keys:
     """Derive TLS 1.2 AES-GCM write keys from a master secret.
 
     Parameters
@@ -89,8 +94,8 @@ def derive_tls12_keys(
 
     Returns
     -------
-    tuple[bytes, bytes, bytes, bytes]
-        The client and server write keys, then their 4-byte fixed IVs.
+    Tls12Keys
+        Both sides' write keys and 4-byte fixed write IVs.
 
     Raises
     ------
@@ -99,11 +104,35 @@ def derive_tls12_keys(
     """
 
 @final
+class Tls12Keys:
+    """The write keys and fixed write IVs of both sides of a TLS 1.2 connection.
+
+    Compares equal to another set with the same values. Not hashable.
+    """
+
+    __hash__: ClassVar[None]  # pyright: ignore[reportIncompatibleMethodOverride]
+
+    @property
+    def client_key(self) -> bytes:
+        """The key the client encrypts with."""
+    @property
+    def server_key(self) -> bytes:
+        """The key the server encrypts with."""
+    @property
+    def client_iv(self) -> bytes:
+        """The client's 4-byte fixed write IV."""
+    @property
+    def server_iv(self) -> bytes:
+        """The server's 4-byte fixed write IV."""
+    def __eq__(self, other: object, /) -> bool: ...
+
+@final
 class TrafficKeys:
     """Symmetric TLS 1.3 traffic keys for one direction of a relayed connection.
 
     Lenient by design: it checks authentication and the inner content type,
     but leaves record framing and post-handshake messages to the caller.
+    Satisfies `RecordCipher`.
 
     Parameters
     ----------
@@ -133,19 +162,17 @@ class TrafficKeys:
         """The sequence number of the next record."""
     @sequence.setter
     def sequence(self, value: int) -> None: ...
-    def decrypt(self, record: bytes) -> tuple[int, bytes]:
+    def decrypt(self, record: bytes) -> DecryptedRecord:
         """Authenticate and decrypt one framed record.
 
-        Returns
-        -------
-        tuple[int, bytes]
-            The inner content type and the content without padding.
+        Post-handshake messages are left to the caller, so
+        `DecryptedRecord.key_update_requested` is always False.
 
         Raises
         ------
         AuthenticationError
             If the record fails authentication; the sequence does not advance.
-        TLSRecordError
+        TlsRecordError
             If the inner content type is invalid.
         """
     def encrypt(self, content: bytes, content_type: int = 23, padding: int = 0) -> bytes:
@@ -153,7 +180,7 @@ class TrafficKeys:
 
         Raises
         ------
-        TLSRecordError
+        TlsRecordError
             If the content and padding exceed `MAX_PLAINTEXT`, or the
             sequence number is exhausted.
         """
@@ -162,7 +189,7 @@ class TrafficKeys:
 
 @final
 class DecryptedRecord:
-    """One decrypted TLS 1.3 record.
+    """One decrypted TLS record.
 
     Compares equal to another record with the same values. Not hashable.
     """
@@ -196,7 +223,7 @@ class EncryptedRecordFramer:
 
         Raises
         ------
-        TLSRecordError
+        TlsRecordError
             If a header is malformed, which fails the framer for good.
         """
     def finish(self) -> None:
@@ -204,17 +231,17 @@ class EncryptedRecordFramer:
 
         Raises
         ------
-        TLSRecordError
+        TlsRecordError
             If a partial record is buffered.
         """
 
 @final
-class TLS13RecordCipher:
+class Tls13RecordCipher:
     """One direction of TLS 1.3 application traffic, failing closed.
 
     It tracks its own sequence numbers and KeyUpdate generations, reassembles
     NewSessionTicket messages and rejects anything else after the handshake.
-    After any error it refuses further records.
+    After any error it refuses further records. Satisfies `RecordCipher`.
 
     Parameters
     ----------
@@ -245,7 +272,7 @@ class TLS13RecordCipher:
         """The sequence number of the next record, below 2**64."""
     @sequence.setter
     def sequence(self, value: int) -> None: ...
-    def encrypt_record(self, content: bytes, *, content_type: int = 23, padding: int = 0) -> bytes:
+    def encrypt(self, content: bytes, content_type: int = 23, padding: int = 0) -> bytes:
         """Encrypt one record.
 
         Raises
@@ -253,7 +280,7 @@ class TLS13RecordCipher:
         ValueError
             If the content type is unknown, handshake or alert content is
             empty, an alert is not two bytes, or the record is too long.
-        TLSRecordError
+        TlsRecordError
             If the direction has failed or its sequence is exhausted.
         """
     def encrypt_application(self, content: bytes) -> bytes:
@@ -261,7 +288,7 @@ class TLS13RecordCipher:
 
         Empty content gives one empty record.
         """
-    def decrypt_record(self, record: bytes) -> DecryptedRecord:
+    def decrypt(self, record: bytes) -> DecryptedRecord:
         """Authenticate and decrypt one complete record.
 
         A received KeyUpdate moves this direction to its next generation.
@@ -270,7 +297,7 @@ class TLS13RecordCipher:
         ------
         AuthenticationError
             If the record fails authentication.
-        TLSRecordError
+        TlsRecordError
             If the record is malformed or the direction has failed. Either
             error fails the direction.
         """
@@ -280,7 +307,7 @@ class TLS13RecordCipher:
         """Send a KeyUpdate, then move to the next generation."""
 
 @final
-class TLS13RecordSession:
+class Tls13RecordSession:
     """A duplex TLS 1.3 application epoch with independent traffic keys.
 
     The two secrets must be opposite directions of one authenticated
@@ -297,10 +324,10 @@ class TLS13RecordSession:
 
     def __new__(cls, *, inbound_secret: bytes, outbound_secret: bytes, suite: int) -> Self: ...
     @property
-    def inbound(self) -> TLS13RecordCipher:
+    def inbound(self) -> Tls13RecordCipher:
         """The receiving direction."""
     @property
-    def outbound(self) -> TLS13RecordCipher:
+    def outbound(self) -> Tls13RecordCipher:
         """The sending direction."""
     @property
     def key_update_response_pending(self) -> bool:
@@ -319,7 +346,7 @@ class TLS13RecordSession:
 
         Raises
         ------
-        TLSRecordError
+        TlsRecordError
             On malformed or unauthenticated records, a fatal alert, or data
             after close_notify.
         """
@@ -333,11 +360,12 @@ class TLS13RecordSession:
         """Reject a truncated record or message at the end of the stream."""
 
 @final
-class TLS12RecordCipher:
+class Tls12RecordCipher:
     """One direction of TLS 1.2 AES-GCM records, with its own sequence number.
 
     Outgoing records use explicit nonces from a random starting point, so
     forwarding changed plaintext never reuses the original sender's nonces.
+    Satisfies `RecordCipher`.
 
     Parameters
     ----------
@@ -356,26 +384,23 @@ class TLS12RecordCipher:
         If the suite is unsupported or the key or IV has the wrong length.
     """
 
-    sequence: int
-    """The sequence number of the next record, below 2**64."""
-
     def __new__(cls, key: bytes, iv: bytes, cipher: int, *, sequence: int = 0) -> Self: ...
     @property
     def cipher(self) -> int:
         """The IANA number of the cipher suite."""
-    def decrypt(self, record: bytes) -> tuple[int, bytes]:
+    @property
+    def sequence(self) -> int:
+        """The sequence number of the next record, below 2**64."""
+    @sequence.setter
+    def sequence(self, value: int) -> None: ...
+    def decrypt(self, record: bytes) -> DecryptedRecord:
         """Authenticate one record and advance the sequence number.
-
-        Returns
-        -------
-        tuple[int, bytes]
-            The content type and plaintext.
 
         Raises
         ------
         AuthenticationError
             If the record fails authentication.
-        TLSRecordError
+        TlsRecordError
             If the record header or length is invalid.
         """
     def encrypt(self, content: bytes, content_type: int = 23, padding: int = 0) -> bytes:
@@ -383,10 +408,28 @@ class TLS12RecordCipher:
 
         Raises
         ------
-        TLSRecordError
+        TlsRecordError
             If `padding` is not zero, the content is too long, or the content
             type is not alert, handshake or application data.
         """
+
+@final
+class HandshakeMessage:
+    """One complete handshake message.
+
+    Compares equal to another message with the same values. Not hashable.
+    """
+
+    __hash__: ClassVar[None]  # pyright: ignore[reportIncompatibleMethodOverride]
+
+    def __new__(cls, kind: int, body: bytes) -> Self: ...
+    @property
+    def kind(self) -> int:
+        """The handshake type, such as 1 for ClientHello or 24 for KeyUpdate."""
+    @property
+    def body(self) -> bytes:
+        """The message body, without its four-byte header."""
+    def __eq__(self, other: object, /) -> bool: ...
 
 @final
 class HandshakeMessages:
@@ -396,17 +439,12 @@ class HandshakeMessages:
     @property
     def buffered_bytes(self) -> int:
         """Bytes held back until the rest of their message arrives."""
-    def feed(self, content: bytes) -> list[tuple[int, bytes]]:
+    def feed(self, content: bytes) -> list[HandshakeMessage]:
         """Add a handshake record's body and return each message it completes.
-
-        Returns
-        -------
-        list[tuple[int, bytes]]
-            Each completed message's handshake type and body.
 
         Raises
         ------
-        TLSRecordError
+        TlsRecordError
             If more than 1 MiB is buffered.
         """
 
@@ -425,7 +463,7 @@ class ClientHello:
 
         Raises
         ------
-        TLSRecordError
+        TlsRecordError
             If the body is too short for its random.
         """
     @property
@@ -451,7 +489,7 @@ class ServerHello:
 
         Raises
         ------
-        TLSRecordError
+        TlsRecordError
             If the body is too short for its random or cipher suite.
         """
     @property
