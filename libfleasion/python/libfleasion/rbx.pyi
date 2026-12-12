@@ -60,6 +60,7 @@ __all__ = [
     'Vector3',
     'Vector3int16',
     'classify',
+    'strip_prefix',
 ]
 
 class RbxError(ValueError):
@@ -996,6 +997,20 @@ class Instance:
         """Remove a property, returning whether the instance had it."""
     def destroy(self) -> None:
         """Remove the instance and its descendants from the document."""
+
+def strip_prefix(data: bytes) -> bytes:
+    """Drop whatever comes before a document's first ``<roblox`` marker.
+
+    Both formats start with it. This is for document replacements saved with
+    some other header in front, which `libfleasion.compression.strip_metadata`
+    does not know.
+
+    Returns
+    -------
+    bytes
+        The data from the marker, or from the XML declaration before it, or
+        the data itself if it has no marker or already starts with markup.
+    """
 
 def classify(source: _Source) -> DocumentKind | None:
     """Tell what kind of Roblox document some data or a file is.

@@ -7,7 +7,9 @@ use super::variant::{
     NumberSequenceKeypoint, PhysicalProperties, Ray, Rect, SecurityCapabilities, UDim, UDim2,
     UniqueId, Vector2, Vector2int16, Vector3, Vector3int16,
 };
-use super::{Document, DocumentKind, Format, RawChunk, Variant, binary, classify, decode, xml};
+use super::{
+    Document, DocumentKind, Format, RawChunk, Variant, binary, classify, decode, strip_prefix, xml,
+};
 
 /// A value of every format
 fn every_variant(target: i32) -> Vec<Variant> {
@@ -291,4 +293,21 @@ fn truncated_binary_is_an_error() {
     for cut in [10, 40, file.len() / 2, file.len() - 5] {
         assert!(binary::decode(&file[..cut]).is_err() || cut > file.len() - 20);
     }
+}
+
+#[test]
+fn prefixes_before_a_document_are_dropped() {
+    assert_eq!(
+        strip_prefix(b"metadata\n\n<roblox><Item /></roblox>"),
+        b"<roblox><Item /></roblox>"
+    );
+    assert_eq!(strip_prefix(b"junk<roblox!\x89\xff"), b"<roblox!\x89\xff");
+    assert_eq!(strip_prefix(b"<roblox></roblox>"), b"<roblox></roblox>");
+    assert_eq!(strip_prefix(b"not a document"), b"not a document");
+
+    // Markup at the start is the document's own, such as its declaration
+    let declared = b"<?xml version=\"1.0\"?><roblox></roblox>";
+    assert_eq!(strip_prefix(declared), declared);
+    let wrapped = [b"metadata\n".as_slice(), declared].concat();
+    assert_eq!(strip_prefix(&wrapped), declared);
 }

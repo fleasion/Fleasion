@@ -617,6 +617,14 @@ fn classify(py: Python<'_>, source: PySource) -> Option<DocumentKind> {
     py.detach(|| super::classify(source.as_source()))
 }
 
+/// The data from its first `<roblox` marker, which starts both formats,
+/// or from the XML declaration before it, or the data itself if it has no
+/// marker or already starts with markup
+#[pyfunction]
+fn strip_prefix(data: &[u8]) -> &[u8] {
+    super::strip_prefix(data)
+}
+
 /// Roblox documents: binary and XML models and places
 #[pymodule(submodule, module = "libfleasion")]
 pub mod rbx {
@@ -628,7 +636,7 @@ pub mod rbx {
         CustomPhysicalProperties, EnumValue, Faces, Font, NumberRange, NumberSequence,
         NumberSequenceKeypoint, PyContent, PyDocument, PyInstance, PyPhysicalProperties,
         PyProperty, Ray, Rect, SecurityCapabilities, UDim, UDim2, UniqueId, Vector2, Vector2int16,
-        Vector3, Vector3int16, classify,
+        Vector3, Vector3int16, classify, strip_prefix,
     };
 
     #[pymodule_init]

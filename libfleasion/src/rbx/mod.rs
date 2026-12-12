@@ -128,6 +128,22 @@ fn looks_like_xml(data: &[u8]) -> bool {
     return trimmed.trim_ascii_start().starts_with(b"<");
 }
 
+/// The data from its first `<roblox` marker, which starts both formats,
+/// or from the XML declaration before it, or the data itself if it has no
+/// marker or already starts with markup. For document replacements saved
+/// with some other header in front, which
+/// [`crate::compression::strip_metadata`] does not know
+pub fn strip_prefix(data: &[u8]) -> &[u8] {
+    if looks_like_xml(data) {
+        return data;
+    }
+    let Some(marker) = memchr::memmem::find(data, b"<roblox") else {
+        return data;
+    };
+    let start = memchr::memmem::rfind(&data[..marker], b"<?xml").unwrap_or(marker);
+    return &data[start..];
+}
+
 /// Read a document in either format, from data or a file
 pub fn decode<'a>(source: impl Into<Source<'a>>) -> Result<Document, RbxError> {
     let data = source.into().read()?;

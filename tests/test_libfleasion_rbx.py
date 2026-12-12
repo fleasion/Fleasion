@@ -237,3 +237,12 @@ def test_corpus_documents_round_trip() -> None:
         assert rbx.classify(asset.data) in {rbx.DocumentKind.RBXM, rbx.DocumentKind.RBXL}, asset
         checked += 1
     assert checked
+
+
+def test_strip_prefix_drops_headers_before_a_document() -> None:
+    model = rbx.Document()
+    model.create('Model')
+    for document in (model.to_rbxm(), model.to_rbxmx()):
+        assert rbx.strip_prefix(b'metadata\n\n' + document) == document
+        assert rbx.strip_prefix(document) == document
+    assert rbx.strip_prefix(b'not a document') == b'not a document'

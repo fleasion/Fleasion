@@ -11,7 +11,7 @@ import struct
 from pathlib import Path
 
 lazy from fleasion.cache import conversions
-lazy from libfleasion import compression
+lazy from libfleasion import compression, rbx
 
 from .responses import local_response
 
@@ -64,13 +64,29 @@ def _served_path(local_path: str) -> Path:
         return path
 
 
+_DOCUMENT_SUFFIXES = frozenset({'', '.bin'})
+"""Replacement file suffixes that may be a Roblox document behind some other header."""
+
+
+def _payload(path: Path, content: bytes) -> bytes:
+    """Return what a replacement serves: its payload after any CDN metadata header.
+
+    A ``.bin`` or extensionless file may also be a Roblox document saved
+    behind a header ``strip_metadata`` does not know, which is dropped too.
+    """
+    content = compression.strip_metadata(content)
+    if path.suffix.lower() in _DOCUMENT_SUFFIXES:
+        content = rbx.strip_prefix(content)
+    return content
+
+
 def read_local_bytes(local_path: str) -> bytes:
     """Read the bytes a replacement serves, for the cache scraper."""
     path = Path(local_path)
     if path.suffix.lower() == '.obj':
         with contextlib.suppress(Exception):
             path = conversions.mesh_from_obj(path)
-    return compression.strip_metadata(path) if path.exists() else b''
+    return _payload(path, path.read_bytes()) if path.exists() else b''
 
 
 #
@@ -251,7 +267,7 @@ def serve_local_file(  # ruff: ignore[too-many-return-statements]
     content = _read_bounded(path, max_bytes)
     if content is None:
         return local_response(413)
-    content = compression.strip_metadata(content)
+    content = _payload(path, content)
 
     # Slice the stripped content when a single range was requested
     status = '200 OK'
