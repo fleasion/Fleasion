@@ -319,8 +319,7 @@ import fleasion.gui
 deferred_modules = {
     'fleasion.cache.obj_viewer',
     'fleasion.cache.animation_viewer',
-    'fleasion.utils.animation.converter',
-    'fleasion.utils.animation.r15_to_r6',
+    'libfleasion.animation',
 }
 loaded = deferred_modules.intersection(sys.modules)
 assert not loaded, f'GUI import loaded deferred dependencies: {sorted(loaded)}'

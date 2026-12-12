@@ -104,13 +104,7 @@ lazy from fleasion.proxy.addons.cache_scraper import (
     CREATOR_GAME_PAGE_LIMITS,
     creator_game_base_paths,
 )
-lazy from fleasion.utils.animation import converter as anim_converter
-lazy from fleasion.utils.animation.r15_to_r6 import (
-    convert_keyframe_r6_to_r15,
-    convert_keyframe_r15_to_r6,
-    sanitize_xml,
-)
-lazy from libfleasion import mesh, rbx
+lazy from libfleasion import animation, mesh, rbx
 
 from . import asset_type_filter as _asset_type_filter
 from .asset_type_filter import CategoryFilterPopup
@@ -4233,7 +4227,7 @@ class CacheViewerTab(QWidget):
                             convert_anim_asset['id'], convert_anim_asset['type']
                         )
                         if anim_data:
-                            rig = anim_converter.detect_rig(anim_data)
+                            rig = Rig(animation.detect_rig(anim_data))
                             target_rig = Rig.R6 if rig is Rig.R15 else Rig.R15
                             target_rig_label = (
                                 tr('cache.rig.r6') if target_rig is Rig.R6 else tr('cache.rig.r15')
@@ -4323,23 +4317,6 @@ class CacheViewerTab(QWidget):
             return
 
         def _do_convert() -> None:
-            # Report a converter that fails to load separately from conversion errors
-            try:
-                from fleasion.utils.animation.converter import (  # ruff: ignore[import-outside-top-level]
-                    rbxm_to_rbxmx,
-                )
-                from fleasion.utils.animation.rig_data import (  # ruff: ignore[import-outside-top-level]
-                    R6_JOINTS,
-                    R6_PARTS,
-                    R15_JOINTS,
-                    R15_PARTS,
-                )
-            except (AttributeError, ImportError) as exc:
-                self._conversion_warning_requested.emit(
-                    tr('ui.cache.cache_viewer.failed_to_load_converter_value', value0=exc)
-                )
-                return
-
             anim_data = self.cache_manager.get_asset(asset['id'], asset['type'])
             if not anim_data:
                 self._conversion_warning_requested.emit(
@@ -4347,61 +4324,9 @@ class CacheViewerTab(QWidget):
                 )
                 return
 
-            if anim_data.startswith(b'<roblox!'):
-                try:
-                    anim_data = rbxm_to_rbxmx(anim_data)
-                except (
-                    EOFError,
-                    OSError,
-                    RuntimeError,
-                    SyntaxError,
-                    TypeError,
-                    ValueError,
-                    zlib.error,
-                ) as exc:
-                    self._conversion_warning_requested.emit(
-                        tr('ui.cache.cache_viewer.rbxm_conversion_failed_value', value0=exc)
-                    )
-                    return
-
-            def _write_converted_xml() -> None:
-                root = DefusedElementTree.fromstring(sanitize_xml(anim_data))
-                ks = root.find("Item[@class='KeyframeSequence']")
-                if ks is None:
-                    self._conversion_warning_requested.emit(
-                        tr('ui.cache.cache_viewer.no_keyframesequence_found')
-                    )
-                    return
-                keyframes = ks.findall("Item[@class='Keyframe']")
-                if not keyframes:
-                    self._conversion_warning_requested.emit(
-                        tr('ui.cache.cache_viewer.no_keyframes_found')
-                    )
-                    return
-                for keyframe in keyframes:
-                    if target is Rig.R6:
-                        convert_keyframe_r15_to_r6(
-                            keyframe, R6_PARTS, R6_JOINTS, R15_PARTS, R15_JOINTS
-                        )
-                    else:
-                        convert_keyframe_r6_to_r15(
-                            keyframe, R6_PARTS, R6_JOINTS, R15_PARTS, R15_JOINTS
-                        )
-                Path(out_str).write_bytes(
-                    DefusedElementTree.tostring(root, encoding='utf-8', xml_declaration=True)
-                )
-
             try:
-                _write_converted_xml()
-            except (
-                AttributeError,
-                ImportError,
-                OSError,
-                RuntimeError,
-                SyntaxError,
-                TypeError,
-                ValueError,
-            ) as exc:
+                Path(out_str).write_bytes(animation.convert_rig(anim_data, target))
+            except (animation.AnimationError, OSError) as exc:
                 self._conversion_warning_requested.emit(
                     tr('ui.cache.cache_viewer.conversion_failed_value', value0=exc)
                 )

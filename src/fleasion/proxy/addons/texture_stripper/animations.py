@@ -9,7 +9,6 @@ whichever matches the original Roblox asked for.
 from __future__ import annotations
 
 import hashlib
-import io
 from pathlib import Path
 from threading import Lock
 from typing import TYPE_CHECKING
@@ -17,12 +16,11 @@ from typing import TYPE_CHECKING
 from fleasion.proxy.http.local_file import strip_roblox_metadata
 from fleasion.utils import APP_CACHE_DIR, format_count, log_buffer
 from fleasion.utils.animation.rig import PLAYER_RIGS, Rig
+lazy from libfleasion import animation
 
-from . import converters
 from .boundary import BEST_EFFORT_ERRORS
 
 if TYPE_CHECKING:
-    import xml.etree.ElementTree as ET
     from collections.abc import Callable, Iterable
 
 
@@ -54,51 +52,17 @@ def looks_like_animation(head: bytes) -> bool:
 #
 
 
-def _keyframes(root: ET.Element, context: str) -> list[ET.Element]:
-    sequence = root.find("Item[@class='KeyframeSequence']")
-    if sequence is None:
-        msg = f'No KeyframeSequence found{context}'
-        raise ValueError(msg)
-    keyframes = sequence.findall("Item[@class='Keyframe']")
-    if not keyframes:
-        msg = f'No Keyframes found{context}'
-        raise ValueError(msg)
-    return keyframes
-
-
-def _as_keyframe_xml(data: bytes, *, binary: bool) -> bytes:
-    xml_data = converters.rbxm_to_rbxmx(data) if binary else data
-    if b'CurveAnimation' in xml_data:
-        xml_data = converters.curve_anim_to_keyframe_xml(xml_data)
-    return xml_data
-
-
 def write_rig_converted_animation(data: bytes, out_path: Path, target_rig: Rig) -> None:
     """Write ``data`` retargeted to ``target_rig`` as a KeyframeSequence."""
-    xml_data = _as_keyframe_xml(data, binary=data[:8] == b'<roblox!')
-    root = converters.parse_xml(converters.sanitize_xml(xml_data))
-    etree = converters.element_tree(root)
-    for keyframe in _keyframes(root, ''):
-        converters.convert_keyframe(keyframe, target_rig)
-    etree.write(str(out_path), encoding='utf-8', xml_declaration=True)
+    out_path.write_bytes(animation.convert_rig(data, target_rig))
 
 
 def write_curve_converted_animation(data: bytes, out_path: Path, target_rig: Rig) -> None:
-    """Write ``data`` for ``target_rig`` as a CurveAnimation.
-
-    Pipeline: source -> XML (if binary) -> KeyframeSequence (if CurveAnimation)
-    -> rig-convert if needed -> CurveAnimation
-    """
-    xml_data = _as_keyframe_xml(data, binary=data[:10].startswith(b'<roblox!\x89\xff'))
-    source_rig = converters.detect_rig(xml_data)
+    """Write ``data`` for ``target_rig`` as a CurveAnimation, retargeting it if it moves the other rig."""
+    source_rig = Rig(animation.detect_rig(data))
     if source_rig not in {Rig.UNKNOWN, target_rig}:
-        root = converters.parse_xml(converters.sanitize_xml(xml_data))
-        for keyframe in _keyframes(root, ' after curve conversion'):
-            converters.convert_keyframe(keyframe, target_rig)
-        buffer = io.BytesIO()
-        converters.element_tree(root).write(buffer, encoding='utf-8', xml_declaration=True)
-        xml_data = buffer.getvalue()
-    out_path.write_bytes(converters.keyframe_to_curve_anim(xml_data))
+        data = animation.convert_rig(data, target_rig)
+    out_path.write_bytes(animation.to_curves(data))
 
 
 #
@@ -126,7 +90,7 @@ class AnimationRigs:
                 return self._replacement_rigs[local_path]
         try:
             path = Path(local_path)
-            rig = converters.detect_rig(strip_roblox_metadata(path, path.read_bytes()))
+            rig = Rig(animation.detect_rig(strip_roblox_metadata(path, path.read_bytes())))
         except BEST_EFFORT_ERRORS:
             rig = Rig.UNKNOWN
         with self._lock:
@@ -203,7 +167,7 @@ class AnimationRigs:
             data = read_replacement_bytes(path) if path.exists() else None
             if data is None:
                 continue
-            rig = converters.detect_rig(data)
+            rig = Rig(animation.detect_rig(data))
             if rig is Rig.UNKNOWN:
                 continue
             with self._lock:

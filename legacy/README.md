@@ -21,3 +21,7 @@ libfleasion directly:
 | `cache/tools/solidmodel_converter/obj_to_mesh.py` | `libfleasion.mesh` for OBJ import and FileMesh v2 output |
 | `cache/tools/solidmodel_converter/csg_mesh.py` | `libfleasion.csg` for CSGMDL v2–v5 and OBJ export |
 | `cache/tools/solidmodel_converter/obj_to_csg.py` | `libfleasion.csg` for OBJ import and tangent generation |
+| `cache/rbxm_parser.py` | `libfleasion.animation`: `keyframes`, read through `libfleasion.rbx` |
+| `utils/animation/converter.py` | `libfleasion.animation`: `detect_rig`, `keyframes`, `to_keyframes` |
+| `utils/animation/r15_to_r6.py` | `libfleasion.animation`: `convert_rig`, `to_curves` |
+| `utils/animation/rig_data.py` | The reference rigs inside `libfleasion.animation` |

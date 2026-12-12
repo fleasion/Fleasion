@@ -17,12 +17,7 @@ lazy import requests
 from fleasion.utils import CONFIG_DIR, log_buffer
 from fleasion.utils.roblox.asset_types import ASSET_TYPES
 from fleasion.utils.roblox.auth import get_roblosecurity
-lazy from fleasion.utils.animation.converter import rbxm_to_rbxmx
-lazy from fleasion.utils.animation.r15_to_r6 import (
-    curve_anim_to_keyframe_xml,
-    keyframe_to_curve_anim,
-)
-lazy from libfleasion import mesh, rbx
+lazy from libfleasion import animation, mesh, rbx
 
 from .roblox_document import (
     export_roblox_document,
@@ -50,19 +45,6 @@ def _export_boundary[T](action: Callable[[], T], *, category: str, message: str,
 class _ExportConfig(Protocol):
     @property
     def export_naming(self) -> list[str]: ...
-
-
-def _converted_animation_bytes(data: bytes, *, curve: bool) -> bytes:
-    anim_data = gzip.decompress(data) if data.startswith(b'\x1f\x8b') else data
-    if anim_data.startswith(b'<roblox!'):
-        anim_data = rbxm_to_rbxmx(anim_data)
-
-    if curve:
-        if b'CurveAnimation' not in anim_data:
-            anim_data = keyframe_to_curve_anim(anim_data)
-    elif b'CurveAnimation' in anim_data:
-        anim_data = curve_anim_to_keyframe_xml(anim_data)
-    return anim_data
 
 
 class _CacheScraper(Protocol):
@@ -854,38 +836,14 @@ class CacheManager:
         elif export_format == 'converted_images' and asset_type == 63:
             direct_result = self._export_texturepack(data, asset_id, export_type_dir, filename)
             direct_handled = True
-        elif export_format == 'converted_rbxmx' and asset_type == 24:
+        elif export_format in {'converted_rbxmx', 'converted_rbxmx_curve'} and asset_type == 24:
             output_path = export_type_dir / f'{filename}.rbxmx'
+            curve = export_format == 'converted_rbxmx_curve'
             try:
-                anim_data = _converted_animation_bytes(data, curve=False)
-                output_path.write_bytes(anim_data)
-            except (
-                EOFError,
-                ImportError,
-                OSError,
-                RuntimeError,
-                SyntaxError,
-                TypeError,
-                ValueError,
-            ) as exc:
-                log_buffer.log('Export', f'Failed to convert animation to RBXMX: {exc}')
-            else:
-                direct_result = output_path
-                direct_handled = True
-        elif export_format == 'converted_rbxmx_curve' and asset_type == 24:
-            output_path = export_type_dir / f'{filename}.rbxmx'
-            try:
-                anim_data = _converted_animation_bytes(data, curve=True)
-                output_path.write_bytes(anim_data)
-            except (
-                EOFError,
-                ImportError,
-                OSError,
-                RuntimeError,
-                SyntaxError,
-                TypeError,
-                ValueError,
-            ) as exc:
+                output_path.write_bytes(
+                    animation.to_curves(data) if curve else animation.to_keyframes(data)
+                )
+            except (animation.AnimationError, OSError) as exc:
                 log_buffer.log('Export', f'Failed to convert animation to RBXMX: {exc}')
             else:
                 direct_result = output_path

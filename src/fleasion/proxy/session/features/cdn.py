@@ -19,7 +19,7 @@ from fleasion.proxy.roblox_hosts import CDN_HOSTS
 from fleasion.proxy.session.exchange import Verdict
 from fleasion.utils import log_buffer
 from fleasion.utils.animation.rig import Rig
-lazy from fleasion.utils.animation import converter as anim_converter
+lazy from libfleasion import animation
 
 from .base import SessionFeature
 
@@ -280,7 +280,7 @@ class CdnReplacements(SessionFeature):
         rig or the replacement cannot be converted.
         """
         stripper = self.proxy.texture_stripper
-        original_rig = anim_converter.detect_rig(original)
+        original_rig = Rig(animation.detect_rig(original))
         if original_rig not in required_rig:
             log_buffer.log(
                 'AnimConv',
@@ -291,7 +291,7 @@ class CdnReplacements(SessionFeature):
 
         # Curve animations are converted as a whole for the target rig
         replacement = Path(replacement_path)
-        if anim_converter.is_curve_animation(original):
+        if b'CurveAnimation' in original:
             target_rig = original_rig
             if original_rig is Rig.UNKNOWN:
                 target_rig = stripper.animations.detect_replacement_rig(replacement_path)
@@ -318,7 +318,7 @@ class CdnReplacements(SessionFeature):
         rig = (
             original_rig
             if original_rig is not Rig.UNKNOWN
-            else anim_converter.detect_player_rig(original)
+            else Rig(animation.detect_rig(original, strict=False))
         )
         if rig is not Rig.UNKNOWN:
             replacement_rig = stripper.animations.detect_replacement_rig(replacement_path)

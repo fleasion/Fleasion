@@ -21,7 +21,7 @@ from fleasion.proxy.http.reader import read_head
 from fleasion.app import qt_runtime as qt_runtime_module
 from fleasion.app.dialogs import proxy as dialogs_proxy_module
 from fleasion.app import elevation as elevation_module
-from fleasion.cache import cache_viewer, rbxm_parser
+from fleasion.cache import cache_viewer
 from fleasion.cache.roblox_document import classify_roblox_document
 from fleasion.cache.tools.solidmodel_converter import converter as solidmodel_converter
 from fleasion.gui import json_viewer, prejsons_dialog
@@ -150,12 +150,6 @@ def test_truncated_rbxm_preview_falls_back_to_hex() -> None:
 
     assert preview.reason is not None
     assert 'truncated RBXM' in preview.reason
-
-
-def test_invalid_lz4_chunk_returns_raw_compressed_slice() -> None:
-    data = b'ABCDEFG'
-
-    assert rbxm_parser.decompress_chunk(data, compressed_size=1, uncompressed_size=1) == b'A'
 
 
 def test_macos_helper_rejects_non_object_response_as_recoverable_failure(

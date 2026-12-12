@@ -6,24 +6,17 @@ interpolation, matching the Reference pyvista/vtk implementation.
 
 from __future__ import annotations
 
-import base64
-import binascii
 import math
-import re
-import struct
 import sys
 import time
 import traceback
 from contextlib import suppress
 from dataclasses import dataclass, field
-from itertools import pairwise
 from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict, cast, override
 
 import numpy as np
 from defusedxml import ElementTree as DefusedElementTree
-from defusedxml.common import DefusedXmlException
-from defusedxml.ElementTree import ParseError
 from OpenGL import GL
 from OpenGL.error import Error as OpenGLError
 from OpenGL.GL import glDeleteLists
@@ -53,7 +46,7 @@ from fleasion.config.values import bool_value
 from fleasion.localization import tr
 from fleasion.utils import log_buffer
 from fleasion.widgets.text import style_text
-lazy from libfleasion import rbx
+lazy from libfleasion import animation
 
 from .fps_controls import (
     KEY_BACKWARD,
@@ -71,7 +64,6 @@ from .fps_controls import (
 )
 from .gl_format import legacy_gl_format, multisampled_readback_skip_reason, set_perspective
 from .offscreen_gl_widget import OffscreenOpenGLWidget
-lazy from . import rbxm_parser as parser
 
 if TYPE_CHECKING:
     import xml.etree.ElementTree as ET
@@ -81,13 +73,9 @@ if TYPE_CHECKING:
 
     from fleasion.config.types import SettingsSource
 
-    from .rbxm_parser import RbxmInstance
-
 
 type PartRef = str
 type FloatArray = NDArray[np.float32] | NDArray[np.float64]
-type CurveSample = tuple[float, float]
-type CurveSamples = list[CurveSample]
 type Rotation3 = list[list[float]]
 type Quaternion = tuple[float, float, float, float]
 
@@ -119,204 +107,8 @@ class MeshData(TypedDict):
     faces: list[MeshFace]
 
 
-class BoneCurve(TypedDict):
-    px: CurveSamples
-    py: CurveSamples
-    pz: CurveSamples
-    rx: CurveSamples
-    ry: CurveSamples
-    rz: CurveSamples
-
-
 def _optional_screen(value: QScreen) -> QScreen | None:
     return value
-
-
-def _bone_curve_has_samples(curve: BoneCurve) -> bool:
-    return any((curve['px'], curve['py'], curve['pz'], curve['rx'], curve['ry'], curve['rz']))
-
-
-def _empty_bone_curve() -> BoneCurve:
-    return {'px': [], 'py': [], 'pz': [], 'rx': [], 'ry': [], 'rz': []}
-
-
-def _load_rbxm_curve_data(
-    anim_data: bytes,
-    decode_values: Callable[[bytes], CurveSamples],
-) -> dict[str, BoneCurve] | None:
-    """Collect bone curves from a binary CurveAnimation RBXM payload."""
-
-    def load_tree() -> rbx.Document:
-        return rbx.Document.read(anim_data)
-
-    tree = _animation_boundary(
-        load_tree,
-        message='CurveAnimation RBXM deserialize error',
-        fallback=None,
-    )
-    if tree is None:
-        return None
-
-    bone_curves: dict[str, BoneCurve] = {}
-
-    def _prop(inst: rbx.Instance, key: str) -> object:
-        for prop_name, prop_value in inst.properties.items():
-            if prop_name == key:
-                value: object = prop_value.value
-                return value
-        return None
-
-    def _values_and_times(inst: rbx.Instance) -> CurveSamples:
-        for prop_name, prop_value in inst.properties.items():
-            if prop_name != 'ValuesAndTimes':
-                continue
-            raw = prop_value.value
-            if not isinstance(raw, str | bytes) or not raw:
-                return []
-            raw_bytes = raw.encode('latin-1') if isinstance(raw, str) else bytes(raw)
-            return decode_values(raw_bytes)
-        return []
-
-    def _walk(inst: rbx.Instance) -> None:
-        if inst.class_name == 'CurveAnimation':
-            for child in inst.children:
-                _walk(child)
-            return
-        if inst.class_name != 'Folder':
-            return
-
-        name = _prop(inst, 'Name')
-        if not isinstance(name, str) or not name:
-            return
-
-        curve = _empty_bone_curve()
-        for child in inst.children:
-            child_class = child.class_name
-            if child_class == 'Folder':
-                _walk(child)
-                continue
-            if child_class not in {'Vector3Curve', 'EulerRotationCurve'}:
-                continue
-
-            for float_curve in child.children:
-                if float_curve.class_name != 'FloatCurve':
-                    continue
-                axis_value = _prop(float_curve, 'Name')
-                if not isinstance(axis_value, str):
-                    continue
-                axis = axis_value.upper()
-                values = _values_and_times(float_curve)
-                if child_class == 'Vector3Curve':
-                    if axis == 'X':
-                        curve['px'] = values
-                    elif axis == 'Y':
-                        curve['py'] = values
-                    elif axis == 'Z':
-                        curve['pz'] = values
-                elif axis == 'X':
-                    curve['rx'] = values
-                elif axis == 'Y':
-                    curve['ry'] = values
-                elif axis == 'Z':
-                    curve['rz'] = values
-
-        if _bone_curve_has_samples(curve):
-            bone_curves[name] = curve
-
-    for root_inst in tree.roots:
-        _walk(root_inst)
-    return bone_curves
-
-
-def _load_xml_curve_data(
-    anim_data: bytes,
-    decode_values: Callable[[bytes], CurveSamples],
-) -> dict[str, BoneCurve] | None:
-    """Collect bone curves from an XML CurveAnimation payload."""
-    try:
-        text = anim_data.decode('utf-8-sig', errors='replace')
-        text = re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f]', '', text)
-        root = DefusedElementTree.fromstring(text)
-    except ParseError, DefusedXmlException:
-        return None
-
-    bone_curves: dict[str, BoneCurve] = {}
-
-    def _values_and_times(float_curve: ET.Element) -> CurveSamples:
-        for binary_string in float_curve.iter('BinaryString'):
-            if binary_string.get('name') != 'ValuesAndTimes' or not binary_string.text:
-                continue
-            with suppress(binascii.Error, ValueError, struct.error):
-                return decode_values(base64.b64decode(binary_string.text.strip()))
-        for string_value in float_curve.iter('string'):
-            if string_value.get('name') != 'ValuesAndTimes' or not string_value.text:
-                continue
-            with suppress(UnicodeEncodeError, struct.error):
-                return decode_values(string_value.text.encode('latin-1'))
-        return []
-
-    def _curve_name(float_curve: ET.Element) -> str:
-        props = float_curve.find('Properties')
-        if props is None:
-            return ''
-        name_element = props.find("string[@name='Name']")
-        return (name_element.text or '').upper() if name_element is not None else ''
-
-    def _apply_curve_group(item: ET.Element, curve: BoneCurve, *, rotation: bool) -> None:
-        for float_curve in item:
-            if float_curve.get('class') != 'FloatCurve':
-                continue
-            axis = _curve_name(float_curve)
-            values = _values_and_times(float_curve)
-            if rotation:
-                if axis == 'X':
-                    curve['rx'] = values
-                elif axis == 'Y':
-                    curve['ry'] = values
-                elif axis == 'Z':
-                    curve['rz'] = values
-            elif axis == 'X':
-                curve['px'] = values
-            elif axis == 'Y':
-                curve['py'] = values
-            elif axis == 'Z':
-                curve['pz'] = values
-
-    def _walk(item: ET.Element) -> None:
-        item_class = item.get('class', '')
-        if item_class == 'CurveAnimation':
-            for child in item:
-                _walk(child)
-            return
-        if item_class != 'Folder':
-            return
-
-        props = item.find('Properties')
-        name = ''
-        if props is not None:
-            name_element = props.find("string[@name='Name']")
-            if name_element is not None:
-                name = name_element.text or ''
-        if not name:
-            return
-
-        curve = _empty_bone_curve()
-        for child in item:
-            child_class = child.get('class', '')
-            if child_class == 'Vector3Curve':
-                _apply_curve_group(child, curve, rotation=False)
-            elif child_class == 'EulerRotationCurve':
-                _apply_curve_group(child, curve, rotation=True)
-            elif child_class == 'Folder':
-                _walk(child)
-        if _bone_curve_has_samples(curve):
-            bone_curves[name] = curve
-
-    for item in root.iter('Item'):
-        if item.get('class') == 'CurveAnimation':
-            _walk(item)
-            break
-    return bone_curves
 
 
 # Math helpers
@@ -511,44 +303,6 @@ class Keyframe:
     pose_by_part_name: dict[str, FloatArray]
 
 
-def _fill_sparse_pose_tracks(keys: list[Keyframe]) -> list[Keyframe]:
-    """Interpolate poses through keyframes that do not contribute to that track.
-
-    Roblox-authored animations can contain dense facial keyframes alongside much
-    sparser body tracks.  The binary file still gives the omitted body Pose
-    objects a CFrame, but marks them with Weight=0.  Once those placeholders are
-    discarded, sample each pose independently so unrelated facial keyframes do
-    not reset body parts to the rig's bind pose.
-    """
-    if len(keys) < 2:
-        return keys
-
-    tracks: dict[str, list[tuple[int, FloatArray]]] = {}
-    for index, keyframe in enumerate(keys):
-        for name, transform in keyframe.pose_by_part_name.items():
-            tracks.setdefault(name, []).append((index, transform))
-
-    for name, samples in tracks.items():
-        first_index, first_transform = samples[0]
-        for index in range(first_index):
-            keys[index].pose_by_part_name[name] = first_transform
-
-        for (left_index, left), (right_index, right) in pairwise(samples):
-            if right_index == left_index + 1:
-                continue
-            left_time = keys[left_index].time
-            span = keys[right_index].time - left_time
-            for index in range(left_index + 1, right_index):
-                alpha = (keys[index].time - left_time) / span if span > 0 else 0.0
-                keys[index].pose_by_part_name[name] = matrix_trs_lerp(left, right, alpha)
-
-        last_index, last_transform = samples[-1]
-        for index in range(last_index + 1, len(keys)):
-            keys[index].pose_by_part_name[name] = last_transform
-
-    return keys
-
-
 # XML parsing helpers
 
 
@@ -650,271 +404,18 @@ def load_rig(rig_path: str) -> tuple[dict[str, Part], list[Motor6D]]:
     return parts, motors
 
 
-def load_animation_from_xml(anim_data: bytes) -> list[Keyframe]:
-    """Load animation from XML bytes (RBXMX format)."""
-    try:
-        text = anim_data.decode('utf-8-sig', errors='replace')
-        text = re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f]', '', text)
-        root = DefusedElementTree.fromstring(text)
-    except ParseError, DefusedXmlException:
-        return []
-
-    keys: list[Keyframe] = []
-    for item in root.iter('Item'):
-        if item.attrib.get('class') != 'Keyframe':
-            continue
-        props = item.find('Properties')
-        if props is None:
-            continue
-
-        t_elem = find_prop(props, 'float', ['Time'])
-        if t_elem is None:
-            continue
-        t = float(_text(t_elem, '0'))
-
-        poses: dict[str, FloatArray] = {}
-        for pose_item in item.iter('Item'):
-            if pose_item.attrib.get('class') != 'Pose':
-                continue
-            pprops = pose_item.find('Properties')
-            if pprops is None:
-                continue
-
-            pname = _text(find_prop(pprops, 'string', ['Name']))
-            weight = float(_text(find_prop(pprops, 'float', ['Weight']), '1'))
-            cf = find_prop(pprops, 'CoordinateFrame', ['CFrame'])
-            if cf is None:
-                cf = find_prop(pprops, 'CFrame', ['CFrame'])
-            if not pname or cf is None or weight <= 0:
-                continue
-
-            pos, r = parse_cframe(cf)
-            poses[pname] = mat_from_cframe(pos, r)
-
-        keys.append(Keyframe(t, poses))
-
-    keys.sort(key=lambda k: k.time)
-    return keys
-
-
-def _parse_rbxm_keyframes(anim_data: bytes) -> list[Keyframe]:
-    instances = parser.parse_rbxm(anim_data)
-    keyframe_instances = parser.find_by_class(instances, 'Keyframe')
-    if not keyframe_instances:
-        log_buffer.log('AnimationViewer', 'No Keyframe instances found in RBXM')
-        return []
-
-    keys: list[Keyframe] = []
-    for kf_inst in keyframe_instances:
-        time_val = kf_inst.properties.get('Time', 0.0)
-        t = float(time_val) if isinstance(time_val, (int, float)) else 0.0
-        poses: dict[str, FloatArray] = {}
-        _collect_poses(kf_inst, poses)
-        if poses:
-            keys.append(Keyframe(t, poses))
-
-    keys.sort(key=lambda keyframe: keyframe.time)
-    return keys
-
-
-def load_animation_from_rbxm(anim_data: bytes) -> list[Keyframe]:
-    """Load animation from binary RBXM format."""
-    return _animation_boundary(
-        lambda: _parse_rbxm_keyframes(anim_data),
-        message='Error parsing RBXM animation',
-        fallback=[],
-        include_traceback=True,
-    )
-
-
-def _collect_poses(instance: RbxmInstance, poses: dict[str, FloatArray]) -> None:
-    """Recursively collect Pose instances from a Keyframe."""
-    for child in instance.children:
-        if child.class_name == 'Pose':
-            name = child.properties.get('Name', '')
-            cframe = child.properties.get('CFrame')
-            weight = child.properties.get('Weight', 1.0)
-
-            if name and cframe and isinstance(weight, int | float) and weight > 0:
-                # CFrame is a dict with 'position' and 'rotation'
-                if not isinstance(cframe, dict) or not isinstance(name, str):
-                    continue
-                parsed_cframe = cframe
-                pos = parsed_cframe.get('position', (0, 0, 0))
-                rot = parsed_cframe.get('rotation', [1, 0, 0, 0, 1, 0, 0, 0, 1])
-                poses[name] = mat_from_cframe(pos, rot)
-
-            # Recursively check for nested poses
-            _collect_poses(child, poses)
-
-
-def load_curve_animation_data(anim_data: bytes) -> list[Keyframe]:
-    """Load animation keyframes from a CurveAnimation (binary RBXM or XML)."""
-    ticks = 14400.0
-
-    def _vat(raw_b: bytes) -> CurveSamples:
-        """Decode ValuesAndTimes blob → [(time_sec, value), ...]"""
-        if len(raw_b) < 8:
-            return []
-        _, n = struct.unpack_from('<II', raw_b)
-        if not n:
-            return []
-        off_t = 8 + n * 14
-        if off_t + 8 + n * 4 > len(raw_b):
-            return []
-        _, sn = struct.unpack_from('<II', raw_b, off_t)
-        out: CurveSamples = []
-        for i in range(min(n, sn)):
-            v = struct.unpack_from('<f', raw_b, 8 + i * 14 + 2)[0]
-            tk = struct.unpack_from('<I', raw_b, off_t + 8 + i * 4)[0]
-            out.append((tk / ticks, v))
-        return out
-
-    def _lerp(tv: CurveSamples, t: float) -> float:
-        if not tv:
-            return 0.0
-        if t <= tv[0][0]:
-            return tv[0][1]
-        if t >= tv[-1][0]:
-            return tv[-1][1]
-        for i in range(len(tv) - 1):
-            t0, v0 = tv[i]
-            t1, v1 = tv[i + 1]
-            if t0 <= t <= t1:
-                f = (t - t0) / (t1 - t0) if t1 > t0 else 0.0
-                return v0 + f * (v1 - v0)
-        return tv[-1][1]
-
-    def _rot(rx: float, ry: float, rz: float) -> list[float]:
-        cx, sx = math.cos(rx), math.sin(rx)
-        cy, sy = math.cos(ry), math.sin(ry)
-        cz, sz = math.cos(rz), math.sin(rz)
-        return [
-            cy * cz,
-            -cy * sz,
-            sy,
-            cx * sz + sx * sy * cz,
-            cx * cz - sx * sy * sz,
-            -sx * cy,
-            sx * sz - cx * sy * cz,
-            sx * cz + cx * sy * sz,
-            cx * cy,
-        ]
-
-    bone_curves: dict[str, BoneCurve] = {}
-
-    # Binary RBXM path
-    if anim_data.startswith(b'<roblox!'):
-        binary_curves = _load_rbxm_curve_data(anim_data, _vat)
-        if binary_curves is None:
-            return []
-        bone_curves = binary_curves
-
-    # XML path
-    else:
-        xml_curves = _load_xml_curve_data(anim_data, _vat)
-        if xml_curves is None:
-            return []
-        bone_curves = xml_curves
-
-    if not bone_curves:
-        log_buffer.log('AnimationViewer', 'CurveAnimation: no bone curves found')
-        return []
-
-    # Gather all unique time points across all bones/axes
-    times_set: set[float] = set()
-    for bc in bone_curves.values():
-        for tv in (bc['px'], bc['py'], bc['pz'], bc['rx'], bc['ry'], bc['rz']):
-            times_set.update(round(t, 6) for t, _ in tv)
-
-    if not times_set:
-        return []
-
-    all_times = sorted(times_set)
-    keyframes: list[Keyframe] = []
-    for t in all_times:
-        poses: dict[str, FloatArray] = {}
-        for name, bc in bone_curves.items():
-            px = _lerp(bc['px'], t)
-            py = _lerp(bc['py'], t)
-            pz = _lerp(bc['pz'], t)
-            rx = _lerp(bc['rx'], t)
-            ry = _lerp(bc['ry'], t)
-            rz = _lerp(bc['rz'], t)
-            poses[name] = mat_from_cframe((px, py, pz), _rot(rx, ry, rz))
-        keyframes.append(Keyframe(t, poses))
-
-    log_buffer.log(
-        'AnimationViewer',
-        f'CurveAnimation: {len(bone_curves)} bones, {len(keyframes)} keyframes',
-    )
-    return keyframes
-
-
 def load_animation_data(anim_data: bytes) -> list[Keyframe]:
-    """Load animation from either XML or binary RBXM format."""
-    # CurveAnimation has a distinct structure - try it first
-    if b'CurveAnimation' in anim_data:
-        keys = load_curve_animation_data(anim_data)
-        if keys:
-            return _fill_sparse_pose_tracks(keys)
-
-    # Strip UTF-8 BOM for format detection (Roblox Studio emits BOM-prefixed RBXMX)
-    detect = anim_data[3:] if anim_data[:3] == b'\xef\xbb\xbf' else anim_data
-
-    # Try to detect format
-    if detect.startswith(b'<roblox!'):
-        # Binary RBXM format
-        keys = load_animation_from_rbxm(anim_data)
-    elif detect.strip().startswith(b'<'):
-        # XML format
-        keys = load_animation_from_xml(anim_data)
-    else:
-        keys = load_animation_from_xml(anim_data)
-    return _fill_sparse_pose_tracks(keys)
-
-
-def load_animation_from_file(anim_path: str) -> list[Keyframe]:
-    """Load animation from XML file."""
-    tree = DefusedElementTree.parse(anim_path)
-    root = cast('ET.Element', tree.getroot())
-
-    keys: list[Keyframe] = []
-    for item in root.iter('Item'):
-        if item.attrib.get('class') != 'Keyframe':
-            continue
-        props = item.find('Properties')
-        if props is None:
-            continue
-
-        t_elem = find_prop(props, 'float', ['Time'])
-        if t_elem is None:
-            continue
-        t = float(_text(t_elem, '0'))
-
-        poses: dict[str, FloatArray] = {}
-        for pose_item in item.iter('Item'):
-            if pose_item.attrib.get('class') != 'Pose':
-                continue
-            pprops = pose_item.find('Properties')
-            if pprops is None:
-                continue
-
-            pname = _text(find_prop(pprops, 'string', ['Name']))
-            weight = float(_text(find_prop(pprops, 'float', ['Weight']), '1'))
-            cf = find_prop(pprops, 'CoordinateFrame', ['CFrame'])
-            if cf is None:
-                cf = find_prop(pprops, 'CFrame', ['CFrame'])
-            if not pname or cf is None or weight <= 0:
-                continue
-
-            pos, r = parse_cframe(cf)
-            poses[pname] = mat_from_cframe(pos, r)
-
-        keys.append(Keyframe(t, poses))
-
-    keys.sort(key=lambda k: k.time)
-    return _fill_sparse_pose_tracks(keys)
+    """Read an animation's keyframes, with each pose as a transform matrix."""
+    return [
+        Keyframe(
+            keyframe.time,
+            {
+                name: mat_from_cframe((frame[0], frame[1], frame[2]), frame[3:])
+                for name, frame in keyframe.poses.items()
+            },
+        )
+        for keyframe in animation.keyframes(anim_data)
+    ]
 
 
 def sample_keyframes(keys: list[Keyframe], t: float) -> tuple[Keyframe, Keyframe, float]:

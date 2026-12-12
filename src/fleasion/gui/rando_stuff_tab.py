@@ -15,8 +15,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, TypedDict, cast, override
 from urllib.parse import parse_qs, quote, urlencode, urlparse
 
-from defusedxml import ElementTree as DefusedElementTree
-from defusedxml.common import DefusedXmlException
 from PySide6.QtCore import QEvent, QObject, QPoint, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -42,6 +40,7 @@ lazy import requests as _requests
 
 from fleasion.localization import tr, tr_count
 from fleasion.utils import desktop as _platform_windows
+from fleasion.utils.animation.rig import Rig
 from fleasion.utils.formats.json_types import require_object_dict
 from fleasion.utils.linux.client_keys import LinuxClientKey
 from fleasion.utils.logging import log_buffer
@@ -60,14 +59,8 @@ from fleasion.widgets.spacing import PANEL_MARGINS, PANEL_PADDING
 from fleasion.widgets.tab_footer import TabFooter
 from fleasion.widgets.text import style_text
 lazy from fleasion.gui.delete_cache import ClearCacheButton
-lazy from fleasion.utils.animation import converter as anim_converter
-lazy from fleasion.utils.animation.r15_to_r6 import (
-    convert_keyframe_r6_to_r15,
-    convert_keyframe_r15_to_r6,
-    sanitize_xml,
-)
-lazy from fleasion.utils.animation.rig_data import R6_JOINTS, R6_PARTS, R15_JOINTS, R15_PARTS
 lazy from fleasion.utils.linux import desktop as platform_linux
+lazy from libfleasion import animation
 
 from .collapsible_section import CollapsibleSection
 from .proxy_gate import ProxyGate
@@ -1442,10 +1435,10 @@ class RandoStuffTab(QWidget):
         conv_row = QHBoxLayout()
         self._ac_to_r15_btn = QPushButton(tr('ui.gui.rando_stuff_tab.convert_r6_r15'))
         self._ac_to_r15_btn.setEnabled(False)
-        self._ac_to_r15_btn.clicked.connect(lambda: self._ac_convert('R15'))
+        self._ac_to_r15_btn.clicked.connect(lambda: self._ac_convert(Rig.R15))
         self._ac_to_r6_btn = QPushButton(tr('ui.gui.rando_stuff_tab.convert_r15_r6'))
         self._ac_to_r6_btn.setEnabled(False)
-        self._ac_to_r6_btn.clicked.connect(lambda: self._ac_convert('R6'))
+        self._ac_to_r6_btn.clicked.connect(lambda: self._ac_convert(Rig.R6))
         conv_row.addWidget(self._ac_to_r15_btn)
         conv_row.addWidget(self._ac_to_r6_btn)
         conv_row.addStretch()
@@ -2727,68 +2720,21 @@ class RandoStuffTab(QWidget):
             self._ac_status_lbl.setText(tr('ui.gui.rando_stuff_tab.read_error_value', value0=exc))
             return
 
-        # Detect rig from original bytes (binary parser handles .bin/.rbxm natively)
-        try:
-            rig = anim_converter.detect_rig(data)
-        except ImportError, KeyError, RuntimeError, TypeError, ValueError:
-            rig = tr('rando.rig.unknown')
-
-        # Auto-convert binary .rbxm -> .rbxmx so _ac_convert has XML to work with
-        if p.suffix.lower() == '.rbxm':
-            try:
-                data = anim_converter.rbxm_to_rbxmx(data)
-                self._ac_status_lbl.setText(tr('ui.gui.rando_stuff_tab.auto_converted_rbxm_rbxmx'))
-            except (ImportError, KeyError, RuntimeError, TypeError, ValueError) as exc:
-                self._ac_status_lbl.setText(
-                    tr('ui.gui.rando_stuff_tab.rbxm_conversion_failed_value', value0=exc)
-                )
-                return
-        else:
-            self._ac_status_lbl.setText('')
-
-        self._ac_xml_bytes = data
+        rig = Rig(animation.detect_rig(data))
+        self._ac_data = data
         self._ac_source_path = p
 
-        self._ac_rig_lbl.setText(tr('ui.gui.rando_stuff_tab.detected_rig_value', value0=rig))
+        self._ac_status_lbl.setText('')
+        rig_label = tr('rando.rig.unknown') if rig is Rig.UNKNOWN else rig
+        self._ac_rig_lbl.setText(tr('ui.gui.rando_stuff_tab.detected_rig_value', value0=rig_label))
         self._ac_file_lbl.setText(p.name)
-        self._ac_to_r6_btn.setEnabled(rig == 'R15')
-        self._ac_to_r15_btn.setEnabled(rig == 'R6')
+        self._ac_to_r6_btn.setEnabled(rig is Rig.R15)
+        self._ac_to_r15_btn.setEnabled(rig is Rig.R6)
 
-    def _convert_loaded_animation(self, target: str) -> None:
-        xml_bytes = self._ac_xml_bytes
-        if b'CurveAnimation' in xml_bytes:
-            xml_bytes = anim_converter.curve_anim_to_keyframe(xml_bytes)
+    def _convert_loaded_animation(self, target: Rig) -> None:
+        converted = animation.convert_rig(self._ac_data, target)
 
-        root = DefusedElementTree.fromstring(sanitize_xml(xml_bytes))
-        ks = root.find("Item[@class='KeyframeSequence']")
-        if ks is None:
-            self._ac_status_lbl.setText(tr('ui.gui.rando_stuff_tab.no_keyframesequence_found'))
-            return
-        keyframes = ks.findall("Item[@class='Keyframe']")
-        if not keyframes:
-            self._ac_status_lbl.setText(tr('ui.gui.rando_stuff_tab.no_keyframes_found'))
-            return
-
-        if target == 'R6':
-            for keyframe in keyframes:
-                convert_keyframe_r15_to_r6(
-                    keyframe,
-                    R6_PARTS,
-                    R6_JOINTS,
-                    R15_PARTS,
-                    R15_JOINTS,
-                )
-        else:
-            for keyframe in keyframes:
-                convert_keyframe_r6_to_r15(
-                    keyframe,
-                    R6_PARTS,
-                    R6_JOINTS,
-                    R15_PARTS,
-                    R15_JOINTS,
-                )
-
-        suffix = '_r6' if target == 'R6' else '_r15'
+        suffix = '_r6' if target is Rig.R6 else '_r15'
         default_name = self._ac_source_path.stem + suffix + '.rbxmx'
         default_dir = str(self._ac_source_path.parent)
         out_str, _ = QFileDialog.getSaveFileName(
@@ -2801,28 +2747,17 @@ class RandoStuffTab(QWidget):
             self._ac_status_lbl.setText(tr('ui.gui.rando_stuff_tab.cancelled'))
             return
         out_path = Path(out_str)
-        out_path.write_bytes(
-            DefusedElementTree.tostring(root, encoding='utf-8', xml_declaration=True)
-        )
+        out_path.write_bytes(converted)
         self._ac_status_lbl.setText(tr('ui.gui.rando_stuff_tab.saved_value', value0=out_path.name))
 
-    def _ac_convert(self, target: str) -> None:
-        if not hasattr(self, '_ac_xml_bytes'):
+    def _ac_convert(self, target: Rig) -> None:
+        if not hasattr(self, '_ac_data'):
             self._ac_status_lbl.setText(tr('ui.gui.rando_stuff_tab.no_file_loaded_2'))
             return
 
         try:
             self._convert_loaded_animation(target)
-        except (
-            DefusedXmlException,
-            DefusedElementTree.ParseError,
-            ImportError,
-            KeyError,
-            OSError,
-            RuntimeError,
-            TypeError,
-            ValueError,
-        ) as exc:
+        except (animation.AnimationError, OSError) as exc:
             self._ac_status_lbl.setText(tr('ui.gui.rando_stuff_tab.error_value', value0=exc))
 
     # Proxy interceptor hooks

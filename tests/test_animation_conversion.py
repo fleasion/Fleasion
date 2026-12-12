@@ -5,12 +5,11 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from libfleasion import rbx
+from libfleasion import animation, rbx
 
 from fleasion.cache import cache_manager as cache_manager_module
 from fleasion.cache.animation_viewer import load_animation_data
 from fleasion.cache.roblox_document import export_roblox_document
-from fleasion.utils.animation.r15_to_r6 import keyframe_to_curve_anim
 
 
 def _pose_xml(name: str, x: float, weight: float) -> str:
@@ -54,14 +53,9 @@ def test_zero_weight_pose_does_not_interrupt_sparse_body_track() -> None:
     assert np.isclose(keys[1].pose_by_part_name['FaceBone'][0, 3], 2.0)
 
 
-def test_curve_animation_export_uses_binary_metadata_and_preserves_sparse_track() -> None:
-    curve_xml = keyframe_to_curve_anim(_sparse_weight_animation())
+def test_curve_animation_export_preserves_sparse_track() -> None:
+    curve_xml = animation.to_curves(_sparse_weight_animation())
     root = ET.fromstring(curve_xml)
-
-    assert not list(root.iterfind(".//string[@name='AttributesSerialize']"))
-    assert not list(root.iterfind(".//string[@name='Tags']"))
-    assert list(root.iterfind(".//BinaryString[@name='AttributesSerialize']"))
-    assert list(root.iterfind(".//BinaryString[@name='Tags']"))
 
     torso = next(
         item

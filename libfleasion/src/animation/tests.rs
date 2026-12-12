@@ -1,0 +1,347 @@
+use std::f64::consts::FRAC_PI_2;
+
+use glam::DVec3;
+
+use super::{
+    AnimationError, CFrame, Rig, convert_rig, detect_rig, keyframes, to_curves, to_keyframes,
+};
+use crate::rbx::{self, Document, Referent, Variant};
+
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+/// A keyframe's time, a part's name and its pose there
+type PoseAt = (f64, String, CFrame);
+
+/// Adds an instance with a name and these properties
+fn add(
+    document: &mut Document,
+    class_name: &str,
+    instance_name: &str,
+    parent: Option<Referent>,
+    properties: Vec<(&str, Variant)>,
+) -> Result<Referent, Box<dyn std::error::Error>> {
+    let referent = document.insert(class_name, parent)?;
+    let instance = document.get_mut(referent).ok_or("missing instance")?;
+    instance
+        .properties
+        .insert("Name".to_owned(), Variant::String(instance_name.to_owned()));
+    for (property, value) in properties {
+        instance.properties.insert(property.to_owned(), value);
+    }
+    return Ok(referent);
+}
+
+/// A `ValuesAndTimes` payload with these keys, as ticks and values
+fn float_curve(keys: &[(u32, f32)]) -> Variant {
+    let count = keys.len() as u32;
+    let mut data = Vec::new();
+    data.extend(2u32.to_le_bytes());
+    data.extend(count.to_le_bytes());
+    for &(_, value) in keys {
+        data.extend([1, 0]);
+        data.extend(value.to_le_bytes());
+        data.extend([0; 8]);
+    }
+    data.extend(1u32.to_le_bytes());
+    data.extend(count.to_le_bytes());
+    for &(tick, _) in keys {
+        data.extend(tick.to_le_bytes());
+    }
+    return Variant::BinaryString(data);
+}
+
+/// A KeyframeSequence with a keyframe at each time, posing each part with
+/// the same transform
+fn sequence(
+    parts: &[&str],
+    times: &[f32],
+    frame: CFrame,
+) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let mut document = Document::new();
+    let sequence = add(&mut document, "KeyframeSequence", "Walk", None, vec![])?;
+    for &time in times {
+        let keyframe = add(
+            &mut document,
+            "Keyframe",
+            "Keyframe",
+            Some(sequence),
+            vec![("Time", Variant::Float32(time))],
+        )?;
+        let root = add(
+            &mut document,
+            "Pose",
+            "HumanoidRootPart",
+            Some(keyframe),
+            vec![],
+        )?;
+        for &part in parts {
+            add(
+                &mut document,
+                "Pose",
+                part,
+                Some(root),
+                vec![("CFrame", frame.into()), ("Weight", Variant::Float32(1.))],
+            )?;
+        }
+    }
+    return Ok(rbx::binary::encode(&document));
+}
+
+/// The poses of every Pose in a document, by part name and time
+fn poses(data: &[u8]) -> Result<Vec<PoseAt>, Box<dyn std::error::Error>> {
+    let document = rbx::decode(data)?;
+    let mut found = Vec::new();
+    for keyframe in document
+        .instances()
+        .filter(|instance| instance.class_name == "Keyframe")
+    {
+        let time = super::number(keyframe, "Time").unwrap_or_default();
+        for referent in document.descendants(keyframe.referent()) {
+            let pose = document.get(referent).ok_or("missing pose")?;
+            if let (true, Some(Variant::CFrame(frame))) =
+                (pose.class_name == "Pose", pose.properties.get("CFrame"))
+            {
+                found.push((time, super::name(pose).to_owned(), CFrame::from(frame)));
+            }
+        }
+    }
+    return Ok(found);
+}
+
+fn assert_close(left: &CFrame, right: &CFrame) {
+    for (a, b) in left.components().iter().zip(right.components()) {
+        assert!((a - b).abs() < 1e-4, "{left:?} != {right:?}");
+    }
+}
+
+#[test]
+fn euler_angles_round_trip_including_gimbal_lock() {
+    for angles in [
+        [0.3, -0.7, 1.1],
+        [0.4, FRAC_PI_2, 0.],
+        [-0.9, -FRAC_PI_2, 0.],
+    ] {
+        let frame = CFrame::from_euler_xyz(DVec3::ZERO, angles);
+        let rebuilt = CFrame::from_euler_xyz(DVec3::ZERO, frame.euler_xyz());
+        assert_close(&frame, &rebuilt);
+    }
+}
+
+#[test]
+fn rigs_are_detected_from_pose_names() -> TestResult {
+    let pose = CFrame::IDENTITY;
+    let r6 = sequence(&["Torso", "Left Arm"], &[0., 1.], pose)?;
+    let r15 = sequence(&["UpperTorso", "LeftUpperArm"], &[0., 1.], pose)?;
+    let tool = sequence(&["Left Arm", "Handle"], &[0., 1.], pose)?;
+    assert_eq!(detect_rig(&r6, true), Rig::R6);
+    assert_eq!(detect_rig(&r15, true), Rig::R15);
+    assert_eq!(detect_rig(&tool, true), Rig::Unknown);
+    assert_eq!(detect_rig(&tool, false), Rig::R6);
+    assert_eq!(detect_rig(b"<roblox>", true), Rig::Unknown);
+    return Ok(());
+}
+
+#[test]
+fn sparse_tracks_are_filled_between_and_beyond_their_keys() -> TestResult {
+    let mut document = Document::new();
+    let sequence = add(&mut document, "KeyframeSequence", "Walk", None, vec![])?;
+    let start = CFrame::from_components([0., 0., 0., 1., 0., 0., 0., 1., 0., 0., 0., 1.]);
+    let end = CFrame::from_components([2., 0., 0., 1., 0., 0., 0., 1., 0., 0., 0., 1.]);
+    for (time, weight, frame) in [
+        (0., 0., start),
+        (1., 1., start),
+        (2., 0., end),
+        (3., 1., end),
+    ] {
+        let keyframe = add(
+            &mut document,
+            "Keyframe",
+            "Keyframe",
+            Some(sequence),
+            vec![("Time", Variant::Float32(time))],
+        )?;
+        let properties = vec![
+            ("CFrame", frame.into()),
+            ("Weight", Variant::Float32(weight)),
+        ];
+        add(&mut document, "Pose", "Head", Some(keyframe), properties)?;
+
+        // The torso is keyed throughout, so every keyframe poses something
+        let properties = vec![("CFrame", start.into()), ("Weight", Variant::Float32(1.))];
+        add(&mut document, "Pose", "Torso", Some(keyframe), properties)?;
+    }
+
+    let keyframes = keyframes(&rbx::binary::encode(&document))?;
+    let x: Vec<f64> = keyframes
+        .iter()
+        .map(|keyframe| keyframe.poses["Head"].position.x)
+        .collect();
+    assert_eq!(x, [0., 0., 1., 2.]);
+    return Ok(());
+}
+
+#[test]
+fn curves_become_keyframes_with_each_axis_interpolated() -> TestResult {
+    let mut document = Document::new();
+    let animation = add(
+        &mut document,
+        "CurveAnimation",
+        "Wave",
+        None,
+        vec![("Loop", Variant::Bool(true))],
+    )?;
+    let root = add(
+        &mut document,
+        "Folder",
+        "HumanoidRootPart",
+        Some(animation),
+        vec![],
+    )?;
+    let head = add(&mut document, "Folder", "Head", Some(root), vec![])?;
+    let position = add(
+        &mut document,
+        "Vector3Curve",
+        "Position",
+        Some(head),
+        vec![],
+    )?;
+    let x_keys = float_curve(&[(0, 0.), (14400, 2.)]);
+    add(
+        &mut document,
+        "FloatCurve",
+        "X",
+        Some(position),
+        vec![("ValuesAndTimes", x_keys)],
+    )?;
+    let y_keys = float_curve(&[(7200, 5.)]);
+    add(
+        &mut document,
+        "FloatCurve",
+        "Y",
+        Some(position),
+        vec![("ValuesAndTimes", y_keys)],
+    )?;
+
+    // A facial control and a marker between the keys
+    let face = add(
+        &mut document,
+        "Folder",
+        "FaceControls",
+        Some(animation),
+        vec![],
+    )?;
+    let jaw_keys = float_curve(&[(0, 0.25)]);
+    add(
+        &mut document,
+        "FloatCurve",
+        "JawDrop",
+        Some(face),
+        vec![("ValuesAndTimes", jaw_keys)],
+    )?;
+    let mut markers = 1u32.to_le_bytes().to_vec();
+    markers.extend(0.25f32.to_le_bytes());
+    markers.extend(4u32.to_le_bytes());
+    markers.extend(b"step");
+    add(
+        &mut document,
+        "MarkerCurve",
+        "Footstep",
+        Some(animation),
+        vec![("Markers", Variant::BinaryString(markers))],
+    )?;
+
+    let converted = rbx::decode(&to_keyframes(&rbx::binary::encode(&document))?)?;
+    let sequence = converted.roots().next().ok_or("no sequence")?;
+    assert_eq!(sequence.class_name, "KeyframeSequence");
+    assert_eq!(sequence.properties.get("Loop"), Some(&Variant::Bool(true)));
+    assert_eq!(sequence.children().len(), 4);
+
+    // The head is posed at every key, with X and Y interpolated apart
+    let head_x: Vec<(f64, f64, f64)> = poses(&rbx::xml::encode(&converted))?
+        .into_iter()
+        .filter(|(_, part, _)| part == "Head")
+        .map(|(time, _, frame)| (time, frame.position.x, frame.position.y))
+        .collect();
+    assert_eq!(head_x, [(0., 0., 5.), (0.5, 1., 5.), (1., 2., 5.)]);
+
+    let marker = converted
+        .instances()
+        .find(|instance| instance.class_name == "KeyframeMarker")
+        .ok_or("no marker")?;
+    assert_eq!(
+        marker.properties.get("Value"),
+        Some(&Variant::String("step".to_owned()))
+    );
+    let jaw = converted
+        .instances()
+        .find(|instance| instance.class_name == "NumberPose")
+        .ok_or("no facial pose")?;
+    assert_eq!(jaw.properties.get("Value"), Some(&Variant::Float64(0.25)));
+    return Ok(());
+}
+
+#[test]
+fn keyframes_survive_a_round_trip_through_curves() -> TestResult {
+    let frame = CFrame::from_euler_xyz(DVec3::new(1., -2., 0.5), [0.2, -0.4, 0.9]);
+    let original = sequence(&["Head", "Torso"], &[0., 0.5], frame)?;
+    let round_trip = to_keyframes(&to_curves(&original)?)?;
+    let poses = poses(&round_trip)?;
+    assert_eq!(
+        poses.iter().filter(|(_, part, _)| part == "Head").count(),
+        2
+    );
+    for (_, part, pose) in poses
+        .iter()
+        .filter(|(_, part, _)| part != "HumanoidRootPart")
+    {
+        assert!(part == "Head" || part == "Torso");
+        assert_close(pose, &frame);
+    }
+    return Ok(());
+}
+
+#[test]
+fn retargeting_rebuilds_the_target_pose_tree() -> TestResult {
+    let r15 = sequence(&["UpperTorso", "LeftUpperArm"], &[0.], CFrame::IDENTITY)?;
+    let r6 = convert_rig(&r15, Rig::R6)?;
+    let names: Vec<String> = poses(&r6)?.into_iter().map(|(_, part, _)| part).collect();
+    assert_eq!(names.len(), 7);
+    assert!(
+        names
+            .iter()
+            .all(|part| super::PLAYER_PARTS.contains(&part.as_str()))
+    );
+    assert_eq!(detect_rig(&r6, true), Rig::R6);
+
+    // A rest pose stays at rest both ways
+    let r6 = sequence(&["Torso", "Left Arm"], &[0.], CFrame::IDENTITY)?;
+    let r15 = convert_rig(&r6, Rig::R15)?;
+    assert_eq!(poses(&r15)?.len(), 16);
+    for (_, _, pose) in poses(&r15)? {
+        assert_close(&pose, &CFrame::IDENTITY);
+    }
+    return Ok(());
+}
+
+#[test]
+fn documents_without_animations_are_refused() -> TestResult {
+    let mut document = Document::new();
+    add(&mut document, "Model", "Model", None, vec![])?;
+    let data = rbx::binary::encode(&document);
+    assert_eq!(to_curves(&data), Err(AnimationError::NoAnimation));
+    assert_eq!(
+        convert_rig(&data, Rig::R6),
+        Err(AnimationError::NoAnimation)
+    );
+
+    let empty = sequence(&[], &[], CFrame::IDENTITY)?;
+    assert_eq!(
+        convert_rig(&empty, Rig::R6),
+        Err(AnimationError::NoKeyframes)
+    );
+    assert_eq!(
+        convert_rig(&empty, Rig::Unknown),
+        Err(AnimationError::UnknownTarget)
+    );
+    return Ok(());
+}

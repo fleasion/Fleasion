@@ -17,6 +17,7 @@
 //! in `python/libfleasion/` calls `_native.adopt`, which swaps that file's
 //! module for the compiled one. The full conventions are in `AGENTS.md`.
 
+pub mod animation;
 pub mod compression;
 pub mod csg;
 pub mod keyscan;
@@ -34,6 +35,9 @@ mod _native {
     use pyo3::exceptions::PyImportError;
     use pyo3::prelude::*;
     use pyo3::types::PyModule;
+
+    #[pymodule_export]
+    use crate::animation::python::animation;
 
     #[pymodule_export]
     use crate::compression::python::compression;

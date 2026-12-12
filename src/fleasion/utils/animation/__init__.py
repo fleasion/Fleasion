@@ -1,1 +1,1 @@
-"""Roblox animation conversion between rigs and file formats."""
+"""The avatar rigs Roblox animations target."""
