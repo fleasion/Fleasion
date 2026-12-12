@@ -145,7 +145,6 @@ from fleasion.widgets.tab_footer import TabFooter
 from fleasion.widgets.text import style_text
 lazy from fleasion.cache.audio_player import AudioPlayerWidget
 lazy from fleasion.cache.font_viewer import FontViewerWidget
-lazy from fleasion.cache.mesh_processing import convert as convert_mesh
 lazy from fleasion.cache.obj_viewer import ObjViewerPanel
 lazy from fleasion.gui import linux_hotkeys, windows_hotkeys
 lazy from fleasion.gui.delete_cache import ClearCacheButton
@@ -167,6 +166,7 @@ lazy from fleasion.modifications.dds_to_png import tex_to_png_bytes
 lazy from fleasion.proxy.addons.custom_fflags import normalize_custom_fflags
 lazy from fleasion.proxy.addons.original_thumbnail import fetch_original_avatar_url
 lazy from fleasion.proxy.addons.profile_picture_spoofer import clean_local_path, is_remote_image_url
+lazy from libfleasion import mesh
 
 from .collapsible_section import CollapsibleSection
 from .compact_combo import CompactCellComboBox
@@ -1269,8 +1269,9 @@ class ModPreviewDialog(QDialog):
         self.setLayout(layout)
 
     def _build_mesh_preview(self, data: bytes, mode: str) -> QWidget:
-        obj_text = convert_mesh(data)
-        if not obj_text:
+        try:
+            obj_text = mesh.to_obj(data)
+        except mesh.MeshError:
             return QLabel(tr('ui.gui.modifications_tab.could_not_convert_mesh_for_preview'))
         if mode == 'mod':
             self._mod_converted_bytes = obj_text.encode()

@@ -221,22 +221,6 @@ wheels = [
 ]
 
 [[package]]
-name = "dracopy"
-version = "2.2.0"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/29/e1/e8611bc37f7e3700e09692abb11ae7a821e97da344b05a8087f99b1aef2a/dracopy-2.2.0.tar.gz", hash = "sha256:feb7b7997dab749262d0b015524efb069cc4b53044920850310878c9011b618e", size = 83311208, upload-time = "2026-10-07T20:37:29.965Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/6d/95/73e058b7ab1903f06f23f74727ec4a560eb31b9bba1253ceeb41f822e0fa/dracopy-2.2.0-cp315-cp315-macosx_10_15_x86_64.whl", hash = "sha256:3842efee57675413d81d97f3a229f180dfdf14b43cefb7d7fa3da93be08f8ff8", size = 2804973, upload-time = "2026-10-07T20:37:07.343Z" },
-    { url = "https://files.pythonhosted.org/packages/ed/cd/cbb13f7b4666ca6f46894a9e7cf33e15f76c2d1826d440115625d0402b15/dracopy-2.2.0-cp315-cp315-macosx_11_0_arm64.whl", hash = "sha256:2bb989b812c30ae6cf94e3ac9342652e0a801f22c48c353f142df2608f4b4f4e", size = 2597682, upload-time = "2026-10-07T20:37:08.634Z" },
-    { url = "https://files.pythonhosted.org/packages/40/b6/ee24e539465df7243ad5290176dc15d4b52a2d9be194801399dd054754ae/dracopy-2.2.0-cp315-cp315-manylinux_2_24_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:8607a92df66f03344c0f3522cc57705b3ec531a78d93fdb2cb8530899987f951", size = 4862696, upload-time = "2026-10-07T20:37:10.218Z" },
-    { url = "https://files.pythonhosted.org/packages/bd/a6/2c603359d4f5019c01005f2ab4d2a60eccb274c20d0e958747579f804337/dracopy-2.2.0-cp315-cp315-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:728ad0afbc3723d94b943eea1d39f11d1af6af9dcd70c7bfe38a7262aaf467f1", size = 4995712, upload-time = "2026-10-07T20:37:11.501Z" },
-    { url = "https://files.pythonhosted.org/packages/2e/bc/1a7a81cbc18efff46a88b7ea1102d2181340a62c9deffc837c2b9b610b1a/dracopy-2.2.0-cp315-cp315-musllinux_1_2_aarch64.whl", hash = "sha256:6a07eb19097f2c178bf5cf35c62540ad16d51ebc8d2994888f42d9ea487825c8", size = 5937595, upload-time = "2026-10-07T20:37:13.088Z" },
-    { url = "https://files.pythonhosted.org/packages/eb/ea/8a3b73064fe653c523492c8331a36e4c9f54db24ee4821ca1c027281d766/dracopy-2.2.0-cp315-cp315-musllinux_1_2_x86_64.whl", hash = "sha256:435478e86d73f17f195431d2bfb5aee4c5253fe4c45ca242025034e181f917fd", size = 6089586, upload-time = "2026-10-07T20:37:14.422Z" },
-    { url = "https://files.pythonhosted.org/packages/76/f6/81fc737664f734171d23d084eb5d2bce78e7c19aec6c5d4989f48e5166aa/dracopy-2.2.0-cp315-cp315-win32.whl", hash = "sha256:175ef982f86e530dc0734dbd3f49b17813ab30491c79f68655f9dc43e390c83c", size = 4610824, upload-time = "2026-10-07T20:37:17.228Z" },
-    { url = "https://files.pythonhosted.org/packages/61/5d/ce83d5285d87af273ec94439ded9b3b099d8530276991397814609741a20/dracopy-2.2.0-cp315-cp315-win_amd64.whl", hash = "sha256:bd4b87131a7f011aa16d6fae65b38ddadcc23e2a13a90bc1630a3a9a29513974", size = 5310406, upload-time = "2026-10-07T20:37:15.807Z" },
-]
-
-[[package]]
 name = "fleasion"
 version = "2.4.2b1"
 source = { editable = "." }
@@ -247,7 +231,6 @@ dependencies = [
     { name = "cryptography", version = "48.0.1", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'darwin'" },
     { name = "cryptography", version = "50.0.2", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'darwin'" },
     { name = "defusedxml" },
-    { name = "dracopy" },
     { name = "h2" },
     { name = "libfleasion" },
     { name = "numpy" },
@@ -282,7 +265,6 @@ requires-dist = [
     { name = "cryptography", marker = "sys_platform != 'darwin'", specifier = ">=50.0.2" },
     { name = "cryptography", marker = "sys_platform == 'darwin'", specifier = ">=48.0.1,<49" },
     { name = "defusedxml", specifier = ">=0.7.1" },
-    { name = "dracopy", specifier = ">=2.2.0" },
     { name = "h2", specifier = ">=4.4.1,<5" },
     { name = "libfleasion", editable = "libfleasion" },
     { name = "numpy", specifier = ">=2.5.5" },

@@ -18,7 +18,9 @@
 //! module for the compiled one. The full conventions are in `AGENTS.md`.
 
 pub mod compression;
+pub mod csg;
 pub mod keyscan;
+pub mod mesh;
 pub mod rbx;
 pub mod spring;
 pub mod texture;
@@ -37,7 +39,13 @@ mod _native {
     use crate::compression::python::compression;
 
     #[pymodule_export]
+    use crate::csg::python::csg;
+
+    #[pymodule_export]
     use crate::keyscan::python::keyscan;
+
+    #[pymodule_export]
+    use crate::mesh::python::mesh;
 
     #[pymodule_export]
     use crate::rbx::python::rbx;

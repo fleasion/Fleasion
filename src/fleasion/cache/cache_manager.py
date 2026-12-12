@@ -22,22 +22,15 @@ lazy from fleasion.utils.animation.r15_to_r6 import (
     curve_anim_to_keyframe_xml,
     keyframe_to_curve_anim,
 )
+lazy from libfleasion import mesh, rbx
 
-from . import mesh_processing
 from .roblox_document import (
     export_roblox_document,
     get_default_roblox_document_export_format,
     get_roblox_document_export_formats,
 )
-lazy from . import mesh_rig
 lazy from .tools.ktx_to_png import convert as ktx_convert
-lazy from .tools.solidmodel_converter.converter import (
-    deserialize_rbxm,
-    export_obj_from_doc,
-    get_top_level_mesh_data,
-    inject_mesh_data,
-    try_extract_child_data,
-)
+lazy from .tools.solidmodel_converter.converter import extracted_rbxmx, solidmodel_obj
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -57,18 +50,6 @@ def _export_boundary[T](action: Callable[[], T], *, category: str, message: str,
 class _ExportConfig(Protocol):
     @property
     def export_naming(self) -> list[str]: ...
-
-
-def _solidmodel_rbxmx_bytes(data: bytes) -> bytes:
-    decompressed = gzip.decompress(data) if data.startswith(b'\x1f\x8b') else data
-    doc = deserialize_rbxm(decompressed)
-    top_mesh_data = get_top_level_mesh_data(doc)
-    child_doc = try_extract_child_data(doc)
-    if child_doc is not None:
-        doc = child_doc
-        if top_mesh_data is not None:
-            inject_mesh_data(doc, top_mesh_data)
-    return doc.to_rbxmx()
 
 
 def _converted_animation_bytes(data: bytes, *, curve: bool) -> bytes:
@@ -366,7 +347,7 @@ class CacheManager:
         if asset_type not in {1, 13} and self._is_image_data(data):
             return 'Image'
 
-        if asset_type != 4 and mesh_processing.is_mesh_data(data):
+        if asset_type != 4 and mesh.is_mesh(data):
             return 'Mesh'
 
         if asset_type != 3 and self._is_audio_data(data):
@@ -698,11 +679,7 @@ class CacheManager:
         if not data:
             return formats
 
-        if (
-            effective_type == 4
-            and mesh_rig.has_embedded_rig(data)
-            and 'converted_rigged_glb' not in formats
-        ):
+        if effective_type == 4 and mesh.is_rigged(data) and 'converted_rigged_glb' not in formats:
             formats.insert(0, 'converted_rigged_glb')
 
         document_formats = get_roblox_document_export_formats(data, asset_type=asset_type)
@@ -792,18 +769,9 @@ class CacheManager:
             handled = True
         elif export_format == 'converted_rigged_glb':
             result = export_type_dir / f'{filename}.glb'
-            result.write_bytes(mesh_rig.export_glb(data))
+            result.write_bytes(mesh.export_glb(data))
             handled = True
         return handled, result
-
-    @staticmethod
-    def _export_solidmodel_obj(data: bytes, output_path: Path) -> None:
-        doc = deserialize_rbxm(data)
-        export_obj_from_doc(doc, output_path, decompose=False)
-
-    @staticmethod
-    def _export_solidmodel_rbxmx(data: bytes, output_path: Path) -> None:
-        output_path.write_bytes(_solidmodel_rbxmx_bytes(data))
 
     def _try_export_solidmodel_conversion(
         self,
@@ -812,21 +780,17 @@ class CacheManager:
         *,
         as_rbxmx: bool,
     ) -> bool:
-        label = 'RBXMX' if as_rbxmx else 'OBJ'
-
-        def export() -> bool:
+        try:
+            doc = rbx.Document.read(data)
             if as_rbxmx:
-                self._export_solidmodel_rbxmx(data, output_path)
+                output_path.write_bytes(extracted_rbxmx(doc))
             else:
-                self._export_solidmodel_obj(data, output_path)
-            return True
-
-        return _export_boundary(
-            export,
-            category='Export',
-            message=f'Failed to export SolidModel {label}',
-            fallback=False,
-        )
+                output_path.write_text(solidmodel_obj(doc), encoding='utf-8')
+        except (ImportError, OSError, RuntimeError, TypeError, ValueError) as exc:
+            label = 'RBXMX' if as_rbxmx else 'OBJ'
+            log_buffer.log('Export', f'Failed to export SolidModel {label}: {exc}')
+            return False
+        return True
 
     def _export_special_format(
         self,
@@ -842,14 +806,14 @@ class CacheManager:
         direct_result: Path | None = None
         direct_handled = False
 
-        if export_format == 'converted_obj' and mesh_processing.is_mesh_data(data):
-            with suppress(Exception):
-                mesh_data = gzip.decompress(data) if data.startswith(b'\x1f\x8b') else data
-                obj_data = mesh_processing.convert(mesh_data)
-                if obj_data:
-                    direct_result = export_type_dir / f'{filename}.obj'
-                    direct_result.write_text(obj_data, encoding='utf-8')
-                    direct_handled = True
+        if export_format == 'converted_obj' and mesh.is_mesh(data):
+            try:
+                obj_data = mesh.to_obj(data)
+                direct_result = export_type_dir / f'{filename}.obj'
+                direct_result.write_text(obj_data, encoding='utf-8')
+                direct_handled = True
+            except (mesh.MeshError, OSError) as exc:
+                log_buffer.log('Export', f'Failed to convert mesh to OBJ: {exc}')
             if not direct_handled:
                 output_path = export_type_dir / f'{filename}.mesh'
         elif export_format == 'converted_obj' and asset_type == 39:

@@ -37,8 +37,13 @@ pub use variant::{Format, Variant};
 
 /// String properties Roblox types as binary strings, kept as bytes even when
 /// their bytes are text
-pub(crate) const BINARY_STRING_PROPERTIES: [&str; 3] =
-    ["AttributesSerialize", "GuidBinaryString", "Tags"];
+pub(crate) const BINARY_STRING_PROPERTIES: [&str; 5] = [
+    "AttributesSerialize",
+    "ChildData",
+    "GuidBinaryString",
+    "MeshData",
+    "Tags",
+];
 
 /// The largest gzip-wrapped document unwrapped
 const MAX_DOCUMENT_SIZE: usize = 1 << 30;

@@ -32,6 +32,7 @@ from fleasion.utils.macos import proxy_helper as macos_proxy_helper
 from fleasion.utils.roblox import auth as roblox_auth
 from fleasion.utils.formats.json_types import as_object_dict
 from fleasion.utils.logging import log_buffer
+from libfleasion import csg, rbx
 
 
 _BAD_GZIP = b'\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xffnotdeflate' + b'\x00' * 8
@@ -432,14 +433,14 @@ def test_solidmodel_converter_mirrors_messages_to_ui_log(
         messages.append((category, message))
 
     monkeypatch.setattr(log_buffer, 'log', record_log)
-    log_message = cast(
-        'Callable[[str], None]',
-        vars(solidmodel_converter)['_log_solidmodel_message'],
-    )
+    document = rbx.Document()
+    root = document.create('PartOperationAsset')
+    triangle = 'v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n'
+    root.set_property('MeshData', 'BinaryString', csg.from_obj(triangle, 5))
 
-    log_message('converted')
+    solidmodel_converter.solidmodel_obj(document)
 
-    assert messages == [('SolidModel', 'converted')]
+    assert messages == [('SolidModel', 'Decoded CSGMDL v5: 3 vertices, 1 faces (visual)')]
 
 
 def test_prejson_rounded_pixmap_supports_pyside_memoryview() -> None:

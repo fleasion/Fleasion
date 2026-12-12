@@ -212,6 +212,8 @@ jobs:
             'fleasion.cache.obj_viewer',
             'fleasion.cache.animation_viewer',
             'libfleasion',
+            'libfleasion.csg',
+            'libfleasion.mesh',
             'libfleasion.spring',
             'soundfile',
             'sounddevice',
@@ -289,6 +291,8 @@ jobs:
           for required_module in \
             fleasion.utils.qt.diagnostics \
             libfleasion \
+            libfleasion.csg \
+            libfleasion.mesh \
             libfleasion.spring \
             soundfile \
             sounddevice \
@@ -309,10 +313,6 @@ jobs:
           done
           if ! grep -Eq "(^|[/[:space:]'])libfleasion/_native[^/[:space:]']*\.so([[:space:]']|$)" <<< "$archive_listing"; then
             echo "Linux package is missing the compiled libfleasion module." >&2
-            exit 1
-          fi
-          if ! grep -q 'DracoPy' <<< "$archive_listing"; then
-            echo "Linux package is missing the bundled DracoPy extension." >&2
             exit 1
           fi
           if grep -Eq "(^|[[:space:]'])libfontconfig\.so" <<< "$archive_listing"; then

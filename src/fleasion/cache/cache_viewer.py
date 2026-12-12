@@ -110,8 +110,9 @@ lazy from fleasion.utils.animation.r15_to_r6 import (
     convert_keyframe_r15_to_r6,
     sanitize_xml,
 )
+lazy from libfleasion import mesh, rbx
 
-from . import asset_type_filter as _asset_type_filter, mesh_processing
+from . import asset_type_filter as _asset_type_filter
 from .asset_type_filter import CategoryFilterPopup
 from .audio_player import AudioPlayerWidget
 from .cache_json_viewer import CacheJsonViewer
@@ -123,7 +124,7 @@ from .roblox_document import export_roblox_document, get_roblox_document_export_
 lazy from .animation_viewer import AnimationViewerPanel
 lazy from .obj_viewer import ObjViewerPanel
 lazy from .tools.ktx_to_png import convert as ktx_convert
-lazy from .tools.solidmodel_converter.converter import deserialize_rbxm, export_obj_from_doc
+lazy from .tools.solidmodel_converter.converter import solidmodel_obj
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Generator, Iterator, Sequence
@@ -3985,7 +3986,7 @@ class CacheViewerTab(QWidget):
         elif is_rbx_document:
             self._preview_rbxm(data, asset)
             return
-        is_mesh_payload = mesh_processing.is_mesh_data(data)
+        is_mesh_payload = mesh.is_mesh(data)
         if detected_type_name in {'Image', 'Mesh'} or is_mesh_payload or asset_type in {13, 39, 63}:
             self._show_loading()
 
@@ -4594,17 +4595,19 @@ class CacheViewerTab(QWidget):
 
     def _copy_mesh_temp(self, data: bytes, temp_dir: Path, safe_base: str) -> Path | None:
         try:
-            obj_content = mesh_processing.convert(data)
-            if not obj_content:
-                QMessageBox.warning(
-                    self,
-                    tr('ui.cache.cache_viewer.error'),
-                    tr('ui.cache.cache_viewer.failed_to_convert_mesh_to_obj'),
-                )
-                return None
-            temp_file = temp_dir / f'{safe_base}.obj'
+            obj_content = mesh.to_obj(data)
+        except mesh.MeshError:
+            QMessageBox.warning(
+                self,
+                tr('ui.cache.cache_viewer.error'),
+                tr('ui.cache.cache_viewer.failed_to_convert_mesh_to_obj'),
+            )
+            return None
+
+        temp_file = temp_dir / f'{safe_base}.obj'
+        try:
             temp_file.write_text(obj_content, encoding='utf-8')
-        except (OSError, RuntimeError, TypeError, ValueError) as exc:
+        except OSError as exc:
             QMessageBox.warning(
                 self,
                 tr('ui.cache.cache_viewer.error'),
@@ -4678,24 +4681,11 @@ class CacheViewerTab(QWidget):
             return None
         return temp_file
 
-    @staticmethod
-    def _solidmodel_obj_content(data: bytes) -> str:
-        decompressed = gzip_module.decompress(data) if data.startswith(b'\x1f\x8b') else data
-        doc = deserialize_rbxm(decompressed)
-        with tempfile.NamedTemporaryFile(suffix='.obj', delete=False) as handle:
-            temp_obj_path = Path(handle.name)
-        try:
-            export_obj_from_doc(doc, temp_obj_path, decompose=False)
-            return temp_obj_path.read_text(encoding='utf-8')
-        finally:
-            with contextlib.suppress(OSError):
-                temp_obj_path.unlink(missing_ok=True)
-
     def _copy_solidmodel_temp(self, data: bytes, temp_dir: Path, safe_base: str) -> Path | None:
         temp_file = temp_dir / f'{safe_base}.obj'
 
         def copy_temp() -> Path:
-            obj_content = self._solidmodel_obj_content(data)
+            obj_content = solidmodel_obj(rbx.Document.read(data))
             temp_file.write_text(obj_content, encoding='utf-8')
             return temp_file
 
@@ -4761,7 +4751,7 @@ class CacheViewerTab(QWidget):
         *,
         detected_type_name: str | None = None,
     ) -> Path | None:
-        if detected_type_name == 'Mesh' or mesh_processing.is_mesh_data(data):
+        if detected_type_name == 'Mesh' or mesh.is_mesh(data):
             temp_file = self._copy_mesh_temp(data, temp_dir, safe_base)
         elif detected_type_name == 'Image' or asset_type in {1, 13}:
             temp_file = self._copy_image_temp(data, temp_dir, safe_base)

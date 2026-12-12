@@ -14,12 +14,6 @@ lazy from defusedxml.ElementTree import fromstring as defused_fromstring
 from fleasion.utils.animation.rig import Rig
 lazy from fleasion.cache.tools import orm_compositor, rgba_ktx2
 lazy from fleasion.cache.tools.image_to_ktx2 import converter as image_to_ktx2
-lazy from fleasion.cache.tools.solidmodel_converter import (
-    converter as solidmodel_converter,
-    csg_mesh,
-    mesh_intermediary,
-    obj_to_csg,
-)
 lazy from fleasion.utils.animation import converter as anim_converter, r15_to_r6, rig_data
 lazy from fleasion.utils.formats.zstd import zstd_decompress_frame
 
@@ -29,7 +23,6 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from fleasion.utils.animation.r15_to_r6 import JointMap, PartMap
-    from libfleasion import rbx
 
 type MipmapMode = Literal['color', 'normal', 'linear']
 
@@ -44,58 +37,6 @@ _MAX_ZSTD_SIZE = 64 * 1024 * 1024
 def zstd_decompress(data: bytes) -> bytes:
     with dynamic_boundary:
         return zstd_decompress_frame(data, max_size=_MAX_ZSTD_SIZE)
-
-
-#
-# Meshes and SolidModels
-#
-
-
-def deserialize_rbxm(data: bytes) -> rbx.Document:
-    with dynamic_boundary:
-        return solidmodel_converter.deserialize_rbxm(data)
-
-
-def detect_csgmdl_version(data: bytes) -> int | None:
-    with dynamic_boundary:
-        return csg_mesh.detect_csgmdl_version(data)
-
-
-def export_csg_mesh(obj_path: Path, *, version: int) -> bytes:
-    with dynamic_boundary:
-        return obj_to_csg.export_csg_mesh(obj_path, version=version)
-
-
-def write_rbxm(doc: rbx.Document) -> bytes:
-    with dynamic_boundary:
-        return doc.to_rbxm()
-
-
-def set_rbx_property(
-    instance: rbx.Instance, name: str, format_name: rbx.Format, value: object
-) -> None:
-    with dynamic_boundary:
-        instance.set_property(name, format_name, value)
-
-
-def mesh_file_to_cached_obj(path: Path) -> Path:
-    with dynamic_boundary:
-        return mesh_intermediary.mesh_file_to_cached_obj(path)
-
-
-def bin_file_to_cached_obj(path: Path) -> Path:
-    with dynamic_boundary:
-        return mesh_intermediary.bin_file_to_cached_obj(path)
-
-
-def rbxmx_file_to_cached_obj(path: Path) -> Path:
-    with dynamic_boundary:
-        return mesh_intermediary.rbxmx_file_to_cached_obj(path)
-
-
-def is_binary_rbxm(data: bytes) -> bool:
-    with dynamic_boundary:
-        return mesh_intermediary.is_binary_rbxm(data)
 
 
 #

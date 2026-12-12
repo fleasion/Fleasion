@@ -2,22 +2,17 @@
 
 from __future__ import annotations
 
-import contextlib
-import gzip as gzip_module
 import io
-import tempfile
-import zlib
-from pathlib import Path
 
 from PySide6.QtCore import QThread, Signal
 lazy from PIL import Image
 
 from fleasion.localization import tr
 from fleasion.utils import log_buffer
+lazy from libfleasion import mesh, rbx
 
-from . import mesh_processing
 lazy from .tools.ktx_to_png import convert as ktx_convert, strip_prefixed_ktx
-lazy from .tools.solidmodel_converter.converter import deserialize_rbxm, export_obj_from_doc
+lazy from .tools.solidmodel_converter.converter import solidmodel_obj
 
 
 class ImageLoaderThread(QThread):
@@ -86,31 +81,19 @@ class MeshLoaderThread(QThread):
     def stop(self) -> None:
         self._stop_requested = True
 
-    def _convert_mesh(self) -> str | None:
-        log_buffer.log('Preview', f'Loading mesh {self.asset_id} ({len(self.data)} bytes)')
-        decompressed = self.data
-        if self.data.startswith(b'\x1f\x8b'):
-            decompressed = gzip_module.decompress(self.data)
-            log_buffer.log('Preview', f'Decompressed mesh: {len(decompressed)} bytes')
-        if self._stop_requested:
-            return None
-        return mesh_processing.convert(decompressed)
-
     def run(self) -> None:
+        log_buffer.log('Preview', f'Loading mesh {self.asset_id} ({len(self.data)} bytes)')
         try:
-            obj_content = self._convert_mesh()
-        except (EOFError, OSError, RuntimeError, TypeError, ValueError, zlib.error) as exc:
+            obj_content = mesh.to_obj(self.data)
+        except mesh.MeshError as exc:
             if not self._stop_requested:
                 log_buffer.log('Preview', f'Mesh conversion error: {exc}')
-                self.error.emit(str(exc))
+                self.error.emit(tr('cache.preview.mesh_conversion_failed'))
             return
-        if self._stop_requested:
-            return
-        if obj_content:
+
+        if not self._stop_requested:
             log_buffer.log('Preview', 'Mesh converted successfully')
             self.mesh_ready.emit(obj_content)
-        else:
-            self.error.emit(tr('cache.preview.mesh_conversion_failed'))
 
 
 class SolidModelLoaderThread(QThread):
@@ -135,21 +118,7 @@ class SolidModelLoaderThread(QThread):
         )
         if self._stop_requested:
             return None
-
-        decompressed = self.data
-        if self.data.startswith(b'\x1f\x8b'):
-            decompressed = gzip_module.decompress(self.data)
-            log_buffer.log('Preview', f'Decompressed SolidModel: {len(decompressed)} bytes')
-
-        doc = deserialize_rbxm(decompressed)
-        with tempfile.NamedTemporaryFile(suffix='.obj', delete=False) as f:
-            temp_obj_path = Path(f.name)
-        try:
-            export_obj_from_doc(doc, temp_obj_path, decompose=False)
-            return temp_obj_path.read_text(encoding='utf-8')
-        finally:
-            with contextlib.suppress(OSError):
-                temp_obj_path.unlink(missing_ok=True)
+        return solidmodel_obj(rbx.Document.read(self.data))
 
     def run(self) -> None:
         try:

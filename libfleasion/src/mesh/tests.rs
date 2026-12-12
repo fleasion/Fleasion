@@ -1,0 +1,70 @@
+use super::{Mesh, Result, from_obj, to_obj};
+
+const TRIANGLE: &str = "v 0 0 0 1 0 0\nv 1 0 0\nv 0 1 0\nvt 0.25 0.75\nf 1/1 2 3\n";
+
+#[test]
+fn v2_preserves_colors_and_flips_texture_v_once() -> Result<()> {
+    let bytes = from_obj(TRIANGLE)?;
+    assert_eq!(&bytes[..17], b"version 2.00\n\x0c\0\x28\x0c");
+    assert_eq!(&bytes[53..57], &0.25f32.to_le_bytes());
+    let mesh = Mesh::read(&bytes)?;
+    assert_eq!(mesh.vertices[0].uv, [0.25, 0.75, 0.]);
+    assert_eq!(mesh.vertices[0].color, [255, 0, 0, 255]);
+    assert_eq!(mesh.vertices[1].color, [255; 4]);
+    assert_eq!(mesh.faces, [[0, 1, 2]]);
+    return Ok(());
+}
+
+#[test]
+fn relative_indices_seams_and_fan_triangulation() -> Result<()> {
+    let obj = "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nvt 0 0\nf -4 -3 -2 -1 # quad\nf 1/1 3 4";
+    let mesh = Mesh::from_obj(obj)?;
+    assert_eq!(mesh.faces, [[0, 1, 2], [0, 2, 3], [4, 2, 3]]);
+    assert_eq!(mesh.vertices.len(), 5);
+    assert!(Mesh::from_obj("v 0 0 0\nf -2 1 1").is_err());
+    return Ok(());
+}
+
+#[test]
+fn v3_reads_colorless_vertices_and_limits_faces_to_first_lod() -> Result<()> {
+    let original = from_obj(TRIANGLE)?;
+    let mut bytes = b"version 3.01\n\x10\0\x24\x0c\x04\0\x03\0".to_vec();
+    bytes.extend(3u32.to_le_bytes());
+    bytes.extend(2u32.to_le_bytes());
+    for row in original[25..145].as_chunks::<40>().0 {
+        bytes.extend(&row[..36]);
+    }
+    for i in [0u32, 1, 2, 1, 2, 0, 0, 1, 2] {
+        bytes.extend(i.to_le_bytes());
+    }
+    let mesh = Mesh::read(&bytes)?;
+    assert_eq!(mesh.faces, [[0, 1, 2]]);
+    assert_eq!(mesh.vertices[0].color, [255; 4]);
+    return Ok(());
+}
+
+#[test]
+fn short_tables_and_bad_indices_fail_before_export() -> Result<()> {
+    let mut bytes = from_obj(TRIANGLE)?;
+    for end in 0..bytes.len() {
+        assert!(to_obj(&bytes[..end]).is_err(), "prefix {end}");
+    }
+    let end = bytes.len();
+    bytes[end - 4..].copy_from_slice(&3u32.to_le_bytes());
+    assert!(Mesh::read(&bytes).is_err());
+    bytes[17..21].fill(255);
+    assert!(Mesh::read(&bytes).is_err());
+    return Ok(());
+}
+
+#[test]
+fn v1_preserves_the_third_uv_and_scales_only_100() -> Result<()> {
+    let rows = "[2,0,0][0,1,0][0,0,3]".repeat(3);
+    for (version, x) in [("1.00", 1.), ("1.01", 2.)] {
+        let data = format!("version {version}\r\n1\r\n{rows}");
+        let mesh = Mesh::read(data.as_bytes())?;
+        assert_eq!(mesh.vertices[0].position, [x, 0., 0.]);
+        assert_eq!(mesh.vertices[0].uv, [0., 1., 3.]);
+    }
+    return Ok(());
+}

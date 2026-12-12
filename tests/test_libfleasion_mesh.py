@@ -1,0 +1,103 @@
+"""Native FileMesh and CSGMDL bindings and optional real cache checks."""
+
+from __future__ import annotations
+
+import gzip
+
+import pytest
+
+from libfleasion import csg, mesh, rbx
+from tests.asset_corpus import AssetKind, corpus_assets
+
+OBJ = """v 0 0 0 1 0 0
+v 1 0 0
+v 0 1 0
+vt 0.25 0.75
+vn 0 0 1
+f 1/1/1 2 3
+"""
+
+
+def test_obj_to_filemesh_and_back() -> None:
+    source = mesh.Mesh.from_obj(OBJ)
+    assert source.vertices[0].uv == [0.25, 0.75, 0.0]
+    assert source.vertices[0].color == bytes([255, 0, 0, 255])
+    assert source.faces == [[0, 1, 2]]
+
+    data = source.to_v2()
+    assert data == mesh.from_obj(OBJ)
+    assert mesh.Mesh.read(data).vertices == source.vertices
+    assert mesh.to_obj(gzip.compress(data)) == mesh.to_obj(data) == source.to_obj()
+    assert 'vt 0.250000 0.750000' in mesh.to_obj(data)
+    assert not mesh.is_rigged(data)
+    assert mesh.RiggedMesh.read(data) is None
+
+
+def test_invalid_mesh_is_a_value_error() -> None:
+    with pytest.raises(mesh.MeshError, match='Draco size'):
+        mesh.to_obj(b'version 7.00\nCOREMESH\x02\0\0\0\x04\0\0\0\x01\0\0\0')
+    with pytest.raises(mesh.MeshError, match='line 2'):
+        mesh.from_obj('v 0 1 2\nf 1 2 3')
+    with pytest.raises(mesh.MeshError):
+        mesh.export_glb(mesh.from_obj(OBJ))
+
+
+@pytest.mark.parametrize('version', [2, 3, 4, 5])
+def test_csg_attributes_and_intermediary(version: int) -> None:
+    data = csg.from_obj(OBJ, version)
+    assert csg.version(data) == version
+    assert csg.Mesh.from_obj(OBJ).encode(version) == data
+    decoded = csg.Mesh.read(data)
+    assert decoded.version == version
+    assert decoded.vertex_count == 3
+    assert decoded.face_count == 1
+    assert decoded.vertices[0].uv == [0.25, 0.25]
+    assert decoded.indices == [0, 1, 2]
+    assert 'vt 0.25 0.25' in decoded.to_obj('Model')
+    assert 'vt 0.250000 0.750000' in decoded.intermediary()
+    assert csg.Mesh(decoded.vertices, decoded.indices).encode(version) == data
+    with pytest.raises(mesh.MeshError):
+        csg.Mesh.read(data[:24])
+
+
+def test_csg_v5_matches_the_original_writer() -> None:
+    # Captured from the Python serializer for OBJ above
+    expected = bytes.fromhex(
+        '157d2915756c3504346903000000000000000000000000000000803f000000000000000000000000'
+        '0000803f00000000030012000000ff7fff7ffeffff7ffeffff7fff7ffeffff7f0300ff0000ffffff'
+        'ffffffffffff030001010103000000803e0000803e000000000000803f000000000000803f030012'
+        '000000feffff7fff7ffeffff7fff7ffeffff7fff7f03000000030000000001010200000000030000'
+        '00'
+    )
+    assert csg.from_obj(OBJ, 5) == expected
+    assert csg.Mesh.read(expected).indices == [0, 1, 2]
+
+
+def test_csg_visual_only_drops_physics_submeshes() -> None:
+    source = csg.Mesh.from_obj(OBJ)
+    parts = csg.Mesh(source.vertices, [0, 1, 2, 2, 1, 0], [0, 3, 6])
+    assert csg.Mesh.read(parts.encode(4)).boundaries == [0, 3, 6]
+    visual = csg.Mesh.read(parts.encode(4), visual_only=True)
+    assert visual.indices == [0, 1, 2]
+    assert visual.boundaries == []
+
+
+def test_cached_meshes() -> None:
+    for asset in corpus_assets(AssetKind.MESH):
+        assert mesh.is_mesh(asset.data), asset
+        obj = mesh.to_obj(asset.data)
+        assert '# Vertices:' in obj, asset
+        if mesh.is_rigged(asset.data):
+            assert mesh.export_glb(asset.data).startswith(b'glTF'), asset
+
+
+def test_cached_csg_geometry() -> None:
+    for asset in corpus_assets(AssetKind.RBXM):
+        for instance in rbx.Document.read(asset.data).instances:
+            prop = instance.get_property('MeshData')
+            if prop and isinstance(prop.value, bytes) and csg.version(prop.value):
+                original = csg.Mesh.read(prop.value)
+                decoded = csg.Mesh.read(original.encode(original.version))
+                assert decoded.indices == original.indices, asset
+                assert decoded.boundaries == original.boundaries, asset
+                assert decoded.vertices == original.vertices, asset

@@ -559,7 +559,7 @@ fn property(py: Python<'_>, value: &Variant) -> PyResult<PyProperty> {
 /// or XML models and places
 #[pyclass(name = "Document", module = "libfleasion.rbx")]
 pub struct PyDocument {
-    document: super::Document,
+    pub(crate) document: super::Document,
 }
 
 /// An instance in a document, valid until it or an ancestor is destroyed

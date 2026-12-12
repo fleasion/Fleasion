@@ -4,7 +4,8 @@ from typing import Never, cast
 
 import pytest
 
-from fleasion.cache import cache_manager as cache_manager_module, mesh_rig
+from fleasion.cache import cache_manager as cache_manager_module
+from libfleasion import mesh
 from fleasion.cache.cache_manager import CacheManager
 from fleasion.cache.types import AssetEntry
 
@@ -219,7 +220,7 @@ def test_rigged_glb_is_only_offered_for_payloads_with_embedded_skinning(
     manager = cache_manager_module.CacheManager(config_manager=_Config())
     assert manager.store_asset('rigged', 4, b'rigged mesh')
     assert manager.store_asset('static', 4, b'static mesh')
-    monkeypatch.setattr(mesh_rig, 'has_embedded_rig', _has_embedded_rig)
+    monkeypatch.setattr(mesh, 'is_rigged', _has_embedded_rig)
 
     assert 'converted_rigged_glb' in manager.get_available_export_formats_for_asset('rigged', 4)
     assert 'converted_rigged_glb' not in manager.get_available_export_formats_for_asset('static', 4)
@@ -231,7 +232,7 @@ def test_rigged_glb_exports_as_a_separate_converted_file(
     monkeypatch.setattr(cache_manager_module, 'CONFIG_DIR', tmp_path)
     manager = cache_manager_module.CacheManager(config_manager=_Config())
     assert manager.store_asset('123', 4, b'rigged mesh')
-    monkeypatch.setattr(mesh_rig, 'export_glb', _export_glb)
+    monkeypatch.setattr(mesh, 'export_glb', _export_glb)
 
     exported = manager.export_asset('123', 4, export_format='converted_rigged_glb')
 

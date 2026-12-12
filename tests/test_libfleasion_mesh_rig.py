@@ -1,3 +1,7 @@
+"""Skeletons read by `libfleasion.mesh`, and their binary glTF export."""
+
+from __future__ import annotations
+
 import json
 import struct
 from typing import Literal, cast
@@ -6,7 +10,7 @@ import numpy as np
 import pytest
 from numpy.typing import NDArray
 
-from fleasion.cache import mesh_rig
+from libfleasion import mesh
 
 type _Vec2 = tuple[float, float]
 type _Vec3 = tuple[float, float, float]
@@ -192,35 +196,31 @@ def _accessor_array(
 
 
 def test_v4_subset_indices_are_remapped_to_global_bones() -> None:
-    rig = mesh_rig.parse_rigged_mesh(_rigged_v4())
+    rig = mesh.RiggedMesh.read(_rigged_v4())
 
     assert rig is not None
     assert rig.version == 'version 4.01'
     assert [bone.name for bone in rig.bones] == ['Root', 'Child']
     assert [bone.parent for bone in rig.bones] == [None, 0]
     assert rig.bones[1].world_matrix[7] == 1.0
-    assert rig.vertices[0].joints == (1, 0, 0, 0)
-    assert rig.vertices[1].joints == (0, 0, 0, 0)
-    assert rig.vertices[2].joints[:2] == (1, 0)
-    assert rig.vertices[2].weights[:2] == pytest.approx((128 / 255, 127 / 255))
+    assert rig.influences[0].joints == [1, 0, 0, 0]
+    assert rig.influences[1].joints == [0, 0, 0, 0]
+    assert rig.influences[2].joints[:2] == [1, 0]
+    assert rig.influences[2].weights[:2] == pytest.approx([128 / 255, 127 / 255])
 
 
-def test_v6_skinning_chunk_uses_the_same_validated_rig_model(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(mesh_rig.mesh_processing, 'DRACO_AVAILABLE', False)
-
-    rig = mesh_rig.parse_rigged_mesh(_rigged_v6())
+def test_v6_skinning_chunk_uses_the_same_validated_rig_model() -> None:
+    rig = mesh.RiggedMesh.read(_rigged_v6())
 
     assert rig is not None
     assert rig.version == 'version 6.00'
     assert [bone.name for bone in rig.bones] == ['Root', 'Child']
-    assert rig.vertices[0].joints == (1, 0, 0, 0)
-    assert mesh_rig.has_embedded_rig(_rigged_v6())
+    assert rig.influences[0].joints == [1, 0, 0, 0]
+    assert mesh.is_rigged(_rigged_v6())
 
 
 def test_glb_contains_geometry_skin_hierarchy_and_inverse_bind_matrices() -> None:
-    document, binary = _glb_document_and_binary(mesh_rig.export_glb(_rigged_v4()))
+    document, binary = _glb_document_and_binary(mesh.export_glb(_rigged_v4()))
     asset = _json_object(document['asset'])
     skins = _json_object_list(document['skins'])
     nodes = _json_object_list(document['nodes'])
@@ -253,7 +253,7 @@ def test_glb_contains_geometry_skin_hierarchy_and_inverse_bind_matrices() -> Non
 
 
 def test_glb_converts_world_space_bone_frames_to_parent_local_matrices() -> None:
-    document, _binary = _glb_document_and_binary(mesh_rig.export_glb(_rigged_v4(rotated=True)))
+    document, _binary = _glb_document_and_binary(mesh.export_glb(_rigged_v4(rotated=True)))
     nodes = _json_object_list(document['nodes'])
 
     child_matrix = _json_number_list(nodes[1]['matrix'])
@@ -264,10 +264,32 @@ def test_glb_converts_world_space_bone_frames_to_parent_local_matrices() -> None
 
 
 def test_invalid_subset_bone_mapping_is_rejected() -> None:
-    with pytest.raises(mesh_rig.MeshRigError, match='invalid bone'):
-        mesh_rig.parse_rigged_mesh(_rigged_v4(invalid_subset_index=True))
+    with pytest.raises(mesh.MeshError, match='invalid bone'):
+        mesh.RiggedMesh.read(_rigged_v4(invalid_subset_index=True))
 
 
 def test_static_mesh_does_not_report_a_rig() -> None:
-    assert not mesh_rig.has_embedded_rig(b'version 2.00\n')
-    assert mesh_rig.parse_rigged_mesh(b'version 2.00\n') is None
+    assert not mesh.is_rigged(b'version 2.00\n')
+    assert mesh.RiggedMesh.read(b'version 2.00\n') is None
+
+
+def test_bad_skeleton_does_not_discard_valid_preview_geometry() -> None:
+    data = bytearray(_rigged_v4())
+    root_record = 13 + 24 + 3 * 40 + 3 * 8 + 12 + 2 * 4
+    struct.pack_into('<H', data, root_record + 4, 1)
+    with pytest.raises(mesh.MeshError, match='cycle'):
+        mesh.RiggedMesh.read(bytes(data))
+    assert mesh.to_obj(bytes(data))
+
+
+def test_v5_facs_and_duplicate_influences() -> None:
+    v4 = _rigged_v4()
+    data = bytearray(b'version 5.00\n' + v4[13:37] + struct.pack('<II', 1, 3) + v4[37:] + b'abc')
+    struct.pack_into('<H', data, 13, 32)
+    third_envelope = 13 + 32 + 3 * 40 + 2 * 8
+    data[third_envelope + 1] = 0
+    result = mesh.RiggedMesh.read(bytes(data))
+    assert result is not None
+    assert result.has_facs
+    assert result.influences[2].joints == [1, 0, 0, 0]
+    assert result.influences[2].weights == [1.0, 0.0, 0.0, 0.0]

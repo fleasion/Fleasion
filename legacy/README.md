@@ -5,8 +5,9 @@ kept for reference after their logic moved to Rust in libfleasion. They are
 not packaged, imported, linted or type-checked, and their dependencies may no
 longer be installed.
 
-The folders mirror where each file lived under `src/fleasion/`. The module at
-that path now calls libfleasion instead:
+The folders mirror where each file lived under `src/fleasion/`. Where a module
+still exists at that path it calls libfleasion; otherwise its callers use
+libfleasion directly:
 
 | Python file | Now in |
 |---|---|
@@ -15,3 +16,8 @@ that path now calls libfleasion instead:
 | `cache/tools/orm_compositor.py` | `libfleasion.texture`: `decode_texture_slot`, `orm_mip_chain`, `resize_gray8`, `resize_rgba8` |
 | `cache/tools/solidmodel_converter/rbxm/` | `libfleasion.rbx`: `Document.read`, `to_rbxm`, `to_rbxmx` |
 | `cache/roblox_document.py` | `libfleasion.rbx`: `classify`, `Document.read` (the RBXMX reader) |
+| `cache/mesh_processing.py` | `libfleasion.mesh`: `is_mesh`, `to_obj`, `Mesh` |
+| `cache/mesh_rig.py` | `libfleasion.mesh`: `is_rigged`, `RiggedMesh`, `export_glb` |
+| `cache/tools/solidmodel_converter/obj_to_mesh.py` | `libfleasion.mesh` for OBJ import and FileMesh v2 output |
+| `cache/tools/solidmodel_converter/csg_mesh.py` | `libfleasion.csg` for CSGMDL v2–v5 and OBJ export |
+| `cache/tools/solidmodel_converter/obj_to_csg.py` | `libfleasion.csg` for OBJ import and tangent generation |

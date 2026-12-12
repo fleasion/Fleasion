@@ -6,22 +6,19 @@ import gzip
 from typing import TYPE_CHECKING, Final
 
 from fleasion.utils import format_count, log_buffer
+lazy from fleasion.cache.tools.solidmodel_converter import mesh_intermediary
+lazy from libfleasion import csg, rbx
 
 from . import converters
-from .boundary import BEST_EFFORT_ERRORS
+from .boundary import BEST_EFFORT_ERRORS, dynamic_boundary
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from libfleasion import rbx
+    from fleasion.cache.tools.solidmodel_converter.mesh_intermediary import MeshFormat
 
 _ZSTD_MAGIC: Final = b'\x28\xb5\x2f\xfd'
 _GZIP_MAGIC: Final = b'\x1f\x8b'
-
-# Root classes whose MeshData holds a CSG mesh
-_INJECTABLE_CLASSES: Final = frozenset(
-    {'PartOperationAsset', 'UnionOperation', 'NegateOperation', 'PartOperation'}
-)
 
 
 def _decompress(data: bytes, *, log: bool = False) -> bytes:
@@ -37,97 +34,37 @@ def _decompress(data: bytes, *, log: bool = False) -> bytes:
     return data
 
 
-def _mesh_bytes(value: object) -> bytes:
-    return value if isinstance(value, bytes) else bytes(str(value), 'latin-1')
-
-
-def _injectable_mesh_versions(doc: rbx.Document) -> list[int | None]:
-    """CSGMDL versions of each injectable root's MeshData, in root order."""
-    versions: list[int | None] = []
-    for root in doc.roots:
-        if root.class_name not in _INJECTABLE_CLASSES:
-            continue
-        prop = root.get_property('MeshData')
-        if prop is None or not prop.value:
-            versions.append(None)
-            continue
-        versions.append(converters.detect_csgmdl_version(_mesh_bytes(prop.value)))
-    return versions
-
-
-#
-# SolidModel injection
-#
-
-
 def inject_obj_into_solidmodel(
     bin_data: bytes, obj_path: Path, *, prefer_v3: bool = False
 ) -> bytes:
-    """Replace every injectable root's mesh in a SolidModel with an OBJ."""
-    doc = converters.deserialize_rbxm(_decompress(bin_data, log=True))
+    """Match the source mesh version unless a direct OBJ replacement requires v3."""
+    data = _decompress(bin_data, log=True)
+    text = obj_path.read_text(encoding='utf-8', errors='replace')
 
-    # Match the original's CSGMDL version unless a direct OBJ forces v3
-    csg_version = 3
-    if prefer_v3:
-        log_buffer.log('SolidModel', 'Using forced CSGMDL v3 for direct OBJ replacement')
-    else:
-        versions = _injectable_mesh_versions(doc)
-        if versions and versions[0] is not None:
-            csg_version = versions[0]
-            log_buffer.log('SolidModel', f'Detected original CSGMDL v{csg_version}')
-
-    csg_bytes = converters.export_csg_mesh(obj_path, version=csg_version)
-    injected = 0
-    for root in doc.roots:
-        if root.class_name not in _INJECTABLE_CLASSES:
-            continue
-        converters.set_rbx_property(root, 'MeshData', 'BinaryString', csg_bytes)
-        converters.set_rbx_property(root, 'Color', 'Color3uint8', {'R': 255, 'G': 255, 'B': 255})
-        injected += 1
-
-    if injected == 0:
-        msg = f'No injectable root (roots: {[r.class_name for r in doc.roots]})'
-        raise ValueError(msg)
-    log_buffer.log('SolidModel', f'Injected CSGMDL into {format_count(injected, "root")}')
-    return converters.write_rbxm(doc)
+    # Keep decoding, replacement and serialization inside the same fallback boundary
+    with dynamic_boundary:
+        doc = rbx.Document.read(data)
+        count, version = csg.replace_mesh(doc, text, version=3 if prefer_v3 else None)
+        result = doc.to_rbxm()
+    log_buffer.log('SolidModel', f'Injected CSGMDL v{version} into {format_count(count, "root")}')
+    return result
 
 
 def is_csgmdl_bin(path: Path) -> bool:
-    """Return whether a .bin file contains an injectable CSGMDL payload."""
+    """Check whether a binary replacement has an injectable CSG surface."""
     try:
         data = _decompress(path.read_bytes())
-        if not converters.is_binary_rbxm(data):
-            return False
-        doc = converters.deserialize_rbxm(data)
-        return any(version is not None for version in _injectable_mesh_versions(doc))
+        with dynamic_boundary:
+            return data.startswith(b'<roblox!') and csg.has_mesh(rbx.Document.read(data))
     except BEST_EFFORT_ERRORS:
         return False
 
 
-#
-# OBJ intermediaries
-#
-
-
-def mesh_to_obj(path: Path, context: str) -> Path | None:
+def to_obj(path: Path, kind: MeshFormat, context: str) -> Path | None:
+    """Log a failed conversion and let the router fall back to the original asset."""
     try:
-        return converters.mesh_file_to_cached_obj(path)
+        with dynamic_boundary:
+            return mesh_intermediary.cached_obj(path, kind)
     except BEST_EFFORT_ERRORS as exc:
-        log_buffer.log('Intermediary', f'{context}: .mesh->OBJ failed: {exc}')
-        return None
-
-
-def bin_to_obj(path: Path, context: str) -> Path | None:
-    try:
-        return converters.bin_file_to_cached_obj(path)
-    except BEST_EFFORT_ERRORS as exc:
-        log_buffer.log('Intermediary', f'{context}: .bin->OBJ failed: {exc}')
-        return None
-
-
-def rbxmx_to_obj(path: Path, context: str) -> Path | None:
-    try:
-        return converters.rbxmx_file_to_cached_obj(path)
-    except BEST_EFFORT_ERRORS as exc:
-        log_buffer.log('Intermediary', f'{context}: .rbxmx->OBJ failed: {exc}')
+        log_buffer.log('Intermediary', f'{context}: .{kind}->OBJ failed: {exc}')
         return None

@@ -62,7 +62,7 @@ class EntryRouter:
             )
         elif ext == '.mesh' and is_solidmodel:
             obj = (
-                meshes.mesh_to_obj(local_cache, f'SolidModel CDN {asset_id}')
+                meshes.to_obj(local_cache, 'mesh', f'SolidModel CDN {asset_id}')
                 if download_remote_file(cdn_url, local_cache, '.mesh')
                 else None
             )
@@ -114,7 +114,7 @@ class EntryRouter:
             self._routes.queue(request_key, (RouteAction.CDN, cdn_url))
         elif not meshes.is_csgmdl_bin(local_cache):
             self._routes.queue(request_key, (kind, str(local_cache)))
-        elif obj := meshes.bin_to_obj(local_cache, f'CDN {asset_id}'):
+        elif obj := meshes.to_obj(local_cache, 'bin', f'CDN {asset_id}'):
             self._routes.queue(request_key, (kind, str(obj)))
         else:
             log_buffer.log('CDN', f'{asset_id}: CSGMDL conversion failed, redirecting to CDN')
@@ -196,7 +196,7 @@ class EntryRouter:
         if is_solidmodel:
             self._routes.queue(request_key, self._solidmodel_route(path, asset_id))
         elif ext == '.bin' and meshes.is_csgmdl_bin(path):
-            obj = meshes.bin_to_obj(path, f'Mesh {asset_id}')
+            obj = meshes.to_obj(path, 'bin', f'Mesh {asset_id}')
             if obj is None:
                 log_queued('Failed to convert CSGMDL; serving .bin as-is')
             self._routes.queue(request_key, (RouteAction.LOCAL, str(obj or path)))
@@ -215,11 +215,11 @@ class EntryRouter:
         if ext == '.obj':
             return RouteAction.SOLID_OBJ, str(path)
         if ext == '.mesh':
-            obj = meshes.mesh_to_obj(path, context)
+            obj = meshes.to_obj(path, 'mesh', context)
         elif ext == '.bin' and meshes.is_csgmdl_bin(path):
-            obj = meshes.bin_to_obj(path, context)
+            obj = meshes.to_obj(path, 'bin', context)
         elif ext == '.rbxmx':
-            obj = meshes.rbxmx_to_obj(path, context)
+            obj = meshes.to_obj(path, 'rbxmx', context)
         else:
             obj = None
         return (RouteAction.SOLID, str(obj)) if obj else (RouteAction.LOCAL, str(path))

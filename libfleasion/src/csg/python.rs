@@ -1,0 +1,289 @@
+//! The Python side of CSG meshes: constructors, forwarders that release the
+//! GIL, and the `libfleasion.csg` module. Errors are `libfleasion.mesh`'s
+//! `MeshError`
+
+use pyo3::prelude::*;
+
+use super::{CsgMesh, Result, Vertex};
+use crate::mesh::python::bytes_repr;
+use crate::rbx::python::PyDocument;
+
+#[pymethods]
+impl Vertex {
+    #[new]
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature = (
+        position,
+        normal = [0., 1., 0.],
+        color = [255; 4],
+        extra = [1, 0, 0, 0],
+        uv = [0.; 2],
+        studs = [0.; 2],
+        decal = [0.; 2],
+        tangent = [1., 0., 0.],
+        edges = [0.; 4]
+    ))]
+    fn py_new(
+        position: [f64; 3],
+        normal: [f64; 3],
+        color: [u8; 4],
+        extra: [u8; 4],
+        uv: [f64; 2],
+        studs: [f64; 2],
+        decal: [f64; 2],
+        tangent: [f64; 3],
+        edges: [f64; 4],
+    ) -> Self {
+        Self {
+            position,
+            normal,
+            color,
+            extra,
+            uv,
+            studs,
+            decal,
+            tangent,
+            edges,
+        }
+    }
+
+    /// Reads one unmasked v2 to v4 vertex record
+    #[staticmethod]
+    #[pyo3(name = "read")]
+    fn py_read(data: &[u8]) -> Result<Self> {
+        Self::read(data)
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "Vertex(position={:?}, normal={:?}, color={}, extra={}, uv={:?}, studs={:?}, decal={:?}, tangent={:?}, edges={:?})",
+            self.position,
+            self.normal,
+            bytes_repr(&self.color),
+            bytes_repr(&self.extra),
+            self.uv,
+            self.studs,
+            self.decal,
+            self.tangent,
+            self.edges
+        )
+    }
+
+    // Lets copy and pickle rebuild the class through its constructor
+    #[allow(clippy::type_complexity)]
+    fn __getnewargs__(
+        &self,
+    ) -> (
+        [f64; 3],
+        [f64; 3],
+        [u8; 4],
+        [u8; 4],
+        [f64; 2],
+        [f64; 2],
+        [f64; 2],
+        [f64; 3],
+        [f64; 4],
+    ) {
+        (
+            self.position,
+            self.normal,
+            self.color,
+            self.extra,
+            self.uv,
+            self.studs,
+            self.decal,
+            self.tangent,
+            self.edges,
+        )
+    }
+}
+
+#[pymethods]
+impl CsgMesh {
+    #[new]
+    #[pyo3(signature = (vertices, indices, boundaries = None))]
+    fn py_new(vertices: Vec<Vertex>, indices: Vec<u32>, boundaries: Option<Vec<u32>>) -> Self {
+        Self {
+            vertices,
+            indices,
+            boundaries: boundaries.unwrap_or_default(),
+            version: 2,
+        }
+    }
+
+    /// Reads a CSGMDL blob. Version 5 meshes hold only their visible
+    /// surface; with `visual_only`, earlier ones drop their other submeshes
+    /// too
+    #[staticmethod]
+    #[pyo3(name = "read", signature = (data, *, visual_only = false))]
+    fn py_read(py: Python<'_>, data: &[u8], visual_only: bool) -> Result<Self> {
+        py.detach(|| {
+            let mut mesh = Self::read(data)?;
+            if visual_only {
+                mesh.retain_visual();
+            }
+            return Ok(mesh);
+        })
+    }
+
+    /// The geometry in OBJ text, with a tangent computed for every vertex
+    #[staticmethod]
+    #[pyo3(name = "from_obj")]
+    fn py_from_obj(py: Python<'_>, text: &str) -> Result<Self> {
+        py.detach(|| Self::from_obj(text))
+    }
+
+    /// Vertices in file order
+    #[getter]
+    fn get_vertices(&self) -> Vec<Vertex> {
+        self.vertices.clone()
+    }
+
+    /// Triangles, three indices into `vertices` each
+    #[getter]
+    fn get_indices(&self) -> &[u32] {
+        &self.indices
+    }
+
+    /// Where each submesh starts and ends in `indices`, from 0 to the
+    /// length. Empty when the whole mesh is one surface
+    #[getter]
+    fn get_boundaries(&self) -> &[u32] {
+        &self.boundaries
+    }
+
+    /// The CSGMDL version the mesh was read from, or 2 for a new mesh
+    #[getter]
+    fn get_version(&self) -> u32 {
+        self.version
+    }
+
+    /// How many vertices the mesh has
+    #[getter]
+    fn get_vertex_count(&self) -> usize {
+        self.vertices.len()
+    }
+
+    /// How many triangles the mesh has
+    #[getter]
+    fn get_face_count(&self) -> usize {
+        self.indices.len() / 3
+    }
+
+    /// The mesh as a CSGMDL blob of the given version, from 2 to 5
+    #[pyo3(name = "encode")]
+    fn py_encode(&self, py: Python<'_>, version: u32) -> Result<Vec<u8>> {
+        py.detach(|| self.encode(version))
+    }
+
+    /// OBJ text for viewing, as one object named `name` with a group per
+    /// submesh
+    #[pyo3(name = "to_obj")]
+    fn py_to_obj(&self, py: Python<'_>, name: &str) -> Result<String> {
+        py.detach(|| self.to_obj(name))
+    }
+
+    /// OBJ text to edit and import again, with V flipped to point up
+    #[pyo3(name = "intermediary")]
+    fn py_intermediary(&self, py: Python<'_>) -> Result<String> {
+        py.detach(|| self.intermediary())
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "<Mesh v{} with {} vertices and {} faces>",
+            self.version,
+            self.vertices.len(),
+            self.indices.len() / 3
+        )
+    }
+}
+
+/// OBJ text as a CSGMDL blob of the given version. Fails if the OBJ has no
+/// faces
+#[pyfunction]
+fn from_obj(py: Python<'_>, text: &str, version: u32) -> Result<Vec<u8>> {
+    py.detach(|| super::from_obj(text, version))
+}
+
+/// The embedded document in a SolidModel's `ChildData`, or `None` if it has
+/// none. With `fill_missing`, operations without geometry of their own get
+/// a copy of the union's
+#[pyfunction(signature = (document, *, fill_missing = false))]
+fn child_document(
+    py: Python<'_>,
+    document: &PyDocument,
+    fill_missing: bool,
+) -> Result<Option<PyDocument>> {
+    let child = py.detach(|| super::child_document(&document.document, fill_missing))?;
+    return Ok(child.map(|document| PyDocument { document }));
+}
+
+/// The visible surface of a SolidModel and the name of its first named root
+#[pyfunction]
+fn visual_mesh<'a>(py: Python<'_>, document: &'a PyDocument) -> Result<(&'a str, CsgMesh)> {
+    py.detach(|| super::visual_mesh(&document.document))
+}
+
+/// The operations in a SolidModel's `ChildData` as OBJ text, each in place
+/// in the model with a material from the `mtl` library, or `None` if there
+/// are no operations with geometry
+#[pyfunction]
+fn decompose(py: Python<'_>, document: &PyDocument, mtl: &str) -> Result<Option<String>> {
+    py.detach(|| super::decompose(&document.document, mtl))
+}
+
+/// The CSG mesh of the first operation or union in the document, as OBJ
+/// text to edit and import again
+#[pyfunction(signature = (document, *, roots_only = true))]
+fn intermediary(py: Python<'_>, document: &PyDocument, roots_only: bool) -> Result<String> {
+    py.detach(|| super::intermediary(&document.document, roots_only))
+}
+
+/// Whether any root operation or union has a CSG mesh of a version this
+/// module reads
+#[pyfunction]
+fn has_mesh(document: &PyDocument) -> bool {
+    super::has_mesh(&document.document)
+}
+
+/// Replaces the geometry of every root operation and union with OBJ text.
+/// Returns how many roots changed and the CSGMDL version written
+#[pyfunction(signature = (document, text, *, version = None))]
+fn replace_mesh(
+    py: Python<'_>,
+    document: &mut PyDocument,
+    text: &str,
+    version: Option<u32>,
+) -> Result<(usize, u32)> {
+    py.detach(|| super::replace_mesh(&mut document.document, text, version))
+}
+
+/// The version of a CSGMDL blob, or `None` if it isn't one of version 2 to
+/// 5. Only reads the header
+#[pyfunction]
+fn version(data: &[u8]) -> Option<u32> {
+    super::version(data)
+}
+
+/// The data with Roblox's CSGMDL mask XORed over it, which both masks and
+/// unmasks it
+#[pyfunction]
+fn xor_buffer(py: Python<'_>, data: &[u8]) -> Vec<u8> {
+    py.detach(|| {
+        let mut out = data.to_vec();
+        super::xor_buffer(&mut out);
+        return out;
+    })
+}
+
+/// Roblox CSG meshes: the masked CSGMDL blobs in a SolidModel's `MeshData`,
+/// their conversion to and from Wavefront OBJ, and SolidModel documents
+#[pymodule(submodule, module = "libfleasion")]
+pub mod csg {
+    #[pymodule_export]
+    use super::{
+        CsgMesh, Vertex, child_document, decompose, from_obj, has_mesh, intermediary, replace_mesh,
+        version, visual_mesh, xor_buffer,
+    };
+}

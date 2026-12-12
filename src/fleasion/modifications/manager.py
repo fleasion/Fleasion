@@ -49,10 +49,10 @@ from fleasion.utils.roblox.install_dirs import (
 )
 from fleasion.utils.threading import run_in_thread
 lazy from fleasion.cache.tools import rgba_ktx2
-lazy from fleasion.cache.tools.solidmodel_converter import obj_to_mesh
 lazy from fleasion.utils.linux import desktop as platform_linux
 lazy from fleasion.utils.macos import desktop as platform_macos
 lazy from fleasion.utils.net.http import http_get
+lazy from libfleasion import mesh
 
 from .fflag_manager import (
     FastFlagManager,
@@ -1135,7 +1135,7 @@ class ModificationManager(QObject):
             return
 
         if target.lower().endswith('.mesh') and self._looks_like_obj(data):
-            data = self._convert_obj_to_mesh(data)
+            data = mesh.from_obj(data.decode('utf-8', errors='replace'))
         data = self._coerce_replacement_for_target(target, data)
         self._stash_and_write(target, data)
         if entry.get('_apply_gen', 0) != apply_gen:
@@ -1262,13 +1262,6 @@ class ModificationManager(QObject):
         """Heuristic: does this data look like a Wavefront OBJ?"""
         head = data[:512].decode('utf-8', errors='ignore')
         return head.lstrip().startswith(('v ', 'vn ', '#', 'o ', 'g '))
-
-    @staticmethod
-    def _convert_obj_to_mesh(data: bytes) -> bytes:
-        """Convert OBJ bytes → Roblox V2.00 .mesh bytes."""
-        obj_text = data.decode('utf-8', errors='replace')
-        vertices, colors, indices = obj_to_mesh.parse_obj_for_mesh(obj_text)
-        return obj_to_mesh.export_v2_mesh(vertices, colors, indices)
 
     @staticmethod
     def _is_ktx(data: bytes) -> bool:
