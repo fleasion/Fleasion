@@ -311,7 +311,7 @@ class PreviewPanel(QWidget):
         try:
             self._show_content(asset, content)
         except JOB_ERRORS as exc:
-            self.show_text(_content_error(content, exc))
+            self._show_text(_content_error(content, exc))
 
     def load(self, fetch: Callable[[], PreviewAsset]) -> None:
         """Fetch an asset on a job, then preview it; a fetch that fails shows its error."""
@@ -322,7 +322,14 @@ class PreviewPanel(QWidget):
         self._load(fetch, self.show_asset)
 
     def show_text(self, text: str) -> None:
-        """Show a message, or any text, in place of a preview."""
+        """Show a message, or any text, in place of the asset on show and any still loading."""
+        self._begin()
+        self._asset = None
+        self._set_structure_available(available=False)
+        self._show_text(text)
+
+    def _show_text(self, text: str) -> None:
+        """Show some text for the asset on show."""
         self._finish_loading()
         self.text_view.setFont(self._text_font)
         self.text_view.setLineWrapMode(QTextEdit.LineWrapMode.WidgetWidth)
@@ -437,7 +444,7 @@ class PreviewPanel(QWidget):
             AssetContent.SOLID_MODEL: lambda: tr('cache.preview.solidmodel_error', error=error),
         }
         message = messages.get(asset.content if asset is not None else None)
-        self.show_text(message() if message is not None else error)
+        self._show_text(message() if message is not None else error)
 
     def _show_content(self, asset: PreviewAsset, content: AssetContent) -> None:
         if content is AssetContent.IMAGE:
@@ -462,7 +469,7 @@ class PreviewPanel(QWidget):
             if classify(asset.data) is AssetKind.JSON:
                 self._show_json(asset)
             else:
-                self.show_text(tr('cache.preview.fontfamily_json_parse_failed'))
+                self._show_text(tr('cache.preview.fontfamily_json_parse_failed'))
         elif content is AssetContent.JSON:
             self._show_json(asset)
         else:
@@ -510,7 +517,10 @@ class PreviewPanel(QWidget):
         extension = kind.extension if kind.extension in _AUDIO_EXTENSIONS else '.mp3'
         directory = Path(tempfile.gettempdir()) / 'fleasion_audio'
         directory.mkdir(exist_ok=True)
-        path = directory / f'{asset.asset_id or "preview"}{extension}'
+
+        # A fetched URL is no file name, so only an asset ID names the file
+        name = asset.asset_id if asset.asset_id.isdecimal() else f'preview_{id(self)}'
+        path = directory / f'{name}{extension}'
         path.write_bytes(asset.data)
         self._show_page(self._audio_page)
         player = AudioPlayerWidget(str(path), self, self._settings)
@@ -548,7 +558,7 @@ class PreviewPanel(QWidget):
             return
         self._show_page(self.texture_pack)
         if not self.texture_pack.show_pack(asset.data, asset.asset_id, source):
-            self.show_text(tr('cache.preview.texturepack_no_maps', asset_id=asset.asset_id))
+            self._show_text(tr('cache.preview.texturepack_no_maps', asset_id=asset.asset_id))
 
     def _show_json(self, asset: PreviewAsset) -> None:
         parsed = parse_json(asset.data)
@@ -594,7 +604,7 @@ class PreviewPanel(QWidget):
             lines.append(f'{offset:08x}  {hex_part:<48}  {ascii_part}')
         if len(data) > size:
             lines.append(tr('cache.preview.hex.more_bytes', count=len(data) - size))
-        self.show_text('\n'.join(lines))
+        self._show_text('\n'.join(lines))
         self.text_view.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
         self.text_view.setLineWrapMode(QTextEdit.LineWrapMode.NoWrap)
 
@@ -606,6 +616,7 @@ class PreviewPanel(QWidget):
         player = self._audio_player
         if (
             player is not None
+            and player.isVisible()
             and event.type() == QEvent.Type.KeyPress
             and cast('QKeyEvent', event).key() == Qt.Key.Key_Space
             and not isinstance(QApplication.focusWidget(), QLineEdit | QTextEdit | QPlainTextEdit)

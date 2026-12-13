@@ -484,8 +484,12 @@ fn playback_poses_the_built_in_rigs_with_their_meshes() -> TestResult {
         assert_eq!(playback.transforms(0.5).len(), playback.parts().len());
     }
 
-    // Loose blocks are boxes
-    let blocks = Playback::read(&sequence(&["Sword"], &[0.], Transform::IDENTITY)?)?;
+    // Loose blocks are boxes, and the root's is see-through as in a player rig
+    let blocks = Playback::read(&sequence(
+        &["HumanoidRootPart", "Sword"],
+        &[0.],
+        Transform::IDENTITY,
+    )?)?;
     assert_eq!(blocks.rig(), Rig::Unknown);
     assert!(
         blocks
@@ -493,5 +497,11 @@ fn playback_poses_the_built_in_rigs_with_their_meshes() -> TestResult {
             .iter()
             .all(|part| part.geometry.triangle_count() == 12)
     );
+    let transparency: Vec<(&str, f32)> = blocks
+        .parts()
+        .iter()
+        .map(|part| (part.name.as_str(), part.transparency))
+        .collect();
+    assert_eq!(transparency, [("HumanoidRootPart", 1.), ("Sword", 0.)]);
     return Ok(());
 }

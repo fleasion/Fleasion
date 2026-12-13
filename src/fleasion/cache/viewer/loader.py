@@ -102,7 +102,7 @@ class AssetLoaderThread(QThread):
         creators = web.creators_of(self.metadata)
         if creators:
             self.status_message.emit(tr('cache.load_assets.resolving_creator_names'))
-            names = web.fetch_creator_names(sess, creators)
+            names = web.fetch_creator_names(sess, creators, stopped=lambda: self._stop_requested)
             for meta in self.metadata.values():
                 if meta.creator_id is not None:
                     meta.creator_name = names.get(meta.creator_id)

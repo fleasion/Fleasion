@@ -235,3 +235,6 @@ class TexturePackPage(QScrollArea):
                 lambda: self.export_slots_requested.emit(asset_id)
             )
         menu.exec(map_slot.label.mapToGlobal(pos))
+
+        # Its actions hold the slot's pixmap, which goes with the pack
+        menu.deleteLater()

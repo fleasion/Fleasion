@@ -254,9 +254,10 @@ class ScenePreview(SceneView):
             return
         duration = rig.playback.duration
         rig.time = max(0.0, min(time, duration))
-        if duration > 0:
-            with QSignalBlocker(self.time_slider):
-                self.time_slider.setValue(round(rig.time / duration * _SLIDER_STEPS))
+        with QSignalBlocker(self.time_slider):
+            self.time_slider.setValue(
+                round(rig.time / duration * _SLIDER_STEPS) if duration > 0 else 0
+            )
         self.time_label.setText(
             tr('ui.cache.scene.value_s_value_s', value0=rig.time, value1=duration)
         )

@@ -1906,7 +1906,9 @@ class CacheViewerTab(QWidget):
             self.cache_manager.set_content(asset_id, asset_type, override)
             self._show_record_content(self.table.currentRow(), asset, override)
 
-        # An edited structure is kept for its asset until the cache replaces it
+        # An edited structure is kept for its asset until the cache replaces it.
+        # The draft on show is saved under its own asset before the key moves on
+        draft = self._get_modified_rbxm_draft(asset)
         self._rbxm_preview_asset_key = self._rbxm_asset_key(asset)
         self._rbxm_preview_cached_at = self._rbxm_asset_cached_at(asset)
         self.preview.show_asset(
@@ -1915,7 +1917,7 @@ class CacheViewerTab(QWidget):
                 content_of(asset_type, kind),
                 asset_id=asset_id,
                 type_label=record_type_label(asset),
-                draft=self._get_modified_rbxm_draft(asset),
+                draft=draft,
             )
         )
 
@@ -1995,6 +1997,9 @@ class CacheViewerTab(QWidget):
             handlers=handlers,
         )
         menu.exec(self.table.viewport().mapToGlobal(position))
+
+        # Its actions hold the selected assets
+        menu.deleteLater()
 
     def _retarget(self, assets: Sequence[AssetRecord]) -> Rig | None:
         """The rig a lone selected animation can be converted to, or None."""
@@ -2290,6 +2295,13 @@ class CacheViewerTab(QWidget):
 
     def _show_load_asset_dialog(self) -> None:
         """Download assets from Roblox by their IDs, without blocking the rest of the app."""
+
+        # One dialog at a time, so two loads never write the same assets at once
+        for dialog in self.findChildren(LoadAssetsDialog):
+            if dialog.isVisible():
+                dialog.raise_()
+                dialog.activateWindow()
+                return
         dialog = LoadAssetsDialog(self.cache_manager, self.cache_scraper, self)
         dialog.loaded.connect(self._on_assets_loaded)
         dialog.show()

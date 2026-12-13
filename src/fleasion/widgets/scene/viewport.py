@@ -45,7 +45,7 @@ if TYPE_CHECKING:
 
 type Color = tuple[float, float, float, float]
 
-# Ticks longer than this are a stall, not motion, and count as one frame
+# Ticks longer than this are a stall: the camera moves one frame, and playback this long
 _MAX_TICK_SECONDS = 0.1
 _STALLED_TICK_SECONDS = 0.016
 
@@ -303,9 +303,15 @@ class SceneViewport(OffscreenOpenGLWidget):
         if self._scene is not None:
             # See-through meshes go last, over everything opaque
             draws = sorted(self._scene.draws(), key=lambda draw: _alpha(draw) < 1.0)
+
+            # Faces sit a little behind their edges, so the edges never flicker
+            if self.show_wireframe:
+                GL.glEnable(GL.GL_POLYGON_OFFSET_FILL)
+                GL.glPolygonOffset(1.0, 1.0)
             for draw in draws:
                 self._draw(draw, wireframe=False)
             if self.show_wireframe:
+                GL.glDisable(GL.GL_POLYGON_OFFSET_FILL)
                 self._draw_wireframe(draws)
 
         if self.show_grid:
@@ -560,14 +566,16 @@ class SceneViewport(OffscreenOpenGLWidget):
 
     def _tick(self) -> None:
         now = time.perf_counter()
-        dt = now - self._last_tick
+        elapsed = now - self._last_tick
         self._last_tick = now
-        if dt > _MAX_TICK_SECONDS:
-            dt = _STALLED_TICK_SECONDS
+
+        # After a stall the camera moves a frame's worth, not a jump, while
+        # playback keeps up to the longest tick, as it keeps time
+        dt = _STALLED_TICK_SECONDS if elapsed > _MAX_TICK_SECONDS else elapsed
         descend = not QGuiApplication.keyboardModifiers() & _SHORTCUT_MODIFIERS
         if self.camera.tick(dt, frozenset(self._keys_pressed), descend=descend):
             self.update()
-        self.ticked.emit(dt)
+        self.ticked.emit(min(elapsed, _MAX_TICK_SECONDS))
 
     # Diagnostics
 

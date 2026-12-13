@@ -40,7 +40,7 @@ def parse_ids(text: str) -> list[int]:
     """The numeric IDs in some text, each once, in the order typed; anything else is skipped."""
     ids: dict[int, None] = {}
     for part in _SEPARATORS.split(text.strip()):
-        if part.isdigit():
+        if part.isdecimal():
             ids[int(part)] = None
     return list(ids)
 

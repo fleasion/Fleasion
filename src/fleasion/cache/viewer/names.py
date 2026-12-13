@@ -141,17 +141,22 @@ class NameResolver(QObject):
         records = {record['id']: record for record in list(assets.values())}
         for asset_id, meta in metadata.items():
             info = self.asset_info.setdefault(asset_id, blank_info())
+
+            # A failed name lookup keeps the name already known for the same creator
+            creator_name = meta.creator_name
+            if creator_name is None and meta.creator_id == info.get('creator_id'):
+                creator_name = info.get('creator_name')
             info['resolved_name'] = meta.name
             info['creator_id'] = meta.creator_id
             info['creator_type'] = meta.creator_type
-            info['creator_name'] = meta.creator_name
+            info['creator_name'] = creator_name
             info['created_at'] = meta.created_at
             info['updated_at'] = meta.updated_at
             record = records.get(asset_id)
             if record is not None:
                 record['resolved_name'] = meta.name
                 record['resolved_creator_id'] = meta.creator_id
-                record['resolved_creator_name'] = meta.creator_name
+                record['resolved_creator_name'] = creator_name
                 record['resolved_creator_type'] = meta.creator_type
                 record['resolved_created_at'] = meta.created_at
                 record['resolved_updated_at'] = meta.updated_at
@@ -212,7 +217,9 @@ class NameResolver(QObject):
             'Scraper',
             f'[Name Resolver] Collected {format_count(creators, "unique creator ID")} to resolve',
         )
-        names = web.fetch_creator_names(sess, creators) if creators else {}
+        names = (
+            web.fetch_creator_names(sess, creators, stopped=self._stop.is_set) if creators else {}
+        )
         log_buffer.log('Scraper', f'[Name Resolver] Resolved {format_count(names, "creator name")}')
         for meta in metadata.values():
             if meta.creator_id is not None:

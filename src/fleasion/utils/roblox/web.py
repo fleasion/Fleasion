@@ -17,7 +17,7 @@ lazy from fleasion.proxy.addons.cache_scraper import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Mapping, Sequence
+    from collections.abc import Callable, Iterator, Mapping, Sequence
 
 ASSET_DELIVERY = 'https://assetdelivery.roblox.com/v1/asset/?id={asset_id}'
 """Where Roblox serves an asset's file, by its ID."""
@@ -83,11 +83,10 @@ def session(cookie: str | None) -> requests.Session:
     sess.trust_env = False
     sess.proxies = {}
     sess.headers.update(_SESSION_HEADERS)
+
+    # The cookie is for Roblox only, so a redirect to another host never carries it
     if cookie:
-        try:
-            sess.cookies.set('.ROBLOSECURITY', cookie)
-        except TypeError, ValueError:
-            sess.headers['Cookie'] = f'.ROBLOSECURITY={cookie};'
+        sess.cookies.set('.ROBLOSECURITY', cookie, domain='.roblox.com', secure=True)
     return sess
 
 
@@ -166,10 +165,16 @@ def fetch_asset_metadata(
     return asset_metadata_from_response(cast('object', response.json()))
 
 
-def fetch_creator_names(sess: requests.Session, creators: Mapping[int, int]) -> dict[int, str]:
+def fetch_creator_names(
+    sess: requests.Session,
+    creators: Mapping[int, int],
+    *,
+    stopped: Callable[[], bool] = lambda: False,
+) -> dict[int, str]:
     """Name the creators of some assets, by creator ID, from their IDs and creator types.
 
-    A lookup that fails is logged and left out.
+    A lookup that fails is logged and left out. Once `stopped` is true, the
+    groups left are skipped.
     """
     result: dict[int, str] = {}
     user_ids = [cid for cid, ctype in creators.items() if ctype == CreatorType.User]
@@ -188,6 +193,8 @@ def fetch_creator_names(sess: requests.Session, creators: Mapping[int, int]) -> 
         except (ValueError, requests.RequestException) as exc:
             log_buffer.log('Scraper', f'Failed to fetch user names: {exc}')
     for group_id in group_ids:
+        if stopped():
+            break
         try:
             response = sess.get(f'https://groups.roblox.com/v1/groups/{group_id}', timeout=10)
             response.raise_for_status()
@@ -227,14 +234,20 @@ def creator_place_ids(sess: requests.Session, creator_id: int, creator_type: int
                 response = sess.get(f'https://games.roblox.com{path}', timeout=10)
                 if response.status_code != 200:
                     break
-                page = cast('dict[str, object]', response.json())
-                for game in cast('list[dict[str, object]]', page.get('data', [])):
-                    root_place = cast('dict[str, object] | None', game.get('rootPlace'))
-                    place_id = _optional_int(root_place.get('id')) if root_place else None
+                page = cast('object', response.json())
+                for game in _entries(page):
+                    root_place = game.get('rootPlace')
+                    place_id = (
+                        _optional_int(cast('dict[str, object]', root_place).get('id'))
+                        if isinstance(root_place, dict)
+                        else None
+                    )
                     if place_id is not None and place_id not in seen:
                         seen.add(place_id)
                         yield place_id
-                cursor = str(page.get('nextPageCursor') or '')
+                if not isinstance(page, dict):
+                    break
+                cursor = str(cast('dict[str, object]', page).get('nextPageCursor') or '')
                 if not cursor:
                     break
         if len(seen) > found_before:

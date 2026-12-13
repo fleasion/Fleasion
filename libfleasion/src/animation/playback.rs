@@ -177,9 +177,15 @@ impl Playback {
             y: BLOCK_SIZE,
             z: BLOCK_SIZE,
         };
+
+        // The root is hidden in a player rig, so its block is see-through too
         let parts = names
             .iter()
-            .map(|part_name| RigPart::new(Rig::Unknown, (*part_name).clone(), size, 0.))
+            .map(|part_name| {
+                let root = part_name.eq_ignore_ascii_case("HumanoidRootPart");
+                let transparency = if root { 1. } else { 0. };
+                return RigPart::new(Rig::Unknown, (*part_name).clone(), size, transparency);
+            })
             .collect();
         let rest = (0..names.len())
             .map(|index| {

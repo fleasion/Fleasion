@@ -97,7 +97,7 @@ def test_unresolvable_creator_is_not_refetched_every_pass(
             for asset_id in asset_ids
         }
 
-    def no_creator_names(_sess: object, _creators: object) -> dict[int, str]:
+    def no_creator_names(_sess: object, _creators: object, **_kwargs: object) -> dict[int, str]:
         # Roblox answers deleted users with an empty list
         return {}
 

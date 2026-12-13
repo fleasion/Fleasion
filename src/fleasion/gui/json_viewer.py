@@ -535,13 +535,23 @@ class JsonTreeViewer(QDialog):
         worker.deleteLater()
         self._search_worker = None
 
-    @override
-    def closeEvent(self, event: QCloseEvent) -> None:
-        """Handle dialog close - cleanup all resources including audio."""
+    def _shut_down(self) -> None:
+        """Stop the search, the preview and its jobs, before the dialog goes away."""
         self._search_debounce.stop()
         self._stop_search_worker()
         self._clear_preview()
         self.preview.shutdown()
+
+    @override
+    def done(self, result: int, /) -> None:
+        """Shut down on every way out, as Escape closes the dialog without a close event."""
+        self._shut_down()
+        super().done(result)
+
+    @override
+    def closeEvent(self, event: QCloseEvent) -> None:
+        """Handle dialog close - cleanup all resources including audio."""
+        self._shut_down()
         super().closeEvent(event)
 
     def _on_search_text_changed(self) -> None:
