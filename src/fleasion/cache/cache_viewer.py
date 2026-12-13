@@ -13,6 +13,7 @@ import time
 import webbrowser
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime, timedelta
+from enum import IntEnum
 from pathlib import Path
 from typing import (
     TYPE_CHECKING,
@@ -131,7 +132,6 @@ if TYPE_CHECKING:
 type _AssetTypeFilter = int | str
 type _TypeProbeKey = tuple[str, int, str]
 type _TypeProbeResult = tuple[str, int, str, AssetContent | None]
-type _ScraperColumn = tuple[str, bool, int]
 type _ResolvedScraperColumn = tuple[str, str, bool, int]
 type _SearchColumn = tuple[str, bool]
 type _ResolvedSearchColumn = tuple[str, str, bool]
@@ -1108,36 +1108,92 @@ class AssetLoaderThread(QThread):
         self.finished_loading.emit(loaded_count, failed_count)
 
 
-# Column 0 is the fixed-width toggle/counter column; data columns begin at 1.
 COL_TOGGLE_WIDTH = 14
+"""The counter column's narrowest width, which it widens from to fit the row count."""
 
-_SCRAPER_COLUMN_META: list[_ScraperColumn] = [
-    # (key, default_visible, default_width)
-    ('hash_name', True, 200),
-    ('creator', False, 120),
-    ('asset_id', True, 100),
-    ('type', True, 120),
-    ('size', True, 70),
-    ('cached_at', True, 135),
-    ('updated_at', False, 180),
-    ('created_at', False, 180),
-    ('url', False, 300),
-]
+
+class _Column(IntEnum):
+    """A column of the assets table, by its index.
+
+    The counter comes first and is always shown, fixed in width and never
+    sorted. The data columns after it can be shown, hidden and resized, and
+    settings name each by its `key`.
+    """
+
+    COUNTER = 0
+    """The row number, with the column menu's toggle in its header."""
+
+    HASH_NAME = 1
+    """The asset's resolved name, or its hash. Its item carries the asset record."""
+
+    CREATOR = 2
+    """Who made the asset."""
+
+    ASSET_ID = 3
+    """The asset's ID."""
+
+    TYPE = 4
+    """The asset's type, or what its payload holds instead."""
+
+    SIZE = 5
+    """The cached size."""
+
+    CACHED_AT = 6
+    """When the asset was cached."""
+
+    UPDATED_AT = 7
+    """When Roblox last updated the asset."""
+
+    CREATED_AT = 8
+    """When the asset was made."""
+
+    URL = 9
+    """Where the asset was downloaded from."""
+
+    @property
+    def key(self) -> str:
+        """The column's name in settings, such as ``hash_name``."""
+        return '_toggle' if self is _Column.COUNTER else self.name.lower()
+
+
+_DATA_COLUMNS: Final = tuple(column for column in _Column if column is not _Column.COUNTER)
+"""The columns after the counter, which the user can show, hide and resize."""
+
+_DEFAULT_WIDTHS: Final[Mapping[_Column, int]] = {
+    _Column.HASH_NAME: 200,
+    _Column.CREATOR: 120,
+    _Column.ASSET_ID: 100,
+    _Column.TYPE: 120,
+    _Column.SIZE: 70,
+    _Column.CACHED_AT: 135,
+    _Column.UPDATED_AT: 180,
+    _Column.CREATED_AT: 180,
+    _Column.URL: 300,
+}
+"""Each data column's width until the user resizes it."""
+
+_HIDDEN_BY_DEFAULT: Final = frozenset(
+    {_Column.CREATOR, _Column.UPDATED_AT, _Column.CREATED_AT, _Column.URL}
+)
+"""The data columns hidden until the user shows them."""
 
 
 def _scraper_columns() -> list[_ResolvedScraperColumn]:
     labels = {
-        'hash_name': tr('cache.scraper.column.hash_name'),
-        'creator': tr('cache.scraper.column.creator'),
-        'asset_id': tr('cache.scraper.column.asset_id'),
-        'type': tr('cache.scraper.column.type'),
-        'size': tr('cache.scraper.column.size'),
-        'cached_at': tr('cache.scraper.column.cached_at'),
-        'updated_at': tr('cache.scraper.column.updated_at'),
-        'created_at': tr('cache.scraper.column.created_at'),
-        'url': tr('cache.scraper.column.url'),
+        _Column.HASH_NAME: tr('cache.scraper.column.hash_name'),
+        _Column.CREATOR: tr('cache.scraper.column.creator'),
+        _Column.ASSET_ID: tr('cache.scraper.column.asset_id'),
+        _Column.TYPE: tr('cache.scraper.column.type'),
+        _Column.SIZE: tr('cache.scraper.column.size'),
+        _Column.CACHED_AT: tr('cache.scraper.column.cached_at'),
+        _Column.UPDATED_AT: tr('cache.scraper.column.updated_at'),
+        _Column.CREATED_AT: tr('cache.scraper.column.created_at'),
+        _Column.URL: tr('cache.scraper.column.url'),
     }
-    return [(key, labels[key], visible, width) for key, visible, width in _SCRAPER_COLUMN_META]
+    return [
+        (column.key, labels[column], column not in _HIDDEN_BY_DEFAULT, _DEFAULT_WIDTHS[column])
+        for column in _DATA_COLUMNS
+    ]
 
 
 class _LazyScraperColumns:
@@ -1147,7 +1203,7 @@ class _LazyScraperColumns:
         return iter(_scraper_columns())
 
     def __len__(self) -> int:
-        return len(_SCRAPER_COLUMN_META)
+        return len(_DATA_COLUMNS)
 
     @overload
     def __getitem__(self, index: int) -> _ResolvedScraperColumn: ...
@@ -1163,14 +1219,6 @@ class _LazyScraperColumns:
 
 SCRAPER_COLUMNS = _LazyScraperColumns()
 
-
-# Logical index → column key  (index 0 = toggle column, 1+ = data columns)
-_COL_IDX_TO_KEY: list[str] = ['_toggle'] + [c[0] for c in _SCRAPER_COLUMN_META]
-# Column key → logical index
-_COL_KEY_TO_IDX: dict[str, int] = {
-    '_toggle': 0,
-    **{c[0]: i + 1 for i, c in enumerate(_SCRAPER_COLUMN_META)},
-}
 
 _SEARCH_COLUMN_META: list[_SearchColumn] = [
     # (key, default_active)
@@ -1336,8 +1384,8 @@ class ColumnVisibilityMenu(QMenu):
             self._building = True
             self._col_visibility[key] = True
             self._actions[key].setChecked(True)
-            self._col_visibility['hash_name'] = True
-            self._actions['hash_name'].setChecked(True)
+            self._col_visibility[_Column.HASH_NAME.key] = True
+            self._actions[_Column.HASH_NAME.key].setChecked(True)
             self._building = False
 
         self.visibility_changed.emit(dict(self._col_visibility))
@@ -1462,10 +1510,10 @@ class CacheViewerTab(QWidget):
         self._col_visibility: dict[str, bool] = self._load_col_visibility()
         # Column widths (pixels) - None means "use default"
         self._col_widths: dict[str, int | None] = self._load_col_widths()
-        # Toggle column (col 0) width - start with legacy constant, will be recalculated
+        # The counter column starts at its narrowest width and widens to fit the rows
         self._col_toggle_width: int = COL_TOGGLE_WIDTH
         # Currently active sort column (logical index). Defaults to Cached At.
-        self._sort_col_idx: int = _COL_KEY_TO_IDX['cached_at']
+        self._sort_col_idx: int = _Column.CACHED_AT
         self._sort_order: Qt.SortOrder = Qt.SortOrder.DescendingOrder
         # Guard against re-entrant sort-indicator resets when blocking col-0 sort
         self._in_sort_guard: bool = False
@@ -1566,7 +1614,7 @@ class CacheViewerTab(QWidget):
     # Column visibility / width helpers
 
     def _default_col_visibility(self) -> dict[str, bool]:
-        return {key: default_vis for key, default_vis, _w in _SCRAPER_COLUMN_META}
+        return {column.key: column not in _HIDDEN_BY_DEFAULT for column in _DATA_COLUMNS}
 
     def _load_col_visibility(self) -> dict[str, bool]:
         """Load column visibility from config. Fall back to defaults, validate."""
@@ -1580,27 +1628,27 @@ class CacheViewerTab(QWidget):
         # Validate: at least one visible
         if not any(merged.values()):
             # All off - fall back to Hash/Name only (per spec)
-            merged = {key: False for key, *_ in _SCRAPER_COLUMN_META}
-            merged['hash_name'] = True
+            merged = {column.key: False for column in _DATA_COLUMNS}
+            merged[_Column.HASH_NAME.key] = True
 
         return merged
 
     def _load_col_widths(self) -> dict[str, int | None]:
         """Load saved column widths from config."""
-        defaults: dict[str, int | None] = {key: None for key, *_ in _SCRAPER_COLUMN_META}
+        defaults: dict[str, int | None] = {column.key: None for column in _DATA_COLUMNS}
         if self.config_manager is None:
             return defaults
         saved = cast(
             'dict[str, object]', self.config_manager.settings.get('scraper_column_widths', {})
         )
         merged: dict[str, int | None] = {}
-        for key, _vis, _default_w in _SCRAPER_COLUMN_META:
-            w = saved.get(key)
-            merged[key] = int(w) if isinstance(w, (int, float)) and w > 0 else None
+        for column in _DATA_COLUMNS:
+            w = saved.get(column.key)
+            merged[column.key] = int(w) if isinstance(w, (int, float)) and w > 0 else None
         return merged
 
     def _recalc_toggle_width(self, total_rows: int | None = None) -> None:
-        """Recalculate and apply the minimal width for column 0 so numeric
+        """Recalculate and apply the minimal width for the counter column so numeric
         row counters never get truncated. Uses the table font metrics and
         applies a small padding for spacing.
         """
@@ -1610,7 +1658,7 @@ class CacheViewerTab(QWidget):
             # Fall back silently to the legacy constant on Qt/type errors.
             self._col_toggle_width = COL_TOGGLE_WIDTH
             with contextlib.suppress(RuntimeError):
-                self.table.setColumnWidth(0, COL_TOGGLE_WIDTH)
+                self.table.setColumnWidth(_Column.COUNTER, COL_TOGGLE_WIDTH)
 
     def _apply_toggle_width(self, total_rows: int | None) -> None:
         if total_rows is None:
@@ -1625,8 +1673,8 @@ class CacheViewerTab(QWidget):
         )
         self._col_toggle_width = int(width)
         header = self.table.horizontalHeader()
-        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
-        self.table.setColumnWidth(0, self._col_toggle_width)
+        header.setSectionResizeMode(_Column.COUNTER, QHeaderView.ResizeMode.Fixed)
+        self.table.setColumnWidth(_Column.COUNTER, self._col_toggle_width)
 
     def _renumber_counters(self) -> None:
         """Renumber the left-most counter column so it shows 1..N in the
@@ -1638,13 +1686,13 @@ class CacheViewerTab(QWidget):
         with contextlib.suppress(Exception):
             row_count = self.table.rowCount()
             for r in range(row_count):
-                old = self.table.item(r, 0)
+                old = self.table.item(r, _Column.COUNTER)
                 flags = old.flags() if old is not None else Qt.ItemFlag.ItemIsEnabled
                 align = old.textAlignment() if old is not None else Qt.AlignmentFlag.AlignCenter
                 new = NumericSortItem(r, str(r + 1))
                 new.setFlags(flags)
                 new.setTextAlignment(align)
-                self.table.setItem(r, 0, new)
+                self.table.setItem(r, _Column.COUNTER, new)
         del signal_blocker
 
         # OPTIMIZATION: Update row cache after sort completes so next sync uses fresh positions
@@ -1661,7 +1709,7 @@ class CacheViewerTab(QWidget):
     def _apply_column_visibility(self, initial: bool = False) -> None:
         """Show/hide table data columns and update resize modes.
 
-        Column 0 (▼ toggle/counter) is always visible and Fixed — never touched here.
+        The counter column is always visible and Fixed, and never touched here.
         The last *visible* data column (index ≥ 1) gets Stretch so it fills the
         remaining table width with no seam on its right edge.  Every other visible
         data column is Interactive so the user can drag its seam.
@@ -1672,28 +1720,28 @@ class CacheViewerTab(QWidget):
         header = self.table.horizontalHeader()
 
         # Find which data column will be last visible.
-        last_visible_idx = -1
-        for i, (key, *_) in enumerate(_SCRAPER_COLUMN_META, start=1):
-            if self._col_visibility.get(key, True):
-                last_visible_idx = i
+        visible_columns = [
+            column for column in _DATA_COLUMNS if self._col_visibility.get(column.key, True)
+        ]
+        last_visible = visible_columns[-1] if visible_columns else None
 
-        for i, (key, *_) in enumerate(_SCRAPER_COLUMN_META, start=1):
-            visible = self._col_visibility.get(key, True)
-            header.setSectionHidden(i, not visible)
+        for column in _DATA_COLUMNS:
+            visible = column in visible_columns
+            header.setSectionHidden(column, not visible)
             if visible:
-                if i == last_visible_idx:
-                    header.setSectionResizeMode(i, QHeaderView.ResizeMode.Stretch)
+                if column is last_visible:
+                    header.setSectionResizeMode(column, QHeaderView.ResizeMode.Stretch)
                 else:
-                    header.setSectionResizeMode(i, QHeaderView.ResizeMode.Interactive)
+                    header.setSectionResizeMode(column, QHeaderView.ResizeMode.Interactive)
 
         # If sort column just became hidden, reset to Cached At.
-        sort_key = (
-            _COL_IDX_TO_KEY[self._sort_col_idx]
-            if self._sort_col_idx < len(_COL_IDX_TO_KEY)
-            else None
-        )
-        if sort_key and sort_key != '_toggle' and not self._col_visibility.get(sort_key, True):
-            self._sort_col_idx = _COL_KEY_TO_IDX['cached_at']
+        sort_column = _Column(self._sort_col_idx) if self._sort_col_idx in _Column else None
+        if (
+            sort_column is not None
+            and sort_column is not _Column.COUNTER
+            and not self._col_visibility.get(sort_column.key, True)
+        ):
+            self._sort_col_idx = _Column.CACHED_AT
             self._sort_order: Qt.SortOrder = Qt.SortOrder.DescendingOrder
             self.table.sortByColumn(self._sort_col_idx, Qt.SortOrder.DescendingOrder)
 
@@ -1714,12 +1762,12 @@ class CacheViewerTab(QWidget):
         return self._col_visibility_menu
 
     def _on_header_section_clicked(self, logical_index: int) -> None:
-        """Open the visibility menu when the ▼ column (index 0) is clicked."""
-        if logical_index == 0:
+        """Open the visibility menu when the counter column's ▼ header is clicked."""
+        if logical_index == _Column.COUNTER:
             menu = self._get_or_create_col_menu()
             # Position below the ▼ header section
             header = self.table.horizontalHeader()
-            x = header.sectionPosition(0)
+            x = header.sectionPosition(_Column.COUNTER)
             pos = header.mapToGlobal(header.rect().bottomLeft())
             pos.setX(pos.x() + x)
             menu.exec(pos)
@@ -1737,11 +1785,11 @@ class CacheViewerTab(QWidget):
     # Column resize tracking
 
     def _on_sort_indicator_changed(self, logical_index: int, order: Qt.SortOrder) -> None:
-        """Block sort on col 0 (▼ toggle); track sort column for all others."""
+        """Block sorting by the counter column; track the sort column for all others."""
         if self._in_sort_guard:
             return
-        if logical_index == 0:
-            # Column 0 is the toggle — restore the previous sort immediately
+        if logical_index == _Column.COUNTER:
+            # The counter column holds the toggle — restore the previous sort immediately
             self._in_sort_guard = True
             self.table.sortByColumn(self._sort_col_idx, self._sort_order)
             self._in_sort_guard = False
@@ -1758,14 +1806,13 @@ class CacheViewerTab(QWidget):
         """Save user-dragged column widths to config."""
         if self._resizing_cols:
             return
-        # Col 0 is Fixed, last visible is Stretch — neither should be persisted
-        if logical_index == 0:
+        # The counter is Fixed and the last visible column Stretch, so neither is persisted
+        if logical_index == _Column.COUNTER:
             return
         header = self.table.horizontalHeader()
         if header.sectionResizeMode(logical_index) == QHeaderView.ResizeMode.Stretch:
             return
-        key = _COL_IDX_TO_KEY[logical_index]
-        self._col_widths[key] = new_size
+        self._col_widths[_Column(logical_index).key] = new_size
         self._save_col_settings()
         QTimer.singleShot(0, self._auto_snap_splitter)
 
@@ -1774,8 +1821,8 @@ class CacheViewerTab(QWidget):
     def _auto_snap_splitter(self) -> None:
         """Resize the splitter so the preview gets as much space as possible.
 
-        Column 0 is a Fixed-width toggle column (COL_TOGGLE_WIDTH).
-        The vertical header is hidden — its counter role is filled by col 0.
+        The counter column is Fixed, at least COL_TOGGLE_WIDTH wide.
+        The vertical header is hidden, as the counter column numbers the rows.
         The last visible data column is always Stretch; we use only its header
         label minimum width when computing table_min so that an over-wide
         user session doesn't prevent the preview from opening at the right size.
@@ -1789,29 +1836,23 @@ class CacheViewerTab(QWidget):
 
         header = self.table.horizontalHeader()
 
-        # Find last visible data column (Stretch mode)
-        last_visible_idx = -1
-        for i in range(len(_SCRAPER_COLUMN_META), 0, -1):
-            if not header.isSectionHidden(i):
-                last_visible_idx = i
-                break
+        # The last visible data column stretches
+        visible_columns = [column for column in _DATA_COLUMNS if not header.isSectionHidden(column)]
+        last_visible = visible_columns[-1] if visible_columns else None
 
-        # Col 0: fixed toggle/counter width (always visible)
+        # The counter column is always visible, at its fixed width
         col_w = self._col_toggle_width
 
-        for i in range(1, len(_SCRAPER_COLUMN_META) + 1):
-            if header.isSectionHidden(i):
-                continue
-            if i == last_visible_idx:
-                key = _SCRAPER_COLUMN_META[i - 1][0]
-                if key == 'url':
-                    fm = header.fontMetrics()
-                    label = _scraper_columns()[i - 1][1]
-                    col_w += fm.horizontalAdvance(label) + 24
-                else:
-                    col_w += self.table.sizeHintForColumn(i) + 20
+        for column in visible_columns:
+            if column is not last_visible:
+                col_w += self.table.columnWidth(column)
+            elif column is _Column.URL:
+                # A URL fills any width, so only its header label counts
+                fm = header.fontMetrics()
+                label = _scraper_columns()[column - 1][1]
+                col_w += fm.horizontalAdvance(label) + 24
             else:
-                col_w += self.table.columnWidth(i)
+                col_w += self.table.sizeHintForColumn(column) + 20
 
         sb_margin = self.table.verticalScrollBar().sizeHint().width() + 4
         table_min = col_w + sb_margin
@@ -2113,38 +2154,38 @@ class CacheViewerTab(QWidget):
         """Create asset table."""
         self.table = QTableWidget()
         self.table.setObjectName('ScraperAssetsTable')
-        self.table.setColumnCount(len(_COL_IDX_TO_KEY))
+        self.table.setColumnCount(len(_Column))
         self.table.setHorizontalHeaderLabels(
             ['▼'] + [label for _key, label, _vis, _width in _scraper_columns()]
         )
 
         header = self.table.horizontalHeader()
 
-        # Column 0: ▼ toggle — Fixed width, never sorted, never resized by user
-        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
+        # The counter column is Fixed, never sorted and never resized by the user
+        header.setSectionResizeMode(_Column.COUNTER, QHeaderView.ResizeMode.Fixed)
         # Use dynamic width based on number of rows so the numeric counter never
         # gets truncated. The actual width will be recalculated when rows are
         # populated via `_recalc_toggle_width`.
-        self.table.setColumnWidth(0, self._col_toggle_width)
+        self.table.setColumnWidth(_Column.COUNTER, self._col_toggle_width)
 
-        # Apply saved (or default) widths for data columns (1-6)
+        # Apply saved (or default) widths for data columns
         self._resizing_cols = True
-        for i, (key, _vis, default_w) in enumerate(_SCRAPER_COLUMN_META, start=1):
-            w = self._col_widths.get(key) or default_w
-            self.table.setColumnWidth(i, w)
+        for column in _DATA_COLUMNS:
+            w = self._col_widths.get(column.key) or _DEFAULT_WIDTHS[column]
+            self.table.setColumnWidth(column, w)
         self._resizing_cols = False
 
         # Apply visibility + resize modes for data columns (last visible → Stretch)
         self._apply_column_visibility(initial=True)
 
-        # Hide the native row-number vertical header — col 0 now shows the counter
+        # Hide the native row-number vertical header, as the counter column numbers the rows
         self.table.verticalHeader().hide()
 
-        # Intercept clicks on col 0 to open the visibility menu
+        # Intercept clicks on the counter column to open the visibility menu
         # sortIndicatorChanged fires before Qt's internal sort call, so we can
         # restore the previous sort inside the guard without a visible flicker.
         header.sortIndicatorChanged.connect(self._on_sort_indicator_changed)
-        # sectionClicked: open the menu when col 0 is clicked
+        # sectionClicked: open the menu when the counter column is clicked
         header.sectionClicked.connect(self._on_header_section_clicked)
 
         # Right-click on any header section also opens the visibility menu
@@ -2157,9 +2198,9 @@ class CacheViewerTab(QWidget):
         self.table.setAlternatingRowColors(True)
         self.table.currentItemChanged.connect(self._on_selection_changed)
         self.table.verticalScrollBar().valueChanged.connect(self._schedule_visible_type_probes)
-        # Prevent column 0 (counter) from ever becoming the current item.
-        # If Qt lands on column 0 (e.g. during keyboard nav), silently redirect
-        # focus to column 1 of the same row so there is only one selection anchor.
+        # Prevent the counter column from ever becoming the current item.
+        # If Qt lands on it (e.g. during keyboard nav), silently redirect focus
+        # to the Hash/Name column of the same row so there is one selection anchor.
         self.table.currentCellChanged.connect(self._redirect_counter_focus)
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._show_context_menu)
@@ -2462,7 +2503,7 @@ class CacheViewerTab(QWidget):
         top_index = self.table.indexAt(self.table.viewport().rect().topLeft())
         if top_index.isValid():
             top_row = top_index.row()
-            id_item_ = self.table.item(top_row, 1)  # col 1 carries the asset dict in UserRole
+            id_item_ = self.table.item(top_row, _Column.HASH_NAME)
             if id_item_ is not None:
                 raw_asset_data = id_item_.data(Qt.ItemDataRole.UserRole)
                 if isinstance(raw_asset_data, dict):
@@ -2524,32 +2565,32 @@ class CacheViewerTab(QWidget):
                     ):
                         self._asset_info[asset_id]['updated_at'] = asset.get('resolved_updated_at')
 
-                # Column 0: row counter (1-based), not selectable, centred
+                # Row counter (1-based), not selectable, centred
                 counter_item = NumericSortItem(row, str(row + 1))
                 counter_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
                 # Enabled but NOT selectable and NOT focusable - prevents the counter
                 # column from acting as an independent selection anchor when using
                 # keyboard navigation, which caused the double-selection UI bug.
                 counter_item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemNeverHasChildren)
-                self.table.setItem(row, 0, counter_item)
+                self.table.setItem(row, _Column.COUNTER, counter_item)
 
-                # Column 1: Hash/Name — also carries the asset UserRole payload
+                # Hash/Name, which also carries the asset UserRole payload
                 info = self._asset_info[asset_id]
                 resolved_name = info.get('resolved_name')
                 display_val = resolved_name if self._show_names and resolved_name else hash_val
                 name_item = QTableWidgetItem(display_val)
                 name_item.setData(Qt.ItemDataRole.UserRole, asset)
-                self.table.setItem(row, 1, name_item)
+                self.table.setItem(row, _Column.HASH_NAME, name_item)
 
-                # Column 2: Creator
+                # Creator
                 creator_item = QTableWidgetItem(self._creator_display(info))
-                self.table.setItem(row, 2, creator_item)
+                self.table.setItem(row, _Column.CREATOR, creator_item)
 
-                # Column 3: Asset ID
+                # Asset ID
                 id_item = QTableWidgetItem(asset_id)
-                self.table.setItem(row, 3, id_item)
+                self.table.setItem(row, _Column.ASSET_ID, id_item)
 
-                # Column 4: Type
+                # Type
                 # Use persisted metadata only while building the table. Payload
                 # correction is lazy and runs for rows near the viewport.
                 type_name = _record_type_label(asset)
@@ -2559,9 +2600,9 @@ class CacheViewerTab(QWidget):
                 type_item = QTableWidgetItem(elided_type)
                 if elided_type != type_name:
                     type_item.setToolTip(type_name)
-                self.table.setItem(row, 4, type_item)
+                self.table.setItem(row, _Column.TYPE, type_item)
 
-                # Column 5: Size
+                # Size
                 # For TexturePack show the combined on-disk slot KTX2 sizes so the
                 # user sees the real texture data footprint, not the tiny XML size.
                 size = asset.get('raw_size', asset.get('size', 0))
@@ -2584,31 +2625,31 @@ class CacheViewerTab(QWidget):
                             size = tp_slot_size
                 size_str = self._format_size(size)
                 size_item = NumericSortItem(size, size_str)
-                self.table.setItem(row, 5, size_item)
+                self.table.setItem(row, _Column.SIZE, size_item)
 
-                # Column 6: Cached At
+                # Cached At
                 cached_at = _format_table_timestamp(asset.get('cached_at'))
                 cached_item = QTableWidgetItem(cached_at)
-                self.table.setItem(row, _COL_KEY_TO_IDX['cached_at'], cached_item)
+                self.table.setItem(row, _Column.CACHED_AT, cached_item)
 
-                # Column 7: Updated At
+                # Updated At
                 updated_at = _format_table_timestamp(
                     info.get('updated_at') or asset.get('resolved_updated_at')
                 )
                 updated_item = QTableWidgetItem(updated_at)
-                self.table.setItem(row, _COL_KEY_TO_IDX['updated_at'], updated_item)
+                self.table.setItem(row, _Column.UPDATED_AT, updated_item)
 
-                # Column 8: Created At
+                # Created At
                 created_at = _format_table_timestamp(
                     info.get('created_at') or asset.get('resolved_created_at')
                 )
                 created_item = QTableWidgetItem(created_at)
-                self.table.setItem(row, _COL_KEY_TO_IDX['created_at'], created_item)
+                self.table.setItem(row, _Column.CREATED_AT, created_item)
 
-                # Column 9: URL
+                # URL
                 url = asset.get('url', '')
                 url_item = QTableWidgetItem(url)
-                self.table.setItem(row, _COL_KEY_TO_IDX['url'], url_item)
+                self.table.setItem(row, _Column.URL, url_item)
                 if row % 32 == 31:
                     yield
 
@@ -2642,7 +2683,7 @@ class CacheViewerTab(QWidget):
         elif anchor_asset_id is not None:
             new_anchor_row: int | None = None
             for r in range(self.table.rowCount()):
-                it = self.table.item(r, 1)
+                it = self.table.item(r, _Column.HASH_NAME)
                 if it is not None:
                     raw_asset_data = it.data(Qt.ItemDataRole.UserRole)
                     if isinstance(raw_asset_data, dict):
@@ -2700,7 +2741,7 @@ class CacheViewerTab(QWidget):
         end_row = min(row_count, bottom_row + prefetch_rows + 1)
 
         for row in range(start_row, end_row):
-            name_item = self.table.item(row, 1)
+            name_item = self.table.item(row, _Column.HASH_NAME)
             if name_item is None:
                 continue
 
@@ -2766,7 +2807,7 @@ class CacheViewerTab(QWidget):
                 if row is None or row >= self.table.rowCount():
                     continue
 
-                name_item = self.table.item(row, 1)
+                name_item = self.table.item(row, _Column.HASH_NAME)
                 asset = name_item.data(Qt.ItemDataRole.UserRole) if name_item else None
                 if not isinstance(asset, dict):
                     continue
@@ -2998,7 +3039,7 @@ class CacheViewerTab(QWidget):
                 row = info.get('row')
                 if row is None or row >= self.table.rowCount():
                     continue
-                creator_item = self.table.item(row, 2)
+                creator_item = self.table.item(row, _Column.CREATOR)
                 if creator_item:
                     creator_item.setText(self._creator_display(info))
         finally:
@@ -3024,7 +3065,7 @@ class CacheViewerTab(QWidget):
                 resolved_name = info.get('resolved_name')
                 display_val = resolved_name if checked and resolved_name else info.get('hash', '')
 
-                item = self.table.item(row, 1)  # Hash/Name is now col 1
+                item = self.table.item(row, _Column.HASH_NAME)
                 if item:
                     item.setText(display_val)
         finally:
@@ -3042,7 +3083,7 @@ class CacheViewerTab(QWidget):
         """
         self._asset_row_cache.clear()
         for row in range(self.table.rowCount()):
-            item = self.table.item(row, 1)  # Name column has UserRole data
+            item = self.table.item(row, _Column.HASH_NAME)
             if item:
                 asset_data = item.data(Qt.ItemDataRole.UserRole)
                 if asset_data:
@@ -3068,7 +3109,7 @@ class CacheViewerTab(QWidget):
             row = self._asset_row_cache[asset_id]
             # Validate cache is still correct (handles sort/filter invalidation)
             if row < self.table.rowCount():
-                item = self.table.item(row, 1)
+                item = self.table.item(row, _Column.HASH_NAME)
                 if item:
                     asset_data = item.data(Qt.ItemDataRole.UserRole)
                     if asset_data and asset_data.get('id') == asset_id:
@@ -3077,7 +3118,7 @@ class CacheViewerTab(QWidget):
 
         # Linear search (O(n) path - fallback, also updates cache on hit)
         for row in range(self.table.rowCount()):
-            item = self.table.item(row, 1)  # Name column (col 1) has UserRole data
+            item = self.table.item(row, _Column.HASH_NAME)
             if item:
                 asset_data = item.data(Qt.ItemDataRole.UserRole)
                 if asset_data and asset_data.get('id') == asset_id:
@@ -3111,7 +3152,7 @@ class CacheViewerTab(QWidget):
 
                 # Validate cache is still correct (sort/filter may shift rows).
                 # Validation is O(1) — just one item() call.
-                item = self.table.item(row, 1)
+                item = self.table.item(row, _Column.HASH_NAME)
                 if not item:
                     continue
                 asset_data = item.data(Qt.ItemDataRole.UserRole)
@@ -3127,18 +3168,18 @@ class CacheViewerTab(QWidget):
 
                 # Update creator column if resolved
                 if info.get('creator_name') is not None or info.get('creator_id') is not None:
-                    creator_item = self.table.item(row, 2)
+                    creator_item = self.table.item(row, _Column.CREATOR)
                     if creator_item:
                         desired = self._creator_display(info)
                         if creator_item.text() != desired:
                             creator_item.setText(desired)
 
                 # Update Roblox asset timestamps if resolved
-                updated_item = self.table.item(row, _COL_KEY_TO_IDX['updated_at'])
+                updated_item = self.table.item(row, _Column.UPDATED_AT)
                 updated_at = _format_table_timestamp(info.get('updated_at'))
                 if updated_item and updated_item.text() != updated_at:
                     updated_item.setText(updated_at)
-                created_item = self.table.item(row, _COL_KEY_TO_IDX['created_at'])
+                created_item = self.table.item(row, _Column.CREATED_AT)
                 created_at = _format_table_timestamp(info.get('created_at'))
                 if created_item and created_item.text() != created_at:
                     created_item.setText(created_at)
@@ -3161,7 +3202,7 @@ class CacheViewerTab(QWidget):
             return
         # Only update if Show Names is enabled
         if self._show_names:
-            item = self.table.item(row, 1)  # Hash/Name is col 1
+            item = self.table.item(row, _Column.HASH_NAME)
             if item:
                 item.setText(name)
                 # Force immediate repaint of this row
@@ -3183,7 +3224,7 @@ class CacheViewerTab(QWidget):
         row = info.get('row')
         if row is None or row >= self.table.rowCount():
             return
-        item = self.table.item(row, 2)  # Creator is col 2
+        item = self.table.item(row, _Column.CREATOR)
         if item:
             item.setText(self._creator_display(info))
             # Force immediate repaint of this row
@@ -3569,7 +3610,7 @@ class CacheViewerTab(QWidget):
         if current_row < 0:
             return None
 
-        id_item = self.table.item(current_row, 1)  # col 1 = Hash/Name (carries UserRole)
+        id_item = self.table.item(current_row, _Column.HASH_NAME)
         if not id_item:
             return None
 
@@ -3821,7 +3862,7 @@ class CacheViewerTab(QWidget):
         assets_to_delete: list[_AssetRecord] = []
         for row_index in selected_rows:
             row = row_index.row()
-            item = self.table.item(row, 1)
+            item = self.table.item(row, _Column.HASH_NAME)
             if item:
                 asset = item.data(Qt.ItemDataRole.UserRole)
                 if asset:
@@ -3913,14 +3954,14 @@ class CacheViewerTab(QWidget):
     def _redirect_counter_focus(
         self, current_row: int, current_col: int, _previous_row: int, _previous_col: int
     ) -> None:
-        """If Qt moves focus onto column 0 (the counter), immediately redirect it
-        to column 1 of the same row.  This ensures there is always exactly one
+        """If Qt moves focus onto the counter column, immediately redirect it
+        to the Hash/Name column of the same row.  This ensures there is always exactly one
         selection anchor and prevents the double-selection / jump bug that occurs
-        during keyboard navigation when column 0 is non-selectable.
+        during keyboard navigation when the counter column is non-selectable.
         """
-        if current_col == 0 and current_row >= 0:
+        if current_col == _Column.COUNTER and current_row >= 0:
             with QSignalBlocker(self.table):
-                self.table.setCurrentCell(current_row, 1)
+                self.table.setCurrentCell(current_row, _Column.HASH_NAME)
 
     def _set_preview_title(self, asset_id: str, asset: _AssetRecord) -> None:
         info = self._asset_info.get(asset_id, {})
@@ -3985,7 +4026,7 @@ class CacheViewerTab(QWidget):
         """Name a listed asset for what its payload holds, in its record and its row."""
         asset['content'] = content.value
         asset['type_name'] = content.type_name or asset['type_name']
-        type_item = self.table.item(row, 4) if row >= 0 else None
+        type_item = self.table.item(row, _Column.TYPE) if row >= 0 else None
         if type_item is None:
             return
         type_name = _asset_type_label(asset['type'], content)
@@ -4102,7 +4143,7 @@ class CacheViewerTab(QWidget):
         asset_types: set[int] = set()
         for row_index in selected_rows:
             row = row_index.row()
-            item = self.table.item(row, 1)
+            item = self.table.item(row, _Column.HASH_NAME)
             if item:
                 asset = item.data(Qt.ItemDataRole.UserRole)
                 if asset:
@@ -4129,7 +4170,7 @@ class CacheViewerTab(QWidget):
         modified_asset = None
         if len(selected_rows) == 1:
             row = selected_rows[0].row()
-            item = self.table.item(row, 1)
+            item = self.table.item(row, _Column.HASH_NAME)
             if item:
                 candidate = item.data(Qt.ItemDataRole.UserRole)
                 if (
@@ -4176,7 +4217,7 @@ class CacheViewerTab(QWidget):
         target_rig: Rig | None = None
         if len(selected_rows) == 1 and asset_types == {AssetType.Animation}:
             row = selected_rows[0].row()
-            item = self.table.item(row, 1)
+            item = self.table.item(row, _Column.HASH_NAME)
             if item:
                 convert_anim_asset = cast(
                     '_AssetRecord | None', item.data(Qt.ItemDataRole.UserRole)
@@ -4215,7 +4256,7 @@ class CacheViewerTab(QWidget):
                 # Export slot KTX2 files for all selected TexturePack rows
                 for row_index in selected_rows:
                     row_ = row_index.row()
-                    item_ = self.table.item(row_, 1)
+                    item_ = self.table.item(row_, _Column.HASH_NAME)
                     if item_:
                         asset_ = item_.data(Qt.ItemDataRole.UserRole)
                         if asset_ and asset_.get('type') == AssetType.TexturePack:
@@ -4233,11 +4274,11 @@ class CacheViewerTab(QWidget):
         elif action == delete_action:
             self._delete_selected()
         elif action == copy_hash_action:
-            self._copy_column(1)  # Hash/Name
+            self._copy_column(_Column.HASH_NAME)
         elif action == copy_id_action:
-            self._copy_column(3)  # Asset ID (shifted by Creator col)
+            self._copy_column(_Column.ASSET_ID)
         elif action == copy_url_action:
-            self._copy_column(_COL_KEY_TO_IDX['url'])
+            self._copy_column(_Column.URL)
         elif action == copy_creator_name_action:
             self._copy_creator_info('name')
         elif action == copy_creator_id_action:
@@ -4308,7 +4349,7 @@ class CacheViewerTab(QWidget):
 
         for idx in sorted(selected_rows, key=lambda x: x.row()):
             row = idx.row()
-            item = self.table.item(row, 1)  # col 1 carries the asset dict in UserRole
+            item = self.table.item(row, _Column.HASH_NAME)
             if not item:
                 continue
             asset = item.data(Qt.ItemDataRole.UserRole)
@@ -4397,7 +4438,7 @@ class CacheViewerTab(QWidget):
         values: list[str] = []
         for row_index in selected_rows:
             row = row_index.row()
-            item = self.table.item(row, 1)  # Hash/Name carries UserRole asset data
+            item = self.table.item(row, _Column.HASH_NAME)
             if not item:
                 continue
             asset = item.data(Qt.ItemDataRole.UserRole)
@@ -4429,7 +4470,7 @@ class CacheViewerTab(QWidget):
         seen: set[tuple[str, str]] = set()
         for row_index in selected_rows:
             row = row_index.row()
-            item = self.table.item(row, 1)
+            item = self.table.item(row, _Column.HASH_NAME)
             if not item:
                 continue
             asset = item.data(Qt.ItemDataRole.UserRole)
@@ -4683,7 +4724,7 @@ class CacheViewerTab(QWidget):
         assets_to_export: list[_AssetRecord] = []
         for row_index in selected_rows:
             row = row_index.row()
-            item = self.table.item(row, 1)
+            item = self.table.item(row, _Column.HASH_NAME)
             if item:
                 asset = item.data(Qt.ItemDataRole.UserRole)
                 if asset:
@@ -4832,8 +4873,7 @@ class CacheViewerTab(QWidget):
         asset_ids: list[str] = []
         for row_index in selected_rows:
             row = row_index.row()
-            # Asset ID is in column 3 (columns: 0 marker, 1 Hash/Name, 2 Creator, 3 Asset ID)
-            id_item = self.table.item(row, 3)
+            id_item = self.table.item(row, _Column.ASSET_ID)
             if id_item:
                 asset_ids.append(id_item.text())
 
@@ -4885,7 +4925,7 @@ class CacheViewerTab(QWidget):
         if row < 0:
             return
 
-        id_item = self.table.item(row, 3)
+        id_item = self.table.item(row, _Column.ASSET_ID)
         if not id_item:
             return
         asset_id = id_item.text()
@@ -5894,7 +5934,7 @@ class CacheViewerTab(QWidget):
                 self.config_manager.scraper_blacklist = ids
             # Fast path: hide/show rows in-place rather than full repopulate
             for row in range(self.table.rowCount()):
-                id_item = self.table.item(row, 1)
+                id_item = self.table.item(row, _Column.HASH_NAME)
                 if id_item is None:
                     continue
                 asset_data = id_item.data(Qt.ItemDataRole.UserRole)
