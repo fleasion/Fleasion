@@ -209,8 +209,9 @@ jobs:
           $listing = uv run pyi-archive_viewer -r -b -l $exe.FullName | Out-String
           foreach ($requiredModule in @(
             'fleasion.utils.qt.diagnostics',
-            'fleasion.cache.obj_viewer',
-            'fleasion.cache.animation_viewer',
+            'fleasion.cache.preview.scene',
+            'fleasion.widgets.scene.viewport',
+            'fleasion.widgets.scene.gl',
             'libfleasion',
             'libfleasion.animation',
             'libfleasion.asset',
