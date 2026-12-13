@@ -23,4 +23,6 @@ cache-keys = [
     { file = 'Cargo.lock' },
     { file = 'build.rs' },
     { file = 'src/**/*.rs' },
+    { file = 'src/**/*.obj' },
+    { file = 'src/**/*.rbxmx' },
 ]

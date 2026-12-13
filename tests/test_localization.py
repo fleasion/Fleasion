@@ -1379,7 +1379,6 @@ def test_dutch_reviewed_asset_types_and_help_labels() -> None:
     assert DUTCH['asset_filter.type.13'] == 'Decal'
     assert DUTCH['cache.texture_map.bumpmap'] == 'Reliëfkaart'
     assert DUTCH['cache.texture_map.displacement'] == 'Verplaatsingskaart'
-    assert DUTCH['cache.texture_map.normal'] == DUTCH['json.texture_map.normal']
     assert DUTCH['ui.cache.rbxm_preview.add_child'] == 'Onderliggende instantie toevoegen'
     assert DUTCH['replacer.rules.add_new'] in DUTCH['onboarding.welcome.body']
     assert DUTCH[

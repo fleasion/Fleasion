@@ -330,7 +330,6 @@ datas: list[CollectionEntry] = [
     ('src/fleasion/fleasionlogoHR.ico', '.'),
     ('src/fleasion/fleasionlogoHR.icns', '.'),
     ('src/fleasion/macos_proxy_helper_daemon.py', '.'),
-    ('src/fleasion/cache/tools/animpreview', 'tools/animpreview'),
     ('src/fleasion/modifications/bundled/empty.mp3', 'fleasion/modifications/bundled'),
     ('src/fleasion/modifications/bundled/empty.ogg', 'fleasion/modifications/bundled'),
     ('src/fleasion/modifications/bundled/empty.mesh', 'fleasion/modifications/bundled'),

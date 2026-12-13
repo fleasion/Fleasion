@@ -39,9 +39,9 @@ def _context(category: str) -> QMessageLogContext:
 def test_cache_viewer_import_does_not_load_opengl_viewers() -> None:
     code = """
 import sys
-import fleasion.cache.cache_viewer
-assert 'fleasion.cache.obj_viewer' not in sys.modules
-assert 'fleasion.cache.animation_viewer' not in sys.modules
+import fleasion.cache.viewer.tab
+assert 'fleasion.cache.preview.scene' not in sys.modules
+assert 'fleasion.widgets.scene.viewport' not in sys.modules
 assert 'OpenGL.GL' not in sys.modules
 """
     subprocess.run([sys.executable, '-c', code], check=True, env=os.environ.copy())
@@ -50,14 +50,14 @@ assert 'OpenGL.GL' not in sys.modules
 def test_gl_format_import_does_not_load_pyopengl() -> None:
     code = """
 import sys
-import fleasion.cache.gl_format
+import fleasion.widgets.scene.gl_format
 assert 'OpenGL.GL' not in sys.modules
 """
     subprocess.run([sys.executable, '-c', code], check=True, env=os.environ.copy())
 
 
 def test_windows_legacy_gl_format_requests_4x_msaa(monkeypatch: pytest.MonkeyPatch) -> None:
-    from fleasion.cache import gl_format
+    from fleasion.widgets.scene import gl_format
 
     monkeypatch.setattr(gl_format.sys, 'platform', 'win32')
     assert gl_format.legacy_gl_format().samples() == 4
@@ -82,12 +82,10 @@ assert QOpenGLContext.globalShareContext() is None
 def test_lazy_3d_previews_use_raster_widgets_with_offscreen_gl() -> None:
     from PySide6.QtWidgets import QWidget
 
-    from fleasion.cache.animation_viewer import AnimationGLWidget
-    from fleasion.cache.obj_viewer import ObjViewerWidget
-    from fleasion.cache.offscreen_gl_widget import OffscreenOpenGLWidget
+    from fleasion.widgets.scene.offscreen_gl import OffscreenOpenGLWidget
+    from fleasion.widgets.scene.viewport import SceneViewport
 
-    assert issubclass(ObjViewerWidget, OffscreenOpenGLWidget)
-    assert issubclass(AnimationGLWidget, OffscreenOpenGLWidget)
+    assert issubclass(SceneViewport, OffscreenOpenGLWidget)
     assert issubclass(OffscreenOpenGLWidget, QWidget)
 
 

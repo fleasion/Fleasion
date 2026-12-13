@@ -29,7 +29,7 @@ import sys
 import fleasion.cache.asset_type_filter
 
 loaded = set(sys.modules)
-for module_name in ('fleasion.cache.cache_viewer', 'fleasion.cache.obj_viewer'):
+for module_name in ('fleasion.cache.viewer.tab', 'fleasion.widgets.scene.viewport'):
     assert module_name not in loaded, module_name
 assert not any(name == 'OpenGL' or name.startswith('OpenGL.') for name in loaded)
 """

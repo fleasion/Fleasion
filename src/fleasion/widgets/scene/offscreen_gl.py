@@ -10,8 +10,9 @@ QOpenGLWidget top-level-window recreation behavior.
 
 from __future__ import annotations
 
-from typing import override
+from typing import TYPE_CHECKING, override
 
+import numpy as np
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import (
     QCloseEvent,
@@ -22,11 +23,17 @@ from PySide6.QtGui import (
     QPaintEvent,
     QResizeEvent,
     QSurfaceFormat,
+    QTransform,
 )
 from PySide6.QtOpenGL import QOpenGLFramebufferObject, QOpenGLFramebufferObjectFormat
 from PySide6.QtWidgets import QWidget
 
 from fleasion.utils.logging import log_buffer
+
+from .gl import GL
+
+if TYPE_CHECKING:
+    import numpy.typing as npt
 
 
 class OffscreenOpenGLWidget(QWidget):
@@ -47,6 +54,8 @@ class OffscreenOpenGLWidget(QWidget):
         self._gl_initialized = False
         self._gl_render_size = (0, 0)
         self._frame_image = QImage()
+        self._pixels: npt.NDArray[np.uint8] | None = None
+        self._resolve_fbo: QOpenGLFramebufferObject | None = None
         self._offscreen_error_logged = False
         self._rendering = False
 
@@ -145,15 +154,36 @@ class OffscreenOpenGLWidget(QWidget):
                 raise RuntimeError(msg)
             try:
                 self.paintGL()
-                image = self._gl_fbo.toImage(flipped=True)
-                if image.isNull():
-                    msg = 'OpenGL framebuffer readback returned a null image'
-                    raise RuntimeError(msg)
-                return image
+                return self._read_frame(self._gl_fbo)
             finally:
                 self._gl_fbo.release()
         finally:
             self._gl_context.doneCurrent()
+
+    def _read_frame(self, fbo: QOpenGLFramebufferObject) -> QImage:
+        """Read the rendered frame into the reused frame image, bottom row first as OpenGL keeps it.
+
+        Reading BGRA into an RGB32 image needs no per-pixel conversion, and
+        reusing the buffer saves an allocation a frame.
+        """
+        width, height = self._gl_render_size
+        if fbo.format().samples() > 0:
+            # Multisampled pixels can't be read directly, so resolve them first
+            resolve = self._resolve_fbo
+            if resolve is None or resolve.size() != fbo.size():
+                resolve = QOpenGLFramebufferObject(width, height)
+                self._resolve_fbo = resolve
+            QOpenGLFramebufferObject.blitFramebuffer(resolve, fbo)
+            resolve.bind()
+        pixels = self._pixels
+        if pixels is None or pixels.shape[:2] != (height, width):
+            pixels = np.empty((height, width, 4), dtype=np.uint8)
+            self._pixels = pixels
+            self._frame_image = QImage(
+                pixels.data, width, height, width * 4, QImage.Format.Format_RGB32
+            )
+        GL.glReadPixels(0, 0, width, height, GL.GL_BGRA, GL.GL_UNSIGNED_BYTE, pixels)
+        return self._frame_image
 
     @override
     def paintEvent(self, _event: QPaintEvent) -> None:
@@ -173,13 +203,11 @@ class OffscreenOpenGLWidget(QWidget):
 
             painter = QPainter(self)
             try:
-                # An offscreen frame may contain transparent pixels. Give them
-                # an opaque local backing rather than leaking the glass window's
-                # desktop backdrop through the 3D viewport
-                background = self.palette().base().color()
-                background.setAlpha(255)
-                painter.fillRect(self.rect(), background)
                 if self._frame_image.isNull():
+                    # An opaque backing, rather than the glass window's backdrop
+                    background = self.palette().base().color()
+                    background.setAlpha(255)
+                    painter.fillRect(self.rect(), background)
                     painter.setPen(self.palette().windowText().color())
                     painter.drawText(
                         self.rect(),
@@ -187,6 +215,8 @@ class OffscreenOpenGLWidget(QWidget):
                         '3D preview unavailable',
                     )
                 else:
+                    # The frame is opaque and stored bottom row first
+                    painter.setTransform(QTransform(1, 0, 0, -1, 0, self.height()))
                     painter.drawImage(self.rect(), self._frame_image)
             finally:
                 painter.end()
@@ -209,6 +239,7 @@ class OffscreenOpenGLWidget(QWidget):
             try:
                 context.makeCurrent(surface)
                 self._gl_fbo = None
+                self._resolve_fbo = None
             except RuntimeError:
                 pass
             finally:

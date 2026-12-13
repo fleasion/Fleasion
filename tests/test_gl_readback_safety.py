@@ -7,7 +7,7 @@ from unittest.mock import MagicMock
 import pytest
 from OpenGL import GL
 
-from fleasion.cache.gl_format import multisampled_readback_skip_reason
+from fleasion.widgets.scene.gl_format import multisampled_readback_skip_reason
 
 
 @pytest.mark.parametrize('samples', [2, 4, 8])
@@ -35,26 +35,20 @@ def test_single_sample_readback_remains_available(monkeypatch: pytest.MonkeyPatc
 
 
 
-def test_both_viewers_skip_invalid_multisample_diagnostic(
+def test_viewport_skips_invalid_multisample_diagnostic(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from typing import cast
 
-    from fleasion.cache import animation_viewer, obj_viewer
-    from fleasion.cache.animation_viewer import AnimationGLWidget
-    from fleasion.cache.obj_viewer import ObjViewerWidget
+    from fleasion.widgets.scene import viewport
+    from fleasion.widgets.scene.viewport import SceneViewport
 
     reason = 'readback_skipped=multisampled_fbo(samples=4)'
 
-    class ObjStub:
-        def _center_pixel_description(self) -> str:
-            raise AssertionError('OBJ readback attempted on multisampled FBO')
+    class ViewportStub:
+        def width(self) -> int:
+            raise AssertionError('Readback attempted on multisampled FBO')
 
-    class AnimationStub:
-        def _read_center_pixel_values(self) -> object:
-            raise AssertionError('Animation readback attempted on multisampled FBO')
-
-    monkeypatch.setattr(obj_viewer, 'multisampled_readback_skip_reason', lambda: reason)
-    monkeypatch.setattr(animation_viewer, 'multisampled_readback_skip_reason', lambda: reason)
-    assert getattr(ObjViewerWidget, '_sample_center_pixel')(cast('ObjViewerWidget', ObjStub())) == reason
-    assert getattr(AnimationGLWidget, '_sample_center_pixel')(cast('AnimationGLWidget', AnimationStub())) == reason
+    monkeypatch.setattr(viewport, 'multisampled_readback_skip_reason', lambda: reason)
+    sample = getattr(SceneViewport, '_sample_center_pixel')
+    assert sample(cast('SceneViewport', ViewportStub())) == reason

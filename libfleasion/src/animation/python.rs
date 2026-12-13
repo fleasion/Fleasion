@@ -13,8 +13,10 @@ use pyo3::sync::PyOnceLock;
 use pyo3::types::{PyBytes, PyMapping};
 
 use super::{Keyframe, Playback, Rig, RigPart};
+use crate::mesh::Geometry;
 use crate::python::PySource;
 use crate::python::enums::{EnumClass, PyEnum, py_enum};
+use crate::rbx::Vector3;
 use crate::transform::Transform;
 
 create_exception!(
@@ -78,6 +80,32 @@ impl Keyframe {
 
 #[pymethods]
 impl RigPart {
+    /// The part's name, which the animation's poses use
+    #[getter]
+    fn get_name(&self) -> &str {
+        &self.name
+    }
+
+    /// The part's size in studs
+    #[getter]
+    fn get_size(&self) -> Vector3 {
+        self.size
+    }
+
+    /// How see-through Roblox draws the part, from 0 for opaque to 1 for
+    /// invisible, as the HumanoidRootPart is
+    #[getter]
+    fn get_transparency(&self) -> f32 {
+        self.transparency
+    }
+
+    /// The triangles to draw the part with, in its own space: its body
+    /// part's mesh, or a box of its size
+    #[getter]
+    fn get_geometry(&self) -> Geometry {
+        Geometry::clone(&self.geometry)
+    }
+
     fn __repr__(&self) -> String {
         format!(
             "RigPart(name={:?}, size={})",
@@ -90,8 +118,9 @@ impl RigPart {
 #[pymethods]
 impl Playback {
     /// Play an animation, from data or a file, on the model of the rig its
-    /// poses move, from `rigs`, or on a loose block for each posed part when
-    /// `rigs` has no model of that rig. Reads without the GIL
+    /// poses move: the one in `rigs`, or the built-in one. An animation of
+    /// neither player rig gets a loose block for each posed part. Reads
+    /// without the GIL
     #[staticmethod]
     #[pyo3(name = "read", signature = (source, *, rigs = None))]
     fn py_read(
@@ -115,7 +144,8 @@ impl Playback {
                 .find(|(known, _)| *known == rig && rig != Rig::Unknown)
                 .map(|(_, document)| crate::rbx::decode(document.as_source()))
                 .transpose()?;
-            return Self::new(keyframes, document.as_ref());
+            let model = document.as_ref().or_else(|| super::rigs::model(rig));
+            return Self::new(keyframes, model);
         });
         return Ok(playback?);
     }

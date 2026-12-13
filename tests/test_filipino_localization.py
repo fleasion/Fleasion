@@ -72,7 +72,6 @@ def test_filipino_technical_terms_keep_their_meanings() -> None:
     assert FILIPINO['asset_filter.type.74'] == 'FontFace'
     assert FILIPINO['asset_filter.type.51'] == 'Animation Kapag Nakatigil'
     assert FILIPINO['cache.texture_map.metalness'] == 'Antas ng Metalness'
-    assert FILIPINO['json.texture_map.metalness'] == 'Antas ng Metalness'
     assert FILIPINO['proxy.table.method'] == 'HTTP Method'
     assert FILIPINO['proxy.table.path'] == 'URL Path'
     assert FILIPINO['ui.gui.modifications_tab.false'] == 'Hindi Totoo'

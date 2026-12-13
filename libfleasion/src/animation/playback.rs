@@ -2,15 +2,20 @@
 //!
 //! A rig comes from a model document: its parts are the instances with a
 //! size and a CFrame, and its Motor6D joints hang each part from another.
-//! Without a rig document, each posed part becomes a loose block.
+//! Without a rig document, each posed part becomes a loose block. Each part
+//! is drawn with its body part's mesh from the built-in rigs, or as a box of
+//! its size without one.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Arc;
 
 #[cfg(feature = "python")]
 use pyo3::prelude::*;
 
-use super::{AnimationError, Keyframe, Rig, name, rig_of};
+use super::{AnimationError, Keyframe, Rig, name, number, rig_of, rigs};
+use crate::mesh::Geometry;
 use crate::rbx::{Document, Instance, Referent, Variant, Vector3};
+use crate::source::Source;
 use crate::transform::Transform;
 
 /// Parts that root a rig, best first. Otherwise the first part does
@@ -32,7 +37,7 @@ const BLOCK_SPACING: f64 = 1.5;
 /// A part of a rig, as playback places it
 #[cfg_attr(
     feature = "python",
-    pyclass(module = "libfleasion.animation", frozen, eq, get_all)
+    pyclass(module = "libfleasion.animation", frozen, eq)
 )]
 #[derive(Clone, Debug, PartialEq)]
 pub struct RigPart {
@@ -40,6 +45,29 @@ pub struct RigPart {
     pub name: String,
     /// The part's size in studs
     pub size: Vector3,
+    /// How see-through Roblox draws the part, from 0 for opaque to 1 for
+    /// invisible, as the HumanoidRootPart is
+    pub transparency: f32,
+    /// The triangles to draw the part with, in its own space: its body
+    /// part's mesh, or a box of its size
+    pub geometry: Arc<Geometry>,
+}
+
+impl RigPart {
+    /// A part of `rig`, drawn with the rig's mesh for it, or a box of its
+    /// size when the rig has none
+    fn new(rig: Rig, name: String, size: Vector3, transparency: f32) -> Self {
+        let geometry = rigs::part_mesh(rig, &name).unwrap_or_else(|| {
+            let size = [f64::from(size.x), f64::from(size.y), f64::from(size.z)];
+            return Arc::new(Geometry::cuboid(size));
+        });
+        return Self {
+            name,
+            size,
+            transparency,
+            geometry,
+        };
+    }
 }
 
 /// A Motor6D, by the indices of the parts it joins
@@ -70,6 +98,15 @@ pub struct Playback {
 }
 
 impl Playback {
+    /// Play an animation, from data or a file, on the built-in model of the
+    /// rig its poses move, or on a loose block for each posed part when it
+    /// moves neither player rig
+    pub fn read<'a>(source: impl Into<Source<'a>>) -> Result<Self, AnimationError> {
+        let keyframes = super::keyframes(source)?;
+        let model = rigs::model(rig_of(&keyframes, false));
+        return Self::new(keyframes, model);
+    }
+
     /// Play keyframes on `rig_document`, a model of the rig they move, or
     /// on a loose block for each posed part without one. Fails if there are
     /// no keyframes, or the document has no parts
@@ -83,6 +120,7 @@ impl Playback {
         let Some(document) = rig_document else {
             return Ok(Self::blocks(keyframes));
         };
+        let rig = rig_of(&keyframes, false);
 
         // Parts are the instances with a size and a CFrame, in document order
         let mut parts = Vec::new();
@@ -99,10 +137,8 @@ impl Playback {
                 "" => instance.class_name.clone(),
                 part_name => part_name.to_owned(),
             };
-            parts.push(RigPart {
-                name: part_name,
-                size,
-            });
+            let transparency = number(instance, "Transparency").unwrap_or(0.) as f32;
+            parts.push(RigPart::new(rig, part_name, size, transparency));
             rest.push(Transform::from(frame));
         }
         if parts.is_empty() {
@@ -121,7 +157,7 @@ impl Playback {
             .find_map(|root| parts.iter().position(|part| part.name == *root))
             .unwrap_or(0);
         return Ok(Self {
-            rig: rig_of(&keyframes, false),
+            rig,
             parts,
             rest,
             joints,
@@ -136,16 +172,14 @@ impl Playback {
             .iter()
             .flat_map(|keyframe| keyframe.poses.keys())
             .collect();
+        let size = Vector3 {
+            x: BLOCK_SIZE,
+            y: BLOCK_SIZE,
+            z: BLOCK_SIZE,
+        };
         let parts = names
             .iter()
-            .map(|part_name| RigPart {
-                name: (*part_name).clone(),
-                size: Vector3 {
-                    x: BLOCK_SIZE,
-                    y: BLOCK_SIZE,
-                    z: BLOCK_SIZE,
-                },
-            })
+            .map(|part_name| RigPart::new(Rig::Unknown, (*part_name).clone(), size, 0.))
             .collect();
         let rest = (0..names.len())
             .map(|index| {

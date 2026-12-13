@@ -8,7 +8,7 @@ from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import QApplication
 
-from fleasion.cache.cache_viewer import SCRAPER_COLUMNS, ColumnVisibilityMenu
+from fleasion.cache.viewer.columns import SCRAPER_COLUMNS, ColumnVisibilityMenu
 
 
 def _qapp() -> QApplication:

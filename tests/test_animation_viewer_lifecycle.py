@@ -1,49 +1,82 @@
-from collections.abc import Callable
-from typing import cast
+"""Check that the scene viewport frees its display lists and swaps scenes without rebuilding."""
+
+from __future__ import annotations
+
+import os
 
 import pytest
+from libfleasion import animation, mesh, rbx
+from PySide6.QtWidgets import QApplication
 
-from fleasion.cache.animation_viewer import AnimationGLWidget
-
-
-def _release_display_lists(widget: object) -> None:
-    callback = cast(
-        'Callable[[object], None]',
-        AnimationGLWidget.__dict__['release_display_lists'],
-    )
-    callback(widget)
+from fleasion.cache.preview.scene import MeshScene, RigScene
+from fleasion.widgets.scene import viewport as viewport_module
+from fleasion.widgets.scene.viewport import SceneMesh, SceneViewport
 
 
-class _DisplayListWidget:
-    def __init__(self) -> None:
-        self.display_lists = {'torso': 17, 'head': 23}
-        self.grid_display_list = 0
-        self.made_current = False
-        self.done_current = False
-
-    def context(self):
-        return object()
-
-    def makeCurrent(self) -> None:
-        self.made_current = True
-
-    def doneCurrent(self) -> None:
-        self.done_current = True
+@pytest.fixture
+def app() -> QApplication:
+    os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+    instance = QApplication.instance()
+    return instance if isinstance(instance, QApplication) else QApplication([])
 
 
-def test_release_display_lists_deletes_every_cached_list(monkeypatch: pytest.MonkeyPatch) -> None:
+def _cube() -> mesh.Geometry:
+    return mesh.Geometry.cuboid(rbx.Vector3(1.0, 1.0, 1.0))
+
+
+def _walk() -> bytes:
+    document = rbx.Document()
+    sequence = document.create('KeyframeSequence')
+    for time in (0.0, 1.0):
+        keyframe = document.create('Keyframe', parent=sequence)
+        keyframe.set_property('Time', time)
+        root = document.create('Pose', parent=keyframe)
+        root.set_property('Name', 'HumanoidRootPart')
+        torso = document.create('Pose', parent=root)
+        torso.set_property('Name', 'Torso')
+        torso.set_property('CFrame', rbx.CFrame())
+    return document.to_rbxm()
+
+
+def test_release_display_lists_deletes_every_cached_list(
+    app: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    del app
     deleted: list[tuple[int, int]] = []
 
     def delete_lists(display_list: int, count: int) -> None:
         deleted.append((display_list, count))
 
-    monkeypatch.setattr('fleasion.cache.animation_viewer.glDeleteLists', delete_lists)
-    widget = _DisplayListWidget()
+    monkeypatch.setattr(viewport_module.GL, 'glDeleteLists', delete_lists)
+    viewport = SceneViewport()
+    monkeypatch.setattr(viewport, 'context', lambda: object())
+    monkeypatch.setattr(viewport, 'makeCurrent', lambda: True)
+    monkeypatch.setattr(viewport, 'doneCurrent', lambda: None)
+    lists = vars(viewport)['_display_lists']
+    lists[SceneMesh(_cube())] = 17
+    lists[SceneMesh(_cube())] = 23
 
-    _release_display_lists(widget)
+    viewport.release_display_lists()
 
-    assert deleted == [(17, 1), (23, 1)]
-    assert widget.display_lists == {}
-    assert widget.grid_display_list == 0
-    assert widget.made_current
-    assert widget.done_current
+    assert sorted(deleted) == [(17, 1), (23, 1)]
+    assert not lists
+
+
+def test_a_new_scene_keeps_rig_meshes_and_drops_the_rest(app: QApplication) -> None:
+    del app
+    viewport = SceneViewport()
+    mesh_scene = MeshScene(_cube())
+    rig_scene = RigScene(animation.Playback.read(_walk()))
+    lists = vars(viewport)['_display_lists']
+    stale = vars(viewport)['_stale_lists']
+    lists.update({scene_mesh: index for index, scene_mesh in enumerate(mesh_scene.meshes, 1)})
+    lists.update({scene_mesh: index for index, scene_mesh in enumerate(rig_scene.meshes, 10)})
+
+    # Moving to another mesh frees the old mesh's list but keeps the rig's
+    viewport.set_scene(MeshScene(_cube()))
+    assert stale == [1]
+    assert all(scene_mesh in lists for scene_mesh in rig_scene.meshes)
+
+    # Every animation of a rig draws the same part meshes
+    again = RigScene(animation.Playback.read(_walk()))
+    assert list(again.meshes) == list(rig_scene.meshes)

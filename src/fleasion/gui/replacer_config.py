@@ -76,7 +76,7 @@ from PySide6.QtWidgets import (
 )
 
 from fleasion.appearance import ACCENT_KEYS, COLOR_MODES, STYLES
-from fleasion.cache.cache_viewer import CacheViewerTab
+from fleasion.cache.viewer.tab import CacheViewerTab
 from fleasion.config.manager import (
     local_replacement_path_for_storage,
     resolve_local_replacement_path,

@@ -4,7 +4,7 @@ import gzip
 import json
 import pytest
 
-from fleasion.cache.cache_viewer import CacheViewerTab
+from fleasion.cache.preview.panel import parse_json
 from fleasion.gui import prejsons_dialog
 
 
@@ -15,12 +15,12 @@ def test_cache_json_preview_retains_supported_encodings(encoding: str, compresse
     data = json.dumps(value, ensure_ascii=False).encode(encoding)
     if compressed:
         data = gzip.compress(data)
-    result = CacheViewerTab._parse_json(data)  # pyright: ignore[reportPrivateUsage]
+    result = parse_json(data)
     assert result == value
 
 
 def test_cache_json_preview_rejects_invalid_data() -> None:
-    assert CacheViewerTab._parse_json(b'{broken') is None  # pyright: ignore[reportPrivateUsage]
+    assert parse_json(b'{broken') is None
 
 
 def test_json_fetch_worker_emits_decoded_values(monkeypatch: pytest.MonkeyPatch) -> None:

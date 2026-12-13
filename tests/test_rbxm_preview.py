@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING
 
 from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox
 
-from fleasion.cache.rbxm_preview import RbxmPreviewWidget
+from fleasion.cache.preview.rbxm_preview import RbxmPreviewWidget
 from libfleasion import rbx
 
 if TYPE_CHECKING:

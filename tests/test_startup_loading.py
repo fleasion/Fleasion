@@ -245,10 +245,11 @@ def test_cache_ui_construction_can_yield_to_pending_qt_events(
 ) -> None:
     import sys
     from fleasion.cache import cache_manager as cache_module
-    from fleasion.cache.cache_viewer import CacheViewerTab
+    from fleasion.cache.viewer.names import NameResolver
+    from fleasion.cache.viewer.tab import CacheViewerTab
 
     monkeypatch.setattr(cache_module, 'CONFIG_DIR', tmp_path)
-    monkeypatch.setattr(CacheViewerTab, '_name_resolver_loop', _skip_resolver)
+    monkeypatch.setattr(NameResolver, '_run', _skip_resolver)
     errors: list[BaseException] = []
 
     def record_exception(_type: object, error: BaseException, _traceback: object) -> None:
@@ -278,10 +279,11 @@ def test_cache_population_yields_and_restores_table_state_on_cancel(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from fleasion.cache import cache_manager as cache_module
-    from fleasion.cache.cache_viewer import CacheViewerTab
+    from fleasion.cache.viewer.names import NameResolver
+    from fleasion.cache.viewer.tab import CacheViewerTab
 
     monkeypatch.setattr(cache_module, 'CONFIG_DIR', tmp_path)
-    monkeypatch.setattr(CacheViewerTab, '_name_resolver_loop', _skip_resolver)
+    monkeypatch.setattr(NameResolver, '_run', _skip_resolver)
     tab = CacheViewerTab(cache_module.CacheManager())
     populate = cast(
         'Callable[[list[dict[str, object]]], Generator[None]]',
@@ -317,8 +319,8 @@ import sys
 import fleasion.gui
 
 deferred_modules = {
-    'fleasion.cache.obj_viewer',
-    'fleasion.cache.animation_viewer',
+    'fleasion.cache.preview.scene',
+    'fleasion.widgets.scene.viewport',
 }
 loaded = deferred_modules.intersection(sys.modules)
 assert not loaded, f'GUI import loaded deferred dependencies: {sorted(loaded)}'

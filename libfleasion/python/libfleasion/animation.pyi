@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from enum import Enum
 from typing import final, overload
 
-from . import rbx
+from . import mesh, rbx
 from ._types import Path as _Path, Source as _Source
 
 __all__ = [
@@ -68,6 +68,12 @@ class RigPart:
     @property
     def size(self) -> rbx.Vector3:
         """The part's size in studs."""
+    @property
+    def transparency(self) -> float:
+        """How see-through Roblox draws the part, from 0 for opaque to 1 for invisible, as the HumanoidRootPart is."""
+    @property
+    def geometry(self) -> mesh.Geometry:
+        """The triangles to draw the part with, in its own space: its body part's mesh, or a box of its size."""
     def __eq__(self, other: object, /) -> bool: ...
 
 @final
@@ -76,6 +82,7 @@ class Playback:
 
     A rig model's parts are its instances with a size and a CFrame, and its
     Motor6D joints hang each part from another, down from the root part.
+    The R6 and R15 rigs are built in, with a mesh for each body part.
     Poses between keyframes interpolate positions in a line and rotations
     along the shorter arc.
     """
@@ -89,8 +96,9 @@ class Playback:
         source
             The animation: a KeyframeSequence or CurveAnimation document.
         rigs
-            A model document of each rig, R6 or R15. Without one for the
-            animation's rig, each posed part is a loose block instead.
+            A model document of each rig, R6 or R15, in place of the built-in
+            one. An animation of neither rig poses a loose block for each
+            posed part instead.
 
         Raises
         ------

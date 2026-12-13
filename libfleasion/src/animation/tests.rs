@@ -460,3 +460,38 @@ fn playback_interpolates_between_keyframes() -> TestResult {
     assert_eq!(playback.transforms(9.), playback.transforms(1.));
     return Ok(());
 }
+
+#[test]
+fn playback_poses_the_built_in_rigs_with_their_meshes() -> TestResult {
+    for (rig, posed, body_parts) in [(Rig::R6, "Left Arm", 6), (Rig::R15, "LeftUpperArm", 15)] {
+        let playback = Playback::read(&sequence(&[posed], &[0., 1.], Transform::IDENTITY)?)?;
+        assert_eq!(playback.rig(), rig);
+        let part = |name: &str| playback.parts().iter().find(|part| part.name == name);
+
+        // Every body part has its mesh, more than a box's twelve triangles
+        let meshed = playback
+            .parts()
+            .iter()
+            .filter(|part| part.geometry.triangle_count() > 12)
+            .count();
+        assert_eq!(meshed, body_parts, "{rig:?}");
+        assert!(part(posed).is_some_and(|part| part.transparency == 0.));
+
+        // The root part is invisible in Roblox, and drawn as a box of its size
+        let root = part("HumanoidRootPart").ok_or("a root part")?;
+        assert_eq!(root.transparency, 1.);
+        assert_eq!(root.geometry.triangle_count(), 12);
+        assert_eq!(playback.transforms(0.5).len(), playback.parts().len());
+    }
+
+    // Loose blocks are boxes
+    let blocks = Playback::read(&sequence(&["Sword"], &[0.], Transform::IDENTITY)?)?;
+    assert_eq!(blocks.rig(), Rig::Unknown);
+    assert!(
+        blocks
+            .parts()
+            .iter()
+            .all(|part| part.geometry.triangle_count() == 12)
+    );
+    return Ok(());
+}

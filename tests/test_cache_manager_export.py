@@ -4,12 +4,11 @@ from typing import TYPE_CHECKING, Never, cast
 
 import pytest
 from libfleasion.asset import AssetKind, classify
-from PySide6.QtWidgets import QApplication
 
 from fleasion.cache import cache_manager as cache_manager_module
 from fleasion.cache.asset_content import AssetContent
 from fleasion.cache.cache_manager import CacheManager, entry_content
-from fleasion.cache.cache_viewer import CacheViewerTab
+from fleasion.cache.viewer.clipboard import converted_file
 from fleasion.cache.export_formats import ExportFormat
 from libfleasion import mesh, rbx
 
@@ -87,29 +86,21 @@ class _Config:
 def test_copy_converted_uses_the_export_family(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv('QT_QPA_PLATFORM', 'offscreen')
     monkeypatch.setattr(cache_manager_module, 'CONFIG_DIR', tmp_path)
-    app = QApplication.instance() or QApplication([])
-    tab = CacheViewerTab(CacheManager(config_manager=_Config()), defer_setup=True)
-    try:
-        copy = tab._converted_temp_file  # pyright: ignore[reportPrivateUsage]
-        for data, type_id, suffix in (
-            (MODEL_XML, 9, '.rbxl'),
-            (_place(), 10, '.rbxl'),
-            (MODEL_XML, 10, '.rbxmx'),
-            (b'{"family":"Example"}', 73, '.json'),
-            (b'OTTO' + bytes(32), 74, '.otf'),
-        ):
-            result = copy(data, type_id, tmp_path, 'example')
-            assert result is not None and result.suffix == suffix
-            if suffix == '.rbxl':
-                assert result.read_bytes().startswith(b'<roblox!')
-            else:
-                assert result.read_bytes() == data
-    finally:
-        tab.shutdown()
-        tab.close()
-        app.processEvents()
+    manager = CacheManager(config_manager=_Config())
+    for data, type_id, suffix in (
+        (MODEL_XML, 9, '.rbxl'),
+        (_place(), 10, '.rbxl'),
+        (MODEL_XML, 10, '.rbxmx'),
+        (b'{"family":"Example"}', 73, '.json'),
+        (b'OTTO' + bytes(32), 74, '.otf'),
+    ):
+        result = converted_file(manager, data, type_id, tmp_path, 'example')
+        assert result is not None and result.suffix == suffix
+        if suffix == '.rbxl':
+            assert result.read_bytes().startswith(b'<roblox!')
+        else:
+            assert result.read_bytes() == data
 
 
 def test_declared_place_without_services_keeps_place_formats(

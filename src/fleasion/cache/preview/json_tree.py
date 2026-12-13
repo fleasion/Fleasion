@@ -72,7 +72,7 @@ class _WordWrapDelegate(QStyledItemDelegate):
         return QSize(base.width(), max(bounding.height() + 8, base.height()))
 
 
-class CacheJsonViewer(QWidget):
+class JsonTreeWidget(QWidget):
     """A JSON tree viewer widget for displaying JSON data in cache preview pane.
 
     Smart display for large JSONs with filtering and intelligent previews.

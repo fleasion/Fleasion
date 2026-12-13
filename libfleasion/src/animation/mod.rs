@@ -1,7 +1,8 @@
 //! Roblox animations: reading the poses of KeyframeSequence and
 //! CurveAnimation documents, telling which avatar rig they move, converting
 //! between the two kinds, retargeting keyframes between the R6 and R15
-//! rigs, and posing a rig's parts for playback
+//! rigs, and posing a rig's parts for playback on the built-in R6 and R15
+//! rigs
 //!
 //! ```
 //! use libfleasion::animation::{self, Rig};
@@ -20,6 +21,7 @@ mod playback;
 #[cfg(feature = "python")]
 pub(crate) mod python;
 mod retarget;
+mod rigs;
 #[cfg(test)]
 mod tests;
 

@@ -10,7 +10,7 @@ from PySide6.QtGui import QSurfaceFormat
 
 # Keep PyOpenGL out of the normal dashboard startup path. Importing OpenGL.GL
 # can load the platform OpenGL runtime even when no 3D preview is ever opened
-lazy from OpenGL import GL
+lazy from .gl import GL
 
 
 def legacy_gl_format() -> QSurfaceFormat:

@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
 
 from fleasion.cache import cache_manager as cache_module
 from fleasion.appearance import ACCENTS
-from fleasion.cache.cache_viewer import CacheViewerTab
+from fleasion.cache.viewer.tab import CacheViewerTab
 from fleasion.gui.theme import ThemeManager
 
 if TYPE_CHECKING:

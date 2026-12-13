@@ -21,9 +21,8 @@ from fleasion.proxy.http.reader import read_head
 from fleasion.app import qt_runtime as qt_runtime_module
 from fleasion.app.dialogs import proxy as dialogs_proxy_module
 from fleasion.app import elevation as elevation_module
-from fleasion.cache import cache_viewer
 from fleasion.cache.solidmodel import solidmodel_obj
-from fleasion.gui import json_viewer, prejsons_dialog
+from fleasion.gui import prejsons_dialog
 from fleasion.proxy import master as proxy_master
 from fleasion.proxy.system import hosts_file as hosts_file_module
 from fleasion.utils.integration import autostart
@@ -124,26 +123,17 @@ def test_oversized_header_line_returns_none() -> None:
 
 
 def test_truncated_rbxm_preview_falls_back_to_hex() -> None:
-    class PreviewStub:
-        def __init__(self) -> None:
-            self.reason: str | None = None
+    from fleasion.cache.asset_content import AssetContent
+    from fleasion.cache.preview.panel import PreviewAsset, PreviewPanel
 
-        def _show_rbxm_preview(self, _data: bytes, _title_prefix: str | None) -> None:
-            raise rbx.RbxError('truncated RBXM')
+    os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+    _app = QApplication.instance() or QApplication([])
+    panel = PreviewPanel(placeholder='')
+    panel.show_asset(PreviewAsset(b'<roblox!', AssetContent.DOCUMENT))
 
-        def _preview_hex(self, _data: bytes, reason: str | None = None) -> None:
-            self.reason = reason
-
-    preview = PreviewStub()
-    preview_rbxm = cast(
-        'Callable[[object, bytes, str | None], None]',
-        vars(json_viewer.JsonTreeViewer)['_preview_rbxm'],
-    )
-
-    preview_rbxm(preview, b'<roblox!', None)
-
-    assert preview.reason is not None
-    assert 'truncated RBXM' in preview.reason
+    assert panel.stack.currentWidget() is panel.text_view
+    assert 'RBXM/RBXMX structure parse failed' in panel.text_view.toPlainText()
+    panel.shutdown()
 
 
 def test_macos_helper_rejects_non_object_response_as_recoverable_failure(
@@ -298,56 +288,17 @@ def test_windows_admin_relaunch_passes_string_working_directory(
     assert isinstance(captured['directory'], str)
 
 
-def test_persisted_community_creator_type_opens_community_url(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    class RowIndex:
-        def row(self) -> int:
-            return 0
+def test_persisted_community_creator_type_opens_community_url() -> None:
+    from fleasion.cache.viewer.records import creator_page_url
 
-    class SelectionModel:
-        def selectedRows(self) -> list[RowIndex]:
-            return [RowIndex()]
-
-    class Item:
-        def data(self, _role: object) -> dict[str, str]:
-            return {'id': 'asset-1'}
-
-    class Table:
-        def selectionModel(self) -> SelectionModel:
-            return SelectionModel()
-
-        def item(self, _row: int, _column: int) -> Item:
-            return Item()
-
-    urls: list[str] = []
-
-    def open_url(url: str) -> bool:
-        urls.append(url)
-        return True
-
-    def ignore_log(_category: str, _message: str) -> None:
-        return None
-
-    monkeypatch.setattr(cache_viewer.webbrowser, 'open', open_url)
-    monkeypatch.setattr(cache_viewer.log_buffer, 'log', ignore_log)
-    viewer = SimpleNamespace(
-        table=Table(),
-        _asset_info={
-            'asset-1': {
-                'creator_id': 12345,
-                'creator_type': 'Community',
-            }
-        },
+    assert creator_page_url({'creator_id': 12345, 'creator_type': 'Community'}) == (
+        'https://www.roblox.com/communities/12345'
     )
-    open_creator = cast(
-        'Callable[[object], None]',
-        vars(cache_viewer.CacheViewerTab)['_open_creator_in_browser'],
+    assert creator_page_url({'creator_id': 12345, 'creator_type': 2}) == (
+        'https://www.roblox.com/communities/12345'
     )
-
-    open_creator(viewer)
-
-    assert urls == ['https://www.roblox.com/communities/12345']
+    assert creator_page_url({'creator_id': 7, 'creator_type': 1}) == 'https://www.roblox.com/users/7'
+    assert creator_page_url({'creator_id': None}) is None
 
 
 def test_wrong_shaped_browser_auth_cache_is_preserved(

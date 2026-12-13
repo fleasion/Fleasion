@@ -1674,7 +1674,7 @@ class ProxyMaster:
         upstream_setup.set_cache_scraper_http_proxy_fallback(self.cache_scraper, scraper_http_proxy)
 
         with contextlib.suppress(Exception):
-            json_viewer.AssetFetcherThread.set_scraper(self.cache_scraper)
+            json_viewer.AssetFetcher.set_scraper(self.cache_scraper)
 
         use_linux_helper = (not env_proxy_mode) and host_os.use_linux_privileged_helper()
         env_proxy_intercept_excluded_hosts: set[str] = set()

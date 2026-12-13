@@ -37,7 +37,7 @@ def test_arabic_text_and_technical_literals_are_distinguished() -> None:
     assert ARABIC['app.cancel'] == 'إلغاء'
     assert ARABIC['ui.gui.replacer_config.replacer'] == 'أداة الاستبدال'
     assert ARABIC['ui.gui.settings_tab.proxy_mode'] == 'وضع الوكيل'
-    assert ARABIC['ui.cache.animation_viewer.text'] == '?'
+    assert ARABIC['ui.cache.scene.text'] == '?'
     assert ARABIC['font_viewer.sample.symbols'] == ENGLISH['font_viewer.sample.symbols']
     assert ARABIC['ui.gui.modifications_tab.content_sounds_oof_ogg'] == ENGLISH[
         'ui.gui.modifications_tab.content_sounds_oof_ogg'
