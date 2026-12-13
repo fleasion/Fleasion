@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gzip
 import os
 import sys
 import tracemalloc
@@ -12,6 +13,21 @@ from fleasion.proxy.http.local_file import serve_local_file
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+
+@pytest.mark.parametrize('name', ['replacement.bin', 'replacement'])
+def test_only_document_headers_are_removed(tmp_path: Path, name: str) -> None:
+    path = tmp_path / name
+    xml = b'<?xml version="1.0"?><roblox><Item class="Folder"/></roblox>'
+    compressed = gzip.compress(xml, compresslevel=0)
+    for data in (b'{"text":"<roblox>"}', b'noise<robloxian/>', compressed, xml):
+        path.write_bytes(data)
+        assert local_file.read_local_bytes(str(path)) == data
+        assert serve_local_file(str(path)).endswith(b'\r\n\r\n' + data)
+    for header in (b'RBXH metadata', b'<cache-header/>', b'unknown'):
+        path.write_bytes(header + xml)
+        assert local_file.read_local_bytes(str(path)) == xml
+        assert serve_local_file(str(path), b'bytes=0-4').endswith(b'\r\n\r\n<?xml')
 
 
 def test_large_local_asset_range_does_not_buffer_the_whole_file(tmp_path: Path) -> None:

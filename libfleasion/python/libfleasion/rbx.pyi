@@ -1014,17 +1014,17 @@ class Instance:
         """Remove the instance and its descendants from the document."""
 
 def strip_prefix(data: bytes) -> bytes:
-    """Drop whatever comes before a document's first ``<roblox`` marker.
+    """Drop a header before a Roblox document, preserving other recognized payloads.
 
-    Both formats start with it. This is for document replacements saved with
-    some other header in front, which `libfleasion.compression.strip_metadata`
-    does not know.
+    Both binary and XML documents start with a ``<roblox`` marker. A replacement
+    may have a header that `libfleasion.compression.strip_metadata` does not
+    recognize.
 
     Returns
     -------
     bytes
         The data from the marker, or from the XML declaration before it, or
-        the data itself if it has no marker or already starts with markup.
+        the data itself if it has no valid document marker or is already recognized.
     """
 
 @overload

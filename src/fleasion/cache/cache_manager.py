@@ -20,8 +20,14 @@ from fleasion.utils.roblox.asset_types import AssetType
 from fleasion.utils.roblox.auth import get_roblosecurity
 lazy from libfleasion import animation, compression, mesh, rbx, texture
 
-from .asset_content import AssetContent, content_of, payload_override
-from .export_formats import CONVERSIONS, ExportFormat, document_formats, in_menu_order
+from .asset_content import AssetContent, content_of, document_kind, payload_override
+from .export_formats import (
+    CONVERSIONS,
+    ExportFormat,
+    convert_document,
+    document_formats,
+    in_menu_order,
+)
 lazy from .solidmodel import extracted_rbxmx, solidmodel_obj
 
 if TYPE_CHECKING:
@@ -593,7 +599,7 @@ class CacheManager:
         kind = classify(data)
         content = content_of(asset_type, kind)
         formats.update(CONVERSIONS.get(content, ()))
-        formats.update(document_formats(kind))
+        formats.update(document_formats(document_kind(asset_type, kind)))
         if content is AssetContent.MESH and mesh.is_rigged(
             self.get_asset_path(asset_id, asset_type)
         ):
@@ -676,7 +682,7 @@ class CacheManager:
         return job.write(self._detect_extension(job.data, job.asset_type), job.data)
 
     def _export_document(self, job: _ExportJob, kind: AssetKind) -> Path | None:
-        return job.write(kind.extension, rbx.convert(job.data, kind))
+        return job.write(kind.extension, convert_document(job.data, job.asset_type, job.kind, kind))
 
     def _export_rigged_glb(self, job: _ExportJob) -> Path | None:
         result = job.path('.glb')
@@ -764,7 +770,10 @@ class CacheManager:
     @staticmethod
     def _default_format(asset_type: int, kind: AssetKind) -> ExportFormat | None:
         """What exporting without a format writes: a document as its own kind, a TexturePack as XML."""
-        document_format = ExportFormat.for_document(kind)
+        effective = document_kind(asset_type, kind)
+        if effective is not kind:
+            return ExportFormat.DOCUMENT_RBXL
+        document_format = ExportFormat.for_document(effective)
         if document_format is not None:
             return document_format
         if content_of(asset_type, kind) is AssetContent.TEXTURE_PACK:
@@ -854,7 +863,7 @@ class CacheManager:
         kind = classify(data, unwrap=False)
         if asset_type == AssetType.FontFace and not kind.is_font:
             return '.ttf'
-        return kind.extension
+        return document_kind(asset_type, kind).extension
 
     def _fetch_texture_for_export(self, map_name: str, map_id: str) -> bytes | None:
         if self._cache_scraper is not None:

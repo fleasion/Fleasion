@@ -12,8 +12,8 @@ libfleasion directly:
 | Python file | Now in |
 |---|---|
 | `cache/tools/ktx_to_png/ktx_to_png.py` | `libfleasion.texture`: `decode_ktx`, `ktx_to_png`, which load libktx themselves |
-| `cache/tools/rgba_ktx2.py` | `libfleasion.texture`: `rgba8_ktx2`, `rgba8_mip_chain`, `encode_rgba8_ktx2`, `read_rgba8_ktx2_levels` |
-| `cache/tools/orm_compositor.py` | `libfleasion.texture`: `composite_orm`, `decode_image`, `orm_mip_chain` |
+| `cache/tools/rgba_ktx2.py` | `libfleasion.texture`: `RgbaImage.to_ktx2`, `RgbaImage.mip_chain`, `MipChain.to_ktx2`, `MipChain.read` |
+| `cache/tools/orm_compositor.py` | `libfleasion.texture`: `composite_orm`, `decode_image`, `RgbaImage.orm_mip_chain` |
 | `cache/tools/solidmodel_converter/rbxm/` | `libfleasion.rbx`: `Document.read`, `to_rbxm`, `to_rbxmx` |
 | `cache/roblox_document.py` | `libfleasion.asset.classify`, which tells places from models, and `libfleasion.rbx.convert` |
 | `cache/mesh_processing.py` | `libfleasion.mesh`: `is_mesh`, `to_obj`, `Mesh` |

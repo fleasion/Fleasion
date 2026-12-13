@@ -644,7 +644,7 @@ fn convert(
 
 /// The data from its first `<roblox` marker, which starts both formats,
 /// or from the XML declaration before it, or the data itself if it has no
-/// marker or already starts with markup
+/// valid document marker or is already recognized
 #[pyfunction]
 fn strip_prefix(data: &[u8]) -> &[u8] {
     super::strip_prefix(data)

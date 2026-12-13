@@ -286,6 +286,26 @@ def test_corpus_documents_round_trip() -> None:
     assert checked
 
 
+def test_place_identity_survives_xml_conversion() -> None:
+    place = rbx.Document()
+    place.create('Workspace').is_service = True
+    xml = rbx.convert(place.to_rbxm(), Kind.RBXLX)
+    assert classify(xml) is Kind.RBXLX
+    assert rbx.Document.read(rbx.convert(xml, Kind.RBXL)).is_place
+
+    # An escaped class name still names a place's class
+    escaped = b'<roblox><Item class="DataMod&#101;l"/></roblox>'
+    assert classify(escaped) is Kind.RBXLX
+    with pytest.raises(rbx.RbxError):
+        rbx.convert(escaped, Kind.RBXMX)
+
+
+@pytest.mark.parametrize('payload', [b'<html/>', b'<roblox><color>1</color></roblox>', b'<roblox><Item/>'])
+def test_xml_passthrough_requires_a_document(payload: bytes) -> None:
+    with pytest.raises(rbx.RbxError):
+        rbx.convert(payload, Kind.RBXMX)
+
+
 def test_strip_prefix_drops_headers_before_a_document() -> None:
     model = rbx.Document()
     model.create('Model')

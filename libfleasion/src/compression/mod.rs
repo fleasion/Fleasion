@@ -36,17 +36,43 @@ use crate::source::{FileError, Source};
 /// Roblox serves, small enough to refuse a compression bomb
 pub const MAX_ASSET_SIZE: usize = 1 << 30;
 
-/// How much of an asset's start [`payload_reader`] searches for the end of
-/// a metadata header, which holds a URL and some HTTP headers
-const METADATA_SEARCH_SIZE: usize = 64 * 1024;
+/// Scan exceptionally long CDN headers in bounded windows
+fn seek_payload(file: &mut std::fs::File) -> io::Result<()> {
+    let mut window = vec![0; 64 * 1024];
+    let mut offset = 0;
+    let overlap = PAYLOAD_MAGICS
+        .iter()
+        .map(|magic| magic.len())
+        .max()
+        .unwrap_or(1)
+        - 1;
+    let mut kept = 0;
+    loop {
+        let n = file.read(&mut window[kept..])?;
+        let len = kept + n;
+        if let Some(start) = payload_offset(&window[..len]) {
+            file.seek(SeekFrom::Start(offset + start as u64))?;
+            return Ok(());
+        }
+        if n == 0 {
+            file.rewind()?;
+            return Ok(());
+        }
+        kept = overlap.min(len);
+        window.copy_within(len - kept..len, 0);
+        offset += (len - kept) as u64;
+    }
+}
 
 /// The magic of the metadata header Roblox's CDN cache puts before an
 /// asset, holding its URL and HTTP headers
-const METADATA_MAGIC: &[u8] = b"RBXH";
+pub(crate) const METADATA_MAGIC: &[u8] = b"RBXH";
 
 /// The starts of the payloads a metadata header can precede. All are long
 /// enough not to turn up by chance among the header's own bytes
-const PAYLOAD_MAGICS: [&[u8]; 5] = [
+const PAYLOAD_MAGICS: [&[u8]; 7] = [
+    b"<?xml ",
+    b"\x1f\x8b\x08",
     b"<roblox",
     b"version ",
     b"\xabKTX 11\xbb\r\n\x1a\n",
@@ -92,14 +118,17 @@ pub fn unwrap_prefix(data: &[u8], limit: usize) -> Cow<'_, [u8]> {
 /// damaged wrapper reads as an error where the damage is, as it would to
 /// [`unwrap`]
 pub fn payload_reader<'a>(source: Source<'a>) -> Result<Box<dyn BufRead + 'a>, FileError> {
-    let head = source.read_prefix(METADATA_SEARCH_SIZE)?;
-    let start = head.len() - strip_metadata(&head).len();
     let raw: Box<dyn Read + 'a> = match source {
-        Source::Bytes(data) => Box::new(&data[start..]),
+        Source::Bytes(data) => Box::new(strip_metadata(data)),
         Source::Path(path) => {
             let open = || -> io::Result<std::fs::File> {
                 let mut file = std::fs::File::open(path)?;
-                file.seek(SeekFrom::Start(start as u64))?;
+                let mut magic = [0; METADATA_MAGIC.len()];
+                let header = file.read_exact(&mut magic).is_ok() && magic == METADATA_MAGIC;
+                file.rewind()?;
+                if header {
+                    seek_payload(&mut file)?;
+                }
                 return Ok(file);
             };
             Box::new(open().map_err(|error| FileError::new(path, &error))?)
@@ -134,11 +163,14 @@ pub fn strip_metadata(data: &[u8]) -> &[u8] {
     if !data.starts_with(METADATA_MAGIC) {
         return data;
     }
-    let start = PAYLOAD_MAGICS
+    return payload_offset(data).map_or(data, |start| &data[start..]);
+}
+
+fn payload_offset(data: &[u8]) -> Option<usize> {
+    PAYLOAD_MAGICS
         .iter()
         .filter_map(|magic| memchr::memmem::find(data, magic))
-        .min();
-    return start.map_or(data, |start| &data[start..]);
+        .min()
 }
 
 /// A compression format, named in errors

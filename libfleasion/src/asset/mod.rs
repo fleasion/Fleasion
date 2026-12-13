@@ -8,10 +8,9 @@
 //! assert_eq!(asset::sniff(b"\x1f\x8b\x08\0"), AssetKind::Gzip);
 //! ```
 //!
-//! [`classify`] looks at the payload: it reads only the start of a file and
-//! removes a CDN metadata header and a Zstandard or gzip wrapper from that,
-//! so it costs the same for any size of file, except for a Roblox document:
-//! telling a place from a model reads on, through the chunks of a binary
+//! [`classify`] reads a payload prefix after any CDN metadata header and
+//! Zstandard or gzip wrapper. Long headers are scanned in bounded windows.
+//! Telling a place from a model reads on, through the chunks of a binary
 //! document up to its instance lists, or through the elements of an XML
 //! one until an instance tells. [`sniff`] looks at the bytes as they are. Neither ever fails: what can't be read or recognized is
 //! [`AssetKind::Unknown`]. With the `python` feature, this is also
@@ -22,6 +21,8 @@ pub(crate) mod python;
 #[cfg(test)]
 mod tests;
 
+use std::io::Read;
+
 use quick_xml::Reader;
 use quick_xml::events::Event;
 
@@ -29,7 +30,7 @@ use crate::compression::{gzip, zstd};
 use crate::source::Source;
 use crate::texture::ktx::{KTX1_MAGIC, KTX2_MAGIC};
 
-/// How much of a file [`classify`] reads: room for a metadata header and
+/// The initial read for [`classify`], with room for a metadata header and
 /// the compressed start of the payload
 const RAW_PREFIX_SIZE: usize = 256 * 1024;
 
@@ -233,6 +234,28 @@ pub fn classify<'a>(source: impl Into<Source<'a>>) -> AssetKind {
     let Ok(raw) = source.read_prefix(RAW_PREFIX_SIZE) else {
         return AssetKind::Unknown;
     };
+    // A metadata header can extend beyond the initial sniff window
+    if raw.len() == RAW_PREFIX_SIZE && raw.starts_with(crate::compression::METADATA_MAGIC) {
+        let Ok(mut reader) = crate::compression::payload_reader(source) else {
+            return AssetKind::Unknown;
+        };
+        let mut head = Vec::new();
+        if reader
+            .by_ref()
+            .take(PAYLOAD_PREFIX_SIZE as u64)
+            .read_to_end(&mut head)
+            .is_err()
+        {
+            return AssetKind::Unknown;
+        }
+        let kind = kind_of(&head, head.len() < PAYLOAD_PREFIX_SIZE);
+        if kind.is_document()
+            && crate::rbx::is_place(&mut std::io::BufReader::new(head.as_slice().chain(reader)))
+        {
+            return kind.as_place();
+        }
+        return kind;
+    }
     let payload = crate::compression::unwrap_prefix(&raw, PAYLOAD_PREFIX_SIZE);
 
     // A payload cut short by the prefix may end mid-document
@@ -256,6 +279,15 @@ pub fn classify<'a>(source: impl Into<Source<'a>>) -> AssetKind {
 /// compressed data is [`AssetKind::Gzip`] or [`AssetKind::Zstd`]. Only the
 /// start of the data matters, except to tell a place from a model
 pub fn sniff(data: &[u8]) -> AssetKind {
+    let kind = sniff_prefix(data);
+    if kind.is_document() && crate::rbx::is_place(&mut &data[..]) {
+        return kind.as_place();
+    }
+    return kind;
+}
+
+/// Recognize an existing payload without scanning documents for services
+pub(crate) fn sniff_prefix(data: &[u8]) -> AssetKind {
     if data.starts_with(&gzip::MAGIC) {
         return AssetKind::Gzip;
     }
@@ -263,11 +295,7 @@ pub fn sniff(data: &[u8]) -> AssetKind {
         return AssetKind::Zstd;
     }
     let prefix = &data[..data.len().min(PAYLOAD_PREFIX_SIZE)];
-    let kind = kind_of(prefix, prefix.len() == data.len());
-    if kind.is_document() && crate::rbx::is_place(&mut &data[..]) {
-        return kind.as_place();
-    }
-    return kind;
+    return kind_of(prefix, prefix.len() == data.len());
 }
 
 /// The kind of a payload's start. `complete` says whether it is the whole

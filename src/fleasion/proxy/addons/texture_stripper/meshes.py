@@ -35,9 +35,10 @@ def is_csgmdl_bin(path: Path) -> bool:
     try:
         with dynamic_boundary:
             # The prefix check turns away other assets before the full read
-            return asset.classify(path) is asset.AssetKind.RBXM and csg.has_mesh(
-                rbx.Document.read(path)
-            )
+            return asset.classify(path) in {
+                asset.AssetKind.RBXM,
+                asset.AssetKind.RBXL,
+            } and csg.has_mesh(rbx.Document.read(path))
     except BEST_EFFORT_ERRORS:
         return False
 

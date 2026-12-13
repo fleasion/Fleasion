@@ -653,6 +653,50 @@ fn parse(text: &str) -> Result<Element, RbxError> {
     return root.ok_or_else(|| malformed("no root element"));
 }
 
+/// The elements a Roblox document's root holds
+const DOCUMENT_ELEMENTS: [&str; 4] = ["Item", "External", "Meta", "SharedStrings"];
+
+/// Whether data is one well-formed `roblox` element, with nothing but
+/// whitespace, comments and one declaration before it around it. With
+/// `require_document`, the root must also hold one of [`DOCUMENT_ELEMENTS`].
+/// Reads events only, without building a tree
+pub(super) fn has_roblox_root(data: &[u8], require_document: bool) -> bool {
+    let Ok(text) = std::str::from_utf8(data) else {
+        return false;
+    };
+    let mut reader = Reader::from_str(text.trim_start_matches('\u{feff}'));
+    let mut depth = 0usize;
+    let mut seen_root = false;
+    let mut has_content = false;
+    loop {
+        let (tag, opens) = match reader.read_event() {
+            Ok(Event::Start(tag)) => (tag, true),
+            Ok(Event::Empty(tag)) => (tag, false),
+            Ok(Event::End(_)) => {
+                depth = depth.saturating_sub(1);
+                continue;
+            }
+            Ok(Event::Text(text)) if depth == 0 && !text.trim().is_empty() => return false,
+            Ok(Event::Decl(declaration)) if seen_root || declaration.version().is_err() => {
+                return false;
+            }
+            Ok(Event::Eof) => return seen_root && depth == 0 && (!require_document || has_content),
+            Ok(Event::DocType(_)) | Err(_) => return false,
+            Ok(_) => continue,
+        };
+        let name = tag.local_name();
+        match depth {
+            0 if seen_root || name.as_ref() != "roblox" => return false,
+            0 => seen_root = true,
+            1 if DOCUMENT_ELEMENTS.contains(&name.as_ref()) => has_content = true,
+            _ => {}
+        }
+        if opens {
+            depth += 1;
+        }
+    }
+}
+
 /// Parse a Roblox XML document's root element
 fn parse_roblox(data: &[u8]) -> Result<Element, RbxError> {
     let text = std::str::from_utf8(data).map_err(malformed)?;
@@ -1151,5 +1195,10 @@ pub(crate) fn is_place(data: &mut dyn BufRead) -> bool {
 /// An `Item` element's class attribute
 fn item_class(start: &BytesStart<'_>) -> Option<String> {
     let attribute = start.try_get_attribute("class").ok()??;
-    return Some(attribute.value.into_owned());
+    return Some(
+        attribute
+            .normalized_value(XmlVersion::Implicit1_0)
+            .ok()?
+            .into_owned(),
+    );
 }

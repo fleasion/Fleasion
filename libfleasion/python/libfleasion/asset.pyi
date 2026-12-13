@@ -1,9 +1,9 @@
 """What kind of asset some data is, from the magic numbers and structure at its start.
 
 `classify` takes the data itself or an ``os.PathLike`` such as a
-``pathlib.Path``, and reads only the start of a file, so it costs the same for
-any size of file, except for a Roblox document: telling a place from a model
-reads on, through a binary document's chunks up to its instance lists, or an
+``pathlib.Path``. It scans any CDN header in bounded windows and inspects
+the start of the payload. To distinguish places from models it reads
+through a binary document's chunks up to its instance lists, or an
 XML document's elements until an instance tells. It never fails: data or a file it can't read or recognize
 is `AssetKind.UNKNOWN`. It releases the GIL.
 """

@@ -102,10 +102,10 @@ const NONCE_SIZE: usize = 12;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TlsError {
     /// The record is malformed, out of order, or arrived on a failed
-    /// direction. Raised in Python as `TLSRecordError`
+    /// direction. Raised in Python as `TlsRecordError`
     Record(&'static str),
     /// The record failed AEAD authentication. Raised in Python as
-    /// `AuthenticationError`, a subclass of `TLSRecordError`
+    /// `AuthenticationError`, a subclass of `TlsRecordError`
     Authentication,
     /// An argument the protocol never allows, such as an unknown cipher
     /// suite. Raised in Python as `ValueError`

@@ -107,18 +107,30 @@ fn looks_like_xml(data: &[u8]) -> bool {
 
 /// The data from its first `<roblox` marker, which starts both formats,
 /// or from the XML declaration before it, or the data itself if it has no
-/// marker or already starts with markup. For document replacements saved
+/// valid document marker or is already recognized. For replacements saved
 /// with some other header in front, which
 /// [`crate::compression::strip_metadata`] does not know
 pub fn strip_prefix(data: &[u8]) -> &[u8] {
-    if looks_like_xml(data) {
+    if crate::asset::sniff_prefix(data) != AssetKind::Unknown {
         return data;
     }
     let Some(marker) = memchr::memmem::find(data, b"<roblox") else {
         return data;
     };
-    let start = memchr::memmem::rfind(&data[..marker], b"<?xml").unwrap_or(marker);
-    return &data[start..];
+    let candidate = &data[marker..];
+    if candidate.starts_with(binary::MAGIC) {
+        return candidate;
+    }
+    if let Some(start) = memchr::memmem::rfind(&data[..marker], b"<?xml ")
+        && xml::has_roblox_root(&data[start..], false)
+    {
+        return &data[start..];
+    }
+    return if xml::has_roblox_root(candidate, false) {
+        candidate
+    } else {
+        data
+    };
 }
 
 /// Read a document in either format, from data or a file
@@ -184,7 +196,7 @@ pub fn convert<'a>(source: impl Into<Source<'a>>, to: AssetKind) -> Result<Vec<u
     let data = source.into().read()?;
     let payload = crate::compression::unwrap(&data, MAX_DOCUMENT_SIZE)?;
     let binary = payload.starts_with(binary::MAGIC);
-    if !binary && !looks_like_xml(&payload) {
+    if !binary && !xml::has_roblox_root(&payload, true) {
         return Err(RbxError::Malformed("not a Roblox document".to_owned()));
     }
     if to.is_place() != is_place(&mut &payload[..]) {

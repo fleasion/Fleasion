@@ -93,8 +93,9 @@ _OWN_DOCUMENTS: Final = frozenset({AssetType.Animation, AssetType.SolidModel})
 def payload_override(asset_type: int, kind: AssetKind) -> AssetContent | None:
     """The content an asset's payload shows it holds in place of its declared type, or None.
 
-    An image, mesh or sound overrides any type that is not one already. For
-    a type this does not know, JSON and Roblox documents do too.
+    An image, mesh or sound overrides any type that is not one already. JSON
+    overrides any type without a viewer of its own, and a Roblox document
+    any type this does not know.
     """
     if kind.is_image and asset_type not in {AssetType.Image, AssetType.Decal}:
         return AssetContent.IMAGE
@@ -102,12 +103,21 @@ def payload_override(asset_type: int, kind: AssetKind) -> AssetContent | None:
         return AssetContent.MESH
     if kind.is_audio and asset_type != AssetType.Audio:
         return AssetContent.AUDIO
-    if asset_type not in AssetType:
-        if kind is AssetKind.JSON:
-            return AssetContent.JSON
-        if kind.is_document:
-            return AssetContent.DOCUMENT
+    if kind is AssetKind.JSON and asset_type not in _BY_TYPE:
+        return AssetContent.JSON
+    if kind.is_document and asset_type not in AssetType:
+        return AssetContent.DOCUMENT
     return None
+
+
+def document_kind(asset_type: int, kind: AssetKind) -> AssetKind:
+    """Use a declared place as a fallback when its document has no recognizable services."""
+    if asset_type == AssetType.Place:
+        if kind is AssetKind.RBXM:
+            return AssetKind.RBXL
+        if kind is AssetKind.RBXMX:
+            return AssetKind.RBXLX
+    return kind
 
 
 def content_of(asset_type: int, kind: AssetKind) -> AssetContent:

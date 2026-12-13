@@ -71,9 +71,11 @@ def test_content_comes_from_the_type_and_the_payload(
 def test_only_payloads_that_contradict_the_type_override_it() -> None:
     assert payload_override(T.Mesh, K.PNG) is C.IMAGE
     assert payload_override(T.Image, K.PNG) is None
-    assert payload_override(T.Lua, K.JSON) is None
+    assert payload_override(T.Lua, K.JSON) is C.JSON
+    assert payload_override(T.FontFamily, K.JSON) is None
     assert payload_override(UNKNOWN_TYPE, K.JSON) is C.JSON
     assert payload_override(UNKNOWN_TYPE, K.RBXMX) is C.DOCUMENT
+    assert payload_override(T.Lua, K.RBXMX) is None
     assert {content.type_name for content in C if content.type_name} == {
         'Image',
         'Mesh',

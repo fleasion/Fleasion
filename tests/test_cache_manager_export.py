@@ -1,16 +1,23 @@
-from collections.abc import Callable
-from pathlib import Path
-from typing import Never, cast
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Never, cast
 
 import pytest
+from libfleasion.asset import AssetKind, classify
+from PySide6.QtWidgets import QApplication
 
 from fleasion.cache import cache_manager as cache_manager_module
-from libfleasion import mesh, rbx
-from libfleasion.asset import AssetKind, classify
 from fleasion.cache.asset_content import AssetContent
 from fleasion.cache.cache_manager import CacheManager, entry_content
+from fleasion.cache.cache_viewer import CacheViewerTab
 from fleasion.cache.export_formats import ExportFormat
-from fleasion.cache.types import AssetEntry
+from libfleasion import mesh, rbx
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
+
+    from fleasion.cache.types import AssetEntry
 
 MODEL_XML = b"""<roblox version="4">
 <Item class="Folder" referent="RBX0">
@@ -75,6 +82,69 @@ def _export_glb(_path: Path, *, out: Path) -> None:
 
 class _Config:
     export_naming = ['id']
+
+
+def test_copy_converted_uses_the_export_family(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv('QT_QPA_PLATFORM', 'offscreen')
+    monkeypatch.setattr(cache_manager_module, 'CONFIG_DIR', tmp_path)
+    app = QApplication.instance() or QApplication([])
+    tab = CacheViewerTab(CacheManager(config_manager=_Config()), defer_setup=True)
+    try:
+        copy = tab._converted_temp_file  # pyright: ignore[reportPrivateUsage]
+        for data, type_id, suffix in (
+            (MODEL_XML, 9, '.rbxl'),
+            (_place(), 10, '.rbxl'),
+            (MODEL_XML, 10, '.rbxmx'),
+            (b'{"family":"Example"}', 73, '.json'),
+            (b'OTTO' + bytes(32), 74, '.otf'),
+        ):
+            result = copy(data, type_id, tmp_path, 'example')
+            assert result is not None and result.suffix == suffix
+            if suffix == '.rbxl':
+                assert result.read_bytes().startswith(b'<roblox!')
+            else:
+                assert result.read_bytes() == data
+    finally:
+        tab.shutdown()
+        tab.close()
+        app.processEvents()
+
+
+def test_declared_place_without_services_keeps_place_formats(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cache_manager_module, 'CONFIG_DIR', tmp_path)
+    manager = CacheManager(config_manager=_Config())
+    assert manager.store_asset('1', 9, MODEL_XML)
+    assert manager.get_available_export_formats_for_asset('1', 9) == [
+        ExportFormat.DOCUMENT_RBXL,
+        ExportFormat.DOCUMENT_RBXLX,
+        ExportFormat.BIN,
+        ExportFormat.RAW,
+    ]
+    result = manager.export_asset('1', 9)
+    assert result is not None and result.suffix == '.rbxl'
+    assert result.read_bytes().startswith(b'<roblox!')
+    assert manager.export_asset('1', 9, export_format=ExportFormat.DOCUMENT_RBXMX) is None
+    xml = manager.export_asset('1', 9, export_format=ExportFormat.DOCUMENT_RBXLX)
+    assert xml is not None and xml.read_bytes() == MODEL_XML
+    assert _detect_extension(manager, MODEL_XML, 9) == '.rbxlx'
+    assert _detect_extension(manager, result.read_bytes(), 9) == '.rbxl'
+
+
+def test_json_lists_as_json_unless_its_type_has_a_viewer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cache_manager_module, 'CONFIG_DIR', tmp_path)
+    manager = CacheManager(config_manager=_Config())
+    for type_id in (7, 73):
+        assert manager.store_asset(str(type_id), type_id, b'{"a":1}')
+
+    # A FontFamily is JSON too, but has a viewer of its own
+    assert [entry['type'] for entry in manager.list_assets({'Json'})] == [7]
+    assert manager.list_assets({73})[0]['type_name'] == 'FontFamily'
 
 
 def test_places_export_only_as_places(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

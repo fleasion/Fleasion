@@ -8,8 +8,9 @@ from typing import TYPE_CHECKING, Final
 from libfleasion.asset import AssetKind
 
 from fleasion.localization import tr
+from libfleasion import rbx
 
-from .asset_content import AssetContent
+from .asset_content import AssetContent, document_kind
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -168,6 +169,18 @@ CONVERSIONS: Final[Mapping[AssetContent, tuple[ExportFormat, ...]]] = {
     AssetContent.FONT_FAMILY: (ExportFormat.JSON,),
 }
 """The conversions offered for what an asset holds, besides its bytes and any document kinds."""
+
+
+def convert_document(data: bytes, asset_type: int, kind: AssetKind, target: AssetKind) -> bytes:
+    """Convert within the document's family, honoring place metadata for ambiguous payloads."""
+    effective = document_kind(asset_type, kind)
+    if effective.is_place and not target.is_place:
+        msg = 'A place cannot be exported as a model'
+        raise ValueError(msg)
+    if effective is not kind:
+        # Models and places use the same encodings. Rust checks the payload alone
+        target = AssetKind.RBXM if target is AssetKind.RBXL else AssetKind.RBXMX
+    return rbx.convert(data, target)
 
 
 def document_formats(kind: AssetKind) -> tuple[ExportFormat, ...]:

@@ -158,6 +158,19 @@ def test_gzip_preview_shows_the_combined_surface_without_child_geometry(tmp_path
     assert not (tmp_path / 'nothing.obj').exists()
 
 
+def test_proxy_recognizes_csg_beyond_the_metadata_window(tmp_path: Path) -> None:
+    doc = rbx.Document()
+    root = doc.create('PartOperationAsset')
+    root.set_property('MeshData', csg.obj_to_csgmdl(TRIANGLE, 5))
+    source = tmp_path / 'replacement.bin'
+    for padding in (262_138, 262_132, 262_144):
+        source.write_bytes(b'RBXH' + bytes(padding) + doc.to_rbxm())
+        assert meshes.is_csgmdl_bin(source)
+    doc.create('Workspace')
+    source.write_bytes(b'RBXH' + bytes(262_144) + doc.to_rbxm())
+    assert meshes.is_csgmdl_bin(source)
+
+
 def test_proxy_replaces_compressed_solidmodel_with_direct_obj(tmp_path: Path) -> None:
     doc = rbx.Document()
     root = doc.create('PartOperationAsset')

@@ -72,9 +72,11 @@ def obj_intermediary(source: Path) -> Path:
     match kind:
         case AssetKind.MESH:
             mesh.to_obj(source, out=out)
-        case AssetKind.RBXM | AssetKind.RBXMX:
+        case AssetKind.RBXM | AssetKind.RBXMX | AssetKind.RBXL | AssetKind.RBXLX:
             document = rbx.Document.read(source)
-            csg.mesh_intermediary(document, roots_only=kind == AssetKind.RBXM, out=out)
+            csg.mesh_intermediary(
+                document, roots_only=kind in {AssetKind.RBXM, AssetKind.RBXL}, out=out
+            )
         case _:
             msg = f'{source.name} is {kind}, not a mesh or SolidModel'
             raise ValueError(msg)

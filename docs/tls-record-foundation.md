@@ -44,11 +44,11 @@ session and provided traffic secrets from a **controlled test session**.
 ## Current API
 
 - `TLS13_SUITES`: the IANA numbers of the supported TLS 1.3 cipher suites,
-  which `TLS13RecordCipher` and `TLS13RecordSession` take as `suite`
+  which `Tls13RecordCipher` and `Tls13RecordSession` take as `suite`
 - `EncryptedRecordFramer.feed(bytes)`: decode complete TLSCiphertext frames
-- `TLS13RecordCipher(secret, suite)`: one **unidirectional** application epoch;
-  `encrypt_record`, `decrypt_record`, `encrypt_application`, `send_key_update`
-- `TLS13RecordSession(inbound_secret=..., outbound_secret=..., suite=...)`:
+- `Tls13RecordCipher(secret, suite)`: one **unidirectional** application epoch;
+  `encrypt`, `decrypt`, `encrypt_application`, `send_key_update`
+- `Tls13RecordSession(inbound_secret=..., outbound_secret=..., suite=...)`:
   pair of separate direction-specific cipher states, with `receive`,
   `send_application`, and `send_key_update`
 

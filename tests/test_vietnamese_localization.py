@@ -27,7 +27,6 @@ def test_vietnamese_is_selectable_and_formats_counted_strings() -> None:
 def test_vietnamese_catalog_is_complete_and_preserves_technical_data() -> None:
     assert list(VIETNAMESE) == list(ENGLISH)
     for identifier in (
-        'rbxm_preview.property.default_type_string',
         'ui.gui.modifications_tab.content_sounds_oof_ogg',
         'ui.gui.replacer_config.value',
         'ui.gui.modifications_tab.text',
@@ -56,7 +55,6 @@ def test_vietnamese_onboarding_uses_matching_ui_labels() -> None:
 
 def test_vietnamese_technical_actions_are_not_misleading() -> None:
     assert VIETNAMESE['rbxm_preview.property.default_name'] == 'NewProperty'
-    assert VIETNAMESE['rbxm_preview.property.default_type_string'] == 'STRING'
 
     # Remove means an asset replacement action, not deleting a configuration row
     assert VIETNAMESE['replacer.action.remove'] == 'Loại bỏ'

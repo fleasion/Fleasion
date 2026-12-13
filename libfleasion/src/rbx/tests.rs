@@ -293,6 +293,12 @@ fn conversion_changes_only_the_encoding() {
         Err(super::RbxError::Invalid(_))
     ));
     assert!(convert(b"plain", AssetKind::Rbxm).is_err());
+    let empty = xml::encode(&Document::new());
+    assert_eq!(
+        convert(&empty, AssetKind::Rbxmx).expect("empty model"),
+        empty
+    );
+    assert!(convert(b"<html/>", AssetKind::Rbxmx).is_err());
 
     let mut place = Document::new();
     place.insert("Workspace", None).expect("workspace");
@@ -338,7 +344,10 @@ fn prefixes_before_a_document_are_dropped() {
         strip_prefix(b"metadata\n\n<roblox><Item /></roblox>"),
         b"<roblox><Item /></roblox>"
     );
-    assert_eq!(strip_prefix(b"junk<roblox!\x89\xff"), b"<roblox!\x89\xff");
+    assert_eq!(
+        strip_prefix(b"junk<roblox!\x89\xff"),
+        b"junk<roblox!\x89\xff"
+    );
     assert_eq!(strip_prefix(b"<roblox></roblox>"), b"<roblox></roblox>");
     assert_eq!(strip_prefix(b"not a document"), b"not a document");
 

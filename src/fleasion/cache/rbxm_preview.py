@@ -89,6 +89,7 @@ class PreviewInstance:
     name: str = ''
     properties: list[PreviewProperty] = field(default_factory=list[PreviewProperty])
     children: list[PreviewInstance] = field(default_factory=_new_preview_children)
+    is_service: bool = False
 
     def label(self) -> str:
         if self.name:
@@ -390,7 +391,7 @@ class RbxmPreviewWidget(QWidget):
                 props.append(PreviewProperty(prop_name, prop.format, prop.value))
                 if prop_name == 'Name' and isinstance(prop.value, str):
                     name = prop.value
-            preview = PreviewInstance(inst.class_name, ref, name, props)
+            preview = PreviewInstance(inst.class_name, ref, name, props, is_service=inst.is_service)
             instances[ref] = preview
             preview.children = [convert(child) for child in inst.children]
             return preview
@@ -545,6 +546,20 @@ class RbxmPreviewWidget(QWidget):
         self._refresh_selected_properties_later()
         return True
 
+    def _property_format(self, name: str) -> rbx.Format | None:
+        """The format a type name names, or None after warning that it names none."""
+        fmt = rbx.Format.from_name(name)
+        if fmt is None:
+            # The warning lists the names that would have worked
+            known = ', '.join(str(member) for member in rbx.Format)
+            QMessageBox.warning(
+                self,
+                tr('ui.cache.rbxm_preview.invalid_property_type'),
+                tr('ui.cache.rbxm_preview.value_is_not_a_known_property_type', value0=name)
+                + f'\n\n{known}',
+            )
+        return fmt
+
     def _handle_property_item_changed(self, inst: PreviewInstance, item: QTableWidgetItem) -> None:
         if item.data(_ROW_KIND_ROLE) != 'property':
             return
@@ -572,8 +587,7 @@ class RbxmPreviewWidget(QWidget):
             self._refresh_selected_properties_later()
             return
         elif col == 2:
-            # A type name that names no format leaves the property as it was
-            fmt = rbx.Format.from_name(item.text())
+            fmt = self._property_format(item.text())
             if fmt is not None and fmt is not prop.format:
                 prop.value = convert(prop.value, prop.format, fmt)
                 prop.format = fmt
@@ -745,13 +759,14 @@ class RbxmPreviewWidget(QWidget):
             self,
             tr('ui.cache.rbxm_preview.add_property'),
             tr('ui.cache.rbxm_preview.property_type'),
-            text=tr('rbxm_preview.property.default_type_string'),
+            text=str(rbx.Format.String),
         )
         if not ok:
             return
 
-        # The default label, or a name that names no format, makes a String
-        fmt = rbx.Format.from_name(type_name) or rbx.Format.String
+        fmt = self._property_format(type_name)
+        if fmt is None:
+            return
         inst.properties.append(PreviewProperty(name, fmt, fmt.default))
         if name == 'Name':
             inst.name = CODECS[fmt].show(fmt.default)
@@ -878,6 +893,7 @@ class RbxmPreviewWidget(QWidget):
 
         def create(inst: PreviewInstance, parent: rbx.Instance | None) -> None:
             instance = doc.create(inst.class_name or 'Folder', parent=parent)
+            instance.is_service = inst.is_service
             created[inst.referent] = instance
             pairs.append((inst, instance))
             for child in inst.children:

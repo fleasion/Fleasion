@@ -14,6 +14,7 @@ import webbrowser
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime, timedelta
 from enum import IntEnum
+from functools import partial
 from pathlib import Path
 from typing import (
     TYPE_CHECKING,
@@ -108,12 +109,12 @@ lazy from fleasion.proxy.addons.cache_scraper import (
 lazy from libfleasion import animation, compression, mesh, rbx, texture
 
 from . import asset_type_filter as _asset_type_filter
-from .asset_content import AssetContent, content_of, payload_override
+from .asset_content import AssetContent, content_of, document_kind, payload_override
 from .asset_type_filter import CategoryFilterPopup
 from .audio_player import AudioPlayerWidget
 from .cache_json_viewer import CacheJsonViewer
 from .cache_manager import CacheManager, entry_content
-from .export_formats import ExportFormat, in_menu_order
+from .export_formats import ExportFormat, convert_document, in_menu_order
 from .font_viewer import FontViewerWidget
 from .preview_loaders import ImageLoaderThread, MeshLoaderThread, SolidModelLoaderThread
 from .rbxm_preview import RbxmPreviewWidget
@@ -4175,7 +4176,7 @@ class CacheViewerTab(QWidget):
                 candidate = item.data(Qt.ItemDataRole.UserRole)
                 if (
                     candidate
-                    and candidate.get('type') != AssetType.Place
+                    and ExportFormat.DOCUMENT_RBXM in available_formats
                     and self._get_modified_rbxm_draft(candidate) is not None
                 ):
                     modified_asset = candidate
@@ -4619,16 +4620,23 @@ class CacheViewerTab(QWidget):
             ),
         )
 
-    def _copy_document_temp(self, data: bytes, temp_dir: Path, safe_base: str) -> Path | None:
-        """Write a document to copy: a place as binary, a model as XML, or None for no document."""
-        kind = classify(data)
-        if not kind.is_document:
-            return None
-        target = AssetKind.RBXL if kind.is_place else AssetKind.RBXMX
+    def _copy_raw_temp(
+        self, data: bytes, temp_dir: Path, safe_base: str, *, asset_type: int
+    ) -> Path:
+        """Write an asset to copy as it is, under the extension an export gives it."""
+        temp_file = temp_dir / f'{safe_base}{self.cache_manager.detect_extension(data, asset_type)}'
+        temp_file.write_bytes(data)
+        return temp_file
+
+    def _copy_document_temp(
+        self, data: bytes, temp_dir: Path, safe_base: str, *, asset_type: int, kind: AssetKind
+    ) -> Path | None:
+        """Write a document to copy: a place as binary, a model as XML."""
+        target = AssetKind.RBXL if document_kind(asset_type, kind).is_place else AssetKind.RBXMX
         temp_file = temp_dir / f'{safe_base}{target.extension}'
 
         def copy_temp() -> Path:
-            rbx.convert(data, target, out=temp_file)
+            temp_file.write_bytes(convert_document(data, asset_type, kind, target))
             return temp_file
 
         return _ui_boundary(
@@ -4648,7 +4656,9 @@ class CacheViewerTab(QWidget):
         temp_dir: Path,
         safe_base: str,
     ) -> Path | None:
-        """Write an asset's conversion to copy, by what it holds."""
+        """Write an asset's conversion to copy, by what it holds, or None for nothing to copy."""
+        kind = classify(data)
+        copy_raw = partial(self._copy_raw_temp, asset_type=asset_type)
         copiers: dict[AssetContent, Callable[[bytes, Path, str], Path | None]] = {
             AssetContent.MESH: self._copy_mesh_temp,
             AssetContent.IMAGE: self._copy_image_temp,
@@ -4656,9 +4666,14 @@ class CacheViewerTab(QWidget):
             AssetContent.ANIMATION: self._copy_animation_temp,
             AssetContent.TEXTURE_PACK: self._copy_texturepack_temp,
             AssetContent.SOLID_MODEL: self._copy_solidmodel_temp,
+            AssetContent.FONT: copy_raw,
+            AssetContent.FONT_FAMILY: copy_raw,
+            AssetContent.DOCUMENT: partial(
+                self._copy_document_temp, asset_type=asset_type, kind=kind
+            ),
         }
-        copier = copiers.get(content_of(asset_type, classify(data)), self._copy_document_temp)
-        return copier(data, temp_dir, safe_base)
+        copier = copiers.get(content_of(asset_type, kind))
+        return None if copier is None else copier(data, temp_dir, safe_base)
 
     def _copy_converted_impl(self, asset: _AssetRecord) -> Path | None:
         asset_id = asset['id']

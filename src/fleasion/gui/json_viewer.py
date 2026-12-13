@@ -1027,7 +1027,7 @@ class JsonTreeViewer(QDialog):
             self.animation_viewer.show()
             self.stop_preview_btn.show()
             return
-        if classify(decompressed) == AssetKind.RBXM:
+        if classify(decompressed) in {AssetKind.RBXM, AssetKind.RBXL}:
             self._preview_solidmodel(data)
             return
 
