@@ -7,12 +7,13 @@ call reads well on light, dark and Glass surfaces and follows theme changes.
 
 from __future__ import annotations
 
+import re
 from functools import cache
 from typing import Final, Literal, override
 
 from PySide6.QtCore import QEvent, QObject
 from PySide6.QtGui import QColor, QFont, QPalette
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import QLabel, QWidget
 
 type Tone = Literal['muted', 'info', 'success', 'warning', 'error']
 
@@ -153,3 +154,21 @@ def style_text(
     if italic is not None:
         font.setItalic(italic)
     widget.setFont(font)
+
+
+_DIGITS: Final = re.compile(r'\d')
+"""Any digit, to find the widest a text can be by making each an eight."""
+
+
+def fit_label_to(label: QLabel, widest: str) -> None:
+    """Fix a label's size to fit some text, with each digit as wide as the widest.
+
+    A label whose size can change asks its parents to lay out again each time
+    its text changes, which for a clock or counter repaints the whole window
+    many times a second. Sized for its widest text, such as a duration twice,
+    it changes text without moving anything.
+    """
+    metrics = label.fontMetrics()
+    margins = label.sizeHint().width() - metrics.horizontalAdvance(label.text())
+    width = metrics.horizontalAdvance(_DIGITS.sub('8', widest))
+    label.setFixedSize(width + margins, label.sizeHint().height())

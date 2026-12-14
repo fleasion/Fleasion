@@ -10,12 +10,11 @@ from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, override
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QSignalBlocker, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QPushButton,
-    QSlider,
     QVBoxLayout,
     QWidget,
 )
@@ -24,13 +23,17 @@ lazy import soundfile as sf  # pyright: ignore[reportMissingTypeStubs]
 lazy from numpy.typing import NDArray
 
 from fleasion.localization import tr
+from fleasion.widgets.jump_slider import JumpSlider
 from fleasion.widgets.spacing import GAP, PANEL_MARGINS
-from fleasion.widgets.text import style_text
+from fleasion.widgets.text import fit_label_to, style_text
 
 if TYPE_CHECKING:
-    from PySide6.QtGui import QCloseEvent
+    from PySide6.QtGui import QCloseEvent, QHideEvent, QShowEvent
 
 from fleasion.utils import log_buffer
+
+_REFRESH_MS = 33
+"""How often the playing position is shown, in milliseconds."""
 
 type AudioArray = NDArray[np.float32]
 type AudioCallback = Callable[[AudioArray, int, object, object], None]
@@ -258,6 +261,7 @@ class AudioPlayerWidget(QWidget):
         self.is_playing = False
         self.is_scrubbing = False
         self.should_stop = False
+        self._resume_after_scrub = False
 
         # Position in samples (single source of truth)
         self.playback_position = 0
@@ -287,10 +291,10 @@ class AudioPlayerWidget(QWidget):
         self._load_audio()
         self._setup_ui()
 
-        # Update timer
+        # The position is shown only while playing, and the timer waits otherwise
         self.timer = QTimer(self)
+        self.timer.setInterval(_REFRESH_MS)
         self.timer.timeout.connect(self._update_ui)
-        self.timer.start(50)  # 20 FPS
 
     def _read_audio_data(self) -> None:
         source_audio, sample_rate = sf.read(self.audio_file_path, dtype='float32')
@@ -339,7 +343,7 @@ class AudioPlayerWidget(QWidget):
         volume_layout.addStretch()
         volume_layout.addWidget(QLabel(tr('ui.cache.audio_player.volume')))
 
-        self.volume_slider = QSlider(Qt.Orientation.Horizontal)
+        self.volume_slider = JumpSlider()
         self.volume_slider.setRange(0, 100)
         # Set initial slider value from config if available, otherwise default to 70
         initial_val = self.config_manager.audio_volume if self.config_manager else 70
@@ -354,8 +358,9 @@ class AudioPlayerWidget(QWidget):
         # Progress slider row
         progress_layout = QHBoxLayout()
         progress_layout.addStretch()
-        self.progress_slider = QSlider(Qt.Orientation.Horizontal)
+        self.progress_slider = JumpSlider()
         self.progress_slider.setRange(0, int(self.duration * 1000))
+        self.progress_slider.valueChanged.connect(self._on_seek_value)
         self.progress_slider.sliderPressed.connect(self._start_scrub)
         self.progress_slider.sliderReleased.connect(self._end_scrub)
         self.progress_slider.setFixedWidth(226)
@@ -384,6 +389,7 @@ class AudioPlayerWidget(QWidget):
             tr('ui.cache.audio_player.00_00_000_value', value0=self._format_time(self.duration))
         )
         style_text(self.time_label, tone='muted', pixel_size=11)
+        fit_label_to(self.time_label, self._time_text(self.duration))
         button_time_layout.addWidget(self.time_label)
 
         button_time_layout.addStretch()
@@ -417,6 +423,7 @@ class AudioPlayerWidget(QWidget):
         self.is_playing = True
         self.should_stop = False
         self.play_pause_btn.setText(tr('ui.cache.audio_player.text_3'))
+        self.timer.start()
 
         # Start playback thread
         stop_event = threading.Event()
@@ -562,23 +569,38 @@ class AudioPlayerWidget(QWidget):
         except RuntimeError:
             pass
 
+    # Seeking
+
     def _start_scrub(self) -> None:
-        """Called when user starts dragging progress slider."""
+        """Pause while the handle is dragged, to play on from where it is let go."""
         self.is_scrubbing = True
+        self._resume_after_scrub = self.is_playing
         if self.is_playing:
             self._pause()
 
+    def _on_seek_value(self, value: int) -> None:
+        """Follow a drag on the label, and seek to a click, a key or the wheel at once."""
+        if self.is_scrubbing:
+            self._show_time(value / 1000.0)
+        else:
+            self._seek(value / 1000.0)
+
     def _end_scrub(self) -> None:
-        """Called when user releases progress slider."""
-        # Seek to new position
-        new_time = self.progress_slider.value() / 1000.0
-        new_time = max(0, min(new_time, self.duration))
-
-        with self.position_lock:
-            _audio_data, sample_rate = self._loaded_audio()
-            self.playback_position = int(new_time * sample_rate)
-
+        """Seek to where the handle was let go, and play on if it was playing."""
         self.is_scrubbing = False
+        self._seek(self.progress_slider.value() / 1000.0)
+        if self._resume_after_scrub:
+            self._resume_after_scrub = False
+            self._play()
+
+    def _seek(self, seconds: float) -> None:
+        """Move playback to a time; a playing stream carries on from there."""
+        if self.sample_rate is None:
+            return
+        seconds = max(0.0, min(seconds, self.duration))
+        with self.position_lock:
+            self.playback_position = int(seconds * self.sample_rate)
+        self._show_time(seconds)
 
     def _set_volume(self, value: int) -> None:
         """Set volume level."""
@@ -591,25 +613,36 @@ class AudioPlayerWidget(QWidget):
         if self.config_manager:
             self.config_manager.audio_volume = value
 
+    # Showing the position
+
     def _update_ui(self) -> None:
-        """Update progress slider and time label."""
+        """Show the playing position, and stop the timer once playback stops."""
         if not self.is_scrubbing and self.sample_rate:
             with self.position_lock:
                 current_time = self.playback_position / self.sample_rate
-
-            self.progress_slider.setValue(int(current_time * 1000))
-            self.time_label.setText(
-                tr(
-                    'ui.cache.audio_player.value_value',
-                    value0=self._format_time(current_time),
-                    value1=self._format_time(self.duration),
-                )
-            )
+            with QSignalBlocker(self.progress_slider):
+                self.progress_slider.setValue(int(current_time * 1000))
+            self._show_time(current_time)
 
         # Keep button in sync with playback state (handles thread-safe UI updates)
         expected_text = '⏸' if self.is_playing else '▶'
         if self.play_pause_btn.text() != expected_text:
             self.play_pause_btn.setText(expected_text)
+        if not self.is_playing:
+            self.timer.stop()
+
+    def _show_time(self, seconds: float) -> None:
+        """Show a time against the duration, unless the label shows it already."""
+        text = self._time_text(seconds)
+        if self.time_label.text() != text:
+            self.time_label.setText(text)
+
+    def _time_text(self, seconds: float) -> str:
+        return tr(
+            'ui.cache.audio_player.value_value',
+            value0=self._format_time(seconds),
+            value1=self._format_time(self.duration),
+        )
 
     def _format_time(self, seconds: float) -> str:
         """Format seconds as MM:SS.mmm."""
@@ -617,6 +650,17 @@ class AudioPlayerWidget(QWidget):
         secs = int(seconds % 60)
         millis = int((seconds % 1) * 1000)
         return f'{minutes:02d}:{secs:02d}.{millis:03d}'
+
+    @override
+    def showEvent(self, event: QShowEvent) -> None:
+        super().showEvent(event)
+        if self.is_playing:
+            self.timer.start()
+
+    @override
+    def hideEvent(self, event: QHideEvent) -> None:
+        self.timer.stop()
+        super().hideEvent(event)
 
     def stop(self) -> None:
         """Stop playback and cleanup."""

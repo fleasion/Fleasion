@@ -226,3 +226,65 @@ def test_player_starts_when_portaudio_import_fails() -> None:
         timeout=30,
     )
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def _stub_ten_seconds(player: AudioPlayerWidget) -> None:
+    player.audio_data = np.zeros((441_000, 2), dtype=np.float32)
+    player.sample_rate = 44100
+    player.duration = 10.0
+
+
+def test_seeking_jumps_to_clicks_and_resumes_after_a_drag(monkeypatch: pytest.MonkeyPatch) -> None:
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+
+    _qapp()
+    monkeypatch.setattr(AudioPlayerWidget, '_load_audio', _stub_ten_seconds)
+    audio_player._ensure_sounddevice()  # pyright: ignore[reportPrivateUsage]
+    monkeypatch.setattr(
+        'fleasion.widgets.preview.audio_player.sd.OutputStream',
+        _recording_stream_factory(RecordingStream()),
+    )
+    player = AudioPlayerWidget('unused')
+    player.show()
+    slider = player.progress_slider
+    try:
+        # The clock is sized once, so its changing digits never lay out the player
+        size = player.time_label.size()
+        assert player.time_label.minimumSize() == player.time_label.maximumSize()
+
+        # A click on the groove seeks there, rather than stepping a page
+        QTest.mouseClick(slider, Qt.MouseButton.LeftButton, pos=QPoint(slider.width() * 3 // 4, slider.height() // 2))
+        assert 6.0 < player.playback_position / 44100 < 9.0
+        assert player.time_label.text().startswith('00:0')
+        assert player.time_label.size() == size
+
+        # The volume jumps to a click too, rather than stepping
+        volume = player.volume_slider
+        volume.setValue(0)
+        QTest.mouseClick(
+            volume,
+            Qt.MouseButton.LeftButton,
+            pos=QPoint(volume.width() * 3 // 4, volume.height() // 2),
+        )
+        assert 60 < volume.value() < 90
+
+        # Keys seek too, and the timer only runs while playing
+        assert not player.timer.isActive()
+        slider.setFocus()
+        before = player.playback_position
+        QTest.keyClick(slider, Qt.Key.Key_Left)
+        assert player.playback_position < before
+
+        # Dragging pauses, and playback carries on from where the handle is let go
+        _play(player)
+        assert player.timer.isActive()
+        slider.sliderPressed.emit()
+        assert not player.is_playing
+        slider.setValue(2000)
+        slider.sliderReleased.emit()
+        assert player.is_playing
+        assert player.playback_position == 2 * 44100
+    finally:
+        player.stop()
+        player.deleteLater()

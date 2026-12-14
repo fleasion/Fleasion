@@ -3,7 +3,6 @@
 import tempfile
 from pathlib import Path
 
-from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont, QFontDatabase
 from PySide6.QtWidgets import (
     QGroupBox,
@@ -18,6 +17,7 @@ from PySide6.QtWidgets import (
 
 from fleasion.localization import tr
 from fleasion.utils import log_buffer
+from fleasion.widgets.jump_slider import JumpSlider
 from fleasion.widgets.spacing import GAP, PANEL_MARGINS
 from fleasion.widgets.text import style_text
 
@@ -103,7 +103,7 @@ class FontViewerWidget(QWidget):
         size_layout = QHBoxLayout()
         size_layout.addWidget(QLabel(tr('ui.cache.font_viewer.size')))
 
-        self.size_slider = QSlider(Qt.Orientation.Horizontal)
+        self.size_slider = JumpSlider()
         self.size_slider.setRange(8, 72)
         self.size_slider.setValue(24)
         self.size_slider.setTickPosition(QSlider.TickPosition.TicksBelow)

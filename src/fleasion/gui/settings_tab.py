@@ -24,7 +24,6 @@ from PySide6.QtWidgets import (
     QRadioButton,
     QScrollArea,
     QSizePolicy,
-    QSlider,
     QSpinBox,
     QVBoxLayout,
     QWidget,
@@ -49,6 +48,7 @@ from fleasion.utils.roblox.auth import (
     store_manual_roblosecurity,
     validate_roblosecurity_for_import,
 )
+from fleasion.widgets.jump_slider import JumpSlider
 from fleasion.widgets.no_wheel import DropdownComboBox, NoWheelSpinBox
 from fleasion.widgets.spacing import PANEL_MARGINS, PANEL_PADDING
 from fleasion.widgets.tab_footer import TabFooter
@@ -842,7 +842,7 @@ class SettingsTab(QWidget):
         rows.addWidget(self._backdrop_combo, 3, 1, alignment=Qt.AlignmentFlag.AlignLeft)
 
         # Opacity; its label and tooltip depend on the backdrop, see _refresh_blur_button
-        self._opacity_slider = QSlider(Qt.Orientation.Horizontal)
+        self._opacity_slider = JumpSlider()
         self._opacity_slider.setRange(
             round(glass.MIN_OPACITY * 100), round(glass.MAX_OPACITY * 100)
         )

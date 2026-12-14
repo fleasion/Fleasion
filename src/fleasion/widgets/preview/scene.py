@@ -2,18 +2,18 @@
 
 from __future__ import annotations
 
-import re
 from typing import TYPE_CHECKING, Final
 
 from libfleasion.animation import Rig
-from PySide6.QtCore import QSignalBlocker, Qt
-from PySide6.QtWidgets import QLabel, QPushButton, QSlider, QVBoxLayout, QWidget, QWidgetAction
+from PySide6.QtCore import QSignalBlocker
+from PySide6.QtWidgets import QLabel, QPushButton, QVBoxLayout, QWidget, QWidgetAction
 
 from fleasion.localization import tr
+from fleasion.widgets.jump_slider import JumpSlider
 from fleasion.widgets.scene.camera import Framing
 from fleasion.widgets.scene.view import SceneView
 from fleasion.widgets.scene.viewport import Draw, SceneMesh
-from fleasion.widgets.text import style_text
+from fleasion.widgets.text import fit_label_to, style_text
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
@@ -45,9 +45,6 @@ _HIDDEN_PART_COLOR = (1.0, 0.2, 0.2, 0.5)
 
 _MATRIX_BYTES = 16 * 4
 """The size of one part's transform in `animation.Playback.transforms`."""
-
-_DIGITS = re.compile(r'\d')
-"""Any digit, to find the widest a time can be by making each an eight."""
 
 _SLIDER_STEPS = 1000
 """The positions of the time slider, from the start of an animation to its end."""
@@ -137,7 +134,7 @@ class ScenePreview(SceneView):
         self.play_button = QPushButton(tr('ui.cache.scene.play'))
         self.play_button.setFixedWidth(80)
         self.play_button.clicked.connect(self.toggle_playing)
-        self.time_slider = QSlider(Qt.Orientation.Horizontal)
+        self.time_slider = JumpSlider()
         self.time_slider.setRange(0, _SLIDER_STEPS)
         self.time_slider.sliderPressed.connect(self._start_scrubbing)
         self.time_slider.sliderReleased.connect(self._stop_scrubbing)
@@ -155,7 +152,7 @@ class ScenePreview(SceneView):
         timescale_layout.setSpacing(0)
         self.timescale_label = QLabel(tr('ui.cache.scene.timescale_1_0x'))
         style_text(self.timescale_label, bold=False)
-        timescale_slider = QSlider(Qt.Orientation.Horizontal)
+        timescale_slider = JumpSlider()
         timescale_slider.setRange(1, 80)
         timescale_slider.setValue(10)
         timescale_slider.setFixedWidth(120)
@@ -188,7 +185,12 @@ class ScenePreview(SceneView):
         self._rig = RigScene(playback)
         self.stats_label.setText('')
         self._show_animation_controls(visible=True)
-        self._fit_time_label(playback.duration)
+        fit_label_to(
+            self.time_label,
+            tr(
+                'ui.cache.scene.value_s_value_s', value0=playback.duration, value1=playback.duration
+            ),
+        )
         self._set_time(0.0)
         self.viewport.set_scene(self._rig)
         self.set_playing(playing=True)
@@ -214,23 +216,6 @@ class ScenePreview(SceneView):
         self.play_button.setText(
             tr('ui.cache.scene.pause') if self._playing else tr('ui.cache.scene.play')
         )
-
-    def _fit_time_label(self, duration: float) -> None:
-        """Fix the time label's size to the widest time it will show.
-
-        A label whose size can change asks its parents to lay out again each
-        time its text changes, which during playback repaints the whole tab.
-        """
-        widest = _DIGITS.sub(
-            '8', tr('ui.cache.scene.value_s_value_s', value0=duration, value1=duration)
-        )
-        hint = self.time_label.sizeHint()
-        width = self.time_label.fontMetrics().horizontalAdvance(widest)
-        self.time_label.setFixedSize(width + hint.width() - self._text_width(), hint.height())
-
-    def _text_width(self) -> int:
-        """The width of the time label's current text, without its margins."""
-        return self.time_label.fontMetrics().horizontalAdvance(self.time_label.text())
 
     def _show_animation_controls(self, *, visible: bool) -> None:
         for widget in (self.play_button, self.time_slider, self.time_label):
