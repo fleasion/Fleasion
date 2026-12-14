@@ -1,1 +1,1 @@
-"""Qt helpers: clipboard access, cooperative GUI-thread work and diagnostics."""
+"""Qt helpers: clipboard access, background jobs, cooperative GUI-thread work and diagnostics."""

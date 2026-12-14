@@ -76,7 +76,6 @@ from PySide6.QtWidgets import (
 )
 
 from fleasion.appearance import ACCENT_KEYS, COLOR_MODES, STYLES
-from fleasion.cache.viewer.tab import CacheViewerTab
 from fleasion.config.manager import (
     local_replacement_path_for_storage,
     resolve_local_replacement_path,
@@ -85,6 +84,7 @@ from fleasion.config.replacement_filters import ReplacementFilter, describe as d
 from fleasion.config.rules import is_group_rule, is_profile_rule, is_rule_entry as _is_rule_entry
 from fleasion.config.types import ProxyMode
 from fleasion.gui.appearance_controls import choice_label
+from fleasion.gui.cache_viewer.tab import CacheViewerTab
 from fleasion.localization import tr, tr_count
 from fleasion.utils import format_count, log_buffer, open_folder
 from fleasion.utils.formats.json_types import as_object_list, require_json_value
@@ -99,7 +99,7 @@ from fleasion.widgets.spacing import GAP, page_content_margins
 from fleasion.widgets.style import LayoutStyle
 from fleasion.widgets.tab_footer import TabFooter
 from fleasion.widgets.text import style_text
-lazy from fleasion.cache import asset_type_filter
+lazy from fleasion.widgets import type_filter_popup
 
 from . import command_palette, glass
 from .command_palette import Command
@@ -819,7 +819,7 @@ class ReplacerConfigWindow(QDialog):
         self.undo_manager = UndoManager()
         self.undo_manager.save_state(self._replacement_rules, copy_state=False)
         self.config_enabled_vars: dict[str, QWidget] = {}
-        self._asset_types_popup: asset_type_filter.CategoryFilterPopup | None = None
+        self._asset_types_popup: type_filter_popup.CategoryFilterPopup | None = None
         self._asset_types_popup_last_closed = 0.0
         self._dialog_asset_types_popup_last_closed = 0.0
         self._dialog_asset_types_popup: QMenu | None = None
@@ -2708,7 +2708,7 @@ class ReplacerConfigWindow(QDialog):
                     popup = None
 
             if popup is None:
-                popup = asset_type_filter.CategoryFilterPopup(
+                popup = type_filter_popup.CategoryFilterPopup(
                     parent=dialog, active_filters=active_filters
                 )
                 popup.filters_changed.connect(on_filters_changed)
@@ -2941,7 +2941,7 @@ class ReplacerConfigWindow(QDialog):
         return ids
 
     @property
-    def asset_types_popup(self) -> asset_type_filter.CategoryFilterPopup:
+    def asset_types_popup(self) -> type_filter_popup.CategoryFilterPopup:
         """Asset Types popup, built on first use since it holds about 80 checkboxes."""
         popup = self._asset_types_popup
         if popup is None:
@@ -2949,8 +2949,8 @@ class ReplacerConfigWindow(QDialog):
             self._asset_types_popup = popup
         return popup
 
-    def _new_asset_types_popup(self) -> asset_type_filter.CategoryFilterPopup:
-        popup = asset_type_filter.CategoryFilterPopup(parent=self)
+    def _new_asset_types_popup(self) -> type_filter_popup.CategoryFilterPopup:
+        popup = type_filter_popup.CategoryFilterPopup(parent=self)
         popup.filters_changed.connect(self._on_asset_types_changed)
         popup.aboutToHide.connect(self._mark_asset_types_popup_closed)
         return popup

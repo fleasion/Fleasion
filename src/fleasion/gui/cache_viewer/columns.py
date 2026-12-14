@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QWidgetAction,
 )
 
+from fleasion.cache.records import ALL_SEARCH_COL_KEYS, DEFAULT_SEARCH_COL_KEYS, SEARCH_COLUMN_META
 from fleasion.localization import tr
 from fleasion.widgets.menu_items import sync_widget_menu_surface
 from fleasion.widgets.spacing import GAP, PANEL_MARGINS
@@ -27,7 +28,6 @@ if TYPE_CHECKING:
     from PySide6.QtGui import QMouseEvent
 
 type _ResolvedScraperColumn = tuple[str, str, bool, int]
-type _SearchColumn = tuple[str, bool]
 type _ResolvedSearchColumn = tuple[str, str, bool]
 
 
@@ -143,20 +143,6 @@ class _LazyScraperColumns:
 SCRAPER_COLUMNS = _LazyScraperColumns()
 
 
-SEARCH_COLUMN_META: list[_SearchColumn] = [
-    # (key, default_active)
-    ('id', True),
-    ('type', True),
-    ('name', True),
-    ('creator', True),
-    ('hash', True),
-    ('cached_at', True),
-    ('updated_at', False),
-    ('created_at', False),
-    ('url', False),
-]
-
-
 def search_columns() -> list[_ResolvedSearchColumn]:
     labels = {
         'id': tr('cache.search.column.asset_id'),
@@ -170,12 +156,6 @@ def search_columns() -> list[_ResolvedSearchColumn]:
         'url': tr('cache.search.column.url'),
     }
     return [(key, labels[key], default) for key, default in SEARCH_COLUMN_META]
-
-
-ALL_SEARCH_COL_KEYS: frozenset[str] = frozenset(k for k, _default in SEARCH_COLUMN_META)
-DEFAULT_SEARCH_COL_KEYS: frozenset[str] = frozenset(
-    k for k, default in SEARCH_COLUMN_META if default
-)
 
 
 class ColumnFilterPopup(QMenu):

@@ -6,8 +6,8 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import TYPE_CHECKING
 
-from libfleasion.animation import Rig
 from PySide6.QtWidgets import QMenu
+lazy from libfleasion.animation import Rig
 
 from fleasion.cache.export_formats import ExportFormat, in_menu_order
 from fleasion.localization import tr
@@ -15,19 +15,9 @@ from fleasion.localization import tr
 from .columns import Column
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Collection, Sequence
+    from collections.abc import Callable, Collection
 
     from PySide6.QtWidgets import QWidget
-
-    from fleasion.cache.cache_manager import CacheManager
-
-    from .records import AssetRecord
-
-MODIFIED_FORMATS = frozenset({ExportFormat.MODIFIED_RBXM, ExportFormat.MODIFIED_RBXMX})
-"""The formats that write a document as edited in the structure viewer."""
-
-_FALLBACK_FORMATS = frozenset({ExportFormat.BIN, ExportFormat.RAW})
-"""The formats every asset can be exported in."""
 
 
 class CreatorField(Enum):
@@ -54,32 +44,6 @@ class MenuHandlers:
     export_game_dump: Callable[[], None]
     convert_rig: Callable[[Rig], None]
     delete: Callable[[], None]
-
-
-def export_formats(
-    cache_manager: CacheManager, assets: Sequence[AssetRecord], *, edited: bool
-) -> frozenset[ExportFormat]:
-    """The formats every selected asset can be exported in.
-
-    An edited document, when it is the only one selected, can also be
-    exported as edited.
-    """
-    formats: set[ExportFormat] | None = None
-    for asset in assets:
-        available = set(
-            cache_manager.get_available_export_formats_for_asset(asset['id'], asset['type'])
-        )
-        formats = available if formats is None else formats & available
-    if not formats:
-        return _FALLBACK_FORMATS
-    if edited and len(assets) == 1 and ExportFormat.DOCUMENT_RBXM in formats:
-        formats |= MODIFIED_FORMATS
-    return frozenset(formats)
-
-
-def other_rig(rig: Rig) -> Rig:
-    """The rig to retarget an animation of a rig to: R6 for R15, otherwise R15."""
-    return Rig.R6 if rig is Rig.R15 else Rig.R15
 
 
 def asset_menu(

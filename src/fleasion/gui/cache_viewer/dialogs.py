@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from typing import TYPE_CHECKING, override
 
 from PySide6.QtCore import Qt, Signal
@@ -18,31 +17,18 @@ from PySide6.QtWidgets import (
 )
 lazy from PySide6.QtGui import QCloseEvent
 
+from fleasion.cache.loader import AssetLoaderThread
+from fleasion.cache.records import parse_ids
 from fleasion.localization import tr, tr_count
 from fleasion.utils import format_count, log_buffer
 from fleasion.widgets.text import style_text
-
-from .loader import AssetLoaderThread
 
 if TYPE_CHECKING:
     from collections.abc import Collection
 
     from fleasion.cache.cache_manager import CacheManager
+    from fleasion.cache.records import CacheScraperSource
     from fleasion.utils.roblox import web
-
-    from .records import CacheScraperSource
-
-_SEPARATORS = re.compile(r'[\s,;]+')
-"""What may separate the IDs typed into a dialog."""
-
-
-def parse_ids(text: str) -> list[int]:
-    """The numeric IDs in some text, each once, in the order typed; anything else is skipped."""
-    ids: dict[int, None] = {}
-    for part in _SEPARATORS.split(text.strip()):
-        if part.isdecimal():
-            ids[int(part)] = None
-    return list(ids)
 
 
 def _id_dialog(dialog: QDialog, title: str) -> tuple[QVBoxLayout, QTextEdit]:

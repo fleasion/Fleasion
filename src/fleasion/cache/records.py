@@ -1,33 +1,12 @@
-"""The cache viewer's records of assets, the protocols it is given, and how it labels them."""
+"""The cache's records of assets, what Roblox says of them, and how they are searched and named."""
 
 from __future__ import annotations
 
-import shutil
-from typing import TYPE_CHECKING, Final, Literal, NotRequired, Protocol, TypedDict, cast, overload
+import re
+from typing import Final, Literal, NotRequired, Protocol, TypedDict, overload
 
-from PySide6.QtCore import QProcess
-from PySide6.QtWidgets import QTableWidgetItem
-
-from fleasion.cache import asset_type_filter as _asset_type_filter
-from fleasion.cache.asset_content import AssetContent
-from fleasion.cache.cache_manager import entry_content
-from fleasion.cache.preview.panel import format_size
-from fleasion.localization import tr
-from fleasion.utils import open_folder
-from fleasion.utils.roblox.asset_types import AssetType
+from fleasion.cache.preview.content import format_size
 from fleasion.utils.roblox.creator_types import CreatorType
-
-if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
-    from pathlib import Path
-
-    from PySide6.QtCore import QRect
-
-    from fleasion.cache.preview.rbxm_preview import PreviewDocument
-    from fleasion.utils.formats.json_types import JsonValue
-
-type AssetTypeFilter = int | str
-"""A type filter: an asset type ID, or the name of a content the payload decides."""
 
 
 class AssetRecord(TypedDict):
@@ -60,11 +39,6 @@ class ResolvedAssetInfo(TypedDict, total=False):
     created_at: str | None
     updated_at: str | None
     row: int | None
-
-
-class RbxmDraft(TypedDict):
-    cached_at: str
-    document: PreviewDocument
 
 
 class CacheScraperSource(Protocol):
@@ -103,99 +77,6 @@ class CacheScraperSource(Protocol):
     ) -> tuple[bytes | None, int | None]: ...
 
 
-class CacheViewerConfig(Protocol):
-    @property
-    def settings(self) -> dict[str, JsonValue]: ...
-
-    @property
-    def audio_volume(self) -> int: ...
-
-    @audio_volume.setter
-    def audio_volume(self, value: int) -> None: ...
-    @property
-    def show_names(self) -> bool: ...
-
-    @show_names.setter
-    def show_names(self, value: bool) -> None: ...
-    @property
-    def show_creator_id(self) -> bool: ...
-
-    @show_creator_id.setter
-    def show_creator_id(self, value: bool) -> None: ...
-    @property
-    def scraper_blacklist(self) -> list[str]: ...
-
-    @scraper_blacklist.setter
-    def scraper_blacklist(self, value: list[str]) -> None: ...
-
-    def save(self) -> None: ...
-
-
-class ConstrainablePopup(Protocol):
-    def constrain_to_available_geometry(
-        self, available_geometry: QRect, anchor_y: int | None = None
-    ) -> None: ...
-
-
-def set_tray_cache_scraper_enabled(tray: object, enabled: bool) -> bool:
-    """Use the tray's compatibility hook without exposing private-member access at call sites."""
-    setter = getattr(tray, '_set_cache_scraper_enabled', None)
-    if not callable(setter):
-        return False
-    cast('Callable[[bool], None]', setter)(enabled)
-    return True
-
-
-def open_export_path(target: Path, *, select_file: bool, export_dir: Path) -> None:
-    """Open an export path, selecting a file in Explorer when available."""
-    if select_file:
-        if target.is_file():
-            explorer = shutil.which('explorer.exe')
-            if explorer is not None:
-                started, _pid = QProcess.startDetached(
-                    explorer,
-                    ['/select,', str(target.resolve())],
-                )
-                if started:
-                    return
-        open_folder(target.parent)
-        return
-    open_folder(target if target.is_dir() else export_dir)
-
-
-asset_type_display_name = _asset_type_filter.asset_type_display_name
-
-JSON_FILTER = AssetContent.JSON.type_name or ''
-"""The type filter's name for assets whose payload is JSON."""
-
-CONTENT_TYPES: Final[Mapping[AssetContent, AssetType]] = {
-    AssetContent.IMAGE: AssetType.Image,
-    AssetContent.MESH: AssetType.Mesh,
-    AssetContent.AUDIO: AssetType.Audio,
-}
-"""The asset type a payload's content is listed as, when it overrides the declared one."""
-
-
-def asset_type_label(asset_type: int, content: AssetContent | None = None) -> str:
-    """An asset's type as the table shows it: what its payload holds instead, or its type's name."""
-    if content is AssetContent.DOCUMENT:
-        return tr('ui.cache.cache_viewer.rbxm_rbxmx')
-    if content is AssetContent.JSON:
-        return asset_type_display_name(JSON_FILTER)
-    shown = CONTENT_TYPES.get(content, asset_type) if content is not None else asset_type
-    if shown in AssetType:
-        return asset_type_display_name(shown)
-    return tr('cache.asset_type.unknown', type_id=asset_type)
-
-
-def record_type_label(asset: Mapping[str, object]) -> str:
-    """An asset record's type as the table shows it, or its type name if it has no type ID."""
-    asset_type = asset.get('type')
-    if not isinstance(asset_type, int):
-        return str(asset.get('type_name') or '')
-    return asset_type_label(asset_type, entry_content(asset))
-
-
 def format_table_timestamp(value: object) -> str:
     """Format ISO-ish timestamps for scraper table date columns."""
     text = str(value or '')
@@ -229,19 +110,6 @@ def needs_resolution(info: ResolvedAssetInfo) -> bool:
     return info.get('creator_id') is not None and info.get('creator_name') is None
 
 
-class NumericSortItem(QTableWidgetItem):
-    """Custom table item that sorts based on a numeric value rather than text."""
-
-    def __init__(self, numeric_val: float, text: str) -> None:
-        super().__init__(text)
-        self.numeric_val = numeric_val
-
-    def __lt__(self, other: QTableWidgetItem) -> bool:
-        if isinstance(other, NumericSortItem):
-            return self.numeric_val < other.numeric_val
-        return super().__lt__(other)
-
-
 _FILENAME_LOOKALIKES: Final = str.maketrans(
     {
         '/': '∕',  # Division slash
@@ -261,6 +129,29 @@ _FILENAME_LOOKALIKES: Final = str.maketrans(
 def safe_filename(name: str) -> str:
     """A name usable as a file name everywhere, with look-alikes for the characters Windows refuses."""
     return name.translate(_FILENAME_LOOKALIKES)
+
+
+type SearchColumn = tuple[str, bool]
+"""A field the search can match, by key, and whether it is searched by default."""
+
+SEARCH_COLUMN_META: list[SearchColumn] = [
+    # (key, default_active)
+    ('id', True),
+    ('type', True),
+    ('name', True),
+    ('creator', True),
+    ('hash', True),
+    ('cached_at', True),
+    ('updated_at', False),
+    ('created_at', False),
+    ('url', False),
+]
+"""The fields the search can match, in the order the search menu lists them."""
+
+ALL_SEARCH_COL_KEYS: frozenset[str] = frozenset(k for k, _default in SEARCH_COLUMN_META)
+DEFAULT_SEARCH_COL_KEYS: frozenset[str] = frozenset(
+    k for k, default in SEARCH_COLUMN_META if default
+)
 
 
 def matches_search(asset: AssetRecord, text: str, info: ResolvedAssetInfo | None) -> bool:
@@ -298,3 +189,16 @@ def creator_page_url(info: ResolvedAssetInfo) -> str | None:
     if is_group:
         return f'https://www.roblox.com/communities/{creator_id}'
     return f'https://www.roblox.com/users/{creator_id}'
+
+
+_SEPARATORS = re.compile(r'[\s,;]+')
+"""What may separate the IDs typed into a dialog."""
+
+
+def parse_ids(text: str) -> list[int]:
+    """The numeric IDs in some text, each once, in the order typed; anything else is skipped."""
+    ids: dict[int, None] = {}
+    for part in _SEPARATORS.split(text.strip()):
+        if part.isdecimal():
+            ids[int(part)] = None
+    return list(ids)

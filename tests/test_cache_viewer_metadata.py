@@ -4,17 +4,17 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, cast
 
-from fleasion.cache.viewer import names as names_module
-from fleasion.cache.viewer.columns import COL_TOGGLE_WIDTH
-from fleasion.cache.viewer.names import NameResolver
-from fleasion.cache.viewer.records import needs_resolution
+from fleasion.cache import names as names_module
+from fleasion.gui.cache_viewer.columns import COL_TOGGLE_WIDTH
+from fleasion.cache.names import NameResolver
+from fleasion.cache.records import needs_resolution
 from fleasion.utils.roblox import web
 
 if TYPE_CHECKING:
     import pytest
 
     from fleasion.cache.cache_manager import CacheManager
-    from fleasion.cache.viewer.records import ResolvedAssetInfo
+    from fleasion.cache.records import ResolvedAssetInfo
 
 
 def test_cache_viewer_toggle_column_width_constant_is_defined() -> None:

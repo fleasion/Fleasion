@@ -1,8 +1,8 @@
-"""Background work for previews: decoding and fetching off the GUI thread.
+"""Background jobs for widgets: work off the GUI thread, whose results come back on it.
 
-A preview never waits for a job it no longer needs. Each job belongs to a
-generation of the preview, and a result from an older generation is dropped,
-so switching assets is instant even while a large decode finishes.
+A widget never waits for a job it no longer needs. Each job belongs to a
+generation, and a result from an older generation is dropped, so a preview
+switches assets instantly even while a large decode finishes.
 """
 
 from __future__ import annotations

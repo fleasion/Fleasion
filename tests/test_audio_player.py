@@ -16,8 +16,8 @@ import numpy as np
 from numpy.typing import NDArray
 from PySide6.QtWidgets import QApplication
 
-from fleasion.widgets import audio_player
-from fleasion.widgets.audio_player import AudioPlayerWidget
+from fleasion.widgets.preview import audio_player
+from fleasion.widgets.preview.audio_player import AudioPlayerWidget
 
 _app: QApplication | None = None
 
@@ -101,7 +101,7 @@ def test_playback_worker_closes_stream_after_stop(monkeypatch: pytest.MonkeyPatc
     stream = RecordingStream()
     audio_player._ensure_sounddevice()  # pyright: ignore[reportPrivateUsage]
     monkeypatch.setattr(
-        'fleasion.widgets.audio_player.sd.OutputStream',
+        'fleasion.widgets.preview.audio_player.sd.OutputStream',
         _recording_stream_factory(stream),
     )
     player = AudioPlayerWidget('unused')
@@ -144,7 +144,7 @@ def test_playback_callback_outputs_nonzero_float32_audio(monkeypatch: pytest.Mon
 
     audio_player._ensure_sounddevice()  # pyright: ignore[reportPrivateUsage]
     monkeypatch.setattr(
-        'fleasion.widgets.audio_player.sd.OutputStream',
+        'fleasion.widgets.preview.audio_player.sd.OutputStream',
         callback_stream_factory,
     )
     player = AudioPlayerWidget('unused')
@@ -165,10 +165,10 @@ def test_playback_callback_outputs_nonzero_float32_audio(monkeypatch: pytest.Mon
 def test_play_is_noop_when_portaudio_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
     _qapp()
     monkeypatch.setattr(AudioPlayerWidget, '_load_audio', _stub_loaded_audio)
-    monkeypatch.setattr('fleasion.widgets.audio_player._sounddevice_loaded', True)
-    monkeypatch.setattr('fleasion.widgets.audio_player.sd', None)
+    monkeypatch.setattr('fleasion.widgets.preview.audio_player._sounddevice_loaded', True)
+    monkeypatch.setattr('fleasion.widgets.preview.audio_player.sd', None)
     monkeypatch.setattr(
-        'fleasion.widgets.audio_player._sounddevice_import_error',
+        'fleasion.widgets.preview.audio_player._sounddevice_import_error',
         "OSError: cannot load library 'libportaudioarm64.dll': error 0x7e",
     )
     player = AudioPlayerWidget('unused')
@@ -197,7 +197,7 @@ def test_player_starts_when_portaudio_import_fails() -> None:
 
         import sys
 
-        from fleasion.widgets import audio_player
+        from fleasion.widgets.preview import audio_player
 
         # PortAudio is only initialized on first playback
         assert 'sounddevice' not in sys.modules

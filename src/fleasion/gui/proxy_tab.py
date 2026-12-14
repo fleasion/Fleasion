@@ -40,6 +40,7 @@ from fleasion.proxy.types import AutoReplaceType, Direction, InterceptAction, Ru
 from fleasion.utils.paths import PROXY_TRAFFIC_FILE
 from fleasion.widgets.spacing import GAP, PANEL_MARGINS
 from fleasion.widgets.tab_footer import TabFooter
+from fleasion.widgets.table_items import NumericSortItem
 from fleasion.widgets.text import style_text
 
 from .compact_combo import CompactCellComboBox
@@ -264,19 +265,6 @@ def _format_size(value: float | None) -> str:
 
 def _format_ms(value: float | None) -> str:
     return '' if value is None else f'{value} ms'
-
-
-class _NumericSortItem(QTableWidgetItem):
-    """Table item that sorts on a numeric value instead of its display text."""
-
-    def __init__(self, numeric_val: float, text: str) -> None:
-        super().__init__(text)
-        self.numeric_val = numeric_val
-
-    def __lt__(self, other: QTableWidgetItem) -> bool:
-        if isinstance(other, _NumericSortItem):
-            return self.numeric_val < other.numeric_val
-        return super().__lt__(other)
 
 
 def _status_sort_value(entry: _TrafficEntry) -> int:
@@ -997,14 +985,14 @@ class ProxyTrafficTab(QWidget):
             display_number = self._display_row_number(entry_id)
             elapsed_ms = entry.get('ms')
             items = (
-                _NumericSortItem(display_number, str(display_number)),
-                _NumericSortItem(entry.get('time') or 0, _format_timestamp(entry.get('time'))),
+                NumericSortItem(display_number, str(display_number)),
+                NumericSortItem(entry.get('time') or 0, _format_timestamp(entry.get('time'))),
                 QTableWidgetItem(entry.get('method', '')),
                 QTableWidgetItem(entry.get('host', '')),
                 QTableWidgetItem(entry.get('path', '')),
-                _NumericSortItem(_status_sort_value(entry), _format_status(entry)),
-                _NumericSortItem(entry.get('size') or 0, _format_size(entry.get('size'))),
-                _NumericSortItem(
+                NumericSortItem(_status_sort_value(entry), _format_status(entry)),
+                NumericSortItem(entry.get('size') or 0, _format_size(entry.get('size'))),
+                NumericSortItem(
                     elapsed_ms if elapsed_ms is not None else -1, _format_ms(elapsed_ms)
                 ),
             )

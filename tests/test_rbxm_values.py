@@ -9,7 +9,7 @@ from __future__ import annotations
 import pytest
 from libfleasion import rbx
 
-from fleasion.cache.preview.rbxm_values import CODECS, compact, convert
+from fleasion.cache.rbxm.values import CODECS, compact, convert
 
 F = rbx.Format
 

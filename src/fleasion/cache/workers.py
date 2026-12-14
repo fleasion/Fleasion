@@ -6,18 +6,15 @@ from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QThread, Signal
 
+from fleasion.cache.records import DEFAULT_SEARCH_COL_KEYS, format_table_timestamp
 from fleasion.utils import log_buffer
-
-from .columns import DEFAULT_SEARCH_COL_KEYS
-from .records import format_table_timestamp
 
 if TYPE_CHECKING:
     from collections.abc import Collection
 
     from fleasion.cache.asset_content import AssetContent
     from fleasion.cache.cache_manager import CacheManager
-
-    from .records import AssetRecord, ResolvedAssetInfo
+    from fleasion.cache.records import AssetRecord, ResolvedAssetInfo
 
 type TypeProbeKey = tuple[str, int, str]
 """An asset to probe: its ID, type and cache hash."""

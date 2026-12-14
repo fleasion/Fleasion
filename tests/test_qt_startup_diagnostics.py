@@ -39,8 +39,8 @@ def _context(category: str) -> QMessageLogContext:
 def test_cache_viewer_import_does_not_load_opengl_viewers() -> None:
     code = """
 import sys
-import fleasion.cache.viewer.tab
-assert 'fleasion.cache.preview.scene' not in sys.modules
+import fleasion.gui.cache_viewer.tab
+assert 'fleasion.widgets.preview.scene' not in sys.modules
 assert 'fleasion.widgets.scene.viewport' not in sys.modules
 assert 'OpenGL.GL' not in sys.modules
 """

@@ -8,7 +8,7 @@ import pytest
 from libfleasion import animation, mesh, rbx
 from PySide6.QtWidgets import QApplication
 
-from fleasion.cache.preview.scene import MeshScene, RigScene
+from fleasion.widgets.preview.scene import MeshScene, RigScene
 from fleasion.widgets.scene import viewport as viewport_module
 from fleasion.widgets.scene.viewport import SceneMesh, SceneViewport
 

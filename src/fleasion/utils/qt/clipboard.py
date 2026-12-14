@@ -7,12 +7,13 @@ import sys
 import time
 from typing import TYPE_CHECKING, Protocol, cast
 
-from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QMimeData
+from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QMimeData, QUrl
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import QApplication
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
 
 _BI_BITFIELDS = 3
 _LCS_sRGB = 0x73524742
@@ -183,4 +184,11 @@ def copy_pixmap_to_clipboard(pixmap: QPixmap) -> None:
     mime_data = QMimeData()
     mime_data.setData('image/png', png_data)
     mime_data.setImageData(image)
+    QApplication.clipboard().setMimeData(mime_data)
+
+
+def copy_file(path: Path) -> None:
+    """Put a file on the clipboard, for pasting into a file manager."""
+    mime_data = QMimeData()
+    mime_data.setUrls([QUrl.fromLocalFile(str(path))])
     QApplication.clipboard().setMimeData(mime_data)

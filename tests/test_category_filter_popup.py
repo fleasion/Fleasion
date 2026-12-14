@@ -10,7 +10,7 @@ from PySide6.QtCore import QPoint, QRect, QSize, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from fleasion.cache.asset_type_filter import CategoryFilterPopup
+from fleasion.widgets.type_filter_popup import CategoryFilterPopup
 from fleasion.gui.theme import ThemeManager
 
 
@@ -26,10 +26,10 @@ def _natural_content_size(popup: CategoryFilterPopup) -> QSize:
 def test_asset_type_filter_import_does_not_load_opengl_viewers() -> None:
     script = """
 import sys
-import fleasion.cache.asset_type_filter
+import fleasion.widgets.type_filter_popup
 
 loaded = set(sys.modules)
-for module_name in ('fleasion.cache.viewer.tab', 'fleasion.widgets.scene.viewport'):
+for module_name in ('fleasion.gui.cache_viewer.tab', 'fleasion.widgets.scene.viewport'):
     assert module_name not in loaded, module_name
 assert not any(name == 'OpenGL' or name.startswith('OpenGL.') for name in loaded)
 """

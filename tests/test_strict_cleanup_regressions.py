@@ -124,7 +124,8 @@ def test_oversized_header_line_returns_none() -> None:
 
 def test_truncated_rbxm_preview_falls_back_to_hex() -> None:
     from fleasion.cache.asset_content import AssetContent
-    from fleasion.cache.preview.panel import PreviewAsset, PreviewPanel
+    from fleasion.cache.preview.content import PreviewAsset
+    from fleasion.widgets.preview.panel import PreviewPanel
 
     os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
     _app = QApplication.instance() or QApplication([])
@@ -289,7 +290,7 @@ def test_windows_admin_relaunch_passes_string_working_directory(
 
 
 def test_persisted_community_creator_type_opens_community_url() -> None:
-    from fleasion.cache.viewer.records import creator_page_url
+    from fleasion.cache.records import creator_page_url
 
     assert creator_page_url({'creator_id': 12345, 'creator_type': 'Community'}) == (
         'https://www.roblox.com/communities/12345'

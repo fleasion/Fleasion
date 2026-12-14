@@ -1,11 +1,9 @@
-"""Converting a cached asset to a file for the clipboard, in the format its export would have."""
+"""Converting a cached asset to a file, in the format its export would have, for copying."""
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QMimeData, QUrl
-from PySide6.QtWidgets import QApplication
 lazy from libfleasion.asset import AssetKind, classify
 
 from fleasion.cache.asset_content import AssetContent, content_of, document_kind
@@ -142,10 +140,3 @@ def converted_file(
     except _CONVERSION_ERRORS as exc:
         raise CopyError(message(exc)) from exc
     return path
-
-
-def copy_file(path: Path) -> None:
-    """Put a file on the clipboard, for pasting into a file manager."""
-    mime_data = QMimeData()
-    mime_data.setUrls([QUrl.fromLocalFile(str(path))])
-    QApplication.clipboard().setMimeData(mime_data)

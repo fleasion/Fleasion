@@ -23,9 +23,10 @@ from PySide6.QtWidgets import (
 lazy import requests
 lazy from PySide6.QtGui import QCloseEvent
 
-from fleasion.cache.preview.panel import PreviewAsset, PreviewPanel
+from fleasion.cache.preview.content import PreviewAsset
 from fleasion.cache.preview.texture_pack import FetchedTexture
 from fleasion.localization import tr, tr_count
+from fleasion.widgets.preview.panel import PreviewPanel
 from fleasion.widgets.spacing import GAP, PANEL_MARGINS
 from fleasion.widgets.text import style_text
 lazy from fleasion.utils.formats.json_types import JsonValue

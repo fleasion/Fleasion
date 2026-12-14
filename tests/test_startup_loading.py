@@ -245,8 +245,8 @@ def test_cache_ui_construction_can_yield_to_pending_qt_events(
 ) -> None:
     import sys
     from fleasion.cache import cache_manager as cache_module
-    from fleasion.cache.viewer.names import NameResolver
-    from fleasion.cache.viewer.tab import CacheViewerTab
+    from fleasion.cache.names import NameResolver
+    from fleasion.gui.cache_viewer.tab import CacheViewerTab
 
     monkeypatch.setattr(cache_module, 'CONFIG_DIR', tmp_path)
     monkeypatch.setattr(NameResolver, '_run', _skip_resolver)
@@ -279,8 +279,8 @@ def test_cache_population_yields_and_restores_table_state_on_cancel(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from fleasion.cache import cache_manager as cache_module
-    from fleasion.cache.viewer.names import NameResolver
-    from fleasion.cache.viewer.tab import CacheViewerTab
+    from fleasion.cache.names import NameResolver
+    from fleasion.gui.cache_viewer.tab import CacheViewerTab
 
     monkeypatch.setattr(cache_module, 'CONFIG_DIR', tmp_path)
     monkeypatch.setattr(NameResolver, '_run', _skip_resolver)
@@ -319,7 +319,7 @@ import sys
 import fleasion.gui
 
 deferred_modules = {
-    'fleasion.cache.preview.scene',
+    'fleasion.widgets.preview.scene',
     'fleasion.widgets.scene.viewport',
 }
 loaded = deferred_modules.intersection(sys.modules)

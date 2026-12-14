@@ -1,4 +1,4 @@
-"""JSON tree viewer widget for cache files - displays JSON in a clean tree view."""
+"""The JSON preview: a JSON value as a tree that expands large arrays as needed."""
 
 from __future__ import annotations
 

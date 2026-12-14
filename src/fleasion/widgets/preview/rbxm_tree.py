@@ -1,9 +1,9 @@
-"""RBXM/RBXMX structure preview widget."""
+"""The structure viewer: a document's instance tree and an editable table of their properties."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, override
+from dataclasses import dataclass
+from typing import override
 
 from PySide6.QtCore import QEvent, QObject, QPoint, Qt, QTimer
 from PySide6.QtGui import QKeySequence, QMouseEvent, QResizeEvent, QShortcut
@@ -31,15 +31,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from fleasion.cache.rbxm.class_names import ROBLOX_CLASS_NAME_SET, ROBLOX_CLASS_NAMES
+from fleasion.cache.rbxm.document import PreviewDocument, PreviewInstance, PreviewProperty
+from fleasion.cache.rbxm.values import CODECS, ValueText, convert
 from fleasion.localization import tr, verbatim
 from fleasion.widgets.text import style_text
-from libfleasion import asset, rbx
-
-from .rbxm_values import CODECS, ValueText, convert
-from .roblox_class_names import ROBLOX_CLASS_NAME_SET, ROBLOX_CLASS_NAMES
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
+from libfleasion import rbx
 
 
 def _tree_item(value: QTreeWidgetItem | None) -> QTreeWidgetItem:
@@ -52,13 +49,6 @@ def _tree_item(value: QTreeWidgetItem | None) -> QTreeWidgetItem:
 _COPY_VALUE_ROLE = Qt.ItemDataRole.UserRole
 _ROW_KIND_ROLE = Qt.ItemDataRole.UserRole + 1
 _PROP_OBJECT_ROLE = Qt.ItemDataRole.UserRole + 2
-
-
-@dataclass
-class PreviewProperty:
-    name: str
-    format: rbx.Format
-    value: rbx.Value
 
 
 @dataclass(slots=True)
@@ -76,35 +66,6 @@ class _PropertyRow:
 
     prop: PreviewProperty | None = None
     """The property the row shows, or None for the class name and referent."""
-
-
-def _new_preview_children() -> list[PreviewInstance]:
-    return []
-
-
-@dataclass
-class PreviewInstance:
-    class_name: str
-    referent: str
-    name: str = ''
-    properties: list[PreviewProperty] = field(default_factory=list[PreviewProperty])
-    children: list[PreviewInstance] = field(default_factory=_new_preview_children)
-    is_service: bool = False
-
-    def label(self) -> str:
-        if self.name:
-            return self.name
-        return self.class_name
-
-
-@dataclass
-class PreviewDocument:
-    roots: list[PreviewInstance]
-    instances: dict[str, PreviewInstance]
-    metadata: dict[str, str] = field(default_factory=dict[str, str])
-    shared_strings: list[bytes] = field(default_factory=list[bytes])
-    # The document this was read from, whose undecoded data an export keeps
-    source: rbx.Document | None = None
 
 
 class ClassNameDialog(QDialog):
@@ -318,13 +279,10 @@ class RbxmPreviewWidget(QWidget):
         """Load RBXM/RBXMX bytes into the preview."""
         self._dirty = False
         self._asset_label = asset_label
-        if not asset.classify(data).is_document:
-            msg = 'Data is not an RBXM/RBXMX document'
-            raise ValueError(msg)
-        doc = self._load_document(data)
+        doc = PreviewDocument.read(data)
 
         self.document = doc
-        self._next_referent = self._compute_next_referent()
+        self._next_referent = doc.next_referent()
         self._populate_tree(asset_label)
         self._update_type_column_visibility()
         self.set_dirty(dirty=False)
@@ -338,7 +296,7 @@ class RbxmPreviewWidget(QWidget):
         """Load an existing in-memory preview document."""
         self.document = document
         self._asset_label = asset_label
-        self._next_referent = self._compute_next_referent()
+        self._next_referent = document.next_referent()
         self._populate_tree(asset_label)
         self._update_type_column_visibility()
         self.set_dirty(dirty=dirty)
@@ -375,35 +333,6 @@ class RbxmPreviewWidget(QWidget):
             self.tree.setCurrentItem(None)  # pyright: ignore[reportArgumentType]
             self.properties_table.setRowCount(0)
         return super().eventFilter(source, event)
-
-    def _load_document(self, data: bytes) -> PreviewDocument:
-        raw_doc = rbx.Document.read(data)
-        instances: dict[str, PreviewInstance] = {}
-
-        def convert(inst: rbx.Instance) -> PreviewInstance:
-            ref = str(inst.referent)
-            existing = instances.get(ref)
-            if existing is not None:
-                return existing
-            props: list[PreviewProperty] = []
-            name = ''
-            for prop_name, prop in inst.properties.items():
-                props.append(PreviewProperty(prop_name, prop.format, prop.value))
-                if prop_name == 'Name' and isinstance(prop.value, str):
-                    name = prop.value
-            preview = PreviewInstance(inst.class_name, ref, name, props, is_service=inst.is_service)
-            instances[ref] = preview
-            preview.children = [convert(child) for child in inst.children]
-            return preview
-
-        roots = [convert(root) for root in raw_doc.roots]
-        return PreviewDocument(
-            roots=roots,
-            instances=instances,
-            metadata=raw_doc.metadata,
-            shared_strings=raw_doc.shared_strings,
-            source=raw_doc,
-        )
 
     def _populate_tree(self, asset_label: str) -> None:
         self.tree.clear()
@@ -520,7 +449,7 @@ class RbxmPreviewWidget(QWidget):
             return
         new_name = item.text(0).strip()
         inst.name = new_name
-        self._set_name_property(inst, new_name)
+        inst.set_name(new_name)
         self._refresh_selected_properties()
         self.set_dirty(dirty=True)
 
@@ -729,7 +658,7 @@ class RbxmPreviewWidget(QWidget):
             self.document.roots = [root for root in self.document.roots if root is not inst]
         else:
             parent_inst.children = [child for child in parent_inst.children if child is not inst]
-        self._remove_instance_refs(inst)
+        self.document.forget(inst)
 
         if parent_item is None:
             index = self.tree.indexOfTopLevelItem(item)
@@ -814,38 +743,12 @@ class RbxmPreviewWidget(QWidget):
         item.setText(0, inst.label())
         self._updating = False
 
-    def _set_name_property(self, inst: PreviewInstance, name: str) -> None:
-        for prop in inst.properties:
-            if prop.name == 'Name':
-                prop.format = rbx.Format.String
-                prop.value = name
-                return
-        inst.properties.append(PreviewProperty('Name', rbx.Format.String, name))
-
-    def _remove_instance_refs(self, inst: PreviewInstance) -> None:
-        if self.document is None:
-            return
-        self.document.instances.pop(inst.referent, None)
-        for child in inst.children:
-            self._remove_instance_refs(child)
-
     def _new_referent(self) -> str:
         while str(self._next_referent) in (self.document.instances if self.document else {}):
             self._next_referent += 1
         referent = str(self._next_referent)
         self._next_referent += 1
         return referent
-
-    def _compute_next_referent(self) -> int:
-        if self.document is None:
-            return 1
-        values: list[int] = []
-        for ref in self.document.instances:
-            try:
-                values.append(int(ref))
-            except ValueError:
-                continue
-        return (max(values) + 1) if values else 1
 
     def _update_summary(self) -> None:
         if self.document is None:
@@ -867,67 +770,6 @@ class RbxmPreviewWidget(QWidget):
 
     def is_modified(self) -> bool:
         return self._dirty
-
-    def export_rbxm_bytes(self, document: PreviewDocument | None = None) -> bytes:
-        """Serialize the current edited preview as binary RBXM bytes."""
-        return self._to_rbx_document(document).to_rbxm()
-
-    def export_rbxmx_bytes(self, document: PreviewDocument | None = None) -> bytes:
-        """Serialize the current edited preview as RBXMX XML bytes."""
-        return self._to_rbx_document(document).to_rbxmx()
-
-    def _to_rbx_document(self, document: PreviewDocument | None = None) -> rbx.Document:
-        source_doc = document or self.document
-        if source_doc is None:
-            msg = 'No RBXM/RBXMX document is loaded'
-            raise ValueError(msg)
-
-        doc = rbx.Document()
-        doc.metadata = list(source_doc.metadata.items())
-        if source_doc.source is not None:
-            doc.copy_unknown_data(source_doc.source)
-
-        # Every instance exists before any property, so Refs can find theirs
-        created: dict[str, rbx.Instance] = {}
-        pairs: list[tuple[PreviewInstance, rbx.Instance]] = []
-
-        def create(inst: PreviewInstance, parent: rbx.Instance | None) -> None:
-            instance = doc.create(inst.class_name or 'Folder', parent=parent)
-            instance.is_service = inst.is_service
-            created[inst.referent] = instance
-            pairs.append((inst, instance))
-            for child in inst.children:
-                create(child, instance)
-
-        for root in source_doc.roots:
-            create(root, None)
-
-        def mapped(referent: int | None) -> int | None:
-            # A Ref to an instance outside the document is written empty
-            target = created.get(str(referent)) if referent is not None else None
-            return target.referent if target is not None else None
-
-        for inst, instance in pairs:
-            for prop in inst.properties:
-                value = self._exported_value(prop, mapped)
-                try:
-                    instance.set_property(prop.name, value, format=prop.format)
-                except (TypeError, OverflowError, ValueError) as exc:
-                    msg = f'Property {prop.name} cannot be saved as {prop.format}: {exc}'
-                    raise ValueError(msg) from exc
-        return doc
-
-    @staticmethod
-    def _exported_value(
-        prop: PreviewProperty, mapped: Callable[[int | None], int | None]
-    ) -> rbx.Value:
-        """The value to write, with the referents it holds renumbered for the new document."""
-        value = prop.value
-        if prop.format == rbx.Format.Ref and (value is None or isinstance(value, int)):
-            return mapped(value)
-        if isinstance(value, rbx.Content) and value.is_object and not value.external:
-            return rbx.Content.from_object(mapped(value.referent))
-        return value
 
     def _value_texts(self, prop: PreviewProperty) -> ValueText:
         """The text to show for a property's value, a tooltip, and the text to copy."""

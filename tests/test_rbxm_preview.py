@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING
 
 from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox
 
-from fleasion.cache.preview.rbxm_preview import RbxmPreviewWidget
+from fleasion.widgets.preview.rbxm_tree import RbxmPreviewWidget
 from libfleasion import rbx
 
 if TYPE_CHECKING:
@@ -37,7 +37,8 @@ def test_preview_preserves_service_flags_and_validates_property_types(
         assert not preview.is_modified()
         preview.add_property_btn.click()
         assert preview.is_modified()
-        restored = rbx.Document.read(preview.export_rbxm_bytes())
+        assert preview.document is not None
+        restored = rbx.Document.read(preview.document.to_rbxm())
         assert restored.roots[0].is_service
         assert 'Bad' not in restored.roots[0].properties
         assert restored.roots[0].properties['Frame'].format is rbx.Format.CFrame

@@ -13,7 +13,7 @@ from PySide6.QtCore import QCoreApplication, QEvent, Qt
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import QApplication, QScrollArea, QVBoxLayout, QWidget
 
-from fleasion.widgets.image_preview import ImagePreviewLabel
+from fleasion.widgets.preview.image_preview import ImagePreviewLabel
 from fleasion.widgets.spacing import PANEL_MARGINS
 
 if TYPE_CHECKING:
@@ -91,7 +91,7 @@ def test_copyable_preview_copies_the_full_size_image(
     from PySide6.QtCore import QPoint
     from PySide6.QtGui import QContextMenuEvent
 
-    from fleasion.widgets import image_preview
+    from fleasion.widgets.preview import image_preview
 
     copied: list[tuple[int, int]] = []
     opened: list[str] = []

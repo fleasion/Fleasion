@@ -142,7 +142,6 @@ from fleasion.widgets.no_wheel import DropdownComboBox, NoWheelSlider, NoWheelSp
 from fleasion.widgets.spacing import GAP, PANEL_MARGINS, PANEL_PADDING
 from fleasion.widgets.tab_footer import TabFooter
 from fleasion.widgets.text import style_text
-lazy from fleasion.cache.preview.scene import ScenePreview
 lazy from fleasion.gui import linux_hotkeys, windows_hotkeys
 lazy from fleasion.gui.delete_cache import ClearCacheButton
 lazy from fleasion.gui.linux_hotkeys import (
@@ -163,8 +162,9 @@ lazy from fleasion.modifications.dds_to_png import tex_to_png_bytes
 lazy from fleasion.proxy.addons.custom_fflags import normalize_custom_fflags
 lazy from fleasion.proxy.addons.original_thumbnail import fetch_original_avatar_url
 lazy from fleasion.proxy.addons.profile_picture_spoofer import clean_local_path, is_remote_image_url
-lazy from fleasion.widgets.audio_player import AudioPlayerWidget
-lazy from fleasion.widgets.font_viewer import FontViewerWidget
+lazy from fleasion.widgets.preview.audio_player import AudioPlayerWidget
+lazy from fleasion.widgets.preview.font_viewer import FontViewerWidget
+lazy from fleasion.widgets.preview.scene import ScenePreview
 lazy from libfleasion import mesh, texture
 
 from .collapsible_section import CollapsibleSection

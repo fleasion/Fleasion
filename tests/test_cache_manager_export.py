@@ -8,7 +8,7 @@ from libfleasion.asset import AssetKind, classify
 from fleasion.cache import cache_manager as cache_manager_module
 from fleasion.cache.asset_content import AssetContent
 from fleasion.cache.cache_manager import CacheManager, entry_content
-from fleasion.cache.viewer.clipboard import converted_file
+from fleasion.cache.copies import converted_file
 from fleasion.cache.export_formats import ExportFormat
 from libfleasion import mesh, rbx
 

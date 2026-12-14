@@ -49,29 +49,58 @@ lazy from libfleasion.animation import Rig
 lazy from libfleasion.asset import classify
 
 from fleasion.cache.asset_content import AssetContent, content_of, payload_override
-from fleasion.cache.asset_type_filter import CategoryFilterPopup
+from fleasion.cache.asset_types import (
+    TypeFilter,
+    asset_type_display_name,
+    asset_type_label,
+    record_type_label,
+)
 from fleasion.cache.cache_manager import CacheManager, entry_content
+from fleasion.cache.copies import CopyError, converted_file
+from fleasion.cache.drafts import Drafts
+from fleasion.cache.export import MODIFIED_FORMATS, Exports, other_rig
 from fleasion.cache.export_formats import ExportFormat
-from fleasion.cache.preview.panel import PreviewAsset, PreviewPanel, format_size
+from fleasion.cache.loader import cached_texture
+from fleasion.cache.names import NameResolver
+from fleasion.cache.preview.content import PreviewAsset, format_size
+from fleasion.cache.records import (
+    ALL_SEARCH_COL_KEYS,
+    DEFAULT_SEARCH_COL_KEYS,
+    AssetRecord,
+    CacheScraperSource,
+    ResolvedAssetInfo,
+    creator_page_url,
+    format_table_timestamp,
+    matches_search,
+    safe_filename,
+)
+from fleasion.cache.workers import (
+    DeleteWorkerThread,
+    SearchWorkerThread,
+    TypeProbeKey,
+    TypeProbeResult,
+    TypeProbeWorker,
+)
 from fleasion.localization import tr, tr_count
 from fleasion.utils import format_count, log_buffer, open_folder
 from fleasion.utils.formats.json_types import JsonValue
+from fleasion.utils.qt.clipboard import copy_file
 from fleasion.utils.qt.gui_work import GuiWork
 from fleasion.utils.roblox.asset_types import AssetType
+from fleasion.widgets.preview.panel import PreviewPanel
 from fleasion.widgets.spacing import GAP, page_content_margins
 from fleasion.widgets.tab_footer import TabFooter
+from fleasion.widgets.table_items import NumericSortItem
+from fleasion.widgets.type_filter_popup import CategoryFilterPopup
 lazy from fleasion.gui import glass
 lazy from fleasion.gui.delete_cache import ClearCacheButton
 lazy from fleasion.gui.theme import ThemeManager
 lazy from fleasion.utils.roblox import web
 lazy from libfleasion import animation
 
-from .clipboard import CopyError, converted_file, copy_file
 from .columns import (
-    ALL_SEARCH_COL_KEYS,
     COL_TOGGLE_WIDTH,
     DATA_COLUMNS,
-    DEFAULT_SEARCH_COL_KEYS,
     DEFAULT_WIDTHS,
     HIDDEN_BY_DEFAULT,
     Column,
@@ -80,48 +109,15 @@ from .columns import (
     scraper_columns,
     search_columns,
 )
-from .context_menu import (
-    MODIFIED_FORMATS,
-    CreatorField,
-    MenuHandlers,
-    asset_menu,
-    export_formats,
-    other_rig,
-)
+from .config import CacheViewerConfig, set_tray_cache_scraper_enabled
+from .context_menu import CreatorField, MenuHandlers, asset_menu
 from .dialogs import BlacklistDialog, LoadAssetsDialog
-from .export import Exporter
-from .loader import cached_texture
-from .names import NameResolver
-from .records import (
-    AssetRecord,
-    AssetTypeFilter,
-    CacheScraperSource,
-    CacheViewerConfig,
-    ConstrainablePopup,
-    NumericSortItem,
-    RbxmDraft,
-    ResolvedAssetInfo,
-    asset_type_display_name,
-    asset_type_label,
-    creator_page_url,
-    format_table_timestamp,
-    matches_search,
-    record_type_label,
-    safe_filename,
-    set_tray_cache_scraper_enabled,
-)
-from .workers import (
-    DeleteWorkerThread,
-    SearchWorkerThread,
-    TypeProbeKey,
-    TypeProbeResult,
-    TypeProbeWorker,
-)
+from .export_prompts import Exporter
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Generator, Sequence
 
-    from fleasion.cache.preview.rbxm_preview import PreviewDocument
+    from fleasion.cache.rbxm.document import PreviewDocument
     from fleasion.gui.replacer_config import ReplacerConfigWindow
 
 
@@ -147,7 +143,7 @@ class CacheViewerTab(QWidget):
         self.cache_manager = cache_manager
         self.cache_scraper = cache_scraper
         self.config_manager = config_manager
-        self._active_filters: set[AssetTypeFilter] = set()
+        self._active_filters: set[TypeFilter] = set()
         self._active_search_cols: set[str] = self._load_search_cols()
         self._last_asset_count = 0  # Track for change detection
         self._selected_asset_id: str | None = None  # Track selected asset by ID
@@ -159,7 +155,7 @@ class CacheViewerTab(QWidget):
         # The resolver keeps what is known of each asset, with its table row
         self._names = NameResolver(cache_manager, enabled=lambda: self._show_names, parent=self)
         self._asset_info = self._names.asset_info
-        self._exporter = Exporter(self, cache_manager, self._resolved_name)
+        self._exporter = Exporter(self, Exports(cache_manager, self._resolved_name))
         self._shutting_down = False
         self._ui_ready = False
         self._page_content_layout: QVBoxLayout | None = None
@@ -174,9 +170,7 @@ class CacheViewerTab(QWidget):
         # OPTIMIZATION: Cache asset_id -> row mapping for O(1) lookups instead of O(n) linear search
         # Updated whenever table structure changes (populate, sort). Validates on read for thread-safety.
         self._asset_row_cache: dict[str, int] = {}
-        self._modified_rbxm_drafts: dict[tuple[str, object], RbxmDraft] = {}
-        self._rbxm_preview_asset_key: tuple[str, object] | None = None
-        self._rbxm_preview_cached_at = ''
+        self._drafts = Drafts()
 
         # Search worker thread
         self._search_worker: SearchWorkerThread | None = None
@@ -708,7 +702,7 @@ class CacheViewerTab(QWidget):
             return
 
         sg = screen.availableGeometry()
-        cast('ConstrainablePopup', self.popup).constrain_to_available_geometry(sg, btn_bottom.y())
+        self.popup.constrain_to_available_geometry(sg, btn_bottom.y())
         ph = self.popup.sizeHint().height()
         pw = self.popup.sizeHint().width()
 
@@ -730,7 +724,7 @@ class CacheViewerTab(QWidget):
 
         self.popup.exec(QPoint(x, y))
 
-    def _on_filters_changed(self, filters: set[AssetTypeFilter]) -> None:
+    def _on_filters_changed(self, filters: set[TypeFilter]) -> None:
         self._active_filters = set(filters)
         count = len(self._active_filters)
         if count == 0:
@@ -1908,9 +1902,8 @@ class CacheViewerTab(QWidget):
 
         # An edited structure is kept for its asset until the cache replaces it.
         # The draft on show is saved under its own asset before the key moves on
-        draft = self._get_modified_rbxm_draft(asset)
-        self._rbxm_preview_asset_key = self._rbxm_asset_key(asset)
-        self._rbxm_preview_cached_at = self._rbxm_asset_cached_at(asset)
+        draft = self._draft(asset)
+        self._drafts.show(asset)
         self.preview.show_asset(
             PreviewAsset(
                 data,
@@ -1937,7 +1930,7 @@ class CacheViewerTab(QWidget):
 
     def _on_selection_changed(self) -> None:
         """Preview the selected asset, in place of the one on show."""
-        self._remember_current_rbxm_draft()
+        self._drafts.keep(self.preview.modified_document())
         asset = self._get_selected_asset()
         if not asset:
             self._selected_asset_id = None
@@ -1976,7 +1969,7 @@ class CacheViewerTab(QWidget):
         assets = self._selected_assets()
         if not assets:
             return
-        edited = len(assets) == 1 and self._get_modified_rbxm_draft(assets[0]) is not None
+        edited = len(assets) == 1 and self._draft(assets[0]) is not None
         handlers = MenuHandlers(
             replace=self._add_selected_to_replacer,
             replace_with=self._add_latest_as_replace_with,
@@ -1991,7 +1984,7 @@ class CacheViewerTab(QWidget):
         )
         menu = asset_menu(
             self,
-            formats=export_formats(self.cache_manager, assets, edited=edited),
+            formats=self._exporter.exports.formats(assets, edited=edited),
             proxy_enabled=self._proxy_features_enabled(),
             retarget=self._retarget(assets),
             handlers=handlers,
@@ -2021,7 +2014,7 @@ class CacheViewerTab(QWidget):
             return
 
         # An edited document is exported as the structure viewer has it
-        document = self._get_modified_rbxm_draft(assets[0])
+        document = self._draft(assets[0])
         if document is None:
             QMessageBox.warning(
                 self,
@@ -2029,7 +2022,7 @@ class CacheViewerTab(QWidget):
                 tr('ui.cache.cache_viewer.the_selected_asset_has_no_in_memory'),
             )
             return
-        self._exporter.export_modified(assets[0], export_format, document, self.preview.rbxm_viewer)
+        self._exporter.export_modified(assets[0], export_format, document)
 
     def _copy_column(self, column: Column) -> None:
         """Copy a column of the selected rows, a line each."""
@@ -2132,39 +2125,16 @@ class CacheViewerTab(QWidget):
             ),
         )
 
-    @staticmethod
-    def _rbxm_asset_key(asset: AssetRecord) -> tuple[str, object]:
-        return (str(asset.get('id', '')), asset.get('type'))
+    def _draft(self, asset: AssetRecord) -> PreviewDocument | None:
+        """An asset's edited document, keeping the edits on show first."""
+        self._drafts.keep(self.preview.modified_document())
+        showing = self._drafts.showing
+        draft = self._drafts.get(asset)
 
-    @staticmethod
-    def _rbxm_asset_cached_at(asset: AssetRecord) -> str:
-        return str(asset.get('cached_at') or '')
-
-    def _remember_current_rbxm_draft(self) -> None:
-        key = self._rbxm_preview_asset_key
-        document = self.preview.modified_document()
-        if key is None or document is None:
-            return
-        self._modified_rbxm_drafts[key] = {
-            'cached_at': self._rbxm_preview_cached_at,
-            'document': document,
-        }
-
-    def _get_modified_rbxm_draft(self, asset: AssetRecord) -> PreviewDocument | None:
-        self._remember_current_rbxm_draft()
-        key = self._rbxm_asset_key(asset)
-        draft = self._modified_rbxm_drafts.get(key)
-        if not draft:
-            return None
-        cached_at = self._rbxm_asset_cached_at(asset)
-        if draft.get('cached_at', '') != cached_at:
-            self._modified_rbxm_drafts.pop(key, None)
-            if key == self._rbxm_preview_asset_key:
-                self._rbxm_preview_asset_key = None
-                self._rbxm_preview_cached_at = ''
-                self.preview.rbxm_viewer.set_dirty(dirty=False)
-            return None
-        return draft.get('document')
+        # Edits of an asset the cache has replaced are no longer kept
+        if showing and not self._drafts.showing:
+            self.preview.rbxm_viewer.set_dirty(dirty=False)
+        return draft
 
     def _add_selected_to_replacer(self) -> None:
         """Add selected asset IDs to replacer."""
@@ -2261,14 +2231,13 @@ class CacheViewerTab(QWidget):
 
     def _clear_preview(self) -> None:
         """Stop any preview, hide the panel and clear the selection."""
-        self._remember_current_rbxm_draft()
+        self._drafts.keep(self.preview.modified_document())
         self.preview.clear()
         self.preview_panel.hide()
         self._selected_asset_id = None
         self.table.clearSelection()
         self.table.setCurrentItem(cast('QTableWidgetItem', None))
-        self._rbxm_preview_asset_key = None
-        self._rbxm_preview_cached_at = ''
+        self._drafts.hide()
 
     def _swap_to_rbxm_view(self) -> None:
         """Show the structure of the animation or solid model on show."""

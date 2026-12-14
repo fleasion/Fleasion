@@ -9,18 +9,16 @@ from typing import TYPE_CHECKING, cast
 from PySide6.QtCore import QObject, Signal
 lazy import requests
 
+from fleasion.cache.records import needs_resolution
 from fleasion.utils import format_count, log_buffer
 from fleasion.utils.roblox import web
 from fleasion.utils.roblox.auth import get_roblosecurity
-
-from .records import needs_resolution
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
 
     from fleasion.cache.cache_manager import CacheManager
-
-    from .records import AssetRecord, ResolvedAssetInfo
+    from fleasion.cache.records import AssetRecord, ResolvedAssetInfo
 
 RETRY_SECONDS = 600.0
 """How long an asset whose metadata or creator did not resolve waits before another try.

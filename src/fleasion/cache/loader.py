@@ -18,8 +18,7 @@ from fleasion.utils.roblox.auth import get_roblosecurity
 
 if TYPE_CHECKING:
     from fleasion.cache.cache_manager import CacheManager
-
-    from .records import AssetRecord, CacheScraperSource
+    from fleasion.cache.records import AssetRecord, CacheScraperSource
 
 # Parallel downloads: enough for throughput, few enough not to be rate limited
 _DOWNLOAD_WORKERS = 6

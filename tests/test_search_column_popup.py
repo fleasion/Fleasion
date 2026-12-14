@@ -11,7 +11,7 @@ from PySide6.QtCore import QPoint
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidgetAction
 
-from fleasion.cache.viewer.columns import ColumnFilterPopup
+from fleasion.gui.cache_viewer.columns import ColumnFilterPopup
 from fleasion.gui.theme import ThemeManager
 
 

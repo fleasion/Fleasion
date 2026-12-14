@@ -4,7 +4,7 @@ import gzip
 import json
 import pytest
 
-from fleasion.cache.preview.panel import parse_json
+from fleasion.cache.preview.content import parse_json
 from fleasion.gui import prejsons_dialog
 
 
