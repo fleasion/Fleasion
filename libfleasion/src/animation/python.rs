@@ -265,6 +265,7 @@ pub mod animation {
     #[pymodule_init]
     fn init(module: &Bound<'_, PyModule>) -> PyResult<()> {
         crate::python::enums::add::<super::Rig>(module)?;
+        module.add("CURVES_VERSION", crate::animation::CURVES_VERSION)?;
         module.add(
             "AnimationError",
             module.py().get_type::<super::AnimationError>(),

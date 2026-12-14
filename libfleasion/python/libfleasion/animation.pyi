@@ -10,12 +10,13 @@ converter can write its result to an ``out`` path instead of returning it.
 
 from collections.abc import Mapping
 from enum import Enum
-from typing import final, overload
+from typing import Final, final, overload
 
 from . import mesh, rbx
 from ._types import Path as _Path, Source as _Source
 
 __all__ = [
+    'CURVES_VERSION',
     'AnimationError',
     'Keyframe',
     'Playback',
@@ -27,6 +28,13 @@ __all__ = [
     'to_curves',
     'to_keyframes',
 ]
+
+CURVES_VERSION: Final[bytes]
+"""Names what `to_curves` writes.
+
+It changes whenever the curves written for the same animation would, so
+caches of converted files can be keyed on it.
+"""
 
 class AnimationError(ValueError):
     """An animation could not be read or converted."""
@@ -200,8 +208,11 @@ def to_keyframes(source: _Source, *, out: _Path) -> None: ...
 def to_curves(source: _Source, *, rig: Rig | None = None, out: None = None) -> bytes:
     """Convert every KeyframeSequence in a document to a CurveAnimation.
 
-    Each part of the first keyframe's pose tree gets a folder of position
-    and XYZ Euler rotation curves, keyed at every keyframe that poses it.
+    Each part any keyframe poses gets a folder of position and XYZ Euler
+    rotation curves, keyed at every keyframe that poses it, in the tree the
+    keyframes' poses make together. A dynamic head's facial controls get a
+    curve each in its ``FaceControls`` folder, and keyframe markers become a
+    MarkerCurve per event name, so the events still fire.
 
     Parameters
     ----------

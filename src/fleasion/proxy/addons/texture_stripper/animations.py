@@ -73,13 +73,14 @@ class AnimationRigs:
     ) -> str | None:
         """Return a cached converted copy, creating it on first use."""
         path = Path(local_path)
-        suffix = '_curve' if curves else ''
 
-        # Copies are named after the source's metadata, so an edited file gets a new copy
+        # Copies are named after the source's metadata, so an edited file gets
+        # a new copy, and curve copies after the converter's version too
+        tag = (
+            f'{target_rig}_curve{animation.CURVES_VERSION.decode()}' if curves else str(target_rig)
+        )
         try:
-            out_path = derived_path(
-                self.cache_dir, path, tag=f'{target_rig}{suffix}', suffix='.rbxmx'
-            )
+            out_path = derived_path(self.cache_dir, path, tag=tag, suffix='.rbxmx')
         except OSError:
             return None
         cache_key = out_path.name

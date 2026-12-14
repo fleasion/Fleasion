@@ -192,8 +192,17 @@ pub fn to_keyframes<'a>(source: impl Into<Source<'a>>) -> Result<Vec<u8>, Animat
     return Ok(rbx::xml::encode(&document));
 }
 
+/// Names what [`to_curves`] writes. It changes whenever the curves written
+/// for the same animation would, so caches of converted files can be keyed
+/// on it
+pub const CURVES_VERSION: &[u8] = b"curves-v2-markers-face-controls-all-parts";
+
 /// The document as XML with every KeyframeSequence converted to a
 /// CurveAnimation. Fails if it has no animation of either kind
+///
+/// Every part any keyframe poses gets position and rotation curves, a
+/// dynamic head's facial controls get curves in its `FaceControls` folder,
+/// and keyframe markers become a MarkerCurve per event name.
 ///
 /// With a `rig`, R6 or R15, an animation that moves the other player rig is
 /// retargeted to it first, as [`convert_rig`] does. One that moves the same

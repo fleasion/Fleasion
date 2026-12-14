@@ -325,6 +325,90 @@ fn retargeting_rebuilds_the_target_pose_tree() -> TestResult {
 }
 
 #[test]
+fn curves_keep_markers_facial_controls_and_parts_posed_later() -> TestResult {
+    let mut document = Document::new();
+    let sequence = add(&mut document, "KeyframeSequence", "Wave", None, vec![])?;
+    for time in [0f32, 0.5] {
+        let keyframe = add(
+            &mut document,
+            "Keyframe",
+            "Keyframe",
+            Some(sequence),
+            vec![("Time", Variant::Float32(time))],
+        )?;
+        let root = add(
+            &mut document,
+            "Pose",
+            "HumanoidRootPart",
+            Some(keyframe),
+            vec![],
+        )?;
+        let torso = add(&mut document, "Pose", "Torso", Some(root), vec![])?;
+        let head = add(&mut document, "Pose", "Head", Some(torso), vec![])?;
+        let face = add(&mut document, "Folder", "FaceControls", Some(head), vec![])?;
+        add(
+            &mut document,
+            "NumberPose",
+            "JawDrop",
+            Some(face),
+            vec![("Value", Variant::Float64(f64::from(time) * 2.))],
+        )?;
+
+        // An arm only the second keyframe poses, and an event there
+        if time > 0. {
+            add(&mut document, "Pose", "Left Arm", Some(torso), vec![])?;
+            add(
+                &mut document,
+                "KeyframeMarker",
+                "Footstep",
+                Some(keyframe),
+                vec![("Value", Variant::String("left".to_owned()))],
+            )?;
+        }
+    }
+
+    let curves = rbx::decode(&to_curves(&rbx::binary::encode(&document), None)?)?;
+    let class_named = |class_name: &str, instance_name: &str| {
+        curves.instances().any(|instance| {
+            instance.class_name == class_name && super::name(instance) == instance_name
+        })
+    };
+    assert!(class_named("MarkerCurve", "Footstep"));
+    assert!(class_named("FloatCurve", "JawDrop"));
+    assert!(class_named("Folder", "Left Arm"));
+
+    // Back as keyframes, each comes out where it went in
+    let keyframes = rbx::decode(&to_keyframes(&rbx::binary::encode(&curves))?)?;
+    let marker = keyframes
+        .instances()
+        .find(|instance| instance.class_name == "KeyframeMarker")
+        .ok_or("no marker")?;
+    assert_eq!(super::name(marker), "Footstep");
+    assert_eq!(
+        marker.properties.get("Value"),
+        Some(&Variant::String("left".to_owned()))
+    );
+    let marker_time = marker
+        .parent()
+        .and_then(|keyframe| keyframes.get(keyframe))
+        .and_then(|keyframe| super::number(keyframe, "Time"));
+    assert_eq!(marker_time, Some(0.5));
+    let jaw: Vec<f64> = keyframes
+        .instances()
+        .filter(|instance| instance.class_name == "NumberPose")
+        .filter_map(|instance| super::number(instance, "Value"))
+        .collect();
+    assert_eq!(jaw, [0., 1.]);
+    let arm_times: Vec<f64> = poses(&rbx::xml::encode(&keyframes))?
+        .into_iter()
+        .filter(|(_, part, _)| part == "Left Arm")
+        .map(|(time, _, _)| time)
+        .collect();
+    assert!(arm_times.contains(&0.5));
+    return Ok(());
+}
+
+#[test]
 fn curves_for_a_rig_retarget_only_the_other_rig() -> TestResult {
     let r6 = sequence(&["Torso", "Left Arm"], &[0., 1.], Transform::IDENTITY)?;
     assert_eq!(detect_rig(&to_curves(&r6, Some(Rig::R15))?, true), Rig::R15);

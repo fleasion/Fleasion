@@ -240,9 +240,13 @@ pub(super) fn to_keyframes(document: &mut Document) -> Result<(), AnimationError
     return Ok(());
 }
 
-/// Replaces every KeyframeSequence in the document with a CurveAnimation.
-/// Each part of the first keyframe's pose tree gets a folder with position
-/// and Euler rotation curves keyed at every keyframe that poses it
+/// Replaces every KeyframeSequence in the document with a CurveAnimation
+///
+/// Every part a keyframe poses gets a folder with position and Euler
+/// rotation curves, keyed at each keyframe that poses it with weight, in
+/// the tree the keyframes' poses make together. The facial controls of a
+/// dynamic head get FloatCurves in its `FaceControls` folder, and the
+/// keyframes' markers become a MarkerCurve per event name.
 pub(super) fn to_curves(document: &mut Document) -> Result<(), AnimationError> {
     for referent in of_class(document, "KeyframeSequence") {
         let Some(sequence) = document.get(referent) else {
@@ -260,15 +264,25 @@ pub(super) fn to_curves(document: &mut Document) -> Result<(), AnimationError> {
             return time(left).total_cmp(&time(right));
         });
 
-        // The parts are those of the first keyframe, and each gets a key
-        // wherever a keyframe poses it with weight
-        let bones: Vec<Bone> = children(document, keyframes[0])
-            .filter_map(|child| Bone::read(document, child))
-            .collect();
-        let mut keys: BTreeMap<String, Vec<(f64, Transform)>> = BTreeMap::new();
+        // Every keyframe adds what it poses to one tree, and its markers to their events
+        let mut tree = Bone::default();
+        let mut keys = Keys::default();
+        let mut events: BTreeMap<String, Vec<(f64, String)>> = BTreeMap::new();
         for keyframe in &keyframes {
             let time = number(keyframe, "Time").unwrap_or_default();
-            collect_keys(document, keyframe, time, &mut keys);
+            tree.merge(document, keyframe, time, &mut keys);
+            for marker in children(document, keyframe) {
+                if marker.class_name == "KeyframeMarker" {
+                    let value = match marker.properties.get("Value") {
+                        Some(Variant::String(value)) => value.clone(),
+                        _ => String::new(),
+                    };
+                    events
+                        .entry(name(marker).to_owned())
+                        .or_default()
+                        .push((time, value));
+                }
+            }
         }
         let times: Vec<f64> = keyframes
             .iter()
@@ -287,48 +301,143 @@ pub(super) fn to_curves(document: &mut Document) -> Result<(), AnimationError> {
             ),
         ];
         let curve_animation = add(document, "CurveAnimation", parent, properties)?;
-        for bone in &bones {
-            bone.add_folder(document, curve_animation, &keys, &times)?;
+        tree.add_contents(document, curve_animation, &keys, &times)?;
+        for (event, markers) in &events {
+            let properties = [
+                ("Name", Variant::String(event.clone())),
+                ("Markers", Variant::BinaryString(encode_markers(markers))),
+            ];
+            add(document, "MarkerCurve", Some(curve_animation), properties)?;
         }
         document.remove(referent);
     }
     return Ok(());
 }
 
-/// A part in a keyframe's pose tree, with the parts attached under it
+/// The keys of a KeyframeSequence, gathered for its curves
+#[derive(Default)]
+struct Keys {
+    /// Each part's pose at each keyframe that poses it with weight, by part name
+    parts: BTreeMap<String, Vec<(f64, Transform)>>,
+    /// Each facial control's value at each keyframe that sets it with weight,
+    /// by control name
+    controls: BTreeMap<String, Vec<(f64, f64)>>,
+}
+
+/// A part in the keyframes' pose tree, with the parts attached under it and
+/// the facial controls posed in its `FaceControls` folder. The tree's root
+/// is nameless and stands for the keyframes themselves
+#[derive(Default)]
 struct Bone {
     /// The part's name
     name: String,
-    /// The parts attached under this one
+    /// The parts attached under this one, in the order keyframes first pose them
     children: Vec<Bone>,
+    /// The facial controls under this part, in the order keyframes first set them
+    face_controls: Vec<String>,
 }
 
 impl Bone {
-    /// The bone a Pose stands for, or `None` for anything but a named Pose
-    fn read(document: &Document, instance: &Instance) -> Option<Self> {
-        if instance.class_name != "Pose" || name(instance).is_empty() {
-            return None;
+    /// Adds what an instance, a keyframe or a Pose, poses under it to the
+    /// tree, and the keys it has at `time`
+    fn merge(&mut self, document: &Document, instance: &Instance, time: f64, keys: &mut Keys) {
+        for child in children(document, instance) {
+            let child_name = name(child);
+            if child.class_name == "Pose" && !child_name.is_empty() {
+                if posed(child) {
+                    let frame = match child.properties.get("CFrame") {
+                        Some(Variant::CFrame(frame)) => Transform::from(frame),
+                        _ => Transform::IDENTITY,
+                    };
+                    keys.parts
+                        .entry(child_name.to_owned())
+                        .or_default()
+                        .push((time, frame));
+                }
+                let index = match self
+                    .children
+                    .iter()
+                    .position(|bone| bone.name == child_name)
+                {
+                    Some(index) => index,
+                    None => {
+                        self.children.push(Self {
+                            name: child_name.to_owned(),
+                            ..Self::default()
+                        });
+                        self.children.len() - 1
+                    }
+                };
+                self.children[index].merge(document, child, time, keys);
+            } else if child.class_name == "Folder" && child_name == "FaceControls" {
+                for control in children(document, child) {
+                    let control_name = name(control);
+                    if control.class_name != "NumberPose" || control_name.is_empty() {
+                        continue;
+                    }
+                    if !self.face_controls.iter().any(|known| known == control_name) {
+                        self.face_controls.push(control_name.to_owned());
+                    }
+                    if posed(control) {
+                        let value = number(control, "Value").unwrap_or_default();
+                        keys.controls
+                            .entry(control_name.to_owned())
+                            .or_default()
+                            .push((time, value));
+                    }
+                }
+            }
         }
-        return Some(Self {
-            name: name(instance).to_owned(),
-            children: children(document, instance)
-                .filter_map(|child| Self::read(document, child))
-                .collect(),
-        });
+    }
+
+    /// Adds the folders of the parts under this one and the curves of its
+    /// facial controls under `parent`
+    fn add_contents(
+        &self,
+        document: &mut Document,
+        parent: Referent,
+        keys: &Keys,
+        times: &[f64],
+    ) -> Result<(), AnimationError> {
+        if !self.face_controls.is_empty() {
+            let folder = add(
+                document,
+                "Folder",
+                Some(parent),
+                [("Name", Variant::String("FaceControls".to_owned()))],
+            )?;
+            for control in &self.face_controls {
+                let control_keys = keys.controls.get(control).map_or(&[][..], Vec::as_slice);
+                let control_times: Vec<f64> = control_keys.iter().map(|(time, _)| *time).collect();
+                let values: Vec<f64> = control_keys.iter().map(|(_, value)| *value).collect();
+                let properties = [
+                    ("Name", Variant::String(control.clone())),
+                    (
+                        "ValuesAndTimes",
+                        Variant::BinaryString(encode_keys(&control_times, &values)),
+                    ),
+                ];
+                add(document, "FloatCurve", Some(folder), properties)?;
+            }
+        }
+        for child in &self.children {
+            child.add_folder(document, parent, keys, times)?;
+        }
+        return Ok(());
     }
 
     /// Adds the bone's folder under `parent`, with its position and rotation
-    /// curves and the folders of the bones under it. A bone no keyframe
-    /// poses holds the identity at every time
+    /// curves and what is under it. A bone no keyframe poses holds the
+    /// identity at every time
     fn add_folder(
         &self,
         document: &mut Document,
         parent: Referent,
-        keys: &BTreeMap<String, Vec<(f64, Transform)>>,
+        keys: &Keys,
         times: &[f64],
     ) -> Result<(), AnimationError> {
         let rest: Vec<(f64, Transform)>;
-        let bone_keys = match keys.get(&self.name) {
+        let bone_keys = match keys.parts.get(&self.name) {
             Some(bone_keys) => bone_keys.as_slice(),
             None => {
                 rest = times
@@ -370,33 +479,13 @@ impl Bone {
             ],
         )?;
         add_axis_curves(document, rotation, &bone_times, &rotations)?;
-
-        for child in &self.children {
-            child.add_folder(document, folder, keys, times)?;
-        }
-        return Ok(());
+        return self.add_contents(document, folder, keys, times);
     }
 }
 
-/// Adds the poses with weight under an instance to `keys`, by part name,
-/// following the tree of Poses down from it
-fn collect_keys(
-    document: &Document,
-    instance: &Instance,
-    time: f64,
-    keys: &mut BTreeMap<String, Vec<(f64, Transform)>>,
-) {
-    for pose in children(document, instance).filter(|child| child.class_name == "Pose") {
-        let part = name(pose);
-        if !part.is_empty() && number(pose, "Weight").unwrap_or(1.) > 0. {
-            let frame = match pose.properties.get("CFrame") {
-                Some(Variant::CFrame(frame)) => Transform::from(frame),
-                _ => Transform::IDENTITY,
-            };
-            keys.entry(part.to_owned()).or_default().push((time, frame));
-        }
-        collect_keys(document, pose, time, keys);
-    }
+/// Whether a Pose or NumberPose has weight, which a missing weight counts as
+fn posed(pose: &Instance) -> bool {
+    return number(pose, "Weight").unwrap_or(1.) > 0.;
 }
 
 /// Adds FloatCurves named X, Y and Z under `parent`, keying each axis of
@@ -506,6 +595,19 @@ fn encode_keys(times: &[f64], values: &[f64]) -> Vec<u8> {
     out.extend(count.to_le_bytes());
     for &time in times {
         out.extend(ticks(time).to_le_bytes());
+    }
+    return out;
+}
+
+/// The `Markers` of a MarkerCurve with these events, each its time in
+/// seconds and its value, in the layout [`markers`] reads
+fn encode_markers(markers: &[(f64, String)]) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend((markers.len() as u32).to_le_bytes());
+    for (time, value) in markers {
+        out.extend((*time as f32).to_le_bytes());
+        out.extend((value.len() as u32).to_le_bytes());
+        out.extend(value.as_bytes());
     }
     return out;
 }
