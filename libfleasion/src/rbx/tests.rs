@@ -432,3 +432,34 @@ fn values_are_written_and_read_back_as_text() {
         Variant::String("hi".to_owned())
     );
 }
+
+#[test]
+fn removed_referents_are_not_handed_out_again() {
+    let mut document = Document::new();
+    let model = document.insert("Model", None).expect("model");
+    let part = document.insert("Part", Some(model)).expect("part");
+    document.remove(part);
+    let folder = document.insert("Folder", Some(model)).expect("folder");
+    assert_ne!(folder, part);
+    assert!(document.get(part).is_none());
+}
+
+#[test]
+fn edited_text_is_read_without_overflow_or_stray_signs() {
+    let int64 = Variant::Int64(0);
+    assert_eq!(
+        int64.edited("--170141183460469231731687303715884105728"),
+        Variant::Int64(i64::MIN)
+    );
+    assert_eq!(int64.edited("1_000"), Variant::Int64(1000));
+    assert_eq!(int64.edited("1__2"), Variant::Int64(1));
+    assert_eq!(int64.edited("0x-10"), Variant::Int64(0));
+    assert_eq!(Variant::Float64(1e15 + 1.0).to_text(), "1000000000000001");
+
+    // A lone sign is no referent, so the text is a URI
+    let object = Variant::Content(Content::Object(Some(1)));
+    assert_eq!(
+        object.edited("-"),
+        Variant::Content(Content::Uri("-".to_owned()))
+    );
+}

@@ -47,3 +47,30 @@ def test_nothing_is_kept_while_no_asset_is_shown() -> None:
     drafts.hide()
     drafts.keep(_EDITED_A)
     assert drafts.get(_A) is None
+
+
+def test_the_panel_gives_no_document_for_an_asset_whose_structure_is_not_shown() -> None:
+    import os
+
+    os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+    from PySide6.QtWidgets import QApplication
+
+    from fleasion.cache.asset_content import AssetContent
+    from fleasion.cache.preview.content import PreviewAsset
+    from fleasion.widgets.preview.panel import PreviewPanel
+
+    _app = QApplication.instance() or QApplication([])
+    model = rbx.Document()
+    model.create('Model')
+    panel = PreviewPanel(placeholder='')
+    try:
+        # Model A is shown and edited
+        panel.show_asset(PreviewAsset(model.to_rbxm(), AssetContent.DOCUMENT, asset_id='1'))
+        panel.rbxm_viewer.set_dirty(dirty=True)
+        assert panel.modified_document() is panel.rbxm_viewer.document
+
+        # Asset B shows on another page, while the viewer still holds A
+        panel.show_asset(PreviewAsset(b'not an image', AssetContent.BINARY, asset_id='2'))
+        assert panel.modified_document() is None
+    finally:
+        panel.shutdown()

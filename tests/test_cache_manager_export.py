@@ -70,11 +70,11 @@ def _asset_cache(manager: CacheManager) -> dict[str, bytes]:
     return cast('dict[str, bytes]', manager.__dict__['_asset_cache'])
 
 
-def _has_embedded_rig(path: Path) -> bool:
-    return path.stem == 'rigged'
+def _has_embedded_rig(data: bytes) -> bool:
+    return data == b'rigged mesh'
 
 
-def _export_glb(_path: Path, *, out: Path) -> None:
+def _export_glb(_data: bytes, *, out: Path) -> None:
     out.write_bytes(b'glTF rig data')
 
 
@@ -401,3 +401,70 @@ def test_old_indexes_keep_their_detected_types_as_contents(
     assert reloaded.get_content('556', 777) is AssetContent.JSON
     assert 'detected_type' not in _asset_info(reloaded, '555', 1)
     assert [asset['id'] for asset in reloaded.list_assets({'Json'})] == ['556']
+
+
+def _png(size: int) -> bytes:
+    """A PNG of random pixels, so it compresses poorly and stays large."""
+    import io
+    import os
+
+    from PIL import Image
+
+    buffer = io.BytesIO()
+    Image.frombytes('RGB', (size, size), os.urandom(size * size * 3)).save(buffer, 'PNG')
+    return buffer.getvalue()
+
+
+def test_conversions_read_the_payload_not_the_twice_wrapped_cache_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import gzip
+
+    monkeypatch.setattr(cache_manager_module, 'CONFIG_DIR', tmp_path)
+    manager = CacheManager(config_manager=_Config())
+
+    # Roblox delivered the PNG gzipped, and the cache gzips it again on disk
+    png = _png(96)
+    assert manager.store_asset('1', 1, gzip.compress(png))
+    exported = manager.export_asset('1', 1, export_format=ExportFormat.PNG)
+    assert exported is not None and exported.read_bytes() == png
+    copied = manager.convert_asset('1', 1, ExportFormat.PNG, tmp_path, 'copy')
+    assert copied is not None and copied.read_bytes() == png
+
+
+def test_copies_keep_animations_and_refuse_broken_meshes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cache_manager_module, 'CONFIG_DIR', tmp_path)
+    manager = CacheManager(config_manager=_Config())
+
+    # A CurveAnimation copies as itself, not as keyframes
+    document = rbx.Document()
+    document.create('CurveAnimation').set_property('Name', 'Wave')
+    assert manager.store_asset('2', 24, document.to_rbxm())
+    export_format = copy_format(24, classify(document.to_rbxm()))
+    assert export_format is ExportFormat.DOCUMENT_RBXMX
+    copied = manager.convert_asset('2', 24, export_format, tmp_path, 'animation')
+    assert copied is not None
+    assert [item.class_name for item in rbx.Document.read(copied).roots] == ['CurveAnimation']
+
+    # A mesh that won't convert is an error for a copy, and kept as it is by an export
+    assert manager.store_asset('3', 4, b'version 4.00\n')
+    with pytest.raises(mesh.MeshError):
+        manager.convert_asset('3', 4, ExportFormat.OBJ, tmp_path, 'mesh')
+    exported = manager.export_asset('3', 4, export_format=ExportFormat.OBJ)
+    assert exported is not None and exported.suffix == '.mesh'
+
+
+def test_empty_solid_model_operations_export_as_an_empty_document(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cache_manager_module, 'CONFIG_DIR', tmp_path)
+    manager = CacheManager(config_manager=_Config())
+    document = rbx.Document()
+    union = document.create('PartOperationAsset')
+    union.set_property('ChildData', rbx.Document().to_rbxm())
+    assert manager.store_asset('4', 39, document.to_rbxm())
+    exported = manager.export_asset('4', 39, export_format=ExportFormat.SOLID_MODEL_RBXMX)
+    assert exported is not None
+    assert len(rbx.Document.read(exported)) == 0

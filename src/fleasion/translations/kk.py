@@ -1253,6 +1253,8 @@ KAZAKH: dict[str, str] = {
     'ui.cache.rbxm_preview.property': 'Сипат',
     'ui.cache.rbxm_preview.property_name': 'Сипат атауы:',
     'ui.cache.rbxm_preview.property_type': 'Сипат түрі:',
+    'ui.cache.rbxm_preview.property_exists': 'Қасиет бар',
+    'ui.cache.rbxm_preview.value_already_has_a_property_named_value': '{value0} нысанында {value1} атты қасиет бар.',
     'ui.cache.rbxm_preview.rename': 'Атын өзгерту',
     'ui.cache.rbxm_preview.search': 'Іздеу:',
     'ui.cache.rbxm_preview.search_classname': 'ClassName іздеу...',

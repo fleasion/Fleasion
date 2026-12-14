@@ -1253,6 +1253,8 @@ POLISH: dict[str, str] = {
     'ui.cache.rbxm_preview.property': 'Właściwość',
     'ui.cache.rbxm_preview.property_name': 'Nazwa właściwości:',
     'ui.cache.rbxm_preview.property_type': 'Typ właściwości:',
+    'ui.cache.rbxm_preview.property_exists': 'Właściwość istnieje',
+    'ui.cache.rbxm_preview.value_already_has_a_property_named_value': '{value0} ma już właściwość o nazwie {value1}.',
     'ui.cache.rbxm_preview.rename': 'Zmień nazwę',
     'ui.cache.rbxm_preview.search': 'Szukaj:',
     'ui.cache.rbxm_preview.search_classname': 'Wyszukaj ClassName...',

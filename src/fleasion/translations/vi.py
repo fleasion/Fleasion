@@ -1253,6 +1253,8 @@ VIETNAMESE: dict[str, str] = {
     'ui.cache.rbxm_preview.property': 'Thuộc tính',
     'ui.cache.rbxm_preview.property_name': 'Tên thuộc tính:',
     'ui.cache.rbxm_preview.property_type': 'Loại thuộc tính:',
+    'ui.cache.rbxm_preview.property_exists': 'Thuộc tính đã tồn tại',
+    'ui.cache.rbxm_preview.value_already_has_a_property_named_value': '{value0} đã có thuộc tính tên {value1}.',
     'ui.cache.rbxm_preview.rename': 'Đổi tên',
     'ui.cache.rbxm_preview.search': 'Tìm kiếm:',
     'ui.cache.rbxm_preview.search_classname': 'Tìm ClassName...',

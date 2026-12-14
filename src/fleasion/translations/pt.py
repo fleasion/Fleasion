@@ -1253,6 +1253,8 @@ PORTUGUESE: dict[str, str] = {
     'ui.cache.rbxm_preview.property': 'Propriedade',
     'ui.cache.rbxm_preview.property_name': 'Nome da propriedade:',
     'ui.cache.rbxm_preview.property_type': 'Tipo da propriedade:',
+    'ui.cache.rbxm_preview.property_exists': 'A propriedade já existe',
+    'ui.cache.rbxm_preview.value_already_has_a_property_named_value': '{value0} já tem uma propriedade chamada {value1}.',
     'ui.cache.rbxm_preview.rename': 'Renomear',
     'ui.cache.rbxm_preview.search': 'Pesquisar:',
     'ui.cache.rbxm_preview.search_classname': 'Pesquisar ClassName...',

@@ -1253,6 +1253,8 @@ TURKISH: dict[str, str] = {
     'ui.cache.rbxm_preview.property': 'Özellik',
     'ui.cache.rbxm_preview.property_name': 'Özellik adı:',
     'ui.cache.rbxm_preview.property_type': 'Özellik türü:',
+    'ui.cache.rbxm_preview.property_exists': 'Özellik Mevcut',
+    'ui.cache.rbxm_preview.value_already_has_a_property_named_value': '{value0} zaten {value1} adlı bir özelliğe sahip.',
     'ui.cache.rbxm_preview.rename': 'Yeniden Adlandır',
     'ui.cache.rbxm_preview.search': 'Ara:',
     'ui.cache.rbxm_preview.search_classname': 'ClassName Ara...',

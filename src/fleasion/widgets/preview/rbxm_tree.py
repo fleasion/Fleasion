@@ -7,7 +7,7 @@ import re
 from dataclasses import dataclass
 from typing import Final, override
 
-from PySide6.QtCore import QEvent, QObject, QPoint, Qt, QTimer
+from PySide6.QtCore import QEvent, QModelIndex, QObject, QPersistentModelIndex, QPoint, Qt, QTimer
 from PySide6.QtGui import QKeySequence, QMouseEvent, QResizeEvent, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QSplitter,
+    QStyledItemDelegate,
     QTableWidget,
     QTableWidgetItem,
     QTreeWidget,
@@ -116,6 +117,18 @@ def _label(instance: rbx.Instance) -> str:
     name = instance.get_property('Name')
     text = name.to_text() if name is not None else ''
     return text or instance.class_name
+
+
+class _FullTextDelegate(QStyledItemDelegate):
+    """Edits a value from all of its text, not the part a cell shows of a long one."""
+
+    @override
+    def setEditorData(self, editor: QWidget, index: QModelIndex | QPersistentModelIndex) -> None:
+        full = index.data(_COPY_VALUE_ROLE)
+        if isinstance(editor, QLineEdit) and isinstance(full, str):
+            editor.setText(full)
+            return
+        super().setEditorData(editor, index)
 
 
 @dataclass(slots=True)
@@ -291,6 +304,7 @@ class RbxmPreviewWidget(QWidget):
         right_layout.setSpacing(4)
         self.properties_table = QTableWidget()
         self.properties_table.setColumnCount(3)
+        self.properties_table.setItemDelegateForColumn(1, _FullTextDelegate(self.properties_table))
         self.properties_table.setHorizontalHeaderLabels(
             [
                 tr('ui.cache.rbxm_preview.property'),
@@ -493,9 +507,10 @@ class RbxmPreviewWidget(QWidget):
         if self._updating or column != 0:
             return
         instance = self._item_to_instance.get(id(item))
-        if instance is None:
+        name = item.text(0).strip()
+        if instance is None or name == _label(instance):
             return
-        instance.set_property('Name', item.text(0).strip())
+        instance.set_property('Name', name)
         self._refresh_selected_properties()
         self.set_dirty(dirty=True)
 
@@ -548,15 +563,19 @@ class RbxmPreviewWidget(QWidget):
 
         column = item.column()
         if column == 0:
-            # Renaming moves the value to the new name
+            # Renaming moves the value to the new name, unless that name is taken
             new_name = item.text().strip()
-            if new_name and new_name != name:
+            if new_name and new_name != name and not self._name_taken(instance, new_name):
                 instance.remove_property(name)
                 instance.set_property(new_name, prop)
                 self.set_dirty(dirty=True)
         elif column == 1:
-            instance.set_property(name, prop.edited(item.text()))
-            self.set_dirty(dirty=True)
+            # The value's own text, applied again, is no edit, as it may round its numbers
+            text = item.text()
+            edited = prop.edited(text) if text != prop.to_text() else prop
+            if edited != prop:
+                instance.set_property(name, edited)
+                self.set_dirty(dirty=True)
         elif column == 2:
             fmt = self._property_format(item.text())
             if fmt is not None and fmt is not prop.format:
@@ -564,6 +583,21 @@ class RbxmPreviewWidget(QWidget):
                 self.set_dirty(dirty=True)
         self._refresh_tree_label(instance)
         self._refresh_selected_properties_later()
+
+    def _name_taken(self, instance: rbx.Instance, name: str) -> bool:
+        """Whether an instance already has a property of a name, after warning that it does."""
+        if instance.get_property(name) is None:
+            return False
+        QMessageBox.warning(
+            self,
+            tr('ui.cache.rbxm_preview.property_exists'),
+            tr(
+                'ui.cache.rbxm_preview.value_already_has_a_property_named_value',
+                value0=_label(instance),
+                value1=name,
+            ),
+        )
+        return True
 
     def _on_property_item_changed(self, item: QTableWidgetItem) -> None:
         if self._updating:
@@ -730,7 +764,7 @@ class RbxmPreviewWidget(QWidget):
             return
 
         fmt = self._property_format(type_name)
-        if fmt is None:
+        if fmt is None or self._name_taken(instance, name):
             return
         instance.set_property(name, fmt.default, format=fmt)
         self._refresh_tree_label(instance)
@@ -844,8 +878,11 @@ class RbxmPreviewWidget(QWidget):
             for i in range(item.childCount()):
                 walk(_tree_item(item.child(i)))
 
+        # Bolding a match changes its item, which is no edit
+        self._updating = True
         for i in range(self.tree.topLevelItemCount()):
             walk(_tree_item(self.tree.topLevelItem(i)))
+        self._updating = False
 
         if query and self._matches:
             self._match_index = 0

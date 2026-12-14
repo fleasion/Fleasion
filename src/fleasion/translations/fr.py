@@ -1253,6 +1253,8 @@ FRENCH: dict[str, str] = {
     'ui.cache.rbxm_preview.property': 'Propriété',
     'ui.cache.rbxm_preview.property_name': 'Nom de la propriété :',
     'ui.cache.rbxm_preview.property_type': 'Type de propriété :',
+    'ui.cache.rbxm_preview.property_exists': 'Propriété existante',
+    'ui.cache.rbxm_preview.value_already_has_a_property_named_value': '{value0} a déjà une propriété nommée {value1}.',
     'ui.cache.rbxm_preview.rename': 'Renommer',
     'ui.cache.rbxm_preview.search': 'Rechercher :',
     'ui.cache.rbxm_preview.search_classname': 'Rechercher ClassName...',

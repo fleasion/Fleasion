@@ -333,6 +333,13 @@ fn curves_for_a_rig_retarget_only_the_other_rig() -> TestResult {
     // An animation of no player rig is converted as it is
     let tool = sequence(&["Handle"], &[0., 1.], Transform::IDENTITY)?;
     assert_eq!(to_curves(&tool, Some(Rig::R15))?, to_curves(&tool, None)?);
+
+    // Curves that need no retargeting keep their own keys
+    let curves = to_curves(&r6, None)?;
+    assert_eq!(
+        to_curves(&curves, Some(Rig::R6))?,
+        to_curves(&curves, None)?
+    );
     return Ok(());
 }
 

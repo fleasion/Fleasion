@@ -284,7 +284,7 @@ fn number(value: f64) -> String {
         return value.to_string();
     }
     let value = if value.abs() < 1e-8 { 0.0 } else { value };
-    if value.fract() == 0.0 && value.abs() < 1e15 {
+    if value.fract() == 0.0 {
         return format!("{value:.0}");
     }
 
@@ -471,24 +471,36 @@ fn singles<const N: usize>(text: &str) -> [f32; N] {
 /// Text as an integer, in decimal, hexadecimal (`0x`), octal (`0o`) or
 /// binary (`0b`), or else its first number rounded
 fn integer(text: &str) -> i128 {
-    let trimmed = text.trim().replace('_', "");
+    let trimmed = text.trim();
     let (negative, digits) = match trimmed.strip_prefix('-') {
         Some(rest) => (true, rest),
-        None => (false, trimmed.strip_prefix('+').unwrap_or(&trimmed)),
+        None => (false, trimmed.strip_prefix('+').unwrap_or(trimmed)),
     };
     let lowered = digits.to_ascii_lowercase();
-    let parsed = [("0x", 16), ("0o", 8), ("0b", 2)]
+    let (radix, body) = [("0x", 16), ("0o", 8), ("0b", 2)]
         .iter()
-        .find_map(|&(prefix, radix)| {
-            let rest = lowered.strip_prefix(prefix)?;
-            return i128::from_str_radix(rest, radix).ok();
-        })
-        .or_else(|| lowered.parse::<i128>().ok());
-    match parsed {
-        Some(value) if negative => -value,
-        Some(value) => value,
-        None => floats::<1>(text)[0].round() as i128,
+        .find_map(|&(prefix, radix)| Some((radix, lowered.strip_prefix(prefix)?)))
+        .unwrap_or((10, &lowered));
+    let parsed = digit_groups(body, radix).and_then(|value| {
+        if negative {
+            value.checked_neg()
+        } else {
+            Some(value)
+        }
+    });
+    return parsed.unwrap_or_else(|| floats::<1>(text)[0].round() as i128);
+}
+
+/// Digits in a radix, with single underscores allowed between them, as in `1_000`
+fn digit_groups(body: &str, radix: u32) -> Option<i128> {
+    let groups: Vec<&str> = body.split('_').collect();
+    let well_formed = groups
+        .iter()
+        .all(|group| !group.is_empty() && group.chars().all(|c| c.is_digit(radix)));
+    if !well_formed {
+        return None;
     }
+    return i128::from_str_radix(&groups.concat(), radix).ok();
 }
 
 /// A number kept in a whole number type's range
@@ -694,12 +706,9 @@ fn edited_content(content: &Content, text: &str) -> Content {
         }
         _ => (false, text),
     };
-    let is_referent = is_empty_word(target)
-        || target
-            .strip_prefix('-')
-            .unwrap_or(target)
-            .chars()
-            .all(|c| c.is_ascii_digit());
+    let digits = target.strip_prefix('-').unwrap_or(target);
+    let is_referent =
+        is_empty_word(target) || (!digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit()));
     if pointed_at_instance && is_referent {
         let referent = referent(target);
         return if external {

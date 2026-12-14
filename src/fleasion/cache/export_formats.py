@@ -176,7 +176,7 @@ COPY_FORMATS: Final[Mapping[AssetContent, ExportFormat]] = {
     AssetContent.MESH: ExportFormat.OBJ,
     AssetContent.SOLID_MODEL: ExportFormat.OBJ,
     AssetContent.AUDIO: ExportFormat.AUDIO,
-    AssetContent.ANIMATION: ExportFormat.KEYFRAMES_RBXMX,
+    AssetContent.ANIMATION: ExportFormat.DOCUMENT_RBXMX,
     AssetContent.TEXTURE_PACK: ExportFormat.TEXTURE_PACK_XML,
     AssetContent.FONT: ExportFormat.FONT,
     AssetContent.FONT_FAMILY: ExportFormat.JSON,

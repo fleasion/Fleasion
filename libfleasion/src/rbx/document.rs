@@ -54,13 +54,30 @@ pub struct RawChunk {
 
 /// A tree of instances. Instances keep the order they were added in, and
 /// each one's children keep theirs
-#[derive(Clone, Debug, Default, PartialEq)]
+///
+/// A new instance never gets the referent of one removed before, so a Ref
+/// left pointing at a removed instance stays dangling rather than pointing
+/// at the new one.
+#[derive(Clone, Debug, Default)]
 pub struct Document {
     instances: HashMap<Referent, Instance>,
     order: Vec<Referent>,
+    /// The highest referent any instance has had, removed ones included
+    highest: Option<Referent>,
     pub metadata: Vec<(String, String)>,
     pub raw_properties: Vec<RawProperty>,
     pub raw_chunks: Vec<RawChunk>,
+}
+
+/// Documents are equal when their contents are, whatever referents they handed out before
+impl PartialEq for Document {
+    fn eq(&self, other: &Self) -> bool {
+        self.instances == other.instances
+            && self.order == other.order
+            && self.metadata == other.metadata
+            && self.raw_properties == other.raw_properties
+            && self.raw_chunks == other.raw_chunks
+    }
 }
 
 impl Document {
@@ -118,13 +135,9 @@ impl Document {
         return found;
     }
 
-    /// A referent no instance has
+    /// A referent no instance has, after every one handed out before
     fn unused_referent(&self) -> Referent {
-        let next = self
-            .instances
-            .keys()
-            .max()
-            .map_or(0, |max| max.saturating_add(1));
+        let next = self.highest.map_or(0, |highest| highest.saturating_add(1));
         if !self.instances.contains_key(&next) {
             return next;
         }
@@ -175,6 +188,10 @@ impl Document {
             },
         );
         self.order.push(referent);
+        self.highest = Some(
+            self.highest
+                .map_or(referent, |highest| highest.max(referent)),
+        );
         if parent.is_some() {
             self.set_parent(referent, parent)?;
         }

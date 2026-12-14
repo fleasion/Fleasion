@@ -164,6 +164,7 @@ class PreviewPanel(QWidget):
         self._scene: ScenePreview | None = None
         self._json: JsonTreeWidget | None = None
         self._rbxm: RbxmPreviewWidget | None = None
+        self._rbxm_asset: PreviewAsset | None = None
 
         self.stack = QStackedWidget()
         for page in (
@@ -285,9 +286,15 @@ class PreviewPanel(QWidget):
         return self._rbxm
 
     def modified_document(self) -> Document | None:
-        """The document the structure viewer has, if it was edited, else None."""
+        """The asset's document as the structure viewer has it, if it was edited, else None.
+
+        The viewer keeps the last document it showed, so one shown for an
+        earlier asset is not this asset's.
+        """
         viewer = self._rbxm
-        if viewer is None or viewer.document is None or not viewer.is_modified():
+        if viewer is None or self._rbxm_asset is None or self._rbxm_asset is not self._asset:
+            return None
+        if viewer.document is None or not viewer.is_modified():
             return None
         return viewer.document
 
@@ -478,6 +485,7 @@ class PreviewPanel(QWidget):
         except JOB_ERRORS as exc:
             self._show_hex(asset, tr('cache.preview.rbxm_parse_failed', error=exc))
             return
+        self._rbxm_asset = asset
         self._show_page(viewer)
         self.title_label.setText(title or tr('cache.preview.rbxm_structure'))
 

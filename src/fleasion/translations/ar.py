@@ -1255,6 +1255,8 @@ ARABIC: dict[str, str] = {
     'ui.cache.rbxm_preview.property': 'الخاصية',
     'ui.cache.rbxm_preview.property_name': 'اسم الخاصية:',
     'ui.cache.rbxm_preview.property_type': 'نوع الخاصية:',
+    'ui.cache.rbxm_preview.property_exists': 'الخاصية موجودة',
+    'ui.cache.rbxm_preview.value_already_has_a_property_named_value': '{value0} لديه بالفعل خاصية باسم {value1}.',
     'ui.cache.rbxm_preview.rename': 'إعادة تسمية',
     'ui.cache.rbxm_preview.search': 'بحث:',
     'ui.cache.rbxm_preview.search_classname': 'البحث عن ClassName...',

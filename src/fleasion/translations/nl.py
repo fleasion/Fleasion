@@ -1253,6 +1253,8 @@ DUTCH: dict[str, str] = {
     'ui.cache.rbxm_preview.property': 'Eigenschap',
     'ui.cache.rbxm_preview.property_name': 'Eigenschapsnaam:',
     'ui.cache.rbxm_preview.property_type': 'Eigenschapstype:',
+    'ui.cache.rbxm_preview.property_exists': 'Eigenschap bestaat al',
+    'ui.cache.rbxm_preview.value_already_has_a_property_named_value': '{value0} heeft al een eigenschap met de naam {value1}.',
     'ui.cache.rbxm_preview.rename': 'Hernoemen',
     'ui.cache.rbxm_preview.search': 'Zoeken:',
     'ui.cache.rbxm_preview.search_classname': 'ClassName zoeken...',

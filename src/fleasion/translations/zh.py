@@ -1253,6 +1253,8 @@ CHINESE: dict[str, str] = {
     'ui.cache.rbxm_preview.property': '属性',
     'ui.cache.rbxm_preview.property_name': '属性名称：',
     'ui.cache.rbxm_preview.property_type': '属性类型：',
+    'ui.cache.rbxm_preview.property_exists': '属性已存在',
+    'ui.cache.rbxm_preview.value_already_has_a_property_named_value': '{value0} 已有名为 {value1} 的属性。',
     'ui.cache.rbxm_preview.rename': '重命名',
     'ui.cache.rbxm_preview.search': '搜索：',
     'ui.cache.rbxm_preview.search_classname': '搜索 ClassName...',

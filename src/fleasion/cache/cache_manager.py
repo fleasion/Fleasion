@@ -121,13 +121,10 @@ def _migrated(index: CacheIndex) -> CacheIndex:
 
 @dataclass(frozen=True, slots=True)
 class _ExportJob:
-    """One asset on its way out: its payload and cached file, and where it is written."""
+    """One asset on its way out: its payload, and where it is written."""
 
     data: bytes
-    """The payload, decompressed."""
-
-    source: Path
-    """The cached file, which Rust converters read and unwrap themselves."""
+    """The payload, decompressed, which converters read."""
 
     asset_id: str
     """The asset's ID."""
@@ -143,6 +140,9 @@ class _ExportJob:
 
     filename: str
     """The export's file name, without its extension."""
+
+    strict: bool = False
+    """Whether a failed conversion raises, rather than writing the payload as it is."""
 
     def path(self, extension: str) -> Path:
         """The export's path with an extension."""
@@ -599,9 +599,7 @@ class CacheManager:
         content = content_of(asset_type, kind)
         formats.update(CONVERSIONS.get(content, ()))
         formats.update(document_formats(document_kind(asset_type, kind)))
-        if content is AssetContent.MESH and mesh.is_rigged(
-            self.get_asset_path(asset_id, asset_type)
-        ):
+        if content is AssetContent.MESH and mesh.is_rigged(data):
             formats.add(ExportFormat.RIGGED_GLB)
         return in_menu_order(formats)
 
@@ -637,7 +635,6 @@ class CacheManager:
             filename_parts.append(asset_id or hash_val)
         return _ExportJob(
             data=data,
-            source=self.get_asset_path(asset_id, asset_type),
             asset_id=asset_id,
             asset_type=asset_type,
             kind=classify(data),
@@ -666,7 +663,7 @@ class CacheManager:
 
     def _export_rigged_glb(self, job: _ExportJob) -> Path | None:
         result = job.path('.glb')
-        mesh.export_glb(job.source, out=result)
+        mesh.export_glb(job.data, out=result)
         return result
 
     def _export_obj(self, job: _ExportJob) -> Path | None:
@@ -675,9 +672,11 @@ class CacheManager:
             csg.visual_mesh(rbx.Document.read(job.data)).to_obj(out=result)
             return result
         try:
-            mesh.to_obj(job.source, out=result)
+            mesh.to_obj(job.data, out=result)
         except (mesh.MeshError, OSError) as exc:
             # The mesh itself, unconverted, is still worth having
+            if job.strict:
+                raise
             log_buffer.log('Export', f'Failed to convert mesh to OBJ: {exc}')
             return job.write('.mesh', job.data)
         return result
@@ -687,18 +686,25 @@ class CacheManager:
         document = rbx.Document.read(job.data)
         parts = csg.child_document(document, fill_missing=True)
         result = job.path('.rbxmx')
-        (parts or document).to_rbxmx(out=result)
+        (parts if parts is not None else document).to_rbxmx(out=result)
         return result
 
     def _export_animation(self, job: _ExportJob, *, curves: bool) -> Path | None:
         result = job.path('.rbxmx')
         convert = animation.to_curves if curves else animation.to_keyframes
-        convert(job.source, out=result)
+        convert(job.data, out=result)
         return result
 
     def _export_png(self, job: _ExportJob) -> Path | None:
         result = job.path('.png')
-        texture.image_to_png(job.source, out=result)
+        try:
+            texture.image_to_png(job.data, out=result)
+        except texture.TextureError as exc:
+            # A picture this can't decode is still worth having as it is
+            if job.strict:
+                raise
+            log_buffer.log('Export', f'Failed to convert image to PNG: {exc}')
+            return job.write(job.kind.extension or '.bin', job.data)
         return result
 
     def _export_audio(self, job: _ExportJob) -> Path | None:
@@ -852,12 +858,12 @@ class CacheManager:
             raise ValueError(msg)
         job = _ExportJob(
             data=data,
-            source=self.get_asset_path(asset_id, asset_type),
             asset_id=asset_id,
             asset_type=asset_type,
             kind=classify(data),
             directory=directory,
             filename=name,
+            strict=True,
         )
         return exporter(job)
 

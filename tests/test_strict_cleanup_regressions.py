@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import os
 import signal
-import struct
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
@@ -28,8 +27,7 @@ from fleasion.utils.integration import autostart
 from fleasion.utils.macos import proxy_helper as macos_proxy_helper
 from fleasion.utils.roblox import auth as roblox_auth
 from fleasion.utils.formats.json_types import as_object_dict
-from fleasion.utils.logging import log_buffer
-from libfleasion import asset, csg, rbx
+from libfleasion import asset
 
 
 _BAD_GZIP = b'\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xffnotdeflate' + b'\x00' * 8
@@ -289,9 +287,11 @@ def test_windows_admin_relaunch_passes_string_working_directory(
 
 
 def test_persisted_community_creator_type_opens_community_url() -> None:
-    from fleasion.cache.records import creator_page_url
+    from fleasion.cache.records import ResolvedAssetInfo, creator_page_url
 
-    assert creator_page_url({'creator_id': 12345, 'creator_type': 'Community'}) == (
+    # Older indexes stored the creator type as its name
+    legacy = cast('ResolvedAssetInfo', {'creator_id': 12345, 'creator_type': 'Community'})
+    assert creator_page_url(legacy) == (
         'https://www.roblox.com/communities/12345'
     )
     assert creator_page_url({'creator_id': 12345, 'creator_type': 2}) == (

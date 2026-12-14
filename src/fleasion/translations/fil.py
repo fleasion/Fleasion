@@ -1253,6 +1253,8 @@ FILIPINO: dict[str, str] = {
     'ui.cache.rbxm_preview.property': 'Property',
     'ui.cache.rbxm_preview.property_name': 'Pangalan ng property:',
     'ui.cache.rbxm_preview.property_type': 'Uri ng property:',
+    'ui.cache.rbxm_preview.property_exists': 'Mayroon Nang Property',
+    'ui.cache.rbxm_preview.value_already_has_a_property_named_value': 'Mayroon nang property na {value1} ang {value0}.',
     'ui.cache.rbxm_preview.rename': 'Palitan ang Pangalan',
     'ui.cache.rbxm_preview.search': 'Hanapin:',
     'ui.cache.rbxm_preview.search_classname': 'Maghanap ng ClassName...',

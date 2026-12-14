@@ -2,7 +2,13 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox
+from PySide6.QtWidgets import (
+    QApplication,
+    QInputDialog,
+    QLineEdit,
+    QMessageBox,
+    QTableWidgetItem,
+)
 
 from fleasion.widgets.preview.rbxm_tree import RbxmPreviewWidget
 from libfleasion import rbx
@@ -45,3 +51,68 @@ def test_preview_preserves_service_flags_and_validates_property_types(
     finally:
         preview.close()
         app.processEvents()
+
+
+def _cell(preview: RbxmPreviewWidget, name: str, column: int) -> QTableWidgetItem:
+    """The cell of a property's row, by the property's name."""
+    table = preview.properties_table
+    for row in range(table.rowCount()):
+        label = table.item(row, 0)
+        cell = table.item(row, column)
+        if label is not None and label.text() == name and cell is not None:
+            return cell
+    raise KeyError(name)
+
+
+def test_editing_keeps_whole_values_and_existing_properties(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv('QT_QPA_PLATFORM', 'offscreen')
+    app = QApplication.instance() or QApplication([])
+    document = rbx.Document()
+    part = document.create('Part')
+    keypoints = [rbx.NumberSequenceKeypoint(index / 59, index) for index in range(60)]
+    part.set_property('Size', rbx.NumberSequence(keypoints))
+    part.set_property('A', 'first')
+    part.set_property('Z', 'last')
+    preview = RbxmPreviewWidget()
+    warnings: list[str] = []
+
+    def warn(_parent: object, _title: str, text: str) -> None:
+        warnings.append(text)
+
+    monkeypatch.setattr(QMessageBox, 'warning', warn)
+    try:
+        preview.load_bytes(document.to_rbxm())
+        assert preview.document is not None
+        instance = preview.document.roots[0]
+        size = instance.get_property('Size')
+        assert size is not None
+
+        # The editor starts from the whole sequence, not the text the cell shows
+        cell = _cell(preview, 'Size', 1)
+        assert cell.text().endswith('...')
+        editor = QLineEdit()
+        preview.properties_table.itemDelegateForColumn(1).setEditorData(
+            editor, preview.properties_table.indexFromItem(cell)
+        )
+        assert editor.text() == size.to_text()
+
+        # Applying a value unchanged is no edit
+        cell.setText(editor.text())
+        app.processEvents()
+        assert not preview.is_modified()
+
+        # A rename onto a property the instance has is refused
+        _cell(preview, 'A', 0).setText('Z')
+        app.processEvents()
+        assert warnings
+        assert instance.get_property('A') == rbx.Property('first')
+        assert instance.get_property('Z') == rbx.Property('last')
+
+        # Searching bolds matches without editing anything
+        preview.search_input.setText('Part')
+        app.processEvents()
+        assert not preview.is_modified()
+    finally:
+        preview.close()

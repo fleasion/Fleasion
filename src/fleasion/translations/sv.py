@@ -1253,6 +1253,8 @@ SWEDISH: dict[str, str] = {
     'ui.cache.rbxm_preview.property': 'Egenskap',
     'ui.cache.rbxm_preview.property_name': 'Egenskapens namn:',
     'ui.cache.rbxm_preview.property_type': 'Egenskapstyp:',
+    'ui.cache.rbxm_preview.property_exists': 'Egenskapen finns',
+    'ui.cache.rbxm_preview.value_already_has_a_property_named_value': '{value0} har redan en egenskap som heter {value1}.',
     'ui.cache.rbxm_preview.rename': 'Byt namn',
     'ui.cache.rbxm_preview.search': 'Sök:',
     'ui.cache.rbxm_preview.search_classname': 'Sök klassnamn...',

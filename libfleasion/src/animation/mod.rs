@@ -204,11 +204,16 @@ pub fn to_curves<'a>(
 ) -> Result<Vec<u8>, AnimationError> {
     let mut document = rbx::decode(source)?;
     require_animation(&document)?;
+
+    // The rig is read from sampled keyframes, and only an animation that is
+    // retargeted is rebuilt from them, so the rest keep their own curves
     if let Some(target) = rig.filter(|&rig| rig != Rig::Unknown) {
-        curves::to_keyframes(&mut document)?;
-        let moved = rig_of(&keyframes::read(&document), true);
+        let mut sampled = document.clone();
+        curves::to_keyframes(&mut sampled)?;
+        let moved = rig_of(&keyframes::read(&sampled), true);
         if moved != Rig::Unknown && moved != target {
-            retarget::retarget(&mut document, target)?;
+            retarget::retarget(&mut sampled, target)?;
+            document = sampled;
         }
     }
     curves::to_curves(&mut document)?;

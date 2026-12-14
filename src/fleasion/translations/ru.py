@@ -1253,6 +1253,8 @@ RUSSIAN: dict[str, str] = {
     'ui.cache.rbxm_preview.property': 'Свойство',
     'ui.cache.rbxm_preview.property_name': 'Имя свойства:',
     'ui.cache.rbxm_preview.property_type': 'Тип свойства:',
+    'ui.cache.rbxm_preview.property_exists': 'Свойство уже есть',
+    'ui.cache.rbxm_preview.value_already_has_a_property_named_value': 'У {value0} уже есть свойство {value1}.',
     'ui.cache.rbxm_preview.rename': 'Переименовать',
     'ui.cache.rbxm_preview.search': 'Поиск:',
     'ui.cache.rbxm_preview.search_classname': 'Поиск ClassName...',
