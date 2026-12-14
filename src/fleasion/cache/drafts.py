@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-    from fleasion.cache.rbxm.document import PreviewDocument
+    from libfleasion.rbx import Document
 
 type _Key = tuple[str, object]
 """An asset's ID and type."""
@@ -35,7 +35,7 @@ class _Draft:
     """An edited document, and the version of the asset it was made from."""
 
     version: _Version
-    document: PreviewDocument
+    document: Document
 
 
 def _version(asset: Mapping[str, object]) -> _Version:
@@ -64,12 +64,12 @@ class Drafts:
         """Show no asset, so no edits are kept until another is shown."""
         self._shown = None
 
-    def keep(self, document: PreviewDocument | None) -> None:
+    def keep(self, document: Document | None) -> None:
         """Keep the edited document of the asset on show; None, for no edits, keeps nothing."""
         if self._shown is not None and document is not None:
             self._drafts[self._shown.key] = _Draft(self._shown, document)
 
-    def get(self, asset: Mapping[str, object]) -> PreviewDocument | None:
+    def get(self, asset: Mapping[str, object]) -> Document | None:
         """An asset's edited document, unless the cache has stored the asset again since.
 
         A draft of an older version is dropped, and if it was of the asset on

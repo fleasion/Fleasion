@@ -56,7 +56,6 @@ from fleasion.cache.asset_types import (
     record_type_label,
 )
 from fleasion.cache.cache_manager import CacheManager, entry_content
-from fleasion.cache.copies import CopyError, converted_file
 from fleasion.cache.drafts import Drafts
 from fleasion.cache.export import MODIFIED_FORMATS, Exports, other_rig
 from fleasion.cache.export_formats import ExportFormat
@@ -72,7 +71,6 @@ from fleasion.cache.records import (
     creator_page_url,
     format_table_timestamp,
     matches_search,
-    safe_filename,
 )
 from fleasion.cache.workers import (
     DeleteWorkerThread,
@@ -117,7 +115,8 @@ from .export_prompts import Exporter
 if TYPE_CHECKING:
     from collections.abc import Collection, Generator, Sequence
 
-    from fleasion.cache.rbxm.document import PreviewDocument
+    from libfleasion.rbx import Document
+
     from fleasion.gui.replacer_config import ReplacerConfigWindow
 
 
@@ -2086,13 +2085,7 @@ class CacheViewerTab(QWidget):
 
         temp_dir = Path(tempfile.gettempdir()) / 'fleasion_clipboard'
         temp_dir.mkdir(exist_ok=True)
-        resolved_name = self._asset_info.get(asset_id, {}).get('resolved_name')
-        safe_base = safe_filename(resolved_name or asset_id)
-        try:
-            temp_file = converted_file(self.cache_manager, data, asset_type, temp_dir, safe_base)
-        except CopyError as exc:
-            QMessageBox.warning(self, tr('ui.cache.cache_viewer.error'), str(exc))
-            return None
+        temp_file = self._exporter.exports.copy_file(asset, temp_dir)
         if temp_file is None or not temp_file.exists():
             return None
         copy_file(temp_file)
@@ -2125,7 +2118,7 @@ class CacheViewerTab(QWidget):
             ),
         )
 
-    def _draft(self, asset: AssetRecord) -> PreviewDocument | None:
+    def _draft(self, asset: AssetRecord) -> Document | None:
         """An asset's edited document, keeping the edits on show first."""
         self._drafts.keep(self.preview.modified_document())
         showing = self._drafts.showing

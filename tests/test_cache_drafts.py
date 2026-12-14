@@ -2,16 +2,13 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, cast
+from libfleasion import rbx
 
 from fleasion.cache.drafts import Drafts
 
-if TYPE_CHECKING:
-    from fleasion.cache.rbxm.document import PreviewDocument
-
 _A = {'id': '1', 'type': 38, 'cached_at': 't1'}
 _B = {'id': '2', 'type': 38, 'cached_at': 't2'}
-_EDITED_A = cast('PreviewDocument', object())
+_EDITED_A = rbx.Document()
 
 
 def test_edits_stay_with_their_asset_when_another_is_shown() -> None:

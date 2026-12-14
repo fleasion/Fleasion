@@ -230,8 +230,22 @@ fn inferred_format(value: &Bound<'_, PyAny>) -> PyResult<Format> {
 }
 
 /// A value from Python, of `format` if given, or else of the format its
-/// type reads as
+/// type reads as. A `Property` gives its own value, and its format must be
+/// the one given
 fn from_python(value: &Bound<'_, PyAny>, format: Option<Format>) -> PyResult<Variant> {
+    if let Ok(property) = value.cast::<PyProperty>() {
+        let variant = &property.get().variant;
+        if let Some(format) = format
+            && format != variant.format()
+        {
+            return Err(PyTypeError::new_err(format!(
+                "the property is a {}, not a {}",
+                variant.format().name(),
+                format.name()
+            )));
+        }
+        return Ok(variant.clone());
+    }
     let format = match format {
         Some(format) => format,
         None => inferred_format(value)?,
@@ -269,6 +283,25 @@ impl PyProperty {
     #[getter]
     fn value<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         to_python(py, &self.variant)
+    }
+
+    /// The value as text, as a properties panel shows it
+    fn to_text(&self) -> String {
+        self.variant.to_text()
+    }
+
+    /// The property edited to some text, in the same format
+    fn edited(&self, text: &str) -> Self {
+        Self {
+            variant: self.variant.edited(text),
+        }
+    }
+
+    /// The property carried over to another format
+    fn convert(&self, format: Format) -> Self {
+        Self {
+            variant: self.variant.convert(format),
+        }
     }
 
     fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
@@ -583,7 +616,7 @@ impl PyInstance {
     }
 
     /// Set a property to a value: of `format` if given, or else of the
-    /// format the value's type reads as
+    /// format the value's type reads as. A `Property` sets its own value
     #[pyo3(signature = (name, value, *, format = None))]
     fn set_property(
         &self,

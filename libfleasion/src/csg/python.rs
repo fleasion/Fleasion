@@ -272,6 +272,14 @@ pub struct PyVisualMesh {
 
 #[pymethods]
 impl PyVisualMesh {
+    /// The surface as OBJ, one object under the model's name with a group
+    /// per submesh, or `None` once written to `out`, without the GIL
+    #[pyo3(signature = (*, out = None))]
+    fn to_obj(&self, py: Python<'_>, out: Option<PathBuf>) -> PyResult<Option<Vec<u8>>> {
+        let mesh = self.mesh.get();
+        py.detach(|| crate::python::output(mesh.to_named_obj(&self.name)?, out.as_deref()))
+    }
+
     fn __repr__(&self, py: Python<'_>) -> String {
         let mesh = self.mesh.borrow(py);
         format!(

@@ -860,17 +860,19 @@ class Property:
 
     __hash__: ClassVar[None]  # pyright: ignore[reportIncompatibleMethodOverride]
 
-    def __new__(cls, value: Value | bytearray, *, format: Format | None = None) -> Self:  # ruff: ignore[builtin-argument-shadowing] - Roblox's and Python's name for it
+    def __new__(cls, value: Value | bytearray | Property, *, format: Format | None = None) -> Self:  # ruff: ignore[builtin-argument-shadowing] - Roblox's and Python's name for it
         """Pair a value with its format: `format`, or the one its type reads as.
 
         A ``str`` reads as `Format.String`, bytes as `Format.BinaryString`, an
         ``int`` as `Format.Int32`, a ``float`` as `Format.Float32`, and a
-        value class as its own format. None needs a `format`.
+        value class as its own format. None needs a `format`. A `Property`
+        gives its own value, and its format must be `format` if one is given.
 
         Raises
         ------
         TypeError
-            If the value is not of the format's type, or None has no format.
+            If the value is not of the format's type, None has no format, or
+            a `Property` is of another format.
         OverflowError
             If a number does not fit the format.
         """
@@ -880,6 +882,44 @@ class Property:
     @property
     def value(self) -> Value:
         """The value, as a new object."""
+    def to_text(self) -> str:
+        """The value as text, as a properties panel shows it.
+
+        Numbers are written shortly, with up to six significant digits, and a
+        value of several numbers lists them separated by commas. Bytes are
+        written as the text they hold, or in base64 when they hold none. An
+        empty Ref, OptionalCFrame or Content is empty text.
+        """
+    def edited(self, text: str) -> Property:
+        """The property edited to some text, in the same format.
+
+        The text is read as `to_text` writes it, and leniently:
+
+        - Numbers are found anywhere in it, in order, and the ones it lacks
+          count as zero. Whole numbers are rounded and kept in their format's
+          range, and integers may also be written in hexadecimal, octal or
+          binary.
+        - Faces and Axes are their names, or their bits as one number.
+        - A Bool is true for ``1``, ``true``, ``yes`` or ``on``, in any case.
+        - A Ref, OptionalCFrame or Content is empty for ``none``, ``null``,
+          ``-1`` or no text.
+        - Three numbers move a CFrame and keep its rotation.
+        - A Content that points at an instance keeps doing so while the text
+          is a referent, with ``external`` before it for an instance outside
+          the document.
+        - Bytes become the text's UTF-8.
+
+        A value the text can't describe, such as a sequence of fewer than two
+        keypoints or a malformed UniqueId, stays as it is.
+        """
+    def convert(self, format: Format) -> Property:  # ruff: ignore[builtin-argument-shadowing] - Roblox's and Python's name for it
+        """The property carried over to another format.
+
+        Text and bytes convert to each other as UTF-8, with invalid sequences
+        replaced, and any other value becomes bytes as its text. Otherwise the
+        value's text is read as the other format's default value edited to
+        it, so a Vector3 becomes a Color3 of the same numbers.
+        """
     def __eq__(self, other: object, /) -> bool: ...
 
 @final
@@ -993,13 +1033,14 @@ class Instance:
     def set_property(
         self,
         name: str,
-        value: Value | bytearray,
+        value: Value | bytearray | Property,
         *,
         format: Format | None = None,  # ruff: ignore[builtin-argument-shadowing] - Roblox's and Python's name for it
     ) -> None:
         """Set a property to a value: of `format`, or of the one its type reads as.
 
-        See `Property` for the formats values read as.
+        See `Property` for the formats values read as. A `Property` sets its
+        own value.
 
         Raises
         ------

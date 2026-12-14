@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import base64
+import re
 from dataclasses import dataclass
-from typing import override
+from typing import Final, override
 
 from PySide6.QtCore import QEvent, QObject, QPoint, Qt, QTimer
 from PySide6.QtGui import QKeySequence, QMouseEvent, QResizeEvent, QShortcut
@@ -31,9 +33,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from fleasion.cache.rbxm.class_names import ROBLOX_CLASS_NAME_SET, ROBLOX_CLASS_NAMES
-from fleasion.cache.rbxm.document import PreviewDocument, PreviewInstance, PreviewProperty
-from fleasion.cache.rbxm.values import CODECS, ValueText, convert
+from fleasion.cache.rbxm.class_names import CLASS_NAMES
 from fleasion.localization import tr, verbatim
 from fleasion.widgets.text import style_text
 from libfleasion import rbx
@@ -48,7 +48,74 @@ def _tree_item(value: QTreeWidgetItem | None) -> QTreeWidgetItem:
 
 _COPY_VALUE_ROLE = Qt.ItemDataRole.UserRole
 _ROW_KIND_ROLE = Qt.ItemDataRole.UserRole + 1
-_PROP_OBJECT_ROLE = Qt.ItemDataRole.UserRole + 2
+_PROPERTY_NAME_ROLE = Qt.ItemDataRole.UserRole + 2
+
+_SORTED_CLASS_NAMES: Final = sorted(CLASS_NAMES)
+"""The class names in the order the class name picker lists them."""
+
+_BYTES_FORMATS: Final = frozenset(
+    {rbx.Format.BinaryString, rbx.Format.SharedString, rbx.Format.Bytecode}
+)
+"""The formats shown by size and content, and not edited as text."""
+
+_SHOWN_LIMIT: Final = 500
+"""How many characters of a value the properties table shows."""
+
+_WHITESPACE: Final = re.compile(r'\s+')
+
+
+# Value text
+
+
+@dataclass(frozen=True, slots=True)
+class ValueText:
+    """A value as the properties table shows it."""
+
+    shown: str
+    """The text in the cell, cut short when long."""
+
+    tooltip: str
+    """More of the value, or empty when the cell shows all of it."""
+
+    copied: str
+    """The text Copy puts on the clipboard."""
+
+
+def compact(text: str, limit: int) -> str:
+    """Text with its whitespace folded, cut to `limit` characters with an ellipsis."""
+    text = _WHITESPACE.sub(' ', text).strip()
+    if len(text) <= limit:
+        return text
+    return text[: max(0, limit - 3)] + '...'
+
+
+def _bytes_text(prop: rbx.Property) -> ValueText:
+    """Bytes by their size, any text they hold and their start in base64, with a hex tooltip."""
+    data = prop.value
+    if not isinstance(data, bytes) or not data:
+        return ValueText('<empty>', '', '')
+    text = prop.to_text()
+    is_text = base64.b64encode(data).decode('ascii') != text
+    text_preview = f' | text: {compact(text, 120)}' if is_text else ''
+    b64 = base64.b64encode(data[:48]).decode('ascii')
+    shown = f'<{len(data)} bytes>{text_preview} | base64: {b64}'
+    return ValueText(shown, f'hex: {data[:32].hex(" ")}', text)
+
+
+def value_text(prop: rbx.Property) -> ValueText:
+    """A property's value as the table shows it, cut short with the rest in a tooltip."""
+    if prop.format in _BYTES_FORMATS:
+        return _bytes_text(prop)
+    text = prop.to_text()
+    shown = compact(text, _SHOWN_LIMIT)
+    return ValueText(shown, text if len(text) > len(shown) else '', text)
+
+
+def _label(instance: rbx.Instance) -> str:
+    """An instance's name, or its class without one."""
+    name = instance.get_property('Name')
+    text = name.to_text() if name is not None else ''
+    return text or instance.class_name
 
 
 @dataclass(slots=True)
@@ -64,7 +131,7 @@ class _PropertyRow:
     text: ValueText
     """The value's text, tooltip and copied text."""
 
-    prop: PreviewProperty | None = None
+    prop: rbx.Property | None = None
     """The property the row shows, or None for the class name and referent."""
 
 
@@ -75,7 +142,7 @@ class ClassNameDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle(tr('ui.cache.rbxm_preview.choose_classname'))
         self.resize(360, 460)
-        self._selected = current if current in ROBLOX_CLASS_NAME_SET else 'Folder'
+        self._selected = current if current in CLASS_NAMES else 'Folder'
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(8, 8, 8, 8)
@@ -107,7 +174,7 @@ class ClassNameDialog(QDialog):
         query = query.strip().lower()
         current = self.selected_class_name()
         self.list_widget.clear()
-        for class_name in ROBLOX_CLASS_NAMES:
+        for class_name in _SORTED_CLASS_NAMES:
             if query and query not in class_name.lower():
                 continue
             self.list_widget.addItem(QListWidgetItem(class_name))
@@ -127,15 +194,15 @@ class RbxmPreviewWidget(QWidget):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.document: PreviewDocument | None = None
-        self._item_to_instance: dict[int, PreviewInstance] = {}
-        self._instance_to_item: dict[int, QTreeWidgetItem] = {}
+        self.document: rbx.Document | None = None
+        """The document on show, edited in place."""
+        self._item_to_instance: dict[int, rbx.Instance] = {}
+        self._instance_to_item: dict[rbx.Instance, QTreeWidgetItem] = {}
         self._matches: list[QTreeWidgetItem] = []
         self._match_index = -1
         self._dirty = False
         self._updating = False
         self._property_refresh_pending = False
-        self._next_referent = 1
         self._asset_label = ''
         self._setup_ui()
 
@@ -276,27 +343,18 @@ class RbxmPreviewWidget(QWidget):
         self._update_type_column_visibility()
 
     def load_bytes(self, data: bytes, asset_label: str = '') -> None:
-        """Load RBXM/RBXMX bytes into the preview."""
-        self._dirty = False
-        self._asset_label = asset_label
-        doc = PreviewDocument.read(data)
-
-        self.document = doc
-        self._next_referent = doc.next_referent()
-        self._populate_tree(asset_label)
-        self._update_type_column_visibility()
-        self.set_dirty(dirty=False)
+        """Show a binary or XML document. Raises `rbx.RbxError` for anything else."""
+        self.load_document(rbx.Document.read(data), asset_label, dirty=False)
 
     def load_document(
         self,
-        document: PreviewDocument,
+        document: rbx.Document,
         asset_label: str = '',
         dirty: bool = True,
     ) -> None:
-        """Load an existing in-memory preview document."""
+        """Show a document, to edit in place, such as one edited before."""
         self.document = document
         self._asset_label = asset_label
-        self._next_referent = document.next_referent()
         self._populate_tree(asset_label)
         self._update_type_column_visibility()
         self.set_dirty(dirty=dirty)
@@ -334,6 +392,8 @@ class RbxmPreviewWidget(QWidget):
             self.properties_table.setRowCount(0)
         return super().eventFilter(source, event)
 
+    # The instance tree
+
     def _populate_tree(self, asset_label: str) -> None:
         self.tree.clear()
         self.properties_table.setRowCount(0)
@@ -347,20 +407,8 @@ class RbxmPreviewWidget(QWidget):
 
         for root in self.document.roots:
             self._add_instance_item(None, root)
-
-        instance_count = len(self.document.instances)
-        root_count = len(self.document.roots)
-        shared_count = len(self.document.shared_strings)
-        suffix = f' | {asset_label}' if asset_label else ''
-        self.summary_label.setText(
-            tr(
-                'ui.cache.rbxm_preview.value_roots_value_instances_value_shared_strings',
-                value0=root_count,
-                value1=instance_count,
-                value2=shared_count,
-                value3=suffix,
-            )
-        )
+        self._asset_label = asset_label
+        self._update_summary()
 
         if self.tree.topLevelItemCount():
             first = _tree_item(self.tree.topLevelItem(0))
@@ -369,22 +417,20 @@ class RbxmPreviewWidget(QWidget):
         self._on_search_changed(self.search_input.text())
 
     def _add_instance_item(
-        self, parent: QTreeWidgetItem | None, inst: PreviewInstance
+        self, parent: QTreeWidgetItem | None, instance: rbx.Instance
     ) -> QTreeWidgetItem:
-        item = QTreeWidgetItem([inst.label()])
+        label = _label(instance)
+        item = QTreeWidgetItem([label])
         item.setFlags(item.flags() | Qt.ItemFlag.ItemIsEditable)
-        if inst.referent:
-            tip = f'{inst.class_name} | referent {inst.referent}'
-            if inst.name:
-                tip = f'{inst.name}\n{tip}'
-            item.setToolTip(0, tip)
-        self._item_to_instance[id(item)] = inst
-        self._instance_to_item[id(inst)] = item
+        tip = f'{instance.class_name} | referent {instance.referent}'
+        item.setToolTip(0, tip if label == instance.class_name else f'{label}\n{tip}')
+        self._item_to_instance[id(item)] = instance
+        self._instance_to_item[instance] = item
         if parent is None:
             self.tree.addTopLevelItem(item)
         else:
             parent.addChild(item)
-        for child in inst.children:
+        for child in instance.children:
             self._add_instance_item(item, child)
         return item
 
@@ -394,36 +440,38 @@ class RbxmPreviewWidget(QWidget):
         self.properties_table.setRowCount(0)
         if current is None:
             return
-        inst = self._item_to_instance.get(id(current))
-        if inst is None:
+        instance = self._item_to_instance.get(id(current))
+        if instance is None:
             return
 
         # The class name and referent come first, as rows that are not properties
+        class_name = instance.class_name
+        referent = str(instance.referent)
         rows = [
-            _PropertyRow('ClassName', 'Class', ValueText(inst.class_name, '', inst.class_name)),
-            _PropertyRow('Referent', 'RefId', ValueText(inst.referent, '', inst.referent)),
+            _PropertyRow('ClassName', 'Class', ValueText(class_name, '', class_name)),
+            _PropertyRow('Referent', 'RefId', ValueText(referent, '', referent)),
         ]
         rows.extend(
-            _PropertyRow(prop.name, str(prop.format), self._value_texts(prop), prop)
-            for prop in inst.properties
+            _PropertyRow(name, str(prop.format), self._value_text(prop), prop)
+            for name, prop in instance.properties.items()
         )
 
         self.properties_table.setRowCount(len(rows))
         self._updating = True
         for row, entry in enumerate(rows):
             prop = entry.prop
+            name = entry.name if prop is not None else None
             prop_item = QTableWidgetItem(entry.name)
             value_item = QTableWidgetItem(entry.text.shown)
             type_item = QTableWidgetItem(entry.type_name)
             prop_item.setData(_ROW_KIND_ROLE, 'synthetic' if row < 2 else 'property')
-            prop_item.setData(_PROP_OBJECT_ROLE, prop)
             value_item.setData(
                 _ROW_KIND_ROLE,
                 'class_name' if row == 0 else 'referent' if row == 1 else 'property',
             )
-            value_item.setData(_PROP_OBJECT_ROLE, prop)
             type_item.setData(_ROW_KIND_ROLE, 'synthetic' if row < 2 else 'property')
-            type_item.setData(_PROP_OBJECT_ROLE, prop)
+            for item in (prop_item, value_item, type_item):
+                item.setData(_PROPERTY_NAME_ROLE, name)
             value_item.setData(_COPY_VALUE_ROLE, entry.text.copied)
             if row < 2:
                 prop_item.setFlags(prop_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
@@ -432,7 +480,7 @@ class RbxmPreviewWidget(QWidget):
                 value_item.setToolTip(
                     tr('ui.cache.rbxm_preview.double_click_to_choose_a_roblox_classname')
                 )
-            if prop is None or not CODECS[prop.format].editable:
+            if prop is None or prop.format in _BYTES_FORMATS:
                 value_item.setFlags(value_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
             if entry.text.tooltip:
                 value_item.setToolTip(entry.text.tooltip)
@@ -444,22 +492,22 @@ class RbxmPreviewWidget(QWidget):
     def _on_tree_item_changed(self, item: QTreeWidgetItem, column: int) -> None:
         if self._updating or column != 0:
             return
-        inst = self._item_to_instance.get(id(item))
-        if inst is None:
+        instance = self._item_to_instance.get(id(item))
+        if instance is None:
             return
-        new_name = item.text(0).strip()
-        inst.name = new_name
-        inst.set_name(new_name)
+        instance.set_property('Name', item.text(0).strip())
         self._refresh_selected_properties()
         self.set_dirty(dirty=True)
 
+    # Editing properties
+
     def _handle_class_name_item_changed(
-        self, inst: PreviewInstance, item: QTableWidgetItem
+        self, instance: rbx.Instance, item: QTableWidgetItem
     ) -> bool:
         if item.data(_ROW_KIND_ROLE) != 'class_name' or item.column() != 1:
             return False
         class_name = item.text().strip() or verbatim('Folder')
-        if class_name not in ROBLOX_CLASS_NAME_SET:
+        if class_name not in CLASS_NAMES:
             QMessageBox.warning(
                 self,
                 tr('ui.cache.rbxm_preview.invalid_classname'),
@@ -470,7 +518,8 @@ class RbxmPreviewWidget(QWidget):
             )
             self._refresh_selected_properties_later()
             return True
-        inst.class_name = class_name
+        instance.class_name = class_name
+        self._refresh_tree_label(instance)
         self.set_dirty(dirty=True)
         self._refresh_selected_properties_later()
         return True
@@ -489,64 +538,60 @@ class RbxmPreviewWidget(QWidget):
             )
         return fmt
 
-    def _handle_property_item_changed(self, inst: PreviewInstance, item: QTableWidgetItem) -> None:
-        if item.data(_ROW_KIND_ROLE) != 'property':
+    def _handle_property_item_changed(self, instance: rbx.Instance, item: QTableWidgetItem) -> None:
+        name = item.data(_PROPERTY_NAME_ROLE)
+        if item.data(_ROW_KIND_ROLE) != 'property' or not isinstance(name, str):
             return
-        prop = item.data(_PROP_OBJECT_ROLE)
-        if not isinstance(prop, PreviewProperty):
+        prop = instance.get_property(name)
+        if prop is None:
             return
 
-        col = item.column()
-        if col == 0:
+        column = item.column()
+        if column == 0:
+            # Renaming moves the value to the new name
             new_name = item.text().strip()
-            if not new_name:
-                self._refresh_selected_properties_later()
-                return
-            prop.name = new_name
-            if new_name == 'Name':
-                inst.name = CODECS[prop.format].show(prop.value)
-                self._refresh_tree_label(inst)
+            if new_name and new_name != name:
+                instance.remove_property(name)
+                instance.set_property(new_name, prop)
+                self.set_dirty(dirty=True)
+        elif column == 1:
+            instance.set_property(name, prop.edited(item.text()))
             self.set_dirty(dirty=True)
-        elif col == 1:
-            prop.value = CODECS[prop.format].parse(item.text(), prop.value)
-            if prop.name == 'Name':
-                inst.name = CODECS[prop.format].show(prop.value)
-                self._refresh_tree_label(inst)
-            self.set_dirty(dirty=True)
-            self._refresh_selected_properties_later()
-            return
-        elif col == 2:
+        elif column == 2:
             fmt = self._property_format(item.text())
             if fmt is not None and fmt is not prop.format:
-                prop.value = convert(prop.value, prop.format, fmt)
-                prop.format = fmt
+                instance.set_property(name, prop.convert(fmt))
                 self.set_dirty(dirty=True)
+        self._refresh_tree_label(instance)
         self._refresh_selected_properties_later()
 
     def _on_property_item_changed(self, item: QTableWidgetItem) -> None:
         if self._updating:
             return
-        inst = self._current_instance()
-        if inst is None:
+        instance = self._current_instance()
+        if instance is None:
             return
-        if self._handle_class_name_item_changed(inst, item):
+        if self._handle_class_name_item_changed(instance, item):
             return
-        self._handle_property_item_changed(inst, item)
+        self._handle_property_item_changed(instance, item)
 
     def _on_property_cell_double_clicked(self, row: int, column: int) -> None:
         if row == 0 and column == 1:
             self._change_current_class_name()
 
     def _change_current_class_name(self) -> None:
-        inst = self._current_instance()
-        if inst is None:
+        instance = self._current_instance()
+        if instance is None:
             return
-        class_name = self._choose_class_name(inst.class_name)
-        if not class_name or class_name == inst.class_name:
+        class_name = self._choose_class_name(instance.class_name)
+        if not class_name or class_name == instance.class_name:
             return
-        inst.class_name = class_name
+        instance.class_name = class_name
+        self._refresh_tree_label(instance)
         self.set_dirty(dirty=True)
         self._refresh_selected_properties()
+
+    # Menus
 
     def _show_tree_context_menu(self, position: QPoint) -> None:
         menu = QMenu(self)
@@ -562,6 +607,7 @@ class RbxmPreviewWidget(QWidget):
             class_action.setEnabled(False)
             delete_action.setEnabled(False)
         action = menu.exec(self.tree.viewport().mapToGlobal(position))
+        menu.deleteLater()
         if action == add_child_action:
             self._add_child(parent_item=current)
         elif action == rename_action and current is not None:
@@ -585,12 +631,15 @@ class RbxmPreviewWidget(QWidget):
         delete_action.setEnabled(kind == 'property')
 
         action = menu.exec(self.properties_table.viewport().mapToGlobal(position))
+        menu.deleteLater()
         if action == add_action:
             self._add_property()
         elif action == copy_action:
             self._copy_selected_value()
         elif action == delete_action and row >= 0:
             self._delete_property(row)
+
+    # Adding and removing
 
     def _add_child_from_button(self) -> None:
         self._add_child(parent_item=self.tree.currentItem())
@@ -601,25 +650,12 @@ class RbxmPreviewWidget(QWidget):
         class_name = self._choose_class_name('Folder')
         if not class_name:
             return
-        referent = self._new_referent()
-        inst = PreviewInstance(
-            class_name=class_name,
-            referent=referent,
-            name=class_name,
-            properties=[
-                PreviewProperty('Archivable', rbx.Format.Bool, value=True),
-                PreviewProperty('Name', rbx.Format.String, class_name),
-            ],
-        )
-
         parent = self._item_to_instance.get(id(parent_item)) if parent_item is not None else None
-        if parent is None:
-            self.document.roots.append(inst)
-        else:
-            parent.children.append(inst)
-        self.document.instances[referent] = inst
+        instance = self.document.create(class_name, parent=parent)
+        instance.set_property('Archivable', value=True)
+        instance.set_property('Name', class_name)
 
-        item = self._add_instance_item(parent_item, inst)
+        item = self._add_instance_item(parent_item, instance)
         item.setExpanded(True)
         self.tree.setCurrentItem(item)
         self.tree.editItem(item, 0)
@@ -635,14 +671,14 @@ class RbxmPreviewWidget(QWidget):
     def _delete_instance(self, item: QTreeWidgetItem) -> None:
         if self.document is None:
             return
-        inst = self._item_to_instance.get(id(item))
-        if inst is None:
+        instance = self._item_to_instance.get(id(item))
+        if instance is None:
             return
         if (
             QMessageBox.question(
                 self,
                 tr('ui.cache.rbxm_preview.delete_instance'),
-                tr('ui.cache.rbxm_preview.delete_value_and_its_children', value0=inst.label()),
+                tr('ui.cache.rbxm_preview.delete_value_and_its_children', value0=_label(instance)),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.Yes,
             )
@@ -650,28 +686,28 @@ class RbxmPreviewWidget(QWidget):
         ):
             return
 
+        # The tree forgets the instance and its descendants before they go
+        self._forget_item(item)
+        instance.destroy()
         parent_item = item.parent()
-        parent_inst = (
-            self._item_to_instance.get(id(parent_item)) if parent_item is not None else None
-        )
-        if parent_inst is None:
-            self.document.roots = [root for root in self.document.roots if root is not inst]
-        else:
-            parent_inst.children = [child for child in parent_inst.children if child is not inst]
-        self.document.forget(inst)
-
         if parent_item is None:
-            index = self.tree.indexOfTopLevelItem(item)
-            self.tree.takeTopLevelItem(index)
+            self.tree.takeTopLevelItem(self.tree.indexOfTopLevelItem(item))
         else:
             parent_item.removeChild(item)
         self.properties_table.setRowCount(0)
         self.set_dirty(dirty=True)
         self._update_summary()
 
+    def _forget_item(self, item: QTreeWidgetItem) -> None:
+        instance = self._item_to_instance.pop(id(item), None)
+        if instance is not None:
+            self._instance_to_item.pop(instance, None)
+        for index in range(item.childCount()):
+            self._forget_item(_tree_item(item.child(index)))
+
     def _add_property(self) -> None:
-        inst = self._current_instance()
-        if inst is None:
+        instance = self._current_instance()
+        if instance is None:
             return
         name, ok = QInputDialog.getText(
             self,
@@ -696,29 +732,26 @@ class RbxmPreviewWidget(QWidget):
         fmt = self._property_format(type_name)
         if fmt is None:
             return
-        inst.properties.append(PreviewProperty(name, fmt, fmt.default))
-        if name == 'Name':
-            inst.name = CODECS[fmt].show(fmt.default)
-            self._refresh_tree_label(inst)
+        instance.set_property(name, fmt.default, format=fmt)
+        self._refresh_tree_label(instance)
         self.set_dirty(dirty=True)
         self._refresh_selected_properties()
 
     def _delete_property(self, row: int) -> None:
-        inst = self._current_instance()
-        if inst is None:
+        instance = self._current_instance()
+        if instance is None:
             return
         item = self.properties_table.item(row, 0)
-        prop = item.data(_PROP_OBJECT_ROLE) if item is not None else None
-        if not isinstance(prop, PreviewProperty):
+        name = item.data(_PROPERTY_NAME_ROLE) if item is not None else None
+        if not isinstance(name, str) or not instance.remove_property(name):
             return
-        inst.properties = [p for p in inst.properties if p is not prop]
-        if prop.name == 'Name':
-            inst.name = ''
-            self._refresh_tree_label(inst)
+        self._refresh_tree_label(instance)
         self.set_dirty(dirty=True)
         self._refresh_selected_properties()
 
-    def _current_instance(self) -> PreviewInstance | None:
+    # State
+
+    def _current_instance(self) -> rbx.Instance | None:
         current = self.tree.currentItem()
         if current is None:
             return None
@@ -735,20 +768,13 @@ class RbxmPreviewWidget(QWidget):
         self._property_refresh_pending = True
         QTimer.singleShot(0, self._refresh_selected_properties)
 
-    def _refresh_tree_label(self, inst: PreviewInstance) -> None:
-        item = self._instance_to_item.get(id(inst))
+    def _refresh_tree_label(self, instance: rbx.Instance) -> None:
+        item = self._instance_to_item.get(instance)
         if item is None:
             return
         self._updating = True
-        item.setText(0, inst.label())
+        item.setText(0, _label(instance))
         self._updating = False
-
-    def _new_referent(self) -> str:
-        while str(self._next_referent) in (self.document.instances if self.document else {}):
-            self._next_referent += 1
-        referent = str(self._next_referent)
-        self._next_referent += 1
-        return referent
 
     def _update_summary(self) -> None:
         if self.document is None:
@@ -758,7 +784,7 @@ class RbxmPreviewWidget(QWidget):
             tr(
                 'ui.cache.rbxm_preview.value_roots_value_instances_value_shared_strings',
                 value0=len(self.document.roots),
-                value1=len(self.document.instances),
+                value1=len(self.document),
                 value2=len(self.document.shared_strings),
                 value3=suffix,
             )
@@ -771,13 +797,12 @@ class RbxmPreviewWidget(QWidget):
     def is_modified(self) -> bool:
         return self._dirty
 
-    def _value_texts(self, prop: PreviewProperty) -> ValueText:
-        """The text to show for a property's value, a tooltip, and the text to copy."""
-        value = prop.value
-        if prop.format is rbx.Format.Ref and (value is None or isinstance(value, int)):
-            target = self._resolve_ref(value)
-            return ValueText(target, target, target)
-        return CODECS[prop.format].describe(value)
+    def _value_text(self, prop: rbx.Property) -> ValueText:
+        """A property's value as the table shows it, with a Ref labelled by what it points at."""
+        if prop.format is not rbx.Format.Ref:
+            return value_text(prop)
+        target = self._resolve_ref(prop.value)
+        return ValueText(target, target, target)
 
     @override
     def resizeEvent(self, event: QResizeEvent) -> None:
@@ -787,15 +812,16 @@ class RbxmPreviewWidget(QWidget):
     def _update_type_column_visibility(self) -> None:
         self.properties_table.horizontalHeader().showSection(2)
 
-    def _resolve_ref(self, referent: int | None) -> str:
+    def _resolve_ref(self, referent: rbx.Value) -> str:
         """A referent and the label of the instance it points at, if the document has it."""
-        if referent is None:
+        if not isinstance(referent, int):
             return ''
-        ref = str(referent)
-        target = self.document.instances.get(ref) if self.document is not None else None
+        target = self.document.get(referent) if self.document is not None else None
         if target is None:
-            return ref
-        return f'{ref} -> {target.label()}'
+            return str(referent)
+        return f'{referent} -> {_label(target)}'
+
+    # Searching
 
     def _on_search_changed(self, text: str) -> None:
         query = text.strip().lower()
@@ -803,12 +829,12 @@ class RbxmPreviewWidget(QWidget):
         self._match_index = -1
 
         def walk(item: QTreeWidgetItem) -> None:
-            inst = self._item_to_instance.get(id(item))
+            instance = self._item_to_instance.get(id(item))
             haystack = item.text(0)
-            if inst is not None:
-                for prop in inst.properties:
-                    shown = self._value_texts(prop).shown
-                    haystack += f' {prop.name} {shown} {prop.format}'
+            if instance is not None:
+                for name, prop in instance.properties.items():
+                    shown = self._value_text(prop).shown
+                    haystack += f' {name} {shown} {prop.format}'
             matched = bool(query and query in haystack.lower())
             font = item.font(0)
             font.setBold(matched)
@@ -868,7 +894,7 @@ class RbxmPreviewWidget(QWidget):
                 tr(
                     'ui.cache.rbxm_preview.value_roots_value_instances_value_shared_strings_2',
                     value0=len(self.document.roots),
-                    value1=len(self.document.instances),
+                    value1=len(self.document),
                     value2=len(self.document.shared_strings),
                 )
             )

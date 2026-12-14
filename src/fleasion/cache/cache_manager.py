@@ -18,7 +18,7 @@ lazy from libfleasion.asset import AssetKind, classify
 from fleasion.utils import CONFIG_DIR, log_buffer
 from fleasion.utils.roblox.asset_types import AssetType
 from fleasion.utils.roblox.auth import get_roblosecurity
-lazy from libfleasion import animation, compression, mesh, rbx, texture
+lazy from libfleasion import animation, compression, csg, mesh, rbx, texture
 
 from .asset_content import AssetContent, content_of, document_kind, payload_override
 from .export_formats import (
@@ -28,7 +28,6 @@ from .export_formats import (
     document_formats,
     in_menu_order,
 )
-lazy from .solidmodel import extracted_rbxmx, solidmodel_obj
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -646,25 +645,6 @@ class CacheManager:
             filename='_'.join(filename_parts)[:200],
         )
 
-    def _try_export_solidmodel_conversion(
-        self,
-        source: Path,
-        output_path: Path,
-        *,
-        as_rbxmx: bool,
-    ) -> bool:
-        try:
-            doc = rbx.Document.read(source)
-            if as_rbxmx:
-                output_path.write_bytes(extracted_rbxmx(doc))
-            else:
-                output_path.write_bytes(solidmodel_obj(doc))
-        except (ImportError, OSError, RuntimeError, TypeError, ValueError) as exc:
-            label = 'RBXMX' if as_rbxmx else 'OBJ'
-            log_buffer.log('Export', f'Failed to export SolidModel {label}: {exc}')
-            return False
-        return True
-
     # Exporters, one per format
 
     def _export_raw(self, job: _ExportJob) -> Path | None:
@@ -690,12 +670,11 @@ class CacheManager:
         return result
 
     def _export_obj(self, job: _ExportJob) -> Path | None:
+        result = job.path('.obj')
         if not mesh.is_mesh(job.data):
-            result = job.path('.obj')
-            converted = self._try_export_solidmodel_conversion(job.source, result, as_rbxmx=False)
-            return result if converted else None
+            csg.visual_mesh(rbx.Document.read(job.data)).to_obj(out=result)
+            return result
         try:
-            result = job.path('.obj')
             mesh.to_obj(job.source, out=result)
         except (mesh.MeshError, OSError) as exc:
             # The mesh itself, unconverted, is still worth having
@@ -704,27 +683,22 @@ class CacheManager:
         return result
 
     def _export_solid_model_rbxmx(self, job: _ExportJob) -> Path | None:
+        # The operations inside, with missing geometry filled, or else the model itself
+        document = rbx.Document.read(job.data)
+        parts = csg.child_document(document, fill_missing=True)
         result = job.path('.rbxmx')
-        converted = self._try_export_solidmodel_conversion(job.source, result, as_rbxmx=True)
-        return result if converted else None
+        (parts or document).to_rbxmx(out=result)
+        return result
 
     def _export_animation(self, job: _ExportJob, *, curves: bool) -> Path | None:
         result = job.path('.rbxmx')
         convert = animation.to_curves if curves else animation.to_keyframes
-        try:
-            convert(job.source, out=result)
-        except (animation.AnimationError, OSError) as exc:
-            log_buffer.log('Export', f'Failed to convert animation to RBXMX: {exc}')
-            return None
+        convert(job.source, out=result)
         return result
 
     def _export_png(self, job: _ExportJob) -> Path | None:
         result = job.path('.png')
-        try:
-            texture.ktx_to_png(job.source, out=result)
-        except texture.TextureError:
-            # Pictures that are no KTX texture are written as they are
-            result.write_bytes(job.data)
+        texture.image_to_png(job.source, out=result)
         return result
 
     def _export_audio(self, job: _ExportJob) -> Path | None:
@@ -851,6 +825,41 @@ class CacheManager:
             message=f'Failed to export asset {asset_id}',
             fallback=None,
         )
+
+    def convert_asset(
+        self,
+        asset_id: str,
+        asset_type: int,
+        export_format: ExportFormat,
+        directory: Path,
+        name: str,
+    ) -> Path | None:
+        """Write an asset in a format into a folder, under a name and the format's extension.
+
+        Unlike `export_asset`, a failed conversion raises its error.
+
+        Returns
+        -------
+        Path | None
+            The file written, or None if the cache no longer holds the asset.
+        """
+        data = self.get_asset(asset_id, asset_type)
+        if not data:
+            return None
+        exporter = self._exporter(export_format)
+        if exporter is None:
+            msg = f'{export_format.name} is exported by the cache viewer'
+            raise ValueError(msg)
+        job = _ExportJob(
+            data=data,
+            source=self.get_asset_path(asset_id, asset_type),
+            asset_id=asset_id,
+            asset_type=asset_type,
+            kind=classify(data),
+            directory=directory,
+            filename=name,
+        )
+        return exporter(job)
 
     @staticmethod
     def _detect_extension(data: bytes, asset_type: int) -> str:

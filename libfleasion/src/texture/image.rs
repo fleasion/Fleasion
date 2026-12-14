@@ -38,14 +38,38 @@ pub fn decode_image<'a>(source: impl Into<Source<'a>>) -> Result<RgbaImage, Text
     let source = source.into();
     let data = source.read()?;
     let data = compression::unwrap(&data, MAX_WRAPPED_SIZE)?;
-    if strip_prefix(&data).is_some() {
-        return decode::decode_texture_slot(data.as_ref())?.ok_or(TextureError::NotKtx);
+    return decode_unwrapped(&data, source);
+}
+
+/// An unwrapped image's pixels, with the source it came from for a file's extension
+fn decode_unwrapped(data: &[u8], source: Source<'_>) -> Result<RgbaImage, TextureError> {
+    if strip_prefix(data).is_some() {
+        return decode::decode_texture_slot(data)?.ok_or(TextureError::NotKtx);
     }
     let extension_format = match source {
         Source::Path(path) => ImageFormat::from_path(path).ok(),
         Source::Bytes(_) => None,
     };
-    return decode_raster(&data, extension_format);
+    return decode_raster(data, extension_format);
+}
+
+/// The signature every PNG file starts with
+const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+
+/// An image as a PNG file, from data or a file of anything [`decode_image`]
+/// reads
+///
+/// A PNG is returned as it is, unwrapped but not re-encoded, so it keeps
+/// its own color type and metadata. Anything else is decoded and encoded
+/// as an RGBA PNG.
+pub fn image_to_png<'a>(source: impl Into<Source<'a>>) -> Result<Vec<u8>, TextureError> {
+    let source = source.into();
+    let data = source.read()?;
+    let data = compression::unwrap(&data, MAX_WRAPPED_SIZE)?;
+    if data.starts_with(PNG_SIGNATURE) {
+        return Ok(data.into_owned());
+    }
+    return decode_unwrapped(&data, source)?.to_png();
 }
 
 /// An uncompressed RGBA8 KTX2 file of an image and its full mip chain,

@@ -21,7 +21,6 @@ from fleasion.proxy.http.reader import read_head
 from fleasion.app import qt_runtime as qt_runtime_module
 from fleasion.app.dialogs import proxy as dialogs_proxy_module
 from fleasion.app import elevation as elevation_module
-from fleasion.cache.solidmodel import solidmodel_obj
 from fleasion.gui import prejsons_dialog
 from fleasion.proxy import master as proxy_master
 from fleasion.proxy.system import hosts_file as hosts_file_module
@@ -362,25 +361,6 @@ def test_relative_windows_uv_path_is_normalized_to_string(
 
     assert value == r'C:\Tools\uv.exe'
     assert isinstance(value, str)
-
-
-def test_solidmodel_obj_mirrors_messages_to_ui_log(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    messages: list[tuple[str, str]] = []
-
-    def record_log(category: str, message: str) -> None:
-        messages.append((category, message))
-
-    monkeypatch.setattr(log_buffer, 'log', record_log)
-    document = rbx.Document()
-    root = document.create('PartOperationAsset')
-    triangle = 'v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n'
-    root.set_property('MeshData', csg.obj_to_csgmdl(triangle, 5))
-
-    solidmodel_obj(document)
-
-    assert messages == [('SolidModel', 'Decoded CSGMDL v5: 3 vertices, 1 faces (visual)')]
 
 
 def test_prejson_rounded_pixmap_supports_pyside_memoryview() -> None:

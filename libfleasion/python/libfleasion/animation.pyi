@@ -197,7 +197,7 @@ def to_keyframes(source: _Source, *, out: None = None) -> bytes:
 @overload
 def to_keyframes(source: _Source, *, out: _Path) -> None: ...
 @overload
-def to_curves(source: _Source, *, out: None = None) -> bytes:
+def to_curves(source: _Source, *, rig: Rig | None = None, out: None = None) -> bytes:
     """Convert every KeyframeSequence in a document to a CurveAnimation.
 
     Each part of the first keyframe's pose tree gets a folder of position
@@ -207,6 +207,10 @@ def to_curves(source: _Source, *, out: None = None) -> bytes:
     ----------
     source
         The document, as data or a path.
+    rig
+        `Rig.R6` or `Rig.R15` to retarget an animation of the other player
+        rig to it first, as `convert_rig` does. An animation of the same rig,
+        or of no player rig, is converted as it is.
     out
         A path to write the XML to instead, creating missing directories.
 
@@ -222,7 +226,7 @@ def to_curves(source: _Source, *, out: None = None) -> bytes:
     """
 
 @overload
-def to_curves(source: _Source, *, out: _Path) -> None: ...
+def to_curves(source: _Source, *, rig: Rig | None = None, out: _Path) -> None: ...
 @overload
 def convert_rig(source: _Source, target: Rig, *, out: None = None) -> bytes:
     """Retarget an animation's keyframes to the R6 or R15 rig.

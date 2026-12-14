@@ -194,9 +194,23 @@ pub fn to_keyframes<'a>(source: impl Into<Source<'a>>) -> Result<Vec<u8>, Animat
 
 /// The document as XML with every KeyframeSequence converted to a
 /// CurveAnimation. Fails if it has no animation of either kind
-pub fn to_curves<'a>(source: impl Into<Source<'a>>) -> Result<Vec<u8>, AnimationError> {
+///
+/// With a `rig`, R6 or R15, an animation that moves the other player rig is
+/// retargeted to it first, as [`convert_rig`] does. One that moves the same
+/// rig, or no player rig, is converted as it is.
+pub fn to_curves<'a>(
+    source: impl Into<Source<'a>>,
+    rig: Option<Rig>,
+) -> Result<Vec<u8>, AnimationError> {
     let mut document = rbx::decode(source)?;
     require_animation(&document)?;
+    if let Some(target) = rig.filter(|&rig| rig != Rig::Unknown) {
+        curves::to_keyframes(&mut document)?;
+        let moved = rig_of(&keyframes::read(&document), true);
+        if moved != Rig::Unknown && moved != target {
+            retarget::retarget(&mut document, target)?;
+        }
+    }
     curves::to_curves(&mut document)?;
     return Ok(rbx::xml::encode(&document));
 }

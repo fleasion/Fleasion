@@ -58,6 +58,15 @@ class VisualMesh:
     @property
     def mesh(self) -> CsgMesh:
         """The surface, without the faces Roblox hides. One shared object, not a copy."""
+    @overload
+    def to_obj(self, *, out: None = None) -> bytes:
+        """Write the surface as OBJ, one object under `name` with a group per submesh.
+
+        With `out`, the OBJ is written there, creating missing directories,
+        and None is returned.
+        """
+    @overload
+    def to_obj(self, *, out: _Path) -> None: ...
 
 @final
 class MeshReplacement:

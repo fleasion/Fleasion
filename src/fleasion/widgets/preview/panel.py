@@ -32,13 +32,9 @@ from fleasion.cache.preview.content import (
     PreviewAsset,
     audio_file,
     content_error,
-    decode_image,
-    document_scene,
     hex_dump,
     parse_json,
     payload_content,
-    read_mesh,
-    read_solid_model,
 )
 from fleasion.localization import tr
 from fleasion.utils import log_buffer
@@ -52,13 +48,14 @@ lazy from fleasion.widgets.preview.font_viewer import FontViewerWidget
 lazy from fleasion.widgets.preview.json_tree import JsonTreeWidget
 lazy from fleasion.widgets.preview.rbxm_tree import RbxmPreviewWidget
 lazy from fleasion.widgets.preview.scene import ScenePreview
-lazy from libfleasion import animation, mesh, texture
+lazy from libfleasion import animation, csg, mesh, rbx, texture
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from libfleasion.rbx import Document
+
     from fleasion.cache.preview.texture_pack import TextureSource
-    from fleasion.cache.rbxm.document import PreviewDocument
     from fleasion.utils.formats.json_types import JsonValue
 
 LOADING_DELAY_MS: Final = 150
@@ -78,6 +75,19 @@ class PreviewSettings(Protocol):
 
     @audio_volume.setter
     def audio_volume(self, value: int) -> None: ...
+
+
+def _solid_model_geometry(data: bytes) -> mesh.Geometry:
+    """The triangles of a SolidModel's visible surface."""
+    return csg.visual_mesh(rbx.Document.read(data)).mesh.geometry()
+
+
+def _document_scene(data: bytes) -> animation.Playback | mesh.Geometry:
+    """A document of unknown type as the animation it holds, or else as a SolidModel."""
+    try:
+        return animation.Playback.read(data)
+    except animation.AnimationError:
+        return _solid_model_geometry(data)
 
 
 def _centered(widget: QWidget) -> QWidget:
@@ -202,7 +212,7 @@ class PreviewPanel(QWidget):
         scene_content = content in {None, AssetContent.ANIMATION, AssetContent.SOLID_MODEL}
         self._set_structure_available(available=scene_content and kind.is_document)
         if content is None:
-            self._load(lambda: document_scene(asset.data), self._show_scene_result)
+            self._load(lambda: _document_scene(asset.data), self._show_scene_result)
             return
         try:
             self._show_content(asset, content)
@@ -274,7 +284,7 @@ class PreviewPanel(QWidget):
             self.stack.addWidget(self._rbxm)
         return self._rbxm
 
-    def modified_document(self) -> PreviewDocument | None:
+    def modified_document(self) -> Document | None:
         """The document the structure viewer has, if it was edited, else None."""
         viewer = self._rbxm
         if viewer is None or viewer.document is None or not viewer.is_modified():
@@ -344,11 +354,11 @@ class PreviewPanel(QWidget):
 
     def _show_content(self, asset: PreviewAsset, content: AssetContent) -> None:
         if content is AssetContent.IMAGE:
-            self._load(lambda: decode_image(asset.data), self._show_image)
+            self._load(lambda: texture.decode_image(asset.data), self._show_image)
         elif content is AssetContent.MESH:
-            self._load(lambda: read_mesh(asset.data), self._show_geometry)
+            self._load(lambda: mesh.Geometry.read(asset.data), self._show_geometry)
         elif content is AssetContent.SOLID_MODEL:
-            self._load(lambda: read_solid_model(asset.data), self._show_geometry)
+            self._load(lambda: _solid_model_geometry(asset.data), self._show_geometry)
         elif content is AssetContent.ANIMATION:
             self._load(lambda: animation.Playback.read(asset.data), self._show_playback)
         elif content is AssetContent.AUDIO:

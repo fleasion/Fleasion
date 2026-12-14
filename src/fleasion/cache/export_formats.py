@@ -10,7 +10,7 @@ from libfleasion.asset import AssetKind
 from fleasion.localization import tr
 from libfleasion import rbx
 
-from .asset_content import AssetContent, document_kind
+from .asset_content import AssetContent, content_of, document_kind
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -169,6 +169,31 @@ CONVERSIONS: Final[Mapping[AssetContent, tuple[ExportFormat, ...]]] = {
     AssetContent.FONT_FAMILY: (ExportFormat.JSON,),
 }
 """The conversions offered for what an asset holds, besides its bytes and any document kinds."""
+
+
+COPY_FORMATS: Final[Mapping[AssetContent, ExportFormat]] = {
+    AssetContent.IMAGE: ExportFormat.PNG,
+    AssetContent.MESH: ExportFormat.OBJ,
+    AssetContent.SOLID_MODEL: ExportFormat.OBJ,
+    AssetContent.AUDIO: ExportFormat.AUDIO,
+    AssetContent.ANIMATION: ExportFormat.KEYFRAMES_RBXMX,
+    AssetContent.TEXTURE_PACK: ExportFormat.TEXTURE_PACK_XML,
+    AssetContent.FONT: ExportFormat.FONT,
+    AssetContent.FONT_FAMILY: ExportFormat.JSON,
+}
+"""The format each content is copied to the clipboard as, the one other apps open."""
+
+
+def copy_format(asset_type: int, kind: AssetKind) -> ExportFormat | None:
+    """The format an asset is copied as: a place as binary, a model as XML, or by its content.
+
+    None for an asset with nothing to copy, such as JSON or unknown bytes.
+    """
+    content = content_of(asset_type, kind)
+    if content is AssetContent.DOCUMENT:
+        place = document_kind(asset_type, kind).is_place
+        return ExportFormat.DOCUMENT_RBXL if place else ExportFormat.DOCUMENT_RBXMX
+    return COPY_FORMATS.get(content)
 
 
 def convert_document(data: bytes, asset_type: int, kind: AssetKind, target: AssetKind) -> bytes:

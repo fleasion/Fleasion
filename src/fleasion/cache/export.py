@@ -14,8 +14,9 @@ from typing import TYPE_CHECKING, Final, cast
 
 from PySide6.QtCore import QProcess
 lazy from libfleasion.animation import Rig
+lazy from libfleasion.asset import classify
 
-from fleasion.cache.export_formats import ExportFormat
+from fleasion.cache.export_formats import ExportFormat, copy_format
 from fleasion.cache.records import safe_filename
 from fleasion.utils import log_buffer, open_folder
 from fleasion.utils.roblox.asset_types import AssetType
@@ -24,8 +25,9 @@ lazy from libfleasion import animation
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Sequence
 
+    from libfleasion.rbx import Document
+
     from fleasion.cache.cache_manager import CacheManager
-    from fleasion.cache.rbxm.document import PreviewDocument
     from fleasion.cache.records import AssetRecord
 
 MODIFIED_FORMATS: Final = frozenset({ExportFormat.MODIFIED_RBXM, ExportFormat.MODIFIED_RBXMX})
@@ -154,6 +156,24 @@ class Exports:
         log_buffer.log('Scraper', f'Exported {len(paths)}/{len(assets)} assets as {label}')
         return paths
 
+    def copy_file(self, asset: AssetRecord, directory: Path) -> Path | None:
+        """Write an asset into a folder for the clipboard, in the format other apps open.
+
+        Named for the asset's resolved name, or its ID. Raises when the
+        conversion fails.
+
+        Returns
+        -------
+        Path | None
+            The file, or None if the asset holds nothing to copy, such as JSON.
+        """
+        data = self._cache.get_asset(asset['id'], asset['type'])
+        export_format = copy_format(asset['type'], classify(data)) if data else None
+        if export_format is None:
+            return None
+        name = self._file_name(asset['id']) or asset['id']
+        return self._cache.convert_asset(asset['id'], asset['type'], export_format, directory, name)
+
     def game_dump(self, named_assets: Sequence[tuple[str, AssetRecord]]) -> GameDump:
         """Assets' IDs by name, grouped by type and sorted by type name.
 
@@ -195,7 +215,7 @@ class Exports:
         return [str(asset['id']) for asset in assets if asset.get('type') == AssetType.TexturePack]
 
     def write_modified(
-        self, asset: AssetRecord, export_format: ExportFormat, document: PreviewDocument
+        self, asset: AssetRecord, export_format: ExportFormat, document: Document
     ) -> Path:
         """Write a document as edited, beside the asset's other exports. Raises on failure."""
         asset_id = str(asset.get('id', ''))

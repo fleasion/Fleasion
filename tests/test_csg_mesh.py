@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING
 import pytest
 
 from fleasion.cache import conversions
-from fleasion.cache.solidmodel import solidmodel_obj
 from fleasion.proxy.addons.texture_stripper import meshes
 from libfleasion import csg, rbx
 
@@ -63,7 +62,7 @@ def test_solidmodel_conversions_keep_uv_orientation_and_transform_parts(tmp_path
     negative.set_property('CFrame', rbx.CFrame(rbx.Vector3(3.0)))
     root.set_property('ChildData', children.to_rbxm())
     output = tmp_path / 'converted.obj'
-    obj = solidmodel_obj(document).decode()
+    obj = csg.visual_mesh(document).to_obj().decode()
     assert 'o Example' in obj
     assert 'vt 0.5 0.75' in obj
     assert csg.decompose_to(document, output)
@@ -151,7 +150,7 @@ def test_gzip_preview_shows_the_combined_surface_without_child_geometry(tmp_path
     root.set_property('MeshData', csg.obj_to_csgmdl(TRIANGLE, 4))
     source = tmp_path / 'asset.bin'
     source.write_bytes(gzip.compress(doc.to_rbxm()))
-    preview = solidmodel_obj(rbx.Document.read(source))
+    preview = csg.visual_mesh(rbx.Document.read(source)).to_obj()
     assert b'o CSGMesh' in preview
     assert csg.decompose(doc) is None
     assert not csg.decompose_to(doc, tmp_path / 'nothing.obj')
@@ -193,3 +192,4 @@ def test_visual_mesh_names_its_surface() -> None:
     assert visual.mesh is visual.mesh
     assert visual.mesh.indices == [0, 1, 2]
     assert repr(visual) == "<VisualMesh 'CSGMesh' with 3 vertices and 1 faces>"
+    assert visual.to_obj() == visual.mesh.to_obj('CSGMesh')

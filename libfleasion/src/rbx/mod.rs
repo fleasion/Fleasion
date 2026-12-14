@@ -26,6 +26,7 @@ mod document;
 pub(crate) mod python;
 #[cfg(test)]
 mod tests;
+mod text;
 pub mod variant;
 pub mod xml;
 

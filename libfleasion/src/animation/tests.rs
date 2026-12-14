@@ -285,7 +285,7 @@ fn curves_become_keyframes_with_each_axis_interpolated() -> TestResult {
 fn keyframes_survive_a_round_trip_through_curves() -> TestResult {
     let frame = Transform::from_euler_xyz(DVec3::new(1., -2., 0.5), [0.2, -0.4, 0.9]);
     let original = sequence(&["Head", "Torso"], &[0., 0.5], frame)?;
-    let round_trip = to_keyframes(&to_curves(&original)?)?;
+    let round_trip = to_keyframes(&to_curves(&original, None)?)?;
     let poses = poses(&round_trip)?;
     assert_eq!(
         poses.iter().filter(|(_, part, _)| part == "Head").count(),
@@ -325,11 +325,23 @@ fn retargeting_rebuilds_the_target_pose_tree() -> TestResult {
 }
 
 #[test]
+fn curves_for_a_rig_retarget_only_the_other_rig() -> TestResult {
+    let r6 = sequence(&["Torso", "Left Arm"], &[0., 1.], Transform::IDENTITY)?;
+    assert_eq!(detect_rig(&to_curves(&r6, Some(Rig::R15))?, true), Rig::R15);
+    assert_eq!(detect_rig(&to_curves(&r6, Some(Rig::R6))?, true), Rig::R6);
+
+    // An animation of no player rig is converted as it is
+    let tool = sequence(&["Handle"], &[0., 1.], Transform::IDENTITY)?;
+    assert_eq!(to_curves(&tool, Some(Rig::R15))?, to_curves(&tool, None)?);
+    return Ok(());
+}
+
+#[test]
 fn documents_without_animations_are_refused() -> TestResult {
     let mut document = Document::new();
     add(&mut document, "Model", "Model", None, vec![])?;
     let data = rbx::binary::encode(&document);
-    assert_eq!(to_curves(&data), Err(AnimationError::NoAnimation));
+    assert_eq!(to_curves(&data, None), Err(AnimationError::NoAnimation));
     assert_eq!(
         convert_rig(&data, Rig::R6),
         Err(AnimationError::NoAnimation)

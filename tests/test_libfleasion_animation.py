@@ -109,3 +109,9 @@ def test_playback_poses_the_built_in_rigs() -> None:
     assert blocks.parts[0].size == rbx.Vector3(0.5, 0.5, 0.5)
     with pytest.raises(animation.AnimationError, match='no keyframes'):
         animation.Playback.read(_sequence([], [0.0]))
+
+
+def test_curves_for_a_rig_retarget_the_other_rig_first() -> None:
+    r6 = _sequence(['Torso', 'Left Arm'], [0.0, 1.0])
+    assert animation.detect_rig(animation.to_curves(r6, rig=Rig.R15)) is Rig.R15
+    assert animation.to_curves(r6, rig=Rig.R6) == animation.to_curves(r6)

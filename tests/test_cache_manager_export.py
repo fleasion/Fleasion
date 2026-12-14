@@ -8,8 +8,7 @@ from libfleasion.asset import AssetKind, classify
 from fleasion.cache import cache_manager as cache_manager_module
 from fleasion.cache.asset_content import AssetContent
 from fleasion.cache.cache_manager import CacheManager, entry_content
-from fleasion.cache.copies import converted_file
-from fleasion.cache.export_formats import ExportFormat
+from fleasion.cache.export_formats import ExportFormat, copy_format
 from libfleasion import mesh, rbx
 
 if TYPE_CHECKING:
@@ -88,14 +87,17 @@ def test_copy_converted_uses_the_export_family(
 ) -> None:
     monkeypatch.setattr(cache_manager_module, 'CONFIG_DIR', tmp_path)
     manager = CacheManager(config_manager=_Config())
-    for data, type_id, suffix in (
+    for index, (data, type_id, suffix) in enumerate((
         (MODEL_XML, 9, '.rbxl'),
         (_place(), 10, '.rbxl'),
         (MODEL_XML, 10, '.rbxmx'),
         (b'{"family":"Example"}', 73, '.json'),
         (b'OTTO' + bytes(32), 74, '.otf'),
-    ):
-        result = converted_file(manager, data, type_id, tmp_path, 'example')
+    )):
+        assert manager.store_asset(str(index), type_id, data)
+        export_format = copy_format(type_id, classify(data))
+        assert export_format is not None
+        result = manager.convert_asset(str(index), type_id, export_format, tmp_path, 'example')
         assert result is not None and result.suffix == suffix
         if suffix == '.rbxl':
             assert result.read_bytes().startswith(b'<roblox!')

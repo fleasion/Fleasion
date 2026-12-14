@@ -18,9 +18,9 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from libfleasion.animation import Rig
+    from libfleasion.rbx import Document
 
     from fleasion.cache.export_formats import ExportFormat
-    from fleasion.cache.rbxm.document import PreviewDocument
     from fleasion.cache.records import AssetRecord
 
 
@@ -189,7 +189,7 @@ class Exporter(QObject):
             self.export_slot_ktx2(asset_id)
 
     def export_modified(
-        self, asset: AssetRecord, export_format: ExportFormat, document: PreviewDocument
+        self, asset: AssetRecord, export_format: ExportFormat, document: Document
     ) -> None:
         """Export a document as edited in the structure viewer, beside the asset's other exports."""
         try:

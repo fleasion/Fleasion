@@ -47,7 +47,7 @@ use crate::source::FileError;
 use resample::Filter;
 
 pub use decode::{decode_ktx, decode_texture_slot, encode_png, ktx_to_png};
-pub use image::{composite_orm, decode_image, image_to_ktx2};
+pub use image::{composite_orm, decode_image, image_to_ktx2, image_to_png};
 pub use ktx2::{Ktx2Info, MipChain};
 pub use mips::MipmapMode;
 pub use pack::{TextureMap, TexturePack, TexturePackEntry};

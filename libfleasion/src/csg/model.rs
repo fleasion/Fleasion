@@ -83,6 +83,14 @@ pub fn child_document(document: &Document, fill_missing: bool) -> Result<Option<
     return Ok(Some(child));
 }
 
+impl VisualMesh {
+    /// The surface as OBJ, one object under the model's name with a group
+    /// per submesh
+    pub fn to_obj(&self) -> Result<Vec<u8>> {
+        self.mesh.to_named_obj(&self.name)
+    }
+}
+
 /// The visible surface of a SolidModel, named after its first named root
 pub fn visual_mesh(document: &Document) -> Result<VisualMesh> {
     let data = surface(document).ok_or(Invalid("no MeshData found in the document"))?;

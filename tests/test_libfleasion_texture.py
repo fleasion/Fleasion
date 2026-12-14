@@ -136,3 +136,21 @@ def test_orm_composites_check_their_maps(tmp_path: Path) -> None:
     assert parsed is not None
     assert (parsed.width, parsed.height) == (texture.DEFAULT_ORM_SIZE, texture.DEFAULT_ORM_SIZE)
     assert parsed.levels[0][:4] == bytes((0, 255, 0, 128))
+
+
+def test_images_become_png_and_png_stays_as_it_is(tmp_path: Path) -> None:
+    buffer = io.BytesIO()
+    Image.new('RGB', (3, 2), (10, 20, 30)).save(buffer, format='PNG')
+    png = buffer.getvalue()
+    assert texture.image_to_png(png) == png
+
+    buffer = io.BytesIO()
+    Image.new('RGB', (3, 2), (200, 0, 0)).save(buffer, format='JPEG')
+    converted = texture.image_to_png(buffer.getvalue())
+    with Image.open(io.BytesIO(converted)) as image:
+        assert (image.format, image.size) == ('PNG', (3, 2))
+
+    out = tmp_path / 'image.png'
+    assert texture.image_to_png(png, out=out) is None
+    assert out.read_bytes() == png
+

@@ -1,9 +1,4 @@
-"""What a preview shows of an asset: its content, decoded off the GUI thread, or text about it.
-
-Decoders here run on jobs, so they only take bytes and return values or
-raise errors with a message for the user. The preview panel picks a page for
-whatever they return.
-"""
+"""What a preview shows of an asset: what it holds, and text about it when nothing else will do."""
 
 from __future__ import annotations
 
@@ -17,12 +12,11 @@ lazy from libfleasion.asset import AssetKind, classify
 
 from fleasion.cache.asset_content import AssetContent
 from fleasion.localization import tr
-from fleasion.utils import log_buffer
-lazy from fleasion.cache.solidmodel import solidmodel_geometry
-lazy from libfleasion import animation, compression, mesh, rbx, texture
+lazy from libfleasion import compression
 
 if TYPE_CHECKING:
-    from fleasion.cache.rbxm.document import PreviewDocument
+    from libfleasion.rbx import Document
+
     from fleasion.utils.formats.json_types import JsonValue
 
 HEX_DUMP_BYTES: Final = 1024
@@ -55,7 +49,7 @@ class PreviewAsset:
     type_label: str = ''
     """The name of the asset's type, for hex dumps and structure titles."""
 
-    draft: PreviewDocument | None = None
+    draft: Document | None = None
     """An edited document to show in place of the asset's own structure."""
 
 
@@ -121,7 +115,7 @@ def payload_content(kind: AssetKind) -> AssetContent | None:
     return _PAYLOAD_CONTENTS.get(kind.value, AssetContent.BINARY)
 
 
-# Decoders, run on jobs
+# Reading JSON
 
 
 def parse_json(data: bytes) -> JsonValue | None:
@@ -138,38 +132,6 @@ def parse_json(data: bytes) -> JsonValue | None:
         except UnicodeDecodeError, json.JSONDecodeError:
             continue
     return None
-
-
-def decode_image(data: bytes) -> texture.RgbaImage:
-    """An image's pixels; a KTX texture that won't decode says so."""
-    try:
-        return texture.decode_image(data)
-    except texture.TextureError as exc:
-        if texture.strip_ktx_prefix(data) is None:
-            raise
-        raise ValueError(tr('cache.preview.ktx_conversion_failed')) from exc
-
-
-def read_mesh(data: bytes) -> mesh.Geometry:
-    """A mesh's triangles, or why they couldn't be read."""
-    try:
-        return mesh.Geometry.read(data)
-    except mesh.MeshError as exc:
-        log_buffer.log('Preview', f'Mesh conversion error: {exc}')
-        raise ValueError(tr('cache.preview.mesh_conversion_failed')) from exc
-
-
-def read_solid_model(data: bytes) -> mesh.Geometry:
-    """A solid model's triangles."""
-    return solidmodel_geometry(rbx.Document.read(data))
-
-
-def document_scene(data: bytes) -> animation.Playback | mesh.Geometry:
-    """An unknown document as the animation or solid model it holds."""
-    try:
-        return animation.Playback.read(data)
-    except animation.AnimationError:
-        return read_solid_model(data)
 
 
 # Files for players that only open files

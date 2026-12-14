@@ -357,3 +357,78 @@ fn prefixes_before_a_document_are_dropped() {
     let wrapped = [b"metadata\n".as_slice(), declared].concat();
     assert_eq!(strip_prefix(&wrapped), declared);
 }
+
+#[test]
+fn values_are_written_and_read_back_as_text() {
+    let vector = Variant::Vector3(Vector3 {
+        x: 1.5,
+        y: 0.1,
+        z: -3.0,
+    });
+    assert_eq!(vector.to_text(), "1.5, 0.1, -3");
+    assert_eq!(Variant::Float64(1e-9).to_text(), "0");
+    assert_eq!(Variant::Float64(1234567.5).to_text(), "1.23457e6");
+    assert_eq!(Variant::Float64(0.000123456).to_text(), "0.000123456");
+    assert_eq!(Variant::BinaryString(b"text".to_vec()).to_text(), "text");
+    assert_eq!(Variant::BinaryString(vec![0, 159]).to_text(), "AJ8=");
+
+    // Numbers are found anywhere, and missing ones are zero
+    assert_eq!(
+        vector.edited("x = 2, y = .5"),
+        Variant::Vector3(Vector3 {
+            x: 2.0,
+            y: 0.5,
+            z: 0.0
+        })
+    );
+    assert_eq!(Variant::Int32(0).edited("0x10"), Variant::Int32(16));
+    assert_eq!(Variant::Int32(0).edited("1e12"), Variant::Int32(i32::MAX));
+    assert_eq!(
+        Variant::Faces(Faces::default()).edited("top | front"),
+        Variant::Faces(Faces { bits: 0b10_0010 })
+    );
+
+    // Three numbers move a frame and keep its rotation
+    let turned = CFrame {
+        position: Vector3::default(),
+        orientation: [[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+    };
+    let Variant::CFrame(moved) = Variant::CFrame(turned).edited("1 2 3") else {
+        panic!("a CFrame edits to a CFrame");
+    };
+    assert_eq!(moved.orientation, turned.orientation);
+    assert_eq!(
+        moved.position,
+        Vector3 {
+            x: 1.0,
+            y: 2.0,
+            z: 3.0
+        }
+    );
+
+    // An instance Content stays one while its text is a referent
+    let object = Variant::Content(Content::Object(Some(3)));
+    assert_eq!(
+        object.edited("external 7"),
+        Variant::Content(Content::ExternalObject(Some(7)))
+    );
+    assert_eq!(
+        object.edited("rbxassetid://1"),
+        Variant::Content(Content::Uri("rbxassetid://1".to_owned()))
+    );
+    assert_eq!(object.edited(" "), Variant::Content(Content::None));
+
+    // Values convert through their text, and bytes through UTF-8
+    assert_eq!(
+        vector.convert(Format::Color3),
+        Variant::Color3(Color3 {
+            r: 1.5,
+            g: 0.1,
+            b: -3.0
+        })
+    );
+    assert_eq!(
+        Variant::BinaryString(b"hi".to_vec()).convert(Format::String),
+        Variant::String("hi".to_owned())
+    );
+}

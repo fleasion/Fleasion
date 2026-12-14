@@ -39,6 +39,7 @@ __all__ = [
     'composite_orm',
     'decode_image',
     'image_to_ktx2',
+    'image_to_png',
     'ktx_to_png',
     'mipmap_mode_for_texture_name',
     'strip_ktx_prefix',
@@ -401,6 +402,25 @@ def ktx_to_png(source: _Source, *, out: None = None) -> bytes:
 
 @overload
 def ktx_to_png(source: _Source, *, out: _Path) -> None: ...
+@overload
+def image_to_png(source: _Source, *, out: None = None) -> bytes:
+    """Write an image as a PNG file.
+
+    A PNG is returned as it is, unwrapped but not re-encoded, so it keeps its
+    own color type and metadata. Anything else `decode_image` reads is
+    decoded and encoded as an RGBA PNG.
+
+    With `out`, the PNG is written there, creating missing directories, and
+    None is returned.
+
+    Raises
+    ------
+    TextureError
+        If the data is in no format `decode_image` reads, or is malformed.
+    """
+
+@overload
+def image_to_png(source: _Source, *, out: _Path) -> None: ...
 def decode_image(source: _Source) -> RgbaImage:
     """Decode an image to RGBA.
 

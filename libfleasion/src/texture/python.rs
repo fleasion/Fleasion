@@ -77,6 +77,18 @@ fn decode_image(py: Python<'_>, source: PySource) -> Result<RgbaImage, super::Te
     py.detach(|| image::decode_image(source.as_source()))
 }
 
+/// An image as a PNG file, or `None` once written to `out`, from data or a
+/// file of anything `decode_image` reads, without the GIL. A PNG is
+/// returned as it is, unwrapped but not re-encoded
+#[pyfunction(signature = (source, *, out = None))]
+fn image_to_png(
+    py: Python<'_>,
+    source: PySource,
+    out: Option<PathBuf>,
+) -> PyResult<Option<Vec<u8>>> {
+    py.detach(|| crate::python::output(image::image_to_png(source.as_source())?, out.as_deref()))
+}
+
 /// An uncompressed RGBA8 KTX2 file of an image and its full mip chain,
 /// filtered with `mipmap_mode`, or `None` once written to `out`, from data
 /// or a file of anything `decode_image` reads, without the GIL
@@ -393,7 +405,7 @@ pub mod texture {
     #[pymodule_export]
     use super::{
         Ktx2Info, MipChain, RgbaImage, TexturePack, TexturePackEntry, composite_orm, decode_image,
-        image_to_ktx2, ktx_to_png, mipmap_mode_for_texture_name, strip_ktx_prefix,
+        image_to_ktx2, image_to_png, ktx_to_png, mipmap_mode_for_texture_name, strip_ktx_prefix,
     };
 
     #[pymodule_init]

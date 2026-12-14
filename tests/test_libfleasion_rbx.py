@@ -313,3 +313,16 @@ def test_strip_prefix_drops_headers_before_a_document() -> None:
         assert rbx.strip_prefix(b'metadata\n\n' + document) == document
         assert rbx.strip_prefix(document) == document
     assert rbx.strip_prefix(b'not a document') == b'not a document'
+
+
+def test_properties_set_their_own_values() -> None:
+    document = rbx.Document()
+    part = document.create('Part')
+    size = rbx.Property(rbx.Vector3(1, 2, 3))
+    part.set_property('Size', size.edited('4, 5, 6'))
+    assert part.get_property('Size') == rbx.Property(rbx.Vector3(4, 5, 6))
+    part.set_property('Size', size, format=rbx.Format.Vector3)
+    with pytest.raises(TypeError, match='Vector3, not a Color3'):
+        part.set_property('Size', size, format=rbx.Format.Color3)
+    assert rbx.Property(size) == size
+

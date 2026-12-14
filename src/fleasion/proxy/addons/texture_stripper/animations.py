@@ -22,25 +22,7 @@ lazy from libfleasion import animation
 from .boundary import BEST_EFFORT_ERRORS
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable
-
-
-#
-# Retargeting
-#
-
-
-def write_rig_converted_animation(source: Path, out_path: Path, target_rig: Rig) -> None:
-    """Write ``source`` retargeted to ``target_rig`` as a KeyframeSequence."""
-    animation.convert_rig(source, target_rig, out=out_path)
-
-
-def write_curve_converted_animation(source: Path, out_path: Path, target_rig: Rig) -> None:
-    """Write ``source`` for ``target_rig`` as a CurveAnimation, retargeting it if it moves the other rig."""
-    if animation.detect_rig(source) in {Rig.UNKNOWN, target_rig}:
-        animation.to_curves(source, out=out_path)
-        return
-    animation.to_curves(animation.convert_rig(source, target_rig), out=out_path)
+    from collections.abc import Iterable
 
 
 #
@@ -76,26 +58,22 @@ class AnimationRigs:
 
     def converted(self, local_path: str, target_rig: Rig) -> str | None:
         """Return a KeyframeSequence copy of ``local_path`` for ``target_rig``."""
-        return self._converted_copy(
-            local_path, target_rig, suffix='', writer=write_rig_converted_animation
-        )
+        return self._converted_copy(local_path, target_rig, curves=False)
 
     def converted_curve(self, local_path: str, target_rig: Rig) -> str | None:
         """Return a CurveAnimation copy of ``local_path`` for ``target_rig``."""
-        return self._converted_copy(
-            local_path, target_rig, suffix='_curve', writer=write_curve_converted_animation
-        )
+        return self._converted_copy(local_path, target_rig, curves=True)
 
     def _converted_copy(
         self,
         local_path: str,
         target_rig: Rig,
         *,
-        suffix: str,
-        writer: Callable[[Path, Path, Rig], None],
+        curves: bool,
     ) -> str | None:
         """Return a cached converted copy, creating it on first use."""
         path = Path(local_path)
+        suffix = '_curve' if curves else ''
 
         # Copies are named after the source's metadata, so an edited file gets a new copy
         try:
@@ -114,11 +92,14 @@ class AnimationRigs:
                 self._converted[cache_key] = str(out_path)
             return str(out_path)
 
-        kind = 'CurveAnimation ' if suffix else ''
+        kind = 'CurveAnimation ' if curves else ''
         try:
-            writer(path, out_path, target_rig)
+            if curves:
+                animation.to_curves(path, rig=target_rig, out=out_path)
+            else:
+                animation.convert_rig(path, target_rig, out=out_path)
         except BEST_EFFORT_ERRORS as exc:
-            label = 'CurveAnim conversion' if suffix else 'Conversion'
+            label = 'CurveAnim conversion' if curves else 'Conversion'
             log_buffer.log('AnimConv', f'{label} failed for {path.name} -> {target_rig}: {exc}')
             return None
         with self._lock:

@@ -223,10 +223,16 @@ fn to_keyframes(
 }
 
 /// The document as XML with every KeyframeSequence converted to a
-/// CurveAnimation, or `None` once written to `out`
-#[pyfunction(signature = (source, *, out = None))]
-fn to_curves(py: Python<'_>, source: PySource, out: Option<PathBuf>) -> PyResult<Option<Vec<u8>>> {
-    py.detach(|| crate::python::output(super::to_curves(source.as_source())?, out.as_deref()))
+/// CurveAnimation, or `None` once written to `out`. With a `rig`, an
+/// animation of the other player rig is retargeted to it first
+#[pyfunction(signature = (source, *, rig = None, out = None))]
+fn to_curves(
+    py: Python<'_>,
+    source: PySource,
+    rig: Option<Rig>,
+    out: Option<PathBuf>,
+) -> PyResult<Option<Vec<u8>>> {
+    py.detach(|| crate::python::output(super::to_curves(source.as_source(), rig)?, out.as_deref()))
 }
 
 /// The animation as XML keyframes retargeted to the `target` rig, R6 or
