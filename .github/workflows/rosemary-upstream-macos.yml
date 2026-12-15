@@ -125,7 +125,7 @@ jobs:
       # Cache source dependencies only, not compiled or signed release binaries
       - name: Restore Cargo dependency cache
         id: cargo-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: |
             ~/.cargo/git/db
@@ -152,7 +152,7 @@ jobs:
       # Save as soon as fetching succeeds, even if compilation later fails
       - name: Save Cargo dependency cache
         if: steps.cargo-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: |
             ~/.cargo/git/db
@@ -288,7 +288,7 @@ jobs:
       matrix: ${{ fromJSON(needs.plan.outputs.reuse_matrix) }}
     steps:
       - name: Check out candidate artifact verifier
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Verify original run, successful architecture job and exact artifact
         shell: bash
@@ -342,7 +342,7 @@ jobs:
       contents: write
     steps:
       - name: Check out artifact verifier
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Validate candidate workflow run and provenance
         shell: bash
