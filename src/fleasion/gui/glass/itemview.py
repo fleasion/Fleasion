@@ -6,20 +6,28 @@ from functools import lru_cache
 from math import sqrt
 from typing import TYPE_CHECKING, override
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QRectF, Qt
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen, QRegion
-from PySide6.QtWidgets import QAbstractItemView, QGraphicsEffect, QTableView, QTreeView, QWidget
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QGraphicsEffect,
+    QHeaderView,
+    QTableView,
+    QTreeView,
+    QWidget,
+)
 from shiboken6 import isValid
 
 from fleasion.widgets.focus_rings import focus_visible
 from fleasion.widgets.lifetime import keep_alive
 
+from .menus import PANEL_RADIUS
 from .style import RADIUS, glass_colors
-from .views import header_rule_color, paint_header_strip, stripe_color
+from .views import column_header, header_rule_color, paint_header_strip, stripe_color
 
 if TYPE_CHECKING:
     from PySide6.QtGui import QPaintEvent
-    from PySide6.QtWidgets import QHeaderView, QStyleOption
+    from PySide6.QtWidgets import QStyleOption
 
 
 # Current-item highlight, inset from the cell so it floats over the selection band
@@ -107,7 +115,7 @@ def _cutouts(width: int, height: int) -> QRegion:
 class _ViewCorners(QObject):
     """Clip the children at the four corners of their shared frame."""
 
-    def __init__(self, view: QTableView | QTreeView) -> None:
+    def __init__(self, view: QAbstractItemView) -> None:
         super().__init__(view)
         self._view = view
         self._children = view.findChildren(
@@ -132,6 +140,8 @@ class _ViewCorners(QObject):
             if isValid(child):
                 child.removeEventFilter(self)
                 self._restore(child)
+        # Leave the view at once, so a later attach or detach does not find it again
+        self.setParent(None)  # pyright: ignore[reportArgumentType]
         self.deleteLater()
 
     def _restore(self, child: QWidget) -> None:
@@ -174,10 +184,9 @@ class _ViewCorners(QObject):
         self._offset = offset
         view = self._view
         self._repair(view.viewport(), view.viewport(), delta)
-        if delta.x():
-            header = view.horizontalHeader() if isinstance(view, QTableView) else view.header()
-            if header.isVisible():
-                self._repair(header, header.viewport(), QPoint(delta.x(), 0))
+        header = column_header(view)
+        if delta.x() and header is not None and header.isVisible():
+            self._repair(header, header.viewport(), QPoint(delta.x(), 0))
         if delta.y() and isinstance(view, QTableView) and view.verticalHeader().isVisible():
             rows = view.verticalHeader()
             self._repair(rows, rows.viewport(), QPoint(0, delta.y()))
@@ -235,22 +244,27 @@ class ItemViewChrome(QObject):
 
     @staticmethod
     def attach(view: QWidget) -> None:
-        """Give a table or tree its chrome once."""
-        if not isinstance(view, QTableView | QTreeView):
+        """Give a table or tree its chrome once, and other item views their rounded corners."""
+        if not isinstance(view, QAbstractItemView) or isinstance(view, QHeaderView):
             return
-        if view.findChild(ItemViewChrome, options=Qt.FindChildOption.FindDirectChildrenOnly):
-            return
-        ItemViewChrome(view)
+        direct = Qt.FindChildOption.FindDirectChildrenOnly
+        if isinstance(view, QTableView | QTreeView):
+            if not view.findChild(ItemViewChrome, options=direct):
+                ItemViewChrome(view)
+        elif not view.findChild(_ViewCorners, options=direct):
+            _ViewCorners(view)
 
     @staticmethod
     def detach_all(views: list[QWidget]) -> None:
+        direct = Qt.FindChildOption.FindDirectChildrenOnly
         for view in views:
             if not isValid(view):
                 continue
-            for chrome in view.findChildren(
-                ItemViewChrome, options=Qt.FindChildOption.FindDirectChildrenOnly
-            ):
+            for chrome in view.findChildren(ItemViewChrome, options=direct):
                 chrome.detach()
+            # Lists carry the corners alone
+            for corners in view.findChildren(_ViewCorners, options=direct):
+                corners.detach()
 
     def detach(self) -> None:
         self._corners.detach()
@@ -314,25 +328,55 @@ class ItemViewChrome(QObject):
 
 
 class ComboPopupEffect(QGraphicsEffect):
-    """Clip only the small, floating list inside a native combo popup."""
+    """Clip the small, floating list inside a native combo popup and draw its rim."""
 
-    def __init__(self, parent: QWidget) -> None:
-        super().__init__(parent)
+    def __init__(self, view: QAbstractItemView) -> None:
+        super().__init__(view)
+        self._view = view
+
+        # Qt paints an opaque viewport on its own, skipping this effect, so it would
+        # cover the rim until a row repaints. The short list needs no scroll copying
+        self._viewport = view.viewport()
+        self._filled = self._viewport.autoFillBackground()
+        self._viewport.setAutoFillBackground(False)
         keep_alive(self)
+
+    def detach(self) -> None:
+        if isValid(self._viewport):
+            self._viewport.setAutoFillBackground(self._filled)
+        # Removing the effect deletes it
+        if isValid(self._view):
+            self._view.setGraphicsEffect(None)  # pyright: ignore[reportArgumentType]
 
     @override
     def draw(self, painter: QPainter) -> None:
-        frame = QPainterPath()
-        frame.addRoundedRect(self.sourceBoundingRect().adjusted(0.5, 0.5, -0.5, -0.5), 12, 12)
-        painter.save()
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setClipPath(frame, Qt.ClipOperation.IntersectClip)
-        painter.fillPath(frame, glass_colors().popup)
-        self.drawSource(painter)
-        painter.restore()
+        offset = QPoint()
+        pixmap = self.sourcePixmap(
+            Qt.CoordinateSystem.LogicalCoordinates, offset, self.PixmapPadMode.NoPad
+        )
+        if pixmap.isNull():
+            return
 
+        rect = QRectF(QPointF(), pixmap.deviceIndependentSize())
+        frame = QPainterPath()
+        frame.addRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), PANEL_RADIUS, PANEL_RADIUS)
+
+        # Cut the corners with fractional coverage. A clip path is aliased, and its
+        # edge through pixel centres rounds differently in full and partial repaints
+        outside = QPainterPath()
+        outside.addRect(rect)
+        cut = QPainter(pixmap)
+        cut.setRenderHint(QPainter.RenderHint.Antialiasing)
+        cut.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationOut)
+        cut.fillPath(outside.subtracted(frame), Qt.GlobalColor.black)
+        cut.end()
+
+        # The menu surface behind the transparent viewport, the rows, then the rim
         painter.save()
+        painter.translate(offset)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.fillPath(frame, glass_colors().popup)
+        painter.drawPixmap(0, 0, pixmap)
         painter.setPen(QPen(header_rule_color(), 1))
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawPath(frame)

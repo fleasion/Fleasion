@@ -6,24 +6,15 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, override
 
 from PySide6.QtCore import (
-    Property,
-    QCoreApplication,
-    QEasingCurve,
     QEvent,
     QObject,
-    QPoint,
     QPropertyAnimation,
-    QRect,
     Qt,
-    Signal,
 )
 from PySide6.QtGui import (
     QColor,
     QKeyEvent,
     QKeySequence,
-    QPainter,
-    QPaintEvent,
-    QPixmap,
     QShortcut,
 )
 from PySide6.QtWidgets import (
@@ -34,11 +25,9 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QListWidgetItem,
-    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
-from shiboken6 import isValid
 
 from fleasion.localization import tr
 from fleasion.widgets.text import style_text
@@ -57,7 +46,6 @@ _STREAK_BONUS: Final = 3
 _WORD_START_BONUS: Final = 6
 _LENGTH_PENALTY_EVERY: Final = 12
 _FADE_MS: Final = 140
-_TAB_FADE_MS: Final = 180
 
 # Platform plugins that implement window opacity. The others, Wayland among
 # them, ignore it and log a warning on every animation step
@@ -263,148 +251,6 @@ class CommandPalette(QDialog):
         self.close()
         if isinstance(command, Command):
             command.run()
-
-
-class _TabFade(QWidget):
-    """Fade a complete snapshot of the incoming page over its live contents."""
-
-    finished = Signal(object)
-
-    def __init__(self, tabs: QTabWidget, page: QWidget) -> None:
-        super().__init__(tabs)
-        self.setObjectName('TabContentFade')
-        self._page = page
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
-        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        # Capture through the top-level window, not page.grab(). Glass paints
-        # its backdrop on the window, so a page-only grab retains transparency
-        # and produces a visible jump when the temporary frame disappears
-        window = page.window()
-
-        # A page shown for the first time finishes settling in posted events: its
-        # layout, and the scroll bars its scroll areas show or hide through queued
-        # calls. Capture it settled, or the frame shows bars the page then drops.
-        # Only those two kinds are delivered; a posted repaint would put the live
-        # page on screen for a frame before the fade begins
-        for kind in (QEvent.Type.LayoutRequest, QEvent.Type.MetaCall):
-            QCoreApplication.sendPostedEvents(None, kind)
-
-        frame_rect = QRect(page.mapTo(window, QPoint()), page.size())
-        self._frame: QPixmap = window.grab(frame_rect)
-        self._opacity = 0.0
-        self._finished = False
-        self.setGeometry(QRect(page.mapTo(tabs, QPoint()), page.size()))
-        self._animation = QPropertyAnimation(self, b'opacity', self)
-        self._animation.setDuration(_TAB_FADE_MS)
-        self._animation.setStartValue(0.0)
-        self._animation.setEndValue(1.0)
-        self._animation.setEasingCurve(QEasingCurve.Type.OutCubic)
-        self._animation.finished.connect(self.cancel)
-        page.installEventFilter(self)
-        self._hiding_page = True
-        page.hide()
-        self._hiding_page = False
-        self.show()
-        self.raise_()
-        self._animation.start()
-
-    @override
-    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
-        if (
-            watched is self._page
-            and not self._hiding_page
-            and event.type()
-            in {
-                QEvent.Type.Hide,
-                QEvent.Type.Move,
-                QEvent.Type.Resize,
-            }
-        ):
-            # A cached image no longer matches a moved or resized page
-            self.cancel()
-        return False
-
-    def _get_opacity(self) -> float:
-        return self._opacity
-
-    def _set_opacity(self, value: float) -> None:
-        self._opacity = value
-        self.update()
-
-    opacity = Property(float, _get_opacity, _set_opacity)
-
-    @override
-    def paintEvent(self, _event: QPaintEvent) -> None:
-        painter = QPainter(self)
-
-        # Cross-fade rather than layer: the snapshot already holds the window's
-        # backdrop and rim, and drawing it over them would thicken their
-        # translucent edges until the fade ends. With an opacity, Source mode
-        # blends the snapshot and what lies beneath by that weight
-        painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
-        painter.setOpacity(self._opacity)
-        painter.drawPixmap(0, 0, self._frame)
-        painter.end()
-
-    def cancel(self) -> None:
-        if self._finished:
-            return
-        self._finished = True
-        self._animation.stop()
-        parent = self.parentWidget()
-        if (
-            isValid(self._page)
-            and isinstance(parent, QTabWidget)
-            and parent.currentWidget() is self._page
-        ):
-            self._page.show()
-        self.hide()
-        self.finished.emit(self)
-        self.deleteLater()
-
-
-class _TabTransitionController(QObject):
-    """Cancel in-flight frames on tab and appearance changes."""
-
-    def __init__(self, tabs: QTabWidget) -> None:
-        super().__init__(tabs)
-        self._tabs = tabs
-        self._active: _TabFade | None = None
-        tabs.installEventFilter(self)
-        tabs.currentChanged.connect(self._on_change)
-        ThemeManager.events().changed.connect(self.cancel)
-
-    @override
-    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
-        if watched is self._tabs and event.type() == QEvent.Type.Resize:
-            self.cancel()
-        return False
-
-    def _on_change(self, index: int) -> None:
-        self.cancel()
-        # Keep Glass pages live during navigation instead of grabbing the entire window
-        if glass.theme.active:
-            return
-        page = self._tabs.widget(index)
-        if page is not None and page.isVisible() and page.width() > 0 and page.height() > 0:
-            fade = _TabFade(self._tabs, page)
-            fade.finished.connect(self._on_finished)
-            self._active = fade
-
-    def _on_finished(self, fade: object) -> None:
-        if self._active is fade:
-            self._active = None
-
-    def cancel(self) -> None:
-        if self._active is not None and isValid(self._active):
-            self._active.cancel()
-        self._active = None
-
-
-def fade_tabs(tabs: QTabWidget) -> None:
-    """Fade in each new tab as one complete frame, including item viewports."""
-    _TabTransitionController(tabs)
 
 
 def install(window: QWidget, commands: Callable[[], list[Command]]) -> CommandPalette:

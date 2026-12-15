@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Final
 
 from PySide6.QtCore import QPoint, QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter
-from PySide6.QtWidgets import QStyle, QStyleOptionSlider, QTableView, QTreeView
+from PySide6.QtWidgets import QAbstractItemView, QStyle, QStyleOptionSlider
 
 from .style import RADIUS, glass_colors
 
@@ -34,10 +34,11 @@ def _tint(color: QColor, alpha: float) -> QColor:
     return tinted
 
 
-def _framed_view(widget: QWidget | None) -> QTableView | QTreeView | None:
+def _framed_view(widget: QWidget | None) -> QAbstractItemView | None:
+    # Qt keeps a view's scrollbar in a container widget directly inside the view
     container = widget.parentWidget() if widget is not None else None
     view = container.parentWidget() if container is not None else None
-    return view if isinstance(view, QTableView | QTreeView) and view.frameWidth() else None
+    return view if isinstance(view, QAbstractItemView) and view.frameWidth() else None
 
 
 def scroll_bar_extent(widget: QWidget | None) -> int:

@@ -91,6 +91,8 @@ def test_glass_chrome_restores_registered_window_layout_margins(
     app: QApplication, margins: tuple[int, int, int, int]
 ) -> None:
     window = QDialog()
+    window.setContentsMargins(1, 2, 3, 4)
+    original = window.contentsMargins()
     layout = QVBoxLayout(window)
     layout.setContentsMargins(*margins)
     chrome.register(window)
@@ -99,7 +101,9 @@ def test_glass_chrome_restores_registered_window_layout_margins(
             chrome.apply_chrome(window, enabled=True)
             edge = layout.contentsMargins()
             assert (edge.left(), edge.top(), edge.right(), edge.bottom()) == (0, 0, 0, 0)
+            assert window.contentsMargins() == original + chrome.window_rim_width(window)
             chrome.apply_chrome(window, enabled=False)
+            assert window.contentsMargins() == original
             restored = layout.contentsMargins()
             assert (restored.left(), restored.top(), restored.right(), restored.bottom()) == margins
     finally:

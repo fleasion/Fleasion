@@ -26,9 +26,10 @@ from PySide6.QtWidgets import (
 )
 from shiboken6 import isValid
 
+from .chrome import sync_window_margins, window_framed, window_rim_width
 from .itemview import ComboPopupEffect, ItemViewChrome
 from .layered import LayeredResizeGuard
-from .menus import TOOLTIP_RADIUS
+from .menus import PANEL_RADIUS, TOOLTIP_RADIUS
 from .style import RADIUS, glass_colors
 from .transparency import (
     RECREATING_PLATFORMS,
@@ -49,6 +50,7 @@ if TYPE_CHECKING:
 # collected while the widget lives on. The original attributes are therefore
 # stored on the widget, as bit flags in a dynamic property
 _ORIGINAL_TRANSPARENCY: Final = 'glassOriginalTransparency'
+_ADDED_HOVER: Final = 'glassAddedViewportHover'
 _TRANSLUCENT: Final = 1
 _NO_SYSTEM_BACKGROUND: Final = 2
 
@@ -58,7 +60,7 @@ def paint_glass(
     rect: QRectF,
     radius: float,
     *,
-    rim: bool = False,
+    rim_width: int = 0,
 ) -> None:
     """Paint the opaque interior and clear stale pixels around rounded corners."""
     surface = glass_colors().surface
@@ -75,7 +77,7 @@ def paint_glass(
     path.addRoundedRect(rect, radius, radius)
     painter.fillPath(path, surface)
 
-    if not rim:
+    if not rim_width:
         return
 
     # Rim: a bright top edge fading down the sides
@@ -83,7 +85,7 @@ def paint_glass(
     edge.setColorAt(0.0, QColor(255, 255, 255, 60))
     edge.setColorAt(0.3, QColor(255, 255, 255, 22))
     edge.setColorAt(1.0, QColor(255, 255, 255, 14))
-    painter.setPen(QPen(edge, 1.0))
+    painter.setPen(QPen(edge, rim_width))
     painter.drawPath(path)
 
 
@@ -190,10 +192,15 @@ class GlassWindows(QObject):
                     widget.setMask(original_mask)
         self._original_masks.clear()
 
-        # Combo popups and header decorations
-        for view in self._app.allWidgets():
-            if isValid(view) and isinstance(view.graphicsEffect(), ComboPopupEffect):
-                view.setGraphicsEffect(None)  # pyright: ignore[reportArgumentType]
+        # Item view hover, combo popups and header decorations
+        for widget in self._app.allWidgets():
+            if not isValid(widget):
+                continue
+            if widget.property(_ADDED_HOVER):
+                widget.setAttribute(Qt.WidgetAttribute.WA_Hover, on=False)
+                widget.setProperty(_ADDED_HOVER, None)
+            if isinstance(effect := widget.graphicsEffect(), ComboPopupEffect):
+                effect.detach()
         ItemViewChrome.detach_all(self._app.allWidgets())
 
         # Popup masks. QSS removal does not always undo the masks Qt adds to native popups
@@ -248,11 +255,11 @@ class GlassWindows(QObject):
 
     @staticmethod
     def _mask_radius(widget: QWidget) -> int:
-        if widget.property('glassOwnSurface') or widget.isMaximized():
+        if widget.property('glassOwnSurface'):
             return 0
 
         if _is_window(widget) and widget.property('glassChrome'):
-            return RADIUS
+            return RADIUS if window_framed(widget) else 0
 
         # Menus and combo popups
         if (
@@ -260,7 +267,7 @@ class GlassWindows(QObject):
             and widget.windowFlags() & Qt.WindowType.Popup
             and (isinstance(widget, QMenu) or GlassWindows.is_combo_popup(widget))
         ):
-            return 12
+            return round(PANEL_RADIUS)
 
         if widget.isWindow() and widget.windowType() == Qt.WindowType.ToolTip:
             return round(TOOLTIP_RADIUS)
@@ -313,6 +320,12 @@ class GlassWindows(QObject):
         if not isinstance(widget, QAbstractItemView) or isinstance(widget, QHeaderView):
             return
 
+        # Qt tracks the hovered index and invalidates both rows on the viewport
+        viewport = widget.viewport()
+        if not viewport.testAttribute(Qt.WidgetAttribute.WA_Hover):
+            viewport.setProperty(_ADDED_HOVER, True)  # ruff: ignore[boolean-positional-value-in-call] - Qt API
+            viewport.setAttribute(Qt.WidgetAttribute.WA_Hover)
+
         if self.is_combo_popup(widget.window()) and widget.graphicsEffect() is None:
             widget.setGraphicsEffect(ComboPopupEffect(widget))
         ItemViewChrome.attach(widget)
@@ -342,6 +355,8 @@ class GlassWindows(QObject):
                 return False
             if kind == QEvent.Type.Resize:
                 self._layered.resized(watched)
+            elif kind == QEvent.Type.WindowStateChange:
+                sync_window_margins(watched)
             elif kind == QEvent.Type.Show and self._stylesheets is not None:
                 self._stylesheets.polish(watched)
             self.update_window_shape(watched)
@@ -350,14 +365,15 @@ class GlassWindows(QObject):
             # Native decorations already outline the window, so only the
             # custom chrome draws its own rim
             painter = QPainter(watched)
-            framed = bool(watched.property('glassChrome')) and not watched.isMaximized()
-            rect = QRectF(watched.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+            width = window_rim_width(watched)
             # Most control paints touch neither the rim nor the corners
             dirty = cast('QPaintEvent', event).rect()
-            if framed and watched.rect().adjusted(RADIUS, RADIUS, -RADIUS, -RADIUS).contains(dirty):
+            if width and watched.rect().adjusted(RADIUS, RADIUS, -RADIUS, -RADIUS).contains(dirty):
                 painter.fillRect(dirty, glass_colors().surface)
             else:
-                paint_glass(painter, rect, RADIUS if framed else 0, rim=framed)
+                half = width / 2
+                rect = QRectF(watched.rect()).adjusted(half, half, -half, -half)
+                paint_glass(painter, rect, RADIUS if width else 0, rim_width=width)
             painter.end()
 
         elif kind == QEvent.Type.UpdateRequest:

@@ -1,4 +1,4 @@
-"""Glass headers share the table's outer frame rather than drawing their own."""
+"""Glass item views, row repaints and dashboard frames."""
 
 from __future__ import annotations
 
@@ -14,12 +14,17 @@ from PySide6.QtGui import QImage, QRegion
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QApplication,
+    QComboBox,
     QDialog,
+    QFrame,
     QHeaderView,
     QListView,
+    QListWidget,
+    QScrollArea,
     QScrollBar,
     QStyle,
     QStyleOptionSlider,
+    QTabWidget,
     QTableWidget,
     QTableWidgetItem,
     QTreeWidget,
@@ -28,6 +33,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from fleasion.gui import glass
 from fleasion.gui.theme import ThemeManager
 
 if TYPE_CHECKING:
@@ -169,9 +175,6 @@ def _assert_no_inner_corner_cutout(header: QHeaderView) -> None:
 def _assert_glass_header_clip_matches_view(view: QWidget, child: QWidget) -> None:
     """Only corners that touch the outer rim may be clipped."""
     assert view.graphicsEffect() is None
-    if isinstance(view, QListView):
-        assert child.mask().isEmpty()
-        return
     if child.isHidden():
         return
     mask = child.mask()
@@ -186,19 +189,197 @@ def _assert_glass_header_clip_matches_view(view: QWidget, child: QWidget) -> Non
             assert mask.isEmpty() or mask.contains(point)
 
 
-@pytest.mark.parametrize('tree', [False, True])
-def test_rows_reach_rounded_rim_and_leave_no_trails(app: QApplication, tree: bool) -> None:
+def _live_frame(app: QApplication, window: QWidget) -> QImage:
+    """Read the displayed pixels without forcing a new paint through QWidget.grab()."""
+    if app.platformName() == 'xcb':
+        # X11 can scroll pixels on the server without copying the client image
+        app.sync()
+        return window.screen().grabWindow(window.winId()).toImage()
+    store = window.backingStore()
+    assert store is not None
+    device = store.paintDevice()
+    assert isinstance(device, QImage)
+    return device.copy()
+
+
+def test_combo_popup_rim_is_painted_and_survives_row_repaints(app: QApplication) -> None:
     ThemeManager.apply_theme('Glass')
     window = QDialog()
-    view = QTreeWidget() if tree else QTableWidget(30, 1)
-    if isinstance(view, QTreeWidget):
+    combo = QComboBox()
+    # Enough rows for a scrollbar, as in the language list
+    combo.addItems([f'Option {row}' for row in range(30)])
+    QVBoxLayout(window).addWidget(combo)
+    window.show()
+    assert QTest.qWaitForWindowExposed(window)
+    combo.showPopup()
+    QTest.qWait(50)
+    view = combo.view()
+    popup = view.window()
+    viewport = view.viewport()
+
+    def left_edge() -> list[int]:
+        app.processEvents()
+        QTest.qWait(20)
+        image = _live_frame(app, popup)
+        scale = image.devicePixelRatio()
+        y = round(view.mapTo(popup, view.rect().center()).y() * scale)
+        return [image.pixelColor(x, y).rgba() for x in range(round(3 * scale))]
+
+    try:
+        first = left_edge()
+        # The rim covers the outer pixel; the rows start inside it
+        assert first[0] != first[-1]
+
+        # A row repaint, a hover and a full repaint leave the rim exactly as it was
+        viewport.update(view.visualRect(view.model().index(1, 0)))
+        assert left_edge() == first
+        viewport.update()
+        assert left_edge() == first
+    finally:
+        combo.hidePopup()
+        ThemeManager.apply_theme('Dark')
+        assert viewport.autoFillBackground()
+        window.close()
+        window.deleteLater()
+        app.processEvents()
+
+
+@pytest.mark.parametrize('kind', ['table', 'tree', 'list'])
+def test_dialog_hover_moves_and_clears_without_scrolling(app: QApplication, kind: str) -> None:
+    ThemeManager.apply_theme('Glass')
+    window = QDialog()
+    if kind == 'table':
+        view = QTableWidget(40, 2)
+        view.setSelectionBehavior(view.SelectionBehavior.SelectRows)
+    elif kind == 'tree':
+        view = QTreeWidget()
+        view.setHeaderHidden(True)
+        for row in range(40):
+            QTreeWidgetItem(view, [str(row)])
+    else:
+        view = QListWidget()
+        view.addItems([str(row) for row in range(40)])
+    QVBoxLayout(window).addWidget(view)
+    # Keep synthetic pointer positions on the offscreen display at high DPI
+    window.setGeometry(0, 0, 360, 260)
+    viewport = view.viewport()
+
+    def colors_at(position: QPoint, target: QWidget) -> tuple[int, int]:
+        QTest.mouseMove(target, position)
+        QTest.qWait(20)
+        image = _live_frame(app, window)
+        first = viewport.mapTo(window, one) * image.devicePixelRatio()
+        second = viewport.mapTo(window, two) * image.devicePixelRatio()
+        return image.pixel(first), image.pixel(second)
+
+    try:
+        window.show()
+        assert QTest.qWaitForWindowExposed(window)
+        one = QPoint(60, view.visualRect(view.model().index(1, 0)).center().y())
+        two = QPoint(60, view.visualRect(view.model().index(2, 0)).center().y())
+        initial = colors_at(QPoint(3, 3), window)
+        first_hover = colors_at(one, viewport)
+        second_hover = colors_at(two, viewport)
+        assert first_hover[0] != initial[0] == second_hover[0]
+        assert first_hover[1] == initial[1] != second_hover[1]
+        assert colors_at(QPoint(3, 3), window) == initial
+        assert view.verticalScrollBar().value() == 0
+    finally:
+        window.close()
+        window.deleteLater()
+        app.processEvents()
+
+
+def test_glass_restores_existing_viewport_hover_settings(app: QApplication) -> None:
+    ThemeManager.apply_theme('Dark')
+    window = QDialog()
+    layout = QVBoxLayout(window)
+    table = QTableWidget()
+    tree = QTreeWidget()
+    layout.addWidget(table)
+    layout.addWidget(tree)
+    window.show()
+    app.processEvents()
+    hover = Qt.WidgetAttribute.WA_Hover
+    table.viewport().setAttribute(hover, on=False)
+    tree.viewport().setAttribute(hover)
+    try:
+        ThemeManager.apply_theme('Glass')
+        assert table.viewport().testAttribute(hover)
+        assert tree.viewport().testAttribute(hover)
+        ThemeManager.apply_theme('Dark')
+        assert not table.viewport().testAttribute(hover)
+        assert tree.viewport().testAttribute(hover)
+    finally:
+        window.close()
+        window.deleteLater()
+        app.processEvents()
+
+
+def test_opaque_dashboard_page_preserves_both_window_edges(app: QApplication) -> None:
+    ThemeManager.apply_theme('Glass')
+    window = QDialog()
+    glass.theme.prepare(window)
+    tabs = QTabWidget()
+    tabs.setObjectName('DashboardTabs')
+    QVBoxLayout(window).addWidget(tabs)
+    tabs.addTab(QWidget(), 'Empty')
+    scroll = QScrollArea()
+    scroll.setFrameShape(QFrame.Shape.NoFrame)
+    scroll.setWidgetResizable(True)
+    panel = QWidget()
+    panel.setMinimumHeight(900)
+    scroll.setWidget(panel)
+    ThemeManager.apply_panel_background(panel)
+    tabs.addTab(scroll, 'Modifications')
+    glass.theme.attach(window)
+    window.resize(620, 400)
+    try:
+        window.show()
+        assert QTest.qWaitForWindowExposed(window)
+        original = window.grab().toImage()
+        tabs.setCurrentIndex(1)
+        for offset in (0, 80):
+            scroll.verticalScrollBar().setValue(offset)
+            app.processEvents()
+            painted = window.grab().toImage()
+            for x in (0, painted.width() - 1):
+                y = painted.height() // 2
+                assert painted.pixelColor(x, y) == original.pixelColor(x, y)
+                assert painted.pixelColor(x, y) != painted.pixelColor(painted.width() // 2, y)
+
+        # Windows meeting the screen edges drop the rim and its inset
+        for fill_screen in (window.showMaximized, window.showFullScreen):
+            fill_screen()
+            app.processEvents()
+            assert scroll.width() == window.width()
+            window.showNormal()
+            app.processEvents()
+            assert scroll.width() == tabs.width() < window.width()
+    finally:
+        window.close()
+        window.deleteLater()
+        app.processEvents()
+
+
+@pytest.mark.parametrize('kind', ['table', 'tree', 'list'])
+def test_rows_reach_rounded_rim_and_leave_no_trails(app: QApplication, kind: str) -> None:
+    ThemeManager.apply_theme('Glass')
+    window = QDialog()
+    if kind == 'tree':
+        view = QTreeWidget()
         view.setRootIsDecorated(False)
         for row in range(30):
             QTreeWidgetItem(view, [str(row)])
         selected = view.topLevelItem(2)
         assert selected is not None
         view.setCurrentItem(selected)
+    elif kind == 'list':
+        view = QListWidget()
+        view.addItems([str(row) for row in range(30)])
+        view.setCurrentRow(2)
     else:
+        view = QTableWidget(30, 1)
         view.verticalHeader().hide()
         view.horizontalHeader().setStretchLastSection(True)
         view.selectRow(2)
@@ -230,16 +411,7 @@ def test_rows_reach_rounded_rim_and_leave_no_trails(app: QApplication, tree: boo
             view.verticalScrollBar().setValue(distance)
             app.processEvents()
             app.processEvents()
-            if app.platformName() == 'xcb':
-                # X11 can scroll pixels on the server without copying the client image
-                app.sync()
-                live = window.screen().grabWindow(window.winId()).toImage()
-            else:
-                store = window.backingStore()
-                assert store is not None
-                device = store.paintDevice()
-                assert isinstance(device, QImage)
-                live = device.copy()
+            live = _live_frame(app, window)
             fresh = window.grab().toImage()
             for x in (2, view.width() - 3):
                 for y in range(view.height() - 55, view.height()):
@@ -330,7 +502,7 @@ def test_glass_directly_paints_headerless_and_model_backed_item_views_on_x11(
 
     from PySide6.QtCore import QStringListModel
     from PySide6.QtGui import QStandardItemModel
-    from PySide6.QtWidgets import QListWidget, QTableView, QTreeView
+    from PySide6.QtWidgets import QTableView, QTreeView
 
     ThemeManager.apply_theme('System')
     window = QDialog()
@@ -398,15 +570,10 @@ def test_glass_directly_paints_headerless_and_model_backed_item_views_on_x11(
 
 
 def test_first_glass_tab_visit_shows_live_table_immediately(app: QApplication) -> None:
-    from PySide6.QtWidgets import QTabWidget
-
-    from fleasion.gui import command_palette
-
     ThemeManager.apply_theme('Glass')
     tabs = QTabWidget()
     tabs.addTab(QWidget(), 'First')
     tabs.resize(700, 500)
-    command_palette.fade_tabs(tabs)
     tabs.show()
     app.processEvents()
 
@@ -420,7 +587,6 @@ def test_first_glass_tab_visit_shows_live_table_immediately(app: QApplication) -
     QTest.qWait(50)
     try:
         tabs.setCurrentIndex(1)
-        assert not tabs.findChildren(command_palette._TabFade)  # pyright: ignore[reportPrivateUsage]
         assert table.isVisible()
         assert table.graphicsEffect() is None
         assert table.viewport().autoFillBackground()

@@ -25,7 +25,6 @@ from PySide6.QtWidgets import (
 
 from fleasion.appearance import accent_name
 from fleasion.gui.appearance_controls import AccentSelector
-from fleasion.gui.command_palette import fade_tabs
 from fleasion.gui.glass import chrome
 from fleasion.gui.collapsible_section import CollapsibleSection
 from fleasion.gui.theme import ThemeManager
@@ -133,120 +132,6 @@ def test_merged_glass_navigation_preserves_active_tab(app: QApplication) -> None
         chrome.apply_chrome(window, enabled=False)
         window.close()
         window.deleteLater()
-
-
-def test_tab_transition_fades_complete_frame_without_altering_live_widgets(
-    app: QApplication,
-) -> None:
-    from PySide6.QtWidgets import QTableWidget, QTableWidgetItem, QTreeWidget, QTreeWidgetItem
-
-    from fleasion.gui.command_palette import _TabFade, _TabTransitionController  # pyright: ignore[reportPrivateUsage]
-
-    tabs = QTabWidget()
-    tabs.resize(640, 420)
-    first = QWidget()
-    tabs.addTab(first, 'First')
-    second = QWidget()
-    layout = QVBoxLayout(second)
-    tree = QTreeWidget()
-    tree.setHeaderLabels(['Profile', 'Replacement'])
-    tree.addTopLevelItem(QTreeWidgetItem(['Test profile', 'test_file.webp']))
-    table = QTableWidget(2, 2)
-    table.setItem(0, 0, QTableWidgetItem('Asset 123'))
-    layout.addWidget(tree)
-    layout.addWidget(table)
-    tabs.addTab(second, 'Second')
-    fade_tabs(tabs)
-    tabs.show()
-    app.processEvents()
-    controller = tabs.findChild(_TabTransitionController)
-    assert controller is not None
-    try:
-        tabs.setCurrentIndex(1)
-        overlay = tabs.findChild(_TabFade)
-        assert overlay is not None and overlay.isVisible()
-        assert overlay._frame.width() == second.width()  # pyright: ignore[reportPrivateUsage]
-        assert not overlay._frame.isNull()  # pyright: ignore[reportPrivateUsage]
-        assert second.graphicsEffect() is None
-        assert tree.graphicsEffect() is None
-        assert table.graphicsEffect() is None
-        # The live page stays hidden while its complete captured image fades
-        assert not tree.isVisible() and not table.isVisible()
-
-        # During the transition, the old page is gone; the full new frame fades
-        QTest.qWait(70)
-        assert 0.0 < overlay._opacity < 1.0  # pyright: ignore[reportPrivateUsage]
-        assert second.graphicsEffect() is None
-        QTest.qWait(180)
-        assert controller._active is None or not controller._active.isVisible()  # pyright: ignore[reportPrivateUsage]
-        assert tree.isVisible() and table.isVisible()
-    finally:
-        tabs.close()
-        tabs.deleteLater()
-
-
-def test_tab_transition_survives_rapid_switch_and_theme_change(app: QApplication) -> None:
-    from fleasion.gui.command_palette import _TabFade, _TabTransitionController  # pyright: ignore[reportPrivateUsage]
-
-    tabs = QTabWidget()
-    tabs.resize(520, 300)
-    for name in ('First', 'Second', 'Third'):
-        page = QWidget()
-        inner = QVBoxLayout(page)
-        inner.addWidget(QLabel(f'{name} page text'))
-        tabs.addTab(page, name)
-    fade_tabs(tabs)
-    tabs.show()
-    app.processEvents()
-    try:
-        tabs.setCurrentIndex(1)
-        first_overlay = tabs.findChild(_TabFade)
-        assert first_overlay is not None and first_overlay.isVisible()
-        tabs.setCurrentIndex(2)
-        assert not first_overlay.isVisible()
-        second_overlay = tabs.findChild(_TabTransitionController)
-        assert second_overlay is not None
-        assert second_overlay._active is not None  # pyright: ignore[reportPrivateUsage]
-        ThemeManager.apply_appearance('Glass', 'Dark', 'Ice')
-        assert second_overlay._active is None  # pyright: ignore[reportPrivateUsage]
-        ThemeManager.apply_appearance('Fusion', 'Dark', 'Ice')
-        tabs.setCurrentIndex(0)
-        # Qt's animation driver can fall behind under a loaded full-suite run;
-        # wait for the actual completion instead of assuming 240 ms is enough
-        from time import monotonic
-
-        deadline = monotonic() + 2.0
-        while second_overlay._active is not None and monotonic() < deadline:  # pyright: ignore[reportPrivateUsage]
-            QTest.qWait(20)
-        assert tabs.currentIndex() == 0
-        assert tabs.currentWidget().graphicsEffect() is None
-        assert second_overlay._active is None  # pyright: ignore[reportPrivateUsage]
-    finally:
-        tabs.close()
-        tabs.deleteLater()
-
-
-def test_tab_fade_cancels_on_resize(app: QApplication) -> None:
-    from fleasion.gui.command_palette import _TabTransitionController  # pyright: ignore[reportPrivateUsage]
-
-    tabs = QTabWidget()
-    tabs.resize(480, 300)
-    tabs.addTab(QLabel('First'), 'First')
-    tabs.addTab(QLabel('Second'), 'Second')
-    fade_tabs(tabs)
-    tabs.show()
-    app.processEvents()
-    try:
-        tabs.setCurrentIndex(1)
-        controller = tabs.findChild(_TabTransitionController)
-        assert controller is not None
-        assert controller._active is not None  # pyright: ignore[reportPrivateUsage]
-        tabs.resize(650, 380)
-        app.processEvents()
-        assert controller._active is None  # pyright: ignore[reportPrivateUsage]
-    finally:
-        tabs.close()
-        tabs.deleteLater()
 
 
 @pytest.fixture
@@ -422,7 +307,6 @@ def test_scraper_border_margins_match_replacer_and_follow_style(app: QApplicatio
 def test_glass_tab_switch_keeps_live_page_and_window_background(
     app: QApplication, isolated_config: ConfigManager
 ) -> None:
-    from fleasion.gui.command_palette import _TabFade, _TabTransitionController  # pyright: ignore[reportPrivateUsage]
     from fleasion.gui.replacer_config import ReplacerConfigWindow
 
     ThemeManager.apply_appearance('Glass', 'Dark', 'Ice')
@@ -434,10 +318,6 @@ def test_glass_tab_switch_keeps_live_page_and_window_background(
     try:
         tabs.setTabEnabled(index, True)  # ruff: ignore[boolean-positional-value-in-call]
         tabs.setCurrentIndex(index)
-        transition = tabs.findChild(_TabTransitionController)
-        assert transition is not None
-        assert transition._active is None  # pyright: ignore[reportPrivateUsage]
-        assert not tabs.findChildren(_TabFade)
         assert tabs.currentWidget() is not None and tabs.currentWidget().isVisible()
         window_image = window.grab().toImage()
         color = window_image.pixelColor(window_image.width() // 2, window_image.height() // 2)

@@ -13,7 +13,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 from PySide6.QtWidgets import QApplication
 
 from fleasion.config import manager
-from fleasion.gui import glass, replacer_config
+from fleasion.gui import replacer_config
 from fleasion.gui.conflicts import find_conflicts
 from fleasion.localization import tr
 from fleasion.utils.formats.json_types import JsonValue
@@ -145,54 +145,6 @@ def test_animated_proxy_type_ids_use_shared_matching_constraints() -> None:
 
     assert all(entries.is_animation({'assetTypeId': type_id}) for type_id in ANIMATION_TYPES)
     assert not entries.is_animation({'assetTypeId': 1})
-
-
-def test_dashboard_tab_switches_keep_one_complete_frame_transition(
-    app: QApplication, config: manager.ConfigManager
-) -> None:
-    from PySide6.QtCore import QEvent, QPropertyAnimation
-    from PySide6.QtTest import QTest
-
-    from fleasion.gui.command_palette import _TabFade  # pyright: ignore[reportPrivateUsage]
-
-    window = replacer_config.ReplacerConfigWindow(config)
-    try:
-        tabs = window.tab_widget
-        window.show()
-        app.processEvents()
-        for index in range(tabs.count()):
-            tabs.setTabEnabled(index, True)
-
-        for attempt in range(100):
-            current = attempt % tabs.count()
-            tabs.setCurrentIndex(current)
-            app.processEvents()
-            app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-            for index in range(tabs.count()):
-                page = tabs.widget(index)
-                assert page is not None
-                assert page.graphicsEffect() is None
-            frames = tabs.findChildren(_TabFade)
-            assert len(frames) <= 1
-            if glass.theme.active:
-                assert not frames
-                assert tabs.currentWidget().isVisible()
-            elif attempt > 0:
-                assert len(frames) == 1
-                assert not frames[0]._frame.isNull()  # pyright: ignore[reportPrivateUsage]
-            assert len(tabs.findChildren(QPropertyAnimation)) <= 1
-
-        QTest.qWait(250)
-        for index in range(tabs.count()):
-            page = tabs.widget(index)
-            assert page is not None
-            assert page.graphicsEffect() is None
-        app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-        assert not tabs.findChildren(_TabFade)
-    finally:
-        window.close()
-        window.deleteLater()
-        app.processEvents()
 
 
 def test_many_unrelated_asset_ids_do_not_create_spurious_conflicts(

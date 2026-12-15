@@ -38,6 +38,7 @@ from .transparency import enable_transparency
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from PySide6.QtCore import QMargins
     from PySide6.QtGui import QPaintEvent, QWindow
 
 
@@ -54,8 +55,8 @@ _GLYPH_SIZE: Final = 14
 # How far in from the window edge a press starts a resize
 _RESIZE_MARGIN: Final = 6
 
-# The title bar sits flush against the window edges
-_CHROME_MARGINS: Final = (0, 0, 0, 0)
+# The rim painted around a framed window
+_RIM_WIDTH: Final = 1
 
 
 def _window_handle(window: QWidget) -> QWindow | None:
@@ -400,9 +401,9 @@ class EdgeResizer(QObject):
         if kind == QEvent.Type.Polish:
             self._track(watched)
 
-        # Maximized windows have no edges to drag; the pointer left or the window went away
+        # The window has no edges to drag, the pointer left, or the window went away
         if (
-            self._window.isMaximized()
+            _fills_screen(self._window)
             or (kind == QEvent.Type.Leave and watched is self._cursor_widget)
             or (
                 kind in {QEvent.Type.Hide, QEvent.Type.WindowDeactivate} and watched is self._window
@@ -440,7 +441,8 @@ class EdgeResizer(QObject):
 class _Chrome:
     title_bar: GlassTitleBar
     resizer: EdgeResizer
-    original_margins: tuple[int, int, int, int]
+    layout_margins: QMargins
+    window_margins: QMargins
 
 
 # Windows wearing the glass chrome, and windows allowed to wear it
@@ -473,6 +475,27 @@ def _layout(window: QWidget) -> QBoxLayout | None:
     return layout if isinstance(layout, QBoxLayout) else None
 
 
+def _fills_screen(window: QWidget) -> bool:
+    # These windows meet the screen edges, leaving no rim, corners or edges to drag
+    return window.isMaximized() or window.isFullScreen()
+
+
+def window_framed(window: QWidget) -> bool:
+    """Whether a window wears the Glass chrome with its rounded, rimmed edge showing."""
+    return bool(window.property('glassChrome')) and not _fills_screen(window)
+
+
+def window_rim_width(window: QWidget) -> int:
+    """Return the space occupied by the painted window frame in logical pixels."""
+    return _RIM_WIDTH if window_framed(window) else 0
+
+
+def sync_window_margins(window: QWidget) -> None:
+    # The frame belongs to the window, outside the layout shared by its children
+    if (chrome := _installed.get(window)) is not None:
+        window.setContentsMargins(chrome.window_margins + window_rim_width(window))
+
+
 def sync_dashboard_tabs(window: QWidget) -> None:
     chrome = _installed.get(window)
     if chrome is not None and isValid(chrome.title_bar):
@@ -502,11 +525,14 @@ def apply_chrome(window: QWidget, *, enabled: bool) -> None:
 
     # Install the title bar and resizer above the window's own content
     if enabled and chrome is None and layout is not None:
-        margins = layout.contentsMargins()
-        original_margins = (margins.left(), margins.top(), margins.right(), margins.bottom())
-        chrome = _Chrome(GlassTitleBar(window), EdgeResizer(window), original_margins)
+        chrome = _Chrome(
+            GlassTitleBar(window),
+            EdgeResizer(window),
+            layout.contentsMargins(),
+            window.contentsMargins(),
+        )
         layout.insertWidget(0, chrome.title_bar)
-        layout.setContentsMargins(*_CHROME_MARGINS)
+        layout.setContentsMargins(0, 0, 0, 0)
         _installed[window] = chrome
 
     # Remove them again and put the layout back as it was
@@ -515,7 +541,8 @@ def apply_chrome(window: QWidget, *, enabled: bool) -> None:
         chrome.title_bar.hide()
         if layout is not None:
             layout.removeWidget(chrome.title_bar)
-            layout.setContentsMargins(*chrome.original_margins)
+            layout.setContentsMargins(chrome.layout_margins)
+        window.setContentsMargins(chrome.window_margins)
 
         chrome.title_bar.deleteLater()
         chrome.resizer.detach()
@@ -523,6 +550,8 @@ def apply_chrome(window: QWidget, *, enabled: bool) -> None:
         del _installed[window]
 
     window.setProperty('glassChrome', enabled)
+    if enabled:
+        sync_window_margins(window)
 
     # Changing window flags hides the window, so show it again if it was visible
     frameless = bool(window.windowFlags() & Qt.WindowType.FramelessWindowHint)

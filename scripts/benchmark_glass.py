@@ -19,7 +19,7 @@ from PySide6.QtWidgets import QApplication, QMainWindow, QScrollArea, QTabWidget
 
 from fleasion.appearance import STYLES
 from fleasion.config import manager
-from fleasion.gui import command_palette, glass
+from fleasion.gui import glass
 from fleasion.gui.proxy_tab import ProxyTrafficTab
 from fleasion.gui.settings_tab import SettingsTab
 from fleasion.gui.theme import ThemeManager
@@ -152,7 +152,6 @@ def benchmark(config: manager.ConfigManager, iterations: int) -> None:
     tabs = QTabWidget()
     tabs.addTab(settings, 'Settings')
     tabs.addTab(traffic, 'Traffic')
-    command_palette.fade_tabs(tabs)
     show(window, tabs)
     measure('Tab switch', iterations, PaintCounter(tabs), lambda i: tabs.setCurrentIndex(1 - i % 2))
     window.close()

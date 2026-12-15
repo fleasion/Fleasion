@@ -39,8 +39,11 @@ def _restore_owned_entry(backup: Path, executable: str) -> None:
     saved: dict[str, str] = json.loads(backup.read_text(encoding='utf-8'))
     original = saved['whitelist']
     before = _entries(original)
+    # The entry predates Fleasion's change or was never written by it, so there is nothing to undo
     if _APP in before or _entries(saved['whitelist_applied']) != [*before, _APP]:
+        backup.unlink(missing_ok=True)
         return
+
     current = _entries(dconf('read', _KEY))
     if _APP in current:
         current.remove(_APP)

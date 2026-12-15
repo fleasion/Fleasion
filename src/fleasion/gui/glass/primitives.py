@@ -14,7 +14,6 @@ from PySide6.QtWidgets import (
     QStyle,
     QStyleFactory,
     QStyleOptionComboBox,
-    QTableView,
     QToolButton,
     QTreeView,
 )
@@ -60,7 +59,7 @@ from .views import (
     paint_item_panel,
     paint_item_row,
     paint_plain_item,
-    paint_table_frame,
+    paint_view_frame,
 )
 
 if TYPE_CHECKING:
@@ -253,17 +252,10 @@ class GlassPresentation:
             case _PE.PE_FrameMenu if isinstance(widget, QMenu):
                 # The panel draws its own rim
                 pass
-            case _PE.PE_Frame if isinstance(widget, QTableView | QTreeView):
-                paint_table_frame(painter, option, widget)
             case _PE.PE_Frame if isinstance(widget, QAbstractItemView) and not isinstance(
                 widget, QHeaderView
             ):
-                if widget.frameWidth():
-                    painter.save()
-                    painter.setPen(_tint(glass_colors().ink, 0.14))
-                    painter.setBrush(Qt.BrushStyle.NoBrush)
-                    painter.drawRect(option.rect.adjusted(0, 0, -1, -1))
-                    painter.restore()
+                paint_view_frame(painter, option, widget)
             case _PE.PE_PanelItemViewItem:
                 drawn = paint_item_panel(painter, option, widget)
             case _PE.PE_PanelItemViewRow:

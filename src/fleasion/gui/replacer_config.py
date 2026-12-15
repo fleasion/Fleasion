@@ -994,7 +994,6 @@ class ReplacerConfigWindow(QDialog):
         escape_shortcut.activated.connect(self.close)
 
         self._command_palette = command_palette.install(self, self._palette_commands)
-        command_palette.fade_tabs(self.tab_widget)
         glass.theme.configure(self.config_manager)
         glass.theme.attach(self)
         ThemeManager.events().changed.connect(self._update_page_margins)

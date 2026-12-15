@@ -57,6 +57,8 @@ class GlassTheme:
     def __init__(self) -> None:
         self._filter: GlassWindows | None = None
         self._stylesheets = ControlStyles()
+        # Built on first use, once a QApplication can host its Fusion style
+        self._presentation: GlassPresentation | None = None
 
     @property
     def active(self) -> bool:
@@ -85,7 +87,9 @@ class GlassTheme:
 
         ThemeManager.ensure_widget_style(app, 'Fusion')
         app.setPalette(palette(state.settings, base_palette=base_palette))
-        LayoutStyle.presentation = GlassPresentation()
+        if self._presentation is None:
+            self._presentation = GlassPresentation()
+        LayoutStyle.presentation = self._presentation
 
         # Popups that already exist, with the masks and attributes to restore later
         original_popups = (

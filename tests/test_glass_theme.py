@@ -87,20 +87,29 @@ def test_legacy_blur_restores_an_unset_key(tmp_path: Path, monkeypatch: pytest.M
     assert not backup.exists()
 
 
-def test_legacy_blur_leaves_preexisting_entry_alone(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ('original', 'applied'),
+    [
+        # The user listed Fleasion themselves
+        ("['fleasion']", "['fleasion']"),
+        # The backup does not describe a write Glass made
+        ("['Firefox']", "['Other', 'fleasion']"),
+    ],
+)
+def test_legacy_blur_leaves_unowned_entry_alone_and_drops_backup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, original: str, applied: str
 ) -> None:
     backup = tmp_path / 'backup.json'
-    backup.write_text(
-        json.dumps({'whitelist': "['fleasion']", 'whitelist_applied': "['fleasion']"})
-    )
+    backup.write_text(json.dumps({'whitelist': original, 'whitelist_applied': applied}))
 
     def unexpected(*args: object, **kwargs: object) -> None:
         pytest.fail('No dconf command should run without proof that Glass added the entry')
 
     monkeypatch.setattr(legacy_blur.subprocess, 'run', unexpected)
     legacy_blur._restore(backup, 'dconf')  # pyright: ignore[reportPrivateUsage]
-    assert backup.exists()
+
+    # Nothing is left to undo, so later launches skip the check
+    assert not backup.exists()
 
 
 def test_legacy_blur_keeps_backup_on_failure(

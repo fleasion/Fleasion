@@ -956,7 +956,15 @@ class ProxyTrafficTab(QWidget):
         seen_ids: set[int] = set()
         if incremental:
             previous_ids = sorted(old_entries, reverse=descending) if by_id else None
-            for row in range(table.rowCount()):
+
+            # The derived order trusts the table to still match the last render.
+            # Its ends are cheap to check and catch a table changed elsewhere
+            if previous_ids and (
+                self._row_entry_id(0) != previous_ids[0]
+                or self._row_entry_id(len(previous_ids) - 1) != previous_ids[-1]
+            ):
+                incremental = False
+            for row in range(table.rowCount() if incremental else 0):
                 entry_id = (
                     previous_ids[row] if previous_ids is not None else self._row_entry_id(row)
                 )

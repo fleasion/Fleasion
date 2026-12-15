@@ -19,7 +19,7 @@ from .style import RADIUS, glass_colors
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from PySide6.QtWidgets import QStyleOption, QWidget
+    from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QStyleOption, QWidget
 
 
 _SE = QStyle.SubElement
@@ -38,6 +38,9 @@ _HEADER_PADDING: Final = 4
 _HEADER_FILL: Final = 0.045
 _HEADER_RULE: Final = 0.10
 
+# The view's own outline, a little stronger than the header rule inside it
+_FRAME: Final = 0.14
+
 
 def _tint(color: QColor, alpha: float) -> QColor:
     tinted = QColor(color)
@@ -53,14 +56,26 @@ def header_rule_color() -> QColor:
     return _tint(glass_colors().ink, _HEADER_RULE)
 
 
+def frame_color() -> QColor:
+    """The hairline outlining an item view."""
+    return _tint(glass_colors().ink, _FRAME)
+
+
 #
 # Surfaces
 #
 
 
-def paint_table_frame(
-    painter: QPainter, option: QStyleOption, view: QTableView | QTreeView
-) -> None:
+def column_header(view: QAbstractItemView) -> QHeaderView | None:
+    """The header above a table's or tree's columns; other views have none."""
+    if isinstance(view, QTableView):
+        return view.horizontalHeader()
+    if isinstance(view, QTreeView):
+        return view.header()
+    return None
+
+
+def paint_view_frame(painter: QPainter, option: QStyleOption, view: QAbstractItemView) -> None:
     """Round the frame outside the opaque viewport so Qt can still scroll by copying pixels."""
     if not view.frameWidth():
         return
@@ -72,8 +87,8 @@ def paint_table_frame(
     painter.fillPath(outline, option.palette.button())
 
     # Continue the column header across the top corners and down to its rule
-    header = view.horizontalHeader() if isinstance(view, QTableView) else view.header()
-    if header.isVisibleTo(view):
+    header = column_header(view)
+    if header is not None and header.isVisibleTo(view):
         strip = QRect(option.rect)
         strip.setBottom(header.geometry().bottom())
         painter.save()
@@ -83,7 +98,7 @@ def paint_table_frame(
         painter.fillRect(strip.left(), strip.bottom(), strip.width(), 1, header_rule_color())
         painter.restore()
 
-    painter.strokePath(outline, QPen(_tint(glass_colors().ink, 0.14), 1))
+    painter.strokePath(outline, QPen(frame_color(), 1))
     painter.restore()
 
 
