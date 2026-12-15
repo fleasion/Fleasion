@@ -95,6 +95,7 @@ from PySide6.QtWidgets import (
 )
 lazy import requests
 
+from fleasion.gui.page_margins import PageMargins
 from fleasion.localization import tr, tr_count, translation_values
 from fleasion.modifications.fflag_profiles import FastFlagProfileManager
 from fleasion.modifications.fflag_static import (
@@ -139,7 +140,7 @@ from fleasion.utils.roblox.fflag_resolution import (
 )
 from fleasion.utils.threading import run_in_thread
 from fleasion.widgets.no_wheel import DropdownComboBox, NoWheelSlider, NoWheelSpinBox
-from fleasion.widgets.spacing import GAP, PANEL_MARGINS, PANEL_PADDING
+from fleasion.widgets.spacing import GAP, PANEL_PADDING, panel_page_margins
 from fleasion.widgets.tab_footer import TabFooter
 from fleasion.widgets.text import style_text
 lazy from fleasion.gui import linux_hotkeys, windows_hotkeys
@@ -5311,7 +5312,7 @@ class ModificationsTab(QWidget):
         self._mod_container = container
         self._container_layout = QVBoxLayout(container)
         self._container_layout.setSpacing(PANEL_PADDING)
-        self._container_layout.setContentsMargins(*PANEL_MARGINS)
+        PageMargins(self._container_layout, panel_page_margins)
         scroll.setWidget(container)
         outer.addWidget(scroll)
         self._update_container_bg()

@@ -35,10 +35,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from fleasion.gui.page_margins import PageMargins
 from fleasion.localization import tr
 from fleasion.proxy.types import AutoReplaceType, Direction, InterceptAction, RuleDirection
 from fleasion.utils.paths import PROXY_TRAFFIC_FILE
-from fleasion.widgets.spacing import GAP, PANEL_MARGINS
+from fleasion.widgets.spacing import GAP, panel_page_margins
 from fleasion.widgets.tab_footer import TabFooter
 from fleasion.widgets.table_items import NumericSortItem
 from fleasion.widgets.text import style_text
@@ -677,7 +678,7 @@ class ProxyTrafficTab(QWidget):
         self.ui.verticalLayout_3.setSpacing(0)
         content = QWidget()
         content_layout = QVBoxLayout(content)
-        content_layout.setContentsMargins(*PANEL_MARGINS)
+        PageMargins(content_layout, panel_page_margins)
         content_layout.setSpacing(GAP)
         while self.ui.verticalLayout_3.count():
             item = self.ui.verticalLayout_3.takeAt(0)

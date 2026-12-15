@@ -33,6 +33,7 @@ from fleasion.app.roblox_launch import arm_windows_gdk_env_proxy_when_ready
 from fleasion.appearance import STYLES
 from fleasion.config.types import ProxyMode, UpstreamMode
 from fleasion.gui.appearance_controls import AccentSelector, ThemeSelector, choice_label
+from fleasion.gui.page_margins import PageMargins
 from fleasion.gui.theme import ThemeManager
 from fleasion.localization import available_languages, get_language, tr
 from fleasion.utils import CONFIG_DIR, get_roblox_player_exe_path, log_buffer, run_in_thread
@@ -47,7 +48,7 @@ from fleasion.utils.roblox.auth import (
     validate_roblosecurity_for_import,
 )
 from fleasion.widgets.no_wheel import DropdownComboBox, NoWheelSpinBox
-from fleasion.widgets.spacing import PANEL_MARGINS, PANEL_PADDING
+from fleasion.widgets.spacing import PANEL_PADDING, panel_page_margins
 from fleasion.widgets.tab_footer import TabFooter
 from fleasion.widgets.text import style_text
 lazy from fleasion.utils.linux import client_registry as linux_clients, desktop as platform_linux
@@ -193,7 +194,7 @@ class SettingsTab(QWidget):
         self._settings_container = container
         self._container_layout = QVBoxLayout(container)
         self._container_layout.setSpacing(PANEL_PADDING)
-        self._container_layout.setContentsMargins(*PANEL_MARGINS)
+        PageMargins(self._container_layout, panel_page_margins)
         self._update_container_bg()
         scroll.setWidget(container)
         outer.addWidget(scroll)

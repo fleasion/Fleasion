@@ -48,11 +48,11 @@ type WindowButton = Literal['min', 'max', 'close']
 # 8px radius it keeps their corners concentric with the window's
 EDGE_GAP: Final = RADIUS - 8
 
-# Tabs and window controls share one height and centre line. The bar keeps the
-# gap above them only: the page below already insets its content from the tabs
-# as far as from the window's sides
+# Tabs and window controls share one height and centre line, with the same gap
+# below them as above. Pages start right under it, so scrolled content stops
+# that far short of the tabs
 _CONTROL_HEIGHT: Final = 28
-_TITLE_BAR_HEIGHT: Final = EDGE_GAP + _CONTROL_HEIGHT
+_TITLE_BAR_HEIGHT: Final = _CONTROL_HEIGHT + 2 * EDGE_GAP
 _ICON_SIZE: Final = QSize(20, 20)
 
 # Window controls: a rounded button holding a glyph drawn on a 16px grid at 14px
@@ -172,7 +172,7 @@ class GlassTitleBar(QWidget):
         self.setFixedHeight(_TITLE_BAR_HEIGHT)
 
         row = QHBoxLayout(self)
-        row.setContentsMargins(EDGE_GAP, EDGE_GAP, EDGE_GAP, 0)
+        row.setContentsMargins(EDGE_GAP, EDGE_GAP, EDGE_GAP, EDGE_GAP)
         row.setSpacing(6)
 
         # The dashboard shows its tabs in the title bar; other windows show icon and title

@@ -304,6 +304,43 @@ def test_scraper_border_margins_match_replacer_and_follow_style(app: QApplicatio
         scraper.deleteLater()
 
 
+def test_page_margins_live_with_their_layout_and_follow_style(app: QApplication) -> None:
+    import gc
+    import weakref
+
+    from fleasion.gui.page_margins import PageMargins
+    from fleasion.widgets.spacing import panel_page_margins
+
+    def build() -> tuple[QWidget, weakref.ref[PageMargins]]:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        return page, weakref.ref(PageMargins(layout, panel_page_margins))
+
+    # Only the page is kept: the layout must hold the helper alive
+    ThemeManager.apply_appearance('Fusion', 'Dark', 'Ice')
+    page, helper = build()
+    gc.collect()
+    try:
+        assert helper() is not None
+        layout = page.layout()
+        assert layout is not None
+        assert layout.getContentsMargins() == panel_page_margins(glass=False)
+        ThemeManager.apply_appearance('Glass', 'Dark', 'Ice')
+        assert layout.getContentsMargins() == panel_page_margins(glass=True)
+        ThemeManager.apply_appearance('Fusion', 'Dark', 'Ice')
+        assert layout.getContentsMargins() == panel_page_margins(glass=False)
+    finally:
+        page.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        del page
+
+    # It goes with the page, and later style changes leave it alone
+    gc.collect()
+    assert helper() is None
+    ThemeManager.apply_appearance('Glass', 'Dark', 'Ice')
+    ThemeManager.apply_appearance('Fusion', 'Dark', 'Ice')
+
+
 def test_glass_tab_switch_keeps_live_page_and_window_background(
     app: QApplication, isolated_config: ConfigManager
 ) -> None:

@@ -36,6 +36,7 @@ from PySide6.QtWidgets import (
 )
 lazy import requests
 
+from fleasion.gui.page_margins import PageMargins
 from fleasion.localization import tr, tr_count
 from fleasion.utils.desktop import is_roblox_running, launch_as_standard_user
 from fleasion.utils.formats.json_types import require_object_dict
@@ -46,7 +47,7 @@ from fleasion.utils.roblox.auth import (
     wait_for_roblosecurity as _wait_for_roblosecurity,
 )
 from fleasion.widgets.card import Card
-from fleasion.widgets.spacing import CONTROL_HEIGHT, GAP, PANEL_MARGINS
+from fleasion.widgets.spacing import CONTROL_HEIGHT, GAP, PANEL_MARGINS, panel_page_margins
 from fleasion.widgets.tab_footer import TabFooter
 from fleasion.widgets.text import style_text
 lazy from fleasion.gui.delete_cache import ClearCacheButton
@@ -849,7 +850,7 @@ class SubplaceJoinerTab(QWidget):
 
         content = QWidget()
         content_layout = QVBoxLayout(content)
-        content_layout.setContentsMargins(*PANEL_MARGINS)
+        PageMargins(content_layout, panel_page_margins)
         content_layout.setSpacing(GAP)
         root.addWidget(content, 1)
 

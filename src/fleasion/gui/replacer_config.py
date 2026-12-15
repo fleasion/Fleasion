@@ -85,6 +85,7 @@ from fleasion.config.rules import is_group_rule, is_profile_rule, is_rule_entry 
 from fleasion.config.types import ProxyMode
 from fleasion.gui.appearance_controls import choice_label
 from fleasion.gui.cache_viewer.tab import CacheViewerTab
+from fleasion.gui.page_margins import PageMargins
 from fleasion.localization import tr, tr_count
 from fleasion.utils import format_count, log_buffer, open_folder
 from fleasion.utils.formats.json_types import as_object_list, require_json_value
@@ -996,10 +997,8 @@ class ReplacerConfigWindow(QDialog):
         self._command_palette = command_palette.install(self, self._palette_commands)
         glass.theme.configure(self.config_manager)
         glass.theme.attach(self)
-        ThemeManager.events().changed.connect(self._update_page_margins)
         self._popup_theme_style = glass.theme.active
         ThemeManager.events().changed.connect(self._reset_popup_widgets_after_style_change)
-        self._update_page_margins()
 
     def _reset_popup_widgets_after_style_change(self) -> None:
         """Replace cached widget-action popups when their owning Qt theme changes."""
@@ -1043,11 +1042,6 @@ class ReplacerConfigWindow(QDialog):
             dialog_popup.close()
             dialog_popup.deleteLater()
             self._dialog_asset_types_popup_last_closed = 0.0
-
-    def _update_page_margins(self) -> None:
-        self._replacer_content_layout.setContentsMargins(
-            *page_content_margins(glass=glass.theme.active)
-        )
 
     def _install_tab(self, name: str, widget: QWidget, *, enabled: bool = True) -> None:
         page = self._tab_pages[name]
@@ -1287,7 +1281,7 @@ class ReplacerConfigWindow(QDialog):
         content = QWidget()
         content_layout = QVBoxLayout(content)
         self._replacer_content_layout = content_layout
-        content_layout.setContentsMargins(*page_content_margins(glass=glass.theme.active))
+        PageMargins(content_layout, page_content_margins)
         content_layout.setSpacing(GAP)
         replacer_layout.addWidget(content, 1)
 

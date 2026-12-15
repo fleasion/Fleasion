@@ -39,6 +39,7 @@ from PySide6.QtWidgets import (
 )
 lazy import requests as _requests
 
+from fleasion.gui.page_margins import PageMargins
 from fleasion.localization import tr, tr_count
 from fleasion.utils import desktop as _platform_windows
 from fleasion.utils.formats.json_types import require_object_dict
@@ -55,7 +56,7 @@ from fleasion.utils.roblox.auth import (
 )
 from fleasion.utils.roblox.client_ticket import get_auth_ticket as _request_client_auth_ticket
 from fleasion.utils.security.secure_tokens import decrypt_token, encrypt_token
-from fleasion.widgets.spacing import PANEL_MARGINS, PANEL_PADDING
+from fleasion.widgets.spacing import PANEL_PADDING, panel_page_margins
 from fleasion.widgets.tab_footer import TabFooter
 from fleasion.widgets.text import style_text
 lazy from fleasion.gui.delete_cache import ClearCacheButton
@@ -1155,7 +1156,7 @@ class RandoStuffTab(QWidget):
         container.setObjectName('_FleasionMiscContainer')
         self._misc_container = container
         root = QVBoxLayout(container)
-        root.setContentsMargins(*PANEL_MARGINS)
+        PageMargins(root, panel_page_margins)
         root.setSpacing(PANEL_PADDING)
         scroll.setWidget(container)
         outer.addWidget(scroll)

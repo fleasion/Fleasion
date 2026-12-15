@@ -79,6 +79,7 @@ from fleasion.cache.workers import (
     TypeProbeResult,
     TypeProbeWorker,
 )
+from fleasion.gui.page_margins import PageMargins
 from fleasion.localization import tr, tr_count
 from fleasion.utils import format_count, log_buffer, open_folder
 from fleasion.utils.formats.json_types import JsonValue
@@ -90,9 +91,7 @@ from fleasion.widgets.spacing import GAP, page_content_margins
 from fleasion.widgets.tab_footer import TabFooter
 from fleasion.widgets.table_items import NumericSortItem
 from fleasion.widgets.type_filter_popup import CategoryFilterPopup
-lazy from fleasion.gui import glass
 lazy from fleasion.gui.delete_cache import ClearCacheButton
-lazy from fleasion.gui.theme import ThemeManager
 lazy from fleasion.utils.roblox import web
 lazy from libfleasion import animation
 
@@ -159,7 +158,6 @@ class CacheViewerTab(QWidget):
         self._ui_ready = False
         self._page_content_layout: QVBoxLayout | None = None
 
-        ThemeManager.events().changed.connect(self._update_page_margins)
         self._initial_population = True
         self.initial_population_ready = False
         self._table_population = GuiWork(self)
@@ -558,14 +556,6 @@ class CacheViewerTab(QWidget):
         if self._ui_ready and not self.preview_panel.isHidden():
             self._auto_snap_splitter()
 
-    def _update_page_margins(self) -> None:
-        if self._page_content_layout is None:
-            return
-
-        self._page_content_layout.setContentsMargins(
-            *page_content_margins(glass=glass.theme.active)
-        )
-
     def _build_ui(self) -> Generator[None]:
         """Setup the UI."""
         layout = QVBoxLayout(self)
@@ -575,7 +565,7 @@ class CacheViewerTab(QWidget):
         content = QWidget()
         content_layout = QVBoxLayout(content)
         self._page_content_layout = content_layout
-        self._update_page_margins()
+        PageMargins(content_layout, page_content_margins)
         content_layout.setSpacing(GAP)
         layout.addWidget(content, 1)
 
