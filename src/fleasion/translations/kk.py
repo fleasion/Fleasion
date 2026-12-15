@@ -1197,7 +1197,6 @@ KAZAKH: dict[str, str] = {
     'ui.cache.cache_viewer.url': 'URL',
     'ui.cache.cache_viewer.value_filters': '{value0} сүзгі...',
     'ui.cache.cache_viewer.value_value_value': '{value0}  |  {value1}:{value2}',
-    'ui.cache.font_viewer.24_pt': '24 pt',
     'ui.cache.font_viewer.b_family_b_value': '<b>Тобы:</b> {value0}',
     'ui.cache.font_viewer.common_samples': 'Жиі қолданылатын үлгілер',
     'ui.cache.font_viewer.font_could_not_be_loaded_for_preview': '⚠ Қаріпті алдын ала қарау үшін жүктеу мүмкін болмады',

@@ -1197,7 +1197,6 @@ CHINESE: dict[str, str] = {
     'ui.cache.cache_viewer.url': 'URL',
     'ui.cache.cache_viewer.value_filters': '{value0} 个筛选器...',
     'ui.cache.cache_viewer.value_value_value': '{value0}  |  {value1}:{value2}',
-    'ui.cache.font_viewer.24_pt': '24 pt',
     'ui.cache.font_viewer.b_family_b_value': '<b>字体族：</b> {value0}',
     'ui.cache.font_viewer.common_samples': '常用示例',
     'ui.cache.font_viewer.font_could_not_be_loaded_for_preview': '⚠ 无法加载字体进行预览',

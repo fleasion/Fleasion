@@ -2,13 +2,13 @@
 
 import tempfile
 from pathlib import Path
+from typing import Final
 
 from PySide6.QtGui import QFont, QFontDatabase
 from PySide6.QtWidgets import (
     QGroupBox,
     QHBoxLayout,
     QLabel,
-    QScrollArea,
     QSlider,
     QTextEdit,
     QVBoxLayout,
@@ -20,6 +20,12 @@ from fleasion.utils import log_buffer
 from fleasion.widgets.jump_slider import JumpSlider
 from fleasion.widgets.spacing import GAP, PANEL_MARGINS
 from fleasion.widgets.text import style_text
+
+DEFAULT_SIZE: Final = 20
+"""The point size the preview text starts at."""
+
+SIZE_TICK: Final = 4
+"""Points between the size slider's ticks, so both ends and the default sit on one."""
 
 
 class FontViewerWidget(QWidget):
@@ -105,21 +111,23 @@ class FontViewerWidget(QWidget):
 
         self.size_slider = JumpSlider()
         self.size_slider.setRange(8, 72)
-        self.size_slider.setValue(24)
+        self.size_slider.setValue(DEFAULT_SIZE)
         self.size_slider.setTickPosition(QSlider.TickPosition.TicksBelow)
-        self.size_slider.setTickInterval(8)
+        self.size_slider.setTickInterval(SIZE_TICK)
         self.size_slider.valueChanged.connect(self._update_preview)
         size_layout.addWidget(self.size_slider)
 
-        self.size_label = QLabel(tr('ui.cache.font_viewer.24_pt'))
+        self.size_label = QLabel(tr('ui.cache.font_viewer.value_pt', value0=DEFAULT_SIZE))
         self.size_label.setFixedWidth(50)
         size_layout.addWidget(self.size_label)
 
         layout.addLayout(size_layout)
 
-        # Preview text editor
+        # Preview text editor; the editor is its own frame, so the group is only its title
         preview_group = QGroupBox(tr('ui.cache.font_viewer.preview'))
+        preview_group.setFlat(True)
         preview_layout = QVBoxLayout()
+        preview_layout.setContentsMargins(0, 0, 0, 0)
 
         self.preview_text = QTextEdit()
         self.preview_text.setPlainText(
@@ -139,18 +147,10 @@ class FontViewerWidget(QWidget):
         preview_group.setLayout(preview_layout)
         layout.addWidget(preview_group)
 
-        # Sample text section
+        # Sample text section; the page scrolls, so the samples need no scroller of their own
         samples_group = QGroupBox(tr('ui.cache.font_viewer.common_samples'))
         samples_layout = QVBoxLayout()
-
-        # Create a scrollable area for samples
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-
-        samples_container = QWidget()
-        samples_container_layout = QVBoxLayout()
-        samples_container_layout.setContentsMargins(0, 0, 0, 0)
-        samples_container_layout.setSpacing(4)
+        samples_layout.setSpacing(4)
 
         samples = [
             tr('font_viewer.sample.lowercase'),
@@ -169,13 +169,8 @@ class FontViewerWidget(QWidget):
                 sample_font.setPointSize(14)
                 sample_label.setFont(sample_font)
             sample_label.setWordWrap(True)
-            samples_container_layout.addWidget(sample_label)
+            samples_layout.addWidget(sample_label)
 
-        samples_container_layout.addStretch()
-        samples_container.setLayout(samples_container_layout)
-        scroll.setWidget(samples_container)
-
-        samples_layout.addWidget(scroll)
         samples_group.setLayout(samples_layout)
         layout.addWidget(samples_group)
 

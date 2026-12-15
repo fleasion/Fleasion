@@ -17,6 +17,7 @@ from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QFontDatabase, QImage, QKeyEvent, QPalette, QPixmap, QResizeEvent
 from PySide6.QtWidgets import (
     QApplication,
+    QFrame,
     QLabel,
     QLineEdit,
     QPlainTextEdit,
@@ -154,7 +155,10 @@ class PreviewPanel(QWidget):
         audio_box.setLayout(self._audio_holder)
         self._audio_page = _centered(audio_box)
         self._audio_player: AudioPlayerWidget | None = None
+
+        # The font viewer's group boxes are its frames, so its page draws none
         self._font_page = QScrollArea()
+        self._font_page.setFrameShape(QFrame.Shape.NoFrame)
         self._font_page.setWidgetResizable(True)
 
         self.texture_pack = TexturePackPage(self._jobs)

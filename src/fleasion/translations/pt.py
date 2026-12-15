@@ -1197,7 +1197,6 @@ PORTUGUESE: dict[str, str] = {
     'ui.cache.cache_viewer.url': 'URL',
     'ui.cache.cache_viewer.value_filters': '{value0} filtros...',
     'ui.cache.cache_viewer.value_value_value': '{value0}  |  {value1}:{value2}',
-    'ui.cache.font_viewer.24_pt': '24 pt',
     'ui.cache.font_viewer.b_family_b_value': '<b>Família:</b> {value0}',
     'ui.cache.font_viewer.common_samples': 'Exemplos comuns',
     'ui.cache.font_viewer.font_could_not_be_loaded_for_preview': '⚠ Não foi possível carregar a fonte para pré-visualização',

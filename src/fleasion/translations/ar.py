@@ -1199,7 +1199,6 @@ ARABIC: dict[str, str] = {
     'ui.cache.cache_viewer.url': 'الرابط',
     'ui.cache.cache_viewer.value_filters': '{value0} من المرشحات...',
     'ui.cache.cache_viewer.value_value_value': '{value0}  |  {value1}:{value2}',
-    'ui.cache.font_viewer.24_pt': '24 pt',
     'ui.cache.font_viewer.b_family_b_value': '<b>العائلة:</b> {value0}',
     'ui.cache.font_viewer.common_samples': 'عينات شائعة',
     'ui.cache.font_viewer.font_could_not_be_loaded_for_preview': '⚠ تعذر تحميل الخط للمعاينة',

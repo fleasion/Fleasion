@@ -6,7 +6,14 @@ from typing import TYPE_CHECKING, Final
 
 from PySide6.QtCore import QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPalette, QPen
-from PySide6.QtWidgets import QAbstractScrollArea, QFrame, QScrollArea, QStyle, QStyleOptionGroupBox
+from PySide6.QtWidgets import (
+    QAbstractScrollArea,
+    QFrame,
+    QScrollArea,
+    QStyle,
+    QStyleOptionFrame,
+    QStyleOptionGroupBox,
+)
 
 from .style import RADIUS, glass_colors
 
@@ -25,6 +32,11 @@ def _tint(color: QColor, alpha: float) -> QColor:
     tinted = QColor(color)
     tinted.setAlphaF(alpha)
     return tinted
+
+
+def _flat(option: QStyleOptionGroupBox) -> bool:
+    """Whether a group box is only a title over content that draws its own frame."""
+    return bool(option.features & QStyleOptionFrame.FrameFeature.Flat)  # pyright: ignore[reportAttributeAccessIssue] - Qt option field
 
 
 def _frame_top(option: QStyleOptionGroupBox) -> int:
@@ -47,6 +59,9 @@ def group_box_rect(
         case _SC.SC_GroupBoxFrame:
             return frame
         case _SC.SC_GroupBoxContents:
+            # Without a pane there is no rim to keep the content inside
+            if _flat(option):
+                return frame
             return frame.adjusted(1, 1, -1, -1)
         case _SC.SC_GroupBoxLabel:
             # Titles start at the pane's edge, as Fusion places them
@@ -79,9 +94,12 @@ def paint_group_box(painter: QPainter, option: QStyleOptionComplex, widget: QWid
 
     painter.save()
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-    painter.setPen(QPen(rim, 1.0))
-    painter.setBrush(_tint(colors.ink, 0.06))
-    painter.drawRoundedRect(pane, RADIUS, RADIUS)
+
+    # A flat group box keeps its title but leaves the pane to its content
+    if not _flat(option):
+        painter.setPen(QPen(rim, 1.0))
+        painter.setBrush(_tint(colors.ink, 0.06))
+        painter.drawRoundedRect(pane, RADIUS, RADIUS)
 
     if option.text:
         text = option.palette.color(QPalette.ColorRole.WindowText)  # pyright: ignore[reportAttributeAccessIssue] - Qt option field
