@@ -447,14 +447,18 @@ class SceneViewport(OffscreenOpenGLWidget):
         for index in range(round(2 * size / step) + 1):
             value = -size + index * step
             on_axis = abs(value) < step / 10
+
+            # A line along Z, which at x = 0 is the Z axis, blue like the indicator's
             if on_axis:
-                GL.glColor4f(1.0, 0.2, 0.2, 0.15)
+                GL.glColor4f(0.2, 0.4, 1.0, 0.15)
             else:
                 GL.glColor4f(1.0, 1.0, 1.0, 0.08)
             GL.glVertex3f(value, floor, -size)
             GL.glVertex3f(value, floor, size)
+
+            # A line along X, which at z = 0 is the red X axis
             if on_axis:
-                GL.glColor4f(0.2, 0.4, 1.0, 0.15)
+                GL.glColor4f(1.0, 0.2, 0.2, 0.15)
             GL.glVertex3f(-size, floor, value)
             GL.glVertex3f(size, floor, value)
         GL.glEnd()
