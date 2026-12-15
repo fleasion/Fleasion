@@ -33,6 +33,12 @@ pub mod transform;
 #[cfg(feature = "python")]
 mod python;
 
+/// mimalloc, which reads documents faster than the system's allocator, with
+/// the `mimalloc` feature
+#[cfg(feature = "mimalloc")]
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 /// Fleasion's native core. Import from the area modules, such as
 /// `libfleasion.spring`, rather than from here
 #[cfg(feature = "python")]

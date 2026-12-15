@@ -9,11 +9,18 @@ publish = false
 # The Python bindings. Off by default so Rust code can use the crate without
 # PyO3 or libpython; maturin turns it on for the Python package
 python = ["dep:pyo3", "dep:pyo3-build-config"]
+# mimalloc as the global allocator, which reads documents faster than the
+# system's. Off by default so Rust programs choose their own; maturin turns it
+# on for the Python package
+mimalloc = ["dep:mimalloc"]
 
 [dependencies]
 # Every Python-facing type is a PyO3 class. multiple-pymethods lets a type keep
 # its Python methods in its area's python.rs
 pyo3 = { version = "0.30.1", features = ["multiple-pymethods"], optional = true }
+
+# mimalloc for the `mimalloc` feature, which is mimalloc 3 from 0.1.52
+mimalloc = { version = "0.1.52", default-features = false, optional = true }
 
 # TLS record protection and key derivation, all pure Rust
 aes-gcm = "0.11.1"

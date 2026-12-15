@@ -11,7 +11,7 @@ requires-python = '>=3.15'
 [tool.maturin]
 python-source = 'python'
 module-name = 'libfleasion._native'
-features = ['python']
+features = ['python', 'mimalloc']
 profile = 'release'
 locked = true
 

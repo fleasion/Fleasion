@@ -78,8 +78,8 @@ def check() -> None:
     cargo = _cargo()
     _run(cargo, 'fmt', '--check', cwd=CRATE_DIR)
 
-    # Lint the crate both as plain Rust and with its Python bindings
-    for features in ((), ('--features', 'python')):
+    # Lint the crate both as plain Rust and as the Python package builds it
+    for features in ((), ('--features', 'python,mimalloc')):
         _run(
             cargo,
             'clippy',

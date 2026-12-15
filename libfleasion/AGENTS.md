@@ -1,6 +1,6 @@
 # libfleasion
 
-Fleasion's Rust code: one crate, usable from Rust as a plain library and built by maturin into the Python package `libfleasion`. The Python bindings are behind the `python` feature, off by default; `[tool.maturin]` turns it on. It is a uv workspace member of the Fleasion repo, so `uv sync` or `uv run` at the root builds and installs it, and rebuilds it when a file in `[tool.uv] cache-keys` changes.
+Fleasion's Rust code: one crate, usable from Rust as a plain library and built by maturin into the Python package `libfleasion`. The Python bindings are behind the `python` feature, and mimalloc as the global allocator behind the `mimalloc` feature, both off by default; `[tool.maturin]` turns them on. It is a uv workspace member of the Fleasion repo, so `uv sync` or `uv run` at the root builds and installs it, and rebuilds it when a file in `[tool.uv] cache-keys` changes.
 
 ## Layout
 
