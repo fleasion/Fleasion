@@ -32,7 +32,7 @@ from shiboken6 import isValid
 
 from fleasion.widgets.state_motion import HOVER, PRESS, blend, level
 
-from .style import glass_colors
+from .style import RADIUS, glass_colors
 from .transparency import enable_transparency
 
 if TYPE_CHECKING:
@@ -44,12 +44,18 @@ if TYPE_CHECKING:
 
 type WindowButton = Literal['min', 'max', 'close']
 
-_TITLE_BAR_HEIGHT: Final = 36
+# Space between the rim and the tabs and controls in the title bar. With their
+# 8px radius it keeps their corners concentric with the window's
+EDGE_GAP: Final = RADIUS - 8
+
+# Tabs and window controls share one height and centre line
+_CONTROL_HEIGHT: Final = 28
+_TITLE_BAR_HEIGHT: Final = _CONTROL_HEIGHT + 2 * EDGE_GAP
 _ICON_SIZE: Final = QSize(20, 20)
 
-# Window controls: a pill holding a glyph drawn on a 16px grid at 14px
-_BUTTON_SIZE: Final = QSize(32, 24)
-_BUTTON_RADIUS: Final = 11.0
+# Window controls: a rounded button holding a glyph drawn on a 16px grid at 14px
+_BUTTON_SIZE: Final = QSize(36, _CONTROL_HEIGHT)
+_BUTTON_RADIUS: Final = 8.0
 _GLYPH_SIZE: Final = 14
 
 # How far in from the window edge a press starts a resize
@@ -145,6 +151,16 @@ class _WindowButton(QAbstractButton):
         painter.end()
 
 
+class _NavigationBar(QTabBar):
+    """The dashboard's tabs, as tall as the window controls beside them."""
+
+    @override
+    def tabSizeHint(self, index: int) -> QSize:
+        size = super().tabSizeHint(index)
+        size.setHeight(_CONTROL_HEIGHT)
+        return size
+
+
 class GlassTitleBar(QWidget):
     """Draggable glass header with pill window controls."""
 
@@ -154,7 +170,7 @@ class GlassTitleBar(QWidget):
         self.setFixedHeight(_TITLE_BAR_HEIGHT)
 
         row = QHBoxLayout(self)
-        row.setContentsMargins(12, 4, 8, 4)
+        row.setContentsMargins(EDGE_GAP, EDGE_GAP, EDGE_GAP, EDGE_GAP)
         row.setSpacing(6)
 
         # The dashboard shows its tabs in the title bar; other windows show icon and title
@@ -180,7 +196,7 @@ class GlassTitleBar(QWidget):
             row.addWidget(title)
         else:
             # A mirror of the dashboard's own tab bar, which is hidden meanwhile
-            navigation = QTabBar(self)
+            navigation = _NavigationBar(self)
             navigation.setExpanding(False)
             navigation.setDrawBase(False)
             navigation.setObjectName('GlassDashboardNavigation')
