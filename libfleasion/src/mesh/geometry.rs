@@ -5,6 +5,7 @@
 use pyo3::prelude::*;
 
 use super::{Result, TriangleMesh as _, decode, obj};
+use crate::rbx::Color3;
 use crate::source::{Source, TextSource};
 
 /// A mesh as flat arrays of triangle corners, three per triangle, each
@@ -90,6 +91,32 @@ impl Geometry {
         return Self::from_corners(corners, &faces);
     }
 
+    /// Geometry from the arrays another one holds, as the built-in rigs are
+    /// baked: every corner's position, normal and color, the source mesh's
+    /// vertex count and the centroid of its vertices
+    pub(crate) fn from_arrays(
+        positions: Vec<f32>,
+        normals: Vec<f32>,
+        colors: Vec<f32>,
+        vertex_count: usize,
+        centroid: [f64; 3],
+    ) -> Self {
+        return Self {
+            positions,
+            normals,
+            colors,
+            vertex_count,
+            centroid,
+        };
+    }
+
+    /// The mean of the source mesh's vertices, which the built-in rigs are
+    /// baked with
+    #[cfg(test)]
+    pub(crate) fn centroid(&self) -> [f64; 3] {
+        self.centroid
+    }
+
     /// The geometry of vertices and the triangles indexing them
     pub(crate) fn from_corners(vertices: Vec<Corner>, faces: &[[u32; 3]]) -> Self {
         let mut geometry = Self {
@@ -153,6 +180,15 @@ impl Geometry {
 
 #[cfg_attr(feature = "python", pymethods)]
 impl Geometry {
+    /// The same triangles with every corner in one color
+    pub fn with_color(&self, color: Color3) -> Self {
+        let colors = [color.r, color.g, color.b].repeat(self.colors.len() / 3);
+        return Self {
+            colors,
+            ..self.clone()
+        };
+    }
+
     /// The geometry moved so the source vertices' mean is at the origin,
     /// and scaled so it spans at most -1 to 1 on every axis, as a viewer
     /// frames a model

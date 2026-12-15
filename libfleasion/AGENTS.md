@@ -72,6 +72,7 @@ Fleasion's Rust code: one crate, usable from Rust as a plain library and built b
 - `rust-analyzer.toml` turns on the `python` feature for rust-analyzer, so `python.rs` files aren't shown as inactive code.
 - An editable build writes the compiled module into `python/libfleasion/`. A leftover one there can shadow a newer build. Deleting it by hand leaves libfleasion unimportable, because uv sees no changed `cache-keys` file and skips the rebuild; `uv run rust clean` reinstalls it.
 - maturin adds `cdylib` itself, so `Cargo.toml` sets no `crate-type`.
+- The built-in R6 and R15 rigs are baked into `src/animation/rigs/baked_rigs.bin` from the OBJ meshes and `model.rbxmx` beside it. After changing those, bake again with `FLEASION_BAKE_RIGS=1 cargo test baked_rigs`; otherwise that test fails.
 - uv only rebuilds when a file in `cache-keys` changes. A new kind of build input, such as a file read by `build.rs`, belongs there too.
 - PyO3 can't see attributes behind `cfg_attr` inside a `pyclass` or `pymethods` item on stable Rust, and ungated ones fail to compile without the feature, so field and method attributes such as `#[pyo3(get)]` or `#[new]` live only in `python.rs`. Gating the outer `pyclass` or `pymethods` attribute itself works.
 - `#[pymodule]` only works on inline modules, so an area's Python module can't be its `mod.rs`.

@@ -37,9 +37,6 @@ RIG_FRAMING: Final = Framing(
 )
 """A rig stands on the floor in studs, facing the camera."""
 
-_PART_COLOR = (0.82, 0.82, 0.84)
-"""The color of a rig's visible parts."""
-
 _HIDDEN_PART_COLOR = (1.0, 0.2, 0.2, 0.5)
 """The see-through red marking a part Roblox doesn't draw, such as the HumanoidRootPart."""
 
@@ -94,7 +91,7 @@ class RigScene:
         self._colors = tuple(
             _HIDDEN_PART_COLOR
             if part.transparency >= 1.0
-            else (*_PART_COLOR, 1.0 - part.transparency)
+            else (part.color.r, part.color.g, part.color.b, 1.0 - part.transparency)
             for part in parts
         )
 

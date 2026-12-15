@@ -145,3 +145,21 @@ fn cuboids_face_outward() {
         .fold(0f32, |extent, value| extent.max(value.abs()));
     assert_eq!(extent, 3.);
 }
+
+#[test]
+fn geometry_takes_one_color_for_every_corner() {
+    let white = Geometry::cuboid([1., 2., 3.]);
+    let teal = white.with_color(crate::rbx::Color3 {
+        r: 0.,
+        g: 0.5,
+        b: 0.5,
+    });
+    assert_eq!(teal.positions(), white.positions());
+    assert_eq!(teal.normals(), white.normals());
+    assert_eq!(teal.colors().len(), white.colors().len());
+    assert!(
+        teal.colors()
+            .chunks(3)
+            .all(|corner| corner == [0., 0.5, 0.5])
+    );
+}

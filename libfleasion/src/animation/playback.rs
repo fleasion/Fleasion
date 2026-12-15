@@ -4,7 +4,7 @@
 //! size and a CFrame, and its Motor6D joints hang each part from another.
 //! Without a rig document, each posed part becomes a loose block. Each part
 //! is drawn with its body part's mesh from the built-in rigs, or as a box of
-//! its size without one.
+//! its size without one, and keeps its color apart from that white mesh.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
@@ -14,7 +14,7 @@ use pyo3::prelude::*;
 
 use super::{AnimationError, Keyframe, Rig, name, number, rig_of, rigs};
 use crate::mesh::Geometry;
-use crate::rbx::{Document, Instance, Referent, Variant, Vector3};
+use crate::rbx::{Color3, Document, Instance, Referent, Variant, Vector3};
 use crate::source::Source;
 use crate::transform::Transform;
 
@@ -29,6 +29,13 @@ const ROOT_PARTS: [&str; 5] = [
 
 /// The size of each placeholder block, in studs
 const BLOCK_SIZE: f32 = 0.5;
+
+/// Medium stone grey, the color Roblox gives a part by default
+const DEFAULT_PART_COLOR: Color3 = Color3 {
+    r: 163. / 255.,
+    g: 162. / 255.,
+    b: 165. / 255.,
+};
 
 /// Placeholder blocks per row, and the distance between them in studs
 const BLOCKS_PER_ROW: usize = 5;
@@ -48,16 +55,24 @@ pub struct RigPart {
     /// How see-through Roblox draws the part, from 0 for opaque to 1 for
     /// invisible, as the HumanoidRootPart is
     pub transparency: f32,
+    /// The part's color. Its mesh is white, for a viewer to draw in this
+    /// color or any other
+    pub color: Color3,
     /// The triangles to draw the part with, in its own space: its body
     /// part's mesh, or a box of its size
     pub geometry: Arc<Geometry>,
 }
 
 impl RigPart {
-    /// A part of `rig`, drawn with the rig's mesh for it, or a box of its
-    /// size when the rig has none
-    fn new(rig: Rig, name: String, size: Vector3, transparency: f32) -> Self {
-        let geometry = rigs::part_mesh(rig, &name).unwrap_or_else(|| {
+    /// A part drawn with `mesh`, or a box of its size without one
+    pub(super) fn new(
+        name: String,
+        size: Vector3,
+        transparency: f32,
+        color: Color3,
+        mesh: Option<Arc<Geometry>>,
+    ) -> Self {
+        let geometry = mesh.unwrap_or_else(|| {
             let size = [f64::from(size.x), f64::from(size.y), f64::from(size.z)];
             return Arc::new(Geometry::cuboid(size));
         });
@@ -65,22 +80,93 @@ impl RigPart {
             name,
             size,
             transparency,
+            color,
             geometry,
         };
     }
 }
 
 /// A Motor6D, by the indices of the parts it joins
-#[derive(Clone, Debug)]
-struct Joint {
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Joint {
     /// The part the joint hangs from
-    part0: usize,
+    pub(super) part0: usize,
     /// The part the joint moves
-    part1: usize,
+    pub(super) part1: usize,
     /// The joint's offset from `part0`
-    c0: Transform,
+    pub(super) c0: Transform,
     /// The inverse of the joint's offset from `part1`
-    c1_inverse: Transform,
+    pub(super) c1_inverse: Transform,
+}
+
+/// A rig's parts at rest and the joints between them, which playback poses
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Skeleton {
+    pub(super) parts: Vec<RigPart>,
+    /// Each part's rest pose, in world space
+    pub(super) rest: Vec<Transform>,
+    pub(super) joints: Vec<Joint>,
+    /// The part the joints hang from
+    pub(super) root: usize,
+}
+
+impl Skeleton {
+    /// The skeleton of a rig's model document. Its parts are the instances
+    /// with a size and a CFrame, in document order, each drawn with
+    /// `mesh(name)` or a box, and its Motor6Ds join them. Fails if the
+    /// document has no parts
+    pub(super) fn read(
+        document: &Document,
+        mesh: impl Fn(&str) -> Option<Arc<Geometry>>,
+    ) -> Result<Self, AnimationError> {
+        let mut parts = Vec::new();
+        let mut rest = Vec::new();
+        let mut indices = HashMap::new();
+        for instance in document.instances() {
+            let (Some(size), Some(Variant::CFrame(frame))) =
+                (size(instance), instance.properties.get("CFrame"))
+            else {
+                continue;
+            };
+            indices.insert(instance.referent(), parts.len());
+            let part_name = match name(instance) {
+                "" => instance.class_name.to_string(),
+                part_name => part_name.to_owned(),
+            };
+            let transparency = number(instance, "Transparency").unwrap_or(0.) as f32;
+            let part_mesh = mesh(&part_name);
+            let color = color(instance);
+            parts.push(RigPart::new(
+                part_name,
+                size,
+                transparency,
+                color,
+                part_mesh,
+            ));
+            rest.push(Transform::from(frame));
+        }
+        if parts.is_empty() {
+            return Err(AnimationError::NoRigParts);
+        }
+
+        // Joints between two known parts
+        let joints = document
+            .instances()
+            .filter(|instance| instance.class_name == "Motor6D")
+            .filter_map(|motor| joint(motor, &indices))
+            .collect();
+
+        let root = ROOT_PARTS
+            .iter()
+            .find_map(|root| parts.iter().position(|part| part.name == *root))
+            .unwrap_or(0);
+        return Ok(Self {
+            parts,
+            rest,
+            joints,
+            root,
+        });
+    }
 }
 
 /// An animation's keyframes on a rig, posing every part at any moment
@@ -102,9 +188,21 @@ impl Playback {
     /// rig its poses move, or on a loose block for each posed part when it
     /// moves neither player rig
     pub fn read<'a>(source: impl Into<Source<'a>>) -> Result<Self, AnimationError> {
-        let keyframes = super::keyframes(source)?;
-        let model = rigs::model(rig_of(&keyframes, false));
-        return Self::new(keyframes, model);
+        return Self::on_built_in_rig(super::keyframes(source)?);
+    }
+
+    /// Play keyframes on the built-in rig they move, or on a loose block for
+    /// each posed part when they move neither player rig. Fails if there
+    /// are no keyframes
+    pub(crate) fn on_built_in_rig(keyframes: Vec<Keyframe>) -> Result<Self, AnimationError> {
+        if keyframes.is_empty() {
+            return Err(AnimationError::NoKeyframes);
+        }
+        let rig = rig_of(&keyframes, false);
+        return Ok(match rigs::skeleton(rig) {
+            Some(skeleton) => Self::posed(rig, skeleton.clone(), keyframes),
+            None => Self::blocks(keyframes),
+        });
     }
 
     /// Play keyframes on `rig_document`, a model of the rig they move, or
@@ -121,49 +219,20 @@ impl Playback {
             return Ok(Self::blocks(keyframes));
         };
         let rig = rig_of(&keyframes, false);
+        let skeleton = Skeleton::read(document, |name| rigs::part_mesh(rig, name))?;
+        return Ok(Self::posed(rig, skeleton, keyframes));
+    }
 
-        // Parts are the instances with a size and a CFrame, in document order
-        let mut parts = Vec::new();
-        let mut rest = Vec::new();
-        let mut indices = HashMap::new();
-        for instance in document.instances() {
-            let (Some(size), Some(Variant::CFrame(frame))) =
-                (size(instance), instance.properties.get("CFrame"))
-            else {
-                continue;
-            };
-            indices.insert(instance.referent(), parts.len());
-            let part_name = match name(instance) {
-                "" => instance.class_name.to_string(),
-                part_name => part_name.to_owned(),
-            };
-            let transparency = number(instance, "Transparency").unwrap_or(0.) as f32;
-            parts.push(RigPart::new(rig, part_name, size, transparency));
-            rest.push(Transform::from(frame));
-        }
-        if parts.is_empty() {
-            return Err(AnimationError::NoRigParts);
-        }
-
-        // Joints between two known parts
-        let joints = document
-            .instances()
-            .filter(|instance| instance.class_name == "Motor6D")
-            .filter_map(|motor| joint(motor, &indices))
-            .collect();
-
-        let root = ROOT_PARTS
-            .iter()
-            .find_map(|root| parts.iter().position(|part| part.name == *root))
-            .unwrap_or(0);
-        return Ok(Self {
+    /// Keyframes posing a rig's skeleton
+    fn posed(rig: Rig, skeleton: Skeleton, keyframes: Vec<Keyframe>) -> Self {
+        return Self {
             rig,
-            parts,
-            rest,
-            joints,
-            root: Some(root),
+            parts: skeleton.parts,
+            rest: skeleton.rest,
+            joints: skeleton.joints,
+            root: Some(skeleton.root),
             keyframes,
-        });
+        };
     }
 
     /// A loose block for each posed part, by name, laid out in rows
@@ -184,7 +253,8 @@ impl Playback {
             .map(|part_name| {
                 let root = part_name.eq_ignore_ascii_case("HumanoidRootPart");
                 let transparency = if root { 1. } else { 0. };
-                return RigPart::new(Rig::Unknown, (*part_name).clone(), size, transparency);
+                let name = (*part_name).clone();
+                return RigPart::new(name, size, transparency, DEFAULT_PART_COLOR, None);
             })
             .collect();
         let rest = (0..names.len())
@@ -323,6 +393,22 @@ fn joint(motor: &Instance, parts: &HashMap<Referent, usize>) -> Option<Joint> {
         c0,
         c1_inverse: c1.inverse(),
     });
+}
+
+/// A part's color, from its Color3uint8 as Roblox saves it or a Color, or
+/// Roblox's default
+fn color(instance: &Instance) -> Color3 {
+    return match instance.properties.get("Color3uint8") {
+        Some(Variant::Color3uint8(color)) => Color3 {
+            r: f32::from(color.r) / 255.,
+            g: f32::from(color.g) / 255.,
+            b: f32::from(color.b) / 255.,
+        },
+        _ => match instance.properties.get("Color") {
+            Some(Variant::Color3(color)) => *color,
+            _ => DEFAULT_PART_COLOR,
+        },
+    };
 }
 
 /// A part's size, from whichever of Roblox's names for it the document uses

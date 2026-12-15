@@ -183,6 +183,14 @@ class Geometry:
     @staticmethod
     def cuboid(size: rbx.Vector3) -> Geometry:
         """Make a white box of `size` centered on the origin, with flat faces."""
+    def with_color(self, color: rbx.Color3) -> Geometry:
+        """Color every corner of the geometry the same.
+
+        Returns
+        -------
+        Geometry
+            The same triangles, with every corner in `color`.
+        """
     def normalized(self) -> Geometry:
         """Frame the geometry as a viewer shows it.
 

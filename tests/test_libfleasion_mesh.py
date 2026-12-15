@@ -150,3 +150,15 @@ def test_both_meshes_satisfy_the_shared_contract(kind: type[mesh.Mesh | csg.CsgM
     assert source.geometry().triangle_count == 1
     assert source.to_obj().startswith(b'# ')
     assert not isinstance(b'', mesh.TriangleMesh)
+
+
+def test_geometry_takes_one_color_for_every_corner() -> None:
+    import numpy as np
+
+    white = mesh.Geometry.cuboid(rbx.Vector3(1.0, 2.0, 3.0))
+    teal = white.with_color(rbx.Color3(0.0, 0.5, 0.5))
+    assert teal.positions == white.positions
+    assert teal.normals == white.normals
+    colors = np.frombuffer(teal.colors, dtype=np.float32).reshape(-1, 3)
+    assert len(colors) == teal.triangle_count * 3
+    assert (colors == [0.0, 0.5, 0.5]).all()

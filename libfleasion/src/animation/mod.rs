@@ -21,6 +21,8 @@ mod playback;
 #[cfg(feature = "python")]
 pub(crate) mod python;
 mod retarget;
+#[cfg(test)]
+mod rig_baking;
 mod rigs;
 #[cfg(test)]
 mod tests;

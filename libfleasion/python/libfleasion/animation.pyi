@@ -80,6 +80,9 @@ class RigPart:
     def transparency(self) -> float:
         """How see-through Roblox draws the part, from 0 for opaque to 1 for invisible, as the HumanoidRootPart is."""
     @property
+    def color(self) -> rbx.Color3:
+        """The part's color. Its mesh is white, for a viewer to draw in this color or any other."""
+    @property
     def geometry(self) -> mesh.Geometry:
         """The triangles to draw the part with, in its own space: its body part's mesh, or a box of its size."""
     def __eq__(self, other: object, /) -> bool: ...

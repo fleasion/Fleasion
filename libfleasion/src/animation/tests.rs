@@ -479,7 +479,14 @@ fn arm_rig() -> Result<Document, Box<dyn std::error::Error>> {
         "Part",
         "Left Arm",
         Some(model),
-        vec![("size", size), ("CFrame", at_arm.into())],
+        vec![
+            ("size", size),
+            ("CFrame", at_arm.into()),
+            (
+                "Color3uint8",
+                Variant::Color3uint8(rbx::Color3uint8 { r: 255, g: 0, b: 0 }),
+            ),
+        ],
     )?;
     add(
         &mut document,
@@ -606,5 +613,95 @@ fn playback_poses_the_built_in_rigs_with_their_meshes() -> TestResult {
         .map(|part| (part.name.as_str(), part.transparency))
         .collect();
     assert_eq!(transparency, [("HumanoidRootPart", 1.), ("Sword", 0.)]);
+    return Ok(());
+}
+
+#[test]
+fn baked_rigs_match_their_sources() -> TestResult {
+    let baked = super::rig_baking::bake()?;
+    if std::env::var_os("FLEASION_BAKE_RIGS").is_some() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/src/animation/rigs/baked_rigs.bin"
+        );
+        std::fs::write(path, &baked)?;
+        return Ok(());
+    }
+    assert!(
+        baked == super::rigs::BAKED,
+        "rigs/baked_rigs.bin is out of date: bake it again with FLEASION_BAKE_RIGS=1 cargo test baked_rigs"
+    );
+    return Ok(());
+}
+
+#[test]
+fn built_in_rigs_load_as_their_sources_read() -> TestResult {
+    for rig in [Rig::R6, Rig::R15] {
+        let (meshes, skeleton) = super::rig_baking::sources(rig)?;
+        assert_eq!(
+            super::rigs::skeleton(rig),
+            Some(&skeleton),
+            "{rig:?} skeleton"
+        );
+        for (name, mesh) in &meshes {
+            assert_eq!(
+                super::rigs::part_mesh(rig, name).as_ref(),
+                Some(mesh),
+                "{rig:?} {name}"
+            );
+        }
+    }
+    assert!(super::rigs::skeleton(Rig::Unknown).is_none());
+    return Ok(());
+}
+
+#[test]
+fn parts_keep_their_colors_apart_from_their_meshes() -> TestResult {
+    let animation = keyframes(&sequence(&["Left Arm"], &[0.], Transform::IDENTITY)?)?;
+    let default = rbx::Color3 {
+        r: 163. / 255.,
+        g: 162. / 255.,
+        b: 165. / 255.,
+    };
+
+    // A rig's parts take their colors from its model, or Roblox's default
+    let playback = Playback::new(animation.clone(), Some(&arm_rig()?))?;
+    let colors: Vec<rbx::Color3> = playback.parts().iter().map(|part| part.color).collect();
+    assert_eq!(
+        colors,
+        [
+            default,
+            rbx::Color3 {
+                r: 1.,
+                g: 0.,
+                b: 0.
+            }
+        ]
+    );
+
+    // The built-in rigs are Roblox's grey, on white meshes
+    let grey = rbx::Color3 {
+        r: 127. / 255.,
+        g: 127. / 255.,
+        b: 127. / 255.,
+    };
+    let built_in = Playback::on_built_in_rig(animation.clone())?;
+    for part in built_in.parts() {
+        let expected = if part.name == "HumanoidRootPart" {
+            default
+        } else {
+            grey
+        };
+        assert_eq!(part.color, expected, "{}", part.name);
+        assert!(
+            part.geometry.colors().iter().all(|&channel| channel == 1.),
+            "{}",
+            part.name
+        );
+    }
+
+    // Loose blocks have the default
+    let blocks = Playback::new(animation, None)?;
+    assert!(blocks.parts().iter().all(|part| part.color == default));
     return Ok(());
 }

@@ -16,7 +16,7 @@ use super::{Keyframe, Playback, Rig, RigPart};
 use crate::mesh::Geometry;
 use crate::python::PySource;
 use crate::python::enums::{EnumClass, PyEnum, py_enum};
-use crate::rbx::Vector3;
+use crate::rbx::{Color3, Vector3};
 use crate::transform::Transform;
 
 create_exception!(
@@ -99,6 +99,13 @@ impl RigPart {
         self.transparency
     }
 
+    /// The part's color. Its mesh is white, for a viewer to draw in this
+    /// color or any other
+    #[getter]
+    fn get_color(&self) -> Color3 {
+        self.color
+    }
+
     /// The triangles to draw the part with, in its own space: its body
     /// part's mesh, or a box of its size
     #[getter]
@@ -144,8 +151,10 @@ impl Playback {
                 .find(|(known, _)| *known == rig && rig != Rig::Unknown)
                 .map(|(_, document)| crate::rbx::decode(document.as_source()))
                 .transpose()?;
-            let model = document.as_ref().or_else(|| super::rigs::model(rig));
-            return Self::new(keyframes, model);
+            return match document {
+                Some(document) => Self::new(keyframes, Some(&document)),
+                None => Self::on_built_in_rig(keyframes),
+            };
         });
         return Ok(playback?);
     }

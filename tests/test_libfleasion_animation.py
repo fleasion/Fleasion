@@ -94,6 +94,11 @@ def test_playback_poses_the_built_in_rigs() -> None:
     assert parts['Left Arm'].geometry.triangle_count > 12
     assert parts['Left Arm'].transparency == 0.0
     assert parts['HumanoidRootPart'].transparency == 1.0
+
+    # Parts carry Roblox's colors, and their meshes are white to draw in any
+    assert parts['Left Arm'].color == rbx.Color3(127 / 255, 127 / 255, 127 / 255)
+    assert parts['HumanoidRootPart'].color == rbx.Color3(163 / 255, 162 / 255, 165 / 255)
+    assert set(np.frombuffer(parts['Left Arm'].geometry.colors, dtype=np.float32)) == {1.0}
     assert parts['HumanoidRootPart'].geometry == mesh.Geometry.cuboid(
         parts['HumanoidRootPart'].size
     )
