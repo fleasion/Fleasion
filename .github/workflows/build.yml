@@ -103,18 +103,21 @@ jobs:
 
       # NumPy 2.4+ wheels require x86-64-v2, which drops CPUs that the old
       # NumPy 2.3 Windows pin still supported. Rebuild the locked version with
-      # no compiled baseline; runtime dispatch keeps SIMD kernels on newer CPUs
-      - name: Rebuild NumPy without a CPU baseline
+      # no compiled baseline; runtime dispatch keeps SIMD kernels on newer CPUs.
+      # The cache key includes uv.lock, and a cached wheel for an older NumPy
+      # version is restored by prefix, then rebuilt and replaced by the script
+      - name: Cache NumPy without a CPU baseline
+        if: runner.os == 'Windows'
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/numpy-wheel
+          key: numpy-no-baseline-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.python-version', 'scripts/ci/windows/*numpy*') }}-${{ hashFiles('uv.lock') }}
+          restore-keys: numpy-no-baseline-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.python-version', 'scripts/ci/windows/*numpy*') }}-
+
+      - name: Install NumPy without a CPU baseline
         if: runner.os == 'Windows'
         shell: pwsh
-        run: |
-          $numpyVersion = uv run --no-sync python -c "import importlib.metadata as m; print(m.version('numpy'))"
-          uv pip install --reinstall --no-deps --no-binary numpy `
-            --config-settings "setup-args=-Dcpu-baseline=none" `
-            "numpy==$numpyVersion"
-          uv run --no-sync python -c "import numpy; numpy.show_runtime()"
-          # Keep later uv run steps from reinstalling the locked wheel
-          "UV_NO_SYNC=1" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+        run: ./scripts/ci/windows/install_numpy_no_baseline.ps1 -WheelDir '${{ runner.temp }}/numpy-wheel'
 
       - name: Install Linux system dependencies
         if: runner.os == 'Linux'
