@@ -95,17 +95,20 @@ def test_glass_chrome_restores_registered_window_layout_margins(
     original = window.contentsMargins()
     layout = QVBoxLayout(window)
     layout.setContentsMargins(*margins)
+    layout.setSpacing(9)
     chrome.register(window)
     try:
         for _ in range(2):
             chrome.apply_chrome(window, enabled=True)
             edge = layout.contentsMargins()
             assert (edge.left(), edge.top(), edge.right(), edge.bottom()) == (0, 0, 0, 0)
+            assert layout.spacing() == 0
             assert window.contentsMargins() == original + chrome.window_rim_width(window)
             chrome.apply_chrome(window, enabled=False)
             assert window.contentsMargins() == original
             restored = layout.contentsMargins()
             assert (restored.left(), restored.top(), restored.right(), restored.bottom()) == margins
+            assert layout.spacing() == 9
     finally:
         chrome.apply_chrome(window, enabled=False)
         window.deleteLater()
