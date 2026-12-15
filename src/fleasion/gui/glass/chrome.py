@@ -40,6 +40,7 @@ if TYPE_CHECKING:
 
     from PySide6.QtCore import QMargins
     from PySide6.QtGui import QPaintEvent, QWindow
+    from PySide6.QtWidgets import QStyleOptionTab
 
 
 type WindowButton = Literal['min', 'max', 'close']
@@ -53,6 +54,9 @@ EDGE_GAP: Final = RADIUS - 8
 # that far short of the tabs
 _CONTROL_HEIGHT: Final = 28
 _TITLE_BAR_HEIGHT: Final = _CONTROL_HEIGHT + 2 * EDGE_GAP
+
+# Space between neighbouring tabs
+_TAB_GAP: Final = 5
 _ICON_SIZE: Final = QSize(20, 20)
 
 # Window controls: a rounded button holding a glyph drawn on a 16px grid at 14px
@@ -160,7 +164,19 @@ class _NavigationBar(QTabBar):
     def tabSizeHint(self, index: int) -> QSize:
         size = super().tabSizeHint(index)
         size.setHeight(_CONTROL_HEIGHT)
+
+        # Qt lays tabs edge to edge: each but the last carries the gap after it
+        if index < self.count() - 1:
+            size.setWidth(size.width() + _TAB_GAP)
         return size
+
+    @override
+    def initStyleOption(self, option: QStyleOptionTab, tabIndex: int) -> None:
+        super().initStyleOption(option, tabIndex)
+
+        # Paint the pill and its label clear of the gap
+        if tabIndex < self.count() - 1:
+            option.rect = option.rect.adjusted(0, 0, -_TAB_GAP, 0)  # pyright: ignore[reportAttributeAccessIssue] - Qt option field
 
 
 class GlassTitleBar(QWidget):
