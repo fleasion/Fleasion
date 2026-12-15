@@ -11,6 +11,11 @@ import pytest
 
 from fleasion.scripts import build, macos_build
 
+ROOT = Path(__file__).resolve().parents[1]
+WORKFLOW = ROOT / '.github/workflows/build.yml'
+WINDOWS_PAYLOAD_CHECK = ROOT / 'scripts/ci/windows/verify_runtime_payload.ps1'
+LINUX_PAYLOAD_CHECK = ROOT / 'scripts/ci/linux/verify_runtime_payload.sh'
+
 
 def _version_tuple(value: str) -> tuple[int, int, int]:
     callback = cast(
@@ -80,16 +85,19 @@ def test_packaging_keeps_http2_runtime_dependencies() -> None:
     assert excluded_packages.isdisjoint({'h2', 'hpack', 'hyperframe'})
 
 
+def test_workflow_runs_platform_payload_checks() -> None:
+    workflow_source = WORKFLOW.read_text(encoding='utf-8')
+
+    assert 'scripts/ci/windows/verify_runtime_payload.ps1' in workflow_source
+    assert 'scripts/ci/linux/verify_runtime_payload.sh' in workflow_source
+    assert 'scripts/ci/macos/verify_rosemary_sdl3.sh' in workflow_source
+
+
 def test_frozen_package_checks_http2_runtime_modules_on_all_platforms() -> None:
-    workflow_source = (
-        Path(__file__).resolve().parents[1] / '.github/workflows/build.yml'
-    ).read_text(encoding='utf-8')
-    windows_check = workflow_source.split('Verify Windows runtime payload', 1)[1].split(
-        '- name: Prepare Linux executable', 1
-    )[0]
-    linux_check = workflow_source.split('Verify Linux runtime Python dependencies', 1)[1].split(
-        '- name: Upload package', 1
-    )[0]
+    windows_check = WINDOWS_PAYLOAD_CHECK.read_text(encoding='utf-8')
+    linux_modules = {
+        line.strip() for line in LINUX_PAYLOAD_CHECK.read_text(encoding='utf-8').splitlines()
+    }
     for module in (
         'h2',
         'h2.connection',
@@ -101,7 +109,7 @@ def test_frozen_package_checks_http2_runtime_modules_on_all_platforms() -> None:
         'hyperframe',
     ):
         assert f"'{module}'" in windows_check
-        assert f'            {module} ' in linux_check
+        assert module in linux_modules
 
 
 def test_packaging_uses_package_main_module_as_entrypoint() -> None:
@@ -189,7 +197,7 @@ def test_packaging_bundles_stdlib_zstd() -> None:
 def test_windows_packaging_uses_upx_but_excludes_graphics_runtime() -> None:
     root = Path(__file__).resolve().parents[1]
     spec_source = (root / 'Fleasion.spec').read_text(encoding='utf-8')
-    workflow_source = (root / '.github/workflows/build.yml').read_text(encoding='utf-8')
+    workflow_source = WORKFLOW.read_text(encoding='utf-8')
 
     assert "_use_upx = sys.platform == 'win32'" in spec_source
     assert 'Install UPX' in workflow_source
@@ -207,20 +215,18 @@ def test_windows_packaging_uses_upx_but_excludes_graphics_runtime() -> None:
 def test_windows_archive_check_recurses_into_pyz_and_tracks_qopenglwindow() -> None:
     root = Path(__file__).resolve().parents[1]
     spec_source = (root / 'Fleasion.spec').read_text(encoding='utf-8')
-    workflow_source = (root / '.github/workflows/build.yml').read_text(encoding='utf-8')
+    windows_check = WINDOWS_PAYLOAD_CHECK.read_text(encoding='utf-8')
 
-    assert 'pyi-archive_viewer -r -b -l' in workflow_source
+    assert 'pyi-archive_viewer -r -b -l' in windows_check
     assert "'PySide6.QtOpenGL'," in spec_source
     assert "'PySide6.QtOpenGLWidgets'," not in spec_source
 
 
 def test_linux_runtime_archive_check_recurses_into_pyz() -> None:
-    workflow_source = (
-        Path(__file__).resolve().parents[1] / '.github/workflows/build.yml'
-    ).read_text(encoding='utf-8')
-    linux_check = workflow_source.split('Verify Linux runtime Python dependencies', 1)[1]
+    linux_check = LINUX_PAYLOAD_CHECK.read_text(encoding='utf-8')
 
-    assert 'pyi-archive_viewer -r -b -l dist/Fleasion-v*-Linux' in linux_check
+    assert 'pyi-archive_viewer -r -b -l "$linux_binary"' in linux_check
+    assert 'pyi-archive_viewer -r -b -l "$dist/fleasion-linux-proxy-helper"' in linux_check
     for required_module in (
         'fleasion.utils.qt.diagnostics',
         'soundfile',
@@ -283,12 +289,7 @@ def test_windows_packaging_collects_lazy_win32_runtime_modules() -> None:
 
 
 def test_windows_archive_check_distinguishes_pywin32_native_payloads() -> None:
-    workflow_source = (
-        Path(__file__).resolve().parents[1] / '.github/workflows/build.yml'
-    ).read_text(encoding='utf-8')
-    windows_check = workflow_source.split('Verify Windows runtime payload', 1)[1].split(
-        '- name: Prepare Linux executable', 1
-    )[0]
+    windows_check = WINDOWS_PAYLOAD_CHECK.read_text(encoding='utf-8')
 
     assert "'win32clipboard'" in windows_check
     assert "'win32file'" in windows_check
