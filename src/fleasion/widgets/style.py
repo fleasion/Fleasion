@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QProxyStyle,
     QStyle,
     QStyleOptionButton,
+    QStyleOptionSlider,
     QTableView,
     QTreeView,
 )
@@ -24,6 +25,13 @@ from shiboken6 import isValid
 from .dialog_defaults import DialogDefaults
 from .dialog_icons import dialog_icon, tinted
 from .focus_rings import FocusRings
+from .fusion_controls import (
+    TEXT_EDIT_FRAME,
+    is_text_edit,
+    paint_slider_ticks,
+    paint_text_edit_frame,
+    without_ticks,
+)
 from .menu_items import use_menu_items
 from .painting import pixel_aligned
 from .spacing import (
@@ -332,6 +340,14 @@ class LayoutStyle(ButtonOrderStyle):
 
         if (value := _SHARED_METRICS.get(metric)) is not None:
             return value
+
+        # Plain Fusion pads text edits inside their rim, as Glass does with its style sheet
+        if (
+            metric == _PM.PM_DefaultFrameWidth
+            and LayoutStyle.presentation is None
+            and is_text_edit(widget)
+        ):
+            return TEXT_EDIT_FRAME
         return super().pixelMetric(metric, option, widget)
 
     @override
@@ -400,6 +416,12 @@ class LayoutStyle(ButtonOrderStyle):
             super().drawPrimitive(element, option, painter, widget)
             painter.restore()
             return
+        if (
+            element == QStyle.PrimitiveElement.PE_Frame
+            and LayoutStyle.presentation is None
+            and is_text_edit(widget)
+        ):
+            paint_text_edit_frame(painter, option)
         super().drawPrimitive(element, option, painter, widget)
 
     @override
@@ -413,6 +435,17 @@ class LayoutStyle(ButtonOrderStyle):
         if (
             presentation := LayoutStyle.presentation
         ) is not None and presentation.draw_complex_control(control, option, painter, widget):
+            return
+
+        # Fusion draws ticks in its outline color, which vanishes on dark palettes
+        if (
+            control == QStyle.ComplexControl.CC_Slider
+            and presentation is None
+            and isinstance(option, QStyleOptionSlider)
+            and (bare := without_ticks(option)) is not None
+        ):
+            super().drawComplexControl(control, bare, painter, widget)
+            paint_slider_ticks(self, painter, option, widget)
             return
         super().drawComplexControl(control, option, painter, widget)
 
