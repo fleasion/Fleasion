@@ -3,7 +3,6 @@ from __future__ import annotations
 import os
 import gc
 from pathlib import Path
-from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import pytest
@@ -19,7 +18,7 @@ from fleasion.gui import glass
 from fleasion.gui.command_palette import CommandPalette
 from fleasion.gui.conflicts import Claim, Conflict, ConflictBadge, ConflictsDialog, find_conflicts
 from fleasion.gui.glass import chrome
-from fleasion.gui.glass import surface
+from fleasion.gui.glass.style import glass_colors
 from fleasion.gui.settings_tab import SettingsTab
 from fleasion.gui.theme import ThemeManager
 from fleasion.appearance.colors import contrast
@@ -137,8 +136,9 @@ def test_dialog_surface_survives_theme_round_trip(app: QApplication, existing: b
         dialog.show()
     try:
         app.processEvents()
-        assert dialog.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        assert dialog.grab().toImage().pixelColor(50, 50).alpha() > 0
+        # A natively framed dialog paints the Glass surface on an opaque window
+        assert not dialog.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        assert dialog.grab().toImage().pixelColor(50, 50) == glass_colors().surface
         # Reapplying an accent must preserve the original attributes
         glass.theme.enable(app)
         ThemeManager.apply_theme('Light')
@@ -166,16 +166,9 @@ def test_preexisting_translucent_surface_is_preserved(app: QApplication) -> None
         dialog.deleteLater()
 
 
-@pytest.mark.parametrize('platform', ['win32', 'darwin'])
 @pytest.mark.parametrize('frameless', [False, True])
-def test_secondary_window_uses_opaque_fallback_when_frame_requires_it(
-    app: QApplication,
-    monkeypatch: pytest.MonkeyPatch,
-    platform: str,
-    frameless: bool,
-) -> None:
-    # Exercise the platform policy without changing the actual Qt backend
-    monkeypatch.setattr(surface, 'sys', SimpleNamespace(platform=platform))
+def test_only_frameless_windows_get_an_alpha_surface(app: QApplication, frameless: bool) -> None:
+    # A native frame leaves the window square, so it gets an opaque Glass surface
     ThemeManager.apply_theme('Glass')
     dialog = QDialog()
     dialog.setWindowFlag(Qt.WindowType.FramelessWindowHint, on=frameless)

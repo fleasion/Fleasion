@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import sys
 from typing import TYPE_CHECKING, Final, cast, override
 from weakref import WeakKeyDictionary
 
@@ -98,11 +97,11 @@ def _is_window(obj: QObject | None) -> bool:
     return isinstance(obj, (QMainWindow, QDialog)) and obj.isWindow()
 
 
-def _opaque_fallback(window: QWidget) -> bool:
-    # Windows and macOS require frameless windows for per-pixel translucency
-    return sys.platform in {'win32', 'darwin'} and not (
-        window.windowFlags() & Qt.WindowType.FramelessWindowHint
-    )
+def _native_frame(window: QWidget) -> bool:
+    # Only frameless windows draw their own rounded outline. A natively framed one
+    # paints a square surface, where an alpha channel only adds compositing work
+    # and, on X11 and Windows, a recreated native window
+    return not window.windowFlags() & Qt.WindowType.FramelessWindowHint
 
 
 #
@@ -124,7 +123,7 @@ _SURFACE_EVENTS: Final = frozenset(
 
 
 class GlassWindows(QObject):
-    """Gives top-level windows an alpha surface and paints the glass on them."""
+    """Paints the glass on top-level windows, giving frameless ones an alpha surface."""
 
     def __init__(
         self,
@@ -387,7 +386,7 @@ class GlassWindows(QObject):
             _is_window(widget)
             and (
                 widget.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-                or _opaque_fallback(widget)
+                or _native_frame(widget)
             )
             and not widget.property('glassOwnSurface')
         )
@@ -397,11 +396,10 @@ class GlassWindows(QObject):
     #
 
     def polish_window(self, widget: QWidget) -> None:
-        # Top-level windows get an alpha channel where the platform allows one
+        # Frameless windows get an alpha channel for their rounded corners
         if _is_window(widget):
             self.remember_window(widget)
-            translucent = not _opaque_fallback(widget)
-            if translucent:
+            if not _native_frame(widget):
                 enable_transparency(widget)
             else:
                 widget.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, on=False)

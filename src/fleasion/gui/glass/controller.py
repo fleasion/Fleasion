@@ -116,12 +116,18 @@ class GlassTheme:
 
         # Existing widgets predate the filter
         if entering:
+            # Chrome makes a window frameless, which decides its alpha surface below.
+            # Remember the attributes it had first, so leaving Glass restores them
+            chromed = registered_windows()
+            for window in chromed:
+                self._filter.remember_window(window)
+                apply_chrome(window, enabled=True)
+
             for widget in app.allWidgets():
                 self._filter.polish_window(widget)
                 self._filter.polish_itemview(widget)
 
-            for window in registered_windows():
-                apply_chrome(window, enabled=True)
+            for window in chromed:
                 self._filter.update_window_shape(window)
 
     def disable(self, app: QApplication) -> None:
