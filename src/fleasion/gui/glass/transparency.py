@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Final
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, Qt
 from PySide6.QtWidgets import QApplication, QWidget
 
 # Platforms that fix a window's alpha channel when its native window is created.
@@ -95,6 +95,8 @@ def _recreate_native_window(window: QWidget) -> None:
     window.destroy()
     window.setScreen(screen)
     window.create()
+    # A recreated native window can retain the previous style's inherited palette
+    QApplication.sendEvent(window, QEvent(QEvent.Type.ApplicationPaletteChange))
 
     window.setGeometry(geometry)
     window.setWindowState(window_state)

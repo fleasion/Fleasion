@@ -19,11 +19,8 @@ from typing import TYPE_CHECKING, Literal, TypeGuard, TypeIs
 from fleasion.appearance import (
     DEFAULT_ACCENT,
     DEFAULT_COLOR_MODE,
-    DEFAULT_OPACITY,
     accent_name,
     appearance_style,
-    backdrop,
-    clamp_opacity,
     color_mode,
 )
 from fleasion.config.replacement_filters import FilteredRoute, ReplacementFilter
@@ -41,7 +38,7 @@ from .values import bool_value, int_value, parse_int, str_value, string_list
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterator
 
-    from fleasion.appearance import AppearanceStyle, Backdrop, ColorMode
+    from fleasion.appearance import AppearanceStyle, ColorMode
 
     from .types import (
         FileSignature,
@@ -382,7 +379,6 @@ DEFAULT_SETTINGS: JsonObject = {
     'appearance_style': 'Glass',
     'color_mode': DEFAULT_COLOR_MODE,
     'accent_color': DEFAULT_ACCENT,
-    'glass_opacity': DEFAULT_OPACITY,
     'custom_accent_color': '#a17dff',
     'language': 'en',
     'audio_volume': 70,  # 0-100
@@ -805,6 +801,8 @@ class ConfigManager:
             loaded['last_config'] = loaded['active_config']
             del loaded['active_config']
         # Migrate before adding defaults so existing choices take precedence
+        loaded.pop('glass_backdrop', None)
+        loaded.pop('glass_opacity', None)
         legacy_theme = loaded.pop('theme', 'System')
         loaded.setdefault('appearance_style', 'Glass' if legacy_theme == 'Glass' else 'Fusion')
         loaded.setdefault(
@@ -1153,32 +1151,6 @@ class ConfigManager:
     @glass_accent.setter
     def glass_accent(self, value: str) -> None:
         self.accent_color = value
-
-    @property
-    def glass_opacity(self) -> float:
-        """Glass tint over its backdrop, clamped to the supported range."""
-        value = self.settings.get('glass_opacity', DEFAULT_OPACITY)
-
-        # bool is an int subclass, but True is not an opacity
-        if isinstance(value, bool) or not isinstance(value, int | float):
-            value = DEFAULT_OPACITY
-
-        return clamp_opacity(float(value))
-
-    @glass_opacity.setter
-    def glass_opacity(self, value: float) -> None:
-        self.settings['glass_opacity'] = round(clamp_opacity(value), 2)
-        self._save_settings()
-
-    @property
-    def glass_backdrop(self) -> Backdrop:
-        """What the Glass theme paints behind its tint."""
-        return backdrop(self.settings.get('glass_backdrop'))
-
-    @glass_backdrop.setter
-    def glass_backdrop(self, value: Backdrop) -> None:
-        self.settings['glass_backdrop'] = value
-        self._save_settings()
 
     @property
     def language(self) -> str:

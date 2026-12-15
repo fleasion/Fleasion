@@ -29,7 +29,7 @@ class _Inspector:
         return [entry.copy() for entry in self._rows]
 
 
-class _Source:
+class TrafficSource:
     def __init__(self, rows: int) -> None:
         self.entries: list[ProxyRequestLogEntry] = [
             {
@@ -64,7 +64,9 @@ class _Source:
         return _Inspector(self.entries)
 
 
-def _measure(tab: ProxyTrafficTab, source: _Source, iterations: int, *, rebuild: bool) -> None:
+def _measure(
+    tab: ProxyTrafficTab, source: TrafficSource, iterations: int, *, rebuild: bool
+) -> None:
     start_wall, start_cpu = time.perf_counter(), time.process_time()
     for _ in range(iterations):
         entry = source.entries.pop(0)
@@ -103,7 +105,7 @@ def main() -> None:
         parser.error('--rows and --iterations must be positive')
     logging.basicConfig(level=logging.INFO, format='%(message)s')
     app = QApplication.instance() or QApplication([])
-    source = _Source(args.rows)
+    source = TrafficSource(args.rows)
     tab = ProxyTrafficTab(None, cast('ProxyTrafficSource', source))
     try:
         tab.show()

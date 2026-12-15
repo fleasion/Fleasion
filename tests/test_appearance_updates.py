@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QPushButton,
     QStyleOptionViewItem,
+    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
@@ -154,8 +155,13 @@ def test_late_windows_inherit_recolor_and_restore_local_rules(app: QApplication)
         ThemeManager.apply_appearance('Glass', 'Dark', 'Ice')
         late = QDialog()
         late_label = QLabel('New window', late)
+        editor = QTextEdit(late)
+        local = 'QTextEdit { font-weight: 700; }'
+        editor.setStyleSheet(local)
         late.ensurePolished()
-        assert 'QComboBoxPrivateContainer' in late.styleSheet()
+        assert late.styleSheet() == ''
+        assert 'QPlainTextEdit' in editor.styleSheet()
+        assert editor.styleSheet().endswith(local)
         assert child.styleSheet() == ''
         assert window.styleSheet().endswith(original)
         for mode in ('Light', 'Dark'):
@@ -165,6 +171,7 @@ def test_late_windows_inherit_recolor_and_restore_local_rules(app: QApplication)
                 assert widget.palette().windowText().color() == app.palette().windowText().color()
         ThemeManager.apply_appearance('Fusion', 'Light', 'Rose')
         assert window.styleSheet() == original
+        assert editor.styleSheet() == local
         assert late.styleSheet() == ''
     finally:
         window.deleteLater()
@@ -210,7 +217,7 @@ def test_glass_recolor_does_not_revisit_every_ancestor_subtree(app: QApplication
             ThemeManager.apply_appearance('Glass', 'Light', 'Rose')
         finally:
             app.removeEventFilter(counter)
-        assert 0 < counter.count <= len(widgets) * 4
+        assert counter.count == 0
     finally:
         window.deleteLater()
 

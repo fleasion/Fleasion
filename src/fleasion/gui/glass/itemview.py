@@ -1,31 +1,26 @@
-"""Glass presentation details for item views: clipping, focus, headers and scrollbars."""
+"""Glass presentation details for item views: focus, headers and scrollbars."""
 
 from __future__ import annotations
 
-from contextlib import suppress
-from math import ceil
-from typing import TYPE_CHECKING, cast, override
+from functools import lru_cache
+from math import sqrt
+from typing import TYPE_CHECKING, override
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer
-from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPen
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QRectF, Qt
+from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen, QRegion
 from PySide6.QtWidgets import QAbstractItemView, QGraphicsEffect, QTableView, QTreeView, QWidget
 from shiboken6 import isValid
 
 from fleasion.widgets.focus_rings import focus_visible
 from fleasion.widgets.lifetime import keep_alive
 
-from .scrollbars import BELOW_HEADER
 from .style import RADIUS, glass_colors
-from .views import header_rule_color, header_strip_color, stripe_color, well_color
+from .views import header_rule_color, paint_header_strip, stripe_color
 
 if TYPE_CHECKING:
-    from PySide6.QtCore import QAbstractItemModel, SignalInstance
     from PySide6.QtGui import QPaintEvent
     from PySide6.QtWidgets import QHeaderView, QStyleOption
 
-
-# View property holding how far the rounded frame stops above the view's bottom
-FRAME_TRIM = 'glassFrameTrim'
 
 # Current-item highlight, inset from the cell so it floats over the selection band
 _FOCUS_INSET_X = 3.5
@@ -90,11 +85,120 @@ class _HeaderCap(QWidget):
     @override
     def paintEvent(self, _event: QPaintEvent, /) -> None:
         painter = QPainter(self)
-        painter.fillRect(self.rect(), header_strip_color())
-        painter.setPen(QPen(header_rule_color(), 1.0))
-        bottom = self.height() - 0.5
-        painter.drawLine(QPointF(0, bottom), QPointF(self.width(), bottom))
+        paint_header_strip(painter, self.rect())
         painter.end()
+
+
+@lru_cache(maxsize=32)
+def _cutouts(width: int, height: int) -> QRegion:
+    """Mirror the same pixel boundary at each corner, just inside the rim."""
+    radius = min(RADIUS - 1, width // 2, height // 2)
+    outside = QRegion()
+    for y in range(radius):
+        inset = round(radius - sqrt(radius**2 - (radius - y - 0.5) ** 2))
+        if not inset:
+            break
+        for x in (0, width - inset):
+            outside |= QRect(x, y, inset, 1)
+            outside |= QRect(x, height - y - 1, inset, 1)
+    return outside
+
+
+class _ViewCorners(QObject):
+    """Clip the children at the four corners of their shared frame."""
+
+    def __init__(self, view: QTableView | QTreeView) -> None:
+        super().__init__(view)
+        self._view = view
+        self._children = view.findChildren(
+            QWidget, options=Qt.FindChildOption.FindDirectChildrenOnly
+        )
+        self._original: dict[QWidget, QRegion] = {}
+        self._outside = QRegion()
+        self._offset = self._scroll_offset()
+        self._sync_frame()
+        view.installEventFilter(self)
+        for child in self._children:
+            child.installEventFilter(self)
+        view.verticalScrollBar().valueChanged.connect(self._scrolled)
+        view.horizontalScrollBar().valueChanged.connect(self._scrolled)
+        keep_alive(self)
+
+    def detach(self) -> None:
+        self._view.removeEventFilter(self)
+        self._view.verticalScrollBar().valueChanged.disconnect(self._scrolled)
+        self._view.horizontalScrollBar().valueChanged.disconnect(self._scrolled)
+        for child in self._children:
+            if isValid(child):
+                child.removeEventFilter(self)
+                self._restore(child)
+        self.deleteLater()
+
+    def _restore(self, child: QWidget) -> None:
+        if (original := self._original.pop(child, None)) is not None:
+            if original.isEmpty():
+                child.clearMask()
+            else:
+                child.setMask(original)
+
+    def _sync_frame(self) -> None:
+        interior = self._view.contentsRect()
+        self._outside = QRegion()
+        if self._view.frameWidth() and not interior.isEmpty():
+            self._outside = _cutouts(interior.width(), interior.height()).translated(
+                interior.topLeft()
+            )
+        for child in self._children:
+            if isValid(child):
+                self._clip(child)
+
+    def _clip(self, child: QWidget) -> None:
+        if not self._outside.intersects(child.geometry()):
+            self._restore(child)
+            return
+        if child not in self._original:
+            self._original[child] = child.mask()
+        original = self._original[child]
+        area = QRegion(child.rect()) if original.isEmpty() else original
+        child.setMask(area.subtracted(self._outside.translated(-child.pos())))
+
+    def _scroll_offset(self) -> QPoint:
+        x = self._view.horizontalOffset()
+        return QPoint(-x if self._view.isRightToLeft() else x, self._view.verticalOffset())
+
+    def _scrolled(self) -> None:
+        # Qt copies rectangles when scrolling. Redraw the corners and any pixels
+        # copied from them, without invalidating the rest of the viewport
+        offset = self._scroll_offset()
+        delta = self._offset - offset
+        self._offset = offset
+        view = self._view
+        self._repair(view.viewport(), view.viewport(), delta)
+        if delta.x():
+            header = view.horizontalHeader() if isinstance(view, QTableView) else view.header()
+            if header.isVisible():
+                self._repair(header, header.viewport(), QPoint(delta.x(), 0))
+        if delta.y() and isinstance(view, QTableView) and view.verticalHeader().isVisible():
+            rows = view.verticalHeader()
+            self._repair(rows, rows.viewport(), QPoint(0, delta.y()))
+
+    def _repair(self, child: QWidget, viewport: QWidget, delta: QPoint) -> None:
+        clipped = self._outside.intersected(child.geometry())
+        if not clipped.isEmpty():
+            self._view.update(clipped)
+            viewport.update(clipped.translated(delta - child.pos()))
+
+    @override
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        kind = event.type()
+        if watched is self._view:
+            if kind in {QEvent.Type.Resize, QEvent.Type.StyleChange, QEvent.Type.Show}:
+                self._sync_frame()
+        elif kind in {QEvent.Type.Resize, QEvent.Type.Move, QEvent.Type.Show} and isinstance(
+            watched, QWidget
+        ):
+            self._clip(watched)
+        return False
 
 
 class ItemViewChrome(QObject):
@@ -103,8 +207,6 @@ class ItemViewChrome(QObject):
 
     The vertical scrollbar starts below the column header, behind a cap painted
     like the header, and a table's row numbers carry its alternating row colours.
-    The rounded frame also ends on a whole row, so no sliver of a further stripe
-    shows against its bottom edge.
     """
 
     def __init__(self, view: QTableView | QTreeView) -> None:
@@ -116,34 +218,16 @@ class ItemViewChrome(QObject):
         # Kept so the filter compares identities without calling into Qt, which
         # may already have destroyed these children while the view tears down
         self._rows_viewport = self._rows.viewport() if self._rows is not None else None
-        self._viewport = view.viewport()
-
-        # Pixels the rounded frame stops short of the view's bottom so the rows fill
-        # it exactly; Qt lays a stylesheet-styled view out from the stylesheet
-        # alone, so the view keeps its geometry and only the clip moves up
-        self._trim = 0
-        self._model: QAbstractItemModel | None = None
-        self._snap_timer = QTimer(self)
-        self._snap_timer.setSingleShot(True)
-        self._snap_timer.setInterval(0)
-        self._snap_timer.timeout.connect(self._snap_to_rows)
 
         # Qt lays scrollbar widgets out above the bar inside the scrollbar column
         self._cap = _HeaderCap()
         view.addScrollBarWidget(self._cap, Qt.AlignmentFlag.AlignTop)
-
-        # The matching gap below the bar keeps it clear of the raised bottom corners
-        self._foot = QWidget()
-        self._foot.setFixedHeight(0)
-        view.addScrollBarWidget(self._foot, Qt.AlignmentFlag.AlignBottom)
+        self._corners = _ViewCorners(view)
 
         self._header.installEventFilter(self)
-        self._viewport.installEventFilter(self)
         if self._rows_viewport is not None:
             self._rows_viewport.installEventFilter(self)
         self._sync_cap()
-        self._watch_model()
-        self._snap_timer.start()
 
         # Views Qt builds itself, such as a file dialog's, keep no Python reference to
         # this, and its filter and slots would outlive its attributes
@@ -169,91 +253,27 @@ class ItemViewChrome(QObject):
                 chrome.detach()
 
     def detach(self) -> None:
-        # Nothing may snap again before the deferred deletion
-        self._snap_timer.stop()
-        self._watch_model(stop=True)
-
-        # Reparenting first lets the scrollbar reclaim the space immediately
-        for spacer in (self._cap, self._foot):
-            if isValid(spacer):
-                spacer.setParent(None)  # pyright: ignore[reportArgumentType]
-                spacer.deleteLater()
+        self._corners.detach()
+        if isValid(self._cap):
+            self._cap.setParent(None)  # pyright: ignore[reportArgumentType]
+            self._cap.deleteLater()
         if isValid(self._header):
             self._header.removeEventFilter(self)
-        if isValid(self._viewport):
-            self._viewport.removeEventFilter(self)
-        if isValid(self._view):
-            self._mark_scrollbar(below_header=None)
-            self._set_trim(0)
         if self._rows_viewport is not None and isValid(self._rows_viewport):
             self._rows_viewport.removeEventFilter(self)
             self._rows_viewport.update()
+        # Glass may be re-enabled before Qt processes the deferred deletion
+        self.setParent(None)  # pyright: ignore[reportArgumentType]
         self.deleteLater()
 
     def _sync_cap(self) -> None:
         visible = self._header.isVisibleTo(self._view)
-        self._cap.setFixedHeight(self._header.height() if visible else 0)
+        height = self._header.height() if visible else 0
+        if self._cap.minimumHeight() != height:
+            # The header strip continues into the frame on both sides
+            self._view.update()
+        self._cap.setFixedHeight(height)
         self._cap.setVisible(visible)
-
-        # Headerless bars need the corner clearance at the top as well
-        self._mark_scrollbar(below_header=visible or None)
-
-    def _mark_scrollbar(self, *, below_header: bool | None) -> None:
-        bar = self._view.verticalScrollBar()
-        if bar.property(BELOW_HEADER) == below_header:
-            return
-        bar.setProperty(BELOW_HEADER, below_header)
-        bar.update()
-
-    def _current_model(self) -> QAbstractItemModel | None:
-        # Qt returns no model for a view that has not been given one yet
-        return cast('QAbstractItemModel | None', self._view.model())
-
-    def _watch_model(self, *, stop: bool = False) -> None:
-        model = None if stop else self._current_model()
-        if model is self._model:
-            return
-        if self._model is not None and isValid(self._model):
-            for signal in self._row_signals(self._model):
-                with suppress(RuntimeError, TypeError):
-                    signal.disconnect(self._snap_timer.start)
-        self._model = model
-        if model is not None:
-            for signal in self._row_signals(model):
-                signal.connect(self._snap_timer.start)
-
-    @staticmethod
-    def _row_signals(model: QAbstractItemModel) -> tuple[SignalInstance, ...]:
-        return (model.rowsInserted, model.rowsRemoved, model.modelReset, model.layoutChanged)
-
-    def _row_height(self) -> int:
-        model = self._current_model()
-        root = self._view.rootIndex()
-        if model is None or model.rowCount(root) == 0:
-            return 0
-        if isinstance(self._view, QTableView):
-            return self._view.rowHeight(0)
-        return self._view.visualRect(model.index(0, 0, root)).height()
-
-    def _snap_to_rows(self) -> None:
-        """End the rounded frame on a row boundary, giving the spare pixels to the window."""
-        self._watch_model()
-        height = self._viewport.height()
-        row = self._row_height()
-
-        # A horizontal scrollbar already separates the rows from the bottom edge
-        flush = 0 < row < height and not self._view.horizontalScrollBar().isVisible()
-        self._set_trim(height % row if flush else 0)
-
-    def _set_trim(self, trim: int) -> None:
-        if trim == self._trim:
-            return
-        self._trim = trim
-        self._view.setProperty(FRAME_TRIM, trim or None)
-        if isValid(self._foot):
-            self._foot.setFixedHeight(trim)
-        if (effect := self._view.graphicsEffect()) is not None:
-            effect.update()
 
     def _paint_row_stripes(self, rows: QHeaderView) -> None:
         if not self._view.alternatingRowColors():
@@ -286,11 +306,6 @@ class ItemViewChrome(QObject):
             QEvent.Type.Hide,
         }:
             self._sync_cap()
-        elif watched is self._viewport and kind == QEvent.Type.Resize:
-            # Snap at once: a tab's fade captures a newly shown view right after
-            # its pending resize, before a timer could run
-            self._snap_timer.stop()
-            self._snap_to_rows()
         elif (
             watched is self._rows_viewport and self._rows is not None and kind == QEvent.Type.Paint
         ):
@@ -298,153 +313,27 @@ class ItemViewChrome(QObject):
         return False
 
 
-class RoundedItemViewEffect(QGraphicsEffect):
-    """Clips an item view to a rounded rectangle and draws its rim on top."""
+class ComboPopupEffect(QGraphicsEffect):
+    """Clip only the small, floating list inside a native combo popup."""
 
-    def __init__(self, parent: QWidget, *, radius: int = RADIUS, popup: bool = False) -> None:
+    def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
-        self._radius = radius
-        self._popup = popup
-
-        # Views Qt builds itself, such as combo popups, keep no Python reference to this
         keep_alive(self)
-
-        # Supersampled rim corners, rebuilt when size, scale or colour changes
-        self._rim_key: tuple[QSize, float, int, int, int, int] | None = None
-        self._rim_corners: list[tuple[QPointF, QImage]] = []
-
-    def _rim_width(self, view: object) -> int:
-        """The rim drawn around a view: its frame, or a hairline for a popup's list."""
-        if not isinstance(view, QAbstractItemView):
-            return 0
-        return max(view.frameWidth(), 1 if self._popup else 0)
 
     @override
     def draw(self, painter: QPainter) -> None:
-        offset = QPoint()
-        pixmap = self.sourcePixmap(
-            Qt.CoordinateSystem.LogicalCoordinates, offset, self.PixmapPadMode.NoPad
-        )
-        if pixmap.isNull():
-            return
-
-        whole = QRectF(pixmap.rect())
-        whole.setSize(whole.size() / pixmap.devicePixelRatio())
-
-        # A view may end its frame short of its bottom edge, see ItemViewChrome
-        view = self.parent()
-        trim = view.property(FRAME_TRIM) if isinstance(view, QAbstractItemView) else None
-        rect = whole.adjusted(0, 0, 0, -trim) if isinstance(trim, int) else whole
-
-        # Remove the outside with fractional coverage instead of a binary widget mask
         frame = QPainterPath()
-        frame.addRoundedRect(rect, self._radius, self._radius)
-        outside = QPainterPath()
-        outside.addRect(whole)
-
-        clip = QPainter(pixmap)
-        clip.setRenderHint(QPainter.RenderHint.Antialiasing)
-        clip.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationOut)
-        clip.fillPath(outside.subtracted(frame), Qt.GlobalColor.black)
-        clip.end()
-
-        # The well behind the whole view, header and scrollbar included; the
-        # viewports stop filling their own backgrounds, see ViewSurface. A combo
-        # popup's list, which has no frame of its own, gets the menu surface;
-        # other frameless views sit on their container
-        width = self._rim_width(view)
-        if width > 0:
-            surface = QColor(glass_colors().popup)
-            surface.setAlphaF(0.97)
-            painter.save()
-            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-            painter.translate(offset)
-            painter.fillPath(frame, surface if self._popup else well_color())
-            painter.restore()
-        painter.drawPixmap(offset, pixmap)
-
-        if width <= 0:
-            return
-
-        # Paint the rim once, after clipping the rectangular child backgrounds.
-        # Popups get a brighter rim to stand out from what they cover
-        inset = width / 2
-        rim_rect = rect.adjusted(inset, inset, -inset, -inset)
-        rim = QLinearGradient(rim_rect.topLeft(), rim_rect.bottomLeft())
-        color = QColor(glass_colors().ink)
-        color.setAlphaF(0.28 if self._popup else 0.18)
-        rim.setColorAt(0, color)
-        color.setAlphaF(0.14 if self._popup else 0.08)
-        rim.setColorAt(1, color)
-
-        outline = QPainterPath()
-        radius = max(0.0, self._radius - inset)
-        outline.addRoundedRect(rim_rect, radius, radius)
+        frame.addRoundedRect(self.sourceBoundingRect().adjusted(0.5, 0.5, -0.5, -0.5), 12, 12)
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setClipPath(frame, Qt.ClipOperation.IntersectClip)
+        painter.fillPath(frame, glass_colors().popup)
+        self.drawSource(painter)
+        painter.restore()
 
         painter.save()
-        painter.translate(offset)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        pen = QPen(rim, width)
-        pen.setCapStyle(Qt.PenCapStyle.FlatCap)
-        painter.setPen(pen)
+        painter.setPen(QPen(header_rule_color(), 1))
         painter.setBrush(Qt.BrushStyle.NoBrush)
-
-        # Size of each corner tile in device pixels, capped to half the frame
-        ratio = pixmap.devicePixelRatio()
-        frame_width = round(rect.width() * ratio)
-        frame_height = round(rect.height() * ratio)
-        extent = min(
-            ceil((self._radius + width) * ratio),
-            frame_width // 2,
-            frame_height // 2,
-        )
-        if extent < 1:
-            painter.restore()
-            return
-        corner_size = extent / ratio
-
-        # Straight edges are drawn directly, at native resolution
-        painter.drawLine(QPointF(corner_size, inset), QPointF(rect.width() - corner_size, inset))
-        painter.drawLine(
-            QPointF(corner_size, rect.height() - inset),
-            QPointF(rect.width() - corner_size, rect.height() - inset),
-        )
-        painter.drawLine(QPointF(inset, corner_size), QPointF(inset, rect.height() - corner_size))
-        painter.drawLine(
-            QPointF(rect.width() - inset, corner_size),
-            QPointF(rect.width() - inset, rect.height() - corner_size),
-        )
-
-        # Corners are rendered at 4x and scaled down, so the curve stays smooth
-        key = (pixmap.size(), ratio, width, glass_colors().ink.rgba(), frame_width, frame_height)
-        if key != self._rim_key:
-            self._rim_corners = []
-            for x in (0, frame_width - extent):
-                for y in (0, frame_height - extent):
-                    corner = QImage(
-                        extent * 4, extent * 4, QImage.Format.Format_ARGB32_Premultiplied
-                    )
-                    corner.fill(Qt.GlobalColor.transparent)
-
-                    sampling = QPainter(corner)
-                    sampling.setRenderHint(QPainter.RenderHint.Antialiasing)
-                    sampling.scale(ratio * 4, ratio * 4)
-                    sampling.translate(-x / ratio, -y / ratio)
-                    sampling.setPen(pen)
-                    sampling.setBrush(Qt.BrushStyle.NoBrush)
-                    sampling.drawPath(outline)
-                    sampling.end()
-
-                    corner = corner.scaled(
-                        extent,
-                        extent,
-                        Qt.AspectRatioMode.IgnoreAspectRatio,
-                        Qt.TransformationMode.SmoothTransformation,
-                    )
-                    corner.setDevicePixelRatio(ratio)
-                    self._rim_corners.append((QPointF(x / ratio, y / ratio), corner))
-            self._rim_key = key
-
-        for position, corner in self._rim_corners:
-            painter.drawImage(position, corner)
+        painter.drawPath(frame)
         painter.restore()

@@ -1,9 +1,9 @@
-"""Transparent Glass repaints replace stale pixels and keep surfaces neutral."""
+"""Flat Glass repaints replace stale pixels and keep surfaces neutral."""
 
 from __future__ import annotations
 
 import os
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, override
 
 import pytest
 
@@ -20,19 +20,16 @@ from fleasion.gui.theme import ThemeManager
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
-
-    from fleasion.gui.glass.desktop_blur import BlurStatus
-    from fleasion.gui.glass.state import Backdrop
+    from PySide6.QtGui import QPaintEvent
 
 
 @pytest.fixture
 def app(monkeypatch: pytest.MonkeyPatch) -> Iterator[QApplication]:
     existing = QApplication.instance()
     application = existing if isinstance(existing, QApplication) else QApplication([])
-    monkeypatch.setattr(state, 'settings', GlassSettings(opacity=0.2, backdrop='desktop'))
+    monkeypatch.setattr(state, 'settings', GlassSettings())
     monkeypatch.setattr(state, 'base_palette', None)
     monkeypatch.setattr(state, 'dark', True)
-    monkeypatch.setattr(surface.blur, 'cached_status', lambda: 'on')
     yield application
 
 
@@ -90,34 +87,11 @@ def test_accent_does_not_change_background_pixels(app: QApplication, dark: bool)
         assert image == reference, accent
 
 
-@pytest.mark.parametrize('status', ['on', 'off', 'unavailable'])
-@pytest.mark.parametrize('opacity', [0.2, 0.45, 0.8, 1.0])
-def test_window_under_honors_opacity_without_requiring_blur(
-    app: QApplication, monkeypatch: pytest.MonkeyPatch, status: BlurStatus, opacity: float
-) -> None:
-    monkeypatch.setattr(surface.blur, 'cached_status', lambda: status)
-    state.settings.opacity = opacity
-    assert surface.effective_opacity() == opacity
+def test_flat_surface_has_opaque_center_and_clear_corners(app: QApplication) -> None:
     image = _image()
     _paint(image)
-    assert image.pixelColor(90, 100).alphaF() == pytest.approx(opacity, abs=0.04)
-
-
-@pytest.mark.parametrize('backdrop', ['desktop', 'wallpaper'])
-def test_reducing_opacity_replaces_the_previous_surface(
-    app: QApplication, backdrop: Backdrop
-) -> None:
-    state.settings.backdrop = backdrop
-    image = _image()
-    state.settings.opacity = 0.9
-    _paint(image)
-    opaque = image.pixelColor(90, 100).alpha()
-    state.settings.opacity = 0.2
-    _paint(image)
-    assert image.pixelColor(90, 100).alpha() < opaque
-    fresh = _image()
-    _paint(fresh)
-    assert image == fresh
+    assert image.pixelColor(90, 60).alpha() == 255
+    assert image.pixelColor(0, 0).alpha() == 0
 
 
 def test_live_backing_store_has_no_old_content_after_move_and_scroll(
@@ -164,3 +138,40 @@ def test_live_backing_store_has_no_old_content_after_move_and_scroll(
         window.deleteLater()
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
         ThemeManager.apply_appearance(previous_style, previous_mode, previous_accent)
+
+
+def test_table_edits_and_scrolling_repaint_only_exposed_pixels(app: QApplication) -> None:
+    from PySide6.QtWidgets import QTableWidget, QTableWidgetItem
+
+    class Table(QTableWidget):
+        @override
+        def paintEvent(self, event: QPaintEvent, /) -> None:
+            paints.append(event.rect())
+            super().paintEvent(event)
+
+    paints: list[QRect] = []
+    previous = ThemeManager._style, ThemeManager._color_mode, ThemeManager._accent  # pyright: ignore[reportPrivateUsage]
+    ThemeManager.apply_appearance('Glass', 'Dark', 'Ice')
+    table = Table(100, 4)
+    item = QTableWidgetItem('Original')
+    table.setItem(2, 1, item)
+    table.resize(600, 380)
+    try:
+        table.show()
+        app.processEvents()
+        app.processEvents()
+        viewport = table.viewport()
+        paints.clear()
+        item.setText('Changed')
+        app.processEvents()
+        assert paints and all(rect.width() < viewport.width() // 2 for rect in paints)
+        assert any(rect.contains(table.visualItemRect(item).center()) for rect in paints)
+        paints.clear()
+        table.verticalScrollBar().setValue(1)
+        app.processEvents()
+        assert paints and all(rect.height() < viewport.height() // 2 for rect in paints)
+    finally:
+        table.close()
+        table.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        ThemeManager.apply_appearance(*previous)

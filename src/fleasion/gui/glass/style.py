@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from math import ceil, sqrt
 from string import Template
 from typing import TYPE_CHECKING, Final
 
 from PySide6.QtGui import QColor, QPalette
 
 from fleasion.appearance.colors import accent_color, apply_accent, on_accent
+from fleasion.widgets.state_motion import blend
 
 from .state import state
 
@@ -19,13 +19,8 @@ if TYPE_CHECKING:
 # Text on Glass's own dark surface
 TEXT: Final = '#f5f7fb'
 
-# Corner radius of windows, group boxes and item views
+# Corner radius of windows, group boxes and tables
 RADIUS: Final = 14
-
-# Item-view scrollbars sit 3px in from the rim (frame plus margin); their ends stop where
-# the rounded corner has curved that far inward, plus room for the rim and some air
-_SCROLLBAR_EDGE: Final = 3
-SCROLLBAR_CORNER_INSET: Final = ceil(RADIUS - sqrt(RADIUS**2 - (RADIUS - _SCROLLBAR_EDGE) ** 2)) + 3
 
 #
 # Colours
@@ -40,6 +35,8 @@ class GlassColors:
     ink: QColor
     surface: QColor
     well: QColor
+    base: QColor
+    grid: QColor
     popup: QColor
     accent: QColor
     accent_text: QColor
@@ -95,11 +92,15 @@ def _resolve_colors(settings: GlassSettings) -> GlassColors:
         theme_accent=state.theme_accent,
     )
 
+    # Opaque grid lines stay uniform when a clipped repaint touches the same rule twice
+    base = blend(surface, well, 0.30)
     return GlassColors(
         text,
         _ink(surface, dark=dark),
         surface,
         well,
+        base,
+        blend(base, well.darker(120), 0.30),
         popup,
         accent,
         on_accent(accent),
@@ -150,7 +151,8 @@ def palette(settings: GlassSettings, *, base_palette: QPalette | None = None) ->
 
     # Backgrounds
     pal.setColor(role.Window, colors.surface)
-    pal.setColor(role.Base, colors.well)
+    # Bake the well tint into the opaque base so item views can scroll by copying pixels
+    pal.setColor(role.Base, colors.base)
     pal.setColor(role.AlternateBase, colors.surface)
     pal.setColor(role.ToolTipBase, colors.popup)
     pal.setColor(role.Button, colors.surface)
@@ -174,9 +176,6 @@ def palette(settings: GlassSettings, *, base_palette: QPalette | None = None) ->
 _WELL: Final = 'background: rgba($well_rgb,0.28); border: 1px solid rgba($ink_rgb,0.06);'
 
 _STYLESHEET: Final = Template("""
-/* QScrollArea makes its content fill its own background; the glass shows through
-   instead. Naming the viewport keeps scroll bars, in a sibling container, with the style */
-QScrollArea, QScrollArea > QWidget#qt_scrollarea_viewport > QWidget { background: transparent; }
 /* A combo popup's container stays clear around the rounded list inside it */
 QComboBoxPrivateContainer { background: transparent; border: 0; }
 

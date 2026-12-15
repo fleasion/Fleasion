@@ -85,8 +85,8 @@ def test_glass_scraper_selected_row_is_subtle_and_unselected_rows_keep_colors(
         QTest.qWait(20)
         before = _row_colors(table)
         assert table.objectName() == 'ScraperAssetsTable'
-        # Stripes stay translucent over the Glass backdrop, like every other table
-        assert before[1].alpha() < 255
+        # The viewport can reuse its opaque stripes while scrolling
+        assert before[1].alpha() == 255
         header = table.horizontalHeader()
         header_image = header.grab().toImage()
         assert header.frameWidth() == 0
@@ -101,9 +101,9 @@ def test_glass_scraper_selected_row_is_subtle_and_unselected_rows_keep_colors(
         first_selected = _row_colors(table)
         assert first_selected[1:] == before[1:]
         assert first_selected[0] != before[0]
-        # Previously the first click produced a saturated blue (R=114, alpha=177)
-        # over the almost-black rows, rather than a restrained selection wash
-        assert first_selected[0].alpha() < 165
+        assert first_selected[0].alpha() == 255
+        for channel in (QColor.red, QColor.green, QColor.blue):
+            assert abs(channel(before[0]) - channel(first_selected[0])) <= 75
 
         table.setCurrentCell(1, 1)
         QTest.qWait(50)

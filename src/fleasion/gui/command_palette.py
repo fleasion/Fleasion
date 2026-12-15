@@ -383,6 +383,9 @@ class _TabTransitionController(QObject):
 
     def _on_change(self, index: int) -> None:
         self.cancel()
+        # Keep Glass pages live during navigation instead of grabbing the entire window
+        if glass.theme.active:
+            return
         page = self._tabs.widget(index)
         if page is not None and page.isVisible() and page.width() > 0 and page.height() > 0:
             fade = _TabFade(self._tabs, page)

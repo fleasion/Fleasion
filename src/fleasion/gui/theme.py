@@ -13,7 +13,7 @@ lazy from .glass.style import glass_colors
 if sys.platform == 'win32':
     import winreg
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QColor, QPalette, QPixmapCache
 from PySide6.QtWidgets import QApplication, QColorDialog, QStyle, QWidget
 
@@ -175,6 +175,7 @@ class ThemeManager:
         if ThemeManager._system_palette is None:
             ThemeManager._system_palette = QPalette(app.palette())
         events = ThemeManager.events()
+        style_changed = glass.theme.active != (style == 'Glass')
         ThemeManager._style = style
         ThemeManager._color_mode = color_mode
         ThemeManager._accent = accent_name(accent)
@@ -208,7 +209,7 @@ class ThemeManager:
                 )
             # Cached control pixmaps belong to the previous look
             QPixmapCache.clear()
-            ThemeManager._refresh_widgets(app)
+            ThemeManager._refresh_widgets(app, style_changed=style_changed)
         finally:
             ThemeManager._applying = False
         events.changed.emit()
@@ -340,16 +341,17 @@ class ThemeManager:
         return getattr(color_scheme_type, color_scheme_name, None)
 
     @staticmethod
-    def _refresh_widgets(app: QApplication) -> None:
+    def _refresh_widgets(app: QApplication, *, style_changed: bool) -> None:
         for window in app.topLevelWidgets():
             if window.parentWidget() is not None:
                 continue
-            if ThemeManager._style == 'Fusion':
-                # QSS caches inherited palettes even for rules that only set
-                # padding. Refresh those caches once, from parent to child
-                for widget in (window, *window.findChildren(QWidget)):
-                    if widget.testAttribute(Qt.WidgetAttribute.WA_StyleSheet):
-                        widget.style().polish(widget)
+            for widget in (window, *window.findChildren(QWidget)):
+                # Local style sheets cache inherited palettes even for padding-only rules
+                if widget.testAttribute(Qt.WidgetAttribute.WA_StyleSheet):
+                    widget.style().polish(widget)
+                # Fusion and Glass share a proxy, so Qt cannot see the metrics change
+                if style_changed:
+                    app.sendEvent(widget, QEvent(QEvent.Type.StyleChange))
             window.update()
 
     @staticmethod
@@ -376,14 +378,13 @@ class ThemeManager:
 
         if panel_theme == 'Glass':
             colors = glass_colors()
-            # Match the QAbstractItemView / Scraper Glass surface rather than
-            # adding an unrelated opaque navy panel above the backdrop
+            # Opaque scrolling content lets Qt reuse pixels when the page moves
             return PanelThemeColors(
                 section_background=QColor(
                     colors.well.red(), colors.well.green(), colors.well.blue(), 77
                 ),
                 section_border=QColor(colors.ink.red(), colors.ink.green(), colors.ink.blue(), 20),
-                container_background=QColor(0, 0, 0, 0),
+                container_background=colors.surface,
             )
 
         colors = resolve_theme_colors(color_mode(panel_theme))

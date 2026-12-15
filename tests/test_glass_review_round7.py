@@ -165,7 +165,6 @@ def test_command_palette_without_tray_refreshes_settings_theme_and_glass_control
             assert config.theme == theme
             assert tab._style_buttons[config.appearance_style].isChecked()  # pyright: ignore[reportPrivateUsage]
             assert tab._theme_selector.theme() == config.color_mode  # pyright: ignore[reportPrivateUsage]
-            assert tab._backdrop_combo.isHidden() == (theme != 'Glass')  # pyright: ignore[reportPrivateUsage]
     finally:
         ThemeManager.apply_theme(previous_theme)
         ThemeManager._effective_theme = previous_effective  # pyright: ignore[reportPrivateUsage]

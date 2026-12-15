@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Final
 
-from PySide6.QtCore import QRect, QRectF, Qt
+from PySide6.QtCore import QPoint, QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter
-from PySide6.QtWidgets import QAbstractItemView, QAbstractScrollArea, QStyle, QStyleOptionSlider
+from PySide6.QtWidgets import QStyle, QStyleOptionSlider, QTableView, QTreeView
 
-from .style import SCROLLBAR_CORNER_INSET, glass_colors
+from .style import RADIUS, glass_colors
 
 if TYPE_CHECKING:
     from PySide6.QtWidgets import QStyleOptionComplex, QWidget
@@ -24,9 +24,8 @@ _RADIUS: Final = 3.0
 # Space kept between the handle and the track's ends and sides
 _END_MARGIN: Final = 4
 _SIDE_MARGIN: Final = 2
-
-# Set by the item-view chrome on a vertical bar that starts below a column header
-BELOW_HEADER: Final = 'glassBelowHeader'
+# Align the center of the rounded thumb tip with the start of the rim's curve
+_CORNER_MARGIN: Final = RADIUS - 1 - int(_RADIUS)
 
 
 def _tint(color: QColor, alpha: float) -> QColor:
@@ -35,22 +34,15 @@ def _tint(color: QColor, alpha: float) -> QColor:
     return tinted
 
 
-def _end_margins(widget: QWidget | None, *, vertical: bool) -> tuple[int, int]:
-    """Margins at the start and end of the track.
+def _framed_view(widget: QWidget | None) -> QTableView | QTreeView | None:
+    container = widget.parentWidget() if widget is not None else None
+    view = container.parentWidget() if container is not None else None
+    return view if isinstance(view, QTableView | QTreeView) and view.frameWidth() else None
 
-    Inside rounded item views the ends stay clear of the corners, except
-    that a bar already starting below a column header keeps the usual margin.
-    """
-    area = widget
-    while area is not None and not isinstance(area, QAbstractScrollArea):
-        area = area.parentWidget()
-    if not isinstance(area, QAbstractItemView):
-        return _END_MARGIN, _END_MARGIN
 
-    start = SCROLLBAR_CORNER_INSET
-    if vertical and widget is not None and widget.property(BELOW_HEADER):
-        start = _END_MARGIN
-    return start, SCROLLBAR_CORNER_INSET
+def scroll_bar_extent(widget: QWidget | None) -> int:
+    """Keep a 6px thumb centered in the wider track inside a rounded frame."""
+    return EXTENT + 2 * _SIDE_MARGIN if _framed_view(widget) is not None else EXTENT
 
 
 def scroll_bar_rect(
@@ -61,12 +53,30 @@ def scroll_bar_rect(
 
     rect = QRect(option.rect)  # pyright: ignore[reportAttributeAccessIssue] - Qt option field
     vertical = option.orientation == Qt.Orientation.Vertical
-    start, end = _end_margins(widget, vertical=vertical)
+    start = end = _END_MARGIN
+    margin = _SIDE_MARGIN
+    if widget is not None and (view := _framed_view(widget)) is not None:
+        margin *= 2
+        # Only ends against the rim need extra space. Headers and perpendicular
+        # scrollbars already keep the other ends clear of the curve
+        frame = view.contentsRect()
+        track = QStyle.visualRect(
+            option.direction, frame, rect.translated(widget.mapTo(view, QPoint()))
+        )
+        # Preserve thumb travel in compact views
+        extent = rect.height() if vertical else rect.width()
+        corner = min(_CORNER_MARGIN, max(_END_MARGIN, (extent - SLIDER_MIN - 1) // 2))
+        if vertical:
+            start = corner if track.top() == frame.top() else _END_MARGIN
+            end = corner if track.bottom() == frame.bottom() else _END_MARGIN
+        else:
+            start = corner if track.left() == frame.left() else _END_MARGIN
+            end = corner if track.right() == frame.right() else _END_MARGIN
     if vertical:
-        groove = rect.adjusted(_SIDE_MARGIN, start, -_SIDE_MARGIN, -end)
+        groove = rect.adjusted(margin, start, -margin, -end)
         length = groove.height()
     else:
-        groove = rect.adjusted(start, _SIDE_MARGIN, -end, -_SIDE_MARGIN)
+        groove = rect.adjusted(start, margin, -end, -margin)
         length = groove.width()
 
     # The handle covers the visible share of the range, but never less than the minimum

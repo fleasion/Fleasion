@@ -3,9 +3,6 @@ from __future__ import annotations
 import os
 import gc
 from pathlib import Path
-from threading import get_ident
-from concurrent.futures import Future
-from threading import Event
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
@@ -13,9 +10,7 @@ import pytest
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
-from PIL import Image
 from PySide6.QtCore import QCoreApplication, QEvent, Qt
-from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QApplication, QDialog, QTreeWidget, QVBoxLayout, QWidget
 from shiboken6 import isValid
 
@@ -25,7 +20,6 @@ from fleasion.gui.command_palette import CommandPalette
 from fleasion.gui.conflicts import Claim, Conflict, ConflictBadge, ConflictsDialog, find_conflicts
 from fleasion.gui.glass import chrome
 from fleasion.gui.glass import surface
-from fleasion.gui.glass import wallpaper
 from fleasion.gui.settings_tab import SettingsTab
 from fleasion.gui.theme import ThemeManager
 from fleasion.appearance.colors import contrast
@@ -172,133 +166,6 @@ def test_preexisting_translucent_surface_is_preserved(app: QApplication) -> None
         dialog.deleteLater()
 
 
-def test_wallpaper_discovery_runs_outside_paint_and_gui_thread(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    image = tmp_path / 'source.png'
-    Image.new('RGB', (10, 10)).save(image)
-    calls: list[int] = []
-
-    def discover() -> Path:
-        calls.append(get_ident())
-        return image
-
-    monkeypatch.setattr(wallpaper, 'wallpaper_path', discover)
-    cache = wallpaper.WallpaperCache()
-    try:
-        cache.image(100, 100)
-        assert calls == []
-        cache.refresh_source()
-        pending = cache._pending  # pyright: ignore[reportPrivateUsage]
-        assert pending is not None
-        assert pending.result(timeout=2).path == image
-        assert cache.refresh_source()
-        assert len(calls) == 1
-        assert calls[0] != get_ident()
-        assert not _wait_image(cache, 100, 100).isNull()
-        cache.image(100, 100)
-        assert len(calls) == 1
-    finally:
-        cache.close()
-
-
-def _wait_image(cache: wallpaper.WallpaperCache, width: int, height: int) -> QImage:
-    cache.image(width, height)
-    entry = next(
-        value for key, value in cache._entries.items()  # pyright: ignore[reportPrivateUsage]
-        if key[2:] == (width, height)
-    )
-    if isinstance(entry, Future):
-        entry.result(timeout=5)
-    return cache.image(width, height)
-
-
-def test_wallpaper_keeps_each_monitor_size_and_renders_in_worker(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    path = tmp_path / 'source.png'
-    Image.new('RGB', (100, 100), '#4080c0').save(path)
-    cache = wallpaper.WallpaperCache()
-    cache._source = wallpaper.WallpaperSource(path)  # pyright: ignore[reportPrivateUsage]
-    render = wallpaper.render_wallpaper
-    calls: list[tuple[int, int, int]] = []
-
-    def recorded(source: Path, width: int, height: int) -> QImage:
-        calls.append((width, height, get_ident()))
-        return render(source, width, height)
-
-    monkeypatch.setattr(wallpaper, 'render_wallpaper', recorded)
-    try:
-        first = _wait_image(cache, 1920, 1080)
-        second = _wait_image(cache, 3840, 2160)
-        for _ in range(10):
-            assert cache.image(1920, 1080).cacheKey() == first.cacheKey()
-            assert cache.image(3840, 2160).cacheKey() == second.cacheKey()
-        assert [(width, height) for width, height, _ in calls] == [(1920, 1080), (3840, 2160)]
-        assert all(thread != get_ident() for _, _, thread in calls)
-        assert first.size().width() == 1920
-        assert second.size().width() == 3840
-        assert first.pixelColor(0, 0) == second.pixelColor(0, 0)
-    finally:
-        cache.close()
-
-
-def test_wallpaper_does_not_wait_for_pending_render(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    cache = wallpaper.WallpaperCache()
-    cache._source = wallpaper.WallpaperSource(tmp_path / 'source.png')  # pyright: ignore[reportPrivateUsage]
-    started, release = Event(), Event()
-    calls: list[int] = []
-
-    def slow_render(_source: Path, width: int, height: int) -> QImage:
-        calls.append(get_ident())
-        started.set()
-        assert release.wait(timeout=5)
-        return QImage(width, height, QImage.Format.Format_RGB888)
-
-    monkeypatch.setattr(wallpaper, 'render_wallpaper', slow_render)
-    try:
-        assert cache.image(100, 100).isNull()
-        assert started.wait(timeout=2)
-        for _ in range(10):
-            assert cache.image(100, 100).isNull()
-        assert len(calls) == 1
-        assert calls[0] != get_ident()
-        release.set()
-        assert not _wait_image(cache, 100, 100).isNull()
-    finally:
-        release.set()
-        cache.close()
-
-
-def test_wallpaper_invalidates_sizes_when_source_changes(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    first, second = tmp_path / 'first.png', tmp_path / 'second.png'
-    Image.new('RGB', (10, 10), '#ff0000').save(first)
-    Image.new('RGB', (10, 10), '#0000ff').save(second)
-    monkeypatch.setattr(wallpaper, 'wallpaper_path', lambda: second)
-    cache = wallpaper.WallpaperCache()
-    cache._source = wallpaper.WallpaperSource(first)  # pyright: ignore[reportPrivateUsage]
-    try:
-        red = _wait_image(cache, 100, 100)
-        cache.refresh_source()
-        pending = cache._pending  # pyright: ignore[reportPrivateUsage]
-        assert pending is not None
-        assert pending.result(timeout=2).path == second
-        assert cache.refresh_source()
-        blue = _wait_image(cache, 100, 100)
-        assert red.pixelColor(0, 0).red() == 255
-        assert blue.pixelColor(0, 0).blue() == 255
-    finally:
-        cache.close()
-
-
 @pytest.mark.parametrize('platform', ['win32', 'darwin'])
 @pytest.mark.parametrize('frameless', [False, True])
 def test_secondary_window_uses_opaque_fallback_when_frame_requires_it(
@@ -337,7 +204,7 @@ def test_tray_theme_refresh_updates_glass_controls(
         for theme in ('Glass', 'Light', 'Glass'):
             config.theme = theme
             tab.refresh_from_config()
-            assert tab._backdrop_combo.isHidden() == (theme != 'Glass')  # pyright: ignore[reportPrivateUsage]
+            assert tab._style_buttons[config.appearance_style].isChecked()  # pyright: ignore[reportPrivateUsage]
     finally:
         tab.deleteLater()
         app.processEvents()

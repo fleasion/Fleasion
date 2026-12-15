@@ -23,7 +23,6 @@ from PySide6.QtWidgets import (
     QPushButton,
     QRadioButton,
     QScrollArea,
-    QSizePolicy,
     QSpinBox,
     QVBoxLayout,
     QWidget,
@@ -33,7 +32,6 @@ from fleasion.app.dialogs.startup import show_run_on_boot_failure
 from fleasion.app.roblox_launch import arm_windows_gdk_env_proxy_when_ready
 from fleasion.appearance import STYLES
 from fleasion.config.types import ProxyMode, UpstreamMode
-from fleasion.gui import glass
 from fleasion.gui.appearance_controls import AccentSelector, ThemeSelector, choice_label
 from fleasion.gui.theme import ThemeManager
 from fleasion.localization import available_languages, get_language, tr
@@ -48,7 +46,6 @@ from fleasion.utils.roblox.auth import (
     store_manual_roblosecurity,
     validate_roblosecurity_for_import,
 )
-from fleasion.widgets.jump_slider import JumpSlider
 from fleasion.widgets.no_wheel import DropdownComboBox, NoWheelSpinBox
 from fleasion.widgets.spacing import PANEL_MARGINS, PANEL_PADDING
 from fleasion.widgets.tab_footer import TabFooter
@@ -306,9 +303,6 @@ class SettingsTab(QWidget):
         accent_label.setAlignment(Qt.AlignmentFlag.AlignTop)
         rows.addWidget(accent_label, 2, 0)
         rows.addWidget(self._accent_selector, 2, 1)
-        self._glass_widgets = self._build_glass_controls(
-            rows, visible=self._config.appearance_style == 'Glass'
-        )
         section.add_widget(options)
         ThemeManager.events().changed.connect(self._refresh_appearance)
 
@@ -720,13 +714,6 @@ class SettingsTab(QWidget):
     def refresh_from_config(self) -> None:
         """Re-read all settings from config and update widgets (no signals emitted)."""
         self._refresh_appearance()
-        with QSignalBlocker(self._backdrop_combo):
-            index = self._backdrop_combo.findData(self._config.glass_backdrop)
-            self._backdrop_combo.setCurrentIndex(max(0, index))
-        with QSignalBlocker(self._opacity_slider):
-            self._opacity_slider.setValue(round(self._config.glass_opacity * 100))
-            self._update_opacity_value(self._opacity_slider.value())
-        self._refresh_blur_button()
         if sys.platform == 'darwin' and macos_rosemary_gate.MACOS_ROSEMARY_AVAILABLE:
             self._proxy_features_chk.setEnabled(True)
 
@@ -822,117 +809,6 @@ class SettingsTab(QWidget):
 
     # Handlers
 
-    def _build_glass_controls(self, rows: QGridLayout, *, visible: bool) -> tuple[QWidget, ...]:
-        """Backdrop, opacity and desktop-blur toggle for Glass."""
-        # Backdrop
-        self._backdrop_combo = QComboBox()
-        self._backdrop_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
-        self._backdrop_combo.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
-        self._backdrop_combo.setObjectName(glass.BACKDROP_COMBO)
-        self._backdrop_combo.setToolTip(tr('settings.appearance.glass_backdrop_tooltip'))
-        for mode in glass.BACKDROPS:
-            self._backdrop_combo.addItem(glass.backdrop_label(mode), mode)
-        self._backdrop_combo.setCurrentIndex(
-            max(0, self._backdrop_combo.findData(self._config.glass_backdrop))
-        )
-        self._backdrop_combo.currentIndexChanged.connect(self._on_glass_backdrop_changed)
-
-        backdrop_label = QLabel(tr('settings.appearance.backdrop'))
-        rows.addWidget(backdrop_label, 3, 0)
-        rows.addWidget(self._backdrop_combo, 3, 1, alignment=Qt.AlignmentFlag.AlignLeft)
-
-        # Opacity; its label and tooltip depend on the backdrop, see _refresh_blur_button
-        self._opacity_slider = JumpSlider()
-        self._opacity_slider.setRange(
-            round(glass.MIN_OPACITY * 100), round(glass.MAX_OPACITY * 100)
-        )
-        self._opacity_slider.setFixedWidth(140)
-        self._opacity_slider.setValue(round(self._config.glass_opacity * 100))
-        self._opacity_slider.valueChanged.connect(self._on_glass_opacity_changed)
-
-        self._opacity_label = QLabel()
-        rows.addWidget(self._opacity_label, 4, 0)
-
-        # Slider and percentage share one grid cell
-        self._opacity_controls = QWidget()
-        self._opacity_controls.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
-        opacity_row = QHBoxLayout(self._opacity_controls)
-        opacity_row.setContentsMargins(0, 0, 0, 0)
-        opacity_row.addWidget(self._opacity_slider)
-        self._opacity_value = QLabel(
-            tr('settings.appearance.opacity_value', value0=self._opacity_slider.value())
-        )
-        self._opacity_slider.valueChanged.connect(self._update_opacity_value)
-        opacity_row.addWidget(self._opacity_value)
-        rows.addWidget(self._opacity_controls, 4, 1, alignment=Qt.AlignmentFlag.AlignLeft)
-
-        # Desktop blur, only offered for the Window under backdrop
-        self._blur_button = QPushButton()
-        self._blur_button.setObjectName(glass.BLUR_BUTTON)
-        self._blur_button.clicked.connect(self._toggle_desktop_blur)
-        self._blur_button.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
-        rows.addWidget(self._blur_button, 5, 1, alignment=Qt.AlignmentFlag.AlignLeft)
-
-        # The opacity row also depends on the backdrop, so _refresh_blur_button owns it
-        widgets = (backdrop_label, self._backdrop_combo)
-        for widget in widgets:
-            widget.setVisible(visible)
-
-        self._refresh_blur_button()
-        return widgets
-
-    def _update_opacity_value(self, value: int) -> None:
-        self._opacity_value.setText(tr('settings.appearance.opacity_value', value0=value))
-
-    @staticmethod
-    def _on_glass_opacity_changed(value: int) -> None:
-        glass.theme.set_opacity(value / 100)
-
-    def _on_glass_backdrop_changed(self, _index: int) -> None:
-        mode = self._backdrop_combo.currentData()
-        if mode in glass.BACKDROPS:
-            glass.theme.set_backdrop(mode)
-        self._refresh_blur_button()
-
-    def _refresh_blur_button(self) -> None:
-        """Sync the backdrop-dependent controls: the opacity row and the blur toggle."""
-        glass_active = self._config.appearance_style == 'Glass'
-        backdrop = self._config.glass_backdrop
-        desktop = backdrop == 'desktop'
-
-        # Flat paints an opaque surface, so there is nothing for opacity to reveal
-        for widget in (self._opacity_label, self._opacity_controls):
-            widget.setVisible(glass_active and backdrop != 'flat')
-
-        # Over the desktop it is window opacity; over a painted backdrop, tint strength
-        self._opacity_label.setText(
-            tr('settings.appearance.opacity')
-            if desktop
-            else tr('settings.appearance.tint_strength')
-        )
-        self._opacity_slider.setToolTip(
-            tr('settings.appearance.window_opacity_tooltip')
-            if desktop
-            else tr('settings.appearance.glass_opacity_tooltip')
-        )
-
-        # Blur toggle, disabled while a toggle is still being applied
-        status = glass.blur.cached_status()
-        self._blur_button.setEnabled(
-            status != 'unavailable' and glass.blur.can_toggle() and not glass.blur.toggle_pending
-        )
-        self._blur_button.setToolTip(tr('settings.appearance.glass_blur_scope'))
-        self._blur_button.setVisible(glass_active and desktop and status != 'unavailable')
-
-        if status == 'on':
-            self._blur_button.setText(tr('settings.appearance.glass_blur_on'))
-        else:
-            self._blur_button.setText(tr('settings.appearance.glass_blur_off'))
-
-    def _toggle_desktop_blur(self) -> None:
-        glass.theme.toggle_desktop_blur()
-        self._refresh_blur_button()
-
     def _on_language_changed(self, *_args: object) -> None:
         language = str(self._language_combo.currentData() or 'en')
         self._config.language = language
@@ -944,15 +820,12 @@ class SettingsTab(QWidget):
             )
 
     def _refresh_appearance(self) -> None:
-        for widget in self._glass_widgets:
-            widget.setVisible(self._config.appearance_style == 'Glass')
         for name, button in self._style_buttons.items():
             with QSignalBlocker(button):
                 button.setChecked(name == self._config.appearance_style)
         self._theme_selector.set_theme(self._config.color_mode)
         self._accent_selector.set_custom_color(self._config.custom_accent_color)
         self._accent_selector.set_accent(self._config.accent_color)
-        self._refresh_blur_button()
 
     def _on_appearance_choice(self, key: str, value: str, checked: bool) -> None:
         if checked:

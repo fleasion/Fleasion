@@ -1194,13 +1194,6 @@ class ReplacerConfigWindow(QDialog):
                 )
                 for name in choices
             )
-        kind_backdrop = tr('settings.appearance.glass_backdrop_tooltip')
-        commands.extend(
-            Command(
-                glass.backdrop_label(mode), kind_backdrop, partial(glass.theme.set_backdrop, mode)
-            )
-            for mode in glass.BACKDROPS
-        )
         kind_action = tr('ui.gui.command_palette.kind_action')
         actions = (
             (tr('ui.gui.conflicts.palette'), self._conflict_badge.show_dialog),

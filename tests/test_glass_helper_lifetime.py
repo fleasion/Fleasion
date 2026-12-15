@@ -14,8 +14,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QFileDialog, QTreeView
 
-from fleasion.gui.glass.itemview import ItemViewChrome, RoundedItemViewEffect
-from fleasion.gui.glass.views import ViewSurface
+from fleasion.gui.glass.itemview import ItemViewChrome
 from fleasion.gui.theme import ThemeManager
 
 if TYPE_CHECKING:
@@ -54,14 +53,10 @@ def test_helpers_keep_their_state_through_a_collection() -> None:
     tree = dialog.findChild(QTreeView)
     assert tree is not None
     chrome = tree.findChild(ItemViewChrome, options=Qt.FindChildOption.FindDirectChildrenOnly)
-    surface = tree.viewport().findChild(
-        ViewSurface, options=Qt.FindChildOption.FindDirectChildrenOnly
-    )
     assert chrome is not None
-    assert surface is not None
-    assert isinstance(tree.graphicsEffect(), RoundedItemViewEffect)
+    assert tree.graphicsEffect() is None
+    assert tree.viewport().autoFillBackground()
     assert hasattr(chrome, '_header')
-    assert hasattr(surface, '_viewport')
 
     # Events still reach a working filter
     tree.resize(tree.width() + 1, tree.height())

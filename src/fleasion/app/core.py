@@ -116,6 +116,7 @@ lazy from fleasion.app.macos_menu_bridge import MacOSMenuBridge
 lazy from fleasion.gui.macos_rosemary_updates import start_rosemary_update_check
 lazy from fleasion.modifications.macos_bootstrapper_bridge import MacBootstrapperBridge
 lazy from fleasion.utils.linux import desktop as platform_linux, proxy_helper as linux_proxy_helper
+lazy from fleasion.utils.linux.legacy_blur import restore_legacy_blur
 lazy from fleasion.utils.macos import desktop as platform_macos, proxy_helper as macos_proxy_helper
 lazy from fleasion.utils.macos.rosemary.memory import shutdown_active_session
 lazy from fleasion.utils.windows import desktop as platform_windows
@@ -390,6 +391,7 @@ def run_application() -> None:
     if not suppress_dashboard and not config_manager.first_time_setup_complete:
         prompt_first_time_language(config_manager)
     if sys.platform.startswith('linux'):
+        restore_legacy_blur()
         platform_linux.set_linux_client_preference(config_manager.linux_client)
         platform_linux.set_rosemary_paths(
             config_manager.rosemary_app_path,

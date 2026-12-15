@@ -6,19 +6,17 @@ from typing import TYPE_CHECKING
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QRegion
-from PySide6.QtWidgets import QApplication, QComboBox, QPushButton, QWidget
+from PySide6.QtWidgets import QApplication, QComboBox, QWidget
 
-from fleasion.localization import tr
 from fleasion.widgets.style import LayoutStyle
 lazy from fleasion.appearance import accent_name
 lazy from fleasion.gui.theme import ThemeManager
 
 from .chrome import apply_chrome, prepare_frameless, register, registered_windows
-from .desktop_blur import APP_ID, blur
 from .primitives import GlassPresentation
-from .state import Backdrop, state
+from .state import state
 from .style import palette, stylesheet
-from .stylesheets import WindowStyles
+from .stylesheets import ControlStyles
 from .surface import GlassWindows
 
 if TYPE_CHECKING:
@@ -29,18 +27,6 @@ if TYPE_CHECKING:
 
 # Object names of the settings controls kept in step from outside the settings tab
 ACCENT_COMBO = 'GlassAccentCombo'
-BACKDROP_COMBO = 'GlassBackdropCombo'
-BLUR_BUTTON = 'GlassBlurButton'
-
-
-def backdrop_label(mode: Backdrop) -> str:
-    labels: dict[Backdrop, str] = {
-        'flat': tr('settings.appearance.glass_backdrop_flat'),
-        'ambient': tr('settings.appearance.glass_backdrop_ambient'),
-        'desktop': tr('settings.appearance.glass_backdrop_desktop'),
-        'wallpaper': tr('settings.appearance.glass_backdrop_wallpaper'),
-    }
-    return labels[mode]
 
 
 def _app() -> QApplication | None:
@@ -53,15 +39,12 @@ def _refresh_windows(app: QApplication) -> None:
         widget.update()
 
 
-def _sync_combo(
-    app: QApplication, name: str, *, text: str | None = None, data: str | None = None
-) -> None:
-    """Keep every settings combo in step when a value changes elsewhere (e.g. Ctrl+K)."""
+def _sync_combo(app: QApplication, text: str) -> None:
     for widget in app.allWidgets():
-        if not isinstance(widget, QComboBox) or widget.objectName() != name:
+        if not isinstance(widget, QComboBox) or widget.objectName() != ACCENT_COMBO:
             continue
 
-        index = widget.findText(text) if text is not None else widget.findData(data)
+        index = widget.findText(text)
         if index >= 0 and index != widget.currentIndex():
             blocked = widget.blockSignals(True)  # ruff: ignore[boolean-positional-value-in-call] - Qt API
             widget.setCurrentIndex(index)
@@ -73,7 +56,7 @@ class GlassTheme:
 
     def __init__(self) -> None:
         self._filter: GlassWindows | None = None
-        self._stylesheets = WindowStyles()
+        self._stylesheets = ControlStyles()
 
     @property
     def active(self) -> bool:
@@ -96,9 +79,9 @@ class GlassTheme:
         if accent is not None:
             state.settings.accent = accent
 
-        # A stable Wayland app ID lets compositor blur rules (and docks) match us
+        # Keep a stable Wayland app ID for docks
         if not app.desktopFileName():
-            app.setDesktopFileName(APP_ID)
+            app.setDesktopFileName('fleasion')
 
         ThemeManager.ensure_widget_style(app, 'Fusion')
         app.setPalette(palette(state.settings, base_palette=base_palette))
@@ -119,21 +102,18 @@ class GlassTheme:
             for widget in original_popups
         }
 
-        # Application QSS repolishes cached descendants repeatedly. Root QSS
-        # keeps the same inherited rules while visiting each window tree once
         self._stylesheets.apply(app, stylesheet(state.settings))
 
         if self._filter is None:
             self._filter = GlassWindows(
                 app, original_popup_masks, self._stylesheets, original_popup_attributes
             )
-            self._filter.blur_status_changed.connect(self._sync_blur_controls)
             app.installEventFilter(self._filter)
 
-        # Existing widgets predate the filter; Qt styles them through QSS
+        # Existing widgets predate the filter
         if entering:
             for widget in app.allWidgets():
-                self._filter.polish(widget)
+                self._filter.polish_window(widget)
                 self._filter.polish_itemview(widget)
 
             for window in registered_windows():
@@ -153,7 +133,7 @@ class GlassTheme:
 
         app.removeEventFilter(window_filter)
         self._filter = None
-        self._stylesheets.restore()
+        self._stylesheets.restore(app)
         LayoutStyle.presentation = None
 
         for window in registered_windows():
@@ -194,58 +174,9 @@ class GlassTheme:
 
         state.set_accent(name)
         if (app := _app()) is not None:
-            _sync_combo(app, ACCENT_COMBO, text=name)
+            _sync_combo(app, name)
 
             ThemeManager.set_accent(name)
-
-    @staticmethod
-    def set_opacity(value: float) -> None:
-        state.set_opacity(value)
-        if (app := _app()) is not None:
-            _refresh_windows(app)
-
-    @staticmethod
-    def _sync_blur_controls() -> None:
-        """Refresh the blur toggle when compositor settings change outside Fleasion."""
-        app = _app()
-        if app is None:
-            return
-
-        status = blur.cached_status()
-        for widget in app.allWidgets():
-            if isinstance(widget, QPushButton) and widget.objectName() == BLUR_BUTTON:
-                widget.setVisible(
-                    theme.active
-                    and status != 'unavailable'
-                    and state.settings.backdrop == 'desktop'
-                )
-                widget.setEnabled(
-                    status != 'unavailable' and blur.can_toggle() and not blur.toggle_pending
-                )
-                widget.setText(
-                    tr('settings.appearance.glass_blur_on')
-                    if status == 'on'
-                    else tr('settings.appearance.glass_blur_off')
-                )
-
-    def set_backdrop(self, mode: Backdrop) -> None:
-        state.set_backdrop(mode)
-        if self._filter is not None:
-            self._filter.refresh_wallpaper()
-
-        if (app := _app()) is None:
-            return
-
-        _sync_combo(app, BACKDROP_COMBO, data=mode)
-        self._sync_blur_controls()
-        _refresh_windows(app)
-
-        ThemeManager.events().changed.emit()
-
-    @staticmethod
-    def toggle_desktop_blur() -> None:
-        if blur.toggle():
-            GlassTheme._sync_blur_controls()
 
 
 theme = GlassTheme()

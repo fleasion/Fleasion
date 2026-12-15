@@ -12,9 +12,9 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 from PySide6.QtCore import QCoreApplication, QEvent
 from PySide6.QtGui import QColor, QPalette
-from PySide6.QtWidgets import QApplication, QMenu
+from PySide6.QtWidgets import QApplication, QComboBox, QMenu
 
-from fleasion.appearance import COLOR_MODES, DEFAULT_COLOR_MODE, DEFAULT_OPACITY, STYLES
+from fleasion.appearance import COLOR_MODES, DEFAULT_COLOR_MODE, STYLES
 from fleasion.appearance.colors import contrast
 from fleasion.appearance.palettes import theme_colors
 from fleasion.app.tray import SystemTray
@@ -72,8 +72,8 @@ def test_migrate_combined_theme_preserves_existing_choices(
     assert config.appearance_style == ('Glass' if legacy == 'Glass' else 'Fusion')
     assert config.color_mode == ('Dark' if legacy == 'Glass' else legacy)
     assert config.accent_color == 'Violet'
-    assert config.glass_opacity == 0.72
-    assert config.glass_backdrop == 'wallpaper'
+    assert 'glass_opacity' not in loaded
+    assert 'glass_backdrop' not in loaded
     assert 'theme' not in loaded
     assert 'glass_accent' not in loaded
 
@@ -101,7 +101,7 @@ def test_defaults_validation_and_persistence(config: manager.ConfigManager) -> N
         DEFAULT_COLOR_MODE,
         'Theme',
     )
-    assert config.glass_opacity == DEFAULT_OPACITY
+    assert 'glass_opacity' not in config.settings
     config.appearance_style = 'Glass'
     config.color_mode = 'Light'
     config.accent_color = 'Coral'
@@ -136,20 +136,16 @@ def test_all_combinations_have_readable_palettes(
         assert (palette.window().color().lightness() < 128) == theme_colors(mode).dark
 
 
-def test_switching_style_preserves_mode_accent_and_glass_settings(
+def test_switching_style_preserves_mode_and_accent(
     app: QApplication, config: manager.ConfigManager
 ) -> None:
     config.color_mode = 'Light'
     config.accent_color = 'Amber'
-    config.glass_opacity = 0.68
-    config.glass_backdrop = 'wallpaper'
     config.appearance_style = 'Fusion'
     for style in ('Glass', 'Fusion', 'Glass'):
         ThemeManager.set_preference(config, 'style', style)
         assert config.color_mode == 'Light'
         assert config.accent_color == 'Amber'
-        assert config.glass_opacity == 0.68
-        assert config.glass_backdrop == 'wallpaper'
         assert state.settings.accent == 'Amber'
         assert app.palette().window().color().lightness() > 128
 
@@ -228,7 +224,7 @@ def test_swatches_apply_live_and_settings_refresh_without_writes(
         ThemeManager.set_preference(config, 'color_mode', 'Light')
         assert tab._style_buttons['Glass'].isChecked()  # pyright: ignore[reportPrivateUsage]
         assert tab._theme_selector.theme() == 'Light'  # pyright: ignore[reportPrivateUsage]
-        assert not tab._backdrop_combo.isHidden()  # pyright: ignore[reportPrivateUsage]
+        assert tab.findChild(QComboBox, 'GlassBackdropCombo') is None
         saved = json.loads((manager.CONFIG_FILE).read_text())
         writes: list[bool] = []
         monkeypatch.setattr(config, '_save_settings', lambda: writes.append(True))
@@ -300,30 +296,6 @@ def test_command_palette_changes_each_preference_independently(
     finally:
         window.close()
         window.deleteLater()
-        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-
-
-def test_backdrop_updates_opacity_label_from_settings_and_external_commands(
-    app: QApplication, config: manager.ConfigManager
-) -> None:
-    ThemeManager.apply_from_config(config)
-    tab = SettingsTab(config)
-    try:
-        assert config.glass_backdrop == 'flat'
-        assert tab._opacity_controls.isHidden()  # pyright: ignore[reportPrivateUsage]
-        glass.theme.set_backdrop('desktop')
-        assert not tab._opacity_controls.isHidden()  # pyright: ignore[reportPrivateUsage]
-        assert tab._opacity_label.text() == tr('settings.appearance.opacity')  # pyright: ignore[reportPrivateUsage]
-        glass.theme.set_backdrop('wallpaper')
-        assert tab._opacity_label.text() == tr('settings.appearance.tint_strength')  # pyright: ignore[reportPrivateUsage]
-        glass.theme.set_backdrop('desktop')
-        assert tab._opacity_label.text() == tr('settings.appearance.opacity')  # pyright: ignore[reportPrivateUsage]
-        assert tab._opacity_slider.toolTip() == tr('settings.appearance.window_opacity_tooltip')  # pyright: ignore[reportPrivateUsage]
-        tab._backdrop_combo.setCurrentIndex(tab._backdrop_combo.findData('wallpaper'))  # pyright: ignore[reportPrivateUsage]
-        assert config.glass_backdrop == 'wallpaper'
-        assert tab._opacity_label.text() == tr('settings.appearance.tint_strength')  # pyright: ignore[reportPrivateUsage]
-    finally:
-        tab.deleteLater()
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 

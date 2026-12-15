@@ -419,7 +419,7 @@ def test_scraper_border_margins_match_replacer_and_follow_style(app: QApplicatio
         scraper.deleteLater()
 
 
-def test_glass_tab_fade_captures_window_background(
+def test_glass_tab_switch_keeps_live_page_and_window_background(
     app: QApplication, isolated_config: ConfigManager
 ) -> None:
     from fleasion.gui.command_palette import _TabFade, _TabTransitionController  # pyright: ignore[reportPrivateUsage]
@@ -436,12 +436,9 @@ def test_glass_tab_fade_captures_window_background(
         tabs.setCurrentIndex(index)
         transition = tabs.findChild(_TabTransitionController)
         assert transition is not None
-        frame = transition._active  # pyright: ignore[reportPrivateUsage]
-        assert isinstance(frame, _TabFade)
-        assert not frame._frame.isNull()  # pyright: ignore[reportPrivateUsage]
-        # The live page is hidden so its contents cannot bleed through Glass
-        assert tabs.currentWidget() is not None and tabs.currentWidget().isHidden()
-        assert frame._opacity == 0.0  # pyright: ignore[reportPrivateUsage]
+        assert transition._active is None  # pyright: ignore[reportPrivateUsage]
+        assert not tabs.findChildren(_TabFade)
+        assert tabs.currentWidget() is not None and tabs.currentWidget().isVisible()
         window_image = window.grab().toImage()
         color = window_image.pixelColor(window_image.width() // 2, window_image.height() // 2)
         assert max(color.red(), color.green(), color.blue()) > 0

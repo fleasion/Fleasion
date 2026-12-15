@@ -9,13 +9,17 @@ import pytest
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QRegion
+from PySide6.QtCore import QPoint, QRect, Qt
+from PySide6.QtGui import QImage, QRegion
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
     QHeaderView,
+    QListView,
+    QScrollBar,
+    QStyle,
+    QStyleOptionSlider,
     QTableWidget,
     QTableWidgetItem,
     QTreeWidget,
@@ -24,7 +28,6 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from fleasion.gui.glass.itemview import FRAME_TRIM, RoundedItemViewEffect
 from fleasion.gui.theme import ThemeManager
 
 if TYPE_CHECKING:
@@ -88,30 +91,10 @@ def test_tree_and_table_headers_have_no_second_rounded_frame(
             (tree, (tree.header(),)),
             (table, (table.horizontalHeader(), table.verticalHeader())),
         ):
-            assert view.frameWidth() == 1
-            if QApplication.platformName() in {'xcb', 'offscreen'}:
-                # The outside corners must remain rounded; the previous fix
-                # accidentally squared them off to hide a header paint issue
-                image = view.grab().toImage()
-                inset = round(20 * image.devicePixelRatio())
-                for x in (0, image.width() - 1):
-                    corner = image.pixelColor(x, 0)
-                    rim = image.pixelColor(inset if x == 0 else image.width() - inset - 1, 0)
-                    assert corner.alpha() + 25 < rim.alpha()
-                # Check bottom corners independently so the top stays rounded. The
-                # frame may end above the view's edge so the rows fill it exactly
-                trim = view.property(FRAME_TRIM) or 0
-                bottom = image.height() - 1 - round(trim * image.devicePixelRatio())
-                for x in (0, image.width() - 1):
-                    corner = image.pixelColor(x, bottom)
-                    rim = image.pixelColor(inset if x == 0 else image.width() - inset - 1, bottom)
-                    assert corner.alpha() + 10 < rim.alpha()
-            if isinstance(view, QTreeWidget):
-                # Header backgrounds must not fill either rounded outer corner
-                pixels = view.grab().toImage()
-                for x in (1, 2, 3, pixels.width() - 2, pixels.width() - 3, pixels.width() - 4):
-                    edge = 0 if x < pixels.width() // 2 else pixels.width() - 1
-                    assert pixels.pixelColor(x, 1) == pixels.pixelColor(edge, 0)
+            _assert_rounded_frame(view)
+            assert view.graphicsEffect() is None
+            assert view.viewport().autoFillBackground()
+            assert view.viewport().palette().base().color().alpha() == 255
             for header in headers:
                 assert header.frameWidth() == 0
                 assert header.parentWidget() is view
@@ -128,6 +111,8 @@ def test_tree_and_table_headers_have_no_second_rounded_frame(
         # The shared header rule must stay stable when the item views resize
         window.resize(1040, 720)
         QTest.qWait(25)
+        _assert_rounded_frame(tree)
+        _assert_rounded_frame(table)
         for view, header in (
             (tree, tree.header()),
             (table, table.horizontalHeader()),
@@ -143,6 +128,7 @@ def test_tree_and_table_headers_have_no_second_rounded_frame(
             assert widget.mask().isEmpty()
         ThemeManager.apply_theme('Glass')
         app.processEvents()
+        _assert_rounded_frame(table)
         _assert_glass_header_clip_matches_view(tree, tree.header())
     finally:
         ThemeManager.apply_theme('Light')
@@ -151,40 +137,200 @@ def test_tree_and_table_headers_have_no_second_rounded_frame(
         app.processEvents()
 
 
+def _assert_rounded_frame(view: QTableWidget | QTreeWidget) -> None:
+    """The outer curve and header strip span the whole view, including the scrollbar cap."""
+    image = view.grab().toImage()
+    scale = image.devicePixelRatio()
+    right = image.width() - 1
+    bottom = image.height() - 1
+    near = round(2 * scale)
+    for x in (near, right - near):
+        for y in (near, bottom - near):
+            assert image.pixelColor(x, y).alpha() == 0
+    assert image.pixelColor(image.width() // 2, bottom).alpha() > 0
+    strip = image.pixelColor(image.width() // 2, near)
+    assert strip.alpha() == 255
+    y = round(8 * scale)
+    assert image.pixelColor(round(50 * scale), y) == strip
+    assert image.pixelColor(right - round(8 * scale), y) == strip
+
+
 def _assert_no_inner_corner_cutout(header: QHeaderView) -> None:
-    """The header's first pixel must not reveal a separate rounded mask."""
+    """The header edge facing the rows must stay square."""
     image = header.grab().toImage()
     assert image.width() > 25
     assert image.height() > 10
-    # With the old inherited border-radius, (0, 0) was completely transparent
-    # despite the first section painting its top row
-    corner_alpha = image.pixelColor(0, 0).alpha()
-    interior_alpha = image.pixelColor(round(20 * image.devicePixelRatio()), 0).alpha()
-    assert header.mask().isEmpty()
-    assert corner_alpha == interior_alpha
-
-    # Row numbers sit on the view's own background, so only column headers paint this row
     if header.orientation() == Qt.Orientation.Horizontal:
-        assert corner_alpha > 0
+        assert image.pixelColor(0, image.height() - 1).alpha() > 0
+    else:
+        assert header.mask().isEmpty() or header.mask().contains(header.rect().topRight())
 
 
 def _assert_glass_header_clip_matches_view(view: QWidget, child: QWidget) -> None:
-    """The whole view is clipped smoothly without binary child masks."""
-    assert isinstance(view.graphicsEffect(), RoundedItemViewEffect)
-    assert child.mask().isEmpty()
+    """Only corners that touch the outer rim may be clipped."""
+    assert view.graphicsEffect() is None
+    if isinstance(view, QListView):
+        assert child.mask().isEmpty()
+        return
+    if child.isHidden():
+        return
+    mask = child.mask()
+    rect = child.rect()
+    for point in (rect.topLeft(), rect.topRight(), rect.bottomLeft(), rect.bottomRight()):
+        pos = child.mapTo(view, point)
+        x = min(pos.x(), view.width() - 1 - pos.x())
+        y = min(pos.y(), view.height() - 1 - pos.y())
+        if x <= 2 and y <= 2:
+            assert not mask.isEmpty() and not mask.contains(point)
+        elif x >= 14 or y >= 14:
+            assert mask.isEmpty() or mask.contains(point)
+
+
+@pytest.mark.parametrize('tree', [False, True])
+def test_rows_reach_rounded_rim_and_leave_no_trails(app: QApplication, tree: bool) -> None:
+    ThemeManager.apply_theme('Glass')
+    window = QDialog()
+    view = QTreeWidget() if tree else QTableWidget(30, 1)
+    if isinstance(view, QTreeWidget):
+        view.setRootIsDecorated(False)
+        for row in range(30):
+            QTreeWidgetItem(view, [str(row)])
+        selected = view.topLevelItem(2)
+        assert selected is not None
+        view.setCurrentItem(selected)
+    else:
+        view.verticalHeader().hide()
+        view.horizontalHeader().setStretchLastSection(True)
+        view.selectRow(2)
+    view.setAlternatingRowColors(True)
+    view.setVerticalScrollMode(view.ScrollMode.ScrollPerPixel)
+    view.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    view.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+    QVBoxLayout(window).addWidget(view)
+    window.resize(420, 240)
+    try:
+        window.show()
+        assert QTest.qWaitForWindowExposed(window)
+        app.processEvents()
+        image = view.grab().toImage()
+        scale = image.devicePixelRatio()
+        assert view.viewport().geometry().left() == 1
+        assert view.viewport().geometry().right() == view.width() - 2
+        colors: set[int] = set()
+        for row in range(3):
+            center = view.visualRect(view.model().index(row, 0)).center()
+            y = round(view.viewport().mapTo(view, center).y() * scale)
+            color = image.pixelColor(image.width() // 2, y)
+            colors.add(color.rgba())
+            assert image.pixelColor(round(2 * scale), y) == color
+            assert image.pixelColor(image.width() - 1 - round(2 * scale), y) == color
+        assert len(colors) == 3
+
+        for distance in (31, 22, 0):
+            view.verticalScrollBar().setValue(distance)
+            app.processEvents()
+            app.processEvents()
+            if app.platformName() == 'xcb':
+                # X11 can scroll pixels on the server without copying the client image
+                app.sync()
+                live = window.screen().grabWindow(window.winId()).toImage()
+            else:
+                store = window.backingStore()
+                assert store is not None
+                device = store.paintDevice()
+                assert isinstance(device, QImage)
+                live = device.copy()
+            fresh = window.grab().toImage()
+            for x in (2, view.width() - 3):
+                for y in range(view.height() - 55, view.height()):
+                    point = view.mapTo(window, QPoint(x, y)) * scale
+                    assert live.pixelColor(point) == fresh.pixelColor(point), (distance, x, y)
+    finally:
+        window.close()
+        window.deleteLater()
+        app.processEvents()
+
+
+@pytest.mark.parametrize('rtl', [False, True])
+def test_scrollbar_handles_center_between_cells_and_rounded_rim(
+    app: QApplication, rtl: bool
+) -> None:
+    ThemeManager.apply_theme('Glass')
+    table = QTableWidget(40, 10)
+    table.setLayoutDirection(
+        Qt.LayoutDirection.RightToLeft if rtl else Qt.LayoutDirection.LeftToRight
+    )
+    table.resize(540, 340)
+    table.show()
+    app.processEvents()
+
+    def handle(bar: QScrollBar) -> QRect:
+        option = QStyleOptionSlider()
+        bar.initStyleOption(option)
+        control = QStyle.ComplexControl.CC_ScrollBar
+        slider = QStyle.SubControl.SC_ScrollBarSlider
+        rect = bar.style().subControlRect(control, option, slider, bar)
+        assert bar.style().hitTestComplexControl(control, option, rect.center(), bar) == slider
+        return rect.translated(bar.mapTo(table, QPoint()))
+
+    try:
+        viewport = table.viewport().geometry()
+        vertical = handle(table.verticalScrollBar())
+        horizontal = handle(table.horizontalScrollBar())
+        if rtl:
+            assert vertical.left() - 1 == viewport.left() - vertical.right() - 1 == 4
+        else:
+            assert (
+                table.width() - vertical.right() - 2 == vertical.left() - viewport.right() - 1 == 4
+            )
+        assert vertical.top() - viewport.top() == 4
+        assert (
+            table.height() - horizontal.bottom() - 2
+            == horizontal.top() - viewport.bottom() - 1
+            == 4
+        )
+        frame = table.contentsRect()
+        if rtl:
+            assert frame.right() - horizontal.right() == 10
+        else:
+            assert horizontal.left() - frame.left() == 10
+        bar = table.verticalScrollBar()
+        bar.setValue(bar.maximum())
+        assert viewport.bottom() - handle(bar).bottom() == 4
+
+        # With no horizontal bar the thumb ends beside the rounded corner
+        table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        app.processEvents()
+        bar.setValue(bar.minimum())
+        start = bar.mapFrom(table, handle(bar).center())
+        finish = QPoint(start.x(), bar.height() - 1)
+        QTest.mousePress(bar, Qt.MouseButton.LeftButton, pos=start)
+        QTest.mouseMove(bar, finish)
+        QTest.mouseRelease(bar, Qt.MouseButton.LeftButton, pos=finish)
+        assert bar.value() == bar.maximum()
+        assert frame.bottom() - handle(bar).bottom() == 10
+
+        bar.setValue(bar.minimum())
+        table.horizontalHeader().hide()
+        app.processEvents()
+        assert handle(bar).top() - frame.top() == 10
+    finally:
+        table.close()
+        table.deleteLater()
+        app.processEvents()
 
 
 @pytest.mark.parametrize('view_type', ['list', 'list_widget', 'tree', 'table'])
-def test_glass_clips_headerless_and_model_backed_item_views_on_x11(
+def test_glass_directly_paints_headerless_and_model_backed_item_views_on_x11(
     app: QApplication, view_type: str
 ) -> None:
-    """The clipping is shared by every Qt view type, including list viewports."""
+    """Direct painting works for every Qt view type, including list viewports."""
     if QApplication.platformName() != 'xcb':
         pytest.skip('Requires native X11 widget lifecycle')
 
     from PySide6.QtCore import QStringListModel
     from PySide6.QtGui import QStandardItemModel
-    from PySide6.QtWidgets import QListView, QListWidget, QTableView, QTreeView
+    from PySide6.QtWidgets import QListWidget, QTableView, QTreeView
 
     ThemeManager.apply_theme('System')
     window = QDialog()
@@ -224,7 +370,7 @@ def test_glass_clips_headerless_and_model_backed_item_views_on_x11(
             )
         ]
         assert view.viewport() in children
-        assert isinstance(view.graphicsEffect(), RoundedItemViewEffect)
+        assert view.graphicsEffect() is None
         for child in children:
             _assert_glass_header_clip_matches_view(view, child)
 
@@ -251,11 +397,7 @@ def test_glass_clips_headerless_and_model_backed_item_views_on_x11(
         app.processEvents()
 
 
-def test_first_tab_visit_captures_a_table_snapped_to_its_rows(app: QApplication) -> None:
-    """A tab's fade frame shows the frame trim the table settles on, not a stale one."""
-    import time
-
-    from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QRect
+def test_first_glass_tab_visit_shows_live_table_immediately(app: QApplication) -> None:
     from PySide6.QtWidgets import QTabWidget
 
     from fleasion.gui import command_palette
@@ -278,18 +420,10 @@ def test_first_tab_visit_captures_a_table_snapped_to_its_rows(app: QApplication)
     QTest.qWait(50)
     try:
         tabs.setCurrentIndex(1)
-        frame = tabs.findChild(command_palette._TabFade)  # pyright: ignore[reportPrivateUsage]
-        assert frame is not None
-        captured = frame._frame.toImage()  # pyright: ignore[reportPrivateUsage]
-
-        deadline = time.monotonic() + 2.0
-        while tabs.findChild(command_palette._TabFade) is not None and time.monotonic() < deadline:  # pyright: ignore[reportPrivateUsage]
-            QTest.qWait(20)
-            QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-        QTest.qWait(50)
-
-        settled = tabs.grab(QRect(page.mapTo(tabs, QPoint()), page.size())).toImage()
-        assert captured == settled
+        assert not tabs.findChildren(command_palette._TabFade)  # pyright: ignore[reportPrivateUsage]
+        assert table.isVisible()
+        assert table.graphicsEffect() is None
+        assert table.viewport().autoFillBackground()
     finally:
         ThemeManager.apply_theme('Light')
         tabs.close()

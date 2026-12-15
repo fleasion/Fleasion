@@ -1,20 +1,16 @@
 from __future__ import annotations
 
-import subprocess
 import os
-from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
-from PIL import Image
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import QHoverEvent, QMouseEvent
 from PySide6.QtWidgets import QApplication, QDialog, QPushButton, QWidget
 
-from fleasion.gui.glass import chrome, wallpaper
+from fleasion.gui.glass import chrome
 
 
 @pytest.fixture
@@ -31,10 +27,6 @@ class _ResizeHandle:
     def startSystemResize(self, edges: Qt.Edge) -> bool:
         self.edges.append(edges)
         return self.succeeds
-
-
-def _native_tool(name: str) -> str:
-    return '/usr/bin/' + name
 
 
 @pytest.mark.parametrize(
@@ -153,92 +145,3 @@ def test_resizer_does_not_consume_normal_or_failed_clicks(
         resizer.detach()
         window.deleteLater()
         app.processEvents()
-
-
-def test_macos_wallpaper_uses_native_appkit_query(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    source = tmp_path / 'Wallpaper with spaces.png'
-    Image.new('RGB', (10, 10)).save(source)
-    commands: list[list[str]] = []
-
-    def run(
-        args: list[str],
-        *,
-        capture_output: bool,
-        text: bool,
-        timeout: int,
-        check: bool,
-    ) -> subprocess.CompletedProcess[str]:
-        assert capture_output and text and timeout == 2 and not check
-        commands.append(args)
-        return subprocess.CompletedProcess(args, 0, stdout=str(source) + '\n')
-
-    monkeypatch.setattr(wallpaper, 'sys', SimpleNamespace(platform='darwin'))
-    monkeypatch.setattr(wallpaper.shutil, 'which', _native_tool)
-    monkeypatch.setattr(wallpaper.subprocess, 'run', run)
-    assert wallpaper.wallpaper_path() == source
-    assert commands[0][:4] == ['/usr/bin/osascript', '-l', 'JavaScript', '-e']
-    assert 'desktopImageURLForScreen' in commands[0][4]
-
-
-@pytest.mark.parametrize('failure', ['empty', 'missing', 'error', 'timeout'])
-def test_macos_wallpaper_unavailable_is_handled(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    failure: str,
-) -> None:
-    def run(
-        args: list[str],
-        *,
-        capture_output: bool,
-        text: bool,
-        timeout: int,
-        check: bool,
-    ) -> subprocess.CompletedProcess[str]:
-        if failure == 'timeout':
-            raise subprocess.TimeoutExpired(args, timeout)
-        return subprocess.CompletedProcess(
-            args,
-            1 if failure == 'error' else 0,
-            stdout='' if failure == 'empty' else str(tmp_path / 'missing.png'),
-        )
-
-    monkeypatch.setattr(wallpaper, 'sys', SimpleNamespace(platform='darwin'))
-    monkeypatch.setattr(wallpaper.shutil, 'which', _native_tool)
-    monkeypatch.setattr(wallpaper.subprocess, 'run', run)
-    assert wallpaper.wallpaper_path() is None
-
-
-def test_macos_native_decoder_conversion_is_temporary(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    source = tmp_path / 'wallpaper.heic'
-    source.write_bytes(b'Native image format not understood by Pillow')
-    targets: list[Path] = []
-
-    def run(
-        args: list[str],
-        *,
-        capture_output: bool,
-        text: bool,
-        timeout: int,
-        check: bool,
-    ) -> subprocess.CompletedProcess[str]:
-        assert args[:4] == ['/usr/bin/sips', '-s', 'format', 'png']
-        assert args[4] == str(source)
-        assert check and capture_output and text and timeout == 2
-        target = Path(args[-1])
-        targets.append(target)
-        Image.new('RGB', (10, 10), '#4080c0').save(target)
-        return subprocess.CompletedProcess(args, 0, stdout='')
-
-    monkeypatch.setattr(wallpaper, 'sys', SimpleNamespace(platform='darwin'))
-    monkeypatch.setattr(wallpaper.shutil, 'which', _native_tool)
-    monkeypatch.setattr(wallpaper.subprocess, 'run', run)
-    image = wallpaper.render_wallpaper(source, 100, 100)
-    assert not image.isNull()
-    assert len(targets) == 1
-    assert not targets[0].exists()

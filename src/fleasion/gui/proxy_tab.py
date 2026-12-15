@@ -372,7 +372,7 @@ class _TableColumnResizer(QObject):
         self._resizing = False
 
         header.sectionResized.connect(self._on_resized)
-        table.installEventFilter(self)
+        table.viewport().installEventFilter(self)
 
     def _load_widths(self) -> dict[str, int]:
         if self._config is None:
@@ -425,10 +425,9 @@ class _TableColumnResizer(QObject):
 
     @override
     def eventFilter(self, obj: QObject, event: QEvent) -> bool:
-        if obj is self._table and event.type() == QEvent.Type.Resize:
-            # The table's own resize event fires before its viewport's size
-            # has actually caught up - defer to the next event-loop tick.
-            QTimer.singleShot(0, self._recompute_last)
+        if event.type() == QEvent.Type.Resize and not self._resizing:
+            # The viewport already has its final width, including scrollbar changes
+            self._recompute_last()
         return False
 
 
@@ -925,9 +924,15 @@ class ProxyTrafficTab(QWidget):
         saved_scroll_value = scrollbar.value()
         was_at_bottom = saved_scroll_value >= scrollbar.maximum() - 2
 
-        sort_column = table.horizontalHeader().sortIndicatorSection()
+        header = table.horizontalHeader()
+        sort_column = header.sortIndicatorSection()
+        # In number order every row's key is its ID plus the same display offset.
+        # Resolve the order in Python instead of fetching every item through Qt twice
+        by_id = (
+            sort_column == 0 and table.isSortingEnabled() and len(self._entries_by_id) == len(rows)
+        )
+        descending = header.sortIndicatorOrder() == Qt.SortOrder.DescendingOrder
         blocker = QSignalBlocker(table)
-        table.setSortingEnabled(False)
         same_rows = (
             len(old_entries) == len(rows)
             and list(old_entries) == list(self._entries_by_id)
@@ -950,8 +955,11 @@ class ProxyTrafficTab(QWidget):
         removed_rows: list[int] = []
         seen_ids: set[int] = set()
         if incremental:
+            previous_ids = sorted(old_entries, reverse=descending) if by_id else None
             for row in range(table.rowCount()):
-                entry_id = self._row_entry_id(row)
+                entry_id = (
+                    previous_ids[row] if previous_ids is not None else self._row_entry_id(row)
+                )
                 if entry_id is None or entry_id in seen_ids or entry_id not in old_entries:
                     incremental = False
                     break
@@ -968,6 +976,11 @@ class ProxyTrafficTab(QWidget):
                         incremental = False
                         break
                     changed_rows.append((row - len(removed_rows), entry))
+        # Keep the live numeric sort for small changes. A bulk rebuild must finish
+        # filling all columns before Qt is allowed to move the rows
+        live_sort = incremental and by_id
+        if not live_sort:
+            table.setSortingEnabled(False)
         if incremental:
             for row in reversed(removed_rows):
                 table.removeRow(row)
@@ -997,12 +1010,15 @@ class ProxyTrafficTab(QWidget):
                 ),
             )
             brush = _row_brush(entry, highlight_text)
-            for col, item in enumerate(items):
+            # Fill the sort key last, since setting it can immediately move the row
+            for col in reversed(range(len(items))):
+                item = items[col]
                 if col == 0:
                     item.setData(Qt.ItemDataRole.UserRole, entry_id)
                 item.setBackground(brush)
                 table.setItem(row, col, item)
-        table.setSortingEnabled(True)
+        if not live_sort:
+            table.setSortingEnabled(True)
 
         table.clearSelection()
         selection_model = table.selectionModel()
@@ -1010,8 +1026,12 @@ class ProxyTrafficTab(QWidget):
             QItemSelectionModel.SelectionFlag.Select | QItemSelectionModel.SelectionFlag.Rows
         )
         current_row = -1
-        for row in range(table.rowCount()):
-            entry_id = self._row_entry_id(row)
+        rows_to_check = table.rowCount() if selected_ids or current_id is not None else 0
+        sorted_ids = (
+            sorted(self._entries_by_id, reverse=descending) if by_id and rows_to_check else None
+        )
+        for row in range(rows_to_check):
+            entry_id = sorted_ids[row] if sorted_ids is not None else self._row_entry_id(row)
             if entry_id in selected_ids:
                 # selectRow() clears any prior selection instead of adding to
                 # it (despite what the Qt docs imply) - selecting through the

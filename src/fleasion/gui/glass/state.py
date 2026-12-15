@@ -7,15 +7,8 @@ from typing import TYPE_CHECKING
 
 from fleasion.appearance import (
     ACCENTS as ACCENTS,
-    BACKDROPS as BACKDROPS,
     DEFAULT_ACCENT as DEFAULT_ACCENT,
-    DEFAULT_BACKDROP as DEFAULT_BACKDROP,
-    DEFAULT_OPACITY as DEFAULT_OPACITY,
     FALLBACK_ACCENT,
-    MAX_OPACITY as MAX_OPACITY,
-    MIN_OPACITY as MIN_OPACITY,
-    Backdrop as Backdrop,
-    clamp_opacity,
 )
 
 if TYPE_CHECKING:
@@ -29,8 +22,6 @@ class GlassSettings:
     """The user's Glass choices, as currently applied."""
 
     accent: str = DEFAULT_ACCENT
-    opacity: float = DEFAULT_OPACITY
-    backdrop: Backdrop = DEFAULT_BACKDROP
 
     @property
     def accent_color(self) -> str:
@@ -64,26 +55,12 @@ class GlassState:
         if self._config is None:
             return
 
-        self.settings = GlassSettings(
-            accent=self._config.accent_color,
-            opacity=self._config.glass_opacity,
-            backdrop=self._config.glass_backdrop,
-        )
+        self.settings = GlassSettings(accent=self._config.accent_color)
 
     def set_accent(self, name: str) -> None:
         self.settings.accent = name
         if self._config is not None:
             self._config.accent_color = name
-
-    def set_opacity(self, value: float) -> None:
-        self.settings.opacity = clamp_opacity(value)
-        if self._config is not None:
-            self._config.glass_opacity = self.settings.opacity
-
-    def set_backdrop(self, mode: Backdrop) -> None:
-        self.settings.backdrop = mode
-        if self._config is not None:
-            self._config.glass_backdrop = mode
 
 
 state = GlassState()

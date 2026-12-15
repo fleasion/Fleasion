@@ -1,4 +1,4 @@
-"""Regressions for blur write recovery, noncanonical keys, and new translations."""
+"""Regressions for noncanonical keys, and new translations."""
 
 from __future__ import annotations
 
@@ -9,7 +9,6 @@ import pytest
 
 from fleasion.config import manager
 from fleasion.gui.conflicts import find_conflicts
-from fleasion.gui.glass import desktop_blur
 from fleasion.localization import get_language, set_language, tr
 from fleasion.translations.en import ENGLISH
 
@@ -23,111 +22,6 @@ def config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> manager.ConfigMan
     monkeypatch.setattr(manager, 'CONFIG_FILE', tmp_path / 'settings.json')
     monkeypatch.setattr(manager, 'CONFIGS_FOLDER', tmp_path / 'configs')
     return manager.ConfigManager()
-
-
-@pytest.fixture
-def active_desktop(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> tuple[desktop_blur.DesktopBlur, dict[str, str], Path, list[bool]]:
-    values = {'blur': 'true', 'enable-all': 'false', 'whitelist': "['Firefox']"}
-    backup = tmp_path / 'blur-backup.json'
-    fail_writes = [True]
-
-    def run(*args: str) -> str | None:
-        if args[0] == 'gnome-extensions':
-            return 'State: ACTIVE'
-        method = args[1]
-        key = args[2].rsplit('/', 1)[-1]
-        if method == 'read':
-            return values.get(key, '')
-        if method == 'write':
-            if fail_writes[0]:
-                return None
-            values[key] = args[3]
-        elif method == 'reset':
-            values.pop(key, None)
-        return ''
-
-    monkeypatch.setattr(desktop_blur, '_run', run)
-    monkeypatch.setattr(desktop_blur.sys, 'platform', 'linux')
-    monkeypatch.setattr(desktop_blur, '_BACKUP_FILE', backup)
-    monkeypatch.setattr(desktop_blur, 'CONFIG_DIR', tmp_path)
-    return desktop_blur.DesktopBlur(), values, backup, fail_writes
-
-
-def test_failed_blur_write_discards_unapplied_backup_and_next_toggle_retries(
-    active_desktop: tuple[desktop_blur.DesktopBlur, dict[str, str], Path, list[bool]]
-) -> None:
-    blur, values, backup, fail_writes = active_desktop
-    assert blur.status(refresh=True) == 'off'
-    assert blur.can_toggle()
-    assert not blur.enable()
-    assert values['whitelist'] == "['Firefox']"
-    assert not backup.exists()
-    assert not blur.owns_entry()
-    fail_writes[0] = False
-    assert blur.toggle()
-    pending = blur._toggle_pending  # pyright: ignore[reportPrivateUsage]
-    assert pending is not None
-    assert pending.result(timeout=3) == ('on', True)
-    assert blur.poll_refresh()
-    assert values['whitelist'] == "['Firefox', 'fleasion']"
-    assert backup.exists()
-    blur.stop_polling()
-
-
-def test_failed_blur_write_with_applied_changes_keeps_ownership(
-    active_desktop: tuple[desktop_blur.DesktopBlur, dict[str, str], Path, list[bool]],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    blur, values, backup, _fail_writes = active_desktop
-
-    def write_then_report_failure(key: str, value: str) -> bool:
-        values[key] = value
-        return False
-
-    monkeypatch.setattr(desktop_blur, '_write', write_then_report_failure)
-    assert blur.enable()
-    assert values['whitelist'] == "['Firefox', 'fleasion']"
-    assert backup.exists()
-    assert blur.owns_entry()
-
-
-def test_failed_blur_write_with_external_whitelist_change_cleans_unapplied_backup(
-    active_desktop: tuple[desktop_blur.DesktopBlur, dict[str, str], Path, list[bool]],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    blur, values, backup, _fail_writes = active_desktop
-
-    def modify_other_entry(_key: str, _value: str) -> bool:
-        values['whitelist'] = "['Firefox', 'Other']"
-        return False
-
-    monkeypatch.setattr(desktop_blur, '_write', modify_other_entry)
-    assert not blur.enable()
-    assert not backup.exists()  # Fleasion was not added; preserve the user's edits
-    assert values['whitelist'] == "['Firefox', 'Other']"
-
-
-def test_toggle_recovers_stale_backup_left_by_previous_failed_write(
-    active_desktop: tuple[desktop_blur.DesktopBlur, dict[str, str], Path, list[bool]]
-) -> None:
-    blur, values, backup, fail_writes = active_desktop
-    backup.write_text(
-        '{"whitelist": "[\'Firefox\']", '
-        '"whitelist_applied": "[\'Firefox\', \'fleasion\']"}',
-        encoding='utf-8',
-    )
-    fail_writes[0] = False
-    assert blur.status(refresh=True) == 'off'
-    assert blur.toggle()
-    pending = blur._toggle_pending  # pyright: ignore[reportPrivateUsage]
-    assert pending is not None
-    assert pending.result(timeout=3) == ('on', True)
-    assert blur.poll_refresh()
-    assert values['whitelist'] == "['Firefox', 'fleasion']"
-    assert backup.exists()
-    blur.stop_polling()
 
 
 @pytest.mark.parametrize(

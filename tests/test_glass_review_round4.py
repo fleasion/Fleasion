@@ -46,15 +46,9 @@ def config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> manager.ConfigMan
 def test_appearance_glass_controls_do_not_force_horizontal_scrolling(
     app: QApplication,
     config: manager.ConfigManager,
-    monkeypatch: pytest.MonkeyPatch,
     width: int,
 ) -> None:
-    from fleasion.gui.glass import blur
-
     config.theme = 'Glass'
-    config.glass_backdrop = 'desktop'
-    monkeypatch.setattr(blur, '_status', 'on')
-    monkeypatch.setattr(blur, '_can_toggle', True)
     tab = SettingsTab(config)
     try:
         tab.resize(width, 700)
@@ -62,9 +56,7 @@ def test_appearance_glass_controls_do_not_force_horizontal_scrolling(
         app.processEvents()
         scroll = tab.findChild(QScrollArea)
         assert scroll is not None
-        assert tab._blur_button.isVisible()  # pyright: ignore[reportPrivateUsage]
         assert scroll.horizontalScrollBar().maximum() == 0
-        assert tab._backdrop_combo.isVisible()  # pyright: ignore[reportPrivateUsage]
         assert tab._accent_selector.isVisible()  # pyright: ignore[reportPrivateUsage]
     finally:
         tab.close()
@@ -80,29 +72,15 @@ def test_refresh_from_config_synchronizes_all_glass_values_without_signals(
     try:
         changes: list[str] = []
 
-        def on_backdrop(_index: int) -> None:
-            changes.append('backdrop')
-
         def on_accent(_text: str) -> None:
             changes.append('accent')
 
-        def on_opacity(_value: int) -> None:
-            changes.append('opacity')
-
-        tab._backdrop_combo.currentIndexChanged.connect(on_backdrop)  # pyright: ignore[reportPrivateUsage]
         tab._accent_selector.accent_changed.connect(on_accent)  # pyright: ignore[reportPrivateUsage]
-        tab._opacity_slider.valueChanged.connect(on_opacity)  # pyright: ignore[reportPrivateUsage]
         config.glass_accent = 'Violet'
-        config.glass_backdrop = 'wallpaper'
-        config.glass_opacity = 0.8
         tab.refresh_from_config()
         assert tab._accent_selector.accent() == 'Violet'  # pyright: ignore[reportPrivateUsage]
-        assert tab._backdrop_combo.currentData() == 'wallpaper'  # pyright: ignore[reportPrivateUsage]
-        assert tab._opacity_slider.value() == 80  # pyright: ignore[reportPrivateUsage]
         assert changes == []
         assert config.glass_accent == 'Violet'
-        assert config.glass_backdrop == 'wallpaper'
-        assert config.glass_opacity == pytest.approx(0.8)
     finally:
         tab.deleteLater()
         app.processEvents()

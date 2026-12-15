@@ -468,3 +468,39 @@ def test_zero_ms_sorts_after_missing_duration_and_refreshes_equal_sort_keys() ->
         tab.close()
         tab.deleteLater()
         _app.processEvents()
+
+
+@pytest.mark.parametrize('order', [Qt.SortOrder.AscendingOrder, Qt.SortOrder.DescendingOrder])
+def test_live_number_sort_keeps_batch_insertions_and_edits_together(order: Qt.SortOrder) -> None:
+    global _app
+    _app = cast('QApplication | None', QApplication.instance()) or QApplication([])
+    source = _TrafficSource()
+    tab = ProxyTrafficTab(None, cast('ProxyTrafficSource', source))
+    try:
+        tab.show()
+        table = tab.ui.trafficTable
+        table.sortItems(0, order)
+        tab._refresh_traffic()  # pyright: ignore[reportPrivateUsage]
+        table.selectRow(0)
+        for entry_id in (7, 3, 4, 2):
+            entry = source.entries[0].copy()
+            entry['id'] = entry_id
+            entry['path'] = f'/asset/{entry_id}'
+            source.entries.append(entry)
+        tab._refresh_traffic()  # pyright: ignore[reportPrivateUsage]
+        source.entries[2]['path'] = '/updated'
+        tab._refresh_traffic()  # pyright: ignore[reportPrivateUsage]
+        expected = sorted(
+            source.entries, key=lambda row: row['id'], reverse=order == Qt.SortOrder.DescendingOrder
+        )
+        assert table.rowCount() == len(expected)
+        for row, entry in enumerate(expected):
+            number, path = table.item(row, 0), table.item(row, 4)
+            assert number is not None and path is not None
+            assert number.data(Qt.ItemDataRole.UserRole) == entry['id']
+            assert path.text() == entry['path']
+            assert number.isSelected() == (entry['id'] == 1)
+    finally:
+        tab.close()
+        tab.deleteLater()
+        _app.processEvents()

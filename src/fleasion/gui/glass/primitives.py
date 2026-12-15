@@ -12,7 +12,9 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QMenu,
     QStyle,
+    QStyleFactory,
     QStyleOptionComboBox,
+    QTableView,
     QToolButton,
     QTreeView,
 )
@@ -43,20 +45,22 @@ from .menus import (
     paint_menu_panel,
     paint_tooltip,
 )
-from .scrollbars import EXTENT, SLIDER_MIN, paint_scroll_bar, scroll_bar_rect
+from .scrollbars import SLIDER_MIN, paint_scroll_bar, scroll_bar_extent, scroll_bar_rect
 from .sliders import HANDLE, paint_slider, slider_rect
 from .style import glass_colors
 from .tabs import FLAT_TAB_METRICS, paint_tab, tab_label_option
 from .views import (
-    grid_color,
     header_size,
     item_option,
     item_rect,
     item_size,
     paint_header_label,
     paint_header_section,
+    paint_header_strip,
     paint_item_panel,
     paint_item_row,
+    paint_plain_item,
+    paint_table_frame,
 )
 
 if TYPE_CHECKING:
@@ -197,7 +201,6 @@ _PM = QStyle.PixelMetric
 
 # Metrics Glass sets for every widget
 _METRICS: Final[dict[QStyle.PixelMetric, int]] = {
-    _PM.PM_ScrollBarExtent: EXTENT,
     _PM.PM_ScrollBarSliderMin: SLIDER_MIN,
     _PM.PM_SliderThickness: HANDLE,
     _PM.PM_SliderLength: HANDLE,
@@ -211,6 +214,11 @@ class GlassPresentation:
     """The parts of Glass that the application style draws."""
 
     tinted_selection = True
+
+    def __init__(self) -> None:
+        # Standalone Fusion paints simple cells without calling back through
+        # the Python proxy for each text, decoration and indicator rectangle
+        self._item_style = QStyleFactory.create('Fusion')
 
     @staticmethod
     def draw_primitive(
@@ -245,11 +253,17 @@ class GlassPresentation:
             case _PE.PE_FrameMenu if isinstance(widget, QMenu):
                 # The panel draws its own rim
                 pass
+            case _PE.PE_Frame if isinstance(widget, QTableView | QTreeView):
+                paint_table_frame(painter, option, widget)
             case _PE.PE_Frame if isinstance(widget, QAbstractItemView) and not isinstance(
                 widget, QHeaderView
             ):
-                # The rounded item-view effect draws the rim after clipping
-                pass
+                if widget.frameWidth():
+                    painter.save()
+                    painter.setPen(_tint(glass_colors().ink, 0.14))
+                    painter.setBrush(Qt.BrushStyle.NoBrush)
+                    painter.drawRect(option.rect.adjusted(0, 0, -1, -1))
+                    painter.restore()
             case _PE.PE_PanelItemViewItem:
                 drawn = paint_item_panel(painter, option, widget)
             case _PE.PE_PanelItemViewRow:
@@ -258,19 +272,29 @@ class GlassPresentation:
                 drawn = False
         return drawn
 
-    @staticmethod
     def draw_control(
+        self,
         element: QStyle.ControlElement,
         option: QStyleOption,
         painter: QPainter,
         widget: QWidget | None,
         fusion: Callable[[QStyleOption], None],
     ) -> bool:
+        if element == _CE.CE_ItemViewItem and paint_plain_item(
+            self._item_style, painter, option, widget
+        ):
+            return True
         match element:
             case _CE.CE_TabBarTabShape:
                 drawn = paint_tab(painter, option, widget)
             case _CE.CE_MenuItem:
                 drawn = paint_menu_item(painter, option, fusion)
+            case _CE.CE_HeaderEmptyArea if (
+                isinstance(widget, QHeaderView)
+                and widget.orientation() == Qt.Orientation.Horizontal
+            ):
+                paint_header_strip(painter, option.rect)
+                drawn = True
             case _CE.CE_MenuEmptyArea | _CE.CE_HeaderEmptyArea:
                 # The panel or view already covers the area around the items
                 drawn = True
@@ -385,8 +409,8 @@ class GlassPresentation:
             # A selected row's band runs through its branch gutter too
             return 1
         if hint == QStyle.StyleHint.SH_Table_GridLineColor:
-            # The row numbers are ruled in the same color
-            return grid_color().rgba()
+            # Qt returns the opaque QRgb through a signed 32-bit style hint
+            return glass_colors().grid.rgb() - (1 << 32)
         return None
 
     @staticmethod
@@ -394,9 +418,9 @@ class GlassPresentation:
         metric: QStyle.PixelMetric, option: QStyleOption | None, widget: QWidget | None
     ) -> int | None:
         del option
+        if metric == QStyle.PixelMetric.PM_ScrollBarExtent:
+            return scroll_bar_extent(widget)
         if metric == QStyle.PixelMetric.PM_DefaultFrameWidth:
-            # Item views, panes and wells get a hairline frame; the rounded effect
-            # draws an item view's as its rim
             item_view = isinstance(widget, QAbstractItemView) and not isinstance(
                 widget, QHeaderView
             )

@@ -68,7 +68,7 @@ def test_glass_sections_match_scraper_surface_and_restore_dark(app: QApplication
         assert glass_colors.section_background.alpha() < 255
         ink = glass_style.glass_colors().ink
         assert glass_colors.section_border == QColor(ink.red(), ink.green(), ink.blue(), 20)
-        assert glass_colors.container_background_css == 'background-color: transparent;'
+        assert glass_colors.container_background == glass_style.glass_colors().surface
         glass_image = section.grab().toImage()
         glass_pixel = glass_image.pixelColor(30, glass_image.height() - 8)
         assert glass_pixel.blue() > glass_pixel.red()
