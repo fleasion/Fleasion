@@ -125,7 +125,7 @@ class GlassTheme:
 
             for widget in app.allWidgets():
                 self._filter.polish_window(widget)
-                self._filter.polish_itemview(widget)
+                self._filter.polish_scroll_area(widget)
 
             for window in chromed:
                 self._filter.update_window_shape(window)

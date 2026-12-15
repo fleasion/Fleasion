@@ -16,11 +16,13 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QAbstractScrollArea,
     QApplication,
     QDialog,
     QHeaderView,
     QMainWindow,
     QMenu,
+    QScrollArea,
     QWidget,
 )
 from shiboken6 import isValid
@@ -315,7 +317,11 @@ class GlassWindows(QObject):
         path.addRoundedRect(rect, min(radius, widget.width() / 2), min(radius, widget.height() / 2))
         widget.setMask(QRegion(path.toFillPolygon().toPolygon()))
 
-    def polish_itemview(self, widget: QWidget) -> None:
+    def polish_scroll_area(self, widget: QWidget) -> None:
+        # Framed scroll areas are wells, with corners rounded like the item views'
+        if isinstance(widget, QScrollArea):
+            ItemViewChrome.attach(widget)
+            return
         if not isinstance(widget, QAbstractItemView) or isinstance(widget, QHeaderView):
             return
 
@@ -342,15 +348,15 @@ class GlassWindows(QObject):
         if kind == QEvent.Type.Polish:
             if self._stylesheets is not None:
                 self._stylesheets.polish(watched)
-            if isinstance(watched, QAbstractItemView):
-                self.polish_itemview(watched)
+            if isinstance(watched, QAbstractScrollArea):
+                self.polish_scroll_area(watched)
             elif watched.isWindow():
                 self.polish_window(watched)
 
         elif kind in {QEvent.Type.Show, QEvent.Type.Resize, QEvent.Type.WindowStateChange}:
             if not watched.isWindow():
-                if kind == QEvent.Type.Show and isinstance(watched, QAbstractItemView):
-                    self.polish_itemview(watched)
+                if kind == QEvent.Type.Show and isinstance(watched, QAbstractScrollArea):
+                    self.polish_scroll_area(watched)
                 return False
             if kind == QEvent.Type.Resize:
                 self._layered.resized(watched)

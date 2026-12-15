@@ -202,6 +202,58 @@ def _live_frame(app: QApplication, window: QWidget) -> QImage:
     return device.copy()
 
 
+def test_framed_scroll_area_rounds_opaque_contents_and_scrolls_cleanly(app: QApplication) -> None:
+    from PySide6.QtGui import QPalette
+    from PySide6.QtWidgets import QPushButton
+
+    ThemeManager.apply_theme('Glass')
+    window = QDialog()
+    area = QScrollArea()
+    area.setWidgetResizable(True)
+    # Opaque contents, as the Subplace Joiner's lists fill themselves
+    contents = QWidget()
+    contents.setAutoFillBackground(True)
+    contents.setBackgroundRole(QPalette.ColorRole.Base)
+    rows = QVBoxLayout(contents)
+    for row in range(40):
+        rows.addWidget(QPushButton(f'Place {row}'))
+    area.setWidget(contents)
+    QVBoxLayout(window).addWidget(area)
+    window.resize(260, 300)
+    viewport = area.viewport()
+    try:
+        window.show()
+        assert QTest.qWaitForWindowExposed(window)
+        app.processEvents()
+
+        # The viewport stops short of the corners it reaches, so the well's curve
+        # shows. The scrollbar takes the right-hand side
+        mask = viewport.mask()
+        assert not mask.isEmpty()
+        assert not mask.contains(QPoint(0, 0))
+        assert not mask.contains(QPoint(0, viewport.height() - 1))
+        assert mask.contains(viewport.rect().center())
+
+        scale = window.devicePixelRatioF()
+        for distance in (37, 90, 13, 0):
+            area.verticalScrollBar().setValue(distance)
+            app.processEvents()
+            app.processEvents()
+            live = _live_frame(app, window)
+            fresh = window.grab().toImage()
+            for x in (2, 3, area.width() - 4, area.width() - 3):
+                for y in [*range(14), *range(area.height() - 14, area.height())]:
+                    point = area.mapTo(window, QPoint(x, y)) * scale
+                    assert live.pixelColor(point) == fresh.pixelColor(point), (distance, x, y)
+
+        ThemeManager.apply_theme('Dark')
+        assert viewport.mask().isEmpty()
+    finally:
+        window.close()
+        window.deleteLater()
+        app.processEvents()
+
+
 def test_combo_popup_rim_is_painted_and_survives_row_repaints(app: QApplication) -> None:
     ThemeManager.apply_theme('Glass')
     window = QDialog()

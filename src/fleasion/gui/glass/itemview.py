@@ -1,15 +1,16 @@
-"""Glass presentation details for item views: focus, headers and scrollbars."""
+"""Glass presentation details for item views and wells: corners, focus, headers and scrollbars."""
 
 from __future__ import annotations
 
 from functools import lru_cache
 from math import sqrt
-from typing import TYPE_CHECKING, override
+from typing import TYPE_CHECKING, cast, override
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen, QRegion
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QAbstractScrollArea,
     QGraphicsEffect,
     QHeaderView,
     QTableView,
@@ -21,6 +22,7 @@ from shiboken6 import isValid
 from fleasion.widgets.focus_rings import focus_visible
 from fleasion.widgets.lifetime import keep_alive
 
+from .groups import WELL_RADIUS, frame_kind
 from .menus import PANEL_RADIUS
 from .style import RADIUS, glass_colors
 from .views import column_header, header_rule_color, paint_header_strip, stripe_color
@@ -98,9 +100,9 @@ class _HeaderCap(QWidget):
 
 
 @lru_cache(maxsize=32)
-def _cutouts(width: int, height: int) -> QRegion:
+def _cutouts(width: int, height: int, radius: int) -> QRegion:
     """Mirror the same pixel boundary at each corner, just inside the rim."""
-    radius = min(RADIUS - 1, width // 2, height // 2)
+    radius = min(radius, width // 2, height // 2)
     outside = QRegion()
     for y in range(radius):
         inset = round(radius - sqrt(radius**2 - (radius - y - 0.5) ** 2))
@@ -113,11 +115,16 @@ def _cutouts(width: int, height: int) -> QRegion:
 
 
 class _ViewCorners(QObject):
-    """Clip the children at the four corners of their shared frame."""
+    """Clip a scroll area's children at the four corners of their shared frame.
 
-    def __init__(self, view: QAbstractItemView) -> None:
+    The children stay opaque, so Qt can still scroll them by copying pixels.
+    """
+
+    def __init__(self, view: QAbstractScrollArea, radius: int) -> None:
         super().__init__(view)
         self._view = view
+        # The curve just inside the rim, which is stroked half a pixel in
+        self._radius = radius - 1
         self._children = view.findChildren(
             QWidget, options=Qt.FindChildOption.FindDirectChildrenOnly
         )
@@ -155,7 +162,7 @@ class _ViewCorners(QObject):
         interior = self._view.contentsRect()
         self._outside = QRegion()
         if self._view.frameWidth() and not interior.isEmpty():
-            self._outside = _cutouts(interior.width(), interior.height()).translated(
+            self._outside = _cutouts(interior.width(), interior.height(), self._radius).translated(
                 interior.topLeft()
             )
         for child in self._children:
@@ -173,8 +180,13 @@ class _ViewCorners(QObject):
         child.setMask(area.subtracted(self._outside.translated(-child.pos())))
 
     def _scroll_offset(self) -> QPoint:
-        x = self._view.horizontalOffset()
-        return QPoint(-x if self._view.isRightToLeft() else x, self._view.verticalOffset())
+        view = self._view
+        # Item views may scroll by whole items, so their offsets are not the bar values
+        if isinstance(view, QAbstractItemView):
+            x, y = view.horizontalOffset(), view.verticalOffset()
+        else:
+            x, y = view.horizontalScrollBar().value(), view.verticalScrollBar().value()
+        return QPoint(-x if view.isRightToLeft() else x, y)
 
     def _scrolled(self) -> None:
         # Qt copies rectangles when scrolling. Redraw the corners and any pixels
@@ -184,7 +196,7 @@ class _ViewCorners(QObject):
         self._offset = offset
         view = self._view
         self._repair(view.viewport(), view.viewport(), delta)
-        header = column_header(view)
+        header = column_header(view) if isinstance(view, QAbstractItemView) else None
         if delta.x() and header is not None and header.isVisible():
             self._repair(header, header.viewport(), QPoint(delta.x(), 0))
         if delta.y() and isinstance(view, QTableView) and view.verticalHeader().isVisible():
@@ -231,7 +243,7 @@ class ItemViewChrome(QObject):
         # Qt lays scrollbar widgets out above the bar inside the scrollbar column
         self._cap = _HeaderCap()
         view.addScrollBarWidget(self._cap, Qt.AlignmentFlag.AlignTop)
-        self._corners = _ViewCorners(view)
+        self._corners = _ViewCorners(view, RADIUS)
 
         self._header.installEventFilter(self)
         if self._rows_viewport is not None:
@@ -244,15 +256,22 @@ class ItemViewChrome(QObject):
 
     @staticmethod
     def attach(view: QWidget) -> None:
-        """Give a table or tree its chrome once, and other item views their rounded corners."""
-        if not isinstance(view, QAbstractItemView) or isinstance(view, QHeaderView):
-            return
+        """Give a table or tree its chrome once, and other views and wells their rounded corners."""
         direct = Qt.FindChildOption.FindDirectChildrenOnly
         if isinstance(view, QTableView | QTreeView):
             if not view.findChild(ItemViewChrome, options=direct):
                 ItemViewChrome(view)
-        elif not view.findChild(_ViewCorners, options=direct):
-            _ViewCorners(view)
+            return
+
+        # Lists share the tables' frame; framed scroll areas are recessed wells
+        if isinstance(view, QAbstractItemView) and not isinstance(view, QHeaderView):
+            radius = RADIUS
+        elif frame_kind(view) == 'well':
+            radius = round(WELL_RADIUS)
+        else:
+            return
+        if not view.findChild(_ViewCorners, options=direct):
+            _ViewCorners(cast('QAbstractScrollArea', view), radius)
 
     @staticmethod
     def detach_all(views: list[QWidget]) -> None:
@@ -262,7 +281,7 @@ class ItemViewChrome(QObject):
                 continue
             for chrome in view.findChildren(ItemViewChrome, options=direct):
                 chrome.detach()
-            # Lists carry the corners alone
+            # Lists and wells carry the corners alone
             for corners in view.findChildren(_ViewCorners, options=direct):
                 corners.detach()
 

@@ -100,7 +100,7 @@ def paint_group_box(painter: QPainter, option: QStyleOptionComplex, widget: QWid
 
 # A raised panel is a pane, like a group box; a framed scroll area is a recessed well
 _PANE_RADIUS: Final = 12.0
-_WELL_RADIUS: Final = 10.0
+WELL_RADIUS: Final = 10.0
 
 
 def frame_kind(widget: QWidget | None) -> str | None:
@@ -124,7 +124,7 @@ def paint_frame(painter: QPainter, option: QStyleOption, widget: QWidget | None)
 
     colors = glass_colors()
     rect = QRectF(option.rect).adjusted(0.5, 0.5, -0.5, -0.5)  # pyright: ignore[reportAttributeAccessIssue] - Qt option field
-    radius = _PANE_RADIUS if kind == 'pane' else _WELL_RADIUS
+    radius = _PANE_RADIUS if kind == 'pane' else WELL_RADIUS
     painter.save()
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
     if kind == 'pane':
