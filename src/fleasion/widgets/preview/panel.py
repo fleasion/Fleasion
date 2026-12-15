@@ -5,7 +5,8 @@ scene, audio, a font, a texture pack, JSON, a document's structure, or text.
 Decoding runs on jobs, and the page on show stays until the next asset is
 ready, so switching between assets of the same kind never empties the
 panel. A loading message covers it only when a job takes long enough to
-notice.
+notice, except over the 3D scene: a scene that will show the next asset
+stays live and says it is loading in its own bar.
 """
 
 from __future__ import annotations
@@ -194,6 +195,9 @@ class PreviewPanel(QWidget):
         self._loading_timer.setInterval(LOADING_DELAY_MS)
         self._loading_timer.timeout.connect(self._show_loading_label)
 
+        # Whether the running job's result goes to the scene, which loads in place
+        self._loading_scene = False
+
     # Showing assets
 
     @property
@@ -213,7 +217,7 @@ class PreviewPanel(QWidget):
         scene_content = content in {None, AssetContent.ANIMATION, AssetContent.SOLID_MODEL}
         self._set_structure_available(available=scene_content and kind.is_document)
         if content is None:
-            self._load(lambda: _document_scene(asset.data), self._show_scene_result)
+            self._load(lambda: _document_scene(asset.data), self._show_scene_result, scene=True)
             return
         try:
             self._show_content(asset, content)
@@ -313,6 +317,12 @@ class PreviewPanel(QWidget):
         self.loading_label.hide()
 
     def _show_loading_label(self) -> None:
+        # The scene on show stays until the next one replaces it
+        scene = self._scene
+        if self._loading_scene and scene is not None and self.stack.currentWidget() is scene:
+            scene.show_loading()
+            return
+
         self.loading_label.setGeometry(self.stack.geometry())
         self.loading_label.raise_()
         self.loading_label.show()
@@ -332,8 +342,15 @@ class PreviewPanel(QWidget):
             self._scene.clear()
         self.stack.setCurrentWidget(page)
 
-    def _load[T](self, work: Callable[[], T], done: Callable[[T], None]) -> None:
-        """Run a decode on a job, with the loading message if it is slow."""
+    def _load[T](
+        self, work: Callable[[], T], done: Callable[[T], None], *, scene: bool = False
+    ) -> None:
+        """Run a decode on a job, with the loading message if it is slow.
+
+        A decode for the scene, a mesh, solid model or animation, leaves a
+        scene on show live and lets it say it is loading instead.
+        """
+        self._loading_scene = scene
         self._loading_timer.start()
         self._jobs.run(work, done, self._on_job_failed)
 
@@ -363,11 +380,11 @@ class PreviewPanel(QWidget):
         if content is AssetContent.IMAGE:
             self._load(lambda: texture.decode_image(asset.data), self._show_image)
         elif content is AssetContent.MESH:
-            self._load(lambda: mesh.Geometry.read(asset.data), self._show_geometry)
+            self._load(lambda: mesh.Geometry.read(asset.data), self._show_geometry, scene=True)
         elif content is AssetContent.SOLID_MODEL:
-            self._load(lambda: _solid_model_geometry(asset.data), self._show_geometry)
+            self._load(lambda: _solid_model_geometry(asset.data), self._show_geometry, scene=True)
         elif content is AssetContent.ANIMATION:
-            self._load(lambda: animation.Playback.read(asset.data), self._show_playback)
+            self._load(lambda: animation.Playback.read(asset.data), self._show_playback, scene=True)
         elif content is AssetContent.AUDIO:
             self._show_audio(asset)
         elif content is AssetContent.FONT:

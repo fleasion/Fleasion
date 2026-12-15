@@ -195,6 +195,12 @@ class ScenePreview(SceneView):
         self.viewport.set_scene(self._rig)
         self.set_playing(playing=True)
 
+    def show_loading(self) -> None:
+        """Keep showing the scene, paused, and say the next one is loading in place of its controls."""
+        self.stop()
+        self._show_animation_controls(visible=False)
+        self.stats_label.setText(tr('ui.cache.cache_viewer.loading'))
+
     def clear(self) -> None:
         """Stop playback and empty the scene."""
         self._rig = None

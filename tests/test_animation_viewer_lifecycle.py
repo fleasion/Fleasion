@@ -80,3 +80,35 @@ def test_a_new_scene_keeps_rig_meshes_and_drops_the_rest(app: QApplication) -> N
     # Every animation of a rig draws the same part meshes
     again = RigScene(animation.Playback.read(_walk()))
     assert list(again.meshes) == list(rig_scene.meshes)
+
+
+def test_a_slow_scene_load_keeps_the_scene_on_show(app: QApplication) -> None:
+    del app
+    from fleasion.cache.asset_content import AssetContent
+    from fleasion.cache.preview.content import PreviewAsset
+    from fleasion.localization import tr
+    from fleasion.widgets.preview.panel import PreviewPanel
+    from fleasion.widgets.preview.scene import ScenePreview
+
+    panel = PreviewPanel(placeholder='')
+    timer = vars(panel)['_loading_timer']
+    try:
+        panel._show_playback(animation.Playback.read(_walk()))  # pyright: ignore[reportPrivateUsage]
+        scene = panel.stack.currentWidget()
+        assert isinstance(scene, ScenePreview)
+
+        # The loading delay passes while the next animation decodes: the scene stays
+        panel.show_asset(PreviewAsset(_walk(), AssetContent.ANIMATION))
+        timer.timeout.emit()
+        assert panel.stack.currentWidget() is scene
+        assert panel.loading_label.isHidden()
+        assert scene.stats_label.text() == tr('ui.cache.cache_viewer.loading')
+        assert not scene.play_button.isVisibleTo(scene)
+
+        # Any other page is still covered
+        panel.show_text('text')
+        panel.show_asset(PreviewAsset(_walk(), AssetContent.ANIMATION))
+        timer.timeout.emit()
+        assert not panel.loading_label.isHidden()
+    finally:
+        panel.shutdown()
