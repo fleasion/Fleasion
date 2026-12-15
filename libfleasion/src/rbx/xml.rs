@@ -16,7 +16,7 @@ use super::variant::{
     NumberSequenceKeypoint, PhysicalProperties, Ray, Rect, SecurityCapabilities, UDim, UDim2,
     UniqueId, Vector2, Vector2int16, Vector3, Vector3int16,
 };
-use super::{Document, RbxError, Referent, Variant};
+use super::{Document, Names, RbxError, Referent, Variant};
 
 use super::BINARY_STRING_PROPERTIES;
 
@@ -1051,13 +1051,14 @@ fn read_items<'a>(
     parent: Option<Referent>,
     document: &mut Document,
     context: &ReadContext<'a>,
+    names: &mut Names,
 ) -> Result<(), RbxError> {
     for item in element.children_named("Item") {
         let referent = item
             .attribute("referent")
             .and_then(|text| context.referents.get(text).copied())
             .ok_or_else(|| RbxError::Malformed("an Item has no referent".to_owned()))?;
-        let class_name = item.attribute("class").unwrap_or("Folder");
+        let class_name = names.get(item.attribute("class").unwrap_or("Folder"));
         document.insert_with_referent(class_name, referent, parent)?;
 
         if let Some(properties) = item.child("Properties")
@@ -1068,11 +1069,11 @@ fn read_items<'a>(
                     continue;
                 };
                 if let Some(value) = read_property(property, context) {
-                    instance.properties.insert(name.to_owned(), value);
+                    instance.properties.insert(names.get(name), value);
                 }
             }
         }
-        read_items(item, Some(referent), document, context)?;
+        read_items(item, Some(referent), document, context, names)?;
     }
     return Ok(());
 }
@@ -1112,10 +1113,12 @@ pub fn decode(data: &[u8]) -> Result<Document, RbxError> {
         let key = meta.attribute("name").unwrap_or("Meta");
         document.set_metadata(key, meta.text.trim());
     }
-    read_items(&root, None, &mut document, &context).or_else(|error| {
+    // Instances share the names of their classes and properties
+    let mut names = Names::default();
+    read_items(&root, None, &mut document, &context, &mut names).or_else(|error| {
         // Missing or repeated referents: read again with positions as referents
         if matches!(error, RbxError::Malformed(_) | RbxError::Invalid(_)) {
-            return read_items_by_position(&root, &context, &mut document);
+            return read_items_by_position(&root, &context, &mut document, &mut names);
         }
         Err(error)
     })?;
@@ -1128,19 +1131,21 @@ fn read_items_by_position(
     root: &Element,
     context: &ReadContext<'_>,
     document: &mut Document,
+    names: &mut Names,
 ) -> Result<(), RbxError> {
     fn walk(
         element: &Element,
         parent: Option<Referent>,
         document: &mut Document,
         context: &ReadContext<'_>,
+        names: &mut Names,
         next: &mut Referent,
     ) -> Result<(), RbxError> {
         for item in element.children_named("Item") {
             let referent = *next;
             *next += 1;
             document.insert_with_referent(
-                item.attribute("class").unwrap_or("Folder"),
+                names.get(item.attribute("class").unwrap_or("Folder")),
                 referent,
                 parent,
             )?;
@@ -1153,11 +1158,11 @@ fn read_items_by_position(
                         continue;
                     };
                     if let Some(value) = read_property(property, context) {
-                        instance.properties.insert(name.to_owned(), value);
+                        instance.properties.insert(names.get(name), value);
                     }
                 }
             }
-            walk(item, Some(referent), document, context, next)?;
+            walk(item, Some(referent), document, context, names, next)?;
         }
         return Ok(());
     }
@@ -1166,7 +1171,7 @@ fn read_items_by_position(
     *document = Document::new();
     document.metadata = metadata;
     let mut next = 0;
-    return walk(root, None, document, context, &mut next);
+    return walk(root, None, document, context, names, &mut next);
 }
 
 /// Whether an XML document is a place: whether one of its instances is of

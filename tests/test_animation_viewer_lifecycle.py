@@ -83,7 +83,8 @@ def test_a_new_scene_keeps_rig_meshes_and_drops_the_rest(app: QApplication) -> N
 
 
 def test_a_slow_scene_load_keeps_the_scene_on_show(app: QApplication) -> None:
-    del app
+    from PySide6.QtCore import QCoreApplication, QEvent
+
     from fleasion.cache.asset_content import AssetContent
     from fleasion.cache.preview.content import PreviewAsset
     from fleasion.localization import tr
@@ -111,4 +112,8 @@ def test_a_slow_scene_load_keeps_the_scene_on_show(app: QApplication) -> None:
         timer.timeout.emit()
         assert not panel.loading_label.isHidden()
     finally:
+        # The decodes end and report back before the panel goes, as in the app
         panel.shutdown()
+        app.processEvents()
+        panel.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)

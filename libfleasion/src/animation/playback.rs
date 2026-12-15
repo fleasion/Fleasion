@@ -134,7 +134,7 @@ impl Playback {
             };
             indices.insert(instance.referent(), parts.len());
             let part_name = match name(instance) {
-                "" => instance.class_name.clone(),
+                "" => instance.class_name.to_string(),
                 part_name => part_name.to_owned(),
             };
             let transparency = number(instance, "Transparency").unwrap_or(0.) as f32;
@@ -328,7 +328,7 @@ fn joint(motor: &Instance, parts: &HashMap<Referent, usize>) -> Option<Joint> {
 /// A part's size, from whichever of Roblox's names for it the document uses
 fn size(instance: &Instance) -> Option<Vector3> {
     return ["Size", "size", "InitialSize"].iter().find_map(|property| {
-        match instance.properties.get(*property) {
+        match instance.properties.get(property) {
             Some(Variant::Vector3(size)) => Some(*size),
             _ => None,
         }

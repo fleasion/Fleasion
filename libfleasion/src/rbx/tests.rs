@@ -7,7 +7,10 @@ use super::variant::{
     NumberSequenceKeypoint, PhysicalProperties, Ray, Rect, SecurityCapabilities, UDim, UDim2,
     UniqueId, Vector2, Vector2int16, Vector3, Vector3int16,
 };
-use super::{Document, Format, RawChunk, Variant, binary, convert, decode, strip_prefix, xml};
+use super::{
+    Document, Format, Name, Properties, RawChunk, Variant, binary, convert, decode, strip_prefix,
+    xml,
+};
 use crate::asset::AssetKind;
 
 /// A value of every format
@@ -182,11 +185,11 @@ fn shape(document: &Document) -> Shape {
                         Variant::Ref(target) => Variant::Ref(target.and_then(position)),
                         other => other.clone(),
                     };
-                    (name.clone(), value)
+                    (name.to_string(), value)
                 })
                 .collect();
             (
-                instance.class_name.clone(),
+                instance.class_name.to_string(),
                 properties,
                 instance.children().len(),
             )
@@ -461,5 +464,141 @@ fn edited_text_is_read_without_overflow_or_stray_signs() {
     assert_eq!(
         object.edited("-"),
         Variant::Content(Content::Uri("-".to_owned()))
+    );
+}
+
+#[test]
+fn names_compare_and_look_up_as_their_text() {
+    let name = Name::from("CFrame");
+    assert_eq!(name, "CFrame");
+    assert_eq!("CFrame", name);
+    assert_eq!(name, "CFrame".to_owned());
+    assert_eq!(format!("{name} {name:?}"), "CFrame \"CFrame\"");
+    let anchored = Name::from("Anchored");
+    assert!(anchored < name, "names order as their text");
+
+    let copy = name.clone();
+    assert!(
+        std::ptr::eq(copy.as_str(), name.as_str()),
+        "copies share the text"
+    );
+}
+
+#[test]
+fn properties_keep_name_order_and_the_last_of_a_repeated_name() {
+    let mut properties = Properties::new();
+    assert_eq!(properties.insert("Size", Variant::Int32(1)), None);
+    assert_eq!(properties.insert("Anchored", Variant::Bool(true)), None);
+    assert_eq!(
+        properties.insert("Name", Variant::String("A".to_owned())),
+        None
+    );
+    assert_eq!(
+        properties.insert("Size", Variant::Int32(2)),
+        Some(Variant::Int32(1))
+    );
+    let names: Vec<&str> = properties.keys().map(Name::as_str).collect();
+    assert_eq!(names, ["Anchored", "Name", "Size"]);
+    assert_eq!(properties["Size"], Variant::Int32(2));
+    assert!(properties.contains_key("Name") && !properties.contains_key("Missing"));
+    assert_eq!(
+        properties.remove("Name"),
+        Some(Variant::String("A".to_owned()))
+    );
+    assert_eq!(properties.len(), 2);
+
+    let collected: Properties = [
+        ("B", Variant::Int32(1)),
+        ("A", Variant::Int32(2)),
+        ("B", Variant::Int32(3)),
+    ]
+    .into_iter()
+    .collect();
+    let entries: Vec<(&str, &Variant)> = collected
+        .iter()
+        .map(|(name, value)| (name.as_str(), value))
+        .collect();
+    assert_eq!(
+        entries,
+        [("A", &Variant::Int32(2)), ("B", &Variant::Int32(3))]
+    );
+}
+
+/// Two parts with the same properties, as a reader shares their names
+fn twin_parts() -> Document {
+    let mut document = Document::new();
+    for _ in 0..2 {
+        let part = document.insert("Part", None).expect("part");
+        let instance = document.get_mut(part).expect("part exists");
+        instance
+            .properties
+            .insert("Name", Variant::String("Brick".to_owned()));
+        instance.properties.insert("Anchored", Variant::Bool(true));
+    }
+    return document;
+}
+
+#[test]
+fn readers_share_class_and_property_names_between_instances() {
+    for (format, read) in [
+        ("binary", binary::decode(&binary::encode(&twin_parts()))),
+        ("xml", xml::decode(&xml::encode(&twin_parts()))),
+    ] {
+        let read = read.expect("decode");
+        let [first, second]: [_; 2] = read
+            .instances()
+            .collect::<Vec<_>>()
+            .try_into()
+            .expect("two parts");
+        assert!(
+            std::ptr::eq(first.class_name.as_str(), second.class_name.as_str()),
+            "{format} class names are shared"
+        );
+        for (a, b) in first.properties.keys().zip(second.properties.keys()) {
+            assert!(
+                std::ptr::eq(a.as_str(), b.as_str()),
+                "{format} property {a} is shared"
+            );
+        }
+        assert_eq!(first.properties, second.properties);
+    }
+}
+
+#[test]
+fn binary_keeps_the_last_of_two_property_chunks_with_one_name() {
+    let mut document = Document::new();
+    let part = document.insert("Part", None).expect("part");
+    document
+        .get_mut(part)
+        .expect("part exists")
+        .properties
+        .insert("Name", Variant::String("First".to_owned()));
+    let mut file = binary::encode(&document);
+
+    // A second Name chunk, before END, set to "Second"
+    let end = file
+        .windows(4)
+        .rposition(|window| window == b"END\0")
+        .expect("END chunk");
+    let mut prop = Vec::new();
+    prop.extend_from_slice(&0_u32.to_le_bytes());
+    prop.extend_from_slice(&4_u32.to_le_bytes());
+    prop.extend_from_slice(b"Name");
+    prop.push(Format::String.binary_id());
+    prop.extend_from_slice(&6_u32.to_le_bytes());
+    prop.extend_from_slice(b"Second");
+    let mut chunk = Vec::new();
+    chunk.extend_from_slice(b"PROP");
+    chunk.extend_from_slice(&0_u32.to_le_bytes());
+    chunk.extend_from_slice(&(prop.len() as u32).to_le_bytes());
+    chunk.extend_from_slice(&0_u32.to_le_bytes());
+    chunk.extend_from_slice(&prop);
+    file.splice(end..end, chunk);
+
+    let read = binary::decode(&file).expect("decode");
+    let instance = read.instances().next().expect("part");
+    assert_eq!(
+        instance.properties.get("Name"),
+        Some(&Variant::String("Second".to_owned()))
     );
 }

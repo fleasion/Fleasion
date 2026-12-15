@@ -22,6 +22,8 @@
 
 pub mod binary;
 mod document;
+mod name;
+pub mod properties;
 #[cfg(feature = "python")]
 pub(crate) mod python;
 #[cfg(test)]
@@ -38,6 +40,9 @@ use crate::compression::CompressionError;
 use crate::source::{FileError, Source};
 
 pub use document::{Document, Instance, RawChunk, RawProperty, Referent};
+pub use name::Name;
+pub(crate) use name::Names;
+pub use properties::Properties;
 pub use variant::{
     Axes, BrickColor, CFrame, Color3, Color3uint8, ColorSequence, ColorSequenceKeypoint, Content,
     CustomPhysicalProperties, EnumValue, Faces, Font, Format, NumberRange, NumberSequence,

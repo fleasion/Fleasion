@@ -76,7 +76,7 @@ pub fn child_document(document: &Document, fill_missing: bool) -> Result<Option<
         for referent in missing {
             if let Some(instance) = child.get_mut(referent) {
                 let mesh_data = Variant::BinaryString(surface.to_vec());
-                instance.properties.insert("MeshData".into(), mesh_data);
+                instance.properties.insert("MeshData", mesh_data);
             }
         }
     }
@@ -143,7 +143,7 @@ pub fn decompose(document: &Document, mtl_name: &str) -> Result<Option<Decomposi
         .map(|(instance, mesh)| Part {
             name: name(instance)
                 .filter(|name| !name.is_empty())
-                .unwrap_or(&instance.class_name)
+                .unwrap_or(instance.class_name.as_str())
                 .to_owned(),
             negative: instance.class_name == "NegateOperation",
             mesh,
@@ -211,9 +211,9 @@ pub fn replace_mesh<'a>(
     for &referent in &roots {
         if let Some(instance) = document.get_mut(referent) {
             let properties = &mut instance.properties;
-            properties.insert("MeshData".into(), Variant::BinaryString(data.clone()));
+            properties.insert("MeshData", Variant::BinaryString(data.clone()));
             properties.insert(
-                "Color".into(),
+                "Color",
                 Variant::Color3uint8(Color3uint8 {
                     r: 255,
                     g: 255,

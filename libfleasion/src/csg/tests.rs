@@ -112,7 +112,7 @@ fn invalid_obj_keeps_the_original_mesh() -> std::result::Result<(), Box<dyn std:
     let asset = document.get_mut(root).ok_or("missing asset")?;
     asset
         .properties
-        .insert("MeshData".into(), Variant::BinaryString(data));
+        .insert("MeshData", Variant::BinaryString(data));
 
     let original = document.clone();
     assert!(super::replace_mesh(&mut document, "f 1 2 3", None).is_err());

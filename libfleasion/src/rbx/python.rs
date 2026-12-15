@@ -545,12 +545,12 @@ impl PyInstance {
 
     #[getter]
     fn get_class_name(&self, py: Python<'_>) -> PyResult<String> {
-        self.with(py, |instance| instance.class_name.clone())
+        self.with(py, |instance| instance.class_name.to_string())
     }
 
     #[setter]
     fn set_class_name(&self, py: Python<'_>, class_name: String) -> PyResult<()> {
-        self.with_mut(py, |instance| instance.class_name = class_name)
+        self.with_mut(py, |instance| instance.class_name = class_name.into())
     }
 
     #[getter]
@@ -605,7 +605,7 @@ impl PyInstance {
             .ok_or_else(|| gone(self.referent))?;
         let dict = PyDict::new(py);
         for (name, value) in &instance.properties {
-            dict.set_item(name, property(value))?;
+            dict.set_item(name.as_str(), property(value))?;
         }
         return Ok(dict);
     }

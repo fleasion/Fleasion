@@ -1,9 +1,9 @@
 //! A Roblox document: a tree of instances with properties, plus the file
 //! data this does not interpret, kept so a document round-trips
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
-use super::{RbxError, Variant};
+use super::{Name, Properties, RbxError};
 
 /// An instance's ID within its document. Binary files store these, and Ref
 /// properties point at them
@@ -12,9 +12,9 @@ pub type Referent = i32;
 /// One instance: its class, properties and place in the tree
 #[derive(Clone, Debug, PartialEq)]
 pub struct Instance {
-    pub class_name: String,
+    pub class_name: Name,
     referent: Referent,
-    pub properties: BTreeMap<String, Variant>,
+    pub properties: Properties,
     pub is_service: bool,
     children: Vec<Referent>,
     parent: Option<Referent>,
@@ -149,7 +149,7 @@ impl Document {
     /// Add an instance with a new referent, under `parent` or as a root
     pub fn insert(
         &mut self,
-        class_name: impl Into<String>,
+        class_name: impl Into<Name>,
         parent: Option<Referent>,
     ) -> Result<Referent, RbxError> {
         let referent = self.unused_referent();
@@ -160,7 +160,7 @@ impl Document {
     /// Add an instance with a given referent, which must be unused
     pub fn insert_with_referent(
         &mut self,
-        class_name: impl Into<String>,
+        class_name: impl Into<Name>,
         referent: Referent,
         parent: Option<Referent>,
     ) -> Result<(), RbxError> {
@@ -181,7 +181,7 @@ impl Document {
             Instance {
                 class_name: class_name.into(),
                 referent,
-                properties: BTreeMap::new(),
+                properties: Properties::new(),
                 is_service: false,
                 children: Vec::new(),
                 parent: None,

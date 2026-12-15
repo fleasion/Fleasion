@@ -16,7 +16,9 @@ use super::variant::{
     NumberSequenceKeypoint, PhysicalProperties, Ray, Rect, SecurityCapabilities, UDim, UDim2,
     UniqueId, Vector2, Vector2int16, Vector3, Vector3int16,
 };
-use super::{Document, Format, RawChunk, RawProperty, RbxError, Referent, Variant};
+use super::{
+    Document, Format, Name, Properties, RawChunk, RawProperty, RbxError, Referent, Variant,
+};
 use crate::compression::{lz4, zstd};
 
 /// The bytes every binary model or place starts with
@@ -204,8 +206,39 @@ impl<'a> Reader<'a> {
 
 /// What a decoder knows about one class's instances
 struct ClassInfo {
-    class_name: String,
+    class_name: Name,
     referents: Vec<Referent>,
+    /// Each property read so far, by name, with its value for each instance
+    columns: Vec<(Name, Vec<Variant>)>,
+}
+
+impl ClassInfo {
+    /// Give each instance its properties, from the columns: in name order,
+    /// sharing the names, and in one allocation each. Of two columns with
+    /// one name, the later wins
+    fn give_properties(self, document: &mut Document) {
+        let mut columns = self.columns;
+        columns.sort_by(|a, b| a.0.cmp(&b.0));
+        let mut kept: Vec<(Name, std::vec::IntoIter<Variant>)> = Vec::with_capacity(columns.len());
+        for (name, values) in columns {
+            match kept.last_mut() {
+                Some(last) if last.0 == name => *last = (name, values.into_iter()),
+                _ => kept.push((name, values.into_iter())),
+            }
+        }
+
+        for referent in self.referents {
+            let mut entries = Vec::with_capacity(kept.len());
+            for (name, values) in &mut kept {
+                if let Some(value) = values.next() {
+                    entries.push((name.clone(), value));
+                }
+            }
+            if let Some(instance) = document.get_mut(referent) {
+                instance.properties = Properties::from_sorted(entries);
+            }
+        }
+    }
 }
 
 /// Decode a binary model or place
@@ -262,7 +295,7 @@ pub fn decode(data: &[u8]) -> Result<Document, RbxError> {
                 }
             }
             b"INST" => read_instances(&mut reader, &mut document, &mut classes)?,
-            b"PROP" => read_property(&mut reader, &mut document, &classes, &shared_strings)?,
+            b"PROP" => read_property(&mut reader, &mut document, &mut classes, &shared_strings)?,
             b"PRNT" => {
                 reader.u8()?;
                 let count = reader.count(8)?;
@@ -273,6 +306,10 @@ pub fn decode(data: &[u8]) -> Result<Document, RbxError> {
             b"END\0" => break,
             _ => document.raw_chunks.push(RawChunk { name, data: chunk }),
         }
+    }
+
+    for class in classes.into_values() {
+        class.give_properties(&mut document);
     }
 
     for (child, parent) in links {
@@ -360,7 +397,7 @@ fn read_instances(
     classes: &mut HashMap<u32, ClassInfo>,
 ) -> Result<(), RbxError> {
     let type_index = reader.u32()?;
-    let class_name = reader.string()?;
+    let class_name = Name::from(reader.string()?);
     let is_service = reader.u8()? != 0;
     let count = reader.count(4)?;
     let referents = reader.referents(count)?;
@@ -381,21 +418,23 @@ fn read_instances(
         ClassInfo {
             class_name,
             referents,
+            columns: Vec::new(),
         },
     );
     return Ok(());
 }
 
+/// Read one property of a class's instances, into the class's columns
 fn read_property(
     reader: &mut Reader<'_>,
     document: &mut Document,
-    classes: &HashMap<u32, ClassInfo>,
+    classes: &mut HashMap<u32, ClassInfo>,
     shared_strings: &[Vec<u8>],
 ) -> Result<(), RbxError> {
     let type_index = reader.u32()?;
     let name = reader.string()?;
     let type_id = reader.u8()?;
-    let Some(class) = classes.get(&type_index) else {
+    let Some(class) = classes.get_mut(&type_index) else {
         // A property of an undeclared class has nowhere to go
         return Ok(());
     };
@@ -403,7 +442,7 @@ fn read_property(
 
     let Some(mut values) = read_values(reader, type_id, count, shared_strings)? else {
         document.raw_properties.push(RawProperty {
-            class_name: class.class_name.clone(),
+            class_name: class.class_name.to_string(),
             name,
             type_id,
             payload: reader.data[reader.offset..].to_vec(),
@@ -418,11 +457,7 @@ fn read_property(
             }
         }
     }
-    for (&referent, value) in class.referents.iter().zip(values) {
-        if let Some(instance) = document.get_mut(referent) {
-            instance.properties.insert(name.clone(), value);
-        }
-    }
+    class.columns.push((Name::from(name), values));
     return Ok(());
 }
 
@@ -1054,7 +1089,7 @@ pub fn encode(document: &Document) -> Vec<u8> {
             .collect();
         let mut names: Vec<&str> = instances
             .iter()
-            .flat_map(|instance| instance.properties.keys().map(String::as_str))
+            .flat_map(|instance| instance.properties.keys().map(Name::as_str))
             .collect();
         names.sort_unstable();
         names.dedup();
