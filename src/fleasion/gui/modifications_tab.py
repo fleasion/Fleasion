@@ -5328,7 +5328,6 @@ class ModificationsTab(QWidget):
             tr('modifications.section.fast_flags'),
             expanded=False,
             header_widgets=[self._fflag_toggle],
-            show_separator=False,
         )
         self._fflag_widget = FFlagSection(
             self._manager,

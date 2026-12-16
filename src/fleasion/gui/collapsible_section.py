@@ -8,7 +8,6 @@ from libfleasion.spring import SpringTuning
 from PySide6.QtCore import QAbstractAnimation, QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPolygonF
 from PySide6.QtWidgets import (
-    QFrame,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -146,8 +145,6 @@ class CollapsibleSection(QWidget):
         parent: QWidget | None = None,
         expanded: bool = True,
         header_widgets: list[QWidget] | None = None,
-        *,
-        show_separator: bool = True,
     ) -> None:
         super().__init__(parent)
         # A section takes the height of its header plus the visible content and
@@ -165,8 +162,8 @@ class CollapsibleSection(QWidget):
         # Keep the header in its own fixed-height widget.  During a collapse,
         # the content's maximumHeight changes before the parent layout has
         # necessarily applied the section's new sizeHint.  A bare QHBoxLayout
-        # can absorb that transient spare height and visibly push the header
-        # separator downward for a paint frame.  A fixed-height wrapper keeps
+        # can absorb that transient spare height and visibly push the content
+        # downward for a paint frame.  A fixed-height wrapper keeps
         # the header geometry stable while the content viewport clips closed.
         self._header_widget = QWidget()
         self._header_widget.setSizePolicy(
@@ -206,16 +203,11 @@ class CollapsibleSection(QWidget):
 
         # --- Assemble ---
         main = _SectionLayout()
-        # Keep the outer border clear of the header and its separator,
-        # including when the content viewport is completely collapsed
+        # Keep the outer border clear of the header, including when the
+        # content viewport is completely collapsed
         main.setContentsMargins(1, 1, 1, 1)
         main.setSpacing(0)
         main.addWidget(self._header_widget)
-        if show_separator:
-            sep = QFrame()
-            sep.setFrameShape(QFrame.Shape.HLine)
-            sep.setFrameShadow(QFrame.Shadow.Sunken)
-            main.addWidget(sep)
         main.addWidget(self._content)
         # Absorb any transient excess section height below the content.  This
         # is important during collapse because the child maximumHeight can be
