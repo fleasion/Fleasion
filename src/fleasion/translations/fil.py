@@ -734,6 +734,8 @@ FILIPINO: dict[str, str] = {
     'modifications.versions.cancel': 'Kanselahin',
     'modifications.versions.channel': 'Channel',
     'modifications.versions.channel_placeholder': 'LIVE',
+    'modifications.versions.channel_serves': 'Bersyon {version}',
+    'modifications.versions.channel_tooltip': 'Pumili ng channel na pampublikong inihahain ng Roblox, o i-type ang pangalan ng kahit anong channel.',
     'modifications.versions.channel_unavailable': 'Pribado o hindi umiiral ang channel na {channel}.',
     'modifications.versions.check': 'Suriin',
     'modifications.versions.checking': 'Sinusuri…',

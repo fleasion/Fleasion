@@ -734,6 +734,8 @@ CHINESE: dict[str, str] = {
     'modifications.versions.cancel': '取消',
     'modifications.versions.channel': '频道',
     'modifications.versions.channel_placeholder': 'LIVE',
+    'modifications.versions.channel_serves': '版本 {version}',
+    'modifications.versions.channel_tooltip': '选择 Roblox 公开提供的频道，或输入任意频道名称。',
     'modifications.versions.channel_unavailable': '{channel} 频道是私有的或不存在。',
     'modifications.versions.check': '检查',
     'modifications.versions.checking': '正在检查…',

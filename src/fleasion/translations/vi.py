@@ -734,6 +734,8 @@ VIETNAMESE: dict[str, str] = {
     'modifications.versions.cancel': 'Hủy',
     'modifications.versions.channel': 'Kênh',
     'modifications.versions.channel_placeholder': 'LIVE',
+    'modifications.versions.channel_serves': 'Phiên bản {version}',
+    'modifications.versions.channel_tooltip': 'Chọn một kênh Roblox cung cấp công khai, hoặc nhập tên của bất kỳ kênh nào.',
     'modifications.versions.channel_unavailable': 'Kênh {channel} là kênh riêng tư hoặc không tồn tại.',
     'modifications.versions.check': 'Kiểm tra',
     'modifications.versions.checking': 'Đang kiểm tra…',

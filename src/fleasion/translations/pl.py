@@ -734,6 +734,8 @@ POLISH: dict[str, str] = {
     'modifications.versions.cancel': 'Anuluj',
     'modifications.versions.channel': 'Kanał',
     'modifications.versions.channel_placeholder': 'LIVE',
+    'modifications.versions.channel_serves': 'Wersja {version}',
+    'modifications.versions.channel_tooltip': 'Wybierz kanał udostępniany publicznie przez Roblox albo wpisz nazwę dowolnego kanału.',
     'modifications.versions.channel_unavailable': 'Kanał {channel} jest prywatny lub nie istnieje.',
     'modifications.versions.check': 'Sprawdź',
     'modifications.versions.checking': 'Sprawdzanie…',

@@ -734,6 +734,8 @@ DUTCH: dict[str, str] = {
     'modifications.versions.cancel': 'Annuleren',
     'modifications.versions.channel': 'Kanaal',
     'modifications.versions.channel_placeholder': 'LIVE',
+    'modifications.versions.channel_serves': 'Versie {version}',
+    'modifications.versions.channel_tooltip': 'Kies een kanaal dat Roblox openbaar aanbiedt, of typ de naam van een willekeurig kanaal.',
     'modifications.versions.channel_unavailable': 'Het kanaal {channel} is privé of bestaat niet.',
     'modifications.versions.check': 'Controleren',
     'modifications.versions.checking': 'Controleren…',

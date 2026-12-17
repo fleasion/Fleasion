@@ -736,6 +736,8 @@ ARABIC: dict[str, str] = {
     'modifications.versions.cancel': 'إلغاء',
     'modifications.versions.channel': 'القناة',
     'modifications.versions.channel_placeholder': 'LIVE',
+    'modifications.versions.channel_serves': 'الإصدار {version}',
+    'modifications.versions.channel_tooltip': 'اختر قناة يقدّمها Roblox للعامة، أو اكتب اسم أي قناة.',
     'modifications.versions.channel_unavailable': 'القناة {channel} خاصة أو غير موجودة.',
     'modifications.versions.check': 'تحقق',
     'modifications.versions.checking': 'جارٍ التحقق…',

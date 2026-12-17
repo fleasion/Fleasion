@@ -734,6 +734,8 @@ TURKISH: dict[str, str] = {
     'modifications.versions.cancel': 'İptal',
     'modifications.versions.channel': 'Kanal',
     'modifications.versions.channel_placeholder': 'LIVE',
+    'modifications.versions.channel_serves': 'Sürüm {version}',
+    'modifications.versions.channel_tooltip': 'Roblox’un herkese açık sunduğu bir kanalı seçin veya herhangi bir kanalın adını yazın.',
     'modifications.versions.channel_unavailable': '{channel} kanalı özel veya mevcut değil.',
     'modifications.versions.check': 'Denetle',
     'modifications.versions.checking': 'Denetleniyor…',
