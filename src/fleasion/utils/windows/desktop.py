@@ -1517,6 +1517,25 @@ def _schedule_bloxstrap_watcher_handoff(
     )
 
 
+def _pinned_launch_exe(observed: Path, pinned: Path | None, label: str) -> Path:
+    """The executable a relaunch starts: the pinned Player, when it can stand in."""
+    if pinned is None or str(pinned).casefold() == str(observed).casefold():
+        return observed
+    if is_roblox_gdk_exe_path(observed):
+        return observed
+    if not _is_roblox_player_exe_path(pinned) or not pinned.is_file():
+        log_buffer.log(
+            'Launcher',
+            f'{label} pinned version is missing ({pinned}); keeping the launcher’s version',
+        )
+        return observed
+    log_buffer.log(
+        'Launcher',
+        f'{label} pinned version {pinned.parent.name} replaces {observed.parent.name}',
+    )
+    return pinned
+
+
 def _relaunch_roblox_exe_with_proxy_env(
     proxy_url: str,
     *,
@@ -1528,8 +1547,13 @@ def _relaunch_roblox_exe_with_proxy_env(
     force: bool = False,
     cancel_event: threading.Event | None = None,
     prepare_launch: Callable[[Path], bool] | None = None,
+    exe_override: Path | None = None,
 ) -> bool:
-    """Relaunch a browser/shortcut-started Roblox process with proxy environment variables."""
+    """Relaunch a browser/shortcut-started Roblox process with proxy environment variables.
+
+    ``exe_override`` names a pinned Player to start in place of the observed
+    one, with the same launch argument. Store/GDK Players are never swapped.
+    """
 
     now = time.monotonic()
     for key, timestamp in list(_env_proxy_relaunches.items()):
@@ -1551,8 +1575,11 @@ def _relaunch_roblox_exe_with_proxy_env(
             continue
         attempted_pids.add(pid)
 
+        # The key names the executable that runs after the relaunch, so a pinned
+        # Player observed after its own relaunch is recognised as handled
+        launch_exe = _pinned_launch_exe(exe_path, exe_override, label)
         relaunch_key = hashlib.sha256(
-            f'{str(exe_path).casefold()}\n{launch_arg or "<no-arg>"}'.encode(
+            f'{str(launch_exe).casefold()}\n{launch_arg or "<no-arg>"}'.encode(
                 'utf-8', errors='replace'
             )
         ).hexdigest()
@@ -1617,7 +1644,7 @@ def _relaunch_roblox_exe_with_proxy_env(
         launch_kind = 'plain executable' if not launch_arg else 'deeplink'
         log_buffer.log(
             'Launcher',
-            f'Relaunching {label} through Fleasion env proxy ({launch_kind}): {exe_path}',
+            f'Relaunching {label} through Fleasion env proxy ({launch_kind}): {launch_exe}',
         )
         if cancel_event is not None and cancel_event.is_set():
             relaunch_result = False
@@ -1697,7 +1724,7 @@ def _relaunch_roblox_exe_with_proxy_env(
         # process is gone, so the replacement starts with the current CA.
         if prepare_launch is not None and not _run_launch_preparation(
             prepare_launch,
-            exe_path,
+            launch_exe,
             failure_message=f'{label} Env Proxy relaunch skipped: launch CA preparation failed',
             exception_prefix=f'{label} Env Proxy launch CA preparation failed',
         ):
@@ -1709,13 +1736,13 @@ def _relaunch_roblox_exe_with_proxy_env(
             if cancel_event is not None and cancel_event.is_set():
                 relaunch_result = False
                 break
-            args = [str(exe_path), launch_arg] if launch_arg else [str(exe_path)]
-            child = _spawn_windows_process(args, cwd=exe_path.parent, env=env)
+            args = [str(launch_exe), launch_arg] if launch_arg else [str(launch_exe)]
+            child = _spawn_windows_process(args, cwd=launch_exe.parent, env=env)
         except OSError as exc:
             log_buffer.log('Launcher', f'{label} Env Proxy relaunch failed: {exc}')
             relaunch_result = False
             break
-        globals()['_env_proxy_owned_process'] = (int(child.pid), str(exe_path))
+        globals()['_env_proxy_owned_process'] = (int(child.pid), str(launch_exe))
         _env_proxy_relaunches[relaunch_key] = time.monotonic()
         if bloxstrap_handoff is not None:
             try:
@@ -1741,8 +1768,12 @@ def relaunch_roblox_with_proxy_env(
     force: bool = False,
     cancel_event: threading.Event | None = None,
     prepare_launch: Callable[[Path], bool] | None = None,
+    exe_override: Path | None = None,
 ) -> bool:
-    """Relaunch a browser-started Roblox Player process with proxy environment variables."""
+    """Relaunch a browser-started Roblox Player process with proxy environment variables.
+
+    ``exe_override`` is the pinned Roblox build's Player, if one is pinned.
+    """
     return _relaunch_roblox_exe_with_proxy_env(
         proxy_url,
         label='Roblox',
@@ -1753,6 +1784,7 @@ def relaunch_roblox_with_proxy_env(
         force=force,
         cancel_event=cancel_event,
         prepare_launch=prepare_launch,
+        exe_override=exe_override,
     )
 
 

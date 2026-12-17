@@ -163,6 +163,23 @@ Fleasion can override Roblox FastFlags through the proxy while Roblox is running
 </details>
 
 <details>
+<summary><b>Roblox version pinning (Windows)</b></summary>
+
+Stay on an older Roblox Player build, or try one from another release channel, as bootstrappers such as Bloxstrap and Fishstrap allow. Open **Roblox Version** in the Dashboard's **Modifications** tab to:
+
+- See the build the chosen channel serves now, and every build already installed by Roblox, Bloxstrap, Fishstrap or Fleasion.
+- Browse every Player build Roblox has deployed, or enter a `version-<hash>` directly, and install it into Fleasion's own versions folder. Each file is downloaded from Roblox's setup CDN and checked against Roblox's package manifest.
+- Pin an installed build. Whenever Env Proxy relaunches Roblox, Fleasion starts the pinned build with the same launch link, whichever launcher started Roblox. Your Modifications and FastFlags apply to it too.
+- Launch the pinned build directly, copy another launcher's build into Fleasion, or remove builds Fleasion installed.
+
+Hosts File mode does not relaunch Roblox, so there the pin applies only when you start Roblox with **Launch**. The Microsoft Store version of Roblox is never replaced.
+
+> [!NOTE]
+> Roblox stops old builds from joining games once it requires an update, so a pinned build works only until then.
+
+</details>
+
+<details>
 <summary><b>Cache scraper</b></summary>
 
 The cache scraper captures every asset Roblox downloads while you play. Turn it on in the Dashboard and it runs in the background.
@@ -250,6 +267,7 @@ Settings are stored in:
 | `settings.json` | Application settings |
 | `configs/` | Replacement configuration profiles (JSON) |
 | `FastFlagProfiles/` | Named custom FastFlag profiles (JSON) |
+| `RobloxVersions/` | Roblox Player builds installed from the Roblox Version section (Windows) |
 | `Cache/` | Cached asset files and index |
 | `Exports/` | Exported assets |
 | `PreJsons/` | Community preset data |

@@ -209,6 +209,27 @@ class ConfigManagerEncodingTests(unittest.TestCase):
             manager.settings['wire_preserving_passthrough'] = 'true'
             self.assertTrue(manager.wire_preserving_passthrough)
 
+    def test_roblox_version_pin_defaults_off_and_persists(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            config_manager_module = self._load_manager_for(Path(tmp))
+
+            manager = config_manager_module.ConfigManager()
+            self.assertFalse(manager.roblox_version_pin_enabled)
+            self.assertEqual(manager.roblox_version_pinned, '')
+            self.assertEqual(manager.roblox_version_channel, 'LIVE')
+
+            manager.roblox_version_pin_enabled = True
+            manager.roblox_version_pinned = '  version-0123456789abcdef  '
+            manager.roblox_version_channel = ''
+
+            reloaded = config_manager_module.ConfigManager()
+            self.assertTrue(reloaded.roblox_version_pin_enabled)
+            self.assertEqual(reloaded.roblox_version_pinned, 'version-0123456789abcdef')
+            self.assertEqual(reloaded.roblox_version_channel, 'LIVE')
+
+            reloaded.settings['roblox_version_pin_enabled'] = 'true'
+            self.assertFalse(reloaded.roblox_version_pin_enabled)
+
     def test_proxy_mode_defaults_to_env_and_accepts_hosts(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             config_manager_module = self._load_manager_for(Path(tmp))

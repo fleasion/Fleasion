@@ -431,6 +431,10 @@ DEFAULT_SETTINGS: JsonObject = {
     'close_viewer_on_replace': True,
     'show_replacer_notifications': True,
     'multi_instance_launching': False,
+    # Roblox version pinning (Modifications > Roblox Version), Windows only
+    'roblox_version_pin_enabled': False,
+    'roblox_version_pinned': '',
+    'roblox_version_channel': 'LIVE',
     'export_naming': ['name', 'id'],
     # Scraper tab - column visibility
     'scraper_column_visibility': {
@@ -1692,6 +1696,45 @@ class ConfigManager:
     def close_to_tray(self, value: bool) -> None:
         """Set close to tray setting."""
         self.settings['close_to_tray'] = value
+        self._save_settings()
+
+    @property
+    def roblox_version_pin_enabled(self) -> bool:
+        """Whether Fleasion launches the pinned Roblox build in place of the launcher's."""
+        return bool_value(self.settings.get('roblox_version_pin_enabled', False), default=False)
+
+    @roblox_version_pin_enabled.setter
+    def roblox_version_pin_enabled(self, value: bool) -> None:
+        if self.roblox_version_pin_enabled == bool(value):
+            return
+        self.settings['roblox_version_pin_enabled'] = bool(value)
+        self._save_settings()
+
+    @property
+    def roblox_version_pinned(self) -> str:
+        """The ``version-<hash>`` of the pinned Roblox build, or an empty string."""
+        return str_value(self.settings.get('roblox_version_pinned', ''), default='').strip()
+
+    @roblox_version_pinned.setter
+    def roblox_version_pinned(self, value: str) -> None:
+        pinned = str(value or '').strip()
+        if self.roblox_version_pinned == pinned:
+            return
+        self.settings['roblox_version_pinned'] = pinned
+        self._save_settings()
+
+    @property
+    def roblox_version_channel(self) -> str:
+        """The release channel whose builds the Roblox Version section lists."""
+        channel = str_value(self.settings.get('roblox_version_channel', 'LIVE'), default='LIVE')
+        return channel.strip() or 'LIVE'
+
+    @roblox_version_channel.setter
+    def roblox_version_channel(self, value: str) -> None:
+        channel = str(value or '').strip() or 'LIVE'
+        if self.roblox_version_channel == channel:
+            return
+        self.settings['roblox_version_channel'] = channel
         self._save_settings()
 
     @property
