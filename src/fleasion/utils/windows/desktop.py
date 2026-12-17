@@ -1788,6 +1788,93 @@ def relaunch_roblox_with_proxy_env(
     )
 
 
+def _spawn_player_as_desktop_user(args: list[str], cwd: Path) -> int | None:
+    """Start a Player without Fleasion's elevation; return its PID when it is known."""
+    if _is_process_elevated():
+        if not _launch_with_shell_token(args[0], arguments=args[1:]):
+            msg = 'Could not launch Roblox under the desktop user token'
+            raise OSError(msg)
+        # The shell token launch does not report the new process
+        return None
+    return int(_spawn_windows_process(args, cwd=cwd).pid)
+
+
+def _replace_player(
+    pid: int,
+    launch_exe: Path,
+    launch_arg: str,
+    cancel_event: threading.Event | None,
+) -> bool:
+    """Close one Player and start ``launch_exe`` with its launch argument."""
+    bloxstrap_handoff = None
+    try:
+        bloxstrap_handoff = _capture_bloxstrap_watcher_handoff(pid)
+    except (AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
+        log_buffer.log('Launcher', f'Bloxstrap watcher detection skipped: {type(exc).__name__}')
+    if not _force_close_process_immediately(
+        pid, ROBLOX_PROCESS, label='Roblox', timeout=8.0, cancel_event=cancel_event
+    ) and (_pid_is_running(pid, ROBLOX_PROCESS) or launch_arg):
+        # A deeplink can carry a one-time ticket the exited Player already used
+        log_buffer.log('Launcher', f'Pinned version swap stopped: Player PID {pid} did not close')
+        return False
+    if cancel_event is not None and cancel_event.is_set():
+        return False
+
+    args = [str(launch_exe), launch_arg] if launch_arg else [str(launch_exe)]
+    try:
+        child_pid = _spawn_player_as_desktop_user(args, launch_exe.parent)
+    except OSError as exc:
+        log_buffer.log('Launcher', f'Pinned version launch failed: {exc}')
+        return False
+    if bloxstrap_handoff is not None and child_pid is not None:
+        try:
+            _schedule_bloxstrap_watcher_handoff(bloxstrap_handoff, child_pid, cancel_event)
+        except (OSError, RuntimeError, TypeError, ValueError) as exc:
+            log_buffer.log(
+                'Launcher', f'Bloxstrap watcher handoff scheduling skipped: {type(exc).__name__}'
+            )
+    return True
+
+
+def relaunch_roblox_with_pinned_player(
+    pinned: Path,
+    *,
+    prepare_launch: Callable[[Path], bool] | None = None,
+    cancel_event: threading.Event | None = None,
+) -> bool:
+    """Replace a launcher-started Player with the pinned build, keeping its launch link.
+
+    Used when Env Proxy does not relaunch Roblox, as in Hosts File mode. Store/GDK
+    Players, a pinned build that is already running and a pin that is missing are
+    left alone. ``prepare_launch`` runs on the pinned Player before anything is
+    closed, so a failed preparation keeps the launcher's Player running.
+
+    Returns
+    -------
+    bool
+        Whether the pinned build was started in place of the launcher's.
+    """
+    for process in _query_roblox_player_processes():
+        pid = _process_info_pid(process)
+        exe_text = str(process.get('ExecutablePath') or '')
+        if pid <= 0 or not exe_text:
+            continue
+        observed = Path(exe_text)
+        launch_exe = _pinned_launch_exe(observed, pinned, 'Roblox')
+        if launch_exe is observed:
+            return False
+        if prepare_launch is not None and not _run_launch_preparation(
+            prepare_launch,
+            launch_exe,
+            failure_message='Pinned version swap skipped: launch CA preparation failed',
+            exception_prefix='Pinned version launch CA preparation failed',
+        ):
+            return False
+        launch_arg = _extract_roblox_deeplink(str(process.get('CommandLine') or ''))
+        return _replace_player(pid, launch_exe, launch_arg, cancel_event)
+    return False
+
+
 def get_roblox_studio_exe_path() -> Path | None:
     """Return the full executable path of the running RobloxStudioBeta.exe, or None."""
     pid = _find_pid(ROBLOX_STUDIO_PROCESS)

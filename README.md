@@ -169,10 +169,10 @@ Stay on an older Roblox Player build, or try one from another release channel, a
 
 - See the build the chosen channel serves now, and every build already installed by Roblox, Bloxstrap, Fishstrap or Fleasion.
 - Browse every Player build Roblox has deployed, or enter a `version-<hash>` directly, and install it into Fleasion's own versions folder. Each file is downloaded from Roblox's setup CDN and checked against Roblox's package manifest.
-- Pin an installed build. Whenever Env Proxy relaunches Roblox, Fleasion starts the pinned build with the same launch link, whichever launcher started Roblox. Your Modifications and FastFlags apply to it too.
+- Pin an installed build. Whenever Roblox launches, Fleasion starts the pinned build in its place with the same launch link, whichever launcher started Roblox. Your Modifications and FastFlags apply to it too.
 - Launch the pinned build directly, copy another launcher's build into Fleasion, or remove builds Fleasion installed.
 
-Hosts File mode does not relaunch Roblox, so there the pin applies only when you start Roblox with **Launch**. The Microsoft Store version of Roblox is never replaced.
+Env Proxy swaps in the pinned build as it relaunches Roblox. In Hosts File mode, Fleasion closes the Player your launcher started and opens the pinned build, so Roblox may close and reopen once as you join. A Player that was already running when Fleasion started, and the Microsoft Store version of Roblox, are never replaced.
 
 > [!NOTE]
 > Roblox stops old builds from joining games once it requires an update, so a pinned build works only until then.

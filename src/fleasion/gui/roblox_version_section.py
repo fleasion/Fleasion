@@ -2,9 +2,10 @@
 
 Bootstrappers such as Bloxstrap, Fishstrap and Froststrap let players switch
 channel or stay on an older Roblox build. Fleasion is not the launcher, so it
-pins differently: it installs the chosen build in its own versions folder and,
-whenever Env Proxy relaunches the Player a launcher started, starts the pinned
-build instead with the same launch link.
+pins differently: it installs the chosen build in its own versions folder and
+replaces the Player a launcher starts with the pinned build, keeping the launch
+link. Env Proxy does this as it relaunches Roblox; in Hosts File mode the Roblox
+monitor closes the launcher's Player and starts the pinned one.
 """
 
 from __future__ import annotations
@@ -173,7 +174,7 @@ class RobloxVersionSection(QWidget):
 
         self._mode_note = QLabel(tr('modifications.versions.hosts_mode_note'))
         self._mode_note.setWordWrap(True)
-        style_text(self._mode_note, tone='warning')
+        style_text(self._mode_note, tone='muted')
         layout.addWidget(self._mode_note)
 
         grid = QGridLayout()
