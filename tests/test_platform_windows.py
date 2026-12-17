@@ -190,6 +190,7 @@ class _PlatformWindowsAdapter:
         force: bool = False,
         cancel_event: _CancelEvent | None = None,
         prepare_launch: Callable[[Path], bool] | None = None,
+        exe_override: Path | None = None,
     ) -> bool:
         function = cast(
             'Callable[..., bool]', self.raw.__dict__['_relaunch_roblox_exe_with_proxy_env']
@@ -204,7 +205,14 @@ class _PlatformWindowsAdapter:
             force=force,
             cancel_event=cancel_event,
             prepare_launch=prepare_launch,
+            exe_override=exe_override,
         )
+
+    def pinned_launch_exe(self, observed: Path, pinned: Path | None, label: str) -> Path:
+        function = cast(
+            'Callable[[Path, Path | None, str], Path]', self.raw.__dict__['_pinned_launch_exe']
+        )
+        return function(observed, pinned, label)
 
     def safe_mtime(self, path: Path) -> float:
         function = cast('Callable[[Path], float]', self.raw.__dict__['_safe_mtime'])
@@ -1592,6 +1600,61 @@ def test_env_proxy_relaunch_continues_plain_executable_after_pid_race(
     )
     assert popen_calls == [[str(exe)]]
     assert any('continuing plain executable Env Proxy relaunch' in message for _, message in logs)
+
+
+def test_env_proxy_relaunch_starts_the_pinned_player_in_place_of_the_observed_one(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    module = _load_platform_windows(monkeypatch)
+    observed = _touch(tmp_path / 'Roblox' / 'version-live' / 'RobloxPlayerBeta.exe', 3000)
+    pinned = _touch(tmp_path / 'Fleasion' / 'version-pinned' / 'RobloxPlayerBeta.exe', 3000)
+    popen_calls: list[tuple[list[str], object]] = []
+
+    def fake_popen(args: list[str], **kwargs: object) -> SimpleNamespace:
+        popen_calls.append((args, kwargs.get('cwd')))
+        return SimpleNamespace(pid=300)
+
+    monkeypatch.setattr(module.raw, '_pid_is_running', _returns(False))
+    monkeypatch.setattr(module.raw, '_force_close_process_immediately', _returns(True))
+    monkeypatch.setattr(module.raw, '_capture_bloxstrap_watcher_handoff', _returns(None))
+    monkeypatch.setattr(module.raw, '_proxy_environment', _returns(dict[str, str]()))
+    monkeypatch.setattr(subprocess, 'Popen', fake_popen)
+
+    assert module.relaunch_roblox_exe_with_proxy_env(
+        'http://127.0.0.1:58443',
+        label='Roblox',
+        query_processes=_returns([_process_info(100, observed, 'roblox-player:1+launchmode:play')]),
+        extract_launch_arg=_last_argument,
+        wait_pid_exe_name='RobloxPlayerBeta.exe',
+        fallback_exe_path=_returns(observed),
+        exe_override=pinned,
+    )
+    assert popen_calls == [([str(pinned), 'roblox-player:1+launchmode:play'], str(pinned.parent))]
+    assert module.env_proxy_owned_process == (300, str(pinned))
+
+
+def test_pinned_player_replaces_only_an_installed_desktop_player(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    module = _load_platform_windows(monkeypatch)
+    observed = _touch(tmp_path / 'Roblox' / 'version-live' / 'RobloxPlayerBeta.exe', 3000)
+    pinned = _touch(tmp_path / 'Fleasion' / 'version-pinned' / 'RobloxPlayerBeta.exe', 3000)
+    store = _touch(
+        tmp_path
+        / 'Program Files'
+        / 'WindowsApps'
+        / 'ROBLOXCorporation.RobloxGDK_2.733.988.0_x64__55nm5eh3cm0pr'
+        / 'RobloxPlayerBeta.exe',
+        3000,
+    )
+    missing = tmp_path / 'Fleasion' / 'version-gone' / 'RobloxPlayerBeta.exe'
+    studio = _touch(tmp_path / 'Fleasion' / 'version-studio' / 'RobloxStudioBeta.exe', 3000)
+
+    assert module.pinned_launch_exe(observed, pinned, 'Roblox') == pinned
+    assert module.pinned_launch_exe(observed, None, 'Roblox') == observed
+    assert module.pinned_launch_exe(store, pinned, 'Roblox') == store
+    assert module.pinned_launch_exe(observed, missing, 'Roblox') == observed
+    assert module.pinned_launch_exe(observed, studio, 'Roblox') == observed
 
 
 def test_env_proxy_relaunch_rechecks_a_replacement_player_pid(

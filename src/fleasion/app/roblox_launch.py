@@ -23,6 +23,7 @@ from fleasion.utils import (
     wait_for_roblox_exit,
 )
 from fleasion.utils.linux.client_keys import LinuxClientRuntime, RosemaryProxyStatus
+lazy from fleasion.modifications.roblox_versions import pinned_player_exe
 lazy from fleasion.utils.linux import desktop as platform_linux
 lazy from fleasion.utils.macos import desktop as platform_macos
 lazy from fleasion.utils.windows import desktop as platform_windows
@@ -177,6 +178,8 @@ def create_env_proxy_lifecycle(
                 force=force,
                 cancel_event=cancel_event,
                 prepare_launch=_prepare_env_proxy_launch,
+                # Modifications > Roblox Version: start the pinned build instead
+                exe_override=pinned_player_exe(config_manager),
             )
 
         terminate_env_player = platform_windows.close_roblox_for_env_lifecycle
