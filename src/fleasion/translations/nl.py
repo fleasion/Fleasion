@@ -785,7 +785,7 @@ DUTCH: dict[str, str] = {
     'modifications.versions.source.other': 'Andere launcher',
     'modifications.versions.source.roblox': 'Roblox',
     'modifications.versions.status.installed': 'Geïnstalleerd',
-    'modifications.versions.status.joinable': 'Kan games joinen',
+    'modifications.versions.status.joinable': 'Werkt',
     'modifications.versions.status.live': 'Huidig',
     'modifications.versions.status.outdated': 'Verouderd',
     'modifications.versions.status.pinned': 'Vastgezet',

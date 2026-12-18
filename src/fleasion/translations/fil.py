@@ -785,7 +785,7 @@ FILIPINO: dict[str, str] = {
     'modifications.versions.source.other': 'Ibang launcher',
     'modifications.versions.source.roblox': 'Roblox',
     'modifications.versions.status.installed': 'Naka-install',
-    'modifications.versions.status.joinable': 'Makakasali sa mga laro',
+    'modifications.versions.status.joinable': 'Gumagana',
     'modifications.versions.status.live': 'Kasalukuyan',
     'modifications.versions.status.outdated': 'Luma na',
     'modifications.versions.status.pinned': 'Naka-pin',

@@ -785,7 +785,7 @@ CHINESE: dict[str, str] = {
     'modifications.versions.source.other': '其他启动器',
     'modifications.versions.source.roblox': 'Roblox',
     'modifications.versions.status.installed': '已安装',
-    'modifications.versions.status.joinable': '可以加入游戏',
+    'modifications.versions.status.joinable': '可用',
     'modifications.versions.status.live': '当前',
     'modifications.versions.status.outdated': '已过时',
     'modifications.versions.status.pinned': '已固定',

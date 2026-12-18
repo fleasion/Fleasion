@@ -785,7 +785,7 @@ GERMAN: dict[str, str] = {
     'modifications.versions.source.other': 'Anderer Launcher',
     'modifications.versions.source.roblox': 'Roblox',
     'modifications.versions.status.installed': 'Installiert',
-    'modifications.versions.status.joinable': 'Kann Spielen beitreten',
+    'modifications.versions.status.joinable': 'Funktioniert',
     'modifications.versions.status.live': 'Aktuell',
     'modifications.versions.status.outdated': 'Veraltet',
     'modifications.versions.status.pinned': 'Angeheftet',

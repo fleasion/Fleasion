@@ -785,7 +785,7 @@ VIETNAMESE: dict[str, str] = {
     'modifications.versions.source.other': 'Trình khởi chạy khác',
     'modifications.versions.source.roblox': 'Roblox',
     'modifications.versions.status.installed': 'Đã cài đặt',
-    'modifications.versions.status.joinable': 'Có thể tham gia trò chơi',
+    'modifications.versions.status.joinable': 'Hoạt động',
     'modifications.versions.status.live': 'Hiện tại',
     'modifications.versions.status.outdated': 'Đã cũ',
     'modifications.versions.status.pinned': 'Đã ghim',

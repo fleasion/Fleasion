@@ -785,7 +785,7 @@ SWEDISH: dict[str, str] = {
     'modifications.versions.source.other': 'Annat startprogram',
     'modifications.versions.source.roblox': 'Roblox',
     'modifications.versions.status.installed': 'Installerad',
-    'modifications.versions.status.joinable': 'Kan gå med i spel',
+    'modifications.versions.status.joinable': 'Fungerar',
     'modifications.versions.status.live': 'Aktuell',
     'modifications.versions.status.outdated': 'Föråldrad',
     'modifications.versions.status.pinned': 'Fäst',

@@ -785,7 +785,7 @@ RUSSIAN: dict[str, str] = {
     'modifications.versions.source.other': 'Другой лаунчер',
     'modifications.versions.source.roblox': 'Roblox',
     'modifications.versions.status.installed': 'Установлена',
-    'modifications.versions.status.joinable': 'Может входить в игры',
+    'modifications.versions.status.joinable': 'Работает',
     'modifications.versions.status.live': 'Текущая',
     'modifications.versions.status.outdated': 'Устарела',
     'modifications.versions.status.pinned': 'Закреплена',

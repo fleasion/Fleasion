@@ -785,7 +785,7 @@ FRENCH: dict[str, str] = {
     'modifications.versions.source.other': 'Autre lanceur',
     'modifications.versions.source.roblox': 'Roblox',
     'modifications.versions.status.installed': 'Installé',
-    'modifications.versions.status.joinable': 'Peut rejoindre des jeux',
+    'modifications.versions.status.joinable': 'Fonctionne',
     'modifications.versions.status.live': 'Actuel',
     'modifications.versions.status.outdated': 'Obsolète',
     'modifications.versions.status.pinned': 'Épinglé',

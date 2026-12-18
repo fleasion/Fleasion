@@ -785,7 +785,7 @@ KAZAKH: dict[str, str] = {
     'modifications.versions.source.other': 'Басқа іске қосқыш',
     'modifications.versions.source.roblox': 'Roblox',
     'modifications.versions.status.installed': 'Орнатылған',
-    'modifications.versions.status.joinable': 'Ойындарға қосыла алады',
+    'modifications.versions.status.joinable': 'Жұмыс істейді',
     'modifications.versions.status.live': 'Ағымдағы',
     'modifications.versions.status.outdated': 'Ескірген',
     'modifications.versions.status.pinned': 'Бекітілген',

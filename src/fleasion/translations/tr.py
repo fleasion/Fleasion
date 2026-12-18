@@ -785,7 +785,7 @@ TURKISH: dict[str, str] = {
     'modifications.versions.source.other': 'Diğer başlatıcı',
     'modifications.versions.source.roblox': 'Roblox',
     'modifications.versions.status.installed': 'Yüklü',
-    'modifications.versions.status.joinable': 'Oyunlara katılabilir',
+    'modifications.versions.status.joinable': 'Çalışıyor',
     'modifications.versions.status.live': 'Güncel',
     'modifications.versions.status.outdated': 'Eski',
     'modifications.versions.status.pinned': 'Sabitlendi',

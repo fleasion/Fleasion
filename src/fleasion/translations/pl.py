@@ -785,7 +785,7 @@ POLISH: dict[str, str] = {
     'modifications.versions.source.other': 'Inny launcher',
     'modifications.versions.source.roblox': 'Roblox',
     'modifications.versions.status.installed': 'Zainstalowana',
-    'modifications.versions.status.joinable': 'Może dołączać do gier',
+    'modifications.versions.status.joinable': 'Działa',
     'modifications.versions.status.live': 'Bieżąca',
     'modifications.versions.status.outdated': 'Nieaktualna',
     'modifications.versions.status.pinned': 'Przypięta',

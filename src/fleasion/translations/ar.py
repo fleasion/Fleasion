@@ -787,7 +787,7 @@ ARABIC: dict[str, str] = {
     'modifications.versions.source.other': 'مشغّل آخر',
     'modifications.versions.source.roblox': 'Roblox',
     'modifications.versions.status.installed': 'مثبّت على الجهاز',
-    'modifications.versions.status.joinable': 'يمكنه الانضمام إلى الألعاب',
+    'modifications.versions.status.joinable': 'يعمل',
     'modifications.versions.status.live': 'الحالي',
     'modifications.versions.status.outdated': 'قديم',
     'modifications.versions.status.pinned': 'مثبّت',
