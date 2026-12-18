@@ -194,6 +194,16 @@ class RobloxVersionBrowserDialog(QDialog):
     def _is_too_old(self, version: str) -> bool:
         return self._live is not None and is_too_old_to_join(version, self._live.version)
 
+    def _is_joinable(self, version: str) -> bool:
+        return self._live is not None and bool(version) and not self._is_too_old(version)
+
+    def _join_text(self, version: str) -> str:
+        if self._is_too_old(version):
+            return tr('modifications.versions.status.too_old')
+        if self._is_joinable(version):
+            return tr('modifications.versions.status.joinable')
+        return ''
+
     def _status_text(self, version_hash: str, version: str) -> str:
         if version_hash == self._pinned:
             return tr('modifications.versions.status.pinned')
@@ -201,17 +211,17 @@ class RobloxVersionBrowserDialog(QDialog):
             return tr('modifications.versions.status.live')
         if self._is_unavailable(version_hash, version):
             return tr('modifications.versions.status.unavailable')
-        if self._is_too_old(version):
-            return tr('modifications.versions.status.too_old')
-        if version_hash in self._installed:
+        if version_hash in self._installed and not self._is_too_old(version):
             return tr('modifications.versions.status.installed')
-        return ''
+        return self._join_text(version)
 
     def _tooltip_text(self, version_hash: str, version: str) -> str:
         if self._is_unavailable(version_hash, version):
             return tr('modifications.versions.unavailable_tooltip')
         if self._is_too_old(version):
             return tr('modifications.versions.too_old_tooltip')
+        if self._is_joinable(version):
+            return tr('modifications.versions.joinable_tooltip')
         return ''
 
     def _populate(self, deployments: Sequence[Deployment]) -> None:

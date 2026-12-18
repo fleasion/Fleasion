@@ -270,6 +270,7 @@ _LIVE = ClientVersion('LIVE', '0.751.0.7511594', 'version-1111111111111111')
 _JOINABLE = 'version-2222222222222222'
 _TOO_OLD = 'version-3333333333333333'
 _DELETED = 'version-4444444444444444'
+_UNKNOWN = 'version-5555555555555555'
 
 
 def _column(table: QTableWidget, column: int) -> list[str]:
@@ -313,7 +314,7 @@ def test_a_pinned_build_too_old_to_join_warns(
 
 
 @pytest.mark.usefixtures('section')
-def test_the_browser_marks_builds_too_old_to_join(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_browser_says_which_builds_can_join_games(monkeypatch: pytest.MonkeyPatch) -> None:
     def load(_dialog: RobloxVersionBrowserDialog) -> None:
         return
 
@@ -323,13 +324,15 @@ def test_the_browser_marks_builds_too_old_to_join(monkeypatch: pytest.MonkeyPatc
         [
             Deployment(_JOINABLE, '0.747.0.7471481', None),
             Deployment(_TOO_OLD, '0.746.0.7461267', None),
+            Deployment(_UNKNOWN, '', None),
         ]
     )
 
     table = dialog._table  # pyright: ignore[reportPrivateUsage]
     assert dict(zip(_column(table, 1), _column(table, 3), strict=True)) == {
         _LIVE.version_hash: tr('modifications.versions.status.live'),
-        _JOINABLE: '',
+        _JOINABLE: tr('modifications.versions.status.joinable'),
+        _UNKNOWN: '',
         _TOO_OLD: tr('modifications.versions.status.too_old'),
     }
     dialog.deleteLater()
