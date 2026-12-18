@@ -737,6 +737,7 @@ ARABIC: dict[str, str] = {
     'modifications.versions.checking': 'جارٍ التحقق…',
     'modifications.versions.column.build': 'المعرّف',
     'modifications.versions.column.deployed': 'تاريخ النشر',
+    'modifications.versions.column.downloaded': 'تاريخ التنزيل',
     'modifications.versions.column.installed_by': 'ثبّته',
     'modifications.versions.column.status': 'الحالة',
     'modifications.versions.column.version': 'الإصدار',

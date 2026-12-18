@@ -735,6 +735,7 @@ VIETNAMESE: dict[str, str] = {
     'modifications.versions.checking': 'Đang kiểm tra…',
     'modifications.versions.column.build': 'Bản dựng',
     'modifications.versions.column.deployed': 'Phát hành',
+    'modifications.versions.column.downloaded': 'Đã tải xuống',
     'modifications.versions.column.installed_by': 'Cài bởi',
     'modifications.versions.column.status': 'Trạng thái',
     'modifications.versions.column.version': 'Phiên bản',

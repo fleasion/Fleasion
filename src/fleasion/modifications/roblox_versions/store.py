@@ -11,6 +11,7 @@ import os
 import shutil
 import sys
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Protocol
@@ -73,6 +74,9 @@ class InstalledVersion:
     version: str = ''
     """Its dotted file version, or empty when it is unknown."""
 
+    downloaded_at: datetime | None = None
+    """When it was downloaded, or None when that is unknown."""
+
     @property
     def managed(self) -> bool:
         """Whether Fleasion installed it, and so may pin or remove it."""
@@ -110,6 +114,22 @@ def _player_version(exe: Path) -> str:
     return read_file_version(exe).replace(', ', '.')
 
 
+def _downloaded_at(exe: Path, recorded: str | None) -> datetime | None:
+    """When a build was downloaded: as Fleasion recorded it, else when its Player was created."""
+    if recorded:
+        try:
+            return datetime.fromisoformat(recorded)
+        except ValueError as exc:
+            log_buffer.log('Versions', f'Ignoring the install date of {exe.parent}: {exc}')
+    if sys.platform != 'win32':
+        return None
+    try:
+        return datetime.fromtimestamp(exe.stat().st_birthtime, UTC)
+    except OSError as exc:
+        log_buffer.log('Versions', f'Could not read when {exe} was created: {exc}')
+        return None
+
+
 def _scan_root(
     root: Path, source: VersionSource, read_version: Callable[[Path], str]
 ) -> list[InstalledVersion]:
@@ -128,8 +148,11 @@ def _scan_root(
         path = Path(entry.path)
         if version_hash is None or not (path / WINDOWS_PLAYER_EXE).is_file():
             continue
-        version = read_metadata(path).get('version') or read_version(path / WINDOWS_PLAYER_EXE)
-        found.append(InstalledVersion(version_hash, path, source, version))
+        metadata = read_metadata(path)
+        exe = path / WINDOWS_PLAYER_EXE
+        version = metadata.get('version') or read_version(exe)
+        downloaded_at = _downloaded_at(exe, metadata.get('installed_at'))
+        found.append(InstalledVersion(version_hash, path, source, version, downloaded_at))
     return found
 
 

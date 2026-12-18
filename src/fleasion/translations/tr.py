@@ -735,6 +735,7 @@ TURKISH: dict[str, str] = {
     'modifications.versions.checking': 'Denetleniyor…',
     'modifications.versions.column.build': 'Derleme',
     'modifications.versions.column.deployed': 'Yayımlanma',
+    'modifications.versions.column.downloaded': 'İndirilme',
     'modifications.versions.column.installed_by': 'Yükleyen',
     'modifications.versions.column.status': 'Durum',
     'modifications.versions.column.version': 'Sürüm',

@@ -735,6 +735,7 @@ POLISH: dict[str, str] = {
     'modifications.versions.checking': 'Sprawdzanie…',
     'modifications.versions.column.build': 'Kompilacja',
     'modifications.versions.column.deployed': 'Wydano',
+    'modifications.versions.column.downloaded': 'Pobrano',
     'modifications.versions.column.installed_by': 'Zainstalowane przez',
     'modifications.versions.column.status': 'Stan',
     'modifications.versions.column.version': 'Wersja',

@@ -735,6 +735,7 @@ CHINESE: dict[str, str] = {
     'modifications.versions.checking': '正在检查…',
     'modifications.versions.column.build': '构建',
     'modifications.versions.column.deployed': '发布时间',
+    'modifications.versions.column.downloaded': '下载时间',
     'modifications.versions.column.installed_by': '安装者',
     'modifications.versions.column.status': '状态',
     'modifications.versions.column.version': '版本',

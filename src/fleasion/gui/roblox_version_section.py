@@ -58,10 +58,12 @@ from fleasion.modifications.roblox_versions import (
     refresh_channels,
     register_for_modifications,
     remove_managed_version,
+    version_sort_key,
 )
 from fleasion.utils import is_roblox_running, launch_as_standard_user, log_buffer, open_folder
 from fleasion.utils.threading import run_in_thread
 from fleasion.widgets.no_wheel import DropdownComboBox
+from fleasion.widgets.table_items import TupleSortItem
 from fleasion.widgets.text import style_text
 lazy from fleasion.cache.preview.content import format_size
 
@@ -74,10 +76,12 @@ if TYPE_CHECKING:
 
 
 _COLUMN_VERSION: Final = 0
-_COLUMN_BUILD: Final = 1
-_COLUMN_SOURCE: Final = 2
-_COLUMN_STATUS: Final = 3
-_INDEX_ROLE: Final = int(Qt.ItemDataRole.UserRole) + 1
+_COLUMN_DOWNLOADED: Final = 1
+_COLUMN_BUILD: Final = 2
+_COLUMN_SOURCE: Final = 3
+_COLUMN_STATUS: Final = 4
+_UNSORTED: Final = -1
+_PATH_ROLE: Final = int(Qt.ItemDataRole.UserRole) + 1
 _PROGRESS_STEPS: Final = 1000
 
 
@@ -89,6 +93,12 @@ def _source_label(source: VersionSource) -> str:
         VersionSource.FISHSTRAP: tr('modifications.versions.source.fishstrap'),
         VersionSource.OTHER: tr('modifications.versions.source.other'),
     }[source]
+
+
+def _downloaded_text(item: InstalledVersion) -> str:
+    if item.downloaded_at is None:
+        return ''
+    return item.downloaded_at.astimezone().strftime('%Y-%m-%d %H:%M')
 
 
 def _select_channel(combo: QComboBox, channel: str) -> None:
@@ -232,10 +242,11 @@ class RobloxVersionSection(QWidget):
         action_row.addWidget(open_button)
         layout.addLayout(action_row)
 
-        self._table = QTableWidget(0, 4)
+        self._table = QTableWidget(0, 5)
         self._table.setHorizontalHeaderLabels(
             [
                 tr('modifications.versions.column.version'),
+                tr('modifications.versions.column.downloaded'),
                 tr('modifications.versions.column.build'),
                 tr('modifications.versions.column.installed_by'),
                 tr('modifications.versions.column.status'),
@@ -249,9 +260,13 @@ class RobloxVersionSection(QWidget):
         self._table.setMinimumHeight(140)
         header = self._table.horizontalHeader()
         header.setSectionResizeMode(_COLUMN_VERSION, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(_COLUMN_DOWNLOADED, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(_COLUMN_BUILD, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(_COLUMN_SOURCE, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(_COLUMN_STATUS, QHeaderView.ResizeMode.ResizeToContents)
+        # Fleasion's own builds come first until a column is clicked
+        header.setSortIndicator(_UNSORTED, Qt.SortOrder.AscendingOrder)
+        self._table.setSortingEnabled(True)
         self._table.itemSelectionChanged.connect(self._update_row_buttons)
         layout.addWidget(self._table)
 
@@ -464,31 +479,33 @@ class RobloxVersionSection(QWidget):
 
     def _populate_installed(self) -> None:
         selected = self._selected()
+        self._table.setSortingEnabled(False)
+        self._table.clearSelection()
         self._table.setRowCount(len(self._installed))
         for row, item in enumerate(self._installed):
+            version = self._version_of(item.version_hash)
             cells = (
-                self._version_of(item.version_hash),
-                item.version_hash,
-                _source_label(item.source),
-                self._status_of(item),
+                TupleSortItem(version_sort_key(version), version),
+                QTableWidgetItem(_downloaded_text(item)),
+                QTableWidgetItem(item.version_hash),
+                QTableWidgetItem(_source_label(item.source)),
+                QTableWidgetItem(self._status_of(item)),
             )
-            for column, text in enumerate(cells):
-                cell = QTableWidgetItem(text)
-                cell.setData(_INDEX_ROLE, row)
+            for column, cell in enumerate(cells):
+                cell.setData(_PATH_ROLE, str(item.path))
                 cell.setToolTip(str(item.path))
                 self._table.setItem(row, column, cell)
             if selected is not None and selected.path == item.path:
                 self._table.selectRow(row)
+        self._table.setSortingEnabled(True)
         self._update_row_buttons()
 
     def _selected(self) -> InstalledVersion | None:
         rows = self._table.selectionModel().selectedRows()
         if not rows:
             return None
-        index = rows[0].row()
-        if 0 <= index < len(self._installed):
-            return self._installed[index]
-        return None
+        path = rows[0].data(_PATH_ROLE)
+        return next((item for item in self._installed if str(item.path) == path), None)
 
     def _is_installing(self) -> bool:
         return self._install_cancel is not None

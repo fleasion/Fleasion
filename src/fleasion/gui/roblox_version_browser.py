@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import contextlib
+import math
+from datetime import UTC
 from typing import TYPE_CHECKING, Final, override
 
 from PySide6.QtCore import Qt, Signal
@@ -29,8 +31,10 @@ from fleasion.modifications.roblox_versions import (
     is_too_old_to_join,
     merge_deployments,
     normalise_version_hash,
+    version_sort_key,
 )
 from fleasion.utils.threading import run_in_thread
+from fleasion.widgets.table_items import NumericSortItem, TupleSortItem
 from fleasion.widgets.text import style_text
 
 if TYPE_CHECKING:
@@ -50,6 +54,15 @@ _COLUMN_BUILD: Final = 1
 _COLUMN_DEPLOYED: Final = 2
 _COLUMN_STATUS: Final = 3
 _HASH_ROLE: Final = int(Qt.ItemDataRole.UserRole) + 1
+
+
+def _deployed_item(deployment: Deployment) -> NumericSortItem:
+    if deployment.deployed_at is None:
+        # Only the live build can lack a date, as it may be too new for the history
+        return NumericSortItem(math.inf, '')
+    # The dates have no zone; reading them all as UTC keeps their order
+    stamp = deployment.deployed_at.replace(tzinfo=UTC).timestamp()
+    return NumericSortItem(stamp, deployment.deployed_at.strftime('%Y-%m-%d %H:%M'))
 
 
 class RobloxVersionBrowserDialog(QDialog):
@@ -121,6 +134,8 @@ class RobloxVersionBrowserDialog(QDialog):
         header.setSectionResizeMode(_COLUMN_BUILD, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(_COLUMN_DEPLOYED, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(_COLUMN_STATUS, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSortIndicator(_COLUMN_DEPLOYED, Qt.SortOrder.DescendingOrder)
+        self._table.setSortingEnabled(True)
         self._table.itemSelectionChanged.connect(self._on_selection_changed)
         self._table.itemDoubleClicked.connect(self._on_item_double_clicked)
         layout.addWidget(self._table, 1)
@@ -225,25 +240,21 @@ class RobloxVersionBrowserDialog(QDialog):
         return ''
 
     def _populate(self, deployments: Sequence[Deployment]) -> None:
+        self._table.setSortingEnabled(False)
         self._table.setRowCount(len(deployments))
         for row, deployment in enumerate(deployments):
-            deployed = (
-                deployment.deployed_at.strftime('%Y-%m-%d %H:%M')
-                if deployment.deployed_at is not None
-                else ''
-            )
             cells = (
-                deployment.version,
-                deployment.version_hash,
-                deployed,
-                self._status_text(deployment.version_hash, deployment.version),
+                TupleSortItem(version_sort_key(deployment.version), deployment.version),
+                QTableWidgetItem(deployment.version_hash),
+                _deployed_item(deployment),
+                QTableWidgetItem(self._status_text(deployment.version_hash, deployment.version)),
             )
             tooltip = self._tooltip_text(deployment.version_hash, deployment.version)
-            for column, text in enumerate(cells):
-                item = QTableWidgetItem(text)
+            for column, item in enumerate(cells):
                 item.setData(_HASH_ROLE, deployment.version_hash)
                 item.setToolTip(tooltip)
                 self._table.setItem(row, column, item)
+        self._table.setSortingEnabled(True)
         self._status.setText(
             tr_count(len(deployments), 'count.roblox_build.one', 'count.roblox_build.other')
         )

@@ -735,6 +735,7 @@ SWEDISH: dict[str, str] = {
     'modifications.versions.checking': 'Kontrollerar…',
     'modifications.versions.column.build': 'Bygge',
     'modifications.versions.column.deployed': 'Publicerad',
+    'modifications.versions.column.downloaded': 'Nedladdat',
     'modifications.versions.column.installed_by': 'Installerad av',
     'modifications.versions.column.status': 'Status',
     'modifications.versions.column.version': 'Version',

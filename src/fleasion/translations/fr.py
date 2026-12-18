@@ -735,6 +735,7 @@ FRENCH: dict[str, str] = {
     'modifications.versions.checking': 'Vérification…',
     'modifications.versions.column.build': 'Build',
     'modifications.versions.column.deployed': 'Publié',
+    'modifications.versions.column.downloaded': 'Téléchargé',
     'modifications.versions.column.installed_by': 'Installé par',
     'modifications.versions.column.status': 'Statut',
     'modifications.versions.column.version': 'Version',

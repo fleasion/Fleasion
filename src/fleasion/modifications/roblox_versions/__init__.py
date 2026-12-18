@@ -14,6 +14,7 @@ from .deployment import (
     merge_deployments,
     normalise_channel,
     normalise_version_hash,
+    version_sort_key,
 )
 from .installer import (
     InstallCancelledError,
@@ -65,4 +66,5 @@ __all__ = [
     'register_for_modifications',
     'remove_managed_version',
     'unregister_for_modifications',
+    'version_sort_key',
 ]

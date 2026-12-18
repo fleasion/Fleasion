@@ -735,6 +735,7 @@ KAZAKH: dict[str, str] = {
     'modifications.versions.checking': 'Тексерілуде…',
     'modifications.versions.column.build': 'Жинақ',
     'modifications.versions.column.deployed': 'Шығарылған',
+    'modifications.versions.column.downloaded': 'Жүктелген',
     'modifications.versions.column.installed_by': 'Орнатқан',
     'modifications.versions.column.status': 'Күйі',
     'modifications.versions.column.version': 'Нұсқа',

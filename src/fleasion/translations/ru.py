@@ -735,6 +735,7 @@ RUSSIAN: dict[str, str] = {
     'modifications.versions.checking': 'Проверка…',
     'modifications.versions.column.build': 'Сборка',
     'modifications.versions.column.deployed': 'Выпущена',
+    'modifications.versions.column.downloaded': 'Скачана',
     'modifications.versions.column.installed_by': 'Установил',
     'modifications.versions.column.status': 'Состояние',
     'modifications.versions.column.version': 'Версия',

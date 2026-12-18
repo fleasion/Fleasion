@@ -735,6 +735,7 @@ FILIPINO: dict[str, str] = {
     'modifications.versions.checking': 'Sinusuri…',
     'modifications.versions.column.build': 'Build',
     'modifications.versions.column.deployed': 'Inilabas',
+    'modifications.versions.column.downloaded': 'Na-download',
     'modifications.versions.column.installed_by': 'Nag-install',
     'modifications.versions.column.status': 'Katayuan',
     'modifications.versions.column.version': 'Bersyon',

@@ -10,7 +10,7 @@ import urllib.error
 import zipfile
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from email.message import Message
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -507,6 +507,31 @@ def test_builds_far_behind_live_are_too_old_to_join(
     version: str, live: str, expected: bool
 ) -> None:
     assert deployment.is_too_old_to_join(version, live) is expected
+
+
+def test_fleasions_builds_know_when_they_were_downloaded(tmp_path: Path) -> None:
+    recorded = {'version': '0.2.0.2', 'installed_at': '2026-12-18T22:46:49+00:00'}
+    _fake_build(tmp_path, _HASH, metadata=recorded)
+
+    (found,) = store.list_installed_versions(managed_root=tmp_path, other_roots={})
+
+    assert found.downloaded_at == datetime.fromisoformat('2026-12-18T22:46:49+00:00')
+
+
+@pytest.mark.skipif(sys.platform != 'win32', reason='reads Windows file creation times')
+@pytest.mark.parametrize('metadata', [None, {'installed_at': 'yesterday'}])
+def test_builds_without_a_recorded_download_use_the_players_creation_time(
+    tmp_path: Path, metadata: dict[str, str] | None
+) -> None:
+    before = datetime.now(UTC) - timedelta(minutes=1)
+    build = _fake_build(tmp_path, _HASH, metadata=metadata)
+    # A launcher may keep the date the build was made as the modified time
+    os.utime(build / 'RobloxPlayerBeta.exe', (0, 0))
+
+    (found,) = store.list_installed_versions(managed_root=tmp_path, other_roots={})
+
+    assert found.downloaded_at is not None
+    assert before < found.downloaded_at < before + timedelta(minutes=5)
 
 
 def test_installed_builds_list_fleasions_first_and_each_folder_once(tmp_path: Path) -> None:

@@ -735,6 +735,7 @@ GERMAN: dict[str, str] = {
     'modifications.versions.checking': 'Wird geprüft…',
     'modifications.versions.column.build': 'Build',
     'modifications.versions.column.deployed': 'Veröffentlicht',
+    'modifications.versions.column.downloaded': 'Heruntergeladen',
     'modifications.versions.column.installed_by': 'Installiert von',
     'modifications.versions.column.status': 'Status',
     'modifications.versions.column.version': 'Version',

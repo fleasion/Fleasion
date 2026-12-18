@@ -1,10 +1,11 @@
-"""The Roblox Version section: its channels, and the builds it marks as too old."""
+"""The Roblox Version section: its channels, build labels and sortable tables."""
 
 from __future__ import annotations
 
 import json
 import os
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 
@@ -290,7 +291,7 @@ def test_installed_builds_too_old_to_join_are_marked(
     table = section._table  # pyright: ignore[reportPrivateUsage]
     assert _column(table, 0) == ['0.747.0.7471481', '0.746.0.7461267', '']
     outdated = tr('modifications.versions.status.outdated')
-    assert _column(table, 3) == [outdated, tr('modifications.versions.status.too_old'), outdated]
+    assert _column(table, 4) == [outdated, tr('modifications.versions.status.too_old'), outdated]
 
 
 def test_a_pinned_build_too_old_to_join_warns(
@@ -396,4 +397,95 @@ def test_a_deleted_build_fleasion_already_has_can_still_be_pinned(
     dialog._table.selectRow(_row(dialog, _DELETED))  # pyright: ignore[reportPrivateUsage]
 
     assert dialog._accept_button.isEnabled()  # pyright: ignore[reportPrivateUsage]
+    dialog.deleteLater()
+
+
+def _click(table: QTableWidget, column: int) -> None:
+    header = table.horizontalHeader()
+    middle = header.sectionViewportPosition(column) + header.sectionSize(column) // 2
+    position = QPoint(middle, header.height() // 2)
+    QTest.mouseClick(header.viewport(), Qt.MouseButton.LeftButton, pos=position)
+
+
+def _sortable_builds(folder: Path) -> list[InstalledVersion]:
+    first = datetime.fromisoformat('2026-12-01T12:00:00+00:00')
+    rows = [
+        ('version-bbbbbbbbbbbbbbbb', VersionSource.FLEASION, '0.99.0.1', first),
+        ('version-cccccccccccccccc', VersionSource.ROBLOX, '0.751.0.1', first + timedelta(days=2)),
+        ('version-aaaaaaaaaaaaaaaa', VersionSource.BLOXSTRAP, '', None),
+    ]
+    return [
+        InstalledVersion(name, folder / name, source, version, downloaded)
+        for name, source, version, downloaded in rows
+    ]
+
+
+@pytest.mark.parametrize('column', range(4))
+def test_clicking_a_column_sorts_the_installed_builds(
+    section: RobloxVersionSection, tmp_path: Path, column: int
+) -> None:
+    table = section._table  # pyright: ignore[reportPrivateUsage]
+    section.resize(900, 600)
+    section.show()
+    section._apply_installed(_sortable_builds(tmp_path))  # pyright: ignore[reportPrivateUsage]
+
+    def order() -> str:
+        return ''.join(text[-1] for text in _column(table, 2))
+
+    assert order() == 'bca'
+    _click(table, column)
+    assert order() == 'abc'
+    _click(table, column)
+    assert order() == 'cba'
+
+    # A refresh keeps the chosen order
+    section._apply_installed(_sortable_builds(tmp_path))  # pyright: ignore[reportPrivateUsage]
+    assert order() == 'cba'
+
+
+def test_the_selected_build_survives_sorting_and_refreshing(
+    section: RobloxVersionSection, tmp_path: Path
+) -> None:
+    table = section._table  # pyright: ignore[reportPrivateUsage]
+    builds = _sortable_builds(tmp_path)
+    section._apply_installed(builds)  # pyright: ignore[reportPrivateUsage]
+    table.selectRow(1)
+
+    table.sortByColumn(2, Qt.SortOrder.DescendingOrder)
+    assert section._selected() == builds[1]  # pyright: ignore[reportPrivateUsage]
+
+    section._apply_installed(builds[1:])  # pyright: ignore[reportPrivateUsage]
+    assert section._selected() == builds[1]  # pyright: ignore[reportPrivateUsage]
+
+    # Once it is gone, no other build takes its place
+    section._apply_installed(builds[:1])  # pyright: ignore[reportPrivateUsage]
+    assert section._selected() is None  # pyright: ignore[reportPrivateUsage]
+
+
+@pytest.mark.usefixtures('section')
+def test_clicking_a_column_sorts_the_browser_and_keeps_the_search(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    dialog = _browser(monkeypatch)
+    table = dialog._table  # pyright: ignore[reportPrivateUsage]
+    day = datetime.fromisoformat('2026-12-01T12:00:00')
+    dialog._apply_history(  # pyright: ignore[reportPrivateUsage]
+        [
+            Deployment(_TOO_OLD, '0.99.0.1', day),
+            Deployment(_JOINABLE, '0.750.0.1', day + timedelta(days=1)),
+        ]
+    )
+    dialog.show()
+    newest_first = [_LIVE.version_hash, _JOINABLE, _TOO_OLD]
+    assert _column(table, 1) == newest_first
+
+    _click(table, 0)
+    assert _column(table, 0) == ['0.99.0.1', '0.750.0.1', _LIVE.version]
+    _click(table, 2)
+    assert _column(table, 1) == newest_first[::-1]
+
+    dialog._search.setText('0.99')  # pyright: ignore[reportPrivateUsage]
+    _click(table, 1)
+    shown = [text for row, text in enumerate(_column(table, 0)) if not table.isRowHidden(row)]
+    assert shown == ['0.99.0.1']
     dialog.deleteLater()
