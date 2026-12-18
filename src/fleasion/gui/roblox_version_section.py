@@ -49,6 +49,7 @@ from fleasion.modifications.roblox_versions import (
     VersionInstaller,
     VersionSource,
     find_installed,
+    is_too_old_to_join,
     known_channels,
     list_installed_versions,
     managed_player_exe,
@@ -414,8 +415,14 @@ class RobloxVersionSection(QWidget):
                 return item.version
         return ''
 
+    def _is_too_old(self, version_hash: str) -> bool:
+        return self._live is not None and is_too_old_to_join(
+            self._version_of(version_hash), self._live.version
+        )
+
     def _update_pinned_label(self) -> None:
         pinned = self._pinned()
+        self._pinned_label.setToolTip('')
         if not pinned:
             self._pinned_label.setText(tr('modifications.versions.none_pinned'))
             style_text(self._pinned_label, tone='muted')
@@ -423,6 +430,16 @@ class RobloxVersionSection(QWidget):
             self._pinned_label.setText(
                 tr('modifications.versions.pinned_missing', version_hash=pinned)
             )
+            style_text(self._pinned_label, tone='warning')
+        elif self._is_too_old(pinned):
+            self._pinned_label.setText(
+                tr(
+                    'modifications.versions.pinned_too_old',
+                    version_hash=pinned,
+                    version=self._version_of(pinned),
+                )
+            )
+            self._pinned_label.setToolTip(tr('modifications.versions.too_old_tooltip'))
             style_text(self._pinned_label, tone='warning')
         else:
             version = self._version_of(pinned)
@@ -440,6 +457,8 @@ class RobloxVersionSection(QWidget):
         if self._live is not None:
             if item.version_hash == self._live.version_hash:
                 return tr('modifications.versions.status.live')
+            if self._is_too_old(item.version_hash):
+                return tr('modifications.versions.status.too_old')
             return tr('modifications.versions.status.outdated')
         return tr('modifications.versions.status.unknown')
 

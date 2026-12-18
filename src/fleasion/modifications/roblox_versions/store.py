@@ -18,12 +18,13 @@ from typing import TYPE_CHECKING, Final, Protocol
 from fleasion.utils.logging import log_buffer
 from fleasion.utils.paths import LOCAL_APPDATA, ROBLOX_VERSIONS_DIR
 from fleasion.utils.roblox.install_dirs import load_saved_roblox_dirs, save_saved_roblox_dirs
+lazy from fleasion.utils.windows.file_version import read_file_version
 
 from .deployment import normalise_version_hash
 from .installer import WINDOWS_PLAYER_EXE, read_metadata
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping, Sequence
+    from collections.abc import Callable, Iterable, Mapping, Sequence
 
 
 VERSION_MANAGEMENT_SUPPORTED: Final = sys.platform == 'win32'
@@ -70,7 +71,7 @@ class InstalledVersion:
     """Who installed it."""
 
     version: str = ''
-    """Its dotted file version, when Fleasion recorded one."""
+    """Its dotted file version, or empty when it is unknown."""
 
     @property
     def managed(self) -> bool:
@@ -101,7 +102,17 @@ def default_version_roots() -> dict[VersionSource, tuple[Path, ...]]:
     }
 
 
-def _scan_root(root: Path, source: VersionSource) -> list[InstalledVersion]:
+def _player_version(exe: Path) -> str:
+    """Return the version in a Player executable, dotted, or an empty string."""
+    if not VERSION_MANAGEMENT_SUPPORTED:
+        return ''
+    # Roblox writes it as "0, 751, 0, 7511591"
+    return read_file_version(exe).replace(', ', '.')
+
+
+def _scan_root(
+    root: Path, source: VersionSource, read_version: Callable[[Path], str]
+) -> list[InstalledVersion]:
     found: list[InstalledVersion] = []
     try:
         entries = list(os.scandir(root))
@@ -117,7 +128,7 @@ def _scan_root(root: Path, source: VersionSource) -> list[InstalledVersion]:
         path = Path(entry.path)
         if version_hash is None or not (path / WINDOWS_PLAYER_EXE).is_file():
             continue
-        version = read_metadata(path).get('version', '') if source is VersionSource.FLEASION else ''
+        version = read_metadata(path).get('version') or read_version(path / WINDOWS_PLAYER_EXE)
         found.append(InstalledVersion(version_hash, path, source, version))
     return found
 
@@ -126,6 +137,7 @@ def list_installed_versions(
     *,
     managed_root: Path = ROBLOX_VERSIONS_DIR,
     other_roots: Mapping[VersionSource, Sequence[Path]] | None = None,
+    read_version: Callable[[Path], str] = _player_version,
 ) -> list[InstalledVersion]:
     """Every Player build found, Fleasion's own first, each folder once."""
     roots: list[tuple[VersionSource, Path]] = [(VersionSource.FLEASION, managed_root)]
@@ -135,7 +147,9 @@ def list_installed_versions(
     found: list[InstalledVersion] = []
     seen: set[str] = set()
     for source, root in roots:
-        for version in sorted(_scan_root(root, source), key=lambda item: item.version_hash):
+        for version in sorted(
+            _scan_root(root, source, read_version), key=lambda item: item.version_hash
+        ):
             key = os.path.normcase(str(version.path))
             if key in seen:
                 continue

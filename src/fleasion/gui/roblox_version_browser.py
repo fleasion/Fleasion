@@ -25,6 +25,7 @@ from fleasion.localization import tr, tr_count
 from fleasion.modifications.roblox_versions import (
     Deployment,
     DeploymentError,
+    is_too_old_to_join,
     merge_deployments,
     normalise_version_hash,
 )
@@ -185,11 +186,16 @@ class RobloxVersionBrowserDialog(QDialog):
         self._status.setText(tr('modifications.versions.browser.failed', error=error))
         style_text(self._status, tone='error')
 
-    def _status_text(self, version_hash: str) -> str:
+    def _is_too_old(self, version: str) -> bool:
+        return self._live is not None and is_too_old_to_join(version, self._live.version)
+
+    def _status_text(self, version_hash: str, version: str) -> str:
         if version_hash == self._pinned:
             return tr('modifications.versions.status.pinned')
         if self._live is not None and version_hash == self._live.version_hash:
             return tr('modifications.versions.status.live')
+        if self._is_too_old(version):
+            return tr('modifications.versions.status.too_old')
         if version_hash in self._installed:
             return tr('modifications.versions.status.installed')
         return ''
@@ -206,11 +212,14 @@ class RobloxVersionBrowserDialog(QDialog):
                 deployment.version,
                 deployment.version_hash,
                 deployed,
-                self._status_text(deployment.version_hash),
+                self._status_text(deployment.version_hash, deployment.version),
             )
+            too_old = self._is_too_old(deployment.version)
             for column, text in enumerate(cells):
                 item = QTableWidgetItem(text)
                 item.setData(_HASH_ROLE, deployment.version_hash)
+                if too_old:
+                    item.setToolTip(tr('modifications.versions.too_old_tooltip'))
                 self._table.setItem(row, column, item)
         self._status.setText(
             tr_count(len(deployments), 'count.roblox_build.one', 'count.roblox_build.other')

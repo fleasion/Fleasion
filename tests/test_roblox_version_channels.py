@@ -1,4 +1,4 @@
-"""The Roblox Version section offers the channels that are public, and takes typed names."""
+"""The Roblox Version section: its channels, and the builds it marks as too old."""
 
 from __future__ import annotations
 
@@ -19,14 +19,24 @@ from PySide6.QtWidgets import QApplication
 
 from fleasion.gui import roblox_version_section
 from fleasion.gui.collapsible_section import CollapsibleSection
+from fleasion.gui.roblox_version_browser import RobloxVersionBrowserDialog
 from fleasion.gui.roblox_version_section import RobloxVersionSection
 from fleasion.localization import tr
-from fleasion.modifications.roblox_versions import channels
+from fleasion.modifications.roblox_versions import (
+    ClientVersion,
+    Deployment,
+    DeploymentClient,
+    InstalledVersion,
+    VersionSource,
+    channels,
+)
 
 if TYPE_CHECKING:
     import http.client
     from collections.abc import Generator
     from pathlib import Path
+
+    from PySide6.QtWidgets import QTableWidget
 
 _PATH = '/v2/client-version/WindowsPlayer/channel/'
 _DAY = 24 * 60 * 60
@@ -254,3 +264,71 @@ def test_scrolling_over_the_channel_box_keeps_the_channel(
 
     assert combo.currentText() == 'LIVE'
     assert calls.looked_up == []
+
+
+_LIVE = ClientVersion('LIVE', '0.751.0.7511594', 'version-1111111111111111')
+_JOINABLE = 'version-2222222222222222'
+_TOO_OLD = 'version-3333333333333333'
+
+
+def _column(table: QTableWidget, column: int) -> list[str]:
+    items = [table.item(row, column) for row in range(table.rowCount())]
+    return [item.text() for item in items if item is not None]
+
+
+def test_installed_builds_too_old_to_join_are_marked(
+    section: RobloxVersionSection, tmp_path: Path
+) -> None:
+    builds = [(_JOINABLE, '0.747.0.7471481'), (_TOO_OLD, '0.746.0.7461267'), ('version-4', '')]
+    section._apply_installed(  # pyright: ignore[reportPrivateUsage]
+        [InstalledVersion(name, tmp_path, VersionSource.ROBLOX, text) for name, text in builds]
+    )
+    section._apply_live(_LIVE)  # pyright: ignore[reportPrivateUsage]
+
+    table = section._table  # pyright: ignore[reportPrivateUsage]
+    assert _column(table, 0) == ['0.747.0.7471481', '0.746.0.7461267', '']
+    outdated = tr('modifications.versions.status.outdated')
+    assert _column(table, 3) == [outdated, tr('modifications.versions.status.too_old'), outdated]
+
+
+def test_a_pinned_build_too_old_to_join_warns(
+    section: RobloxVersionSection, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def pinned(_section: RobloxVersionSection) -> str:
+        return _TOO_OLD
+
+    def player_exe(_version_hash: str) -> Path:
+        return tmp_path / 'RobloxPlayerBeta.exe'
+
+    monkeypatch.setattr(RobloxVersionSection, '_pinned', pinned)
+    monkeypatch.setattr(roblox_version_section, 'managed_player_exe', player_exe)
+    build = InstalledVersion(_TOO_OLD, tmp_path, VersionSource.FLEASION, '0.746.0.7461267')
+    section._apply_installed([build])  # pyright: ignore[reportPrivateUsage]
+    section._apply_live(_LIVE)  # pyright: ignore[reportPrivateUsage]
+
+    label = section._pinned_label  # pyright: ignore[reportPrivateUsage]
+    assert tr('modifications.versions.status.too_old') in label.text()
+    assert label.toolTip() == tr('modifications.versions.too_old_tooltip')
+
+
+@pytest.mark.usefixtures('section')
+def test_the_browser_marks_builds_too_old_to_join(monkeypatch: pytest.MonkeyPatch) -> None:
+    def load(_dialog: RobloxVersionBrowserDialog) -> None:
+        return
+
+    monkeypatch.setattr(RobloxVersionBrowserDialog, '_load_history', load)
+    dialog = RobloxVersionBrowserDialog(DeploymentClient(), live=_LIVE, installed=[], pinned='')
+    dialog._apply_history(  # pyright: ignore[reportPrivateUsage]
+        [
+            Deployment(_JOINABLE, '0.747.0.7471481', None),
+            Deployment(_TOO_OLD, '0.746.0.7461267', None),
+        ]
+    )
+
+    table = dialog._table  # pyright: ignore[reportPrivateUsage]
+    assert dict(zip(_column(table, 1), _column(table, 3), strict=True)) == {
+        _LIVE.version_hash: tr('modifications.versions.status.live'),
+        _JOINABLE: '',
+        _TOO_OLD: tr('modifications.versions.status.too_old'),
+    }
+    dialog.deleteLater()

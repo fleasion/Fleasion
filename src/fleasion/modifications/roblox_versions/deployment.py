@@ -51,6 +51,10 @@ SETUP_LOCATIONS: Final[tuple[str, ...]] = tuple(
 )
 """Every folder that may hold a build, in the order they are tried."""
 
+# Roblox does not publish how far behind a build may be. In December 2026, with
+# 0.751 live, its game servers accepted 0.747 and refused 0.746
+_MAX_VERSIONS_BEHIND: Final = 4
+
 # Roblox deleted the builds before this one, which the history still lists
 _OLDEST_DOWNLOADABLE: Final = (0, 621, 0, 6210527)
 
@@ -168,6 +172,14 @@ def version_sort_key(version: str) -> tuple[int, ...]:
     if _FILE_VERSION.match(version) is None:
         return ()
     return tuple(int(part) for part in version.split('.'))
+
+
+def is_too_old_to_join(version: str, live_version: str) -> bool:
+    """Whether game servers probably refuse a build; False when either version is unknown."""
+    build, live = version_sort_key(version), version_sort_key(live_version)
+    if not build or not live:
+        return False
+    return build[0] < live[0] or live[1] - build[1] > _MAX_VERSIONS_BEHIND
 
 
 def client_version_path(channel: str) -> str:

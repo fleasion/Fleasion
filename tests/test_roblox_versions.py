@@ -3,6 +3,8 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import os
+import sys
 import threading
 import urllib.error
 import zipfile
@@ -433,6 +435,54 @@ def _fake_build(root: Path, version_hash: str, *, metadata: dict[str, str] | Non
     if metadata is not None:
         (directory / METADATA_FILENAME).write_text(json.dumps(metadata), 'utf-8')
     return directory
+
+
+def test_installed_builds_without_a_recorded_version_are_asked_for_it(tmp_path: Path) -> None:
+    recorded = _fake_build(tmp_path / 'Fleasion', _HASH, metadata={'version': '0.2.0.2'})
+    other = _fake_build(tmp_path / 'Roblox', _HASH)
+    asked: list[Path] = []
+
+    def read_version(exe: Path) -> str:
+        asked.append(exe)
+        return '0.751.347.7511686'
+
+    found = store.list_installed_versions(
+        managed_root=recorded.parent,
+        other_roots={VersionSource.ROBLOX: [other.parent]},
+        read_version=read_version,
+    )
+
+    assert [item.version for item in found] == ['0.2.0.2', '0.751.347.7511686']
+    assert asked == [other / 'RobloxPlayerBeta.exe']
+
+
+@pytest.mark.skipif(sys.platform != 'win32', reason='reads Windows version resources')
+def test_file_versions_come_from_the_executables_resources(tmp_path: Path) -> None:
+    from fleasion.utils.windows.file_version import read_file_version
+
+    plain = tmp_path / 'plain.exe'
+    plain.write_bytes(b'no resources')
+
+    assert read_file_version(Path(os.environ['SYSTEMROOT'], 'System32', 'kernel32.dll'))[0] == '1'
+    assert read_file_version(plain) == ''
+    assert read_file_version(tmp_path / 'missing.exe') == ''
+
+
+@pytest.mark.parametrize(
+    'version,live,expected',
+    [
+        ('0.747.0.7471481', '0.751.0.7511594', False),
+        ('0.746.0.7461267', '0.751.0.7511594', True),
+        ('0.752.0.1', '0.751.0.7511594', False),
+        ('0.999.0.1', '1.0.0.1', True),
+        ('', '0.751.0.7511594', False),
+        ('0.621.0.6210527', '', False),
+    ],
+)
+def test_builds_far_behind_live_are_too_old_to_join(
+    version: str, live: str, expected: bool
+) -> None:
+    assert deployment.is_too_old_to_join(version, live) is expected
 
 
 def test_installed_builds_list_fleasions_first_and_each_folder_once(tmp_path: Path) -> None:
