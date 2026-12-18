@@ -234,6 +234,10 @@ New Client version-4444444444444444 at 2/3/2025 9:30:00 AM, file version: 0, 651
 """
 
 
+def _key(build: Deployment) -> tuple[str, str]:
+    return build.version_hash, build.version
+
+
 def test_deploy_history_lists_each_player_build_once_newest_first() -> None:
     builds = deployment.parse_deploy_history(_HISTORY)
 
@@ -261,13 +265,33 @@ def test_deploy_history_skips_a_mirror_without_hashes() -> None:
     assert len(DeploymentClient(get=get).deploy_history()) == 2
 
 
-def test_deploy_history_leaves_out_builds_roblox_deleted() -> None:
+def test_deploy_history_lists_the_builds_roblox_deleted() -> None:
     old = 'New WindowsPlayer version-6666666666666666 at 2/8/2022 1:00:00 PM, file version: 0, 514, 0, 5140398'
     get = _FakeGet({deployment.DEPLOY_HISTORY_URLS[0]: f'{old}...Done!\n{_HISTORY}'.encode()})
 
     builds = DeploymentClient(get=get).deploy_history()
 
-    assert [build.version for build in builds] == ['0.651.0.6510002', '0.650.0.6500001']
+    assert [(build.version, deployment.is_downloadable(*_key(build))) for build in builds] == [
+        ('0.651.0.6510002', True),
+        ('0.650.0.6500001', True),
+        ('0.514.0.5140398', False),
+    ]
+
+
+@pytest.mark.parametrize(
+    'version_hash,version,expected',
+    [
+        (_HASH, '0.621.0.6210527', True),
+        (_HASH, '0.620.0.6200463', False),
+        ('version-dc1523fdf9bc49e3', '0.628.0.6280391', False),
+        ('version-dc1523fdf9bc49e3', '', False),
+        (_HASH, '', True),
+    ],
+)
+def test_builds_roblox_deleted_are_not_downloadable(
+    version_hash: str, version: str, expected: bool
+) -> None:
+    assert deployment.is_downloadable(version_hash, version) is expected
 
 
 def test_live_builds_missing_from_history_are_listed_first() -> None:

@@ -169,7 +169,7 @@ Stay on an older Roblox Player build, or try one from another release channel, a
 
 - Pick a release channel from the ones Roblox serves publicly, or type any channel name. Fleasion checks once a day which ones are public.
 - See the build the chosen channel serves now, and every build already installed by Roblox, Bloxstrap, Fishstrap or Fleasion.
-- Browse the Player builds Roblox still serves, going back to April 2024, or enter a `version-<hash>` directly, and install it into Fleasion's own versions folder. Each file is downloaded from Roblox's setup CDN and checked against Roblox's package manifest.
+- Browse every Player build in Roblox's deploy history, or enter a `version-<hash>` directly, and install it into Fleasion's own versions folder. Each file is downloaded from Roblox's setup CDN and checked against Roblox's package manifest. Roblox has deleted the builds from before April 2024, so those are listed but cannot be installed.
 - Pin an installed build. Whenever Roblox launches, Fleasion starts the pinned build in its place with the same launch link, whichever launcher started Roblox. Your Modifications and FastFlags apply to it too.
 - Launch the pinned build directly, copy another launcher's build into Fleasion, or remove builds Fleasion installed.
 

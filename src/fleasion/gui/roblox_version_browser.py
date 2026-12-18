@@ -25,6 +25,7 @@ from fleasion.localization import tr, tr_count
 from fleasion.modifications.roblox_versions import (
     Deployment,
     DeploymentError,
+    is_downloadable,
     is_too_old_to_join,
     merge_deployments,
     normalise_version_hash,
@@ -186,6 +187,10 @@ class RobloxVersionBrowserDialog(QDialog):
         self._status.setText(tr('modifications.versions.browser.failed', error=error))
         style_text(self._status, tone='error')
 
+    def _is_unavailable(self, version_hash: str, version: str) -> bool:
+        # A deleted build that is already installed can still be pinned
+        return version_hash not in self._installed and not is_downloadable(version_hash, version)
+
     def _is_too_old(self, version: str) -> bool:
         return self._live is not None and is_too_old_to_join(version, self._live.version)
 
@@ -194,10 +199,19 @@ class RobloxVersionBrowserDialog(QDialog):
             return tr('modifications.versions.status.pinned')
         if self._live is not None and version_hash == self._live.version_hash:
             return tr('modifications.versions.status.live')
+        if self._is_unavailable(version_hash, version):
+            return tr('modifications.versions.status.unavailable')
         if self._is_too_old(version):
             return tr('modifications.versions.status.too_old')
         if version_hash in self._installed:
             return tr('modifications.versions.status.installed')
+        return ''
+
+    def _tooltip_text(self, version_hash: str, version: str) -> str:
+        if self._is_unavailable(version_hash, version):
+            return tr('modifications.versions.unavailable_tooltip')
+        if self._is_too_old(version):
+            return tr('modifications.versions.too_old_tooltip')
         return ''
 
     def _populate(self, deployments: Sequence[Deployment]) -> None:
@@ -214,12 +228,11 @@ class RobloxVersionBrowserDialog(QDialog):
                 deployed,
                 self._status_text(deployment.version_hash, deployment.version),
             )
-            too_old = self._is_too_old(deployment.version)
+            tooltip = self._tooltip_text(deployment.version_hash, deployment.version)
             for column, text in enumerate(cells):
                 item = QTableWidgetItem(text)
                 item.setData(_HASH_ROLE, deployment.version_hash)
-                if too_old:
-                    item.setToolTip(tr('modifications.versions.too_old_tooltip'))
+                item.setToolTip(tooltip)
                 self._table.setItem(row, column, item)
         self._status.setText(
             tr_count(len(deployments), 'count.roblox_build.one', 'count.roblox_build.other')
@@ -268,12 +281,20 @@ class RobloxVersionBrowserDialog(QDialog):
             return self._manual_choice()
         return self._row_choice()
 
+    def _update_accept_button(self) -> None:
+        choice = self._choice()
+        unavailable = choice is not None and self._is_unavailable(*choice)
+        self._accept_button.setEnabled(choice is not None and not unavailable)
+        self._accept_button.setToolTip(
+            tr('modifications.versions.unavailable_tooltip') if unavailable else ''
+        )
+
     def _on_selection_changed(self) -> None:
         has_row = self._row_choice() is not None
         self._copy_button.setEnabled(has_row)
         if has_row and self._manual.text():
             self._manual.clear()
-        self._accept_button.setEnabled(self._choice() is not None)
+        self._update_accept_button()
 
     def _on_manual_changed(self, text: str) -> None:
         if text.strip():
@@ -281,7 +302,7 @@ class RobloxVersionBrowserDialog(QDialog):
         valid = not text.strip() or normalise_version_hash(text) is not None
         self._manual.setToolTip('' if valid else tr('modifications.versions.browser.invalid_hash'))
         style_text(self._manual, tone=None if valid else 'error')
-        self._accept_button.setEnabled(self._choice() is not None)
+        self._update_accept_button()
 
     def _copy_hash(self) -> None:
         choice = self._row_choice()
@@ -294,7 +315,7 @@ class RobloxVersionBrowserDialog(QDialog):
 
     def _accept_selection(self) -> None:
         choice = self._choice()
-        if choice is None:
+        if choice is None or self._is_unavailable(*choice):
             return
         self.selected_hash, self.selected_version = choice
         self.accept()

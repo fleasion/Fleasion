@@ -269,6 +269,7 @@ def test_scrolling_over_the_channel_box_keeps_the_channel(
 _LIVE = ClientVersion('LIVE', '0.751.0.7511594', 'version-1111111111111111')
 _JOINABLE = 'version-2222222222222222'
 _TOO_OLD = 'version-3333333333333333'
+_DELETED = 'version-4444444444444444'
 
 
 def _column(table: QTableWidget, column: int) -> list[str]:
@@ -331,4 +332,65 @@ def test_the_browser_marks_builds_too_old_to_join(monkeypatch: pytest.MonkeyPatc
         _JOINABLE: '',
         _TOO_OLD: tr('modifications.versions.status.too_old'),
     }
+    dialog.deleteLater()
+
+
+def _browser(
+    monkeypatch: pytest.MonkeyPatch, *installed: InstalledVersion
+) -> RobloxVersionBrowserDialog:
+    def load(_dialog: RobloxVersionBrowserDialog) -> None:
+        return
+
+    monkeypatch.setattr(RobloxVersionBrowserDialog, '_load_history', load)
+    dialog = RobloxVersionBrowserDialog(
+        DeploymentClient(), live=_LIVE, installed=installed, pinned=''
+    )
+    dialog._apply_history(  # pyright: ignore[reportPrivateUsage]
+        [Deployment(_DELETED, '0.514.0.5140398', None), Deployment(_TOO_OLD, '0.746.0.1', None)]
+    )
+    return dialog
+
+
+def _row(dialog: RobloxVersionBrowserDialog, version_hash: str) -> int:
+    return _column(dialog._table, 1).index(version_hash)  # pyright: ignore[reportPrivateUsage]
+
+
+@pytest.mark.usefixtures('section')
+def test_the_browser_lists_deleted_builds_but_cannot_install_them(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    dialog = _browser(monkeypatch)
+    table = dialog._table  # pyright: ignore[reportPrivateUsage]
+    accept = dialog._accept_button  # pyright: ignore[reportPrivateUsage]
+    row = _row(dialog, _DELETED)
+    unavailable = tr('modifications.versions.unavailable_tooltip')
+    assert _column(table, 3)[row] == tr('modifications.versions.status.unavailable')
+
+    table.selectRow(row)
+    assert not accept.isEnabled()
+    assert accept.toolTip() == unavailable
+    item = table.item(row, 0)
+    assert item is not None
+    table.itemDoubleClicked.emit(item)
+    assert not dialog.selected_hash
+
+    # Typing its hash is no way around it
+    dialog._manual.setText(_DELETED)  # pyright: ignore[reportPrivateUsage]
+    assert not accept.isEnabled()
+    dialog._manual.clear()  # pyright: ignore[reportPrivateUsage]
+
+    table.selectRow(_row(dialog, _TOO_OLD))
+    assert accept.isEnabled()
+    assert not accept.toolTip()
+    dialog.deleteLater()
+
+
+@pytest.mark.usefixtures('section')
+def test_a_deleted_build_fleasion_already_has_can_still_be_pinned(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    dialog = _browser(monkeypatch, InstalledVersion(_DELETED, tmp_path, VersionSource.FLEASION))
+    dialog._table.selectRow(_row(dialog, _DELETED))  # pyright: ignore[reportPrivateUsage]
+
+    assert dialog._accept_button.isEnabled()  # pyright: ignore[reportPrivateUsage]
     dialog.deleteLater()

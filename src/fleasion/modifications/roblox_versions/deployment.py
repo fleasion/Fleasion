@@ -55,8 +55,17 @@ SETUP_LOCATIONS: Final[tuple[str, ...]] = tuple(
 # 0.751 live, its game servers accepted 0.747 and refused 0.746
 _MAX_VERSIONS_BEHIND: Final = 4
 
-# Roblox deleted the builds before this one, which the history still lists
+# The history still lists builds whose files Roblox deleted: every one before
+# this version, and a few after it
 _OLDEST_DOWNLOADABLE: Final = (0, 621, 0, 6210527)
+_DELETED_LATER_BUILDS: Final = frozenset(
+    {
+        'version-24872f7beace4d0a',
+        'version-7d64f40489634ca5',
+        'version-0a57b2f24afe434b',
+        'version-dc1523fdf9bc49e3',
+    }
+)
 
 CLIENT_SETTINGS_HOSTS: Final[tuple[str, ...]] = (
     'https://clientsettingscdn.roblox.com',
@@ -172,6 +181,14 @@ def version_sort_key(version: str) -> tuple[int, ...]:
     if _FILE_VERSION.match(version) is None:
         return ()
     return tuple(int(part) for part in version.split('.'))
+
+
+def is_downloadable(version_hash: str, version: str) -> bool:
+    """Whether Roblox still serves a build; True when its version is unknown."""
+    if version_hash in _DELETED_LATER_BUILDS:
+        return False
+    parts = version_sort_key(version)
+    return not parts or parts >= _OLDEST_DOWNLOADABLE
 
 
 def is_too_old_to_join(version: str, live_version: str) -> bool:
@@ -401,7 +418,9 @@ class DeploymentClient:
         return [f'{location}/{version_hash}-{package}' for location in self._locations()]
 
     def deploy_history(self) -> list[Deployment]:
-        """Return the builds Roblox still serves, newest first, from the first history with hashes.
+        """Return every build deployed, newest first, from the first history with hashes.
+
+        Roblox no longer serves them all; see `is_downloadable`.
 
         Raises
         ------
@@ -416,11 +435,7 @@ class DeploymentClient:
                 log_buffer.log('Versions', f'Deploy history {url} failed: {exc}')
                 last_error = exc
                 continue
-            deployments = [
-                build
-                for build in parse_deploy_history(text)
-                if version_sort_key(build.version) >= _OLDEST_DOWNLOADABLE
-            ]
+            deployments = parse_deploy_history(text)
             if deployments:
                 return deployments
         msg = 'No deploy history listed any version hashes'
