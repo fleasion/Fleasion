@@ -331,9 +331,7 @@ class SystemTray:
         if sys.platform != 'darwin':
             self.tray.setContextMenu(self.menu)
 
-        # Apply initial theme
         ThemeManager.events().changed.connect(self._sync_appearance_actions)
-        ThemeManager.apply_from_config(self.config_manager)
 
         # Connect tray activation signal
         self.tray.activated.connect(self._on_tray_activated)
