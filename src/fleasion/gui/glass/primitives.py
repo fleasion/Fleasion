@@ -78,6 +78,9 @@ _State = QStyle.StateFlag
 _MARK_GRID: Final = 16
 _CHECK_RADIUS: Final = 5.0
 
+_EMPTY_RIM: Final = 0.3
+"""Ink alpha outlining an empty indicator, which unlike a button has no pane to show its edge."""
+
 
 def _tint(color: QColor, alpha: float) -> QColor:
     tinted = QColor(color)
@@ -146,7 +149,7 @@ def _paint_indicator(painter: QPainter, option: QStyleOption, *, radio: bool) ->
         border = _tint(colors.ink, 0.30)
     else:
         painter.setBrush(_tint(colors.well, 0.28))
-        border = _tint(accent, 0.8) if hovered else _tint(colors.ink, 0.06)
+        border = _tint(accent, 0.8) if hovered else _tint(colors.ink, _EMPTY_RIM)
     if ring:
         border = _tint(colors.ink if on or partial else accent, 0.95)
     painter.setPen(QPen(border, 1.5 if ring else 1.0))
