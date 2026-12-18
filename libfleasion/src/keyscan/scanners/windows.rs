@@ -1,10 +1,17 @@
 //! The Windows player: private committed memory, read in chunks, starting
 //! where earlier connections were validated
 
+use memchr::memmem::Finder;
+
 use super::Scan;
 use crate::keyscan::hints::HintStore;
-use crate::keyscan::openssl::{WINDOWS_LAYOUT, validate_windows_candidate};
-use crate::keyscan::{Memory, ModuleBounds, Region, SecretMap, StopToken, Target, positions};
+use crate::keyscan::openssl::{
+    ConnectionLayout, WINDOWS_LAYOUTS, credible_randoms, validate_windows_candidate,
+};
+use crate::keyscan::{
+    CLIENT_RANDOM_SIZE, Found, Memory, ModuleBounds, Region, SecretMap, StopToken, Target,
+    positions,
+};
 
 const CHUNK_SIZE: u64 = 4 * 1024 * 1024;
 const NEARBY_SIZE: u64 = 256 * 1024;
@@ -55,7 +62,7 @@ impl WindowsScanner {
         target: &Target,
         stop: &StopToken,
     ) -> SecretMap {
-        let mut scan = Scan::new(memory, target, target.field_offset(&WINDOWS_LAYOUT), stop);
+        let mut scan = Scan::new(memory, target, stop);
         let chunk_length = self.chunk_size + scan.overlap();
 
         // Check every needle in a chunk read from `start`, for connections
@@ -68,26 +75,29 @@ impl WindowsScanner {
             let read = scan.read_chunk(start, length);
             let Scan {
                 memory,
-                target,
                 finder,
-                field_offset,
                 found,
                 buffer,
                 ..
             } = scan;
-            for position in positions(finder, &buffer[..read]) {
-                let Some(address) = (start + position as u64).checked_sub(*field_offset) else {
+            let candidates = positions(finder, &buffer[..read]).flat_map(|position| {
+                let needle = start + position as u64;
+                WINDOWS_LAYOUTS.iter().filter_map(move |layout| {
+                    let address = needle.checked_sub(target.field_offset(layout))?;
+                    return (address >= floor).then_some((address, layout));
+                })
+            });
+            for (address, layout) in candidates {
+                let connection = if target.is_targeted() && layout.state.is_some() {
+                    self.find_state_owner(*memory, pid, regions, address, layout, module, stop)
+                } else {
+                    validate_windows_candidate(*memory, address, layout, module)
+                };
+                let Some(connection) = connection else {
                     continue;
                 };
-                if address < floor {
-                    continue;
-                }
-                let Some(connection) = validate_windows_candidate(*memory, address, module) else {
-                    continue;
-                };
-                let chunk = (address - region.start) / self.chunk_size * self.chunk_size;
                 self.connections.remember(pid, (region, address));
-                self.chunks.remember(pid, (region, chunk));
+                self.remember_chunk(pid, region, address - region.start);
                 let matched = target.is_match(&connection.client_random);
                 found.insert(connection);
                 if matched {
@@ -104,21 +114,74 @@ impl WindowsScanner {
                 }
             }
         }
-        for region in self.prioritize_regions(pid, regions) {
-            for offset in self.prioritize_chunks(pid, region) {
-                let length = chunk_length.min(region.size - offset);
-                if visit(
-                    &mut scan,
-                    region.start + offset,
-                    region.start,
-                    region,
-                    length,
-                ) {
-                    return scan.found;
-                }
+        for (region, offset) in self.prioritize(pid, regions) {
+            let length = chunk_length.min(region.size - offset);
+            let start = region.start + offset;
+            if visit(&mut scan, start, region.start, region, length) {
+                return scan.found;
             }
         }
         return scan.found;
+    }
+
+    /// The connection whose hello randoms are in the separate state at
+    /// `state`, found by searching for the pointer to it
+    #[expect(clippy::too_many_arguments, reason = "one scan's whole context")]
+    fn find_state_owner(
+        &self,
+        memory: &dyn Memory,
+        pid: u32,
+        regions: &[Region],
+        state: u64,
+        layout: &ConnectionLayout,
+        module: ModuleBounds,
+        stop: &StopToken,
+    ) -> Option<Found> {
+        // The client random is also in handshake buffers, which nothing
+        // points to; the server random before it tells the state apart
+        let size = layout.client_random + CLIENT_RANDOM_SIZE;
+        credible_randoms(&memory.read_vec(state, size), layout)?;
+
+        let pointer = state.to_le_bytes();
+        let finder = Finder::new(&pointer);
+        let field = layout.state? as u64;
+        for (region, offset) in self.prioritize(pid, regions) {
+            if stop.is_set() {
+                return None;
+            }
+            let start = region.start + offset;
+            let length = (self.chunk_size + pointer.len() as u64 - 1).min(region.size - offset);
+            let chunk = memory.read_vec(start, usize::try_from(length).unwrap_or(usize::MAX));
+            for position in positions(&finder, &chunk) {
+                let Some(address) = (start + position as u64).checked_sub(field) else {
+                    continue;
+                };
+                if let Some(found) = validate_windows_candidate(memory, address, layout, module) {
+                    self.remember_chunk(pid, region, offset);
+                    return Some(found);
+                }
+            }
+        }
+        return None;
+    }
+
+    /// Every chunk of `regions` by its region and offset, those that held
+    /// connections first
+    fn prioritize(&self, pid: u32, regions: &[Region]) -> impl Iterator<Item = (Region, u64)> {
+        return self
+            .prioritize_regions(pid, regions)
+            .into_iter()
+            .flat_map(move |region| {
+                self.prioritize_chunks(pid, region)
+                    .into_iter()
+                    .map(move |offset| (region, offset))
+            });
+    }
+
+    /// Remember the chunk holding `offset` in `region`
+    pub(crate) fn remember_chunk(&self, pid: u32, region: Region, offset: u64) {
+        let chunk = offset / self.chunk_size * self.chunk_size;
+        self.chunks.remember(pid, (region, chunk));
     }
 
     /// Regions that held connections first, then the rest in order
@@ -173,11 +236,6 @@ impl WindowsScanner {
             }
         }
         return windows;
-    }
-
-    #[cfg(test)]
-    pub(crate) fn remember_chunk(&self, pid: u32, region: Region, offset: u64) {
-        self.chunks.remember(pid, (region, offset));
     }
 
     #[cfg(test)]

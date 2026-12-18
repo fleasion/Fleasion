@@ -9,7 +9,6 @@ use pyo3::prelude::*;
 
 use super::Scan;
 use crate::keyscan::hints::HintStore;
-use crate::keyscan::openssl::LP64_LAYOUT;
 use crate::keyscan::{Memory, ModuleBounds, Outcome, Region, SecretMap, StopToken, Target};
 
 const CHUNK_SIZE: u64 = 1024 * 1024;
@@ -146,7 +145,7 @@ impl SoberScanner {
         target: &Target,
         stop: &StopToken,
     ) -> SoberScan {
-        let mut scan = Scan::new(memory, target, target.field_offset(&LP64_LAYOUT), stop);
+        let mut scan = Scan::new(memory, target, stop);
         let generation = process.start_ticks().map(|ticks| (pid, ticks));
 
         // Search a window of `region`, remembering each valid connection
