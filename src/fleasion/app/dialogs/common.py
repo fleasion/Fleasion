@@ -3,19 +3,13 @@
 from __future__ import annotations
 
 import sys
-from typing import TYPE_CHECKING, cast, override
+from typing import TYPE_CHECKING, override
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
-    QHBoxLayout,
-    QLabel,
     QMessageBox,
-    QPushButton,
-    QStyle,
-    QTextBrowser,
-    QVBoxLayout,
     QWidget,
 )
 
@@ -25,85 +19,9 @@ from fleasion.utils import (
 )
 
 if TYPE_CHECKING:
-    from PySide6.QtGui import QCloseEvent, QScreen, QShowEvent
+    from PySide6.QtGui import QCloseEvent
 
     from fleasion.app.tray import SystemTray
-
-
-class FirstTimeSetupDialog(QDialog):
-    """Scrollable first-run guide that always keeps its acknowledgement visible."""
-
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self._can_accept = False
-        self.setModal(True)
-
-        layout = QVBoxLayout(self)
-        content_layout = QHBoxLayout()
-
-        icon_label = QLabel(self)
-        icon_label.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignHCenter)
-        icon_label.setPixmap(
-            self.style().standardIcon(QStyle.StandardPixmap.SP_MessageBoxInformation).pixmap(32, 32)
-        )
-        content_layout.addWidget(icon_label, 0)
-
-        self._body = QTextBrowser(self)
-        self._body.setReadOnly(True)
-        self._body.setOpenExternalLinks(False)
-        self._body.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self._body.setMinimumSize(0, 0)
-        content_layout.addWidget(self._body, 1)
-        layout.addLayout(content_layout, 1)
-
-        button_layout = QHBoxLayout()
-        button_layout.addStretch(1)
-        self.ok_button = QPushButton(self)
-        self.ok_button.setDefault(True)
-        self.ok_button.clicked.connect(self.accept)
-        button_layout.addWidget(self.ok_button)
-        layout.addLayout(button_layout)
-
-    def set_text(self, text: str) -> None:
-        self._body.setPlainText(text)
-
-    def setText(self, text: str) -> None:  # ruff: ignore[invalid-function-name]
-        self.set_text(text)
-
-    def allow_accept(self) -> None:
-        self._can_accept = True
-
-    def _fit_to_available_screen(self) -> None:
-        screen = self.screen() or QApplication.primaryScreen()
-        screen = cast('QScreen | None', screen)
-        if screen is None:
-            return
-
-        available = screen.availableGeometry()
-        max_width = max(1, int(available.width() * 0.90))
-        max_height = max(1, int(available.height() * 0.85))
-        self.setMaximumSize(max_width, max_height)
-        self.resize(min(680, max_width), min(620, max_height))
-
-        frame = self.frameGeometry()
-        frame.moveCenter(available.center())
-        self.move(frame.topLeft())
-
-    @override
-    def showEvent(self, event: QShowEvent) -> None:
-        super().showEvent(event)
-        self._fit_to_available_screen()
-
-    def accept(self) -> None:
-        if self._can_accept:
-            super().accept()
-
-    def reject(self) -> None:
-        return
-
-    @override
-    def closeEvent(self, event: QCloseEvent) -> None:
-        event.ignore()
 
 
 class ForcedAcknowledgeMessageBox(QMessageBox):

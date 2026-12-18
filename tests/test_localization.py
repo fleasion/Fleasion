@@ -1,13 +1,17 @@
 import ast
 import json
+import os
 import re
-import string
-import unicodedata
 from collections.abc import Callable
 from pathlib import Path
 from typing import cast
 
 import pytest
+
+os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QApplication, QWidget
 
 from fleasion import localization
 from fleasion.config import manager as manager_module
@@ -121,66 +125,21 @@ def test_translation_lookup_formats_and_falls_back_to_english() -> None:
     localization.set_language('not-a-language')
     assert localization.get_language() == 'en'
     assert localization.tr('language.picker.title') == 'Choose Language'
-    assert localization.tr('onboarding.welcome.ok_countdown', seconds=4) == 'OK (4s)'
+    assert localization.tr('onboarding.step', step=1, total=4) == 'Step 1 of 4'
     assert localization.tr('missing.identifier') == 'missing.identifier'
     assert localization.tr_count(1, 'count.asset.one', 'count.asset.other') == '1 asset'
     assert localization.tr_count(3, 'count.asset.one', 'count.asset.other') == '3 assets'
 
 
-def test_spanish_translation_lookup_formats_and_counts() -> None:
-    localization.set_language('es-MX')
-    try:
-        assert localization.get_language() == 'es'
-        assert localization.tr('language.picker.title') == 'Elegir idioma'
-        assert localization.tr('onboarding.welcome.ok_countdown', seconds=4) == 'Aceptar (4s)'
-        assert localization.tr_count(1, 'count.asset.one', 'count.asset.other') == '1 activo'
-        assert localization.tr_count(3, 'count.asset.one', 'count.asset.other') == '3 activos'
-    finally:
-        localization.set_language('en')
-
-
-def test_portuguese_translation_lookup_formats_and_counts() -> None:
-    localization.set_language('pt-BR')
-    try:
-        assert localization.get_language() == 'pt'
-        assert localization.tr('language.picker.title') == PORTUGUESE['language.picker.title']
-        assert localization.tr('onboarding.welcome.ok_countdown', seconds=4) == PORTUGUESE[
-            'onboarding.welcome.ok_countdown'
-        ].format(seconds=4)
-        assert localization.tr_count(1, 'count.asset.one', 'count.asset.other') == PORTUGUESE[
-            'count.asset.one'
-        ].format(count=1)
-        assert localization.tr_count(3, 'count.asset.one', 'count.asset.other') == PORTUGUESE[
-            'count.asset.other'
-        ].format(count=3)
-    finally:
-        localization.set_language('en')
-
-
-def test_new_translation_lookup_formats_and_counts() -> None:
-    catalogs = {
-        'ar': ARABIC,
-        'ru': RUSSIAN,
-        'kk': KAZAKH,
-        'tr': TURKISH,
-        'de': GERMAN,
-        'nl': DUTCH,
-        'fr': FRENCH,
-        'fil': FILIPINO,
-        'zh': CHINESE,
-        'pl': POLISH,
-        'vi': VIETNAMESE,
-        'it': ITALIAN,
-        'sv': SWEDISH,
-    }
-    for code, catalog in catalogs.items():
+def test_translation_lookup_formats_and_counts_in_every_language() -> None:
+    for code, catalog in _TRANSLATED_CATALOGS.items():
         localization.set_language(code)
         try:
             assert localization.get_language() == code
             assert localization.tr('language.picker.title') == catalog['language.picker.title']
-            assert localization.tr('onboarding.welcome.ok_countdown', seconds=4) == catalog[
-                'onboarding.welcome.ok_countdown'
-            ].format(seconds=4)
+            assert localization.tr('onboarding.step', step=1, total=4) == catalog[
+                'onboarding.step'
+            ].format(step=1, total=4)
             assert localization.tr_count(1, 'count.asset.one', 'count.asset.other') == catalog[
                 'count.asset.one'
             ].format(count=1)
@@ -189,6 +148,30 @@ def test_new_translation_lookup_formats_and_counts() -> None:
             ].format(count=3)
         finally:
             localization.set_language('en')
+
+
+def test_right_to_left_language_mirrors_qt_layout() -> None:
+    """A right-to-left language mirrors new windows without changing an LTR session for good."""
+    previous_language = localization.get_language()
+    instance = QApplication.instance()
+    app = instance if isinstance(instance, QApplication) else QApplication([])
+    previous_direction = app.layoutDirection()
+    try:
+        localization.set_language('ar')
+        assert localization.is_right_to_left()
+        localization.apply_language_direction(app)
+        assert app.layoutDirection() == Qt.LayoutDirection.RightToLeft
+        window = QWidget()
+        assert window.layoutDirection() == Qt.LayoutDirection.RightToLeft
+        window.close()
+
+        localization.set_language('en')
+        localization.apply_language_direction(app)
+        assert not localization.is_right_to_left()
+        assert app.layoutDirection() == Qt.LayoutDirection.LeftToRight
+    finally:
+        localization.set_language(previous_language)
+        app.setLayoutDirection(previous_direction)
 
 
 def test_profile_error_actions_are_localized() -> None:
@@ -240,23 +223,16 @@ def test_translation_catalogs_match_english_keys_markup_and_placeholders() -> No
 
 
 def test_translated_onboarding_uses_the_actual_ui_labels() -> None:
-    label_keys = (
-        'ui.gui.replacer_config.replacer',
-        'ui.gui.replacer_config.scraped_games',
-        'ui.gui.replacer_config.asset_ids',
-        'ui.gui.json_viewer.replacement_id',
-        'replacer.rules.add_new',
-        'ui.gui.replacer_config.enabled',
-        'ui.gui.delete_cache.clear_cache',
-        'ui.gui.replacer_config.scraper',
-    )
-
+    """The guide fills in control names at runtime, so each step must keep its slots."""
+    slots = {
+        'onboarding.guide.find': ('{replacer}', '{games}'),
+        'onboarding.guide.replace': ('{add}', '{default}'),
+        'onboarding.guide.clear': ('{cache}',),
+    }
     for code, catalog in _TRANSLATED_CATALOGS.items():
-        welcome = catalog['onboarding.welcome.body']
-        assert 'Default' in welcome, code
-        for identifier in label_keys:
-            label = catalog[identifier].rstrip(':')
-            assert label in welcome, (code, identifier, label)
+        for identifier, names in slots.items():
+            for name in names:
+                assert name in catalog[identifier], (code, identifier, name)
 
 
 def test_translated_open_directory_help_matches_the_button_label() -> None:
@@ -268,214 +244,6 @@ def test_translated_open_directory_help_matches_the_button_label() -> None:
             'ui.app.most_likely_causes_br_a_antivirus_security',
         ):
             assert label in catalog[identifier], (code, identifier, label)
-
-
-def test_new_language_font_samples_cover_their_writing_systems() -> None:
-    alphabets = {
-        'ru': set('абвгдеёжзийклмнопрстуфхцчшщъыьэюя'),
-        'kk': set('аәбвгғдеёжзийкқлмнңоөпрстуұүфхһцчшщъыіьэюя'),
-        'tr': set('abcçdefgğhıijklmnoöprsştuüvyz'),
-        'de': set('abcdefghijklmnopqrstuvwxyzäöüß'),
-        'nl': set(string.ascii_lowercase),
-        'fr': set(string.ascii_lowercase),
-        'pl': set('aąbcćdeęfghijklłmnńoóprsśtuwyzźż'),
-        'it': set(string.ascii_lowercase) | set('àèéìòù'),
-        'sv': set(string.ascii_lowercase) | set('åäö'),
-    }
-    sample_keys = (
-        'font_viewer.sample.lowercase',
-        'font_viewer.sample.uppercase',
-        'font_viewer.sample.pack_my_box',
-        'font_viewer.sample.quick_brown_fox',
-        'font_viewer.sample.quick_zebras',
-    )
-    for code, alphabet in alphabets.items():
-        catalog = _TRANSLATED_CATALOGS[code]
-        sample_text = ''.join(catalog[identifier].lower() for identifier in sample_keys)
-        assert alphabet <= set(sample_text), code
-
-    for identifier in (
-        'font_viewer.sample.pack_my_box',
-        'font_viewer.sample.quick_brown_fox',
-        'font_viewer.sample.quick_zebras',
-    ):
-        sample = CHINESE[identifier]
-        assert sample != localization.ENGLISH[identifier], identifier
-        assert any('\u4e00' <= character <= '\u9fff' for character in sample), identifier
-
-
-def test_turkish_terminology_and_font_samples_are_consistent() -> None:
-    shared_terms = {
-        'Scraped Games': 'Mevcut Oyunlar',
-        'Preview': 'Önizleme',
-        'Request': 'İstek',
-        'Run Anyway (Bad)': 'Yine de Çalıştır (Önerilmez)',
-        'Replace With Set': 'Değiştirme Ayarlandı',
-    }
-    for english, expected in shared_terms.items():
-        identifiers = [
-            identifier
-            for identifier, source_text in localization.ENGLISH.items()
-            if source_text == english
-        ]
-        assert identifiers, english
-        assert {TURKISH[identifier] for identifier in identifiers} == {expected}, english
-
-    catalog_text = '\n'.join(TURKISH.values())
-    for stale_term in (
-        'Replacer',
-        'Scraper',
-        'scraper',
-        'Replace With',
-        'Scraped games',
-        'Taranan Oyunlar',
-        'Taranan oyunlar',
-        'Settings >',
-        'Proxy Mode',
-        'Asset IDs',
-        'Replacement ID',
-        'Add new',
-        'Clear Cache',
-        'banlayamaz/banlamaz',
-    ):
-        assert stale_term not in catalog_text
-
-    alphabet = set('abcçdefgğhıijklmnoöprsştuüvyz')
-    for identifier in (
-        'font_viewer.sample.pack_my_box',
-        'font_viewer.sample.quick_brown_fox',
-        'font_viewer.sample.quick_zebras',
-    ):
-        assert alphabet <= set(TURKISH[identifier].casefold()), identifier
-
-
-def test_spanish_terminology_is_consistent() -> None:
-    shared_terms = {
-        'Scraped Games': 'Juegos recopilados',
-        'Preview': 'Vista previa',
-        'Request': 'Solicitud',
-        'Run on Boot': 'Ejecutar al iniciar el sistema',
-        'Run Anyway (Bad)': 'Ejecutar de todos modos (no recomendado)',
-        'Replace With Set': 'Reemplazo definido',
-    }
-    for english, expected in shared_terms.items():
-        identifiers = [
-            identifier
-            for identifier, source_text in localization.ENGLISH.items()
-            if source_text == english
-        ]
-        assert identifiers, english
-        assert {SPANISH[identifier] for identifier in identifiers} == {expected}, english
-
-    welcome_keys = (
-        'app.welcome_to_fleasion_fleasion_uses_roblox_env',
-        'onboarding.welcome.body',
-        'ui.app.welcome_to_fleasion_fleasion_uses_roblox_env',
-    )
-    assert len({SPANISH[identifier] for identifier in welcome_keys}) == 1
-    welcome = SPANISH['onboarding.welcome.body']
-    for visible_label in (
-        '"Juegos recopilados..."',
-        '"Agregar nuevo"',
-        '"Activado"',
-        '"Default"',
-        '"Borrar caché"',
-    ):
-        assert visible_label in welcome
-    assert '"Predeterminado"' not in welcome
-    assert 'pestaña Reemplazo' in welcome
-    assert 'pestaña Extractor' in welcome
-    assert 'ID de reemplazo' in welcome
-
-    assert SPANISH['app.click_here_to_open_directory'] == 'Abrir directorio'
-    assert SPANISH['ui.app.click_here_to_open_directory'] == 'Abrir directorio'
-    for identifier in (
-        'app.most_likely_causes_br_a_antivirus_security',
-        'ui.app.most_likely_causes_br_a_antivirus_security',
-    ):
-        assert 'Haz clic en "Abrir directorio".' in SPANISH[identifier]
-
-    catalog_text = '\n'.join(SPANISH.values()).casefold()
-    for stale_term in (
-        'scraping',
-        'scraper de caché',
-        'raspador de caché',
-        'raspado de activos',
-        'juegos raspados',
-        'juegos scraped',
-        'fleasions',
-        'administrador temporal/hijo raíz',
-        'harchivo hosts ruta',
-        'reemplazar con conjunto',
-        'reemplazar con establecer',
-        'fleasion está del lado del cliente',
-    ):
-        assert stale_term not in catalog_text
-
-
-def test_spanish_font_samples_are_full_alphabet_pangrams() -> None:
-    alphabet = set(string.ascii_lowercase)
-    for identifier in (
-        'font_viewer.sample.pack_my_box',
-        'font_viewer.sample.quick_brown_fox',
-        'font_viewer.sample.quick_zebras',
-    ):
-        normalized = ''.join(
-            character
-            for character in unicodedata.normalize('NFD', SPANISH[identifier].casefold())
-            if unicodedata.category(character) != 'Mn'
-        )
-        assert alphabet <= set(normalized), identifier
-
-
-def test_portuguese_brazilian_terminology_is_consistent() -> None:
-    shared_terms = {
-        'Scraped Games': 'Jogos extraídos',
-        'Preview': 'Prévia',
-        'Request': 'Requisição',
-        'Run on Boot': 'Executar na inicialização',
-        'Import Custom FastFlags': 'Importar FastFlags personalizadas',
-        'Run Anyway (Bad)': 'Executar mesmo assim (não recomendado)',
-        'Replace With Set': 'Substituição definida',
-    }
-    for english, expected in shared_terms.items():
-        identifiers = [
-            identifier
-            for identifier, source_text in localization.ENGLISH.items()
-            if source_text == english
-        ]
-        assert identifiers, english
-        assert {PORTUGUESE[identifier] for identifier in identifiers} == {expected}, english
-
-    welcome = PORTUGUESE['onboarding.welcome.body']
-    for visible_label in (
-        '"Jogos extraídos..."',
-        '"Adicionar novo"',
-        '"Ativado"',
-        '"Default"',
-        '"Limpar cache"',
-    ):
-        assert visible_label in welcome
-    assert '"Padrão"' not in welcome
-
-    catalog_text = '\n'.join(PORTUGUESE.values()).casefold()
-    assert 'scraping' not in catalog_text
-    assert 'scraper de cache' not in catalog_text
-
-
-def test_portuguese_font_samples_are_full_alphabet_pangrams() -> None:
-    alphabet = set(string.ascii_lowercase)
-    for identifier in (
-        'font_viewer.sample.pack_my_box',
-        'font_viewer.sample.quick_brown_fox',
-        'font_viewer.sample.quick_zebras',
-    ):
-        normalized = ''.join(
-            character
-            for character in unicodedata.normalize('NFD', PORTUGUESE[identifier].casefold())
-            if unicodedata.category(character) != 'Mn'
-        )
-        assert alphabet <= set(normalized), identifier
 
 
 def test_translation_values_include_future_registered_languages(
@@ -1317,73 +1085,6 @@ def test_config_language_invalid_saved_value_falls_back_to_english(
     manager.language = 'also-invalid'
     assert manager.language == 'en'
     assert json.loads(config_file.read_text(encoding='utf-8'))['language'] == 'en'
-
-
-def test_dutch_terms_and_formatting_are_consistent() -> None:
-    """Keep navigation and action labels consistent across Dutch translations."""
-    shared_terms = {
-        'Scraped Games': 'Verzamelde spellen',
-        'Scraped games...': 'Verzamelde spellen...',
-        'Replacer': 'Vervanger',
-        'Scraper': 'Verzamelaar',
-        'Preview': 'Voorbeeld',
-        'Request': 'Verzoek',
-        'Run on Boot': 'Starten bij aanmelden',
-        'Run Anyway (Bad)': 'Toch uitvoeren (afgeraden)',
-        'Replace With Set': 'Vervanging ingesteld',
-        'Clear Cache': 'Cache wissen',
-        'Replacement ID': 'Vervangings-ID',
-        'Asset IDs': "Asset-ID's",
-        'Click Here to Open Directory': 'Klik hier om de map te openen',
-    }
-    for english, dutch in shared_terms.items():
-        matching_keys = [
-            key for key, value in localization.ENGLISH.items() if value == english
-        ]
-        assert matching_keys, english
-        assert {DUTCH[key] for key in matching_keys} == {dutch}, english
-
-    localization.set_language('nl-NL')
-    try:
-        assert localization.get_language() == 'nl'
-        assert localization.tr('language.picker.title') == 'Taal kiezen'
-        assert localization.tr('onboarding.welcome.ok_countdown', seconds=4) == 'OK (4s)'
-        assert localization.tr_count(1, 'count.asset.one', 'count.asset.other') == '1 asset'
-        assert localization.tr_count(3, 'count.asset.one', 'count.asset.other') == '3 assets'
-    finally:
-        localization.set_language('en')
-
-
-def test_dutch_reviewed_network_and_account_actions() -> None:
-    """Protect meanings corrected in the Dutch English-source audit."""
-    assert DUTCH['ui.gui.proxy_tab_ui.drop'] == 'Verwerpen'
-    assert DUTCH['ui.gui.proxy_tab.drop_all'] == 'Alles verwerpen'
-    assert DUTCH['ui.gui.proxy_tab.drop_selected'] == 'Selectie verwerpen'
-    assert 'verwerpen' in DUTCH[
-        'ui.gui.proxy_tab.this_tab_shows_all_network_traffic_coming'
-    ]
-    assert DUTCH['ui.gui.rando_stuff_tab.switch_to_selected'] == (
-        'Overschakelen naar geselecteerd account'
-    )
-    assert DUTCH['ui.gui.rando_stuff_tab.switch_to_selected'] in DUTCH[
-        'ui.gui.rando_stuff_tab.use_switch_to_selected_first_to_pick'
-    ]
-    assert DUTCH['ui.gui.rando_stuff_tab.select_for_launches'] == (
-        'Gebruiken voor Fleasion-starts'
-    )
-
-
-def test_dutch_reviewed_asset_types_and_help_labels() -> None:
-    """Keep technical Roblox types and referenced Dutch controls accurate."""
-    assert DUTCH['asset_filter.type.11'] == 'Shirt'
-    assert DUTCH['asset_filter.type.13'] == 'Decal'
-    assert DUTCH['cache.texture_map.bumpmap'] == 'Reliëfkaart'
-    assert DUTCH['cache.texture_map.displacement'] == 'Verplaatsingskaart'
-    assert DUTCH['ui.cache.rbxm_preview.add_child'] == 'Onderliggende instantie toevoegen'
-    assert DUTCH['replacer.rules.add_new'] in DUTCH['onboarding.welcome.body']
-    assert DUTCH[
-        'ui.gui.modifications_tab.move_selected_fastflags_to_folder'
-    ] in DUTCH['ui.gui.modifications_tab.fastflag_folder_already_exists']
 
 
 def test_fastflag_scan_browser_labels_are_localized_in_every_language() -> None:

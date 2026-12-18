@@ -40,7 +40,6 @@ from fleasion.app.dialogs.proxy import (
 from fleasion.app.dialogs.startup import (
     complete_first_time_setup,
     prepare_env_proxy_migration,
-    prompt_first_time_language,
     prompt_reset_unreadable_settings,
     should_sync_autostart_on_launch,
     show_desktop_integration_failure,
@@ -91,6 +90,7 @@ from fleasion.app.tray import SystemTray
 from fleasion.config import ConfigFolderWatcher, ConfigManager
 from fleasion.config.manager import SettingsLoadError
 from fleasion.config.types import ProxyDebugMode, ProxyMode, UpstreamMode
+from fleasion.gui.theme import ThemeManager
 from fleasion.localization import apply_language_direction, set_language, tr
 from fleasion.modifications import ModificationManager
 from fleasion.prejsons import download_prejsons
@@ -112,6 +112,7 @@ from fleasion.utils.qt.diagnostics import install_qt_message_logging
 from fleasion.utils.windows.microprofiler import start_microprofiler
 from fleasion.widgets.style import ButtonOrderStyle
 lazy from fleasion.app.dialogs.macos_rosemary_notice import show_macos_rosemary_notice
+lazy from fleasion.app.dialogs.onboarding import prompt_first_time_setup
 lazy from fleasion.app.macos_menu_bridge import MacOSMenuBridge
 lazy from fleasion.gui.macos_rosemary_updates import start_rosemary_update_check
 lazy from fleasion.modifications.macos_bootstrapper_bridge import MacBootstrapperBridge
@@ -388,16 +389,27 @@ def run_application() -> None:
     config_manager = _load_config_manager_with_reset_prompt(suppress_dashboard=suppress_dashboard)
     set_language(config_manager.language)
     apply_language_direction(app)
-    if not suppress_dashboard and not config_manager.first_time_setup_complete:
-        prompt_first_time_language(config_manager)
+    ThemeManager.apply_from_config(config_manager)
     if sys.platform.startswith('linux'):
         restore_legacy_blur()
-        platform_linux.set_linux_client_preference(config_manager.linux_client)
         platform_linux.set_rosemary_paths(
             config_manager.rosemary_app_path,
             config_manager.rosemary_binary_path,
             config_manager.rosemary_prefix_path,
         )
+
+    # First run: the theme is already applied, so setup opens in Glass. Exiting
+    # setup quits before any background service starts
+    startup_options = None
+    if not suppress_dashboard and not config_manager.first_time_setup_complete:
+        startup_options = prompt_first_time_setup(app, config_manager)
+        if startup_options is None:
+            return
+
+    # Setup may have just chosen the Linux client, so apply it only now
+    if sys.platform.startswith('linux'):
+        platform_linux.set_linux_client_preference(config_manager.linux_client)
+
     env_proxy_migration_pending = prepare_env_proxy_migration(config_manager)
     if sys.platform == 'darwin':
 
@@ -913,9 +925,8 @@ def run_application() -> None:
     QTimer.singleShot(250, _refresh_managed_read_only_guard)
     QTimer.singleShot(1500, _refresh_managed_read_only_guard)
 
-    # Show first-time setup guide if this is the first run
-    if not suppress_dashboard and not config_manager.first_time_setup_complete:
-        complete_first_time_setup(config_manager, tray)
+    if startup_options is not None:
+        complete_first_time_setup(config_manager, tray, startup_options)
         tray.show_replacer_config()
     elif not suppress_dashboard and config_manager.open_dashboard_on_launch:
         # Open dashboard on launch if enabled (suppressed when started by autostart task)
