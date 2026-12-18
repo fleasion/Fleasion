@@ -289,9 +289,9 @@ def test_installed_builds_too_old_to_join_are_marked(
     section._apply_live(_LIVE)  # pyright: ignore[reportPrivateUsage]
 
     table = section._table  # pyright: ignore[reportPrivateUsage]
-    assert _column(table, 0) == ['0.747.0.7471481', '0.746.0.7461267', '']
+    assert _column(table, 0) == ['0.747.0.7471481', '', '0.746.0.7461267']
     outdated = tr('modifications.versions.status.outdated')
-    assert _column(table, 4) == [outdated, tr('modifications.versions.status.too_old'), outdated]
+    assert _column(table, 4) == [outdated, outdated, tr('modifications.versions.status.too_old')]
 
 
 def test_a_pinned_build_too_old_to_join_warns(
@@ -441,6 +441,31 @@ def test_clicking_a_column_sorts_the_installed_builds(
     # A refresh keeps the chosen order
     section._apply_installed(_sortable_builds(tmp_path))  # pyright: ignore[reportPrivateUsage]
     assert order() == 'cba'
+
+
+def test_installed_builds_start_sorted_by_status_with_live_first(
+    section: RobloxVersionSection, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def pinned(_section: RobloxVersionSection) -> str:
+        return _JOINABLE
+
+    monkeypatch.setattr(RobloxVersionSection, '_pinned', pinned)
+    builds = [
+        (_TOO_OLD, VersionSource.FLEASION, '0.746.0.1'),
+        (_DELETED, VersionSource.ROBLOX, '0.750.0.1'),
+        (_JOINABLE, VersionSource.FLEASION, '0.747.0.1'),
+        (_LIVE.version_hash, VersionSource.ROBLOX, _LIVE.version),
+    ]
+    section._apply_installed(  # pyright: ignore[reportPrivateUsage]
+        [InstalledVersion(name, tmp_path / name, source, text) for name, source, text in builds]
+    )
+    section._apply_live(_LIVE)  # pyright: ignore[reportPrivateUsage]
+
+    table = section._table  # pyright: ignore[reportPrivateUsage]
+    assert _column(table, 2) == [_LIVE.version_hash, _JOINABLE, _DELETED, _TOO_OLD]
+
+    table.sortByColumn(4, Qt.SortOrder.DescendingOrder)
+    assert _column(table, 2) == [_TOO_OLD, _DELETED, _JOINABLE, _LIVE.version_hash]
 
 
 def test_the_selected_build_survives_sorting_and_refreshing(

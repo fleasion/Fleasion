@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import contextlib
 import threading
+from enum import IntEnum
 from typing import TYPE_CHECKING, Final, cast
 
 from PySide6.QtCore import QSignalBlocker, Qt, Signal
@@ -63,7 +64,7 @@ from fleasion.modifications.roblox_versions import (
 from fleasion.utils import is_roblox_running, launch_as_standard_user, log_buffer, open_folder
 from fleasion.utils.threading import run_in_thread
 from fleasion.widgets.no_wheel import DropdownComboBox
-from fleasion.widgets.table_items import TupleSortItem
+from fleasion.widgets.table_items import NumericSortItem, TupleSortItem
 from fleasion.widgets.text import style_text
 lazy from fleasion.cache.preview.content import format_size
 
@@ -80,9 +81,28 @@ _COLUMN_DOWNLOADED: Final = 1
 _COLUMN_BUILD: Final = 2
 _COLUMN_SOURCE: Final = 3
 _COLUMN_STATUS: Final = 4
-_UNSORTED: Final = -1
 _PATH_ROLE: Final = int(Qt.ItemDataRole.UserRole) + 1
 _PROGRESS_STEPS: Final = 1000
+
+
+class _Status(IntEnum):
+    """A build's status, in the order the list sorts them whatever the language."""
+
+    LIVE = 0
+    PINNED = 1
+    OUTDATED = 2
+    TOO_OLD = 3
+    UNKNOWN = 4
+
+
+def _status_label(status: _Status) -> str:
+    return {
+        _Status.LIVE: tr('modifications.versions.status.live'),
+        _Status.PINNED: tr('modifications.versions.status.pinned'),
+        _Status.OUTDATED: tr('modifications.versions.status.outdated'),
+        _Status.TOO_OLD: tr('modifications.versions.status.too_old'),
+        _Status.UNKNOWN: tr('modifications.versions.status.unknown'),
+    }[status]
 
 
 def _source_label(source: VersionSource) -> str:
@@ -264,8 +284,7 @@ class RobloxVersionSection(QWidget):
         header.setSectionResizeMode(_COLUMN_BUILD, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(_COLUMN_SOURCE, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(_COLUMN_STATUS, QHeaderView.ResizeMode.ResizeToContents)
-        # Fleasion's own builds come first until a column is clicked
-        header.setSortIndicator(_UNSORTED, Qt.SortOrder.AscendingOrder)
+        header.setSortIndicator(_COLUMN_STATUS, Qt.SortOrder.AscendingOrder)
         self._table.setSortingEnabled(True)
         self._table.itemSelectionChanged.connect(self._update_row_buttons)
         layout.addWidget(self._table)
@@ -466,16 +485,16 @@ class RobloxVersionSection(QWidget):
             style_text(self._pinned_label, tone='success' if self._pin_enabled() else None)
         self._launch_button.setEnabled(bool(pinned) and managed_player_exe(pinned) is not None)
 
-    def _status_of(self, item: InstalledVersion) -> str:
+    def _status_of(self, item: InstalledVersion) -> _Status:
         if item.managed and item.version_hash == self._pinned():
-            return tr('modifications.versions.status.pinned')
+            return _Status.PINNED
         if self._live is not None:
             if item.version_hash == self._live.version_hash:
-                return tr('modifications.versions.status.live')
+                return _Status.LIVE
             if self._is_too_old(item.version_hash):
-                return tr('modifications.versions.status.too_old')
-            return tr('modifications.versions.status.outdated')
-        return tr('modifications.versions.status.unknown')
+                return _Status.TOO_OLD
+            return _Status.OUTDATED
+        return _Status.UNKNOWN
 
     def _populate_installed(self) -> None:
         selected = self._selected()
@@ -484,12 +503,13 @@ class RobloxVersionSection(QWidget):
         self._table.setRowCount(len(self._installed))
         for row, item in enumerate(self._installed):
             version = self._version_of(item.version_hash)
+            status = self._status_of(item)
             cells = (
                 TupleSortItem(version_sort_key(version), version),
                 QTableWidgetItem(_downloaded_text(item)),
                 QTableWidgetItem(item.version_hash),
                 QTableWidgetItem(_source_label(item.source)),
-                QTableWidgetItem(self._status_of(item)),
+                NumericSortItem(status, _status_label(status)),
             )
             for column, cell in enumerate(cells):
                 cell.setData(_PATH_ROLE, str(item.path))
