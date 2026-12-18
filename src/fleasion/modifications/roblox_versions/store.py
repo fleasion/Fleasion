@@ -226,7 +226,12 @@ def remove_managed_version(version_hash: str, *, root: Path = ROBLOX_VERSIONS_DI
     if not directory.is_dir():
         msg = f'{canonical} is not installed'
         raise ValueError(msg)
+    doomed = root / f'.{canonical}.removed'
+    shutil.rmtree(doomed, ignore_errors=True)
+    # While Roblox runs from the folder this fails outright, where deleting it
+    # file by file would stop halfway and leave a broken build that looks installed
+    directory.rename(doomed)
     unregister_for_modifications(directory)
-    shutil.rmtree(directory)
+    shutil.rmtree(doomed, ignore_errors=True)
     log_buffer.log('Versions', f'Removed Roblox {canonical} from {directory}')
     return directory

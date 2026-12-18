@@ -26,11 +26,9 @@ from fleasion.utils.net.http import http_open
 from fleasion.utils.paths import ROBLOX_VERSIONS_DIR
 
 from .deployment import (
-    DEFAULT_CHANNEL,
     DeploymentClient,
     DeploymentError,
     Package,
-    normalise_channel,
     normalise_version_hash,
 )
 
@@ -234,7 +232,6 @@ class _InstallJob:
     """One install's build, staging folder and controls."""
 
     version_hash: str
-    channel: str
     version: str
     staging: Path
     progress: ProgressCallback | None
@@ -324,11 +321,9 @@ class VersionInstaller:
         self,
         version_hash: str,
         *,
-        channel: str = DEFAULT_CHANNEL,
         version: str = '',
         progress: ProgressCallback | None = None,
         cancel: threading.Event | None = None,
-        reinstall: bool = False,
     ) -> Path:
         """Install a build and return its folder.
 
@@ -336,16 +331,12 @@ class VersionInstaller:
         ----------
         version_hash
             The build's ``version-<hash>``, with or without the prefix.
-        channel
-            The channel whose setup folder serves the build.
         version
             The build's dotted file version, if known, to record beside it.
         progress
             Called from worker threads as the install advances.
         cancel
             Set to stop the install; it then raises `InstallCancelledError`.
-        reinstall
-            Replace a build that is already installed.
 
         Raises
         ------
@@ -356,12 +347,11 @@ class VersionInstaller:
             folder could not be written.
         """
         target = self.version_dir(version_hash)
-        if not reinstall and self.is_installed(target.name):
+        if self.is_installed(target.name):
             return target
 
         job = _InstallJob(
             version_hash=target.name,
-            channel=normalise_channel(channel) or DEFAULT_CHANNEL,
             version=version,
             staging=self._root / f'.{target.name}.partial',
             progress=progress,
@@ -387,7 +377,7 @@ class VersionInstaller:
     def _wanted_packages(self, job: _InstallJob) -> list[Package]:
         """The build's packages that extract into it, after checking it is a Player build."""
         try:
-            packages = self._client.package_manifest(job.version_hash, job.channel)
+            packages = self._client.package_manifest(job.version_hash)
         except DeploymentError as exc:
             raise InstallError(str(exc)) from exc
         if not any(package.name == _REQUIRED_PACKAGE for package in packages):
@@ -413,7 +403,6 @@ class VersionInstaller:
         metadata = {
             'version_hash': job.version_hash,
             'version': job.version,
-            'channel': job.channel,
             'installed_at': datetime.now(UTC).isoformat(timespec='seconds'),
         }
         (job.staging / METADATA_FILENAME).write_text(json.dumps(metadata, indent=2) + '\n', 'utf-8')
@@ -452,7 +441,7 @@ class VersionInstaller:
     ) -> None:
         destination = downloads / package.name
         errors: list[str] = []
-        for url in self._client.package_urls(job.version_hash, package.name, job.channel):
+        for url in self._client.package_urls(job.version_hash, package.name):
             transfer = _Transfer(counter)
             try:
                 self._stream(url, destination, transfer, job.cancel)

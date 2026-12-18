@@ -1,9 +1,12 @@
-"""The Roblox Version section's channel box offers public channels and takes typed names."""
+"""The Roblox Version section offers the channels that are public, and takes typed names."""
 
 from __future__ import annotations
 
+import json
 import os
-from typing import TYPE_CHECKING
+from dataclasses import dataclass, field
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, cast
 
 import pytest
 
@@ -14,52 +17,147 @@ from PySide6.QtGui import QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
+from fleasion.gui import roblox_version_section
+from fleasion.gui.collapsible_section import CollapsibleSection
 from fleasion.gui.roblox_version_section import RobloxVersionSection
 from fleasion.localization import tr
-from fleasion.modifications.roblox_versions import (
-    PUBLIC_CHANNELS,
-    ClientVersion,
-    DeploymentClient,
-    normalise_channel,
-)
+from fleasion.modifications.roblox_versions import channels
 
 if TYPE_CHECKING:
+    import http.client
     from collections.abc import Generator
+    from pathlib import Path
+
+_PATH = '/v2/client-version/WindowsPlayer/channel/'
+_DAY = 24 * 60 * 60
 
 
-class _FakeClient(DeploymentClient):
-    """Answer every channel, and record the ones that were looked up."""
+class _FakeConnection:
+    """Answer each channel with a status, private unless listed."""
 
-    def __init__(self) -> None:
-        super().__init__()
-        self.looked_up: list[str] = []
+    def __init__(self, statuses: dict[str, int]) -> None:
+        self.statuses = statuses
+        self.checked: list[str] = []
+        self.closed = False
 
-    def client_version(self, channel: str = 'LIVE') -> ClientVersion:
-        self.looked_up.append(channel)
-        return ClientVersion(channel, '0.751.0.7511591', 'version-0123456789abcdef')
+    def request(self, _method: str, url: str, *, headers: dict[str, str]) -> None:
+        assert headers == {'X-Fleasion-Bypass-Custom-FFlags': '1'}
+        self.checked.append(url.removeprefix(_PATH))
+
+    def getresponse(self) -> SimpleNamespace:
+        return SimpleNamespace(status=self.statuses.get(self.checked[-1], 401), read=lambda: b'')
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def _refresh(cache: Path, names: bytes | OSError, connection: _FakeConnection) -> list[str] | None:
+    def get(_url: str, _timeout: int, _headers: dict[str, str] | None) -> bytes:
+        if isinstance(names, OSError):
+            raise names
+        return names
+
+    def connect(_host: str, _timeout: int) -> http.client.HTTPSConnection:
+        return cast('http.client.HTTPSConnection', connection)
+
+    return channels.refresh_channels(cache, get=get, connect=connect)
+
+
+def test_a_check_remembers_the_channels_that_are_public_now(tmp_path: Path) -> None:
+    cache = tmp_path / 'cache' / 'channels.json'
+    names = json.dumps(['LIVE', 'production', 'ZNew', 'znew', 'zcanary', 'ZAFlag', '../etc', 7])
+    connection = _FakeConnection({'znew': 200, 'zaflag': 200})
+    assert channels.known_channels(cache) == list(channels.INITIAL_CHANNELS)
+
+    assert _refresh(cache, names.encode(), connection) == ['LIVE', 'zaflag', 'znew']
+
+    assert connection.checked == ['znew', 'zcanary', 'zaflag']
+    assert connection.closed
+    assert channels.known_channels(cache) == ['LIVE', 'zaflag', 'znew']
+
+
+def test_channels_are_checked_at_most_once_a_day(tmp_path: Path) -> None:
+    cache = tmp_path / 'channels.json'
+    _refresh(cache, b'["zaflag"]', _FakeConnection({'zaflag': 200}))
+
+    again = _FakeConnection({})
+    assert _refresh(cache, b'["zaflag"]', again) is None
+    assert again.checked == []
+
+    checked_at = cache.stat().st_mtime - _DAY
+    os.utime(cache, (checked_at, checked_at))
+    # A channel Roblox has since closed is dropped
+    assert _refresh(cache, b'["zaflag"]', again) == ['LIVE']
+
+
+@pytest.mark.parametrize(
+    'names,statuses',
+    [
+        (OSError('offline'), {}),
+        (b'not json', {}),
+        (b'{}', {}),
+        (b'["zaflag", "zcontrol"]', {'zaflag': 200, 'zcontrol': 429}),
+    ],
+    ids=['offline', 'not json', 'not a list', 'rate limited'],
+)
+def test_an_unfinished_check_keeps_the_known_channels(
+    tmp_path: Path, names: bytes | OSError, statuses: dict[str, int]
+) -> None:
+    cache = tmp_path / 'channels.json'
+    cache.write_text('["zbeta"]', 'utf-8')
+    os.utime(cache, (0, 0))
+    connection = _FakeConnection(statuses)
+
+    assert _refresh(cache, names, connection) is None
+
+    assert channels.known_channels(cache) == ['LIVE', 'zbeta']
+    assert connection.closed
+
+
+@dataclass
+class _Calls:
+    looked_up: list[str] = field(default_factory=list[str])
+    refreshes: int = 0
 
 
 @pytest.fixture
-def client() -> _FakeClient:
-    return _FakeClient()
+def calls(monkeypatch: pytest.MonkeyPatch) -> _Calls:
+    """Replace the section's background work with a record of what it asked for."""
+    recorded = _Calls()
 
-
-@pytest.fixture
-def section(
-    client: _FakeClient, monkeypatch: pytest.MonkeyPatch
-) -> Generator[RobloxVersionSection]:
-    app = QApplication.instance() or QApplication([])
-
-    # Look channels up on the calling thread, so each test sees the result at once
     def load_live(_section: RobloxVersionSection, channel: str) -> None:
-        client.client_version(channel)
+        recorded.looked_up.append(channel)
+
+    def load_installed(_section: RobloxVersionSection) -> None:
+        return
+
+    def refresh(_section: RobloxVersionSection) -> None:
+        recorded.refreshes += 1
+
+    def known() -> list[str]:
+        return ['LIVE', 'zaflag', 'zbeta']
 
     monkeypatch.setattr(RobloxVersionSection, '_load_live', load_live)
-    widget = RobloxVersionSection(None, client=client)
+    monkeypatch.setattr(RobloxVersionSection, '_load_installed', load_installed)
+    monkeypatch.setattr(RobloxVersionSection, '_refresh_channels', refresh)
+    monkeypatch.setattr(roblox_version_section, 'known_channels', known)
+    return recorded
+
+
+@pytest.fixture
+def section(calls: _Calls) -> Generator[RobloxVersionSection]:
+    app = QApplication.instance() or QApplication([])
+    widget = RobloxVersionSection(None)
+    assert calls.looked_up == []
     yield widget
     widget.shutdown()
     widget.deleteLater()
     app.processEvents()
+
+
+def _items(widget: RobloxVersionSection) -> list[str]:
+    combo = widget._channel_combo  # pyright: ignore[reportPrivateUsage]
+    return [combo.itemText(index) for index in range(combo.count())]
 
 
 def _type_channel(widget: RobloxVersionSection, name: str) -> None:
@@ -72,67 +170,75 @@ def _type_channel(widget: RobloxVersionSection, name: str) -> None:
     QTest.keyClick(combo, Qt.Key.Key_Return)
 
 
-def test_opening_the_section_lists_channels_without_looking_them_up(
-    section: RobloxVersionSection, client: _FakeClient
+def test_nothing_is_read_until_the_section_is_first_opened(
+    section: RobloxVersionSection, calls: _Calls
 ) -> None:
-    section.show()
+    collapsible = CollapsibleSection('Roblox Version', expanded=False)
+    collapsible.add_widget(section)
+    collapsible.opened.connect(section.on_opened)
+    collapsible.show()
     QApplication.processEvents()
+    assert (calls.looked_up, calls.refreshes) == ([], 0)
+    assert _items(section) == ['LIVE', 'zaflag', 'zbeta']
 
+    for _ in range(3):
+        collapsible.toggle()
+
+    assert (calls.looked_up, calls.refreshes) == (['LIVE'], 1)
+    section.setParent(None)
+
+
+def test_found_channels_replace_the_list_and_keep_what_was_typed(
+    section: RobloxVersionSection, calls: _Calls
+) -> None:
     combo = section._channel_combo  # pyright: ignore[reportPrivateUsage]
-    assert [combo.itemText(index) for index in range(combo.count())] == list(PUBLIC_CHANNELS)
-    assert combo.currentText() == 'LIVE'
-    assert client.looked_up == ['LIVE']
+    combo.setCurrentText('zmi')
 
+    section._apply_channels(['LIVE', 'znew'])  # pyright: ignore[reportPrivateUsage]
 
-def test_public_channels_are_canonical_names() -> None:
-    assert [normalise_channel(channel) for channel in PUBLIC_CHANNELS] == list(PUBLIC_CHANNELS)
+    assert _items(section) == ['LIVE', 'znew']
+    assert combo.currentText() == 'zmi'
+    assert calls.looked_up == []
 
 
 @pytest.mark.parametrize(
-    'typed,channel', [('ZMine', 'zmine'), ('zc', 'zc'), ('zbeta', 'zbeta'), ('ZBETA', 'zbeta')]
+    'typed,channel',
+    [('ZMine', 'zmine'), ('zb', 'zb'), ('zbeta', 'zbeta'), ('ZBETA', 'zbeta')],
 )
 def test_enter_looks_up_a_typed_channel_once(
-    section: RobloxVersionSection, client: _FakeClient, typed: str, channel: str
+    section: RobloxVersionSection, calls: _Calls, typed: str, channel: str
 ) -> None:
-    client.looked_up.clear()
-
     _type_channel(section, typed)
 
-    assert client.looked_up == [channel]
+    assert calls.looked_up == [channel]
 
 
 def test_choosing_a_listed_channel_looks_it_up_once(
-    section: RobloxVersionSection, client: _FakeClient
+    section: RobloxVersionSection, calls: _Calls
 ) -> None:
     combo = section._channel_combo  # pyright: ignore[reportPrivateUsage]
-    client.looked_up.clear()
 
     # Pick the second entry from the open list, as a user does
     combo.showPopup()
     QTest.keyClick(combo.view(), Qt.Key.Key_Down)
     QTest.keyClick(combo.view(), Qt.Key.Key_Return)
 
-    assert combo.currentText() == PUBLIC_CHANNELS[1]
-    assert client.looked_up == [PUBLIC_CHANNELS[1]]
+    assert combo.currentText() == 'zaflag'
+    assert calls.looked_up == ['zaflag']
 
 
-def test_an_invalid_typed_channel_is_reported(
-    section: RobloxVersionSection, client: _FakeClient
-) -> None:
-    client.looked_up.clear()
-
+def test_an_invalid_typed_channel_is_reported(section: RobloxVersionSection, calls: _Calls) -> None:
     _type_channel(section, '../etc')
 
     live_label = section._live_label  # pyright: ignore[reportPrivateUsage]
     assert live_label.text() == tr('modifications.versions.invalid_channel')
-    assert client.looked_up == []
+    assert calls.looked_up == []
 
 
 def test_scrolling_over_the_channel_box_keeps_the_channel(
-    section: RobloxVersionSection, client: _FakeClient
+    section: RobloxVersionSection, calls: _Calls
 ) -> None:
     combo = section._channel_combo  # pyright: ignore[reportPrivateUsage]
-    client.looked_up.clear()
     scroll = QWheelEvent(
         QPointF(5, 5),
         QPointF(5, 5),
@@ -147,4 +253,4 @@ def test_scrolling_over_the_channel_box_keeps_the_channel(
     QApplication.sendEvent(combo, scroll)
 
     assert combo.currentText() == 'LIVE'
-    assert client.looked_up == []
+    assert calls.looked_up == []

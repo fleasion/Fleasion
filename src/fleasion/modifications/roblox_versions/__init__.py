@@ -1,9 +1,8 @@
 """Roblox version management: browse, install and pin Player builds, as bootstrappers do."""
 
+from .channels import known_channels, refresh_channels
 from .deployment import (
     DEFAULT_CHANNEL,
-    PUBLIC_CHANNELS,
-    BinaryType,
     ChannelUnavailableError,
     ClientVersion,
     Deployment,
@@ -36,9 +35,7 @@ from .store import (
 
 __all__ = [
     'DEFAULT_CHANNEL',
-    'PUBLIC_CHANNELS',
     'VERSION_MANAGEMENT_SUPPORTED',
-    'BinaryType',
     'ChannelUnavailableError',
     'ClientVersion',
     'Deployment',
@@ -53,12 +50,14 @@ __all__ = [
     'VersionInstaller',
     'VersionSource',
     'find_installed',
+    'known_channels',
     'list_installed_versions',
     'managed_player_exe',
     'merge_deployments',
     'normalise_channel',
     'normalise_version_hash',
     'pinned_player_exe',
+    'refresh_channels',
     'register_for_modifications',
     'remove_managed_version',
     'unregister_for_modifications',

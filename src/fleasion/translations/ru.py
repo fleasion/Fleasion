@@ -722,7 +722,7 @@ RUSSIAN: dict[str, str] = {
     'modifications.table.value': 'Значение',
     'modifications.versions.browse': 'Обзор версий…',
     'modifications.versions.browser.copy': 'Копировать сборку',
-    'modifications.versions.browser.description': 'Все сборки Roblox Player, выпущенные в публичный канал, от новых к старым. Fleasion скачивает выбранную сборку с серверов Roblox и проверяет каждый файл перед установкой.',
+    'modifications.versions.browser.description': 'Сборки Roblox Player, которые ещё можно скачать, от новых к старым. Fleasion скачивает выбранную сборку с серверов Roblox и проверяет каждый файл перед установкой.',
     'modifications.versions.browser.failed': 'Не удалось загрузить историю выпусков: {error}',
     'modifications.versions.browser.install_pin': 'Установить и закрепить',
     'modifications.versions.browser.invalid_hash': 'Сборка — это «version-» и 16 шестнадцатеричных символов.',

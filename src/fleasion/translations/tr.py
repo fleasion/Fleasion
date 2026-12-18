@@ -722,7 +722,7 @@ TURKISH: dict[str, str] = {
     'modifications.table.value': 'Değer',
     'modifications.versions.browse': 'Sürümlere Gözat…',
     'modifications.versions.browser.copy': 'Derlemeyi Kopyala',
-    'modifications.versions.browser.description': 'Herkese açık kanala yayımlanan tüm Roblox Player derlemeleri, en yeniden eskiye. Fleasion seçtiğiniz derlemeyi Roblox’un kendi sunucularından indirir ve yüklemeden önce her dosyayı denetler.',
+    'modifications.versions.browser.description': 'Hâlâ indirilebilen Roblox Player derlemeleri, en yeniden eskiye. Fleasion seçtiğiniz derlemeyi Roblox’un kendi sunucularından indirir ve yüklemeden önce her dosyayı denetler.',
     'modifications.versions.browser.failed': 'Yayımlama geçmişi yüklenemedi: {error}',
     'modifications.versions.browser.install_pin': 'Yükle ve Sabitle',
     'modifications.versions.browser.invalid_hash': 'Bir derleme, “version-” ve ardından gelen 16 onaltılık karakterdir.',

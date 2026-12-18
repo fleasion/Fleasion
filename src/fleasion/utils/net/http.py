@@ -264,6 +264,14 @@ def http_open(
     return _open_verified(_request(url, request_headers), url, timeout)
 
 
+def https_connection(host: str, timeout: int = 15) -> http.client.HTTPSConnection:
+    """Create a verified connection that can carry many requests to one host.
+
+    It connects on the first request. The caller closes it.
+    """
+    return _IPv4FirstHTTPSConnection(host, timeout=timeout, context=ssl.create_default_context())
+
+
 def http_head_status(url: str, timeout: int = 15, headers: dict[str, str] | None = None) -> int:
     _validate_http_url(url)
     request_headers = {'User-Agent': _USER_AGENT}

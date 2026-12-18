@@ -1788,14 +1788,14 @@ def relaunch_roblox_with_proxy_env(
     )
 
 
-def _spawn_player_as_desktop_user(args: list[str], cwd: Path) -> int | None:
-    """Start a Player without Fleasion's elevation; return its PID when it is known."""
+def _spawn_player_as_desktop_user(args: list[str], cwd: Path) -> int:
+    """Start a Player without Fleasion's elevation and return its PID."""
     if _is_process_elevated():
-        if not _launch_with_shell_token(args[0], arguments=args[1:]):
+        pid = _start_with_shell_token(args[0], arguments=args[1:])
+        if pid is None:
             msg = 'Could not launch Roblox under the desktop user token'
             raise OSError(msg)
-        # The shell token launch does not report the new process
-        return None
+        return pid
     return int(_spawn_windows_process(args, cwd=cwd).pid)
 
 
@@ -1826,7 +1826,7 @@ def _replace_player(
     except OSError as exc:
         log_buffer.log('Launcher', f'Pinned version launch failed: {exc}')
         return False
-    if bloxstrap_handoff is not None and child_pid is not None:
+    if bloxstrap_handoff is not None:
         try:
             _schedule_bloxstrap_watcher_handoff(bloxstrap_handoff, child_pid, cancel_event)
         except (OSError, RuntimeError, TypeError, ValueError) as exc:
@@ -2725,13 +2725,13 @@ def _open_shell_process_for_launch(
     return shell_process
 
 
-def _launch_with_shell_token(
+def _start_with_shell_token(
     target_str: str,
     prefer_direct_roblox_uri: bool = False,
     *,
     arguments: list[str] | None = None,
-) -> bool:
-    """Launch target with the desktop shell's primary token (non-elevated)."""
+) -> int | None:
+    """Launch target with the desktop shell's primary token (non-elevated); return its PID."""
     user32 = _windll().user32
     kernel32 = _windll().kernel32
     advapi32 = _windll().advapi32
@@ -2768,7 +2768,7 @@ def _launch_with_shell_token(
 
     shell_process = _open_shell_process_for_launch(user32, kernel32)
     if shell_process is None:
-        return False
+        return None
 
     shell_token = ctypes.wintypes.HANDLE()
     primary_token = ctypes.wintypes.HANDLE()
@@ -2778,7 +2778,7 @@ def _launch_with_shell_token(
         if not advapi32.OpenProcessToken(shell_process, open_access, ctypes.byref(shell_token)):
             err = kernel32.GetLastError()
             log_buffer.log('Launcher', f'OpenProcessToken(shell) failed: WinError {err}')
-            return False
+            return None
 
         dup_access = (
             _TOKEN_ASSIGN_PRIMARY
@@ -2797,7 +2797,7 @@ def _launch_with_shell_token(
         ):
             err = kernel32.GetLastError()
             log_buffer.log('Launcher', f'DuplicateTokenEx(shell) failed: WinError {err}')
-            return False
+            return None
 
         cmdline, cwd = _build_launch_command(
             target_str,
@@ -2825,15 +2825,26 @@ def _launch_with_shell_token(
         if not created:
             err = kernel32.GetLastError()
             log_buffer.log('Launcher', f'CreateProcessWithTokenW failed: WinError {err}')
-            return False
+            return None
 
-        return True
+        return int(proc_info.dwProcessId)
     finally:
         _close_handle(proc_info.hThread)
         _close_handle(proc_info.hProcess)
         _close_handle(primary_token)
         _close_handle(shell_token)
         _close_handle(shell_process)
+
+
+def _launch_with_shell_token(
+    target_str: str,
+    prefer_direct_roblox_uri: bool = False,
+    *,
+    arguments: list[str] | None = None,
+) -> bool:
+    """Launch target with the desktop shell's primary token (non-elevated)."""
+    pid = _start_with_shell_token(target_str, prefer_direct_roblox_uri, arguments=arguments)
+    return pid is not None
 
 
 def _launch_roblox_uri_as_standard_user(target_str: str) -> bool:

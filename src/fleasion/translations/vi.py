@@ -722,7 +722,7 @@ VIETNAMESE: dict[str, str] = {
     'modifications.table.value': 'Giá trị',
     'modifications.versions.browse': 'Duyệt phiên bản…',
     'modifications.versions.browser.copy': 'Sao chép bản dựng',
-    'modifications.versions.browser.description': 'Mọi bản dựng Roblox Player đã phát hành trên kênh công khai, mới nhất trước. Fleasion tải bản bạn chọn từ chính máy chủ của Roblox và kiểm tra từng tệp trước khi cài đặt.',
+    'modifications.versions.browser.description': 'Các bản dựng Roblox Player vẫn còn tải được, mới nhất trước. Fleasion tải bản bạn chọn từ chính máy chủ của Roblox và kiểm tra từng tệp trước khi cài đặt.',
     'modifications.versions.browser.failed': 'Không thể tải lịch sử phát hành: {error}',
     'modifications.versions.browser.install_pin': 'Cài đặt và ghim',
     'modifications.versions.browser.invalid_hash': 'Bản dựng là “version-” theo sau là 16 ký tự thập lục phân.',

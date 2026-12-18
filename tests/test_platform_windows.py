@@ -1715,6 +1715,35 @@ def test_pinned_swap_replaces_a_launcher_player_with_its_launch_link(
     assert swap.launched == [([str(pinned), link], str(pinned.parent))]
 
 
+def test_pinned_swap_under_an_elevated_fleasion_keeps_bloxstrap_rich_presence(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    module = _load_platform_windows(monkeypatch)
+    observed = _touch(tmp_path / 'Bloxstrap' / 'version-live' / 'RobloxPlayerBeta.exe', 3000)
+    pinned = _touch(tmp_path / 'Fleasion' / 'version-pinned' / 'RobloxPlayerBeta.exe', 3000)
+    swap = _PinnedSwap(monkeypatch, module, [_process_info(100, observed, 'roblox-player:1')])
+    plan = object()
+    started: list[tuple[str, list[str] | None]] = []
+    handoffs: list[tuple[object, int]] = []
+
+    def start(target: str, *, arguments: list[str] | None = None) -> int:
+        started.append((target, arguments))
+        return 400
+
+    def hand_over(handoff: object, pid: int, _cancel: object) -> None:
+        handoffs.append((handoff, pid))
+
+    monkeypatch.setattr(module.raw, '_is_process_elevated', _returns(True))
+    monkeypatch.setattr(module.raw, '_capture_bloxstrap_watcher_handoff', _returns(plan))
+    monkeypatch.setattr(module.raw, '_start_with_shell_token', start)
+    monkeypatch.setattr(module.raw, '_schedule_bloxstrap_watcher_handoff', hand_over)
+
+    assert module.relaunch_roblox_with_pinned_player(pinned)
+    assert started == [(str(pinned), ['roblox-player:1'])]
+    assert swap.launched == []
+    assert handoffs == [(plan, 400)]
+
+
 @pytest.mark.parametrize('player', ['pinned', 'store'])
 def test_pinned_swap_leaves_a_pinned_or_store_player_running(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, player: str

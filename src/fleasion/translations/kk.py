@@ -722,7 +722,7 @@ KAZAKH: dict[str, str] = {
     'modifications.table.value': 'Мәні',
     'modifications.versions.browse': 'Нұсқаларды шолу…',
     'modifications.versions.browser.copy': 'Жинақты көшіру',
-    'modifications.versions.browser.description': 'Ашық арнаға шығарылған барлық Roblox Player жинақтары, ең жаңасы бірінші. Fleasion таңдалған жинақты Roblox серверлерінен жүктеп, орнатпас бұрын әр файлды тексереді.',
+    'modifications.versions.browser.description': 'Әлі де жүктеуге болатын Roblox Player жинақтары, ең жаңасы бірінші. Fleasion таңдалған жинақты Roblox серверлерінен жүктеп, орнатпас бұрын әр файлды тексереді.',
     'modifications.versions.browser.failed': 'Шығарылым тарихын жүктеу мүмкін болмады: {error}',
     'modifications.versions.browser.install_pin': 'Орнату және бекіту',
     'modifications.versions.browser.invalid_hash': 'Жинақ — «version-» және 16 он алтылық таңба.',

@@ -724,7 +724,7 @@ ARABIC: dict[str, str] = {
     'modifications.table.value': 'القيمة',
     'modifications.versions.browse': 'استعراض الإصدارات…',
     'modifications.versions.browser.copy': 'نسخ المعرّف',
-    'modifications.versions.browser.description': 'جميع إصدارات Roblox Player المنشورة على القناة العامة، الأحدث أولًا. ينزّل Fleasion الإصدار الذي تختاره من خوادم Roblox نفسها ويتحقق من كل ملف قبل تثبيته.',
+    'modifications.versions.browser.description': 'إصدارات Roblox Player التي لا يزال بالإمكان تنزيلها، الأحدث أولًا. ينزّل Fleasion الإصدار الذي تختاره من خوادم Roblox نفسها ويتحقق من كل ملف قبل تثبيته.',
     'modifications.versions.browser.failed': 'تعذّر تحميل سجل النشر: {error}',
     'modifications.versions.browser.install_pin': 'تثبيت وتثبيت كإصدار مفضل',
     'modifications.versions.browser.invalid_hash': 'معرّف الإصدار هو "version-" متبوعًا بـ 16 حرفًا ست عشريًا.',

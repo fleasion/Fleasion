@@ -17,7 +17,6 @@ import pytest
 
 from fleasion.modifications.roblox_versions import deployment, installer, store
 from fleasion.modifications.roblox_versions.deployment import (
-    BinaryType,
     ChannelUnavailableError,
     Deployment,
     DeploymentClient,
@@ -151,14 +150,9 @@ def test_channels_are_normalised(value: str, expected: str | None) -> None:
 
 
 def test_non_default_channels_use_their_own_paths() -> None:
-    player = BinaryType.WINDOWS_PLAYER
-    assert deployment.client_version_path(player, 'LIVE') == '/v2/client-version/WindowsPlayer'
-    assert (
-        deployment.client_version_path(player, 'ZBeta')
-        == '/v2/client-version/WindowsPlayer/channel/zbeta'
-    )
-    assert deployment.setup_location(_LIVE + '/', 'live', '/x.txt') == f'{_LIVE}/x.txt'
-    assert deployment.setup_location(_LIVE, 'zbeta', 'x.txt') == f'{_LIVE}/channel/common/x.txt'
+    path = '/v2/client-version/WindowsPlayer'
+    assert deployment.client_version_path('LIVE') == path
+    assert deployment.client_version_path('ZBeta') == f'{path}/channel/zbeta'
 
 
 def test_client_version_falls_back_to_the_second_host() -> None:
@@ -239,7 +233,7 @@ New Client version-4444444444444444 at 2/3/2025 9:30:00 AM, file version: 0, 651
 
 
 def test_deploy_history_lists_each_player_build_once_newest_first() -> None:
-    builds = deployment.parse_deploy_history(_HISTORY, BinaryType.WINDOWS_PLAYER)
+    builds = deployment.parse_deploy_history(_HISTORY)
 
     assert [build.version_hash for build in builds] == [
         'version-3333333333333333',
@@ -248,9 +242,6 @@ def test_deploy_history_lists_each_player_build_once_newest_first() -> None:
     # A redeployed build keeps the date it first shipped
     assert builds[1].deployed_at == datetime.fromisoformat('2025-01-02T15:04:05')
     assert builds[1].version == '0.650.0.6500001'
-
-    mac = deployment.parse_deploy_history(_HISTORY, BinaryType.MAC_PLAYER)
-    assert [build.version_hash for build in mac] == ['version-4444444444444444']
 
 
 def test_deploy_history_skips_a_mirror_without_hashes() -> None:
@@ -268,8 +259,17 @@ def test_deploy_history_skips_a_mirror_without_hashes() -> None:
     assert len(DeploymentClient(get=get).deploy_history()) == 2
 
 
+def test_deploy_history_leaves_out_builds_roblox_deleted() -> None:
+    old = 'New WindowsPlayer version-6666666666666666 at 2/8/2022 1:00:00 PM, file version: 0, 514, 0, 5140398'
+    get = _FakeGet({deployment.DEPLOY_HISTORY_URLS[0]: f'{old}...Done!\n{_HISTORY}'.encode()})
+
+    builds = DeploymentClient(get=get).deploy_history()
+
+    assert [build.version for build in builds] == ['0.651.0.6510002', '0.650.0.6500001']
+
+
 def test_live_builds_missing_from_history_are_listed_first() -> None:
-    history = deployment.parse_deploy_history(_HISTORY, BinaryType.WINDOWS_PLAYER)
+    history = deployment.parse_deploy_history(_HISTORY)
     live = Deployment('version-5555555555555555', '0.653.0.1', None)
 
     merged = deployment.merge_deployments(history, [live, history[0]])
@@ -286,12 +286,20 @@ def test_setup_files_try_each_mirror_and_remember_the_one_that_answered() -> Non
     get = _FakeGet({f'{_LIVE}/{resource}': OSError('reset'), f'{_AWS}/{resource}': b'v0'})
     client = DeploymentClient(get=get)
 
-    assert client.fetch_from_setup('LIVE', resource) == b'v0'
-    assert client.package_url(_HASH, 'RobloxApp.zip') == f'{_AWS}/{_HASH}-RobloxApp.zip'
+    assert client.fetch_from_setup(resource) == b'v0'
     assert client.package_urls(_HASH, 'RobloxApp.zip')[:2] == [
         f'{_AWS}/{_HASH}-RobloxApp.zip',
         f'{_LIVE}/{_HASH}-RobloxApp.zip',
     ]
+
+
+def test_builds_kept_only_in_the_shared_channel_folder_are_found() -> None:
+    shared = f'{_LIVE}/channel/common'
+    get = _FakeGet({f'{shared}/{_HASH}-rbxPkgManifest.txt': _manifest({'RobloxApp.zip': b'app'})})
+    client = DeploymentClient(get=get)
+
+    assert [package.name for package in client.package_manifest(_HASH)] == ['RobloxApp.zip']
+    assert client.package_urls(_HASH, 'RobloxApp.zip')[0] == f'{shared}/{_HASH}-RobloxApp.zip'
 
 
 def test_builds_missing_from_every_mirror_are_reported_as_missing() -> None:
@@ -315,7 +323,6 @@ def test_install_lays_out_a_build_as_roblox_does(tmp_path: Path) -> None:
     assert (target / 'AppSettings.xml').read_bytes() == APP_SETTINGS_XML.encode()
     metadata = json.loads((target / METADATA_FILENAME).read_text('utf-8'))
     assert metadata['version'] == '0.650.0.1'
-    assert metadata['channel'] == 'LIVE'
     # Roblox's installer and unmapped packages are never downloaded
     assert not any(url.endswith(('Installer.exe', 'brand-new.zip')) for url in opener.opened)
     assert not (target / 'new.bin').exists()
@@ -336,9 +343,6 @@ def test_install_skips_a_build_that_is_already_complete(tmp_path: Path) -> None:
 
     version_installer.install(_HASH)
     assert opener.opened == []
-
-    version_installer.install(_HASH, reinstall=True)
-    assert opener.opened
 
 
 def test_install_falls_back_to_a_mirror_with_an_intact_package(tmp_path: Path) -> None:
@@ -515,6 +519,25 @@ def test_removing_a_build_unregisters_it_from_modifications(
         store.remove_managed_version(_HASH, root=tmp_path)
     with pytest.raises(ValueError, match='Invalid'):
         store.remove_managed_version('../..', root=tmp_path)
+
+
+def test_removing_a_build_that_is_in_use_leaves_it_whole(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    directory = _fake_build(tmp_path, _HASH)
+    unregistered: list[Path] = []
+    monkeypatch.setattr(store, 'unregister_for_modifications', unregistered.append)
+
+    def refuse(_source: Path, _target: Path) -> None:
+        raise PermissionError
+
+    monkeypatch.setattr(Path, 'rename', refuse)
+
+    with pytest.raises(PermissionError):
+        store.remove_managed_version(_HASH, root=tmp_path)
+
+    assert store.managed_player_exe(_HASH, root=tmp_path) == directory / 'RobloxPlayerBeta.exe'
+    assert unregistered == []
 
 
 def test_installed_versions_report_their_executable() -> None:

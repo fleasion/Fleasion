@@ -722,7 +722,7 @@ CHINESE: dict[str, str] = {
     'modifications.table.value': '值',
     'modifications.versions.browse': '浏览版本…',
     'modifications.versions.browser.copy': '复制构建',
-    'modifications.versions.browser.description': '发布到公共频道的所有 Roblox Player 构建，最新的在前。Fleasion 会从 Roblox 自己的服务器下载您选择的构建，并在安装前校验每个文件。',
+    'modifications.versions.browser.description': '仍可下载的 Roblox Player 构建，最新的在前。Fleasion 会从 Roblox 自己的服务器下载您选择的构建，并在安装前校验每个文件。',
     'modifications.versions.browser.failed': '无法加载发布历史：{error}',
     'modifications.versions.browser.install_pin': '安装并固定',
     'modifications.versions.browser.invalid_hash': '构建是“version-”后跟 16 个十六进制字符。',

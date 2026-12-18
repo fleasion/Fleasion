@@ -36,7 +36,7 @@ from PySide6.QtWidgets import (
 from fleasion.config.types import ProxyMode
 from fleasion.localization import tr
 from fleasion.modifications.roblox_versions import (
-    PUBLIC_CHANNELS,
+    DEFAULT_CHANNEL,
     ChannelUnavailableError,
     ClientVersion,
     DeploymentClient,
@@ -49,10 +49,12 @@ from fleasion.modifications.roblox_versions import (
     VersionInstaller,
     VersionSource,
     find_installed,
+    known_channels,
     list_installed_versions,
     managed_player_exe,
     normalise_channel,
     normalise_version_hash,
+    refresh_channels,
     register_for_modifications,
     remove_managed_version,
 )
@@ -101,6 +103,7 @@ class RobloxVersionSection(QWidget):
     # Emitted from worker threads; Qt queues them onto the GUI thread
     _live_loaded = Signal(object)  # ClientVersion
     _live_failed = Signal(str)
+    _channels_found = Signal(object)  # list[str]
     _installed_loaded = Signal(object)  # list[InstalledVersion]
     _install_progress = Signal(object)  # InstallProgress
     _install_finished = Signal(str, str, bool)  # version hash, error, cancelled
@@ -124,6 +127,7 @@ class RobloxVersionSection(QWidget):
         self._install_cancel: threading.Event | None = None
         self._installing_hash = ''
         self._pin_after_install = False
+        self._opened = False
 
         self.pin_toggle = QCheckBox(tr('modifications.versions.pin_toggle'))
         self.pin_toggle.setChecked(self._pin_enabled())
@@ -131,6 +135,7 @@ class RobloxVersionSection(QWidget):
 
         self._live_loaded.connect(self._apply_live)
         self._live_failed.connect(self._show_live_failure)
+        self._channels_found.connect(self._apply_channels)
         self._installed_loaded.connect(self._apply_installed)
         self._install_progress.connect(self._apply_progress)
         self._install_finished.connect(self._on_install_finished)
@@ -138,7 +143,6 @@ class RobloxVersionSection(QWidget):
         self._setup_ui()
         self._update_pinned_label()
         self._update_mode_note()
-        self.refresh()
 
     # Settings
 
@@ -152,8 +156,8 @@ class RobloxVersionSection(QWidget):
 
     def _channel(self) -> str:
         if self._config is None:
-            return 'LIVE'
-        return normalise_channel(self._config.roblox_version_channel) or 'LIVE'
+            return DEFAULT_CHANNEL
+        return normalise_channel(self._config.roblox_version_channel) or DEFAULT_CHANNEL
 
     def _set_pin(self, version_hash: str, *, enabled: bool) -> None:
         if self._config is None:
@@ -290,7 +294,7 @@ class RobloxVersionSection(QWidget):
     def _create_channel_combo(self) -> QComboBox:
         """Offer the public channels by name, and take any other typed one."""
         combo = DropdownComboBox()
-        combo.addItems(PUBLIC_CHANNELS)
+        combo.addItems(known_channels())
         combo.setEditable(True)
         combo.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
         # Completion would turn a typed zlive into zliveforbeta. Qt takes None, its stubs do not
@@ -320,9 +324,30 @@ class RobloxVersionSection(QWidget):
 
     def refresh(self) -> None:
         """Read the live build and the installed builds again."""
-        self._update_mode_note()
         self._load_live(self._channel())
         self._load_installed()
+
+    def on_opened(self) -> None:
+        """Read everything the first time the section is opened, so startup costs nothing."""
+        # The proxy mode can change in Settings while the section is closed
+        self._update_mode_note()
+        if not self._opened:
+            self._opened = True
+            self.refresh()
+            self._refresh_channels()
+
+    @run_in_thread
+    def _refresh_channels(self) -> None:
+        channels = refresh_channels()
+        if channels is not None:
+            with contextlib.suppress(RuntimeError):
+                self._channels_found.emit(channels)
+
+    def _apply_channels(self, channels: object) -> None:
+        shown = self._channel_combo.currentText()
+        self._channel_combo.clear()
+        self._channel_combo.addItems(cast('list[str]', channels))
+        _select_channel(self._channel_combo, shown)
 
     @run_in_thread
     def _load_live(self, channel: str) -> None:
@@ -592,18 +617,15 @@ class RobloxVersionSection(QWidget):
         self._cancel_button.setEnabled(True)
         self._show_status(tr('modifications.versions.progress.manifest', version_hash=version_hash))
         self._update_row_buttons()
-        self._run_install(version_hash, version, self._channel(), self._install_cancel)
+        self._run_install(version_hash, version, self._install_cancel)
 
     @run_in_thread
-    def _run_install(
-        self, version_hash: str, version: str, channel: str, cancel: threading.Event
-    ) -> None:
+    def _run_install(self, version_hash: str, version: str, cancel: threading.Event) -> None:
         error = ''
         cancelled = False
         try:
             path = self._installer.install(
                 version_hash,
-                channel=channel,
                 version=version,
                 progress=self._emit_progress,
                 cancel=cancel,

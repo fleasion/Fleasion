@@ -722,7 +722,7 @@ SWEDISH: dict[str, str] = {
     'modifications.table.value': 'Värde',
     'modifications.versions.browse': 'Bläddra bland versioner…',
     'modifications.versions.browser.copy': 'Kopiera bygge',
-    'modifications.versions.browser.description': 'Alla Roblox Player-byggen som har publicerats i den offentliga kanalen, nyast först. Fleasion laddar ner det bygge du väljer från Roblox egna servrar och kontrollerar varje fil före installationen.',
+    'modifications.versions.browser.description': 'De Roblox Player-byggen som fortfarande går att ladda ner, nyast först. Fleasion laddar ner det bygge du väljer från Roblox egna servrar och kontrollerar varje fil före installationen.',
     'modifications.versions.browser.failed': 'Det gick inte att läsa in publiceringshistoriken: {error}',
     'modifications.versions.browser.install_pin': 'Installera och fäst',
     'modifications.versions.browser.invalid_hash': 'Ett bygge är ”version-” följt av 16 hexadecimala tecken.',

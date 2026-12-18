@@ -722,7 +722,7 @@ FILIPINO: dict[str, str] = {
     'modifications.table.value': 'Halaga',
     'modifications.versions.browse': 'Mag-browse ng Bersyon…',
     'modifications.versions.browser.copy': 'Kopyahin ang Build',
-    'modifications.versions.browser.description': 'Lahat ng build ng Roblox Player na inilabas sa pampublikong channel, pinakabago muna. Dina-download ng Fleasion ang pipiliin mo mula sa sariling mga server ng Roblox at sinusuri ang bawat file bago ito i-install.',
+    'modifications.versions.browser.description': 'Ang mga build ng Roblox Player na mada-download pa, pinakabago muna. Dina-download ng Fleasion ang pipiliin mo mula sa sariling mga server ng Roblox at sinusuri ang bawat file bago ito i-install.',
     'modifications.versions.browser.failed': 'Hindi ma-load ang kasaysayan ng paglabas: {error}',
     'modifications.versions.browser.install_pin': 'I-install at I-pin',
     'modifications.versions.browser.invalid_hash': 'Ang build ay “version-” na sinusundan ng 16 na hexadecimal na character.',

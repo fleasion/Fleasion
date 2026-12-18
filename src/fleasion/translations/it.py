@@ -722,7 +722,7 @@ ITALIAN: dict[str, str] = {
     'modifications.table.value': 'Valore',
     'modifications.versions.browse': 'Sfoglia versioni…',
     'modifications.versions.browser.copy': 'Copia build',
-    'modifications.versions.browser.description': 'Tutte le build di Roblox Player pubblicate sul canale pubblico, dalla più recente. Fleasion scarica quella scelta dai server di Roblox e controlla ogni file prima di installarla.',
+    'modifications.versions.browser.description': 'Le build di Roblox Player ancora scaricabili, dalla più recente. Fleasion scarica quella scelta dai server di Roblox e controlla ogni file prima di installarla.',
     'modifications.versions.browser.failed': 'Impossibile caricare la cronologia delle pubblicazioni: {error}',
     'modifications.versions.browser.install_pin': 'Installa e fissa',
     'modifications.versions.browser.invalid_hash': 'Una build è “version-” seguito da 16 caratteri esadecimali.',

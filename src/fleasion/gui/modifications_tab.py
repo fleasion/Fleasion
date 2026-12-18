@@ -5354,6 +5354,7 @@ class ModificationsTab(QWidget):
                 header_widgets=[self._version_widget.pin_toggle],
             )
             version_section.add_widget(self._version_widget)
+            version_section.opened.connect(self._version_widget.on_opened)
             self.destroyed.connect(self._version_widget.shutdown)
             self._container_layout.addWidget(version_section)
             yield

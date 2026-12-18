@@ -14,7 +14,6 @@ import re
 import urllib.error
 from dataclasses import dataclass
 from datetime import datetime
-from enum import StrEnum
 from typing import TYPE_CHECKING, Final, cast
 
 from fleasion.utils.logging import log_buffer
@@ -29,22 +28,6 @@ if TYPE_CHECKING:
 
 DEFAULT_CHANNEL: Final = 'LIVE'
 """The public release channel every launcher uses unless told otherwise."""
-
-PUBLIC_CHANNELS: Final[tuple[str, ...]] = (
-    DEFAULT_CHANNEL,
-    'zbeta',
-    'zprojectuwpua',
-    'zliveforbeta',
-    'zcontrol',
-    'zaflag',
-    'z1daflag',
-    'z1waflag',
-)
-"""Channels offered by name: those that served a Player build to everyone in December 2026.
-
-Most channels are private to Roblox staff. The list is fixed because finding the
-public ones takes a request per channel, and any other name can still be typed.
-"""
 
 # Names Roblox and the bootstrappers use for the public channel
 _DEFAULT_CHANNEL_ALIASES: Final = frozenset({'live', 'production', 'zlive'})
@@ -62,6 +45,15 @@ SETUP_MIRRORS: Final[tuple[str, ...]] = (
 )
 """Roblox's setup CDN and its mirrors, in the order they are tried."""
 
+# Most builds are in both folders of a mirror, but some are in only one
+SETUP_LOCATIONS: Final[tuple[str, ...]] = tuple(
+    f'{mirror}{folder}' for mirror in SETUP_MIRRORS for folder in ('', '/channel/common')
+)
+"""Every folder that may hold a build, in the order they are tried."""
+
+# Roblox deleted the builds before this one, which the history still lists
+_OLDEST_DOWNLOADABLE: Final = (0, 621, 0, 6210527)
+
 CLIENT_SETTINGS_HOSTS: Final[tuple[str, ...]] = (
     'https://clientsettingscdn.roblox.com',
     'https://clientsettings.roblox.com',
@@ -78,26 +70,16 @@ DEPLOY_HISTORY_URLS: Final[tuple[str, ...]] = (
 """Deploy histories, the one with complete version hashes first."""
 
 # The proxy rewrites client settings for custom FastFlags; this asks it not to
-_BYPASS_PROXY_HEADERS: Final = {'X-Fleasion-Bypass-Custom-FFlags': '1'}
+BYPASS_PROXY_HEADERS: Final = {'X-Fleasion-Bypass-Custom-FFlags': '1'}
 _REQUEST_TIMEOUT: Final = 20
 # Channels that are private, or do not exist, answer with one of these
-_CHANNEL_UNAVAILABLE_CODES: Final = frozenset({401, 403, 404})
+CHANNEL_UNAVAILABLE_CODES: Final = frozenset({401, 403, 404})
 _DEPLOY_HISTORY_LINE = re.compile(
     r'New\s+(?P<binary>[A-Za-z]+?)(?:64)?\s+version-(?P<hash>[0-9a-f]{16}|hidden)\s+'
     r'at\s+(?P<date>[^,]+?),\s*file\s+version:\s*(?P<file>\d+\s*,\s*\d+\s*,\s*\d+\s*,\s*\d+)',
     re.IGNORECASE,
 )
 _DEPLOY_HISTORY_DATE_FORMAT: Final = '%m/%d/%Y %I:%M:%S %p'
-
-
-class BinaryType(StrEnum):
-    """A Roblox build target, as the deployment service names it."""
-
-    WINDOWS_PLAYER = 'WindowsPlayer'
-    """The Windows Player, RobloxPlayerBeta.exe."""
-
-    MAC_PLAYER = 'MacPlayer'
-    """The macOS Player app bundle."""
 
 
 class DeploymentError(RuntimeError):
@@ -188,20 +170,12 @@ def version_sort_key(version: str) -> tuple[int, ...]:
     return tuple(int(part) for part in version.split('.'))
 
 
-def client_version_path(binary_type: BinaryType, channel: str) -> str:
-    """The client-version API path for a build target on a channel."""
-    path = f'/v2/client-version/{binary_type.value}'
+def client_version_path(channel: str) -> str:
+    """The client-version API path for a channel's Windows Player."""
+    path = '/v2/client-version/WindowsPlayer'
     if not is_default_channel(channel):
         path += f'/channel/{normalise_channel(channel)}'
     return path
-
-
-def setup_location(mirror: str, channel: str, resource: str) -> str:
-    """Return a setup CDN URL, under the shared channel folder for non-default channels."""
-    base = mirror.rstrip('/')
-    if not is_default_channel(channel):
-        base += '/channel/common'
-    return f'{base}/{resource.lstrip("/")}'
 
 
 def parse_client_version(payload: bytes, channel: str) -> ClientVersion:
@@ -288,13 +262,11 @@ def _parse_deploy_date(text: str) -> datetime | None:
         return None
 
 
-def parse_deploy_history(text: str, binary_type: BinaryType) -> list[Deployment]:
-    """Return a deploy history's builds of one target, newest first, each hash once."""
-    # The history names Mac builds "Client", and Windows builds by their binary type
-    wanted = 'client' if binary_type is BinaryType.MAC_PLAYER else binary_type.value.casefold()
+def parse_deploy_history(text: str) -> list[Deployment]:
+    """Return a deploy history's Windows Player builds, newest first, each hash once."""
     found: dict[str, Deployment] = {}
     for match in _DEPLOY_HISTORY_LINE.finditer(text):
-        if match.group('binary').casefold() != wanted:
+        if match.group('binary').casefold() != 'windowsplayer':
             continue
         raw_hash = match.group('hash').lower()
         if raw_hash == 'hidden':
@@ -324,21 +296,13 @@ class DeploymentClient:
 
     Parameters
     ----------
-    binary_type
-        The build target whose versions are read.
     get
         Fetches a URL's body; tests pass a fake.
     """
 
-    def __init__(
-        self,
-        binary_type: BinaryType = BinaryType.WINDOWS_PLAYER,
-        *,
-        get: HttpGet = http_get,
-    ) -> None:
-        self.binary_type = binary_type
+    def __init__(self, *, get: HttpGet = http_get) -> None:
         self._get = get
-        self._mirror: str | None = None
+        self._location: str | None = None
 
     def _fetch_text(self, url: str, headers: dict[str, str] | None = None) -> str:
         return self._get(url, _REQUEST_TIMEOUT, headers).decode('utf-8', errors='replace')
@@ -357,14 +321,14 @@ class DeploymentClient:
         if canonical is None:
             msg = f'Invalid channel name: {channel!r}'
             raise DeploymentError(msg)
-        path = client_version_path(self.binary_type, canonical)
+        path = client_version_path(canonical)
         last_error: Exception | None = None
         for host in CLIENT_SETTINGS_HOSTS:
             try:
-                payload = self._get(f'{host}{path}', _REQUEST_TIMEOUT, _BYPASS_PROXY_HEADERS)
+                payload = self._get(f'{host}{path}', _REQUEST_TIMEOUT, BYPASS_PROXY_HEADERS)
             except OSError as exc:
                 status = _http_status(exc)
-                if status in _CHANNEL_UNAVAILABLE_CODES and canonical != DEFAULT_CHANNEL:
+                if status in CHANNEL_UNAVAILABLE_CODES and canonical != DEFAULT_CHANNEL:
                     raise ChannelUnavailableError(canonical, status) from exc
                 log_buffer.log('Versions', f'Client version lookup via {host} failed: {exc}')
                 last_error = exc
@@ -373,13 +337,13 @@ class DeploymentClient:
         msg = f'Could not read the current {canonical} version'
         raise DeploymentError(msg) from last_error
 
-    def _mirrors(self) -> list[str]:
-        if self._mirror is None:
-            return list(SETUP_MIRRORS)
-        return [self._mirror, *(mirror for mirror in SETUP_MIRRORS if mirror != self._mirror)]
+    def _locations(self) -> list[str]:
+        if self._location is None:
+            return list(SETUP_LOCATIONS)
+        return list(dict.fromkeys((self._location, *SETUP_LOCATIONS)))
 
-    def fetch_from_setup(self, channel: str, resource: str) -> bytes:
-        """Fetch a setup CDN file, trying each mirror until one answers.
+    def fetch_from_setup(self, resource: str) -> bytes:
+        """Fetch a setup CDN file, trying each location until one has it.
 
         Raises
         ------
@@ -388,25 +352,24 @@ class DeploymentClient:
         """
         last_error: Exception | None = None
         missing = 0
-        for mirror in self._mirrors():
-            url = setup_location(mirror, channel, resource)
+        for location in self._locations():
             try:
-                payload = self._get(url, _REQUEST_TIMEOUT, None)
+                payload = self._get(f'{location}/{resource}', _REQUEST_TIMEOUT, None)
             except OSError as exc:
                 if _http_status(exc) in {403, 404}:
                     missing += 1
-                log_buffer.log('Versions', f'Setup mirror {mirror} failed for {resource}: {exc}')
+                log_buffer.log('Versions', f'{location} failed for {resource}: {exc}')
                 last_error = exc
                 continue
-            self._mirror = mirror
+            self._location = location
             return payload
-        if missing == len(SETUP_MIRRORS):
+        if missing == len(SETUP_LOCATIONS):
             msg = f'{resource} does not exist on Roblox’s setup CDN'
             raise DeploymentError(msg) from last_error
         msg = f'Could not download {resource} from Roblox’s setup CDN'
         raise DeploymentError(msg) from last_error
 
-    def package_manifest(self, version_hash: str, channel: str = DEFAULT_CHANNEL) -> list[Package]:
+    def package_manifest(self, version_hash: str) -> list[Package]:
         """Return a build's packages; this also proves the build exists.
 
         Raises
@@ -418,28 +381,15 @@ class DeploymentClient:
         if canonical is None:
             msg = f'Invalid version hash: {version_hash!r}'
             raise DeploymentError(msg)
-        if self.binary_type is not BinaryType.WINDOWS_PLAYER:
-            msg = 'Package manifests exist only for Windows builds'
-            raise DeploymentError(msg)
-        payload = self.fetch_from_setup(channel, f'{canonical}-rbxPkgManifest.txt')
+        payload = self.fetch_from_setup(f'{canonical}-rbxPkgManifest.txt')
         return parse_package_manifest(payload.decode('utf-8', errors='replace'))
 
-    def package_url(self, version_hash: str, package: str, channel: str = DEFAULT_CHANNEL) -> str:
-        """The URL of one package on the mirror that last answered."""
-        mirror = self._mirror or SETUP_MIRRORS[0]
-        return setup_location(mirror, channel, f'{version_hash}-{package}')
-
-    def package_urls(
-        self, version_hash: str, package: str, channel: str = DEFAULT_CHANNEL
-    ) -> list[str]:
-        """A package's URL on every mirror, the one that last answered first."""
-        return [
-            setup_location(mirror, channel, f'{version_hash}-{package}')
-            for mirror in self._mirrors()
-        ]
+    def package_urls(self, version_hash: str, package: str) -> list[str]:
+        """Every place a package may be, starting with the one that last answered."""
+        return [f'{location}/{version_hash}-{package}' for location in self._locations()]
 
     def deploy_history(self) -> list[Deployment]:
-        """Return this target's builds, newest first, from the first history with hashes.
+        """Return the builds Roblox still serves, newest first, from the first history with hashes.
 
         Raises
         ------
@@ -454,7 +404,11 @@ class DeploymentClient:
                 log_buffer.log('Versions', f'Deploy history {url} failed: {exc}')
                 last_error = exc
                 continue
-            deployments = parse_deploy_history(text, self.binary_type)
+            deployments = [
+                build
+                for build in parse_deploy_history(text)
+                if version_sort_key(build.version) >= _OLDEST_DOWNLOADABLE
+            ]
             if deployments:
                 return deployments
         msg = 'No deploy history listed any version hashes'

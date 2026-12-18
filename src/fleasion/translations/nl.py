@@ -722,7 +722,7 @@ DUTCH: dict[str, str] = {
     'modifications.table.value': 'Waarde',
     'modifications.versions.browse': 'Versies bekijken…',
     'modifications.versions.browser.copy': 'Build kopiëren',
-    'modifications.versions.browser.description': 'Alle Roblox Player-builds die in het openbare kanaal zijn uitgebracht, nieuwste eerst. Fleasion downloadt de gekozen build van de eigen servers van Roblox en controleert elk bestand voordat de build wordt geïnstalleerd.',
+    'modifications.versions.browser.description': 'De Roblox Player-builds die nog te downloaden zijn, nieuwste eerst. Fleasion downloadt de gekozen build van de eigen servers van Roblox en controleert elk bestand voordat de build wordt geïnstalleerd.',
     'modifications.versions.browser.failed': 'Kan de releasegeschiedenis niet laden: {error}',
     'modifications.versions.browser.install_pin': 'Installeren en vastzetten',
     'modifications.versions.browser.invalid_hash': 'Een build is ‘version-’ gevolgd door 16 hexadecimale tekens.',

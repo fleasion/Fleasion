@@ -722,7 +722,7 @@ POLISH: dict[str, str] = {
     'modifications.table.value': 'Wartość',
     'modifications.versions.browse': 'Przeglądaj wersje…',
     'modifications.versions.browser.copy': 'Kopiuj kompilację',
-    'modifications.versions.browser.description': 'Wszystkie kompilacje Roblox Player wydane na kanale publicznym, od najnowszej. Fleasion pobiera wybraną kompilację z serwerów Roblox i sprawdza każdy plik przed instalacją.',
+    'modifications.versions.browser.description': 'Kompilacje Roblox Player, które nadal można pobrać, od najnowszej. Fleasion pobiera wybraną kompilację z serwerów Roblox i sprawdza każdy plik przed instalacją.',
     'modifications.versions.browser.failed': 'Nie można wczytać historii wydań: {error}',
     'modifications.versions.browser.install_pin': 'Zainstaluj i przypnij',
     'modifications.versions.browser.invalid_hash': 'Kompilacja to „version-” i 16 znaków szesnastkowych.',
