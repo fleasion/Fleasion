@@ -32,6 +32,7 @@ from fleasion.utils.roblox.asset_types import AssetType
 lazy from fleasion.localization import normalize_language
 lazy from fleasion.utils.linux import client_registry as linux_clients
 
+from .migrations import SETTINGS_VERSION, VERSION_KEY, migrate
 from .types import ProxyMode, ReplacementMode, UpstreamMode
 from .values import bool_value, int_value, parse_int, str_value, string_list
 
@@ -373,6 +374,7 @@ def _is_probably_binary(raw: bytes) -> bool:
 
 
 DEFAULT_SETTINGS: JsonObject = {
+    VERSION_KEY: SETTINGS_VERSION,
     'strip_textures': False,
     'enabled_configs': [],
     'last_config': 'Default',
@@ -689,12 +691,20 @@ class ConfigManager:
         # Built alongside _all_replacements_cache, under the same signature
         self._filtered_replacements_cache: dict[ReplacementKey, tuple[FilteredRoute, ...]] = {}
         self._replacements_generation = 0
+        self._settings_migrated = False
         self.settings = self._load_settings()
         self._custom_fflag_listeners: set[Callable[[], None]] = set()
         self._notified_custom_fflag_signature = self._custom_fflag_signature()
         self._pending_custom_fflag_save: threading.Timer | None = None
         self._pending_custom_fflag_save_revision = 0
         self._last_written_settings_signature = self._file_signature(self._config_file)
+
+        # Keep upgraded settings, so migrations never run twice. If this write
+        # fails, the next saved change writes them instead
+        if self._settings_migrated:
+            with self._lock, suppress(OSError):
+                self._write_settings_locked()
+
         self._ensure_default_config()
         self.reconcile_configs(save=False)
         if sys.platform == 'darwin' and not macos_rosemary_gate.MACOS_ROSEMARY_AVAILABLE:
@@ -795,20 +805,9 @@ class ConfigManager:
                 'enabled_configs': [],
                 'last_config': loaded.get('active_config', 'Default'),
             }
-        # Migrate from old active_config to new format
-        if 'active_config' in loaded and 'enabled_configs' not in loaded:
-            loaded['enabled_configs'] = [loaded['active_config']]
-            loaded['last_config'] = loaded['active_config']
-            del loaded['active_config']
-        # Migrate before adding defaults so existing choices take precedence
-        loaded.pop('glass_backdrop', None)
-        loaded.pop('glass_opacity', None)
-        legacy_theme = loaded.pop('theme', 'System')
-        loaded.setdefault('appearance_style', 'Glass' if legacy_theme == 'Glass' else 'Fusion')
-        loaded.setdefault(
-            'color_mode', 'Dark' if legacy_theme == 'Glass' else color_mode(legacy_theme)
-        )
-        loaded.setdefault('accent_color', accent_name(loaded.pop('glass_accent', 'Ice')))
+
+        # Upgrade before adding defaults so existing choices take precedence
+        self._settings_migrated = migrate(loaded)
         return {**DEFAULT_SETTINGS, **loaded}
 
     def _migrate_old_format(self, old_config: JsonObject) -> None:
