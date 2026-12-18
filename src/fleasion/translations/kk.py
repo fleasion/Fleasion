@@ -734,7 +734,6 @@ KAZAKH: dict[str, str] = {
     'modifications.versions.cancel': 'Бас тарту',
     'modifications.versions.channel': 'Арна',
     'modifications.versions.channel_placeholder': 'LIVE',
-    'modifications.versions.channel_serves': 'Нұсқа {version}',
     'modifications.versions.channel_tooltip': 'Roblox жария түрде ұсынатын арнаны таңдаңыз немесе кез келген арнаның атын енгізіңіз.',
     'modifications.versions.channel_unavailable': '{channel} арнасы жабық немесе жоқ.',
     'modifications.versions.check': 'Тексеру',

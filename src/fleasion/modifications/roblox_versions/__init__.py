@@ -2,6 +2,7 @@
 
 from .deployment import (
     DEFAULT_CHANNEL,
+    PUBLIC_CHANNELS,
     BinaryType,
     ChannelUnavailableError,
     ClientVersion,
@@ -35,6 +36,7 @@ from .store import (
 
 __all__ = [
     'DEFAULT_CHANNEL',
+    'PUBLIC_CHANNELS',
     'VERSION_MANAGEMENT_SUPPORTED',
     'BinaryType',
     'ChannelUnavailableError',

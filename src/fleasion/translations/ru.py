@@ -734,7 +734,6 @@ RUSSIAN: dict[str, str] = {
     'modifications.versions.cancel': 'Отмена',
     'modifications.versions.channel': 'Канал',
     'modifications.versions.channel_placeholder': 'LIVE',
-    'modifications.versions.channel_serves': 'Версия {version}',
     'modifications.versions.channel_tooltip': 'Выберите канал, который Roblox раздаёт публично, или введите название любого канала.',
     'modifications.versions.channel_unavailable': 'Канал {channel} закрытый или не существует.',
     'modifications.versions.check': 'Проверить',

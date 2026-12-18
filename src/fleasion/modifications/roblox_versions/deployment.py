@@ -12,7 +12,6 @@ from __future__ import annotations
 import json
 import re
 import urllib.error
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
@@ -30,6 +29,22 @@ if TYPE_CHECKING:
 
 DEFAULT_CHANNEL: Final = 'LIVE'
 """The public release channel every launcher uses unless told otherwise."""
+
+PUBLIC_CHANNELS: Final[tuple[str, ...]] = (
+    DEFAULT_CHANNEL,
+    'zbeta',
+    'zprojectuwpua',
+    'zliveforbeta',
+    'zcontrol',
+    'zaflag',
+    'z1daflag',
+    'z1waflag',
+)
+"""Channels offered by name: those that served a Player build to everyone in December 2026.
+
+Most channels are private to Roblox staff. The list is fixed because finding the
+public ones takes a request per channel, and any other name can still be typed.
+"""
 
 # Names Roblox and the bootstrappers use for the public channel
 _DEFAULT_CHANNEL_ALIASES: Final = frozenset({'live', 'production', 'zlive'})
@@ -62,26 +77,6 @@ DEPLOY_HISTORY_URLS: Final[tuple[str, ...]] = (
 )
 """Deploy histories, the one with complete version hashes first."""
 
-CHANNEL_LIST_URL: Final = (
-    'https://raw.githubusercontent.com/RealMeddsam/config/refs/heads/main/Channels.json'
-)
-"""Froststrap's community list of channel names; most are private and are filtered out."""
-
-KNOWN_PUBLIC_CHANNELS: Final[tuple[str, ...]] = (
-    'zbeta',
-    'zprojectuwpua',
-    'zliveforbeta',
-    'zcontrol',
-    'zaflag',
-    'z1daflag',
-    'z1waflag',
-)
-"""Channels that answered without an account when this list was written.
-
-They are always checked, so the channel list still has entries when the
-community list cannot be read.
-"""
-
 # The proxy rewrites client settings for custom FastFlags; this asks it not to
 _BYPASS_PROXY_HEADERS: Final = {'X-Fleasion-Bypass-Custom-FFlags': '1'}
 _REQUEST_TIMEOUT: Final = 20
@@ -93,9 +88,6 @@ _DEPLOY_HISTORY_LINE = re.compile(
     re.IGNORECASE,
 )
 _DEPLOY_HISTORY_DATE_FORMAT: Final = '%m/%d/%Y %I:%M:%S %p'
-# Bounds how many requests a channel list can cause, and how many run at once
-_MAX_LISTED_CHANNELS: Final = 500
-_CHANNEL_PROBE_WORKERS: Final = 8
 
 
 class BinaryType(StrEnum):
@@ -239,37 +231,6 @@ def parse_client_version(payload: bytes, channel: str) -> ClientVersion:
     )
 
 
-def parse_channel_list(payload: bytes) -> list[str]:
-    """Read a JSON array of channel names: canonical, each once, invalid names dropped."""
-    try:
-        data: object = json.loads(payload)
-    except (UnicodeDecodeError, ValueError) as exc:
-        msg = 'The channel list is not JSON'
-        raise DeploymentError(msg) from exc
-    if not isinstance(data, list):
-        msg = 'The channel list is not an array'
-        raise DeploymentError(msg)
-    names: dict[str, None] = {}
-    for item in cast('list[object]', data)[:_MAX_LISTED_CHANNELS]:
-        if isinstance(item, str) and (channel := normalise_channel(item)) is not None:
-            names[channel] = None
-    return list(names)
-
-
-def order_channels(versions: Iterable[ClientVersion]) -> list[ClientVersion]:
-    """Order channels for display: LIVE, then those serving a build LIVE does not, then the rest.
-
-    Channels are alphabetical within each group.
-    """
-    items = list(versions)
-    live_hash = next((item.version_hash for item in items if item.channel == DEFAULT_CHANNEL), None)
-
-    def key(item: ClientVersion) -> tuple[bool, bool, str]:
-        return (item.channel != DEFAULT_CHANNEL, item.version_hash == live_hash, item.channel)
-
-    return sorted(items, key=key)
-
-
 def parse_package_manifest(text: str) -> list[Package]:
     """Read an ``rbxPkgManifest.txt``: a ``v0`` line, then four lines per package."""
     lines = [line.strip() for line in text.splitlines()]
@@ -411,37 +372,6 @@ class DeploymentClient:
             return parse_client_version(payload, canonical)
         msg = f'Could not read the current {canonical} version'
         raise DeploymentError(msg) from last_error
-
-    def channel_names(self) -> list[str]:
-        """Channel names worth checking: LIVE, the known public ones and the community list."""
-        names = [DEFAULT_CHANNEL, *KNOWN_PUBLIC_CHANNELS]
-        try:
-            names += parse_channel_list(self._get(CHANNEL_LIST_URL, _REQUEST_TIMEOUT, None))
-        except (OSError, DeploymentError) as exc:
-            log_buffer.log('Versions', f'Could not read the community channel list: {exc}')
-        return list(dict.fromkeys(names))
-
-    def _try_client_version(self, channel: str) -> ClientVersion | None:
-        try:
-            return self.client_version(channel)
-        except DeploymentError:
-            return None
-
-    def public_channels(self) -> list[ClientVersion]:
-        """Every listed channel that answers without a Roblox account, in display order.
-
-        Returns nothing when LIVE cannot be read either, since then Roblox
-        is unreachable and every other lookup would fail too.
-        """
-        live = self._try_client_version(DEFAULT_CHANNEL)
-        if live is None:
-            return []
-        others = [name for name in self.channel_names() if name != DEFAULT_CHANNEL]
-        with ThreadPoolExecutor(
-            max_workers=_CHANNEL_PROBE_WORKERS, thread_name_prefix='FleasionChannelProbe'
-        ) as pool:
-            found = [version for version in pool.map(self._try_client_version, others) if version]
-        return order_channels([live, *found])
 
     def _mirrors(self) -> list[str]:
         if self._mirror is None:

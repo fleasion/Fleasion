@@ -192,67 +192,6 @@ def test_private_channels_are_reported_as_unavailable() -> None:
     assert raised.value.status == 401
 
 
-_CLIENT_VERSION = 'https://clientsettingscdn.roblox.com/v2/client-version/WindowsPlayer'
-
-
-def _client_version(version: str, version_hash: str) -> bytes:
-    return json.dumps({'version': version, 'clientVersionUpload': version_hash}).encode()
-
-
-def test_channel_lists_keep_valid_names_once_in_canonical_form() -> None:
-    payload = json.dumps(['production', 'LIVE', 'ZBeta', 'zbeta', '../etc', 7, 'ZControl']).encode()
-
-    assert deployment.parse_channel_list(payload) == ['LIVE', 'zbeta', 'zcontrol']
-
-
-@pytest.mark.parametrize('payload', [b'not json', b'{"channels": []}'])
-def test_unreadable_channel_lists_are_rejected(payload: bytes) -> None:
-    with pytest.raises(DeploymentError):
-        deployment.parse_channel_list(payload)
-
-
-def test_channel_lists_are_capped() -> None:
-    payload = json.dumps([f'z{index}' for index in range(1000)]).encode()
-
-    assert len(deployment.parse_channel_list(payload)) == 500
-
-
-def test_channel_names_fall_back_to_known_public_channels() -> None:
-    get = _FakeGet({deployment.CHANNEL_LIST_URL: OSError('offline')})
-
-    names = DeploymentClient(get=get).channel_names()
-
-    assert names == ['LIVE', *deployment.KNOWN_PUBLIC_CHANNELS]
-
-
-def test_public_channels_keep_only_channels_that_answer_live_first() -> None:
-    live = '0.751.0.7511591'
-    get = _FakeGet(
-        {
-            deployment.CHANNEL_LIST_URL: json.dumps(['zcontrol', 'zbeta', 'zcanary']).encode(),
-            _CLIENT_VERSION: _client_version(live, _HASH),
-            f'{_CLIENT_VERSION}/channel/zcontrol': _client_version(live, _HASH),
-            f'{_CLIENT_VERSION}/channel/zbeta': _client_version(
-                '0.752.0.7520001', 'version-fedcba9876543210'
-            ),
-            f'{_CLIENT_VERSION}/channel/zcanary': _not_found('zcanary', 401),
-        }
-    )
-
-    channels = DeploymentClient(get=get).public_channels()
-
-    # Channels serving a build LIVE does not come before ones serving the same build
-    assert [channel.channel for channel in channels] == ['LIVE', 'zbeta', 'zcontrol']
-    assert channels[1].version == '0.752.0.7520001'
-
-
-def test_no_channels_are_checked_when_live_cannot_be_read() -> None:
-    get = _FakeGet({})
-
-    assert DeploymentClient(get=get).public_channels() == []
-    assert all('/channel/' not in url for url, _ in get.requests)
-
-
 @pytest.mark.parametrize(
     'payload',
     [

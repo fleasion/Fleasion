@@ -734,7 +734,6 @@ ITALIAN: dict[str, str] = {
     'modifications.versions.cancel': 'Annulla',
     'modifications.versions.channel': 'Canale',
     'modifications.versions.channel_placeholder': 'LIVE',
-    'modifications.versions.channel_serves': 'Versione {version}',
     'modifications.versions.channel_tooltip': 'Scegli un canale che Roblox offre pubblicamente oppure digita il nome di qualsiasi canale.',
     'modifications.versions.channel_unavailable': 'Il canale {channel} è privato o non esiste.',
     'modifications.versions.check': 'Controlla',

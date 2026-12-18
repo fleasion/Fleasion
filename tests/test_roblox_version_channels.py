@@ -1,126 +1,150 @@
-"""The Roblox Version section's channel dropdown lists public channels and takes typed names."""
+"""The Roblox Version section's channel box offers public channels and takes typed names."""
 
 from __future__ import annotations
 
-import json
 import os
-import time
-import urllib.error
-from email.message import Message
 from typing import TYPE_CHECKING
 
 import pytest
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, QPointF, Qt
+from PySide6.QtGui import QWheelEvent
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from fleasion.gui.roblox_version_section import RobloxVersionSection
 from fleasion.localization import tr
-from fleasion.modifications.roblox_versions import ClientVersion, DeploymentClient
-from fleasion.modifications.roblox_versions.deployment import CHANNEL_LIST_URL
+from fleasion.modifications.roblox_versions import (
+    PUBLIC_CHANNELS,
+    ClientVersion,
+    DeploymentClient,
+    normalise_channel,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Generator
 
-_CLIENT_VERSION = 'https://clientsettingscdn.roblox.com/v2/client-version/WindowsPlayer'
-_LIVE = ClientVersion('LIVE', '0.751.0.7511591', 'version-0123456789abcdef')
-_BETA = ClientVersion('zbeta', '0.752.0.7520001', 'version-fedcba9876543210')
-_WAIT_SECONDS = 5.0
 
+class _FakeClient(DeploymentClient):
+    """Answer every channel, and record the ones that were looked up."""
 
-def _answer(version: ClientVersion) -> bytes:
-    return json.dumps(
-        {
-            'version': version.version,
-            'clientVersionUpload': version.version_hash,
-        }
-    ).encode()
+    def __init__(self) -> None:
+        super().__init__()
+        self.looked_up: list[str] = []
 
-
-_RESPONSES: dict[str, bytes] = {
-    CHANNEL_LIST_URL: json.dumps(['zbeta', 'zcanary']).encode(),
-    _CLIENT_VERSION: _answer(_LIVE),
-    f'{_CLIENT_VERSION}/channel/zbeta': _answer(_BETA),
-}
-
-
-def _get(url: str, _timeout: int, _headers: dict[str, str] | None) -> bytes:
-    body = _RESPONSES.get(url)
-    if body is None:
-        raise urllib.error.HTTPError(url, 401, 'private', Message(), None)
-    return body
+    def client_version(self, channel: str = 'LIVE') -> ClientVersion:
+        self.looked_up.append(channel)
+        return ClientVersion(channel, '0.751.0.7511591', 'version-0123456789abcdef')
 
 
 @pytest.fixture
-def section() -> Generator[RobloxVersionSection]:
+def client() -> _FakeClient:
+    return _FakeClient()
+
+
+@pytest.fixture
+def section(
+    client: _FakeClient, monkeypatch: pytest.MonkeyPatch
+) -> Generator[RobloxVersionSection]:
     app = QApplication.instance() or QApplication([])
-    widget = RobloxVersionSection(None, client=DeploymentClient(get=_get))
+
+    # Look channels up on the calling thread, so each test sees the result at once
+    def load_live(_section: RobloxVersionSection, channel: str) -> None:
+        client.client_version(channel)
+
+    monkeypatch.setattr(RobloxVersionSection, '_load_live', load_live)
+    widget = RobloxVersionSection(None, client=client)
     yield widget
     widget.shutdown()
     widget.deleteLater()
     app.processEvents()
 
 
-def _items(widget: RobloxVersionSection) -> list[str]:
+def _type_channel(widget: RobloxVersionSection, name: str) -> None:
     combo = widget._channel_combo  # pyright: ignore[reportPrivateUsage]
-    return [combo.itemText(index) for index in range(combo.count())]
+    edit = combo.lineEdit()
+    assert edit is not None
+    edit.selectAll()
+    # The box has the keyboard focus and hands keys to its line edit
+    QTest.keyClicks(combo, name)
+    QTest.keyClick(combo, Qt.Key.Key_Return)
 
 
-def _wait_for_items(widget: RobloxVersionSection, count: int) -> None:
-    deadline = time.monotonic() + _WAIT_SECONDS
-    while len(_items(widget)) != count and time.monotonic() < deadline:
-        QApplication.processEvents()
-        time.sleep(0.01)
-
-
-def test_opening_the_section_lists_the_channels_that_answer(
-    section: RobloxVersionSection,
+def test_opening_the_section_lists_channels_without_looking_them_up(
+    section: RobloxVersionSection, client: _FakeClient
 ) -> None:
-    assert _items(section) == ['LIVE']
-
     section.show()
-    _wait_for_items(section, 2)
+    QApplication.processEvents()
 
-    assert _items(section) == ['LIVE', 'zbeta']
+    combo = section._channel_combo  # pyright: ignore[reportPrivateUsage]
+    assert [combo.itemText(index) for index in range(combo.count())] == list(PUBLIC_CHANNELS)
+    assert combo.currentText() == 'LIVE'
+    assert client.looked_up == ['LIVE']
 
 
-def test_listed_channels_keep_the_typed_name_and_show_their_version(
-    section: RobloxVersionSection,
+def test_public_channels_are_canonical_names() -> None:
+    assert [normalise_channel(channel) for channel in PUBLIC_CHANNELS] == list(PUBLIC_CHANNELS)
+
+
+@pytest.mark.parametrize(
+    'typed,channel', [('ZMine', 'zmine'), ('zc', 'zc'), ('zbeta', 'zbeta'), ('ZBETA', 'zbeta')]
+)
+def test_enter_looks_up_a_typed_channel_once(
+    section: RobloxVersionSection, client: _FakeClient, typed: str, channel: str
+) -> None:
+    client.looked_up.clear()
+
+    _type_channel(section, typed)
+
+    assert client.looked_up == [channel]
+
+
+def test_choosing_a_listed_channel_looks_it_up_once(
+    section: RobloxVersionSection, client: _FakeClient
 ) -> None:
     combo = section._channel_combo  # pyright: ignore[reportPrivateUsage]
-    combo.setCurrentText('zmine')
+    client.looked_up.clear()
 
-    section._apply_channels([_LIVE, _BETA])  # pyright: ignore[reportPrivateUsage]
+    # Pick the second entry from the open list, as a user does
+    combo.showPopup()
+    QTest.keyClick(combo.view(), Qt.Key.Key_Down)
+    QTest.keyClick(combo.view(), Qt.Key.Key_Return)
 
-    assert _items(section) == ['LIVE', 'zbeta']
-    assert combo.currentText() == 'zmine'
-    assert combo.itemData(1, Qt.ItemDataRole.ToolTipRole) == tr(
-        'modifications.versions.channel_serves', version=_BETA.version
-    )
-
-
-def test_choosing_a_channel_looks_up_its_build(section: RobloxVersionSection) -> None:
-    combo = section._channel_combo  # pyright: ignore[reportPrivateUsage]
-    section._apply_channels([_LIVE, _BETA])  # pyright: ignore[reportPrivateUsage]
-    live_label = section._live_label  # pyright: ignore[reportPrivateUsage]
-
-    combo.setCurrentIndex(1)
-    combo.textActivated.emit('zbeta')
-    deadline = time.monotonic() + _WAIT_SECONDS
-    while _BETA.version not in live_label.text() and time.monotonic() < deadline:
-        QApplication.processEvents()
-        time.sleep(0.01)
-
-    assert _BETA.version in live_label.text()
+    assert combo.currentText() == PUBLIC_CHANNELS[1]
+    assert client.looked_up == [PUBLIC_CHANNELS[1]]
 
 
-def test_an_invalid_typed_channel_is_reported(section: RobloxVersionSection) -> None:
-    combo = section._channel_combo  # pyright: ignore[reportPrivateUsage]
-    combo.setCurrentText('../etc')
+def test_an_invalid_typed_channel_is_reported(
+    section: RobloxVersionSection, client: _FakeClient
+) -> None:
+    client.looked_up.clear()
 
-    section._on_channel_entered()  # pyright: ignore[reportPrivateUsage]
+    _type_channel(section, '../etc')
 
     live_label = section._live_label  # pyright: ignore[reportPrivateUsage]
     assert live_label.text() == tr('modifications.versions.invalid_channel')
+    assert client.looked_up == []
+
+
+def test_scrolling_over_the_channel_box_keeps_the_channel(
+    section: RobloxVersionSection, client: _FakeClient
+) -> None:
+    combo = section._channel_combo  # pyright: ignore[reportPrivateUsage]
+    client.looked_up.clear()
+    scroll = QWheelEvent(
+        QPointF(5, 5),
+        QPointF(5, 5),
+        QPoint(0, 0),
+        QPoint(0, -120),
+        Qt.MouseButton.NoButton,
+        Qt.KeyboardModifier.NoModifier,
+        Qt.ScrollPhase.NoScrollPhase,
+        False,
+    )
+
+    QApplication.sendEvent(combo, scroll)
+
+    assert combo.currentText() == 'LIVE'
+    assert client.looked_up == []

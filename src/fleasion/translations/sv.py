@@ -734,7 +734,6 @@ SWEDISH: dict[str, str] = {
     'modifications.versions.cancel': 'Avbryt',
     'modifications.versions.channel': 'Kanal',
     'modifications.versions.channel_placeholder': 'LIVE',
-    'modifications.versions.channel_serves': 'Version {version}',
     'modifications.versions.channel_tooltip': 'Välj en kanal som Roblox erbjuder offentligt, eller skriv namnet på valfri kanal.',
     'modifications.versions.channel_unavailable': 'Kanalen {channel} är privat eller finns inte.',
     'modifications.versions.check': 'Kontrollera',

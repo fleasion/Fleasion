@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import contextlib
 import threading
-from typing import TYPE_CHECKING, Final, cast, override
+from typing import TYPE_CHECKING, Final, cast
 
 from PySide6.QtCore import QSignalBlocker, Qt, Signal
 from PySide6.QtWidgets import (
@@ -36,6 +36,7 @@ from PySide6.QtWidgets import (
 from fleasion.config.types import ProxyMode
 from fleasion.localization import tr
 from fleasion.modifications.roblox_versions import (
+    PUBLIC_CHANNELS,
     ChannelUnavailableError,
     ClientVersion,
     DeploymentClient,
@@ -57,21 +58,18 @@ from fleasion.modifications.roblox_versions import (
 )
 from fleasion.utils import is_roblox_running, launch_as_standard_user, log_buffer, open_folder
 from fleasion.utils.threading import run_in_thread
+from fleasion.widgets.no_wheel import DropdownComboBox
 from fleasion.widgets.text import style_text
 lazy from fleasion.cache.preview.content import format_size
 
 from .roblox_version_browser import RobloxVersionBrowserDialog
 
 if TYPE_CHECKING:
-    from PySide6.QtGui import QShowEvent
-
     from fleasion.config.manager import ConfigManager
     from fleasion.modifications.manager import ModificationManager
     from fleasion.widgets.text import Tone
 
 
-# Wide enough for a typical channel name, such as zprojectuwpua, before the list loads
-_CHANNEL_MIN_CHARACTERS: Final = 14
 _COLUMN_VERSION: Final = 0
 _COLUMN_BUILD: Final = 1
 _COLUMN_SOURCE: Final = 2
@@ -90,13 +88,19 @@ def _source_label(source: VersionSource) -> str:
     }[source]
 
 
+def _select_channel(combo: QComboBox, channel: str) -> None:
+    """Show a channel, selecting its entry when the list has one."""
+    # Selecting it also stops Qt from activating the entry again on Enter
+    combo.setCurrentIndex(combo.findText(channel))
+    combo.setCurrentText(channel)
+
+
 class RobloxVersionSection(QWidget):
     """Browse, install, pin, launch and remove Roblox Player builds."""
 
     # Emitted from worker threads; Qt queues them onto the GUI thread
     _live_loaded = Signal(object)  # ClientVersion
     _live_failed = Signal(str)
-    _channels_loaded = Signal(object)  # list[ClientVersion]
     _installed_loaded = Signal(object)  # list[InstalledVersion]
     _install_progress = Signal(object)  # InstallProgress
     _install_finished = Signal(str, str, bool)  # version hash, error, cancelled
@@ -120,7 +124,6 @@ class RobloxVersionSection(QWidget):
         self._install_cancel: threading.Event | None = None
         self._installing_hash = ''
         self._pin_after_install = False
-        self._channels_requested = False
 
         self.pin_toggle = QCheckBox(tr('modifications.versions.pin_toggle'))
         self.pin_toggle.setChecked(self._pin_enabled())
@@ -128,7 +131,6 @@ class RobloxVersionSection(QWidget):
 
         self._live_loaded.connect(self._apply_live)
         self._live_failed.connect(self._show_live_failure)
-        self._channels_loaded.connect(self._apply_channels)
         self._installed_loaded.connect(self._apply_installed)
         self._install_progress.connect(self._apply_progress)
         self._install_finished.connect(self._on_install_finished)
@@ -188,20 +190,7 @@ class RobloxVersionSection(QWidget):
         grid.setSpacing(8)
         grid.addWidget(QLabel(tr('modifications.versions.channel')), 0, 0)
         channel_row = QHBoxLayout()
-        # Lists the channels Roblox serves publicly, and still takes any typed name
-        self._channel_combo = QComboBox()
-        self._channel_combo.setEditable(True)
-        self._channel_combo.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
-        self._channel_combo.addItem(self._channel())
-        self._channel_combo.setMaximumWidth(220)
-        # Widen to the longest channel so the list never shortens a name
-        self._channel_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
-        self._channel_combo.setMinimumContentsLength(_CHANNEL_MIN_CHARACTERS)
-        self._channel_combo.setToolTip(tr('modifications.versions.channel_tooltip'))
-        self._channel_combo.textActivated.connect(self._on_channel_entered)
-        channel_edit = self._channel_combo.lineEdit()
-        if channel_edit is not None:
-            channel_edit.setPlaceholderText(tr('modifications.versions.channel_placeholder'))
+        self._channel_combo = self._create_channel_combo()
         channel_row.addWidget(self._channel_combo)
         check_button = QPushButton(tr('modifications.versions.check'))
         check_button.clicked.connect(self._on_channel_entered)
@@ -298,6 +287,26 @@ class RobloxVersionSection(QWidget):
 
         self._update_row_buttons()
 
+    def _create_channel_combo(self) -> QComboBox:
+        """Offer the public channels by name, and take any other typed one."""
+        combo = DropdownComboBox()
+        combo.addItems(PUBLIC_CHANNELS)
+        combo.setEditable(True)
+        combo.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        # Completion would turn a typed zlive into zliveforbeta. Qt takes None, its stubs do not
+        combo.setCompleter(None)  # pyright: ignore[reportArgumentType]
+        # Widen to the longest channel so the list never shortens a name
+        combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+        combo.setMaximumWidth(220)
+        combo.setToolTip(tr('modifications.versions.channel_tooltip'))
+        _select_channel(combo, self._channel())
+        combo.textActivated.connect(self._on_channel_entered)
+        edit = combo.lineEdit()
+        if edit is not None:
+            edit.setPlaceholderText(tr('modifications.versions.channel_placeholder'))
+            edit.returnPressed.connect(self._on_channel_typed)
+        return combo
+
     def _update_mode_note(self) -> None:
         hosts_mode = self._config is not None and self._config.proxy_mode is ProxyMode.HOSTS
         self._mode_note.setVisible(hosts_mode)
@@ -330,40 +339,6 @@ class RobloxVersionSection(QWidget):
             return
         with contextlib.suppress(RuntimeError):
             self._live_loaded.emit(live)
-
-    @override
-    def showEvent(self, event: QShowEvent) -> None:
-        super().showEvent(event)
-        if not self._channels_requested:
-            # Checking every channel takes many requests, so wait until the section is opened
-            self._channels_requested = True
-            self._load_channels()
-
-    @run_in_thread
-    def _load_channels(self) -> None:
-        channels = self._client.public_channels()
-        log_buffer.log('Versions', f'{len(channels)} Roblox channels answer publicly')
-        with contextlib.suppress(RuntimeError):
-            self._channels_loaded.emit(channels)
-
-    def _apply_channels(self, channels: object) -> None:
-        if not isinstance(channels, list):
-            return
-        typed = self._channel_combo.currentText()
-        with QSignalBlocker(self._channel_combo):
-            self._channel_combo.clear()
-            for channel in cast('list[object]', channels):
-                if not isinstance(channel, ClientVersion):
-                    continue
-                self._channel_combo.addItem(channel.channel)
-                self._channel_combo.setItemData(
-                    self._channel_combo.count() - 1,
-                    tr('modifications.versions.channel_serves', version=channel.version),
-                    Qt.ItemDataRole.ToolTipRole,
-                )
-            if self._channel_combo.count() == 0:
-                self._channel_combo.addItem(self._channel())
-            self._channel_combo.setCurrentText(typed)
 
     @run_in_thread
     def _load_installed(self) -> None:
@@ -491,13 +466,18 @@ class RobloxVersionSection(QWidget):
 
     # Actions
 
+    def _on_channel_typed(self) -> None:
+        # Qt activates a typed name itself when the list has it, letter case included
+        if self._channel_combo.findText(self._channel_combo.currentText()) < 0:
+            self._on_channel_entered()
+
     def _on_channel_entered(self) -> None:
         channel = normalise_channel(self._channel_combo.currentText())
         if channel is None:
             self._live_label.setText(tr('modifications.versions.invalid_channel'))
             style_text(self._live_label, tone='error')
             return
-        self._channel_combo.setCurrentText(channel)
+        _select_channel(self._channel_combo, channel)
         if self._config is not None:
             self._config.roblox_version_channel = channel
         self._live = None
