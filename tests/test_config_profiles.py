@@ -36,7 +36,7 @@ def _forbid_scans(monkeypatch: pytest.MonkeyPatch) -> None:
     def scan(_folder: Path) -> object:
         pytest.fail('reading which configs are enabled or shown must not scan the folder')
 
-    monkeypatch.setattr(profiles_module, 'scan_config_files', scan)
+    monkeypatch.setattr(ConfigProfiles, 'scan', staticmethod(scan))
 
 
 class _Watcher(ConfigFolderWatcher):
@@ -243,14 +243,14 @@ def test_legacy_configs_that_fail_to_export_are_kept_and_retried(
         real_write(path, data)  # pyright: ignore[reportArgumentType]
 
     monkeypatch.setattr(profiles_module, 'write_json', failing_write)
-    app_config.load_app_config(settings_path, folder).file.flush()
+    app_config.AppConfig.load(settings_path, folder).file.flush()
     saved = json.loads(settings_path.read_text())
     assert saved[app_config.UNWRITTEN_CONFIGS_KEY] == {'Kept': {'replacement_rules': []}}
     assert not (folder / 'Kept.json').exists()
 
     # The next launch, with the disk working again, writes it out
     monkeypatch.setattr(profiles_module, 'write_json', real_write)
-    config = app_config.load_app_config(settings_path, folder)
+    config = app_config.AppConfig.load(settings_path, folder)
     config.file.flush()
     assert (folder / 'Kept.json').exists()
     assert app_config.UNWRITTEN_CONFIGS_KEY not in json.loads(settings_path.read_text())
@@ -262,7 +262,7 @@ def test_a_versioned_file_with_a_configs_key_is_not_treated_as_legacy(tmp_path: 
         json.dumps({VERSION_KEY: SETTINGS_VERSION + 1, 'configs': 'newer', 'audio_volume': 40}),
         encoding='utf-8',
     )
-    config = app_config.load_app_config(settings_path, tmp_path / 'configs')
+    config = app_config.AppConfig.load(settings_path, tmp_path / 'configs')
     config.file.flush()
 
     saved = json.loads(settings_path.read_text())

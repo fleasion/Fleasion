@@ -18,7 +18,7 @@ from PySide6.QtWidgets import QApplication, QWidget
 from fleasion.app import startup_tasks as startup_module
 from fleasion.app.startup_tasks import StartupTasks
 from fleasion.config import app_config as config_module
-from fleasion.config.app_config import AppConfig, load_app_config
+from fleasion.config.app_config import AppConfig
 from fleasion.gui import replacer_config as dashboard_module
 from fleasion.gui.replacer_config import ReplacerConfigWindow
 from fleasion.utils.qt import gui_work as work_module
@@ -40,7 +40,7 @@ def app() -> QApplication:
 def config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AppConfig:
     monkeypatch.setattr(config_module, 'CONFIG_FILE', tmp_path / 'settings.json')
     monkeypatch.setattr(config_module, 'CONFIGS_FOLDER', tmp_path / 'configs')
-    return load_app_config()
+    return AppConfig.load()
 
 
 class RecordingTab(QWidget):

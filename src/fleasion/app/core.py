@@ -88,8 +88,8 @@ from fleasion.app.single_instance import (
 from fleasion.app.startup_tasks import StartupTasks
 from fleasion.app.tray import SystemTray
 from fleasion.config import ConfigFolderWatcher
-from fleasion.config.app_config import AppConfig, load_app_config, reset_settings
-from fleasion.config.settings_file import SettingsLoadError
+from fleasion.config.app_config import AppConfig
+from fleasion.config.settings_file import SettingsFile, SettingsLoadError
 from fleasion.config.types import ProxyDebugMode, ProxyMode, UpstreamMode
 from fleasion.gui.theme import ThemeManager
 from fleasion.localization import apply_language_direction, set_language, tr
@@ -132,14 +132,14 @@ if TYPE_CHECKING:
 def _load_app_config_with_reset_prompt(*, suppress_dashboard: bool) -> AppConfig:
     """Never reset unreadable saved settings without an explicit GUI decision."""
     try:
-        return load_app_config()
+        return AppConfig.load()
     except SettingsLoadError as error:
         log_buffer.log('Config', f'Settings could not be loaded: {error}')
         if suppress_dashboard or not prompt_reset_unreadable_settings(str(error.path)):
             sys.exit(1)
         try:
-            reset_settings(error.path)
-            return load_app_config()
+            SettingsFile.reset(error.path)
+            return AppConfig.load()
         except (OSError, SettingsLoadError) as reset_error:
             QMessageBox.critical(
                 None,

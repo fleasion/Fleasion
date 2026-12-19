@@ -38,7 +38,7 @@ def app() -> Iterator[QApplication]:
 def config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> app_config_module.AppConfig:
     monkeypatch.setattr(app_config_module, 'CONFIG_FILE', tmp_path / 'settings.json')
     monkeypatch.setattr(app_config_module, 'CONFIGS_FOLDER', tmp_path / 'configs')
-    return app_config_module.load_app_config()
+    return app_config_module.AppConfig.load()
 
 
 @pytest.mark.parametrize('width', [680, 720, 740, 780])

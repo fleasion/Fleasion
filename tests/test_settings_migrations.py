@@ -32,7 +32,7 @@ def test_unversioned_settings_rerun_onboarding_once(settings_file: Path) -> None
         json.dumps({'first_time_setup_complete': True, 'language': 'de'}), encoding='utf-8'
     )
 
-    config = app_config_module.load_app_config()
+    config = app_config_module.AppConfig.load()
     assert not config.state.first_time_setup_complete
     assert config.settings.language == 'de'
 
@@ -42,7 +42,7 @@ def test_unversioned_settings_rerun_onboarding_once(settings_file: Path) -> None
 
     config.state.first_time_setup_complete = True
     config.file.flush()
-    assert app_config_module.load_app_config().state.first_time_setup_complete
+    assert app_config_module.AppConfig.load().state.first_time_setup_complete
 
 
 def test_current_settings_are_left_alone(settings_file: Path) -> None:
@@ -50,7 +50,7 @@ def test_current_settings_are_left_alone(settings_file: Path) -> None:
     settings_file.write_text(json.dumps(current), encoding='utf-8')
     before = settings_file.stat().st_mtime_ns
 
-    assert app_config_module.load_app_config().state.first_time_setup_complete
+    assert app_config_module.AppConfig.load().state.first_time_setup_complete
     assert settings_file.stat().st_mtime_ns == before
 
 
@@ -58,13 +58,13 @@ def test_settings_from_a_newer_build_keep_their_version(settings_file: Path) -> 
     newer = {VERSION_KEY: SETTINGS_VERSION + 5, 'first_time_setup_complete': True}
     settings_file.write_text(json.dumps(newer), encoding='utf-8')
 
-    config = app_config_module.load_app_config()
+    config = app_config_module.AppConfig.load()
     assert config.state.first_time_setup_complete
     assert config.file.stored()[VERSION_KEY] == SETTINGS_VERSION + 5
 
 
 def test_new_installs_start_at_the_current_version(settings_file: Path) -> None:
-    config = app_config_module.load_app_config()
+    config = app_config_module.AppConfig.load()
     assert config.file.stored()[VERSION_KEY] == SETTINGS_VERSION
     assert not settings_file.exists()
 

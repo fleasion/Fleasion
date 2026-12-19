@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tests.config_fakes import current_maps
-from fleasion.config.app_config import AppConfig, load_app_config
+from fleasion.config.app_config import AppConfig
 from fleasion.config.json_files import inspect_config_file
 from fleasion.config.settings import Settings
 
@@ -21,8 +21,8 @@ class _ConfigFolder:
         self.settings_path = config_dir / 'settings.json'
         self.configs_folder = config_dir / 'configs'
 
-    def load_app_config(self) -> AppConfig:
-        return load_app_config(self.settings_path, self.configs_folder)
+    def load(self) -> AppConfig:
+        return AppConfig.load(self.settings_path, self.configs_folder)
 
 
 class ConfigManagerEncodingTests(unittest.TestCase):
@@ -32,7 +32,7 @@ class ConfigManagerEncodingTests(unittest.TestCase):
     def test_unicode_config_names_round_trip(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             config_manager_module = self._load_manager_for(Path(tmp))
-            manager = config_manager_module.load_app_config()
+            manager = config_manager_module.load()
 
             self.assertTrue(manager.profiles.create('日本語'))
             manager.profiles.show('日本語')
@@ -45,7 +45,7 @@ class ConfigManagerEncodingTests(unittest.TestCase):
             ])
 
             manager.file.flush()
-            reloaded = config_manager_module.load_app_config()
+            reloaded = config_manager_module.load()
             reloaded.profiles.show('日本語')
 
             self.assertIn('日本語', reloaded.profiles.names())
@@ -59,7 +59,7 @@ class ConfigManagerEncodingTests(unittest.TestCase):
             config_path = configs_dir / 'Default.json'
             config_path.write_bytes(b'{"replacement_rules":[{"name":"100\x89","replace_ids":[]}]}')
 
-            manager = config_manager_module.load_app_config()
+            manager = config_manager_module.load()
 
             self.assertEqual(manager.profiles.rules(manager.profiles.shown)[0]['name'], '100‰')
             normalized = json.loads(config_path.read_text(encoding='utf-8'))
@@ -72,7 +72,7 @@ class ConfigManagerEncodingTests(unittest.TestCase):
             configs_dir.mkdir(parents=True)
             (configs_dir / 'Default.json').write_bytes(b'\x89PNG\r\n\x1a\nnot json')
 
-            manager = config_manager_module.load_app_config()
+            manager = config_manager_module.load()
 
             self.assertEqual(manager.profiles.rules(manager.profiles.shown), [])
 
@@ -81,7 +81,7 @@ class ConfigManagerEncodingTests(unittest.TestCase):
             config_manager_module = self._load_manager_for(Path(tmp))
             configs_dir = Path(tmp) / 'FleasionNT' / 'configs'
             configs_dir.mkdir(parents=True)
-            manager = config_manager_module.load_app_config()
+            manager = config_manager_module.load()
 
             root_list = configs_dir / 'root-list.txt'
             root_list.write_text(json.dumps([{'name': 'Rule'}]), encoding='utf-8')
@@ -102,7 +102,7 @@ class ConfigManagerEncodingTests(unittest.TestCase):
             config_manager_module = self._load_manager_for(Path(tmp))
             configs_dir = Path(tmp) / 'FleasionNT' / 'configs'
             configs_dir.mkdir(parents=True)
-            manager = config_manager_module.load_app_config()
+            manager = config_manager_module.load()
 
             destination = configs_dir / 'Copied.json'
             destination.write_text(json.dumps({'replacement_rules': []}), encoding='utf-8')
@@ -136,7 +136,7 @@ class ConfigManagerEncodingTests(unittest.TestCase):
             ]
             (configs_dir / 'Default.json').write_text(json.dumps(rules), encoding='utf-8')
 
-            manager = config_manager_module.load_app_config()
+            manager = config_manager_module.load()
 
             self.assertEqual(manager.profiles.rules(manager.profiles.shown), rules)
 
@@ -150,7 +150,7 @@ class ConfigManagerEncodingTests(unittest.TestCase):
                 encoding='utf-8',
             )
 
-            manager = config_manager_module.load_app_config()
+            manager = config_manager_module.load()
 
             self.assertEqual(manager.profiles.rules(manager.profiles.shown), [])
 
@@ -165,7 +165,7 @@ class ConfigManagerEncodingTests(unittest.TestCase):
                 encoding='utf-8',
             )
 
-            manager = config_manager_module.load_app_config()
+            manager = config_manager_module.load()
             self.assertEqual(manager.profiles.rules(manager.profiles.shown)[0]['name'], 'Old')
 
             config_path.write_text(
@@ -182,7 +182,7 @@ class ConfigManagerEncodingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             config_manager_module = self._load_manager_for(Path(tmp))
 
-            manager = config_manager_module.load_app_config()
+            manager = config_manager_module.load()
             self.assertFalse(manager.settings.wire_preserving_passthrough)
 
             off = Settings.model_validate({'wire_preserving_passthrough': 'false'})
@@ -194,7 +194,7 @@ class ConfigManagerEncodingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             config_manager_module = self._load_manager_for(Path(tmp))
 
-            manager = config_manager_module.load_app_config()
+            manager = config_manager_module.load()
             self.assertEqual(manager.settings.proxy_mode, 'env')
 
             manager.settings.proxy_mode = ProxyMode.HOSTS
@@ -208,7 +208,7 @@ class ConfigManagerEncodingTests(unittest.TestCase):
             self.assertTrue(manager.state.env_proxy_migration_v1_complete)
 
             manager.file.flush()
-            reloaded = config_manager_module.load_app_config()
+            reloaded = config_manager_module.load()
             self.assertEqual(reloaded.settings.proxy_mode, 'env')
             self.assertTrue(reloaded.state.env_proxy_migration_v1_complete)
 
@@ -223,32 +223,32 @@ class ConfigManagerEncodingTests(unittest.TestCase):
     def test_fflag_browser_source_persists_across_reloads(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             module = self._load_manager_for(Path(tmp))
-            first = module.load_app_config()
+            first = module.load()
             self.assertEqual(first.layout.fflag_browser_source, 'public')
             first.layout.fflag_browser_source = 'client'
             first.file.flush()
-            self.assertEqual(module.load_app_config().layout.fflag_browser_source, 'client')
-            second = module.load_app_config()
+            self.assertEqual(module.load().layout.fflag_browser_source, 'client')
+            second = module.load()
             second.layout.fflag_browser_source = 'public'
             second.file.flush()
-            self.assertEqual(module.load_app_config().layout.fflag_browser_source, 'public')
+            self.assertEqual(module.load().layout.fflag_browser_source, 'public')
             second.layout.fflag_browser_source = 'invalid'
             second.file.flush()
             self.assertEqual(second.layout.fflag_browser_source, 'public')
-            self.assertEqual(module.load_app_config().layout.fflag_browser_source, 'public')
+            self.assertEqual(module.load().layout.fflag_browser_source, 'public')
 
     def test_linux_client_selection_is_validated_and_persisted(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             config_manager_module = self._load_manager_for(Path(tmp))
 
-            manager = config_manager_module.load_app_config()
+            manager = config_manager_module.load()
             self.assertEqual(manager.settings.linux_client, 'auto')
 
             manager.settings.linux_client = 'Sober'
             self.assertEqual(manager.settings.linux_client, 'sober')
             manager.file.flush()
             self.assertEqual(
-                config_manager_module.load_app_config().settings.linux_client,
+                config_manager_module.load().settings.linux_client,
                 'sober',
             )
 
@@ -267,7 +267,7 @@ class ConfigManagerEncodingTests(unittest.TestCase):
                     'future-client': object(),
                 },
             ):
-                manager = config_manager_module.load_app_config()
+                manager = config_manager_module.load()
                 manager.settings.linux_client = 'Future-Client'
                 self.assertEqual(manager.settings.linux_client, 'future-client')
 
@@ -275,7 +275,7 @@ class ConfigManagerEncodingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             config_manager_module = self._load_manager_for(Path(tmp))
 
-            manager = config_manager_module.load_app_config()
+            manager = config_manager_module.load()
 
             self.assertTrue(manager.settings.run_on_boot)
             self.assertTrue(manager.settings.desktop_integration)
@@ -284,7 +284,7 @@ class ConfigManagerEncodingTests(unittest.TestCase):
     def test_custom_fflags_are_risk_gated_disabled_and_persisted(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             config_manager_module = self._load_manager_for(Path(tmp))
-            manager = config_manager_module.load_app_config()
+            manager = config_manager_module.load()
 
             self.assertFalse(manager.settings.custom_fflags_enabled)
             self.assertFalse(manager.state.custom_fflags_warning_accepted)
@@ -300,7 +300,7 @@ class ConfigManagerEncodingTests(unittest.TestCase):
             manager.file.flush()
 
             manager.file.flush()
-            reloaded = config_manager_module.load_app_config()
+            reloaded = config_manager_module.load()
             self.assertTrue(reloaded.settings.custom_fflags_enabled)
             self.assertTrue(reloaded.state.custom_fflags_warning_accepted)
             self.assertEqual(
@@ -314,7 +314,7 @@ class ConfigManagerEncodingTests(unittest.TestCase):
     def test_custom_fflag_windows_toggle_state_and_keybinds_are_normalized(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             config_manager_module = self._load_manager_for(Path(tmp))
-            manager = config_manager_module.load_app_config()
+            manager = config_manager_module.load()
 
             manager.settings.custom_fflag_disabled = [' FFlagExample ', '', 'FFlagExample']
             manager.settings.custom_fflag_keybinds = {
@@ -325,7 +325,7 @@ class ConfigManagerEncodingTests(unittest.TestCase):
             }
 
             manager.file.flush()
-            reloaded = config_manager_module.load_app_config()
+            reloaded = config_manager_module.load()
             self.assertEqual(reloaded.settings.custom_fflag_disabled, ['FFlagExample'])
             self.assertEqual(
                 reloaded.settings.custom_fflag_keybinds,
@@ -338,7 +338,7 @@ class ConfigManagerEncodingTests(unittest.TestCase):
     def test_custom_fflag_folders_are_normalized_and_persisted(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             config_manager_module = self._load_manager_for(Path(tmp))
-            manager = config_manager_module.load_app_config()
+            manager = config_manager_module.load()
 
             manager.settings.custom_fflag_folders = {
                 ' Visual ': [' FFlagOne ', 'FFlagTwo', 'FFlagOne'],
@@ -351,7 +351,7 @@ class ConfigManagerEncodingTests(unittest.TestCase):
             }
 
             manager.file.flush()
-            reloaded = config_manager_module.load_app_config()
+            reloaded = config_manager_module.load()
             self.assertEqual(
                 reloaded.settings.custom_fflag_folders,
                 {
@@ -368,7 +368,7 @@ class ConfigManagerEncodingTests(unittest.TestCase):
     def test_custom_fflag_actions_preserve_overlapping_value_switchers(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             config_manager_module = self._load_manager_for(Path(tmp))
-            manager = config_manager_module.load_app_config()
+            manager = config_manager_module.load()
             manager.settings.custom_fflag_actions = {
                 ' 90 FPS ': {
                     'flags': {' DFIntTaskSchedulerTargetFps ': 90},
@@ -381,7 +381,7 @@ class ConfigManagerEncodingTests(unittest.TestCase):
             }
 
             manager.file.flush()
-            reloaded = config_manager_module.load_app_config()
+            reloaded = config_manager_module.load()
             self.assertEqual(
                 reloaded.settings.custom_fflag_actions,
                 {
@@ -399,7 +399,7 @@ class ConfigManagerEncodingTests(unittest.TestCase):
     def test_custom_fflag_mouse_bindings_are_preserved_per_platform(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             config_manager_module = self._load_manager_for(Path(tmp))
-            manager = config_manager_module.load_app_config()
+            manager = config_manager_module.load()
             manager.settings.custom_fflag_keybinds = {
                 'WindowsMouse4': {
                     'platform': 'windows',
@@ -438,7 +438,7 @@ class ConfigManagerEncodingTests(unittest.TestCase):
     def test_malformed_custom_fflag_keybind_fields_are_rejected_without_raising(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             config_manager_module = self._load_manager_for(Path(tmp))
-            manager = config_manager_module.load_app_config()
+            manager = config_manager_module.load()
 
             malformed_keybinds: dict[str, object] = {
                 'BadPlatform': {
@@ -473,7 +473,7 @@ class ConfigManagerEncodingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             config_manager_module = self._load_manager_for(Path(tmp))
 
-            manager = config_manager_module.load_app_config()
+            manager = config_manager_module.load()
             manager.profiles.enabled = ['Default']
             manager.profiles.set_rules(manager.profiles.shown, [
                 {
@@ -512,7 +512,7 @@ class ConfigManagerEncodingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             config_manager_module = self._load_manager_for(Path(tmp))
 
-            manager = config_manager_module.load_app_config()
+            manager = config_manager_module.load()
             manager.profiles.enabled = ['Default']
             manager.profiles.set_rules(manager.profiles.shown, [
                 {
@@ -532,7 +532,7 @@ class ConfigManagerEncodingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             config_manager_module = self._load_manager_for(Path(tmp))
 
-            manager = config_manager_module.load_app_config()
+            manager = config_manager_module.load()
             manager.profiles.enabled = ['Default']
             manager.profiles.set_rules(manager.profiles.shown, [
                 {
@@ -552,7 +552,7 @@ class ConfigManagerEncodingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             config_manager_module = self._load_manager_for(Path(tmp))
 
-            manager = config_manager_module.load_app_config()
+            manager = config_manager_module.load()
             manager.profiles.enabled = ['Default']
             manager.profiles.set_rules(manager.profiles.shown, [
                 {
@@ -569,7 +569,7 @@ class ConfigManagerEncodingTests(unittest.TestCase):
     def test_portable_local_replacement_resolves_below_configs(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             config_manager_module = self._load_manager_for(Path(tmp))
-            manager = config_manager_module.load_app_config()
+            manager = config_manager_module.load()
             configs_dir = Path(tmp) / 'FleasionNT' / 'configs'
             asset = configs_dir / 'StickObj' / 'stick.obj'
             asset.parent.mkdir()
@@ -604,13 +604,13 @@ class ConfigManagerEncodingTests(unittest.TestCase):
             configs_asset.write_text('configs', encoding='utf-8')
 
             self.assertEqual(
-                config_manager_module.load_app_config().profiles.resolve_local_path(portable_value),
+                config_manager_module.load().profiles.resolve_local_path(portable_value),
                 configs_asset,
             )
 
             configs_asset.unlink()
             self.assertEqual(
-                config_manager_module.load_app_config().profiles.resolve_local_path(portable_value),
+                config_manager_module.load().profiles.resolve_local_path(portable_value),
                 absolute_asset,
             )
 
@@ -618,7 +618,7 @@ class ConfigManagerEncodingTests(unittest.TestCase):
     def test_invalidated_replacements_notice_when_priority_configs_asset_appears(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             config_manager_module = self._load_manager_for(Path(tmp))
-            manager = config_manager_module.load_app_config()
+            manager = config_manager_module.load()
             configs_dir = Path(tmp) / 'FleasionNT' / 'configs'
             absolute_asset = Path(tmp) / 'outside' / 'stick.obj'
             absolute_asset.parent.mkdir()
@@ -648,7 +648,7 @@ class ConfigManagerEncodingTests(unittest.TestCase):
     def test_replacement_cache_hit_does_not_stat_local_rules(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             config_manager_module = self._load_manager_for(Path(tmp))
-            manager = config_manager_module.load_app_config()
+            manager = config_manager_module.load()
             configs_dir = Path(tmp) / 'FleasionNT' / 'configs'
             asset = configs_dir / 'StickObj' / 'stick.obj'
             asset.parent.mkdir()
@@ -696,11 +696,11 @@ class ConfigManagerEncodingTests(unittest.TestCase):
             too_deep_value = '/' + '/'.join((*eleven_folders, 'asset.obj'))
 
             self.assertEqual(
-                config_manager_module.load_app_config().profiles.resolve_local_path(valid_value),
+                config_manager_module.load().profiles.resolve_local_path(valid_value),
                 valid_asset,
             )
             self.assertNotEqual(
-                config_manager_module.load_app_config().profiles.resolve_local_path(too_deep_value),
+                config_manager_module.load().profiles.resolve_local_path(too_deep_value),
                 too_deep_asset,
             )
 
@@ -713,7 +713,7 @@ class ConfigManagerEncodingTests(unittest.TestCase):
             asset.write_text('stick', encoding='utf-8')
 
             self.assertEqual(
-                config_manager_module.load_app_config().profiles.portable_local_path(asset),
+                config_manager_module.load().profiles.portable_local_path(asset),
                 '/Pack/Models/stick.obj',
             )
 
@@ -728,7 +728,7 @@ class ConfigManagerEncodingTests(unittest.TestCase):
                 encoding='utf-8',
             )
 
-            manager = config_manager_module.load_app_config()
+            manager = config_manager_module.load()
 
             self.assertEqual(manager.profiles.names(), ['Default'])
 
@@ -736,7 +736,7 @@ class ConfigManagerEncodingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             config_manager_module = self._load_manager_for(Path(tmp))
 
-            manager = config_manager_module.load_app_config()
+            manager = config_manager_module.load()
             self.assertEqual(manager.settings.macos_auth_source, '')
 
             manager.settings.macos_auth_source = 'Chrome'

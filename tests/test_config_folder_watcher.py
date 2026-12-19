@@ -77,7 +77,7 @@ def _manager(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[manager_m
     configs_dir = config_dir / 'configs'
     monkeypatch.setattr(manager_module, 'CONFIG_FILE', config_dir / 'settings.json')
     monkeypatch.setattr(manager_module, 'CONFIGS_FOLDER', configs_dir)
-    return manager_module.load_app_config(), configs_dir
+    return manager_module.AppConfig.load(), configs_dir
 
 
 def _patch_message_box(monkeypatch: pytest.MonkeyPatch, messages: list[str]) -> None:

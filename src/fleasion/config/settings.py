@@ -12,6 +12,7 @@ How a change to a setting is announced and followed is in ``models``.
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Annotated, Final, Literal
 
@@ -41,7 +42,6 @@ lazy from fleasion.utils.formats.json_types import JsonObject
 lazy from fleasion.utils.linux import client_registry as linux_clients
 
 from . import fflags
-from .gating import proxy_supported
 from .models import Record, Section
 from .types import ProxyMode, UpstreamMode
 
@@ -95,7 +95,7 @@ Widths = Annotated[Mapping[str, OnErrorOmit[Annotated[StrictInt, Field(gt=0)]]],
 
 def _gated_proxy(enabled: bool) -> bool:
     """Proxy features stay off on builds that can't run the proxy."""
-    return enabled and proxy_supported()
+    return enabled and Settings.proxy_supported()
 
 
 def _gated_rosemary(enabled: bool) -> bool:
@@ -320,6 +320,11 @@ class Settings(Section):
     enabled_configs: Names = []
     last_config: str = 'Default'
 
+    @staticmethod
+    def proxy_supported() -> bool:
+        """Whether this build can run the proxy; macOS builds need Rosemary for it."""
+        return sys.platform != 'darwin' or macos_rosemary_gate.MACOS_ROSEMARY_AVAILABLE
+
 
 #
 # Layout and app state
@@ -395,11 +400,3 @@ CUSTOM_FFLAG_FIELDS: Final = (
     'custom_fflag_disabled_folders',
 )
 """The settings that decide which FastFlags Roblox is sent."""
-
-SECTIONS: Final = (Settings, Layout, AppState)
-"""Every section stored in the settings file."""
-
-
-def stored_keys() -> frozenset[str]:
-    """Every key the sections read from the file, as it's spelled on disk."""
-    return frozenset(name for section in SECTIONS for name in section.model_fields)

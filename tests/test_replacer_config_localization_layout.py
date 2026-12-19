@@ -10,7 +10,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 from PySide6.QtWidgets import QApplication, QLabel, QLineEdit, QPushButton
 
 from fleasion.config import app_config as manager_module
-from fleasion.config.app_config import AppConfig, load_app_config
+from fleasion.config.app_config import AppConfig
 from fleasion.gui.replacer_config import ReplacerConfigWindow
 from fleasion.localization import DEFAULT_LANGUAGE, available_languages, get_language, set_language
 
@@ -46,7 +46,7 @@ def test_translated_replacer_controls_do_not_clip_text(
     set_language(language)
     window = None
     try:
-        window = _window(load_app_config())
+        window = _window(AppConfig.load())
         window.resize(900, 750)
         window.show()
         app.processEvents()

@@ -16,7 +16,8 @@ from PySide6.QtWidgets import QApplication, QMessageBox, QPushButton
 
 from fleasion.app.dialogs.startup import prompt_reset_unreadable_settings
 from fleasion.config import app_config as config_module
-from fleasion.config.app_config import load_app_config, reset_settings
+from fleasion.config.app_config import AppConfig
+from fleasion.config.settings_file import SettingsFile
 from fleasion.config.settings_file import SettingsLoadError
 
 if TYPE_CHECKING:
@@ -59,7 +60,7 @@ def test_invalid_file_is_preserved_until_reset_is_explicitly_selected(
     damaged = b'{"custom_fflags":{"Important":"True"}, "enabled_configs": ['
     path.write_bytes(damaged)
     with pytest.raises(SettingsLoadError) as failure:
-        load_app_config()
+        AppConfig.load()
     assert failure.value.path == path
 
     QTimer.singleShot(0, lambda: _choose_dialog_button('Exit Without Changes'))
@@ -68,11 +69,11 @@ def test_invalid_file_is_preserved_until_reset_is_explicitly_selected(
 
     QTimer.singleShot(0, lambda: _choose_dialog_button('Reset Settings to Defaults'))
     assert prompt_reset_unreadable_settings(str(failure.value.path))
-    reset_settings(failure.value.path)
+    SettingsFile.reset(failure.value.path)
     settings = json.loads(path.read_text(encoding='utf-8'))
     assert settings['first_time_setup_complete'] is False
     assert settings['enabled_configs'] == []
-    assert load_app_config().profiles.enabled == []
+    assert AppConfig.load().profiles.enabled == []
     assert not (tmp_path / 'settings.json.bak').exists()
 
 

@@ -281,7 +281,7 @@ def test_dashboard_recreates_widget_backed_popups_on_style_changes(
     config_dir = tmp_path / 'FleasionNT'
     monkeypatch.setattr(manager_module, 'CONFIG_FILE', config_dir / 'settings.json')
     monkeypatch.setattr(manager_module, 'CONFIGS_FOLDER', config_dir / 'configs')
-    config = manager_module.load_app_config()
+    config = manager_module.AppConfig.load()
     config.profiles.set_enabled('Default', True)
     ThemeManager.apply_appearance('Fusion', 'Dark', 'Ice')
     window = _window(config)
@@ -409,7 +409,7 @@ def test_open_configs_uses_config_manager_active_folder(
         opened.append(path)
 
     monkeypatch.setattr(replacer_config_module, 'open_folder', record_open)
-    app_config = manager_module.load_app_config()
+    app_config = manager_module.AppConfig.load()
     window = _window(app_config)
     try:
         open_buttons = [
@@ -432,7 +432,7 @@ def test_enabled_menu_button_press_loads_new_config_file_from_disk(
     monkeypatch.setattr(manager_module, 'CONFIG_FILE', config_dir / 'settings.json')
     monkeypatch.setattr(manager_module, 'CONFIGS_FOLDER', configs_dir)
 
-    app_config = manager_module.load_app_config()
+    app_config = manager_module.AppConfig.load()
     app_config.profiles.set_enabled('Default', True)
     window = _window(app_config)
     try:
@@ -465,7 +465,7 @@ def test_enabled_menu_uses_one_enabled_config_snapshot_per_rebuild(
     monkeypatch.setattr(manager_module, 'CONFIG_FILE', config_dir / 'settings.json')
     monkeypatch.setattr(manager_module, 'CONFIGS_FOLDER', configs_dir)
 
-    app_config = manager_module.load_app_config()
+    app_config = manager_module.AppConfig.load()
     names = [f'Config {i:03d}' for i in range(120)]
     for name in names:
         (configs_dir / f'{name}.json').write_text(
@@ -522,7 +522,7 @@ def test_config_menu_buttons_do_not_rebuild_during_mouse_press(
             self.enabled_rebuilds += 1
             super()._rebuild_enabled_menu(*args, **kwargs)
 
-    app_config = manager_module.load_app_config()
+    app_config = manager_module.AppConfig.load()
     spy_factory = cast('Callable[..., SpyReplacerConfigWindow]', SpyReplacerConfigWindow)
     window = spy_factory(app_config)
     try:
@@ -555,7 +555,7 @@ def test_replace_ids_parser_splits_multiline_pastes(
     monkeypatch.setattr(manager_module, 'CONFIG_FILE', config_dir / 'settings.json')
     monkeypatch.setattr(manager_module, 'CONFIGS_FOLDER', configs_dir)
 
-    app_config = manager_module.load_app_config()
+    app_config = manager_module.AppConfig.load()
     window = _window(app_config)
     try:
         assert _parse_ids(window, '101\n202\t303;404,505 606') == [101, 202, 303, 404, 505, 606]
@@ -584,7 +584,7 @@ def test_replacer_explains_portable_configs_asset_path(
     monkeypatch.setattr(manager_module, 'CONFIG_FILE', config_dir / 'settings.json')
     monkeypatch.setattr(manager_module, 'CONFIGS_FOLDER', configs_dir)
 
-    app_config = manager_module.load_app_config()
+    app_config = manager_module.AppConfig.load()
     window = _window(app_config)
     try:
         assert '/ExampleOBJ/Example.obj' in window.replacement_entry.placeholderText()

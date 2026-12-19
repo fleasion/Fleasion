@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from fleasion.config import app_config as config_module
-from fleasion.config.app_config import load_app_config
+from fleasion.config.app_config import AppConfig
 from fleasion.config.settings_file import SettingsLoadError
 
 
@@ -19,7 +19,7 @@ def test_manager_keeps_its_original_paths_when_globals_change(
     second = tmp_path / 'second'
     monkeypatch.setattr(config_module, 'CONFIG_FILE', first / 'settings.json')
     monkeypatch.setattr(config_module, 'CONFIGS_FOLDER', first / 'configs')
-    original = load_app_config()
+    original = AppConfig.load()
     original.state.first_time_setup_complete = True
     assert original.profiles.create('Kept')
     original.profiles.enabled = ['Kept']
@@ -50,7 +50,7 @@ def test_unreadable_existing_settings_fail_without_resetting_or_rewriting(
     path.write_text(invalid_data, encoding='utf-8')
 
     with pytest.raises(SettingsLoadError, match='Fleasion settings'):
-        load_app_config()
+        AppConfig.load()
 
     assert path.read_text(encoding='utf-8') == invalid_data
     assert not (tmp_path / 'settings.json.bak').exists()
@@ -63,7 +63,7 @@ def test_settings_atomic_write_leaves_no_temp_files(
 ) -> None:
     monkeypatch.setattr(config_module, 'CONFIG_FILE', tmp_path / 'settings.json')
     monkeypatch.setattr(config_module, 'CONFIGS_FOLDER', tmp_path / 'configs')
-    config = load_app_config()
+    config = AppConfig.load()
     config.state.first_time_setup_complete = True
     config.settings.audio_volume = 42
     config.file.flush()

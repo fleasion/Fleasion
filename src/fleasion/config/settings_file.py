@@ -14,10 +14,9 @@ from PySide6.QtCore import QObject, Signal
 from fleasion.utils import log_buffer
 from fleasion.utils.formats.json_types import as_json_object
 
-from .json_files import decode_json, load_json_file, write_json
+from .json_files import decode_json, file_signature, load_json_file, write_json
 from .migrations import SETTINGS_VERSION, VERSION_KEY, migrate
-from .profiles import file_signature
-from .settings import AppState, Layout, Settings, stored_keys
+from .settings import AppState, Layout, Settings
 from .values import int_value
 
 if TYPE_CHECKING:
@@ -34,6 +33,11 @@ SAVE_DELAY_SECONDS: Final = 0.5
 RETRY_DELAY_SECONDS: Final = 5.0
 """How long a save that failed waits before trying again."""
 
+_KNOWN_KEYS: Final = frozenset(
+    name for section in (Settings, Layout, AppState) for name in section.model_fields
+)
+"""Every key the sections read from the file."""
+
 
 class SettingsLoadError(ValueError):
     """An existing settings file could not be loaded without losing user data."""
@@ -41,42 +45,6 @@ class SettingsLoadError(ValueError):
     def __init__(self, path: Path, reason: str) -> None:
         self.path = path
         super().__init__(f'{reason}: {path}')
-
-
-def read_settings(path: Path, *, rewrite: bool = True) -> JsonObject:
-    """The raw settings stored at ``path``, or an empty object for a new install.
-
-    A file in a legacy text encoding is rewritten as UTF-8, unless ``rewrite``
-    is off.
-
-    Raises
-    ------
-    SettingsLoadError
-        The file exists but isn't a readable JSON object, so loading it would
-        lose the user's settings.
-    """
-    if not path.exists():
-        return {}
-    try:
-        loaded = as_json_object(
-            load_json_file(path) if rewrite else decode_json(path.read_bytes())[0]
-        )
-    except (json.JSONDecodeError, OSError, TypeError, UnicodeDecodeError) as exc:
-        raise SettingsLoadError(path, 'Could not read existing Fleasion settings') from exc
-    if loaded is None:
-        raise SettingsLoadError(path, 'Existing Fleasion settings are not a JSON object')
-    return loaded
-
-
-def load_settings(path: Path) -> Settings:
-    """The preferences stored at ``path``, read without ever writing the file.
-
-    Short-lived helpers, such as elevated repairs, use this so they never
-    rewrite the user's settings.
-    """
-    raw = read_settings(path, rewrite=False)
-    migrate(raw)
-    return Settings.model_validate(raw)
 
 
 class _SaveTimer(threading.Thread):
@@ -129,7 +97,7 @@ class SettingsFile:
 
     def __init__(self, path: Path, stored: JsonObject | None = None) -> None:
         self.path = path
-        raw = read_settings(path) if stored is None else deepcopy(stored)
+        raw = self.read(path) if stored is None else deepcopy(stored)
 
         # Upgrade older files before validating, so existing choices survive.
         # A file from a newer build keeps its version, so that build won't
@@ -140,11 +108,7 @@ class SettingsFile:
         self.layout = Layout.model_validate(raw)
         self.state = AppState.model_validate(raw)
 
-        # Keys this build doesn't know, such as those of newer builds, are kept
-        known = stored_keys()
-        self._unknown: JsonObject = {
-            key: value for key, value in raw.items() if key not in known and key != VERSION_KEY
-        }
+        self._unknown = self._unknown_keys(raw)
 
         # Whether a change isn't written yet, the settings it touched, the save
         # waiting to write it, and a count that tells a stale timer it was replaced
@@ -169,6 +133,56 @@ class SettingsFile:
             self._unsaved = True
             with suppress(OSError):
                 self.flush()
+
+    @staticmethod
+    def read(path: Path, *, rewrite: bool = True) -> JsonObject:
+        """The raw settings stored at ``path``, or an empty object for a new install.
+
+        A file in a legacy text encoding is rewritten as UTF-8, unless ``rewrite``
+        is off.
+
+        Raises
+        ------
+        SettingsLoadError
+            The file exists but isn't a readable JSON object, so loading it would
+            lose the user's settings.
+        """
+        if not path.exists():
+            return {}
+        try:
+            loaded = as_json_object(
+                load_json_file(path) if rewrite else decode_json(path.read_bytes())[0]
+            )
+        except (json.JSONDecodeError, OSError, TypeError, UnicodeDecodeError) as exc:
+            raise SettingsLoadError(path, 'Could not read existing Fleasion settings') from exc
+        if loaded is None:
+            raise SettingsLoadError(path, 'Existing Fleasion settings are not a JSON object')
+        return loaded
+
+    @staticmethod
+    def read_preferences(path: Path) -> Settings:
+        """The preferences stored at ``path``, read without ever writing the file.
+
+        Short-lived helpers, such as elevated repairs, use this so they never
+        rewrite the user's settings.
+        """
+        raw = SettingsFile.read(path, rewrite=False)
+        migrate(raw)
+        return Settings.model_validate(raw)
+
+    @classmethod
+    def reset(cls, path: Path) -> None:
+        """Replace the settings file with defaults, only after the user chose to."""
+        cls(path, stored={}).flush()
+
+    @staticmethod
+    def _unknown_keys(raw: JsonObject) -> JsonObject:
+        """Keys this build doesn't read, such as those of newer builds, to keep on saving."""
+        return {
+            key: value
+            for key, value in raw.items()
+            if key not in _KNOWN_KEYS and key != VERSION_KEY
+        }
 
     @property
     def has_pending_save(self) -> bool:
@@ -236,7 +250,7 @@ class SettingsFile:
         if not self._edited_elsewhere():
             return
         try:
-            raw = read_settings(self.path, rewrite=False)
+            raw = self.read(self.path, rewrite=False)
         except SettingsLoadError:
             return
         if not raw:
@@ -259,10 +273,7 @@ class SettingsFile:
         finally:
             self._merging = False
 
-        known = stored_keys()
-        self._unknown = {
-            key: value for key, value in raw.items() if key not in known and key != VERSION_KEY
-        }
+        self._unknown = self._unknown_keys(raw)
         self.version = max(self.version, int_value(raw.get(VERSION_KEY)))
         log_buffer.log('Settings', 'Kept settings another program changed in the settings file')
 

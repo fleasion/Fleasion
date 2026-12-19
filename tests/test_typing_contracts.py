@@ -71,7 +71,7 @@ def test_invalid_persisted_settings_and_replacement_targets_are_safe(
         json.dumps({'strip_textures': 'false', 'audio_volume': {}, 'scraper_blacklist': [1, '123']}),
         encoding='utf-8',
     )
-    manager = config_module.load_app_config()
+    manager = config_module.AppConfig.load()
     assert manager.settings.strip_textures is False
     assert manager.settings.audio_volume == 70
     assert manager.settings.scraper_blacklist == ['123']

@@ -27,7 +27,7 @@ def test_managed_macos_proxy_mode_is_selectable(
     storage = tmp_path / 'config'
     monkeypatch.setattr(config_module, 'CONFIG_FILE', storage / 'settings.json')
     monkeypatch.setattr(config_module, 'CONFIGS_FOLDER', storage / 'configs')
-    config = config_module.load_app_config()
+    config = config_module.AppConfig.load()
     config.settings.macos_rosemary_enabled = True
     tab = SettingsTab(config)
     try:

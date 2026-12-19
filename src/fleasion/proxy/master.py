@@ -49,7 +49,6 @@ if TYPE_CHECKING:
     )
 
 from fleasion.cache.cache_manager import CacheManager
-from fleasion.config.gating import managed_rosemary_on
 from fleasion.config.types import ProxyDebugMode, ProxyMode
 from fleasion.proxy.options import RuntimeOptions
 from fleasion.proxy.types import ProxyStartError
@@ -343,7 +342,7 @@ class ProxyMaster:
         if host_os.IS_WINDOWS:
             return True
         if host_os.IS_MACOS:
-            return managed_rosemary_on(self.settings)
+            return self.settings.macos_rosemary_enabled
         if not host_os.IS_LINUX:
             return False
         return self._linux_splice_client_selected() or self._has_active_linux_splice_target(
@@ -1178,7 +1177,7 @@ class ProxyMaster:
         if host_os.IS_MACOS and not macos_rosemary_gate.MACOS_ROSEMARY_AVAILABLE:
             log_buffer.log('Proxy', 'Native macOS proxy support is disabled; skipping startup')
             return
-        if host_os.IS_MACOS and not managed_rosemary_on(self.settings):
+        if host_os.IS_MACOS and not self.settings.macos_rosemary_enabled:
             log_buffer.log('Proxy', 'macOS proxy requires an opted-in managed Rosemary launch')
             return
         if (

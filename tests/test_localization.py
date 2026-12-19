@@ -1076,7 +1076,7 @@ def test_config_language_invalid_saved_value_falls_back_to_english(
     monkeypatch.setattr(manager_module, 'CONFIG_FILE', config_file)
     monkeypatch.setattr(manager_module, 'CONFIGS_FOLDER', configs_folder)
 
-    manager = manager_module.load_app_config()
+    manager = manager_module.AppConfig.load()
     assert manager.settings.language == 'en'
 
     manager.settings.language = 'also-invalid'

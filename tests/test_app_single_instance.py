@@ -1031,8 +1031,8 @@ def test_repair_autostart_once_syncs_only_from_admin(
     monkeypatch.setattr(repairs_module.sys, 'platform', 'win32')
     monkeypatch.setattr(repairs_module, 'is_admin', lambda: True)
     monkeypatch.setattr(
-        repairs_module, 'load_settings',
-        lambda _path: Settings(proxy_mode=ProxyMode.ENV),
+        repairs_module.SettingsFile, 'read_preferences',
+        staticmethod(lambda _path: Settings(proxy_mode=ProxyMode.ENV)),
     )
     monkeypatch.setattr(
         repairs_module, 'log_buffer',
@@ -1080,8 +1080,8 @@ def test_repair_autostart_once_can_remove_legacy_task(
     monkeypatch.setattr(repairs_module.sys, 'platform', 'win32')
     monkeypatch.setattr(repairs_module, 'is_admin', lambda: True)
     monkeypatch.setattr(
-        repairs_module, 'load_settings',
-        lambda _path: Settings(proxy_mode=ProxyMode.ENV),
+        repairs_module.SettingsFile, 'read_preferences',
+        staticmethod(lambda _path: Settings(proxy_mode=ProxyMode.ENV)),
     )
     monkeypatch.setattr(
         repairs_module, 'log_buffer',

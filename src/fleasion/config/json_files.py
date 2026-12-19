@@ -17,6 +17,8 @@ from fleasion.utils.formats.json_types import is_json_value
 if TYPE_CHECKING:
     from fleasion.utils.formats.json_types import JsonObject, JsonValue
 
+    from .types import FileSignature
+
 
 #
 # Encodings
@@ -112,6 +114,15 @@ def load_json_file(path: Path) -> JsonValue:
 #
 # Writing
 #
+
+
+def file_signature(path: Path) -> FileSignature:
+    """The modification time and size of a file, or ``None`` if it can't be read."""
+    try:
+        info = path.stat()
+    except OSError:
+        return None
+    return info.st_mtime_ns, info.st_size
 
 
 def clear_read_only(path: Path) -> None:

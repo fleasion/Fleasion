@@ -76,7 +76,7 @@ from PySide6.QtWidgets import (
 )
 
 from fleasion.appearance import ACCENT_KEYS, COLOR_MODES, STYLES
-from fleasion.config.profiles import is_valid_config_name
+from fleasion.config.profiles import ConfigProfiles
 from fleasion.config.replacement_filters import ReplacementFilter, describe as describe_filters
 from fleasion.config.rules import is_group_rule, is_profile_rule, is_rule_entry as _is_rule_entry
 from fleasion.config.types import ProxyMode
@@ -2176,7 +2176,7 @@ class ReplacerConfigWindow(QDialog):
             )
             if ok and name:
                 name = name.strip()
-                if not is_valid_config_name(name):
+                if not ConfigProfiles.is_valid_name(name):
                     QMessageBox.warning(
                         self,
                         tr('ui.gui.replacer_config.invalid_name'),
@@ -2206,7 +2206,7 @@ class ReplacerConfigWindow(QDialog):
             )
             if ok and name:
                 name = name.strip()
-                if not is_valid_config_name(name):
+                if not ConfigProfiles.is_valid_name(name):
                     QMessageBox.warning(
                         self,
                         tr('ui.gui.replacer_config.invalid_name'),
@@ -2237,7 +2237,7 @@ class ReplacerConfigWindow(QDialog):
             )
             if ok and name:
                 name = name.strip()
-                if not is_valid_config_name(name):
+                if not ConfigProfiles.is_valid_name(name):
                     QMessageBox.warning(
                         self,
                         tr('ui.gui.replacer_config.invalid_name'),

@@ -1202,7 +1202,7 @@ def test_fastflag_text_edit_survives_configuration_restart(
     config_file = config_dir / 'settings.json'
     monkeypatch.setattr(config_manager_module, 'CONFIG_FILE', config_file)
     monkeypatch.setattr(config_manager_module, 'CONFIGS_FOLDER', config_dir / 'configs')
-    config = config_manager_module.load_app_config()
+    config = config_manager_module.AppConfig.load()
     config.settings.custom_fflags = {'DFIntTaskSchedulerTargetFps': ''}
     editor = CustomFFlagEditor(
         config,
@@ -1224,7 +1224,7 @@ def test_fastflag_text_edit_survives_configuration_restart(
         assert json.loads(config_file.read_text(encoding='utf-8'))['custom_fflags'][
             'DFIntTaskSchedulerTargetFps'
         ] == '50'
-        reloaded = config_manager_module.load_app_config()
+        reloaded = config_manager_module.AppConfig.load()
         assert reloaded.settings.custom_fflags['DFIntTaskSchedulerTargetFps'] == '50'
     finally:
         editor.close()

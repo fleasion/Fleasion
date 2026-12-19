@@ -204,7 +204,7 @@ def test_config_manager_notifies_modifier_only_on_relevant_saved_changes(
     folder = tmp_path / 'fleasion'
     monkeypatch.setattr(config_module, 'CONFIG_FILE', folder / 'settings.json')
     monkeypatch.setattr(config_module, 'CONFIGS_FOLDER', folder / 'configs')
-    config = config_module.load_app_config()
+    config = config_module.AppConfig.load()
     config.file.flush()
     received: list[tuple[bool, dict[str, str]]] = []
 

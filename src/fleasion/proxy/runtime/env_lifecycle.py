@@ -7,7 +7,6 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from fleasion.config.gating import proxy_features_on
 from fleasion.config.types import ProxyMode
 from fleasion.proxy.system import host_os
 from fleasion.utils.linux.client_keys import (
@@ -162,7 +161,7 @@ class EnvProxyLifecycleController:
         return (
             not self._shutting_down
             and not self._cancel_event.is_set()
-            and proxy_features_on(self._settings)
+            and self._settings.proxy_features_enabled
             and self._settings.proxy_mode is ProxyMode.ENV
         )
 

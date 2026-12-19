@@ -13,7 +13,7 @@ from PySide6.QtWidgets import QApplication
 
 from fleasion.config import settings_file as settings_file_module
 from fleasion.config.migrations import SETTINGS_VERSION, VERSION_KEY
-from fleasion.config.settings_file import SettingsFile, load_settings
+from fleasion.config.settings_file import SettingsFile
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -148,5 +148,5 @@ def test_reading_settings_for_a_repair_never_rewrites_the_file(tmp_path: Path) -
     path.write_bytes(legacy.replace(b'\\u00e9', '\u00e9'.encode('cp1252')))
     before = path.read_bytes()
 
-    assert load_settings(path).language == 'fr'
+    assert SettingsFile.read_preferences(path).language == 'fr'
     assert path.read_bytes() == before

@@ -40,7 +40,7 @@ def test_config_scan_matches_pathlib_glob_and_observes_external_changes(tmp_path
             (filename, mtime, size) for _, filename, mtime, size in entries
         )
 
-    assert profiles.scan_config_files(tmp_path) == expected()
+    assert profiles.ConfigProfiles.scan(tmp_path) == expected()
     (tmp_path / 'normal.json').unlink()
     (tmp_path / 'new.json').write_text('new', encoding='utf-8')
-    assert profiles.scan_config_files(tmp_path) == expected()
+    assert profiles.ConfigProfiles.scan(tmp_path) == expected()

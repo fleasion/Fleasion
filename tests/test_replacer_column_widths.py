@@ -34,7 +34,7 @@ def test_replacer_columns_resize_and_persist_without_truncating_cdn_urls(
     monkeypatch.setattr(manager_module, 'CONFIG_FILE', config_dir / 'settings.json')
     monkeypatch.setattr(manager_module, 'CONFIGS_FOLDER', config_dir / 'configs')
 
-    config = manager_module.load_app_config()
+    config = manager_module.AppConfig.load()
     url = 'https://example.invalid/assets/' + 'very-long-replacement-asset-id-' * 5
     config.profiles.set_rules(
         'Default',
@@ -73,7 +73,7 @@ def test_replacer_columns_resize_and_persist_without_truncating_cdn_urls(
         app.processEvents()
 
     config.file.flush()
-    reopened_config = manager_module.load_app_config()
+    reopened_config = manager_module.AppConfig.load()
     reopened = ReplacerConfigWindow(reopened_config)
     reopened.resize(1250, 750)
     reopened.show()
@@ -97,7 +97,7 @@ def test_invalid_saved_replacer_widths_fall_back_to_defaults(
     config_dir = tmp_path / 'FleasionNT'
     monkeypatch.setattr(manager_module, 'CONFIG_FILE', config_dir / 'settings.json')
     monkeypatch.setattr(manager_module, 'CONFIGS_FOLDER', config_dir / 'configs')
-    config = manager_module.load_app_config()
+    config = manager_module.AppConfig.load()
     config.layout.replacer_column_widths = {
         'status': True,
         'profile_name': -15,

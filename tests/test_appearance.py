@@ -43,7 +43,7 @@ if TYPE_CHECKING:
 def config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> app_config_module.AppConfig:
     monkeypatch.setattr(app_config_module, 'CONFIG_FILE', tmp_path / 'settings.json')
     monkeypatch.setattr(app_config_module, 'CONFIGS_FOLDER', tmp_path / 'configs')
-    return app_config_module.load_app_config()
+    return app_config_module.AppConfig.load()
 
 
 @pytest.fixture
@@ -111,7 +111,7 @@ def test_defaults_validation_and_persistence(config: app_config_module.AppConfig
     config.settings.color_mode = 'Light'
     config.settings.accent_color = 'Coral'
     config.file.flush()
-    config = app_config_module.load_app_config()
+    config = app_config_module.AppConfig.load()
     assert (config.settings.appearance_style, config.settings.color_mode, config.settings.accent_color) == (
         'Glass',
         'Light',

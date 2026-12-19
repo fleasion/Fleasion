@@ -21,7 +21,7 @@ def _new_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> config_modul
     root = tmp_path / 'Fleasion'
     monkeypatch.setattr(config_module, 'CONFIG_FILE', root / 'settings.json')
     monkeypatch.setattr(config_module, 'CONFIGS_FOLDER', root / 'configs')
-    return config_module.load_app_config()
+    return config_module.AppConfig.load()
 
 
 def test_fastflag_changes_use_memory_without_persisting_until_debounce(
@@ -117,7 +117,7 @@ def test_flush_persists_all_enabled_and_folder_states(
     config.settings.custom_fflag_folders = {'MyFolder': ['FFlagA']}
     config.settings.custom_fflag_disabled_folders = ['MyFolder']
     config.file.flush()
-    reloaded = config_module.load_app_config()
+    reloaded = config_module.AppConfig.load()
     assert reloaded.settings.custom_fflags_enabled
     assert reloaded.settings.custom_fflags == {'FFlagA': 'True'}
     assert reloaded.settings.custom_fflag_disabled == ['FFlagA']

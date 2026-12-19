@@ -8,7 +8,7 @@ from copy import deepcopy
 from operator import itemgetter
 from typing import TYPE_CHECKING, Final
 
-from .json_files import clear_read_only, config_data, load_json_file, write_json
+from .json_files import clear_read_only, config_data, file_signature, load_json_file, write_json
 from .replacements import (
     compile_rules,
     iter_rules,
@@ -36,63 +36,6 @@ INVALID_NAME_CHARACTERS: Final = frozenset('\\/:*?"<>|')
 """Characters Windows forbids in file names."""
 
 
-def file_signature(path: Path) -> FileSignature:
-    """The modification time and size of a file, or ``None`` if it can't be read."""
-    try:
-        info = path.stat()
-    except OSError:
-        return None
-    return info.st_mtime_ns, info.st_size
-
-
-def scan_config_files(folder: Path) -> tuple[list[str], FolderSignature]:
-    """Config names in order, and a signature that changes with any file."""
-    folder.mkdir(parents=True, exist_ok=True)
-    entries: list[tuple[str, str, int, int]] = []
-    for path in folder.glob('*.json'):
-        try:
-            info = path.stat()
-        except OSError:
-            continue
-        entries.append((path.stem, path.name, info.st_mtime_ns, info.st_size))
-    entries.sort(key=itemgetter(0))
-    names = [name for name, *_ in entries]
-    return names, tuple((filename, mtime, size) for _, filename, mtime, size in entries)
-
-
-def is_valid_config_name(name: str) -> bool:
-    """Whether ``name`` is safe to use as a Windows file name."""
-    return bool(name.strip()) and not any(c in name for c in INVALID_NAME_CHARACTERS)
-
-
-def config_import_destination(path: Path) -> Path:
-    """The same path with its final extension normalized to ``.json``."""
-    return path.with_suffix('.json') if path.suffix else path.with_name(f'{path.name}.json')
-
-
-def write_legacy_configs(folder: Path, configs: JsonObject) -> JsonObject:
-    """Write configs that very old builds kept inside the settings file.
-
-    Returns
-    -------
-    JsonObject
-        The configs that couldn't be written, to keep for another try.
-    """
-    unwritten: JsonObject = {}
-    try:
-        folder.mkdir(parents=True, exist_ok=True)
-    except OSError:
-        return dict(configs)
-    for name, data in configs.items():
-        path = folder / f'{name}.json'
-        if not path.exists():
-            try:
-                write_json(path, data)
-            except OSError:
-                unwritten[name] = data
-    return unwritten
-
-
 class ConfigProfiles:
     """The replacement configs in one folder, and which of them are enabled and shown.
 
@@ -104,6 +47,54 @@ class ConfigProfiles:
 
     file_signature = staticmethod(file_signature)
     """A file's stat signature; an attribute so tests can count the files a lookup reads."""
+
+    @staticmethod
+    def scan(folder: Path) -> tuple[list[str], FolderSignature]:
+        """Config names in order, and a signature that changes with any file."""
+        folder.mkdir(parents=True, exist_ok=True)
+        entries: list[tuple[str, str, int, int]] = []
+        for path in folder.glob('*.json'):
+            try:
+                info = path.stat()
+            except OSError:
+                continue
+            entries.append((path.stem, path.name, info.st_mtime_ns, info.st_size))
+        entries.sort(key=itemgetter(0))
+        names = [name for name, *_ in entries]
+        return names, tuple((filename, mtime, size) for _, filename, mtime, size in entries)
+
+    @staticmethod
+    def is_valid_name(name: str) -> bool:
+        """Whether ``name`` is safe to use as a Windows file name."""
+        return bool(name.strip()) and not any(c in name for c in INVALID_NAME_CHARACTERS)
+
+    @staticmethod
+    def write_legacy(folder: Path, configs: JsonObject) -> JsonObject:
+        """Write configs that very old builds kept inside the settings file.
+
+        Returns
+        -------
+        JsonObject
+            The configs that couldn't be written, to keep for another try.
+        """
+        unwritten: JsonObject = {}
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            return dict(configs)
+        for name, data in configs.items():
+            path = folder / f'{name}.json'
+            if not path.exists():
+                try:
+                    write_json(path, data)
+                except OSError:
+                    unwritten[name] = data
+        return unwritten
+
+    @staticmethod
+    def _import_destination(path: Path) -> Path:
+        """The same path with its final extension normalized to ``.json``."""
+        return path.with_suffix('.json') if path.suffix else path.with_name(f'{path.name}.json')
 
     def __init__(self, folder: Path, settings: Settings) -> None:
         self.folder = folder
@@ -131,7 +122,7 @@ class ConfigProfiles:
 
     def names(self) -> list[str]:
         """Every config in the folder, in name order."""
-        names, signature = scan_config_files(self.folder)
+        names, signature = self.scan(self.folder)
         if signature != self._names_signature:
             live = set(names)
             self._data = {name: cached for name, cached in self._data.items() if name in live}
@@ -212,14 +203,14 @@ class ConfigProfiles:
     #
 
     def create(self, name: str) -> bool:
-        if name in self.names() or not is_valid_config_name(name):
+        if name in self.names() or not self.is_valid_name(name):
             return False
         self._save(name, {'replacement_rules': []})
         return True
 
     def duplicate(self, name: str, new_name: str) -> bool:
         names = self.names()
-        if name not in names or new_name in names or not is_valid_config_name(new_name):
+        if name not in names or new_name in names or not self.is_valid_name(new_name):
             return False
         self._save(new_name, deepcopy(self._load(name)))
         return True
@@ -240,7 +231,7 @@ class ConfigProfiles:
 
     def rename(self, old_name: str, new_name: str) -> bool:
         names = self.names()
-        if old_name not in names or new_name in names or not is_valid_config_name(new_name):
+        if old_name not in names or new_name in names or not self.is_valid_name(new_name):
             return False
         try:
             self.path(old_name).rename(self.path(new_name))
@@ -258,7 +249,7 @@ class ConfigProfiles:
 
     def import_file(self, path: Path) -> Path:
         """Adopt an inspected external config file, giving it a ``.json`` name."""
-        destination = config_import_destination(path)
+        destination = self._import_destination(path)
         same_file = False
         if destination.exists():
             try:
