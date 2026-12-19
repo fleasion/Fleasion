@@ -87,6 +87,7 @@ from fleasion.utils.qt.clipboard import copy_file
 from fleasion.utils.qt.gui_work import GuiWork
 from fleasion.utils.roblox.asset_types import AssetType
 from fleasion.widgets.preview.panel import PreviewPanel
+from fleasion.widgets.sortable_table import NO_SORT_COLUMN, SortableTable
 from fleasion.widgets.spacing import GAP, page_content_margins
 from fleasion.widgets.tab_footer import TabFooter
 from fleasion.widgets.table_items import NumericSortItem
@@ -204,8 +205,9 @@ class CacheViewerTab(QWidget):
         self._col_widths: dict[str, int | None] = self._load_col_widths()
         # The counter column starts at its narrowest width and widens to fit the rows
         self._col_toggle_width: int = COL_TOGGLE_WIDTH
-        # Currently active sort column (logical index). Defaults to Cached At.
-        self._sort_col_idx: int = Column.CACHED_AT
+        # Currently active sort column (logical index). Defaults to none, which
+        # lists the newest cached first.
+        self._sort_col_idx: int = NO_SORT_COLUMN
         self._sort_order: Qt.SortOrder = Qt.SortOrder.DescendingOrder
         # Guard against re-entrant sort-indicator resets when blocking col-0 sort
         self._in_sort_guard: bool = False
@@ -396,8 +398,7 @@ class CacheViewerTab(QWidget):
         remaining table width with no seam on its right edge.  Every other visible
         data column is Interactive so the user can drag its seam.
 
-        If the currently active sort column is hidden, reset the sort to
-        'Cached At'.
+        If the currently active sort column is hidden, reset to the default order.
         """
         header = self.table.horizontalHeader()
 
@@ -416,16 +417,14 @@ class CacheViewerTab(QWidget):
                 else:
                     header.setSectionResizeMode(column, QHeaderView.ResizeMode.Interactive)
 
-        # If sort column just became hidden, reset to Cached At.
+        # If sort column just became hidden, reset to the default order.
         sort_column = Column(self._sort_col_idx) if self._sort_col_idx in Column else None
         if (
             sort_column is not None
             and sort_column is not Column.COUNTER
             and not self._col_visibility.get(sort_column.key, True)
         ):
-            self._sort_col_idx = Column.CACHED_AT
-            self._sort_order: Qt.SortOrder = Qt.SortOrder.DescendingOrder
-            self.table.sortByColumn(self._sort_col_idx, Qt.SortOrder.DescendingOrder)
+            self.table.sortByColumn(NO_SORT_COLUMN, Qt.SortOrder.DescendingOrder)
 
         if not initial:
             self._save_col_settings()
@@ -808,9 +807,8 @@ class CacheViewerTab(QWidget):
 
     def _create_table(self, parent_layout: QVBoxLayout) -> None:
         """Create asset table."""
-        self.table = QTableWidget()
+        self.table = SortableTable(len(Column), Column.CACHED_AT, Qt.SortOrder.DescendingOrder)
         self.table.setObjectName('ScraperAssetsTable')
-        self.table.setColumnCount(len(Column))
         self.table.setHorizontalHeaderLabels(
             ['▼'] + [label for _key, label, _vis, _width in scraper_columns()]
         )
@@ -1150,7 +1148,9 @@ class CacheViewerTab(QWidget):
 
                 # Cached At
                 cached_at = format_table_timestamp(asset.get('cached_at'))
-                cached_item = QTableWidgetItem(cached_at)
+                # Assets arrive newest first. Sorting on their position keeps the
+                # order of those cached within the same second
+                cached_item = NumericSortItem(-row, cached_at)
                 self.table.setItem(row, Column.CACHED_AT, cached_item)
 
                 # Updated At

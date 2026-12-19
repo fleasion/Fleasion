@@ -64,7 +64,7 @@ from fleasion.utils import is_roblox_running, launch_as_standard_user, log_buffe
 from fleasion.utils.threading import run_in_thread
 from fleasion.widgets.no_wheel import DropdownComboBox
 from fleasion.widgets.sortable_table import SortableTable
-from fleasion.widgets.table_items import NumericSortItem, TupleSortItem
+from fleasion.widgets.table_items import TupleSortItem
 from fleasion.widgets.text import style_text
 lazy from fleasion.cache.preview.content import format_size
 
@@ -262,7 +262,7 @@ class RobloxVersionSection(QWidget):
         action_row.addWidget(open_button)
         layout.addLayout(action_row)
 
-        self._table = SortableTable(0, 5)
+        self._table = SortableTable(5, _COLUMN_STATUS)
         self._table.setHorizontalHeaderLabels(
             [
                 tr('modifications.versions.column.version'),
@@ -284,7 +284,6 @@ class RobloxVersionSection(QWidget):
         header.setSectionResizeMode(_COLUMN_BUILD, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(_COLUMN_SOURCE, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(_COLUMN_STATUS, QHeaderView.ResizeMode.ResizeToContents)
-        header.setSortIndicator(_COLUMN_STATUS, Qt.SortOrder.AscendingOrder)
         self._table.setSortingEnabled(True)
         self._table.itemSelectionChanged.connect(self._update_row_buttons)
         layout.addWidget(self._table)
@@ -501,7 +500,7 @@ class RobloxVersionSection(QWidget):
         self._table.setSortingEnabled(False)
         self._table.clearSelection()
         self._table.setRowCount(len(self._installed))
-        for row, item in enumerate(self._installed):
+        for row, item in enumerate(sorted(self._installed, key=self._status_of)):
             version = self._version_of(item.version_hash)
             status = self._status_of(item)
             cells = (
@@ -509,7 +508,7 @@ class RobloxVersionSection(QWidget):
                 QTableWidgetItem(_downloaded_text(item)),
                 QTableWidgetItem(item.version_hash),
                 QTableWidgetItem(_source_label(item.source)),
-                NumericSortItem(status, _status_label(status)),
+                TupleSortItem((status, row), _status_label(status)),
             )
             for column, cell in enumerate(cells):
                 cell.setData(_PATH_ROLE, str(item.path))

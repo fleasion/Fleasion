@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import math
-from datetime import UTC
 from typing import TYPE_CHECKING, Final, override
 
 from PySide6.QtCore import Qt, Signal
@@ -54,15 +52,6 @@ _COLUMN_BUILD: Final = 1
 _COLUMN_DEPLOYED: Final = 2
 _COLUMN_STATUS: Final = 3
 _HASH_ROLE: Final = int(Qt.ItemDataRole.UserRole) + 1
-
-
-def _deployed_item(deployment: Deployment) -> NumericSortItem:
-    if deployment.deployed_at is None:
-        # Only the live build can lack a date, as it may be too new for the history
-        return NumericSortItem(math.inf, '')
-    # The dates have no zone; reading them all as UTC keeps their order
-    stamp = deployment.deployed_at.replace(tzinfo=UTC).timestamp()
-    return NumericSortItem(stamp, deployment.deployed_at.strftime('%Y-%m-%d %H:%M'))
 
 
 class RobloxVersionBrowserDialog(QDialog):
@@ -115,7 +104,7 @@ class RobloxVersionBrowserDialog(QDialog):
         self._search.textChanged.connect(self._filter_rows)
         layout.addWidget(self._search)
 
-        self._table = SortableTable(0, 4)
+        self._table = SortableTable(4, _COLUMN_DEPLOYED, Qt.SortOrder.DescendingOrder)
         self._table.setHorizontalHeaderLabels(
             [
                 tr('modifications.versions.column.version'),
@@ -134,7 +123,6 @@ class RobloxVersionBrowserDialog(QDialog):
         header.setSectionResizeMode(_COLUMN_BUILD, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(_COLUMN_DEPLOYED, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(_COLUMN_STATUS, QHeaderView.ResizeMode.ResizeToContents)
-        header.setSortIndicator(_COLUMN_DEPLOYED, Qt.SortOrder.DescendingOrder)
         self._table.setSortingEnabled(True)
         self._table.itemSelectionChanged.connect(self._on_selection_changed)
         self._table.itemDoubleClicked.connect(self._on_item_double_clicked)
@@ -243,10 +231,16 @@ class RobloxVersionBrowserDialog(QDialog):
         self._table.setSortingEnabled(False)
         self._table.setRowCount(len(deployments))
         for row, deployment in enumerate(deployments):
+            deployed = (
+                deployment.deployed_at.strftime('%Y-%m-%d %H:%M')
+                if deployment.deployed_at is not None
+                else ''
+            )
             cells = (
                 TupleSortItem(version_sort_key(deployment.version), deployment.version),
                 QTableWidgetItem(deployment.version_hash),
-                _deployed_item(deployment),
+                # They are listed newest first, with a live build too new for a date on top
+                NumericSortItem(-row, deployed),
                 QTableWidgetItem(self._status_text(deployment.version_hash, deployment.version)),
             )
             tooltip = self._tooltip_text(deployment.version_hash, deployment.version)

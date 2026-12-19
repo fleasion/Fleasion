@@ -31,6 +31,7 @@ from fleasion.modifications.roblox_versions import (
     VersionSource,
     channels,
 )
+from fleasion.widgets.sortable_table import NO_SORT_COLUMN
 
 if TYPE_CHECKING:
     import http.client
@@ -432,20 +433,23 @@ def test_clicking_a_column_sorts_the_installed_builds(
     def order() -> str:
         return ''.join(text[-1] for text in _column(table, 2))
 
-    # The default order shows no arrow, as in the scraper
     header = table.horizontalHeader()
     assert order() == 'bca'
-    assert not header.isSortIndicatorShown()
+    assert header.sortIndicatorSection() == NO_SORT_COLUMN
     _click(table, column)
     assert order() == 'abc'
-    assert header.isSortIndicatorShown()
+    assert header.sortIndicatorSection() == column
     _click(table, column)
     assert order() == 'cba'
 
     # A refresh keeps the chosen order
     section._apply_installed(_sortable_builds(tmp_path))  # pyright: ignore[reportPrivateUsage]
     assert order() == 'cba'
-    assert header.isSortIndicatorShown()
+
+    # A third click returns to the default order, without an arrow
+    _click(table, column)
+    assert order() == 'bca'
+    assert header.sortIndicatorSection() == NO_SORT_COLUMN
 
 
 def test_installed_builds_start_sorted_by_status_with_live_first(
@@ -508,11 +512,14 @@ def test_clicking_a_column_sorts_the_browser_and_keeps_the_search(
     dialog.show()
     newest_first = [_LIVE.version_hash, _JOINABLE, _TOO_OLD]
     assert _column(table, 1) == newest_first
-    assert not table.horizontalHeader().isSortIndicatorShown()
+    assert table.horizontalHeader().sortIndicatorSection() == NO_SORT_COLUMN
 
     _click(table, 0)
-    assert table.horizontalHeader().isSortIndicatorShown()
     assert _column(table, 0) == ['0.99.0.1', '0.750.0.1', _LIVE.version]
+    _click(table, 0)
+    _click(table, 0)
+    assert _column(table, 1) == newest_first
+    assert table.horizontalHeader().sortIndicatorSection() == NO_SORT_COLUMN
     _click(table, 2)
     assert _column(table, 1) == newest_first[::-1]
 
