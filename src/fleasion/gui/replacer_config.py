@@ -81,7 +81,6 @@ from fleasion.config.replacement_filters import ReplacementFilter, describe as d
 from fleasion.config.rules import is_group_rule, is_profile_rule, is_rule_entry as _is_rule_entry
 from fleasion.config.types import ProxyMode
 from fleasion.gui.appearance_controls import choice_label
-from fleasion.gui.bindings import follow
 from fleasion.gui.cache_viewer.tab import CacheViewerTab
 from fleasion.gui.page_margins import PageMargins
 from fleasion.localization import tr, tr_count
@@ -1314,8 +1313,8 @@ class ReplacerConfigWindow(QDialog):
         def show_creator_id() -> None:
             tab.set_show_creator_id(settings.show_creator_id)
 
-        follow(tab, settings, 'show_names', show_names)
-        follow(tab, settings, 'show_creator_id', show_creator_id)
+        settings.follow(tab, 'show_names', slot=show_names)
+        settings.follow(tab, 'show_creator_id', slot=show_creator_id)
 
         # Catch up on a change made while the tab was still being built; each
         # redraws only if its value differs from what the tab shows

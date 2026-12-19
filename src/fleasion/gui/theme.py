@@ -29,12 +29,12 @@ from fleasion.localization import tr
 from fleasion.widgets.style import ButtonOrderStyle, LayoutStyle
 
 from .appearance_events import AppearanceEvents
-from .bindings import Follower
 
 if TYPE_CHECKING:
     from typing import Literal
 
     from fleasion.appearance import AppearanceStyle, ColorMode
+    from fleasion.config.models import Subscription
     from fleasion.config.settings import Settings
 
 
@@ -92,7 +92,7 @@ class ThemeManager:
     _theme_accent: ClassVar[QColor | None] = None
     _applying: ClassVar[bool] = False
     _events: ClassVar[AppearanceEvents | None] = None
-    _follower: ClassVar[Follower | None] = None
+    _subscription: ClassVar[Subscription | None] = None
 
     @staticmethod
     def _widget_style_name(app: QApplication) -> str:
@@ -135,12 +135,11 @@ class ThemeManager:
             )
 
         # Only one settings object drives the appearance at a time
-        if ThemeManager._follower is not None:
-            ThemeManager._follower.stop()
-        follower = Follower(QApplication.instance(), apply)
-        for field in APPEARANCE_FIELDS:
-            follower.listen(settings.events[field])
-        ThemeManager._follower = follower
+        if ThemeManager._subscription is not None:
+            ThemeManager._subscription.cancel()
+        ThemeManager._subscription = settings.follow(
+            QApplication.instance(), *APPEARANCE_FIELDS, slot=apply
+        )
         apply()
 
     @staticmethod

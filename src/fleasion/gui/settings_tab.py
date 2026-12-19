@@ -32,10 +32,9 @@ from fleasion.app.dialogs.auth import set_macos_auth_source
 from fleasion.app.dialogs.startup import show_run_on_boot_failure
 from fleasion.app.roblox_launch import arm_windows_gdk_env_proxy_when_ready
 from fleasion.appearance import STYLES
-from fleasion.config.settings import replaced
 from fleasion.config.types import ProxyMode, UpstreamMode
 from fleasion.gui.appearance_controls import AccentSelector, ThemeSelector, choice_label
-from fleasion.gui.bindings import bind_check, bind_member, bind_value, follow, show_choice
+from fleasion.gui.bindings import bind_check, bind_member, bind_value, show_choice
 from fleasion.gui.page_margins import PageMargins
 from fleasion.gui.theme import ThemeManager
 from fleasion.localization import available_languages, get_language, tr
@@ -342,7 +341,7 @@ class SettingsTab(QWidget):
         rows.addWidget(self._accent_selector, 2, 1)
         section.add_widget(options)
         for field in ('appearance_style', 'color_mode', 'accent_color', 'custom_accent_color'):
-            follow(options, self._settings, field, self._refresh_appearance)
+            self._settings.follow(options, field, slot=self._refresh_appearance)
 
         return section
 
@@ -357,11 +356,8 @@ class SettingsTab(QWidget):
         for client in linux_clients.LINUX_CLIENTS:
             self._linux_client_combo.addItem(client.display_name, client.key)
         show_choice(self._linux_client_combo, self._settings, 'linux_client')
-        follow(
-            self._linux_client_combo,
-            self._settings,
-            'linux_client',
-            self._update_rosemary_path_visibility,
+        self._settings.follow(
+            self._linux_client_combo, 'linux_client', slot=self._update_rosemary_path_visibility
         )
         self._linux_client_combo.activated.connect(self._on_linux_client_changed)
         row.addWidget(self._linux_client_combo)
@@ -384,7 +380,7 @@ class SettingsTab(QWidget):
             self._rosemary_path_edits[setting_name] = edit
             show_path = partial(self._show_rosemary_path, setting_name, edit)
             show_path()
-            follow(edit, self._settings, setting_name, show_path)
+            self._settings.follow(edit, setting_name, slot=show_path)
             edit.editingFinished.connect(partial(self._on_rosemary_path_edited, setting_name, edit))
             path_row.addWidget(edit, 1)
             browse = QPushButton(tr('settings.linux_client.browse'))
@@ -436,11 +432,8 @@ class SettingsTab(QWidget):
 
         self._proxy_features_chk = QCheckBox(tr('ui.gui.settings_tab.enable_proxy_features'))
         self._show_proxy_features()
-        follow(
-            self._proxy_features_chk,
-            self._settings,
-            'proxy_features_enabled',
-            self._show_proxy_features,
+        self._settings.follow(
+            self._proxy_features_chk, 'proxy_features_enabled', slot=self._show_proxy_features
         )
         self._proxy_features_chk.toggled.connect(self._on_proxy_features_toggled)
         section.add_widget(self._proxy_features_chk)
@@ -470,11 +463,10 @@ class SettingsTab(QWidget):
             tr('ui.gui.settings_tab.manual_socks5'), UpstreamMode.SOCKS5
         )
         show_choice(self._upstream_mode_combo, self._settings, 'upstream_transport_mode')
-        follow(
+        self._settings.follow(
             self._upstream_mode_combo,
-            self._settings,
             'upstream_transport_mode',
-            self._sync_manual_proxy_credentials_timer,
+            slot=self._sync_manual_proxy_credentials_timer,
         )
         self._upstream_mode_combo.activated.connect(self._on_upstream_mode_changed)
         mode_row.addWidget(self._upstream_mode_combo)
@@ -566,8 +558,8 @@ class SettingsTab(QWidget):
         )
         self._show_http_proxy()
         self._show_socks5_proxy()
-        follow(auth_widget, self._settings, 'http_connect', self._show_http_proxy)
-        follow(auth_widget, self._settings, 'socks5', self._show_socks5_proxy)
+        self._settings.follow(auth_widget, 'http_connect', slot=self._show_http_proxy)
+        self._settings.follow(auth_widget, 'socks5', slot=self._show_socks5_proxy)
 
         limits_row = QHBoxLayout()
         limits_row.setContentsMargins(0, 0, 0, 0)
@@ -652,7 +644,7 @@ class SettingsTab(QWidget):
 
         self._run_on_boot_chk = QCheckBox(tr('ui.gui.settings_tab.run_on_boot'))
         self._show_run_on_boot()
-        follow(self._run_on_boot_chk, self._settings, 'run_on_boot', self._show_run_on_boot)
+        self._settings.follow(self._run_on_boot_chk, 'run_on_boot', slot=self._show_run_on_boot)
         self._run_on_boot_chk.toggled.connect(self._on_run_on_boot_toggled)
         section.add_widget(self._run_on_boot_chk)
 
@@ -660,11 +652,10 @@ class SettingsTab(QWidget):
             tr('ui.gui.settings_tab.create_desktop_start_menu_integration_on_boot')
         )
         self._show_desktop_integration()
-        follow(
+        self._settings.follow(
             self._desktop_integration_chk,
-            self._settings,
             'desktop_integration',
-            self._show_desktop_integration,
+            slot=self._show_desktop_integration,
         )
         self._desktop_integration_chk.toggled.connect(self._on_desktop_integration_toggled)
         section.add_widget(self._desktop_integration_chk)
@@ -1007,28 +998,25 @@ class SettingsTab(QWidget):
             self._tray.notify_proxy_mode_changed()
 
     def _on_http_proxy_changed(self, *_args: object) -> None:
-        self._settings.http_connect = replaced(
-            self._settings.http_connect,
+        self._settings.http_connect = self._settings.http_connect.replace(
             host=self._http_proxy_host.text(),
             port=self._http_proxy_port.value(),
         )
 
     def _on_http_proxy_auth_changed(self) -> None:
-        self._settings.http_connect = replaced(
-            self._settings.http_connect,
+        self._settings.http_connect = self._settings.http_connect.replace(
             username=self._http_proxy_user.text(),
             password=self._http_proxy_pass.text(),
         )
         self._sync_manual_proxy_credentials_timer()
 
     def _on_socks5_proxy_changed(self, *_args: object) -> None:
-        self._settings.socks5 = replaced(
-            self._settings.socks5, host=self._socks5_host.text(), port=self._socks5_port.value()
+        self._settings.socks5 = self._settings.socks5.replace(
+            host=self._socks5_host.text(), port=self._socks5_port.value()
         )
 
     def _on_socks5_proxy_auth_changed(self) -> None:
-        self._settings.socks5 = replaced(
-            self._settings.socks5,
+        self._settings.socks5 = self._settings.socks5.replace(
             username=self._socks5_user.text(),
             password=self._socks5_pass.text(),
         )

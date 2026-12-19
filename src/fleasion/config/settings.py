@@ -7,35 +7,26 @@ models only group them in code.
 Every field falls back to its default on its own when the stored value is
 invalid, so one damaged entry never resets the rest of the file.
 
-Each section sends a Qt signal for a setting once its new value is validated,
-and only if that value changed; see ``field_signals``. Assignments are
-serialized, so threads assigning different settings at once never lose one.
+How a change to a setting is announced and followed is in ``models``.
 """
 
 from __future__ import annotations
 
-import threading
 from collections.abc import Mapping, Sequence
-from typing import TYPE_CHECKING, Annotated, Any, Final, Literal, override
+from typing import TYPE_CHECKING, Annotated, Any, Final, Literal
 
 from pydantic import (
     AfterValidator,
-    BaseModel,
     BeforeValidator,
     ConfigDict,
     Field,
     OnErrorOmit,
-    PrivateAttr,
     SerializerFunctionWrapHandler,
     StrictInt,
     StringConstraints,
-    ValidationError,
-    ValidatorFunctionWrapHandler,
-    field_validator,
     model_serializer,
     model_validator,
 )
-from pydantic_core import PydanticUseDefault
 
 from fleasion.appearance import (
     DEFAULT_ACCENT,
@@ -53,8 +44,8 @@ lazy from fleasion.localization import normalize_language
 lazy from fleasion.utils.linux import client_registry as linux_clients
 
 from . import fflags
-from .field_signals import FieldSignals, field_signals_for
 from .gating import proxy_supported
+from .models import Record, Section
 from .types import ProxyMode, UpstreamMode
 
 if TYPE_CHECKING:
@@ -162,94 +153,9 @@ def one_of[Choice: str](value: str, choices: tuple[Choice, ...]) -> Choice:
     return next((choice for choice in choices if choice == value), choices[0])
 
 
-def replaced[R: BaseModel](record: R, **changes: object) -> R:
-    """A validated copy of a frozen record with some values changed."""
-    return type(record).model_validate({**record.model_dump(), **changes})
-
-
 def _lowercase(value: object) -> object:
     """Enum values are stored lowercase; accept older capitalized ones."""
     return value.lower() if isinstance(value, str) else value
-
-
-#
-# Shared behaviour
-#
-
-
-def _default_on_error(value: Any, handler: ValidatorFunctionWrapHandler) -> Any:
-    """A bad value resets only its own field, never the whole model."""
-    try:
-        return handler(value)
-    except ValidationError:
-        raise PydanticUseDefault from None
-
-
-class Record(BaseModel):
-    """A small group of values that's always replaced as a whole.
-
-    Values a newer build added are kept, so saving here doesn't drop them.
-    """
-
-    model_config = ConfigDict(frozen=True, extra='allow')
-
-    @field_validator('*', mode='wrap')
-    @classmethod
-    def _fall_back(cls, value: Any, handler: ValidatorFunctionWrapHandler) -> Any:
-        return _default_on_error(value, handler)
-
-
-class Section(BaseModel):
-    """Values the app changes one at a time and subscribes to by field.
-
-    Assigning a setting validates it, then signals ``events[name]`` and
-    ``events.changed`` if the stored value differs from before.
-    """
-
-    model_config = ConfigDict(validate_assignment=True)
-
-    _events: FieldSignals = PrivateAttr()
-    _assigning: threading.Lock = PrivateAttr(default_factory=threading.Lock)
-
-    @field_validator('*', mode='wrap')
-    @classmethod
-    def _fall_back(cls, value: Any, handler: ValidatorFunctionWrapHandler) -> Any:
-        return _default_on_error(value, handler)
-
-    @override
-    def model_post_init(self, context: Any, /) -> None:
-        self._events = field_signals_for(type(self))()
-
-    @property
-    def events(self) -> FieldSignals:
-        """The signals sent when one of these settings changes."""
-        return self._events
-
-    @override
-    def __setattr__(self, name: str, value: Any) -> None:
-        if name not in type(self).model_fields:
-            super().__setattr__(name, value)
-            return
-
-        # Validating an assignment rebuilds every value of the model, so two at
-        # once could undo each other. Compare what was stored, not what was given
-        with self._assigning:
-            before = getattr(self, name)
-            super().__setattr__(name, value)
-            changed = getattr(self, name) != before
-        if changed:
-            self._events[name].emit()
-            self._events.changed.emit(name)
-
-    @override
-    def __eq__(self, other: object) -> bool:
-        # Each section has its own signals and lock, so compare only the settings
-        if not isinstance(other, Section):
-            return NotImplemented
-        return type(self) is type(other) and self.__dict__ == other.__dict__
-
-    # Settings change, so a section can't be hashed
-    __hash__ = None
 
 
 #

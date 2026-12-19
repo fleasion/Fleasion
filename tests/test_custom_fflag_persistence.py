@@ -32,8 +32,9 @@ def test_fastflag_changes_use_memory_without_persisting_until_debounce(
     config.file.flush()
     disk_before = path.read_bytes()
     events: list[dict[str, str]] = []
-    for field in CUSTOM_FFLAG_FIELDS:
-        config.settings.events[field].connect(lambda: events.append(config.settings.custom_fflags))
+    _subscription = config.settings.follow(
+        None, *CUSTOM_FFLAG_FIELDS, slot=lambda: events.append(config.settings.custom_fflags)
+    )
     modifier = CustomFFlagModifier(config.settings, settings_file=config.file)
     config.settings.custom_fflags_enabled = True
     config.settings.custom_fflags = {'FFlagImmediate': '1'}

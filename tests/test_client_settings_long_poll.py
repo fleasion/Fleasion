@@ -211,9 +211,7 @@ def test_config_manager_notifies_modifier_only_on_relevant_saved_changes(
     def callback() -> None:
         received.append((config.settings.custom_fflags_enabled, config.settings.custom_fflags))
 
-    for field in CUSTOM_FFLAG_FIELDS:
-
-        config.settings.events[field].connect(callback)
+    subscription = config.settings.follow(None, *CUSTOM_FFLAG_FIELDS, slot=callback)
     modifier = CustomFFlagModifier(config.settings, settings_file=config.file)
     original = tuple(sorted(modifier.runtime_flags().items()))
 
@@ -253,8 +251,7 @@ def test_config_manager_notifies_modifier_only_on_relevant_saved_changes(
         persisted = json.loads((folder / 'settings.json').read_text())
         assert persisted['custom_fflags_enabled']
         assert persisted['custom_fflags'] == {'FFlagExample': 'A'}
-        for field in CUSTOM_FFLAG_FIELDS:
-            config.settings.events[field].disconnect(callback)
+        subscription.cancel()
         config.settings.custom_fflags = {'FFlagExample': 'B'}
         assert len(received) == 2
         config.file.flush()

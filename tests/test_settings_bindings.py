@@ -15,7 +15,7 @@ from PySide6.QtWidgets import QApplication, QCheckBox, QComboBox, QLineEdit, QSp
 
 from fleasion.config.settings import Settings
 from fleasion.config.types import ProxyMode
-from fleasion.gui.bindings import bind_check, bind_member, bind_value, follow, show_choice
+from fleasion.gui.bindings import bind_check, bind_member, bind_value, show_choice
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -57,7 +57,9 @@ def test_redrawing_a_control_does_not_record_it_again(app: QApplication) -> None
     del app
     settings = Settings(close_to_tray=True)
     changes: list[bool] = []
-    settings.events['close_to_tray'].connect(lambda: changes.append(settings.close_to_tray))
+    _subscription = settings.follow(
+        None, 'close_to_tray', slot=lambda: changes.append(settings.close_to_tray)
+    )
     control = QCheckBox()
     bind_check(control, settings, 'close_to_tray')
 
@@ -70,7 +72,7 @@ def test_a_control_only_follows_its_own_setting(app: QApplication) -> None:
     settings = Settings()
     redraws: list[str] = []
     control = QCheckBox()
-    follow(control, settings, 'show_names', lambda: redraws.append('show_names'))
+    settings.follow(control, 'show_names', slot=lambda: redraws.append('show_names'))
 
     settings.show_creator_id = not settings.show_creator_id
     settings.always_on_top = not settings.always_on_top
@@ -130,12 +132,7 @@ def test_changes_from_worker_threads_reach_the_gui_thread(app: QApplication) -> 
     control = QCheckBox()
     redraw_threads: list[str] = []
     bind_check(control, settings, 'always_on_top')
-    follow(
-        control,
-        settings,
-        'always_on_top',
-        lambda: redraw_threads.append(threading.current_thread().name),
-    )
+    settings.follow(control, 'always_on_top', slot=lambda: redraw_threads.append(threading.current_thread().name))
 
     worker = threading.Thread(target=lambda: setattr(settings, 'always_on_top', True))
     worker.start()
@@ -151,7 +148,7 @@ def test_destroyed_controls_stop_following(app: QApplication) -> None:
     settings = Settings(always_on_top=False)
     redraws: list[bool] = []
     control = QCheckBox()
-    follow(control, settings, 'always_on_top', lambda: redraws.append(settings.always_on_top))
+    settings.follow(control, 'always_on_top', slot=lambda: redraws.append(settings.always_on_top))
     _destroy(app, control)
 
     settings.always_on_top = True
@@ -179,7 +176,7 @@ def test_destroying_a_widget_named_in_its_slot_is_quiet(
     settings = Settings()
     row = _PathRow()
     edit = QLineEdit(row)
-    follow(edit, settings, 'rosemary_app_path', partial(row.show_path, edit))
+    settings.follow(edit, 'rosemary_app_path', slot=partial(row.show_path, edit))
     row.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     app.processEvents()
@@ -191,7 +188,7 @@ def test_destroying_a_widget_named_in_its_slot_is_quiet(
 def test_unknown_setting_is_refused(app: QApplication) -> None:
     del app
     with pytest.raises(KeyError, match='no_such_setting'):
-        follow(QCheckBox(), Settings(), 'no_such_setting', lambda: None)
+        Settings().follow(QCheckBox(), 'no_such_setting', slot=lambda: None)
 
 
 def test_redrawing_from_the_model_emits_nothing_from_the_control(app: QApplication) -> None:

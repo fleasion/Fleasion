@@ -60,7 +60,7 @@ from fleasion.gui import (
     ThemeManager,
 )
 from fleasion.gui.appearance_controls import choice_label, swatch_icon
-from fleasion.gui.bindings import bind_check, bind_member, follow
+from fleasion.gui.bindings import bind_check, bind_member
 from fleasion.localization import tr
 from fleasion.utils import (
     APP_DISCORD,
@@ -333,7 +333,7 @@ class SystemTray:
             self.tray.setContextMenu(self.menu)
 
         ThemeManager.events().changed.connect(self._sync_appearance_actions)
-        follow(self.tray, app_config.settings, 'always_on_top', self._apply_always_on_top)
+        app_config.settings.follow(self.tray, 'always_on_top', slot=self._apply_always_on_top)
 
         # Connect tray activation signal
         self.tray.activated.connect(self._on_tray_activated)
@@ -569,11 +569,8 @@ class SystemTray:
         )
         self.run_on_boot_action.setCheckable(True)
         self._show_run_on_boot()
-        follow(
-            self.run_on_boot_action,
-            self.app_config.settings,
-            'run_on_boot',
-            self._show_run_on_boot,
+        self.app_config.settings.follow(
+            self.run_on_boot_action, 'run_on_boot', slot=self._show_run_on_boot
         )
         self.run_on_boot_action.triggered.connect(self._toggle_run_on_boot)
         convenience_menu.addAction(self.run_on_boot_action)
@@ -583,11 +580,10 @@ class SystemTray:
         )
         self.desktop_integration_action.setCheckable(True)
         self._show_desktop_integration()
-        follow(
+        self.app_config.settings.follow(
             self.desktop_integration_action,
-            self.app_config.settings,
             'desktop_integration',
-            self._show_desktop_integration,
+            slot=self._show_desktop_integration,
         )
         self.desktop_integration_action.triggered.connect(self._toggle_desktop_integration)
         convenience_menu.addAction(self.desktop_integration_action)

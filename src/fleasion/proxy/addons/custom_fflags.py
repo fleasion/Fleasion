@@ -108,8 +108,9 @@ class CustomFFlagModifier:
 
         # Changes to the delivered flags wake held ClientSettings requests at once
         self.change_signal = ClientSettingsChangeSignal()
-        for field in CUSTOM_FFLAG_FIELDS:
-            settings.events[field].connect(self._on_saved_config_change)
+        self._settings_subscription = settings.follow(
+            None, *CUSTOM_FFLAG_FIELDS, slot=self._on_saved_config_change
+        )
 
     def _on_saved_config_change(self) -> None:
         """Prioritize the shared in-memory settings without a disk read."""

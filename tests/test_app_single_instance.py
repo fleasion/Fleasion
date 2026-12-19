@@ -31,7 +31,7 @@ from fleasion.app import process_control as process_control_module
 from fleasion.app import roblox_monitor as roblox_monitor_module
 from fleasion.proxy.system import hosts_file, processes
 from fleasion.utils.macos import proxy_helper as macos_proxy_helper
-from fleasion.config.settings import Settings, replaced
+from fleasion.config.settings import Settings
 from fleasion.config.types import ProxyMode, UpstreamMode
 from fleasion.utils.linux.client_keys import LinuxClientKey
 from fleasion.proxy.system import host_os
@@ -3263,10 +3263,10 @@ def test_manual_upstream_credentials_missing_only_for_empty_selected_manual_mode
 
     settings = config.settings
     assert _manual_upstream_credentials_missing(settings) is True
-    settings.http_connect = replaced(settings.http_connect, username='proxy-user')
+    settings.http_connect = settings.http_connect.replace(username='proxy-user')
     assert _manual_upstream_credentials_missing(settings) is False
     settings.upstream_transport_mode = UpstreamMode.AUTO
-    settings.http_connect = replaced(settings.http_connect, username='')
+    settings.http_connect = settings.http_connect.replace(username='')
     assert _manual_upstream_credentials_missing(settings) is False
 
 

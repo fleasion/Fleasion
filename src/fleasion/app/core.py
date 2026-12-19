@@ -91,7 +91,6 @@ from fleasion.config import ConfigFolderWatcher
 from fleasion.config.app_config import AppConfig, load_app_config, reset_settings
 from fleasion.config.settings_file import SettingsLoadError
 from fleasion.config.types import ProxyDebugMode, ProxyMode, UpstreamMode
-from fleasion.gui.bindings import follow
 from fleasion.gui.theme import ThemeManager
 from fleasion.localization import apply_language_direction, set_language, tr
 from fleasion.modifications import ModificationManager
@@ -586,7 +585,7 @@ def run_application() -> None:
     def _apply_read_only_lock() -> None:
         mod_manager.set_read_only_lock_enabled(app_config.settings.lock_roblox_files_read_only)
 
-    follow(app, app_config.settings, 'lock_roblox_files_read_only', _apply_read_only_lock)
+    app_config.settings.follow(app, 'lock_roblox_files_read_only', slot=_apply_read_only_lock)
 
     macos_bootstrapper_bridge = None
     if sys.platform == 'darwin':

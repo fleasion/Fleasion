@@ -157,7 +157,7 @@ class SettingsFile:
         self._last_written = file_signature(path)
 
         for section in self._sections():
-            section.events.changed.connect(self._schedule_save)
+            section.changed.connect(self._schedule_save)
 
         # Merging assigns settings, which happens only on the thread that owns them
         self._requests = _SaveRequests()
