@@ -40,6 +40,8 @@ if TYPE_CHECKING:
 
     from PySide6.QtWidgets import QTableWidget
 
+    from fleasion.config import ConfigManager
+
 _PATH = '/v2/client-version/WindowsPlayer/channel/'
 _DAY = 24 * 60 * 60
 
@@ -494,6 +496,44 @@ def test_the_selected_build_survives_sorting_and_refreshing(
     # Once it is gone, no other build takes its place
     section._apply_installed(builds[:1])  # pyright: ignore[reportPrivateUsage]
     assert section._selected() is None  # pyright: ignore[reportPrivateUsage]
+
+
+def test_the_pin_button_is_off_for_the_build_already_pinned(
+    section: RobloxVersionSection, tmp_path: Path
+) -> None:
+    config = SimpleNamespace(roblox_version_pinned='', roblox_version_pin_enabled=False)
+    section._config = cast('ConfigManager', config)  # pyright: ignore[reportPrivateUsage]
+    builds = [
+        InstalledVersion(_JOINABLE, tmp_path / 'joinable', VersionSource.FLEASION),
+        InstalledVersion(_TOO_OLD, tmp_path / 'too-old', VersionSource.FLEASION),
+        InstalledVersion(_DELETED, tmp_path / 'roblox', VersionSource.ROBLOX),
+    ]
+    section._apply_installed(builds)  # pyright: ignore[reportPrivateUsage]
+    table = section._table  # pyright: ignore[reportPrivateUsage]
+    button = section._pin_button  # pyright: ignore[reportPrivateUsage]
+
+    def select(version_hash: str) -> None:
+        table.selectRow(_column(table, 2).index(version_hash))
+
+    select(_JOINABLE)
+    assert button.isEnabled()
+    button.click()
+    assert (config.roblox_version_pinned, config.roblox_version_pin_enabled) == (_JOINABLE, True)
+    assert not button.isEnabled()
+
+    select(_TOO_OLD)
+    assert button.isEnabled()
+    # Another launcher's build has to be copied into Fleasion first
+    select(_DELETED)
+    assert not button.isEnabled()
+
+    # With the pin switched off, the button switches it back on
+    select(_JOINABLE)
+    section._set_pin(_JOINABLE, enabled=False)  # pyright: ignore[reportPrivateUsage]
+    assert button.isEnabled()
+    button.click()
+    assert config.roblox_version_pin_enabled
+    assert not button.isEnabled()
 
 
 @pytest.mark.usefixtures('section')

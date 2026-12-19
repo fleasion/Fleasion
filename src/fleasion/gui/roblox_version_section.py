@@ -533,7 +533,10 @@ class RobloxVersionSection(QWidget):
         selected = self._selected()
         busy = self._is_installing()
         managed = selected is not None and selected.managed
-        self._pin_button.setEnabled(managed and not busy)
+        in_use = (
+            selected is not None and self._pin_enabled() and selected.version_hash == self._pinned()
+        )
+        self._pin_button.setEnabled(managed and not busy and not in_use)
         self._remove_button.setEnabled(managed and not busy)
         # Another launcher's build can be copied from the CDN into Fleasion's folder
         self._download_button.setEnabled(
