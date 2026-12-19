@@ -1,44 +1,9 @@
-"""Shared configuration access for custom FastFlag hotkeys."""
+"""What the custom FastFlag hotkey controllers need from the proxy, and binding helpers."""
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 from typing import Protocol, cast
-
-
-class HotkeyConfig(Protocol):
-    @property
-    def custom_fflags_enabled(self) -> bool: ...
-
-    @property
-    def custom_fflags(self) -> dict[str, str]: ...
-
-    @custom_fflags.setter
-    def custom_fflags(self, value: dict[str, str]) -> None: ...
-
-    @property
-    def custom_fflag_disabled(self) -> list[str]: ...
-
-    @custom_fflag_disabled.setter
-    def custom_fflag_disabled(self, value: list[str]) -> None: ...
-
-    @property
-    def custom_fflag_disabled_folders(self) -> list[str]: ...
-
-    @custom_fflag_disabled_folders.setter
-    def custom_fflag_disabled_folders(self, value: list[str]) -> None: ...
-
-    @property
-    def custom_fflag_keybinds(self) -> Mapping[str, Mapping[str, object]]: ...
-
-    @property
-    def custom_fflag_folders(self) -> Mapping[str, list[str]]: ...
-
-    @property
-    def custom_fflag_folder_keybinds(self) -> Mapping[str, Mapping[str, object]]: ...
-
-    @property
-    def custom_fflag_actions(self) -> Mapping[str, object]: ...
 
 
 class HotkeyProxy(Protocol):

@@ -19,11 +19,11 @@ from fleasion.gui import macos_rosemary_launch, rando_stuff_tab, subplace_joiner
 from fleasion.utils.macos.rosemary import gate as macos_rosemary_gate
 from fleasion.utils.macos.rosemary import installer as macos_rosemary_installer
 from fleasion.localization import get_language, set_language
+from tests.config_fakes import config_with
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from fleasion.config.manager import ConfigManager
 
 
 @pytest.fixture(scope='module')
@@ -91,7 +91,7 @@ def test_first_download_displays_real_progress_and_cleans_up(
     parent = QWidget()
     parent.show()
     controller = macos_rosemary_launch.ManagedRobloxLaunch(
-        parent, cast('ConfigManager', SimpleNamespace(proxy_features_enabled=False)), None
+        parent, config_with(proxy_features_enabled=False), None
     )
     controller.launch()
     dialog = controller._download_dialog  # pyright: ignore[reportPrivateUsage]
@@ -143,9 +143,9 @@ def test_download_requires_explicit_acceptance_without_native_macos_message_box(
         'exec', lambda _self: replies.pop(0),
     )
     parent = QWidget()
-    config = SimpleNamespace(proxy_features_enabled=True)
+    config = config_with(proxy_features_enabled=True)
     controller = macos_rosemary_launch.ManagedRobloxLaunch(
-        parent, cast('ConfigManager', config), cast('object', object())
+        parent, config, cast('object', object())
     )
     controller.launch()
     assert not controller.busy
@@ -153,7 +153,7 @@ def test_download_requires_explicit_acceptance_without_native_macos_message_box(
     controller.launch()
     assert controller.busy
     assert started == ['worker']
-    assert config.proxy_features_enabled is True
+    assert config.settings.proxy_features_enabled is True
     parent.close()
 
 
@@ -190,14 +190,14 @@ def test_native_player_close_uses_in_app_confirmation_without_rewriting_preferen
         lambda **_kwargs: SimpleNamespace(start=lambda: started.append('worker')),
     )
     parent = QWidget()
-    config = SimpleNamespace(proxy_features_enabled=True)
+    config = config_with(proxy_features_enabled=True)
     controller = macos_rosemary_launch.ManagedRobloxLaunch(
-        parent, cast('ConfigManager', config), cast('object', object())
+        parent, config, cast('object', object())
     )
     controller.launch()
     assert controller.busy is accept
     assert started == (['worker'] if accept else [])
-    assert config.proxy_features_enabled is True
+    assert config.settings.proxy_features_enabled is True
     parent.close()
 
 
@@ -230,14 +230,14 @@ def test_proxy_disabled_does_not_block_dashboard_roblox_button_without_proxy_mas
         lambda **_kw: SimpleNamespace(start=lambda: worker_calls.append('started')),
     )
     parent = QWidget()
-    config = SimpleNamespace(proxy_features_enabled=False)
+    config = config_with(proxy_features_enabled=False)
     controller = macos_rosemary_launch.ManagedRobloxLaunch(
-        parent, cast('ConfigManager', config), None
+        parent, config, None
     )
     controller.launch()
     assert controller.busy
     assert worker_calls == ['started']
-    assert config.proxy_features_enabled is False
+    assert config.settings.proxy_features_enabled is False
     parent.close()
 
 
@@ -271,8 +271,8 @@ def test_managed_launch_completion_refreshes_proxy_gates(
     parent = QWidget()
     refreshed: list[str] = []
     parent.set_proxy_features_enabled = lambda enabled: refreshed.append(f'proxy:{enabled}')  # type: ignore[attr-defined]
-    config = SimpleNamespace(proxy_features_enabled=True)
-    controller = macos_rosemary_launch.ManagedRobloxLaunch(parent, cast('ConfigManager', config), None)
+    config = config_with(proxy_features_enabled=True)
+    controller = macos_rosemary_launch.ManagedRobloxLaunch(parent, config, None)
     monkeypatch.setattr(
         QMessageBox, 'information',
         lambda *_args: pytest.fail('successful launch must not block with a modal'),

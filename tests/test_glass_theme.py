@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from tests.config_fakes import config_with
 from fleasion.gui import command_palette
 from fleasion.gui.glass.state import GlassState
 from fleasion.utils.linux import legacy_blur
@@ -16,26 +17,13 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 
-class _FakeConfig:
-    def __init__(self, settings: dict[str, object]) -> None:
-        self.settings = settings
-
-    @property
-    def accent_color(self) -> str:
-        return str(self.settings.get('accent_color', 'Ice'))
-
-    @accent_color.setter
-    def accent_color(self, value: str) -> None:
-        self.settings['accent_color'] = value
-
-
 def test_state_persists_through_config() -> None:
-    config = _FakeConfig({'accent_color': 'Mint'})
+    config = config_with(accent_color='Mint')
     state = GlassState()
-    state.configure(config)  # pyright: ignore[reportArgumentType]
+    state.configure(config)
     assert state.settings.accent == 'Mint'
     state.set_accent('Ice')
-    assert config.settings['accent_color'] == 'Ice'
+    assert config.settings.accent_color == 'Ice'
 
 
 def test_unknown_accent_falls_back_to_default_colour() -> None:

@@ -47,7 +47,7 @@ def test_appearance_glass_controls_do_not_force_horizontal_scrolling(
     config: manager.ConfigManager,
     width: int,
 ) -> None:
-    config.appearance_style = 'Glass'
+    config.settings.appearance_style = 'Glass'
     tab = SettingsTab(config)
     try:
         tab.resize(width, 700)
@@ -66,7 +66,7 @@ def test_appearance_glass_controls_do_not_force_horizontal_scrolling(
 def test_settings_tab_follows_accent_setting_without_signals(
     app: QApplication, config: manager.ConfigManager
 ) -> None:
-    config.appearance_style = 'Glass'
+    config.settings.appearance_style = 'Glass'
     tab = SettingsTab(config)
     try:
         changes: list[str] = []
@@ -75,10 +75,10 @@ def test_settings_tab_follows_accent_setting_without_signals(
             changes.append('accent')
 
         tab._accent_selector.accent_changed.connect(on_accent)  # pyright: ignore[reportPrivateUsage]
-        config.accent_color = 'Violet'
+        config.settings.accent_color = 'Violet'
         assert tab._accent_selector.accent() == 'Violet'  # pyright: ignore[reportPrivateUsage]
         assert changes == []
-        assert config.accent_color == 'Violet'
+        assert config.settings.accent_color == 'Violet'
     finally:
         tab.deleteLater()
         app.processEvents()

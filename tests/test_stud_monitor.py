@@ -11,13 +11,13 @@ import pytest
 
 from tests.proxy_fakes import linux_session
 from fleasion.app import roblox_launch, roblox_monitor
-from fleasion.config.manager import ConfigManager
 from fleasion.proxy.runtime.env_lifecycle import EnvProxyLifecycleController
 from fleasion.proxy.master import ProxyMaster
 from fleasion.utils.linux import desktop as platform_linux
 from fleasion.utils.linux.client_registry import ROSEMARY_CLIENT, LinuxClientInstallation
 from fleasion.config.types import ProxyMode
 from fleasion.utils.linux.client_keys import LinuxClientKey, RosemaryProxyStatus
+from tests.config_fakes import config_with
 
 PROXY = 'http://127.0.0.1:58443'
 
@@ -49,7 +49,7 @@ def test_external_stud_launch_is_restarted_when_unproxied(
         calls.append(('adopt', path))
         return True
 
-    config = cast('ConfigManager', SimpleNamespace(proxy_mode=ProxyMode.ENV, proxy_features_enabled=True))
+    config = config_with(proxy_mode=ProxyMode.ENV, proxy_features_enabled=True)
     monitor = roblox_monitor.RobloxExitMonitor(config, proxy_master=None)
     monitor._proxy_master = cast(  # pyright: ignore[reportPrivateUsage]
         'ProxyMaster', SimpleNamespace(roblox_env_proxy_url=lambda: PROXY)
@@ -93,7 +93,7 @@ def test_unproxied_existing_stud_receives_fleasion_uri_after_relaunch(
         calls.append((path, uri))
         return True
 
-    config = cast('ConfigManager', SimpleNamespace(proxy_mode=ProxyMode.ENV, proxy_features_enabled=True))
+    config = config_with(proxy_mode=ProxyMode.ENV, proxy_features_enabled=True)
     lifecycle = cast('EnvProxyLifecycleController', SimpleNamespace(handle_player_launch=relaunch))
     tray = cast('roblox_launch.SystemTray', SimpleNamespace(
         config_manager=config,
@@ -169,9 +169,9 @@ def test_auto_switch_to_externally_launched_rosemary_relaunches_with_proxy(
             events.append('verify-and-relaunch')
             return True
 
-    config = cast('ConfigManager', SimpleNamespace(
+    config = config_with(
         proxy_mode=ProxyMode.ENV, proxy_features_enabled=True, linux_client='auto',
-    ))
+    )
     monitor = roblox_monitor.RobloxExitMonitor(config, proxy_master=None)
     monitor._proxy_master = cast('ProxyMaster', Proxy())  # pyright: ignore[reportPrivateUsage]
     monitor.env_lifecycle = cast('EnvProxyLifecycleController', Lifecycle())

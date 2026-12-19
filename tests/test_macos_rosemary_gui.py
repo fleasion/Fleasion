@@ -50,23 +50,23 @@ def test_mac_proxy_preference_is_independent_of_managed_launch_opt_in(
     with monkeypatch.context() as macos:
         macos.setattr(sys, 'platform', 'darwin')
         config = config_module.ConfigManager()
-        assert config.macos_rosemary_enabled is False
-        assert config.proxy_features_enabled is True
+        assert config.settings.macos_rosemary_enabled is False
+        assert config.settings.proxy_features_enabled is True
         assert config.settings.proxy_features_enabled is True
         assert 'macos_rosemary_enabled' not in config.file.stored()
-        config.proxy_features_enabled = False
-        assert config.proxy_features_enabled is False
-        assert config.macos_rosemary_enabled is False
-        config.proxy_features_enabled = True
-        assert config.proxy_features_enabled is True
-        assert config.macos_rosemary_enabled is False
-        config.macos_rosemary_enabled = True
+        config.settings.proxy_features_enabled = False
+        assert config.settings.proxy_features_enabled is False
+        assert config.settings.macos_rosemary_enabled is False
+        config.settings.proxy_features_enabled = True
+        assert config.settings.proxy_features_enabled is True
+        assert config.settings.macos_rosemary_enabled is False
+        config.settings.macos_rosemary_enabled = True
         config.save()
         reloaded = config_module.ConfigManager()
-        assert reloaded.macos_rosemary_enabled is True
-        assert reloaded.proxy_features_enabled is True
-        reloaded.macos_rosemary_enabled = False
-        assert reloaded.proxy_features_enabled is True
+        assert reloaded.settings.macos_rosemary_enabled is True
+        assert reloaded.settings.proxy_features_enabled is True
+        reloaded.settings.macos_rosemary_enabled = False
+        assert reloaded.settings.proxy_features_enabled is True
 
 
 def test_production_macos_preserves_existing_proxy_preference_without_migration(
@@ -81,8 +81,8 @@ def test_production_macos_preserves_existing_proxy_preference_without_migration(
         macos.setattr(sys, 'platform', 'darwin')
         config = config_module.ConfigManager()
         assert config.settings.proxy_features_enabled is False
-        assert config.proxy_features_enabled is False
-        assert config.macos_rosemary_enabled is False
+        assert config.settings.proxy_features_enabled is False
+        assert config.settings.macos_rosemary_enabled is False
         assert 'macos_rosemary_enabled' not in config.file.stored()
         assert json.loads(file.read_text(encoding='utf-8'))['proxy_features_enabled'] is False
 
@@ -94,7 +94,7 @@ def test_production_mac_proxy_remains_unstarted_before_managed_launch(
         macos.setattr(sys, 'platform', 'darwin')
         config = config_module.ConfigManager()
         assert config.settings.proxy_features_enabled is True
-        assert not config.macos_rosemary_enabled
+        assert not config.settings.macos_rosemary_enabled
         macos.setattr(host_os, 'IS_MACOS', True)
         proxy = proxy_module.ProxyMaster.__new__(proxy_module.ProxyMaster)
         attach_runtime(proxy)
@@ -118,10 +118,10 @@ def test_production_macos_settings_enable_after_managed_launch_opt_in(
         assert proxy_toggle.isEnabled()
         assert proxy_toggle.isChecked()
         assert warning.isHidden()
-        config.proxy_features_enabled = False
+        config.settings.proxy_features_enabled = False
         assert proxy_toggle.isEnabled()
         assert not proxy_toggle.isChecked()
-        config.macos_rosemary_enabled = True
+        config.settings.macos_rosemary_enabled = True
         assert proxy_toggle.isEnabled()
         assert not proxy_toggle.isChecked()
         settings.close()
@@ -162,8 +162,8 @@ def test_mac_replacer_profiles_remain_editable_before_first_managed_launch(
         macos.setattr(replacer_module.sys, 'platform', 'darwin')
         macos.setattr(sys, 'platform', 'darwin')
         config = config_module.ConfigManager()
-        assert not config.macos_rosemary_enabled
-        config.proxy_features_enabled = False
+        assert not config.settings.macos_rosemary_enabled
+        config.settings.proxy_features_enabled = False
         window = ReplacerConfigWindow(config)
         window.show()
         app.processEvents()
@@ -172,8 +172,8 @@ def test_mac_replacer_profiles_remain_editable_before_first_managed_launch(
         assert not gate._overlay.isVisible()  # pyright: ignore[reportPrivateUsage]
         # The proxy-only controls still reflect the user's disabled preference
         assert not window._env_proxy_effective_enabled()  # pyright: ignore[reportPrivateUsage]
-        assert config.proxy_features_enabled is False
-        assert config.macos_rosemary_enabled is False
+        assert config.settings.proxy_features_enabled is False
+        assert config.settings.macos_rosemary_enabled is False
         window.close()
     app.processEvents()
 
@@ -192,6 +192,6 @@ def test_dormant_macos_gui_hides_managed_launch(
         window = ReplacerConfigWindow(config)
         assert window.findChild(QPushButton, 'LaunchRobloxWithFleasion') is None
         assert not hasattr(window, '_macos_rosemary_launch')
-        assert config.proxy_features_enabled is False
+        assert config.settings.proxy_features_enabled is False
         window.close()
     app.processEvents()

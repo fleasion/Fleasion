@@ -626,14 +626,15 @@ def launch_managed(
     ):
         msg = 'Native Roblox must close before Fleasion can launch it through Rosemary'
         raise ManagedLaunchError(msg)
-    if not config_manager.macos_rosemary_enabled:
-        config_manager.macos_rosemary_enabled = True
+    if not config_manager.settings.macos_rosemary_enabled:
+        config_manager.settings.macos_rosemary_enabled = True
     proxy_url: str | None = None
     managed_hosts = bool(
-        config_manager.proxy_features_enabled and config_manager.proxy_mode is ProxyMode.HOSTS
+        config_manager.settings.proxy_features_enabled
+        and config_manager.settings.proxy_mode is ProxyMode.HOSTS
     )
     hosts_generation: int | None = None
-    if config_manager.proxy_features_enabled:
+    if config_manager.settings.proxy_features_enabled:
         if proxy_master is None:
             msg = 'The Fleasion proxy is unavailable'
             raise ManagedLaunchError(msg)
@@ -649,7 +650,7 @@ def launch_managed(
         proxy_master.stop()
     hosts_proxy = cast('ProxyMaster', proxy_master)
     session: macos_rosemary_memory.RosemarySession | None = None
-    automatic_ticket_launch = bool(config_manager.macos_auth_source and launch_uri is None)
+    automatic_ticket_launch = bool(config_manager.settings.macos_auth_source and launch_uri is None)
     try:
         for attempt in range(2):
             if automatic_ticket_launch:

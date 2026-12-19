@@ -100,18 +100,18 @@ def test_new_preferences_win_over_legacy_values() -> None:
 
 
 def test_defaults_validation_and_persistence(config: manager.ConfigManager) -> None:
-    assert (config.appearance_style, config.color_mode, config.accent_color) == (
+    assert (config.settings.appearance_style, config.settings.color_mode, config.settings.accent_color) == (
         'Glass',
         DEFAULT_COLOR_MODE,
         'Theme',
     )
     assert 'glass_opacity' not in config.file.stored()
-    config.appearance_style = 'Glass'
-    config.color_mode = 'Light'
-    config.accent_color = 'Coral'
+    config.settings.appearance_style = 'Glass'
+    config.settings.color_mode = 'Light'
+    config.settings.accent_color = 'Coral'
     config.save()
     config = manager.ConfigManager()
-    assert (config.appearance_style, config.color_mode, config.accent_color) == (
+    assert (config.settings.appearance_style, config.settings.color_mode, config.settings.accent_color) == (
         'Glass',
         'Light',
         'Coral',
@@ -119,7 +119,7 @@ def test_defaults_validation_and_persistence(config: manager.ConfigManager) -> N
     config.settings = Settings.model_validate(
         {'appearance_style': ['bad'], 'color_mode': 42, 'accent_color': {'bad': True}}
     )
-    assert (config.appearance_style, config.color_mode, config.accent_color) == (
+    assert (config.settings.appearance_style, config.settings.color_mode, config.settings.accent_color) == (
         'Fusion',
         'System',
         'Theme',
@@ -147,13 +147,13 @@ def test_switching_style_preserves_mode_and_accent(
     app: QApplication, config: manager.ConfigManager
 ) -> None:
     ThemeManager.follow(config)
-    config.color_mode = 'Light'
-    config.accent_color = 'Amber'
-    config.appearance_style = 'Fusion'
+    config.settings.color_mode = 'Light'
+    config.settings.accent_color = 'Amber'
+    config.settings.appearance_style = 'Fusion'
     for style in ('Glass', 'Fusion', 'Glass'):
         ThemeManager.set_preference(config, 'style', style)
-        assert config.color_mode == 'Light'
-        assert config.accent_color == 'Amber'
+        assert config.settings.color_mode == 'Light'
+        assert config.settings.accent_color == 'Amber'
         assert state.settings.accent == 'Amber'
         assert app.palette().window().color().lightness() > 128
 
@@ -226,7 +226,7 @@ def test_swatches_apply_live_and_settings_refresh_without_writes(
         button = tab.findChild(AccentSwatch, 'AccentTeal')
         assert button is not None
         button.click()
-        assert config.accent_color == 'Teal'
+        assert config.settings.accent_color == 'Teal'
         assert tab._accent_selector.accent() == 'Teal'  # pyright: ignore[reportPrivateUsage]
         ThemeManager.set_preference(config, 'style', 'Glass')
         ThemeManager.set_preference(config, 'color_mode', 'Light')
@@ -263,7 +263,7 @@ def test_tray_actions_and_settings_stay_in_sync(
         tray.style_actions['Glass'].trigger()
         tray.color_mode_actions['Light'].trigger()
         tray.accent_actions['Coral'].trigger()
-        assert (config.appearance_style, config.color_mode, config.accent_color) == (
+        assert (config.settings.appearance_style, config.settings.color_mode, config.settings.accent_color) == (
             'Glass',
             'Light',
             'Coral',
@@ -299,7 +299,7 @@ def test_command_palette_changes_each_preference_independently(
         run_choice(tr('settings.appearance.style'), choice_label('Glass'))
         run_choice(tr('settings.appearance.color_mode'), choice_label('Light'))
         run_choice(tr('settings.appearance.accent'), 'Rose')
-        assert (config.appearance_style, config.color_mode, config.accent_color) == (
+        assert (config.settings.appearance_style, config.settings.color_mode, config.settings.accent_color) == (
             'Glass',
             'Light',
             'Rose',
@@ -353,7 +353,7 @@ def test_theme_cards_and_swatches_follow_preferences(
     try:
         selector = tab._theme_selector  # pyright: ignore[reportPrivateUsage]
         selector.card('Dracula').click()
-        assert config.color_mode == 'Dracula'
+        assert config.settings.color_mode == 'Dracula'
         assert app.palette().window().color().rgb() == theme_colors('Dracula').window.rgb()
         ThemeManager.set_preference(config, 'color_mode', 'Sand')
         assert selector.theme() == 'Sand'

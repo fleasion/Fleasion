@@ -1,57 +1,11 @@
-"""What the app gives the cache viewer: its settings, and the tray's scraper toggle."""
+"""The tray's scraper toggle, as the cache viewer reaches it."""
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Literal, Protocol, cast
+from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-
-    from fleasion.widgets.preview.panel import PreviewSettings
-
-
-class CacheViewerConfig(Protocol):
-    """The settings the cache viewer reads and remembers."""
-
-    @property
-    def settings(self) -> PreviewSettings: ...
-
-    @property
-    def audio_volume(self) -> int: ...
-    @audio_volume.setter
-    def audio_volume(self, value: int) -> None: ...
-
-    @property
-    def show_names(self) -> bool: ...
-    @show_names.setter
-    def show_names(self, value: bool) -> None: ...
-
-    @property
-    def show_creator_id(self) -> bool: ...
-    @show_creator_id.setter
-    def show_creator_id(self, value: bool) -> None: ...
-
-    @property
-    def proxy_features_enabled(self) -> bool: ...
-
-    @property
-    def scraper_blacklist(self) -> list[str]: ...
-    @scraper_blacklist.setter
-    def scraper_blacklist(self, value: list[str]) -> None: ...
-
-    @property
-    def scraper_search_columns(self) -> list[str]: ...
-    @scraper_search_columns.setter
-    def scraper_search_columns(self, value: list[str]) -> None: ...
-
-    @property
-    def scraper_column_visibility(self) -> dict[str, bool]: ...
-    @scraper_column_visibility.setter
-    def scraper_column_visibility(self, value: dict[str, bool]) -> None: ...
-
-    def column_widths(self, table: Literal['scraper']) -> dict[str, int]: ...
-
-    def set_column_widths(self, table: Literal['scraper'], widths: dict[str, int]) -> None: ...
 
 
 def set_tray_cache_scraper_enabled(tray: object, enabled: bool) -> bool:

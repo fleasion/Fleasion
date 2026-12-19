@@ -20,7 +20,7 @@ def test_manager_keeps_its_original_paths_when_globals_change(
     monkeypatch.setattr(config_module, 'CONFIG_FILE', first / 'settings.json')
     monkeypatch.setattr(config_module, 'CONFIGS_FOLDER', first / 'configs')
     original = ConfigManager()
-    original.first_time_setup_complete = True
+    original.state.first_time_setup_complete = True
     assert original.create_config('Kept')
     original.enabled_configs = ['Kept']
 
@@ -33,7 +33,7 @@ def test_manager_keeps_its_original_paths_when_globals_change(
     original.save()
     assert original.configs_folder == first / 'configs'
     assert sorted(original.config_names) == ['Another', 'Default', 'Kept']
-    assert original.first_time_setup_complete
+    assert original.state.first_time_setup_complete
     assert json.loads((first / 'settings.json').read_text())['enabled_configs'] == ['Kept']
     assert (first / 'configs' / 'Another.json').exists()
     assert not (second / 'settings.json').exists()
@@ -64,8 +64,8 @@ def test_settings_atomic_write_leaves_no_temp_files(
     monkeypatch.setattr(config_module, 'CONFIG_FILE', tmp_path / 'settings.json')
     monkeypatch.setattr(config_module, 'CONFIGS_FOLDER', tmp_path / 'configs')
     config = ConfigManager()
-    config.first_time_setup_complete = True
-    config.audio_volume = 42
+    config.state.first_time_setup_complete = True
+    config.settings.audio_volume = 42
     config.save()
     assert json.loads((tmp_path / 'settings.json').read_text())['audio_volume'] == 42
     assert not list(tmp_path.glob('*.tmp'))

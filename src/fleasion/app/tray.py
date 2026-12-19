@@ -297,11 +297,11 @@ class SystemTray:
         hotkey_controller: CustomFFlagHotkeyController | None = None
         if sys.platform == 'win32':
             hotkey_controller = windows_hotkeys.WindowsCustomFFlagHotkeyController(
-                config_manager, proxy_master, app
+                config_manager.settings, proxy_master, app
             )
         elif sys.platform.startswith('linux'):
             hotkey_controller = linux_hotkeys.LinuxCustomFFlagHotkeyController(
-                config_manager, proxy_master, app
+                config_manager.settings, proxy_master, app
             )
 
         self.custom_fflag_hotkeys = hotkey_controller
@@ -500,7 +500,9 @@ class SystemTray:
                 action = QAction(text, submenu)
                 if key == 'accent':
                     action.setIcon(
-                        swatch_icon(name, custom_color=self.config_manager.custom_accent_color)
+                        swatch_icon(
+                            name, custom_color=self.config_manager.settings.custom_accent_color
+                        )
                     )
                 action.setCheckable(True)
                 group.addAction(action)
@@ -687,11 +689,11 @@ class SystemTray:
 
     def set_proxy_features_enabled(self, enabled: bool) -> None:
         """Persist and apply the top-level proxy feature toggle."""
-        self.config_manager.proxy_features_enabled = enabled
-        enabled = self.config_manager.proxy_features_enabled
+        self.config_manager.settings.proxy_features_enabled = enabled
+        enabled = self.config_manager.settings.proxy_features_enabled
 
         if enabled:
-            if self.config_manager.proxy_mode is ProxyMode.ENV:
+            if self.config_manager.settings.proxy_mode is ProxyMode.ENV:
                 # Env Proxy binds only a loopback high port. Any protected
                 # macOS cacert.pem fallback is requested only if direct patching fails.
                 self.proxy_master.start()
@@ -716,7 +718,7 @@ class SystemTray:
                     if ok:
                         self.proxy_master.start()
                     else:
-                        self.config_manager.proxy_features_enabled = False
+                        self.config_manager.settings.proxy_features_enabled = False
                         log_buffer.log(
                             'ProxyHelper',
                             f'macOS proxy helper installation failed: {detail}',
@@ -732,7 +734,7 @@ class SystemTray:
                     self.app.quit()
                     return
 
-                self.config_manager.proxy_features_enabled = False
+                self.config_manager.settings.proxy_features_enabled = False
                 log_buffer.log(
                     'Proxy',
                     'Administrator relaunch was cancelled; proxy features remain disabled',
@@ -755,15 +757,17 @@ class SystemTray:
 
     def _sync_appearance_actions(self) -> None:
         for actions, current in (
-            (self.style_actions, self.config_manager.appearance_style),
-            (self.color_mode_actions, self.config_manager.color_mode),
-            (self.accent_actions, self.config_manager.accent_color),
+            (self.style_actions, self.config_manager.settings.appearance_style),
+            (self.color_mode_actions, self.config_manager.settings.color_mode),
+            (self.accent_actions, self.config_manager.settings.accent_color),
         ):
             for name, action in actions.items():
                 action.setChecked(name == current or (name == 'Custom' and current.startswith('#')))
         # Theme and System swatches follow the active theme and desktop
         for name, action in self.accent_actions.items():
-            action.setIcon(swatch_icon(name, custom_color=self.config_manager.custom_accent_color))
+            action.setIcon(
+                swatch_icon(name, custom_color=self.config_manager.settings.custom_accent_color)
+            )
 
     def _set_appearance(self, key: str, value: str, _checked: bool = False) -> None:
         if key in {'style', 'color_mode', 'accent'}:
@@ -773,11 +777,13 @@ class SystemTray:
 
     def _show_run_on_boot(self) -> None:
         with QSignalBlocker(self.run_on_boot_action):
-            self.run_on_boot_action.setChecked(self.config_manager.run_on_boot)
+            self.run_on_boot_action.setChecked(self.config_manager.settings.run_on_boot)
 
     def _show_desktop_integration(self) -> None:
         with QSignalBlocker(self.desktop_integration_action):
-            self.desktop_integration_action.setChecked(self.config_manager.desktop_integration)
+            self.desktop_integration_action.setChecked(
+                self.config_manager.settings.desktop_integration
+            )
 
     def _toggle_run_on_boot(self) -> None:
         """Toggle run-on-boot for the current platform."""
@@ -785,18 +791,18 @@ class SystemTray:
         ok = autostart.sync_autostart(
             checked,
             CONFIG_DIR,
-            proxy_mode=self.config_manager.proxy_mode,
+            proxy_mode=self.config_manager.settings.proxy_mode,
         )
         if ok:
-            self.config_manager.run_on_boot = checked
+            self.config_manager.settings.run_on_boot = checked
         else:
             if sys.platform == 'win32':
                 if show_run_on_boot_failure(
                     None,
-                    self.config_manager.proxy_mode,
+                    self.config_manager.settings.proxy_mode,
                     enabled=checked,
                 ):
-                    self.config_manager.run_on_boot = checked
+                    self.config_manager.settings.run_on_boot = checked
                     return
             # Revert UI state and show error dialog with detail
             self.run_on_boot_action.setChecked(not checked)
@@ -813,7 +819,7 @@ class SystemTray:
             message = tr('tray.autostart.registration_failed')
             if sys.platform == 'win32':
                 message += '\n\n' + autostart.windows_autostart_privilege_hint(
-                    self.config_manager.proxy_mode
+                    self.config_manager.settings.proxy_mode
                 )
             warn.setText(message)
             if on_top:
@@ -825,12 +831,12 @@ class SystemTray:
         checked = self.desktop_integration_action.isChecked()
         ok = desktop_integration.sync_desktop_integration(checked)
         if ok:
-            self.config_manager.desktop_integration = checked
-            if sys.platform.startswith('linux') and self.config_manager.run_on_boot:
+            self.config_manager.settings.desktop_integration = checked
+            if sys.platform.startswith('linux') and self.config_manager.settings.run_on_boot:
                 if not autostart.sync_autostart(
                     enabled=True,
                     config_dir=CONFIG_DIR,
-                    proxy_mode=self.config_manager.proxy_mode,
+                    proxy_mode=self.config_manager.settings.proxy_mode,
                 ):
                     top = QApplication.topLevelWidgets()
                     parent = next((w for w in top if w.isVisible()), None)
@@ -858,7 +864,7 @@ class SystemTray:
 
     def _apply_always_on_top(self) -> None:
         """Pin or unpin every visible window to match the setting."""
-        enabled = self.config_manager.always_on_top
+        enabled = self.config_manager.settings.always_on_top
         for window in self.open_windows:
             if window.isVisible():
                 window.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, enabled)
@@ -866,7 +872,7 @@ class SystemTray:
 
     def _apply_always_on_top_to_window(self, window: QWidget) -> None:
         """Apply always on top setting to a window."""
-        if self.config_manager.always_on_top:
+        if self.config_manager.settings.always_on_top:
             flags = window.windowFlags()
             flags |= Qt.WindowType.WindowStaysOnTopHint
             window.setWindowFlags(flags)
@@ -934,7 +940,7 @@ class SystemTray:
         if self.dashboard_window in self.open_windows:
             self.open_windows.remove(self.dashboard_window)
         self.dashboard_window = None
-        if not self._exiting and not self.config_manager.close_to_tray:
+        if not self._exiting and not self.config_manager.settings.close_to_tray:
             self.exit_app()
 
     def _open_linux_client_settings(self) -> None:
@@ -1197,7 +1203,7 @@ class SystemTray:
         """
         lifecycle = self.roblox_monitor.env_lifecycle if self.roblox_monitor is not None else None
         preserve_player = bool(
-            self.config_manager.proxy_mode is ProxyMode.ENV
+            self.config_manager.settings.proxy_mode is ProxyMode.ENV
             and lifecycle is not None
             and lifecycle.owns_player
             and self.roblox_monitor is not None
@@ -1205,7 +1211,7 @@ class SystemTray:
         )
         requires_admin = bool(
             sys.platform == 'win32'
-            and self.config_manager.proxy_mode is not ProxyMode.ENV
+            and self.config_manager.settings.proxy_mode is not ProxyMode.ENV
             and not _app_is_admin()
         )
 

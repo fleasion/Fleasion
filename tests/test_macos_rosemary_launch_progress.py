@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import os
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 import pytest
 
@@ -18,9 +18,10 @@ from PySide6.QtWidgets import QApplication, QDialogButtonBox, QProgressBar, QWid
 from fleasion.gui import macos_rosemary_launch
 from fleasion.gui.macos_rosemary_dialogs import RosemaryLaunchProgressDialog
 from fleasion.utils.macos.rosemary import gate as macos_rosemary_gate
+from tests.config_fakes import config_with
 
 if TYPE_CHECKING:
-    from fleasion.config.manager import ConfigManager
+    pass
 
 
 @pytest.fixture(scope='module')
@@ -59,7 +60,7 @@ def test_cached_runtime_shows_launch_activity_before_thread_starts(
     parent = QWidget()
     parent.show()
     controller = macos_rosemary_launch.ManagedRobloxLaunch(
-        parent, cast('ConfigManager', SimpleNamespace(proxy_features_enabled=False)), None
+        parent, config_with(proxy_features_enabled=False), None
     )
 
     def fake_thread(**_kwargs: object) -> SimpleNamespace:

@@ -33,7 +33,7 @@ def test_fastflag_changes_use_memory_without_persisting_until_debounce(
     events: list[dict[str, str]] = []
     config.subscribe_custom_fflag_changes(lambda: events.append(config.custom_fflags))
     modifier = CustomFFlagModifier(config.settings, settings_file=config.file)
-    config.custom_fflags_enabled = True
+    config.settings.custom_fflags_enabled = True
     config.custom_fflags = {'FFlagImmediate': '1'}
     assert config.has_pending_custom_fflag_save
     assert events == [{}, {'FFlagImmediate': '1'}]
@@ -70,7 +70,7 @@ def test_500ms_trailing_debounce_only_persists_the_final_fastflag_state(
     assert settings_file.SAVE_DELAY_SECONDS == 0.5
     monkeypatch.setattr(settings_file, 'SAVE_DELAY_SECONDS', 0.08)
 
-    config.custom_fflags_enabled = True
+    config.settings.custom_fflags_enabled = True
     config.custom_fflags = {'FFlagA': 'A'}
     time.sleep(0.045)
     config.custom_fflags = {'FFlagA': 'B'}
@@ -91,15 +91,15 @@ def test_an_explicit_save_includes_pending_flags_and_stops_the_timer(
     path = tmp_path / 'Fleasion' / 'settings.json'
     config.save()
     monkeypatch.setattr(settings_file, 'SAVE_DELAY_SECONDS', 0.04)
-    config.custom_fflags_enabled = True
+    config.settings.custom_fflags_enabled = True
     config.custom_fflags = {'FFlagB': 'Saved'}
-    config.time_wasted_seconds += 3
+    config.state.time_wasted_seconds += 3
     config.save()
     written = path.read_bytes()
     saved = json.loads(written)
     assert not config.has_pending_custom_fflag_save
     assert saved['custom_fflags'] == {'FFlagB': 'Saved'}
-    assert saved['time_wasted_seconds'] == config.time_wasted_seconds
+    assert saved['time_wasted_seconds'] == config.state.time_wasted_seconds
     time.sleep(0.07)
     assert path.read_bytes() == written
 
@@ -108,14 +108,14 @@ def test_flush_persists_all_enabled_and_folder_states(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     config = _new_config(tmp_path, monkeypatch)
-    config.custom_fflags_enabled = True
+    config.settings.custom_fflags_enabled = True
     config.custom_fflags = {'FFlagA': 'True'}
     config.custom_fflag_disabled = ['FFlagA']
     config.custom_fflag_folders = {'MyFolder': ['FFlagA']}
     config.custom_fflag_disabled_folders = ['MyFolder']
     config.flush_pending_custom_fflag_save()
     reloaded = config_module.ConfigManager()
-    assert reloaded.custom_fflags_enabled
+    assert reloaded.settings.custom_fflags_enabled
     assert reloaded.custom_fflags == {'FFlagA': 'True'}
     assert reloaded.custom_fflag_disabled == ['FFlagA']
     assert reloaded.custom_fflag_folders == {'MyFolder': ['FFlagA']}
@@ -127,7 +127,7 @@ def test_external_disk_edit_is_still_detected_at_explicit_refresh(
 ) -> None:
     config = _new_config(tmp_path, monkeypatch)
     path = tmp_path / 'Fleasion' / 'settings.json'
-    config.custom_fflags_enabled = True
+    config.settings.custom_fflags_enabled = True
     config.custom_fflags = {'FFlagA': 'FromGUI'}
     config.flush_pending_custom_fflag_save()
     modifier = CustomFFlagModifier(config.settings, settings_file=config.file)
@@ -155,7 +155,7 @@ def test_windows_cache_uses_live_flags_after_an_external_settings_edit(
 ) -> None:
     config = _new_config(tmp_path, monkeypatch)
     settings_path = tmp_path / 'Fleasion' / 'settings.json'
-    config.custom_fflags_enabled = True
+    config.settings.custom_fflags_enabled = True
     config.custom_fflags = {'FFlagOld': '1'}
     config.flush_pending_custom_fflag_save()
     cache_path = tmp_path / 'flag_cache.dat'
@@ -192,7 +192,7 @@ def test_invalid_external_settings_do_not_preserve_stale_external_overrides(
 ) -> None:
     config = _new_config(tmp_path, monkeypatch)
     settings_path = tmp_path / 'Fleasion' / 'settings.json'
-    config.custom_fflags_enabled = True
+    config.settings.custom_fflags_enabled = True
     config.custom_fflags = {'FFlagA': 'GUI'}
     config.flush_pending_custom_fflag_save()
     modifier = CustomFFlagModifier(config.settings, settings_file=config.file)

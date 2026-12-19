@@ -25,9 +25,9 @@ from PySide6.QtWidgets import (
 from fleasion.gui.collapsible_section import CollapsibleSection
 from fleasion.widgets.spring_animation import SpringAnimation
 from fleasion.gui.modifications_tab import CustomFFlagEditor
+from tests.config_fakes import config_with
 
 if TYPE_CHECKING:
-    from fleasion.config.manager import ConfigManager
     from fleasion.proxy.master import ProxyMaster
 
 
@@ -37,7 +37,7 @@ def _app() -> QApplication:
 
 
 def _editor(flags: dict[str, str]) -> CustomFFlagEditor:
-    config = SimpleNamespace(
+    config = config_with(
         custom_fflags=flags,
         custom_fflags_enabled=True,
         custom_fflag_disabled=[],
@@ -48,7 +48,7 @@ def _editor(flags: dict[str, str]) -> CustomFFlagEditor:
         custom_fflag_actions={},
     )
     proxy = cast('ProxyMaster', SimpleNamespace(refresh_custom_fflag_interception=lambda: None))
-    return CustomFFlagEditor(cast('ConfigManager', config), proxy)
+    return CustomFFlagEditor(config, proxy)
 
 
 @pytest.mark.parametrize('virtual', [False, True])

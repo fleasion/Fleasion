@@ -105,7 +105,7 @@ from .columns import (
     scraper_columns,
     search_columns,
 )
-from .config import CacheViewerConfig, set_tray_cache_scraper_enabled
+from .config import set_tray_cache_scraper_enabled
 from .context_menu import CreatorField, MenuHandlers, asset_menu
 from .dialogs import BlacklistDialog, LoadAssetsDialog
 from .export_prompts import Exporter
@@ -115,6 +115,7 @@ if TYPE_CHECKING:
 
     from libfleasion.rbx import Document
 
+    from fleasion.config.settings import Layout, Settings
     from fleasion.gui.replacer_config import ReplacerConfigWindow
 
 
@@ -129,8 +130,9 @@ class CacheViewerTab(QWidget):
         cache_manager: CacheManager,
         cache_scraper: CacheScraperSource | None = None,
         parent: QWidget | None = None,
-        config_manager: CacheViewerConfig | None = None,
+        settings: Settings | None = None,
         *,
+        layout: Layout | None = None,
         defer_setup: bool = False,
         show_preview_title: bool = False,
     ) -> None:
@@ -139,15 +141,14 @@ class CacheViewerTab(QWidget):
         self.replacer_window: ReplacerConfigWindow | None = None
         self.cache_manager = cache_manager
         self.cache_scraper = cache_scraper
-        self.config_manager = config_manager
+        self._settings = settings
+        self._layout = layout
         self._active_filters: set[TypeFilter] = set()
         self._active_search_cols: set[str] = self._load_search_cols()
         self._last_asset_count = 0  # Track for change detection
         self._selected_asset_id: str | None = None  # Track selected asset by ID
-        self._show_names = config_manager.show_names if config_manager is not None else True
-        self._show_creator_id = (
-            config_manager.show_creator_id if config_manager is not None else False
-        )
+        self._show_names = settings.show_names if settings is not None else True
+        self._show_creator_id = settings.show_creator_id if settings is not None else False
 
         # The resolver keeps what is known of each asset, with its table row
         self._names = NameResolver(cache_manager, enabled=lambda: self._show_names, parent=self)
@@ -187,8 +188,8 @@ class CacheViewerTab(QWidget):
         self._type_probe_worker: TypeProbeWorker | None = None
 
         # Blacklisted asset IDs (excluded from table)
-        if config_manager is not None:
-            self._blacklisted_ids: set[str] = set(config_manager.scraper_blacklist)
+        if settings is not None:
+            self._blacklisted_ids: set[str] = set(settings.scraper_blacklist)
             if self._blacklisted_ids:
                 log_buffer.log(
                     'Scraper',
@@ -300,9 +301,9 @@ class CacheViewerTab(QWidget):
     def _load_col_visibility(self) -> dict[str, bool]:
         """Load column visibility from config. Fall back to defaults, validate."""
         defaults = self._default_col_visibility()
-        if self.config_manager is None:
+        if self._layout is None:
             return defaults
-        saved = self.config_manager.scraper_column_visibility
+        saved = self._layout.scraper_column_visibility
         merged = {**defaults, **{key: shown for key, shown in saved.items() if key in defaults}}
         # Validate: at least one visible
         if not any(merged.values()):
@@ -315,9 +316,9 @@ class CacheViewerTab(QWidget):
     def _load_col_widths(self) -> dict[str, int | None]:
         """Load saved column widths from config."""
         defaults: dict[str, int | None] = {column.key: None for column in DATA_COLUMNS}
-        if self.config_manager is None:
+        if self._layout is None:
             return defaults
-        saved = self.config_manager.column_widths('scraper')
+        saved = self._layout.scraper_column_widths
         return {column.key: saved.get(column.key) for column in DATA_COLUMNS}
 
     def _recalc_toggle_width(self, total_rows: int | None = None) -> None:
@@ -373,12 +374,12 @@ class CacheViewerTab(QWidget):
 
     def _save_col_settings(self) -> None:
         """Persist column visibility and widths to config."""
-        if self.config_manager is None:
+        if self._layout is None:
             return
-        self.config_manager.scraper_column_visibility = self._col_visibility
-        self.config_manager.set_column_widths(
-            'scraper', {key: width for key, width in self._col_widths.items() if width}
-        )
+        self._layout.scraper_column_visibility = self._col_visibility
+        self._layout.scraper_column_widths = {
+            key: width for key, width in self._col_widths.items() if width
+        }
 
     def _apply_column_visibility(self, initial: bool = False) -> None:
         """Show/hide table data columns and update resize modes.
@@ -719,16 +720,16 @@ class CacheViewerTab(QWidget):
     # Search columns picker
 
     def _load_search_cols(self) -> set[str]:
-        if self.config_manager is None:
+        if self._layout is None:
             return set(DEFAULT_SEARCH_COL_KEYS)
-        saved = self.config_manager.scraper_search_columns
+        saved = self._layout.scraper_search_columns
         valid = {key for key in saved if key in ALL_SEARCH_COL_KEYS}
         return valid or set(DEFAULT_SEARCH_COL_KEYS)
 
     def _save_search_cols(self) -> None:
-        if self.config_manager is None:
+        if self._layout is None:
             return
-        self.config_manager.scraper_search_columns = sorted(self._active_search_cols)
+        self._layout.scraper_search_columns = sorted(self._active_search_cols)
 
     def _update_search_col_btn(self) -> None:
         cols = self._active_search_cols
@@ -850,7 +851,7 @@ class CacheViewerTab(QWidget):
         """Create the panel previewing the selected asset."""
         self.preview = PreviewPanel(
             placeholder=tr('ui.cache.cache_viewer.select_an_asset_to_preview'),
-            settings=self.config_manager.settings if self.config_manager is not None else None,
+            settings=self._settings,
             texture_source=partial(cached_texture, self.cache_manager, self.cache_scraper),
             export_slots=True,
             show_title=self._show_preview_title,
@@ -1348,9 +1349,9 @@ class CacheViewerTab(QWidget):
             self.cache_scraper.set_enabled(enabled)
 
     def _proxy_features_enabled(self) -> bool:
-        if self.config_manager is None:
+        if self._settings is None:
             return True
-        return self.config_manager.proxy_features_enabled
+        return self._settings.proxy_features_enabled
 
     def set_proxy_features_enabled(self, enabled: bool) -> None:
         """Keep scraper browsing available while blocking proxy-only actions."""
@@ -1481,8 +1482,8 @@ class CacheViewerTab(QWidget):
     def _on_show_creator_id_toggled(self, checked: bool) -> None:
         """Handle Show User ID toggle — refresh the creator column for all rows."""
         self._show_creator_id = checked
-        if self.config_manager is not None:
-            self.config_manager.show_creator_id = checked
+        if self._settings is not None:
+            self._settings.show_creator_id = checked
         self.table.setUpdatesEnabled(False)
         try:
             for info in self._asset_info.values():
@@ -1498,8 +1499,8 @@ class CacheViewerTab(QWidget):
     def _on_show_names_toggled(self, checked: bool) -> None:
         """Handle Show Names toggle."""
         self._show_names = checked
-        if self.config_manager is not None:
-            self.config_manager.show_names = checked
+        if self._settings is not None:
+            self._settings.show_names = checked
 
         # Disable updates for performance
         self.table.setUpdatesEnabled(False)
@@ -2220,8 +2221,8 @@ class CacheViewerTab(QWidget):
     def _apply_blacklist(self, ids: list[str]) -> None:
         """Leave these asset IDs out of the table, hiding their rows in place."""
         self._blacklisted_ids = set(ids)
-        if self.config_manager is not None:
-            self.config_manager.scraper_blacklist = ids
+        if self._settings is not None:
+            self._settings.scraper_blacklist = ids
         for row in range(self.table.rowCount()):
             item = self.table.item(row, Column.HASH_NAME)
             asset = item.data(Qt.ItemDataRole.UserRole) if item is not None else None

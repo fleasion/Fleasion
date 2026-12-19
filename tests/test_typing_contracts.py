@@ -71,8 +71,8 @@ def test_invalid_persisted_settings_and_replacement_targets_are_safe(
         encoding='utf-8',
     )
     manager = config_module.ConfigManager()
-    assert manager.strip_textures is False
-    assert manager.audio_volume == 70
+    assert manager.settings.strip_textures is False
+    assert manager.settings.audio_volume == 70
     assert manager.scraper_blacklist == ['123']
     manager.replacement_rules = [
         {'replace_ids': [123], 'mode': 'cdn', 'cdn_url': 42},

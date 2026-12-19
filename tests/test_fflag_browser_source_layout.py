@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 
 import pytest
@@ -25,9 +24,10 @@ from fleasion.gui import modifications_tab
 from fleasion.gui.modifications_tab import FFlagBrowserDialog, FFlagSection
 from fleasion.gui.theme import ThemeManager
 from fleasion.modifications.fflag_static import ClientBinary
+from tests.config_fakes import config_with
 
 if TYPE_CHECKING:
-    from fleasion.config.manager import ConfigManager
+    pass
 
 
 @pytest.fixture
@@ -121,13 +121,13 @@ def test_source_selection_restores_across_dialog_instances(
         calls.append(str(dialog._source_mode.currentData()))  # pyright: ignore[reportPrivateUsage]
 
     monkeypatch.setattr(FFlagBrowserDialog, '_refresh', record_refresh)
-    preference = cast('ConfigManager', SimpleNamespace(fflag_browser_source='public'))
+    preference = config_with(fflag_browser_source='public')
     first = FFlagBrowserDialog(config_manager=preference)
     try:
         source, _, _ = _browser_controls(first)
         assert source.currentData() == 'public'
         source.setCurrentIndex(1)
-        assert preference.fflag_browser_source == 'client'
+        assert preference.layout.fflag_browser_source == 'client'
     finally:
         first.close()
 
@@ -137,7 +137,7 @@ def test_source_selection_restores_across_dialog_instances(
         assert source.currentData() == 'installed'
         assert calls == ['public', 'installed', 'installed']
         source.setCurrentIndex(0)
-        assert preference.fflag_browser_source == 'public'
+        assert preference.layout.fflag_browser_source == 'public'
     finally:
         second.close()
     third = FFlagBrowserDialog(config_manager=preference)
@@ -154,7 +154,7 @@ def test_saved_client_mode_initializes_windows_header_and_choose_button(
     monkeypatch.setattr(
         FFlagBrowserDialog, '_client_source_mode', staticmethod(lambda: 'windows')
     )
-    preference = cast('ConfigManager', SimpleNamespace(fflag_browser_source='client'))
+    preference = config_with(fflag_browser_source='client')
     dialog = FFlagBrowserDialog(config_manager=preference)
     try:
         source, _, _ = _browser_controls(dialog)
@@ -164,7 +164,7 @@ def test_saved_client_mode_initializes_windows_header_and_choose_button(
         dialog.show()
         app.processEvents()
         assert dialog._choose_exe_button.isVisible()  # pyright: ignore[reportPrivateUsage]
-        assert preference.fflag_browser_source == 'client'
+        assert preference.layout.fflag_browser_source == 'client'
     finally:
         dialog.close()
 

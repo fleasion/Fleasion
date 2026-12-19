@@ -17,6 +17,7 @@ from fleasion.app import qt_runtime as qt_runtime_module
 from fleasion.app import tray as tray_module
 from fleasion.app.tray import SystemTray
 from fleasion.utils.macos import desktop as platform_macos
+from tests.config_fakes import config_with
 
 
 def _toggle_dashboard(tray: SystemTray) -> None:
@@ -447,7 +448,7 @@ def test_ensure_exit_action_keeps_exit_enabled() -> None:
 def test_linux_helper_start_failure_keeps_proxy_features_enabled(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    config = SimpleNamespace(proxy_features_enabled=True)
+    config = config_with(proxy_features_enabled=True)
     calls: list[str] = []
     warnings: list[tuple[tuple[object, ...], dict[str, object]]] = []
 
@@ -470,4 +471,4 @@ def test_linux_helper_start_failure_keeps_proxy_features_enabled(
 
     assert calls == ['update_status']
     assert warnings
-    assert config.proxy_features_enabled is True
+    assert config.settings.proxy_features_enabled is True

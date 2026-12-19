@@ -153,18 +153,18 @@ class ThemeManager:
     ) -> None:
         if preference == 'style':
             style = appearance_style(value)
-            if config.appearance_style == style:
+            if config.settings.appearance_style == style:
                 return
-            config.appearance_style = style
+            config.settings.appearance_style = style
         elif preference == 'color_mode':
             mode = color_mode(value)
-            if config.color_mode == mode:
+            if config.settings.color_mode == mode:
                 return
-            config.color_mode = mode
+            config.settings.color_mode = mode
         else:
             if value == 'Custom':
                 picked = QColorDialog.getColor(
-                    QColor(config.custom_accent_color),
+                    QColor(config.settings.custom_accent_color),
                     QApplication.activeWindow(),
                     tr('settings.appearance.accent'),
                 )
@@ -173,10 +173,10 @@ class ThemeManager:
                 value = picked.name()
             resolved = accent_name(value)
             if resolved.startswith('#'):
-                config.custom_accent_color = resolved
-            if config.accent_color == resolved:
+                config.settings.custom_accent_color = resolved
+            if config.settings.accent_color == resolved:
                 return
-            config.accent_color = resolved
+            config.settings.accent_color = resolved
 
     @staticmethod
     def apply_theme(theme: str) -> None:

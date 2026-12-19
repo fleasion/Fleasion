@@ -33,16 +33,16 @@ def test_unversioned_settings_rerun_onboarding_once(settings_file: Path) -> None
     )
 
     config = manager.ConfigManager()
-    assert not config.first_time_setup_complete
-    assert config.language == 'de'
+    assert not config.state.first_time_setup_complete
+    assert config.settings.language == 'de'
 
     # The upgrade is saved straight away, so it survives an exit from setup
     assert _saved(settings_file)[VERSION_KEY] == SETTINGS_VERSION
     assert _saved(settings_file)['first_time_setup_complete'] is False
 
-    config.first_time_setup_complete = True
+    config.state.first_time_setup_complete = True
     config.save()
-    assert manager.ConfigManager().first_time_setup_complete
+    assert manager.ConfigManager().state.first_time_setup_complete
 
 
 def test_current_settings_are_left_alone(settings_file: Path) -> None:
@@ -50,7 +50,7 @@ def test_current_settings_are_left_alone(settings_file: Path) -> None:
     settings_file.write_text(json.dumps(current), encoding='utf-8')
     before = settings_file.stat().st_mtime_ns
 
-    assert manager.ConfigManager().first_time_setup_complete
+    assert manager.ConfigManager().state.first_time_setup_complete
     assert settings_file.stat().st_mtime_ns == before
 
 
@@ -59,7 +59,7 @@ def test_settings_from_a_newer_build_keep_their_version(settings_file: Path) -> 
     settings_file.write_text(json.dumps(newer), encoding='utf-8')
 
     config = manager.ConfigManager()
-    assert config.first_time_setup_complete
+    assert config.state.first_time_setup_complete
     assert config.file.stored()[VERSION_KEY] == SETTINGS_VERSION + 5
 
 

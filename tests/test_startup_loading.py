@@ -178,8 +178,8 @@ def test_startup_probes_do_not_block_qt_and_shutdown_finishes_integration_writes
     release = Event()
     written = Event()
     worker_ids: list[int] = []
-    config.first_time_setup_complete = True
-    config.desktop_integration = True
+    config.state.first_time_setup_complete = True
+    config.settings.desktop_integration = True
 
     def probe() -> list[str]:
         worker_ids.append(get_ident())

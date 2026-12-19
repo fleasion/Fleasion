@@ -28,7 +28,7 @@ def test_managed_macos_proxy_mode_is_selectable(
     monkeypatch.setattr(config_module, 'CONFIG_FILE', storage / 'settings.json')
     monkeypatch.setattr(config_module, 'CONFIGS_FOLDER', storage / 'configs')
     config = config_module.ConfigManager()
-    config.macos_rosemary_enabled = True
+    config.settings.macos_rosemary_enabled = True
     tab = SettingsTab(config)
     try:
         combo = tab._proxy_mode_combo  # pyright: ignore[reportPrivateUsage]

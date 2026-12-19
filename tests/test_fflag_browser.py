@@ -24,11 +24,11 @@ from PySide6.QtWidgets import (
     QTableWidgetItem,
 )
 
+from tests.config_fakes import config_with
 from fleasion import localization
 from fleasion.gui import modifications_tab
 from fleasion.utils.roblox.fflag_resolution import CLIENT_FFLAG_PREFIXES
 from fleasion.gui.compact_combo import CompactCellComboBox
-from fleasion.config.settings import Settings
 from fleasion.gui.modifications_tab import (
     CustomFFlagEditor,
     FastFlagValueDelegate,
@@ -36,7 +36,6 @@ from fleasion.gui.modifications_tab import (
 )
 
 if TYPE_CHECKING:
-    from fleasion.config.manager import ConfigManager
     from fleasion.proxy.master import ProxyMaster
 
 
@@ -463,20 +462,20 @@ def test_custom_fflag_catalog_prefetch_requires_enabled_and_stale(
             self.target()
 
     monkeypatch.setattr(modifications_tab.threading, 'Thread', ImmediateThread)
-    config = cast('ConfigManager', Settings(
+    config = config_with(
         custom_fflags={'DebugDrawBroadPhaseAABBs': 'True'},
         custom_fflags_enabled=False,
         custom_fflag_keybinds={},
         custom_fflag_folder_keybinds={},
         custom_fflag_actions={},
-    ))
+    )
     editor = CustomFFlagEditor(config, cast('ProxyMaster', SimpleNamespace(
         refresh_custom_fflag_interception=_refresh_proxy_noop
     )))
     try:
         editor.prefetch_flag_catalog_if_needed()
         assert not fetched
-        config.custom_fflags_enabled = True
+        config.settings.custom_fflags_enabled = True
         table = _editor_table(editor)
         delegate = table.itemDelegateForColumn(0)
         assert isinstance(delegate, modifications_tab.CustomFFlagNameDelegate)
@@ -518,13 +517,13 @@ def test_failed_catalog_prefetch_is_not_repeated_on_every_tab_visit(
     monkeypatch.setattr(FFlagBrowserDialog, 'cache_is_current', classmethod(never_current))
     monkeypatch.setattr(FFlagBrowserDialog, 'refresh_cache_if_stale', classmethod(fails))
     monkeypatch.setattr(modifications_tab.threading, 'Thread', ImmediateThread)
-    config = cast('ConfigManager', Settings(
+    config = config_with(
         custom_fflags={},
         custom_fflags_enabled=True,
         custom_fflag_keybinds={},
         custom_fflag_folder_keybinds={},
         custom_fflag_actions={},
-    ))
+    )
     editor = CustomFFlagEditor(config, cast('ProxyMaster', SimpleNamespace(
         refresh_custom_fflag_interception=_refresh_proxy_noop
     )))
@@ -548,9 +547,9 @@ def test_catalog_load_refreshes_custom_warning_without_reloading_flag_rows(
     assert app is not None
     known: list[frozenset[str] | None] = [None]
     monkeypatch.setattr(modifications_tab, 'known_typed_names', lambda: known[0])
-    config = cast('ConfigManager', Settings(
+    config = config_with(
         custom_fflags={'DebugDrawBroadPhaseAABBs': 'True'}, custom_fflags_enabled=False,
-    ))
+    )
     editor = CustomFFlagEditor(config, cast('ProxyMaster', SimpleNamespace(
         refresh_custom_fflag_interception=_refresh_proxy_noop
     )))
@@ -612,10 +611,10 @@ def test_unavailable_catalog_does_not_show_speculative_type_warning(
     if virtual:
         monkeypatch.setattr(CustomFFlagEditor, '_VIRTUAL_THRESHOLD', 1)
     monkeypatch.setattr(modifications_tab, 'known_typed_names', lambda: catalog)
-    config = cast('ConfigManager', Settings(
+    config = config_with(
         custom_fflags={'DebugDrawBroadPhaseAABBs': 'True', 'TaskSchedulerTargetFps': '50'},
         custom_fflags_enabled=False,
-    ))
+    )
     editor = CustomFFlagEditor(config, cast('ProxyMaster', SimpleNamespace(
         refresh_custom_fflag_interception=_refresh_proxy_noop
     )))
@@ -709,10 +708,10 @@ def test_unprefixed_custom_flag_warning_is_in_editor_not_browser(
     finally:
         browser.close()
 
-    config = cast('ConfigManager', Settings(
+    config = config_with(
         custom_fflags={'Network': '3', 'TaskSchedulerTargetFps': '50', 'FIntSingle': '25'},
         custom_fflags_enabled=False,
-    ))
+    )
     editor = CustomFFlagEditor(config, cast('ProxyMaster', SimpleNamespace(
         refresh_custom_fflag_interception=_refresh_proxy_noop
     )))
@@ -770,9 +769,9 @@ def test_virtual_custom_flag_warning_uses_same_name_delegate(
         modifications_tab, 'known_typed_names',
         lambda: frozenset({'FIntNetwork', 'FLogNetwork'}),
     )
-    config = cast('ConfigManager', Settings(
+    config = config_with(
         custom_fflags={'Network': '3', 'FIntUnique': '25'}, custom_fflags_enabled=False
-    ))
+    )
     editor = CustomFFlagEditor(config, cast('ProxyMaster', SimpleNamespace(
         refresh_custom_fflag_interception=_refresh_proxy_noop
     )))
@@ -791,10 +790,7 @@ def test_virtual_custom_flag_warning_uses_same_name_delegate(
 
 def test_custom_fflag_editor_has_no_obsolete_sober_delay_warning() -> None:
     app = _qapp()
-    config = cast(
-        'ConfigManager',
-        Settings(custom_fflags={}, custom_fflags_enabled=False),
-    )
+    config = config_with(custom_fflags={}, custom_fflags_enabled=False)
     proxy = cast(
         'ProxyMaster',
         SimpleNamespace(refresh_custom_fflag_interception=_refresh_proxy_noop),
@@ -809,13 +805,10 @@ def test_custom_fflag_editor_has_no_obsolete_sober_delay_warning() -> None:
 
 def test_custom_fflag_editor_uses_an_edit_on_demand_boolean_selector() -> None:
     app = _qapp()
-    config = cast(
-        'ConfigManager',
-        Settings(
+    config = config_with(
             custom_fflags={'FFlagExample': 'True', 'DFIntExample': '60'},
             custom_fflags_enabled=False,
-        ),
-    )
+        )
     proxy = cast(
         'ProxyMaster',
         SimpleNamespace(refresh_custom_fflag_interception=_refresh_proxy_noop),
@@ -832,10 +825,7 @@ def test_custom_fflag_editor_uses_an_edit_on_demand_boolean_selector() -> None:
 
 def test_boolean_value_cell_click_opens_selector_even_after_row_selection() -> None:
     app = _qapp()
-    config = cast(
-        'ConfigManager',
-        Settings(custom_fflags={'DFFlagExample': 'False'}, custom_fflags_enabled=False),
-    )
+    config = config_with(custom_fflags={'DFFlagExample': 'False'}, custom_fflags_enabled=False)
     proxy = cast(
         'ProxyMaster',
         SimpleNamespace(refresh_custom_fflag_interception=_refresh_proxy_noop),
@@ -855,14 +845,11 @@ def test_boolean_value_cell_click_opens_selector_even_after_row_selection() -> N
 
 def test_grouped_boolean_flag_uses_canonical_name_for_delegate() -> None:
     app = _qapp()
-    config = cast(
-        'ConfigManager',
-        Settings(
+    config = config_with(
             custom_fflags={'DFFlagExample': 'False'},
             custom_fflags_enabled=False,
             custom_fflag_folders={'Visual': ['DFFlagExample']},
-        ),
-    )
+        )
     proxy = cast(
         'ProxyMaster',
         SimpleNamespace(refresh_custom_fflag_interception=_refresh_proxy_noop),
@@ -880,10 +867,7 @@ def test_grouped_boolean_flag_uses_canonical_name_for_delegate() -> None:
 
 def test_flag_value_mutation_does_not_refresh_interception_routes() -> None:
     app = _qapp()
-    config = cast(
-        'ConfigManager',
-        Settings(custom_fflags={'DFFlagExample': 'False'}, custom_fflags_enabled=False),
-    )
+    config = config_with(custom_fflags={'DFFlagExample': 'False'}, custom_fflags_enabled=False)
     refresh_calls: list[None] = []
 
     def refresh() -> None:
@@ -956,9 +940,7 @@ def test_add_custom_boolean_fflag_uses_combo_item_data_not_translated_text() -> 
 
 def test_custom_fflag_editor_renders_and_toggles_folder_rows() -> None:
     app = _qapp()
-    config = cast(
-        'ConfigManager',
-        Settings(
+    config = config_with(
             custom_fflags={'FFlagOne': 'True', 'FFlagTwo': 'False'},
             custom_fflags_enabled=True,
             custom_fflag_disabled=[],
@@ -967,8 +949,7 @@ def test_custom_fflag_editor_renders_and_toggles_folder_rows() -> None:
             custom_fflag_disabled_folders=[],
             custom_fflag_folder_keybinds={},
             custom_fflag_actions={},
-        ),
-    )
+        )
     proxy = cast(
         'ProxyMaster',
         SimpleNamespace(refresh_custom_fflag_interception=_refresh_proxy_noop),
@@ -1004,9 +985,7 @@ def test_custom_fflag_editor_renders_and_toggles_folder_rows() -> None:
 
 def test_custom_fflag_toolbar_uses_compact_json_menu_and_custom_actions_button() -> None:
     app = _qapp()
-    config = cast(
-        'ConfigManager',
-        Settings(
+    config = config_with(
             custom_fflags={},
             custom_fflags_enabled=False,
             custom_fflag_disabled=[],
@@ -1015,8 +994,7 @@ def test_custom_fflag_toolbar_uses_compact_json_menu_and_custom_actions_button()
             custom_fflag_disabled_folders=[],
             custom_fflag_folder_keybinds={},
             custom_fflag_actions={},
-        ),
-    )
+        )
     proxy = cast(
         'ProxyMaster',
         SimpleNamespace(refresh_custom_fflag_interception=_refresh_proxy_noop),
@@ -1095,9 +1073,7 @@ def test_create_folder_rejects_existing_name_without_changing_membership(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     app = _qapp()
-    config = cast(
-        'ConfigManager',
-        Settings(
+    config = config_with(
             custom_fflags={'FFlagOne': '1', 'FFlagTwo': '2'},
             custom_fflags_enabled=False,
             custom_fflag_disabled=[],
@@ -1106,8 +1082,7 @@ def test_create_folder_rejects_existing_name_without_changing_membership(
             custom_fflag_disabled_folders=[],
             custom_fflag_folder_keybinds={},
             custom_fflag_actions={},
-        ),
-    )
+        )
     editor = CustomFFlagEditor(
         config,
         cast('ProxyMaster', SimpleNamespace(refresh_custom_fflag_interception=_refresh_proxy_noop)),
@@ -1135,9 +1110,7 @@ def test_create_folder_rejects_existing_name_without_changing_membership(
 
 def test_fastflag_rename_preserves_same_family_values_and_converts_to_boolean() -> None:
     app = _qapp()
-    config = cast(
-        'ConfigManager',
-        Settings(
+    config = config_with(
             custom_fflags={
                 'DFIntSpeed': '360',
                 'FStringMessage': 'hello world',
@@ -1150,8 +1123,7 @@ def test_fastflag_rename_preserves_same_family_values_and_converts_to_boolean() 
             custom_fflag_disabled_folders=[],
             custom_fflag_folder_keybinds={},
             custom_fflag_actions={},
-        ),
-    )
+        )
     editor = CustomFFlagEditor(
         config,
         cast('ProxyMaster', SimpleNamespace(refresh_custom_fflag_interception=_refresh_proxy_noop)),
@@ -1183,13 +1155,10 @@ def test_fastflag_rename_preserves_same_family_values_and_converts_to_boolean() 
 
 def test_fastflag_text_edits_update_stored_value_before_editor_closes() -> None:
     app = _qapp()
-    config = cast(
-        'ConfigManager',
-        Settings(
+    config = config_with(
             custom_fflags={'DFIntTaskSchedulerTargetFps': ''},
             custom_fflags_enabled=False,
-        ),
-    )
+        )
     editor = CustomFFlagEditor(
         config,
         cast('ProxyMaster', SimpleNamespace(refresh_custom_fflag_interception=_refresh_proxy_noop)),
@@ -1268,13 +1237,10 @@ def test_inline_fastflag_name_editor_is_opaque_aligned_and_preserves_value(
     app = _qapp()
     if virtual:
         monkeypatch.setattr(CustomFFlagEditor, '_VIRTUAL_THRESHOLD', 1)
-    config = cast(
-        'ConfigManager',
-        Settings(
+    config = config_with(
             custom_fflags={'DFIntSpeed': '360', 'FStringOther': 'hello'},
             custom_fflags_enabled=False,
-        ),
-    )
+        )
     editor = CustomFFlagEditor(
         config,
         cast('ProxyMaster', SimpleNamespace(refresh_custom_fflag_interception=_refresh_proxy_noop)),
@@ -1313,10 +1279,7 @@ def test_inline_fastflag_name_editor_is_opaque_aligned_and_preserves_value(
 
 def test_inline_fastflag_text_editor_is_opaque_and_vertically_aligned() -> None:
     app = _qapp()
-    config = cast(
-        'ConfigManager',
-        Settings(custom_fflags={'FStringMessage': 'original text'}, custom_fflags_enabled=False),
-    )
+    config = config_with(custom_fflags={'FStringMessage': 'original text'}, custom_fflags_enabled=False)
     editor = CustomFFlagEditor(
         config,
         cast('ProxyMaster', SimpleNamespace(refresh_custom_fflag_interception=_refresh_proxy_noop)),
@@ -1347,9 +1310,7 @@ def test_inline_duplicate_fastflag_rename_is_reverted(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     app = _qapp()
-    config = cast(
-        'ConfigManager',
-        Settings(
+    config = config_with(
             custom_fflags={'FFlagOne': '1', 'FFlagTwo': '2'},
             custom_fflags_enabled=False,
             custom_fflag_disabled=[],
@@ -1358,8 +1319,7 @@ def test_inline_duplicate_fastflag_rename_is_reverted(
             custom_fflag_disabled_folders=[],
             custom_fflag_folder_keybinds={},
             custom_fflag_actions={},
-        ),
-    )
+        )
     editor = CustomFFlagEditor(
         config,
         cast('ProxyMaster', SimpleNamespace(refresh_custom_fflag_interception=_refresh_proxy_noop)),
@@ -1384,9 +1344,7 @@ def test_inline_duplicate_fastflag_rename_is_reverted(
 
 def test_hotkey_refresh_preserves_active_value_sort() -> None:
     app = _qapp()
-    config = cast(
-        'ConfigManager',
-        Settings(
+    config = config_with(
             custom_fflags={'FFlagOne': '2', 'FFlagTwo': '1'},
             custom_fflags_enabled=False,
             custom_fflag_disabled=[],
@@ -1395,8 +1353,7 @@ def test_hotkey_refresh_preserves_active_value_sort() -> None:
             custom_fflag_disabled_folders=[],
             custom_fflag_folder_keybinds={},
             custom_fflag_actions={},
-        ),
-    )
+        )
     editor = CustomFFlagEditor(
         config,
         cast('ProxyMaster', SimpleNamespace(refresh_custom_fflag_interception=_refresh_proxy_noop)),

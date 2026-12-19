@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 
 import pytest
@@ -16,9 +15,10 @@ from PySide6.QtWidgets import QApplication, QDialog, QLabel
 
 from fleasion.app.dialogs import macos_rosemary_notice as notice
 from fleasion.localization import tr
+from tests.config_fakes import config_with
 
 if TYPE_CHECKING:
-    from fleasion.config.manager import ConfigManager
+    pass
 
 
 @pytest.fixture(scope='module')
@@ -119,11 +119,11 @@ def test_existing_one_time_flag_is_saved_only_after_button_acknowledgment(
     app: QApplication, monkeypatch: pytest.MonkeyPatch, accepted: bool
 ) -> None:
     del app
-    config = SimpleNamespace(macos_rosemary_notice_shown=False)
+    config = config_with(macos_rosemary_notice_shown=False)
     code = QDialog.DialogCode.Accepted if accepted else QDialog.DialogCode.Rejected
     monkeypatch.setattr(notice.MacOSRosemaryNoticeDialog, 'exec', lambda _self: code)
 
-    result = notice.show_macos_rosemary_notice(cast('ConfigManager', config))
+    result = notice.show_macos_rosemary_notice(config)
 
     assert result is accepted
-    assert config.macos_rosemary_notice_shown is accepted
+    assert config.state.macos_rosemary_notice_shown is accepted

@@ -137,5 +137,5 @@ def show_macos_rosemary_notice(
     dialog = MacOSRosemaryNoticeDialog(parent)
     if dialog.exec() != QDialog.DialogCode.Accepted:
         return False
-    config_manager.macos_rosemary_notice_shown = True
+    config_manager.state.macos_rosemary_notice_shown = True
     return True

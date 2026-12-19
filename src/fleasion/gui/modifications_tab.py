@@ -1864,7 +1864,7 @@ class FFlagBrowserDialog(QDialog):
         self._source_mode.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         if (
             self._config_manager is not None
-            and self._config_manager.fflag_browser_source == 'client'
+            and self._config_manager.layout.fflag_browser_source == 'client'
         ):
             self._source_mode.setCurrentIndex(1)
         self._fit_source_width()
@@ -2018,7 +2018,7 @@ class FFlagBrowserDialog(QDialog):
                 self._choose_exe_button.setVisible(False)
                 local = False
         if self._config_manager is not None:
-            self._config_manager.fflag_browser_source = (
+            self._config_manager.layout.fflag_browser_source = (
                 'public' if self._source_mode.currentData() == 'public' else 'client'
             )
         self._table.setHorizontalHeaderLabels(
@@ -3403,7 +3403,7 @@ class CustomFFlagEditor(QWidget):
             self._hotkey_controller = hotkey_controller
             if self._hotkey_controller is None:
                 self._hotkey_controller = WindowsCustomFFlagHotkeyController(
-                    config_manager, proxy_master, self
+                    config_manager.settings if config_manager else None, proxy_master, self
                 )
                 self._owns_hotkey_controller = True
             self._hotkey_service = self._hotkey_controller.service
@@ -3412,7 +3412,7 @@ class CustomFFlagEditor(QWidget):
             self._hotkey_controller = hotkey_controller
             if self._hotkey_controller is None:
                 self._hotkey_controller = LinuxCustomFFlagHotkeyController(
-                    config_manager, proxy_master, self
+                    config_manager.settings if config_manager else None, proxy_master, self
                 )
                 self._owns_hotkey_controller = True
             self._hotkey_service = self._hotkey_controller.service
@@ -3492,7 +3492,7 @@ class CustomFFlagEditor(QWidget):
         """Fetch current browser data only with custom FastFlags active and cache stale."""
         self._reload_known_flag_names()
         self._maybe_scan_missing_client_cache()
-        if not (self._config and self._config.custom_fflags_enabled):
+        if not (self._config and self._config.settings.custom_fflags_enabled):
             return
         if FFlagBrowserDialog.cache_is_current():
             return
@@ -3545,7 +3545,9 @@ class CustomFFlagEditor(QWidget):
         layout.addWidget(warning)
 
         self._enable_toggle = QCheckBox(tr('ui.gui.modifications_tab.enable_custom_fastflags'))
-        self._enable_toggle.setChecked(bool(self._config and self._config.custom_fflags_enabled))
+        self._enable_toggle.setChecked(
+            bool(self._config and self._config.settings.custom_fflags_enabled)
+        )
         self._enable_toggle.toggled.connect(self._on_enabled_toggled)
         self._enable_toggle.setEnabled(self._config is not None and self._proxy_master is not None)
         layout.addWidget(self._enable_toggle)
@@ -4057,7 +4059,7 @@ class CustomFFlagEditor(QWidget):
         if self._hotkey_controller is not None:
             self._hotkey_controller.sync()
         elif self._hotkey_service is not None:
-            feature_enabled = bool(self._config and self._config.custom_fflags_enabled)
+            feature_enabled = bool(self._config and self._config.settings.custom_fflags_enabled)
             bindings = dict(self._keybinds())
             bindings.update(
                 {f'folder:{name}': spec for name, spec in self._folder_keybinds().items()}
@@ -4078,10 +4080,10 @@ class CustomFFlagEditor(QWidget):
             return service
 
         first_attempt = bool(
-            self._config is not None and not self._config.linux_fflag_keybind_setup_prompted
+            self._config is not None and not self._config.state.linux_fflag_keybind_setup_prompted
         )
         if self._config is not None and first_attempt:
-            self._config.linux_fflag_keybind_setup_prompted = True
+            self._config.state.linux_fflag_keybind_setup_prompted = True
 
         detail = getattr(
             self._hotkey_service,
@@ -4307,7 +4309,7 @@ class CustomFFlagEditor(QWidget):
         for folder in self._disabled_folder_names():
             disabled.update(self._folders().get(folder, []))
         active_count = count - sum(name in flags for name in disabled)
-        enabled = bool(self._config and self._config.custom_fflags_enabled)
+        enabled = bool(self._config and self._config.settings.custom_fflags_enabled)
         if enabled:
             self._status.setText(
                 tr(
@@ -4338,16 +4340,16 @@ class CustomFFlagEditor(QWidget):
         if self._config is None or self._proxy_master is None:
             return
 
-        if checked and not self._config.custom_fflags_warning_accepted:
+        if checked and not self._config.state.custom_fflags_warning_accepted:
             warning = CustomFFlagWarningDialog(self)
             if warning.exec() != QDialog.DialogCode.Accepted:
                 with QSignalBlocker(self._enable_toggle):
                     self._enable_toggle.setChecked(False)
                 self._update_status()
                 return
-            self._config.custom_fflags_warning_accepted = True
+            self._config.state.custom_fflags_warning_accepted = True
 
-        self._config.custom_fflags_enabled = checked
+        self._config.settings.custom_fflags_enabled = checked
         if checked:
             self.prefetch_flag_catalog_if_needed()
         self._sync_hotkeys()

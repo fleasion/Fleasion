@@ -35,6 +35,7 @@ from fleasion.config.settings import Settings
 from fleasion.config.types import ProxyMode, UpstreamMode
 from fleasion.utils.linux.client_keys import LinuxClientKey
 from fleasion.proxy.system import host_os
+from tests.config_fakes import config_with
 
 
 class _ArgsCallback[ResultT](Protocol):
@@ -683,42 +684,42 @@ def test_autostart_resync_runs_without_admin_on_windows(monkeypatch: pytest.Monk
 
 
 def test_env_proxy_migration_silently_updates_legacy_users_once() -> None:
-    config = SimpleNamespace(
+    config = config_with(
         proxy_mode=ProxyMode.HOSTS,
         first_time_setup_complete=True,
         env_proxy_migration_v1_complete=False,
     )
 
     assert _prepare_env_proxy_migration(config) is True
-    assert config.proxy_mode == 'env'
-    assert config.env_proxy_migration_v1_complete is True
+    assert config.settings.proxy_mode == 'env'
+    assert config.state.env_proxy_migration_v1_complete is True
 
-    config.proxy_mode = ProxyMode.HOSTS
+    config.settings.proxy_mode = ProxyMode.HOSTS
     assert _prepare_env_proxy_migration(config) is False
-    assert config.proxy_mode == 'hosts'
+    assert config.settings.proxy_mode == 'hosts'
 
 
 def test_env_proxy_migration_uses_first_time_guide_for_new_users() -> None:
-    config = SimpleNamespace(
+    config = config_with(
         proxy_mode=ProxyMode.HOSTS,
         first_time_setup_complete=False,
         env_proxy_migration_v1_complete=False,
     )
 
     assert _prepare_env_proxy_migration(config) is False
-    assert config.proxy_mode == 'env'
-    assert config.env_proxy_migration_v1_complete is True
+    assert config.settings.proxy_mode == 'env'
+    assert config.state.env_proxy_migration_v1_complete is True
 
 
 def test_completed_env_proxy_migration_preserves_hosts_choice() -> None:
-    config = SimpleNamespace(
+    config = config_with(
         proxy_mode=ProxyMode.HOSTS,
         first_time_setup_complete=True,
         env_proxy_migration_v1_complete=True,
     )
 
     assert _prepare_env_proxy_migration(config) is False
-    assert config.proxy_mode == 'hosts'
+    assert config.settings.proxy_mode == 'hosts'
 
 
 def test_run_on_boot_failure_can_launch_one_time_admin_repair(
@@ -1673,7 +1674,7 @@ def test_windows_upstream_dialog_escalates_when_firewall_rules_already_exist(
 
 def test_env_proxy_studio_launch_is_completely_untouched(monkeypatch: pytest.MonkeyPatch) -> None:
     qt_app = QApplication.instance() or QApplication([])
-    config = SimpleNamespace(
+    config = config_with(
         proxy_mode=ProxyMode.ENV,
         proxy_features_enabled=True,
         auto_delete_cache_on_exit=False,
@@ -1702,7 +1703,7 @@ def test_windows_desktop_player_launch_uses_env_lifecycle(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     qt_app = QApplication.instance() or QApplication([])
-    config = SimpleNamespace(
+    config = config_with(
         proxy_mode=ProxyMode.ENV,
         proxy_features_enabled=True,
         auto_delete_cache_on_exit=False,
@@ -1763,7 +1764,7 @@ def test_windows_auto_cache_clear_on_real_player_exit(
     from fleasion.proxy.runtime.env_lifecycle import EnvProxyLifecycleController
 
     qt_app = QApplication.instance() or QApplication([])
-    config = SimpleNamespace(
+    config = config_with(
         proxy_mode=ProxyMode.HOSTS if scenario == 'hosts' else ProxyMode.ENV,
         proxy_features_enabled=True,
         auto_delete_cache_on_exit=scenario != 'disabled',
@@ -1833,7 +1834,7 @@ def test_windows_auto_cache_clear_on_real_player_exit(
             _check_roblox_status_locked(monitor)
             assert not pending
         if scenario == 'disabled-during-gap':
-            config.auto_delete_cache_on_exit = False
+            config.settings.auto_delete_cache_on_exit = False
             _check_roblox_status_locked(monitor)
             return False
         if scenario == 'exception-after-gap':
@@ -1881,7 +1882,7 @@ def test_linux_browser_sober_launch_is_always_adopted_without_relaunch(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     qt_app = QApplication.instance() or QApplication([])
-    config = SimpleNamespace(
+    config = config_with(
         proxy_mode=ProxyMode.ENV,
         proxy_features_enabled=True,
         auto_delete_cache_on_exit=False,
@@ -1925,7 +1926,7 @@ def test_linux_browser_sober_launch_is_always_adopted_without_relaunch(
 def test_linux_auto_cache_clear_waits_and_never_requests_player_termination(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    config = SimpleNamespace(proxy_mode=ProxyMode.ENV, proxy_features_enabled=True, auto_delete_cache_on_exit=True)
+    config = config_with(proxy_mode=ProxyMode.ENV, proxy_features_enabled=True, auto_delete_cache_on_exit=True)
     monitor = _ROBLOX_EXIT_MONITOR_FACTORY(config)
     events: list[object] = []
 
@@ -1948,7 +1949,7 @@ def test_linux_auto_replays_new_sober_after_rosemary_with_original_uri(
     from fleasion.utils.linux.launch.sober_replay import SoberLaunchSnapshot
 
     qt_app = QApplication.instance() or QApplication([])
-    config = SimpleNamespace(
+    config = config_with(
         proxy_mode=ProxyMode.ENV, proxy_features_enabled=True,
         linux_client='auto', auto_delete_cache_on_exit=True,
     )
@@ -2045,7 +2046,7 @@ def test_linux_auto_does_not_relaunch_preexisting_sober(
 ) -> None:
     from fleasion.utils.linux.launch.sober_replay import SoberLaunchSnapshot
 
-    config = SimpleNamespace(
+    config = config_with(
         proxy_mode=ProxyMode.ENV, proxy_features_enabled=True,
         linux_client='auto', auto_delete_cache_on_exit=False,
     )
@@ -2090,7 +2091,7 @@ def test_linux_auto_rebinds_proxy_after_sober_launch_without_killing_player(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     qt_app = QApplication.instance() or QApplication([])
-    config = SimpleNamespace(
+    config = config_with(
         proxy_mode=ProxyMode.ENV,
         proxy_features_enabled=True,
         linux_client='auto',
@@ -2179,7 +2180,7 @@ def test_linux_auto_rebinds_proxy_after_sober_launch_without_killing_player(
     assert redundant_scans == []
 
     # An explicit client choice must never be overridden by live detection
-    config.linux_client = 'rosemary'
+    config.settings.linux_client = 'rosemary'
     setattr(proxy.linux_client, 'key', LinuxClientKey.ROSEMARY)
     _check_roblox_status_locked(monitor)
     assert calls == []
@@ -2191,7 +2192,7 @@ def test_linux_instance_uri_uses_sober_without_env_proxy_relaunch(
 ) -> None:
     launches: list[object] = []
     tray = SimpleNamespace(
-        config_manager=SimpleNamespace(proxy_mode=ProxyMode.ENV, proxy_features_enabled=True),
+        config_manager=config_with(proxy_mode=ProxyMode.ENV, proxy_features_enabled=True),
         proxy_master=SimpleNamespace(),
     )
     target = 'roblox://experiences/start?placeId=1'
@@ -2856,7 +2857,7 @@ def test_env_to_hosts_live_switch_avoids_process_restart(monkeypatch: pytest.Mon
         ),
         notify_proxy_mode_changed=lambda: events.append('notify'),
     )
-    config = SimpleNamespace(
+    config = config_with(
         proxy_mode=ProxyMode.ENV,
         proxy_features_enabled=True,
         run_on_boot=False,
@@ -2872,7 +2873,7 @@ def test_env_to_hosts_live_switch_avoids_process_restart(monkeypatch: pytest.Mon
         _private_attr(settings_tab.SettingsTab, '_on_proxy_mode_changed'),
     )(tab)
 
-    assert config.proxy_mode == 'hosts'
+    assert config.settings.proxy_mode == 'hosts'
     assert events == ['restart_proxy', 'notify']
 
 
@@ -2893,7 +2894,7 @@ def test_macos_env_to_hosts_installs_helper_before_live_switch(
         ),
         notify_proxy_mode_changed=lambda: events.append('notify'),
     )
-    config = SimpleNamespace(
+    config = config_with(
         proxy_mode=ProxyMode.ENV,
         proxy_features_enabled=True,
         run_on_boot=False,
@@ -2915,7 +2916,7 @@ def test_macos_env_to_hosts_installs_helper_before_live_switch(
         _private_attr(settings_tab.SettingsTab, '_on_proxy_mode_changed'),
     )(tab)
 
-    assert config.proxy_mode == 'hosts'
+    assert config.settings.proxy_mode == 'hosts'
     assert events == ['ensure_helper', 'restart_proxy', 'notify']
 
 
@@ -2935,7 +2936,7 @@ def test_macos_env_to_hosts_cancelled_helper_install_never_enters_restart(
         restart_fleasion=lambda: events.append('restart_app') or True,
         notify_proxy_mode_changed=lambda: events.append('notify'),
     )
-    config = SimpleNamespace(
+    config = config_with(
         proxy_mode=ProxyMode.ENV,
         proxy_features_enabled=True,
         run_on_boot=False,
@@ -2962,7 +2963,7 @@ def test_macos_env_to_hosts_cancelled_helper_install_never_enters_restart(
         _private_attr(settings_tab.SettingsTab, '_on_proxy_mode_changed'),
     )(tab)
 
-    assert config.proxy_mode == 'env'
+    assert config.settings.proxy_mode == 'env'
     assert combo.currentData() == ProxyMode.ENV
     assert events == []
 
@@ -2980,7 +2981,7 @@ def test_env_to_hosts_with_proxy_disabled_only_persists_mode() -> None:
         restart_fleasion=lambda: events.append('restart_app') or True,
         notify_proxy_mode_changed=lambda: events.append('notify'),
     )
-    config = SimpleNamespace(
+    config = config_with(
         proxy_mode=ProxyMode.ENV,
         proxy_features_enabled=False,
         run_on_boot=False,
@@ -2996,7 +2997,7 @@ def test_env_to_hosts_with_proxy_disabled_only_persists_mode() -> None:
         _private_attr(settings_tab.SettingsTab, '_on_proxy_mode_changed'),
     )(tab)
 
-    assert config.proxy_mode == 'hosts'
+    assert config.settings.proxy_mode == 'hosts'
     assert events == ['notify']
 
 
@@ -3010,7 +3011,7 @@ def test_proxy_mode_autostart_failure_message_is_platform_neutral(
 
     warnings: list[object] = []
     sync_modes: list[str] = []
-    config = SimpleNamespace(
+    config = config_with(
         proxy_mode=ProxyMode.ENV if new_mode == 'hosts' else ProxyMode.HOSTS,
         proxy_features_enabled=False,
         run_on_boot=True,
@@ -3046,7 +3047,7 @@ def test_proxy_mode_autostart_failure_message_is_platform_neutral(
         _private_attr(settings_tab.SettingsTab, '_on_proxy_mode_changed'),
     )(tab)
 
-    assert config.proxy_mode == new_mode
+    assert config.settings.proxy_mode == new_mode
     assert sync_modes == [new_mode]
     assert warnings == [(
         'Run on Boot Update Failed',
@@ -3070,7 +3071,7 @@ def test_env_to_hosts_failed_replacement_rolls_back_mode_and_autostart(
             AssertionError('failed switch must not be announced as active')
         ),
     )
-    config = SimpleNamespace(
+    config = config_with(
         proxy_mode=ProxyMode.ENV,
         proxy_features_enabled=True,
         run_on_boot=True,
@@ -3094,7 +3095,7 @@ def test_env_to_hosts_failed_replacement_rolls_back_mode_and_autostart(
         _private_attr(settings_tab.SettingsTab, '_on_proxy_mode_changed'),
     )(tab)
 
-    assert config.proxy_mode == 'env'
+    assert config.settings.proxy_mode == 'env'
     assert sync_modes == ['hosts', 'env']
     assert warnings == ['Proxy Mode Change Failed']
 
@@ -3114,7 +3115,7 @@ def test_env_to_hosts_uncertain_replacement_does_not_reclaim_or_rewrite_state(
             AssertionError('uncertain switch must not be announced as active')
         ),
     )
-    config = SimpleNamespace(
+    config = config_with(
         proxy_mode=ProxyMode.ENV,
         proxy_features_enabled=True,
         run_on_boot=True,
@@ -3138,7 +3139,7 @@ def test_env_to_hosts_uncertain_replacement_does_not_reclaim_or_rewrite_state(
         _private_attr(settings_tab.SettingsTab, '_on_proxy_mode_changed'),
     )(tab)
 
-    assert config.proxy_mode == 'hosts'
+    assert config.settings.proxy_mode == 'hosts'
     assert sync_modes == ['hosts']
     assert criticals == ['Proxy Mode Change Incomplete']
 
@@ -3161,7 +3162,7 @@ def test_windows_hosts_to_env_live_switch_rearms_gdk_after_proxy_restart(
         roblox_monitor=monitor,
         notify_proxy_mode_changed=lambda: events.append('notify'),
     )
-    config = SimpleNamespace(
+    config = config_with(
         proxy_mode=ProxyMode.HOSTS,
         proxy_features_enabled=True,
         run_on_boot=False,
@@ -3191,7 +3192,7 @@ def test_windows_hosts_to_env_live_switch_rearms_gdk_after_proxy_restart(
         _private_attr(settings_tab.SettingsTab, '_on_proxy_mode_changed'),
     )(tab)
 
-    assert config.proxy_mode == 'env'
+    assert config.settings.proxy_mode == 'env'
     assert events == [
         'dialog',
         'restart_proxy',
@@ -3206,7 +3207,7 @@ def test_macos_uri_watcher_handoff_passes_target_to_special_lifecycle(
     qt_app = QApplication.instance() or QApplication([])
 
     monkeypatch.setattr(core_module.sys, 'platform', 'darwin')
-    config = SimpleNamespace(
+    config = config_with(
         proxy_mode=ProxyMode.ENV,
         proxy_features_enabled=True,
         auto_delete_cache_on_exit=False,
@@ -3258,20 +3259,12 @@ def test_linux_hosts_nix_snippet_default_includes_profile_api_host() -> None:
 
 
 def test_manual_upstream_credentials_missing_only_for_empty_selected_manual_mode() -> None:
-    class _Config:
-        def __init__(self) -> None:
-            self.upstream_transport_mode = UpstreamMode.HTTP_CONNECT
-            self.upstream_http_connect_username = ''
-            self.upstream_http_connect_password = ''
-            self.upstream_socks5_username = ''
-            self.upstream_socks5_password = ''
-
-    config = _Config()
+    config = config_with(upstream_transport_mode=UpstreamMode.HTTP_CONNECT)
 
     assert _manual_upstream_credentials_missing(config) is True
     config.upstream_http_connect_username = 'proxy-user'
     assert _manual_upstream_credentials_missing(config) is False
-    config.upstream_transport_mode = UpstreamMode.AUTO
+    config.settings.upstream_transport_mode = UpstreamMode.AUTO
     config.upstream_http_connect_username = ''
     assert _manual_upstream_credentials_missing(config) is False
 

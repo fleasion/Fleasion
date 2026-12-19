@@ -12,7 +12,7 @@ import time
 import uuid
 from ctypes import wintypes
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol, TypedDict, cast, override
+from typing import TYPE_CHECKING, Literal, Protocol, TypedDict, cast, override
 from urllib.parse import parse_qs, quote, urlencode, urlparse
 
 from libfleasion.animation import Rig
@@ -851,7 +851,7 @@ class RandoStuffTab(QWidget):
         loaded_subplace_mode = 'block'
         if self._config is not None:
             loaded_subplace_blacklist = self._config.subplace_blacklist
-            loaded_subplace_mode = self._config.subplace_blacklist_mode
+            loaded_subplace_mode = self._config.settings.subplace_blacklist_mode
         self._subplace_blacklisted_ids: set[str] = set(
             self._parse_numeric_id_list(','.join(str(x) for x in loaded_subplace_blacklist))
         )
@@ -883,7 +883,7 @@ class RandoStuffTab(QWidget):
         yield from self._build_ui()
         self._push_username_spoofer_runtime_state()
         if self._config is not None:
-            enabled = bool(self._config.multi_instance_launching) and IS_WINDOWS
+            enabled = bool(self._config.settings.multi_instance_launching) and IS_WINDOWS
             _set_signals_blocked(self._multi_chk, blocked=True)
             self._multi_chk.setChecked(enabled)
             _set_signals_blocked(self._multi_chk, blocked=False)
@@ -1028,13 +1028,13 @@ class RandoStuffTab(QWidget):
                 f'Blocked join request to blacklisted subplace ID: {place_id}',
             )
 
-    def _set_subplace_block_mode(self, mode: str, checked: bool) -> None:
+    def _set_subplace_block_mode(self, mode: Literal['block', 'stall'], checked: bool) -> None:
         if not checked:
             return
         with self._lock:
             self._subplace_block_mode = mode
         if self._config is not None:
-            self._config.subplace_blacklist_mode = mode
+            self._config.settings.subplace_blacklist_mode = mode
         if mode == 'stall':
             log_buffer.log('subplace', 'Subplace blacklist mode: Infinitely Stall Subplace')
         else:
@@ -1714,11 +1714,11 @@ class RandoStuffTab(QWidget):
             self._multi_chk.setChecked(False)
             _set_signals_blocked(self._multi_chk, blocked=False)
             if persist and self._config is not None:
-                self._config.multi_instance_launching = False
+                self._config.settings.multi_instance_launching = False
             log_buffer.log('multiinstance', 'Multi-instance launching is only available on Windows')
             return
         if persist and self._config is not None:
-            self._config.multi_instance_launching = checked
+            self._config.settings.multi_instance_launching = checked
         if checked:
             self._multi_stop.clear()
             self._multi_thread = threading.Thread(target=self._multi_instance_loop, daemon=True)

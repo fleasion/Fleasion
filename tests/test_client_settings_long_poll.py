@@ -208,7 +208,7 @@ def test_config_manager_notifies_modifier_only_on_relevant_saved_changes(
     received: list[tuple[bool, dict[str, str]]] = []
 
     def callback() -> None:
-        received.append((config.custom_fflags_enabled, config.custom_fflags))
+        received.append((config.settings.custom_fflags_enabled, config.custom_fflags))
 
     config.subscribe_custom_fflag_changes(callback)
     modifier = CustomFFlagModifier(config.settings, settings_file=config.file)
@@ -226,13 +226,13 @@ def test_config_manager_notifies_modifier_only_on_relevant_saved_changes(
         # An unrelated settings write must not wake a held response
         task = asyncio.create_task(held())
         await asyncio.sleep(0.01)
-        config.time_wasted_seconds += 1
+        config.state.time_wasted_seconds += 1
         await asyncio.sleep(0.01)
         assert not task.done()
         assert not received
 
         # A FastFlag setter wakes the proxy before writing to disk
-        config.custom_fflags_enabled = True
+        config.settings.custom_fflags_enabled = True
         config.custom_fflags = {'FFlagExample': 'A'}
         result = await asyncio.wait_for(task, timeout=0.2)
         assert result == ClientSettingsHoldOutcome.CHANGED

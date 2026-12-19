@@ -862,7 +862,7 @@ class ReplacerConfigWindow(QDialog):
             | Qt.WindowType.WindowCloseButtonHint
         )
         # Apply always on top if enabled
-        if self.config_manager.always_on_top:
+        if self.config_manager.settings.always_on_top:
             flags |= Qt.WindowType.WindowStaysOnTopHint
         self.setWindowFlags(flags)
         glass.theme.prepare(self)
@@ -871,7 +871,7 @@ class ReplacerConfigWindow(QDialog):
         self._refresh_tree()
 
         # Restore geometry
-        geometry_hex = self.config_manager.window_geometry
+        geometry_hex = self.config_manager.layout.window_geometry
         if geometry_hex:
             self.restoreGeometry(QByteArray.fromHex(geometry_hex.encode('utf-8')))
 
@@ -902,13 +902,13 @@ class ReplacerConfigWindow(QDialog):
         self._preload.cancel()
         if self._cache_viewer_tab is not None:
             self._cache_viewer_tab.shutdown()
-        self.config_manager.window_geometry = bytes(self.saveGeometry().toHex().data()).decode(
-            'utf-8'
-        )
+        self.config_manager.layout.window_geometry = bytes(
+            self.saveGeometry().toHex().data()
+        ).decode('utf-8')
         self._unregister_module_interceptors()
         if (
             self._system_tray is not None
-            and self._system_tray.config_manager.close_to_tray
+            and self._system_tray.config_manager.settings.close_to_tray
             and not self._system_tray.exiting
         ):
             with _BestEffortExceptionGuard():
@@ -978,7 +978,7 @@ class ReplacerConfigWindow(QDialog):
         main_layout.addWidget(self.tab_widget)
 
         self.setLayout(main_layout)
-        self.set_proxy_features_enabled(self.config_manager.proxy_features_enabled)
+        self.set_proxy_features_enabled(self.config_manager.settings.proxy_features_enabled)
 
         # Setup keyboard shortcuts
         undo_shortcut = QShortcut(QKeySequence('Ctrl+Z'), self)
@@ -1048,7 +1048,7 @@ class ReplacerConfigWindow(QDialog):
         layout.addWidget(widget)
         self.tab_widget.setTabEnabled(self._tab_indices[name], enabled)
         glass.chrome.sync_dashboard_tabs(self)
-        self.set_proxy_features_enabled(self.config_manager.proxy_features_enabled)
+        self.set_proxy_features_enabled(self.config_manager.settings.proxy_features_enabled)
         if name == 'settings' and self._pending_open_settings_tab:
             self.open_settings_tab()
 
@@ -1080,7 +1080,6 @@ class ReplacerConfigWindow(QDialog):
         yield
         subplace_tab = SubplaceJoinerTab(
             rando_tab=self._rando_stuff_tab,
-            config_manager=config,
             parent=self._tab_pages['subplace_joiner'],
             defer_setup=True,
             proxy_master=self.proxy_master,
@@ -1096,9 +1095,10 @@ class ReplacerConfigWindow(QDialog):
             self._registered_module_interceptors.append(self._subplace_tab)
         yield
         self._proxy_traffic_tab = ProxyTrafficTab(
-            config_manager=config,
+            config.settings,
             parent=self._tab_pages['proxy'],
             proxy_master=self.proxy_master,
+            layout=config.layout,
         )
         self._install_tab('proxy', self._proxy_traffic_tab)
         yield
@@ -1215,8 +1215,8 @@ class ReplacerConfigWindow(QDialog):
 
     def _env_proxy_effective_enabled(self) -> bool:
         return bool(
-            self.config_manager.proxy_features_enabled
-            and self.config_manager.proxy_mode is ProxyMode.ENV
+            self.config_manager.settings.proxy_features_enabled
+            and self.config_manager.settings.proxy_mode is ProxyMode.ENV
         )
 
     def refresh_env_proxy_gate(self) -> None:
@@ -1294,7 +1294,8 @@ class ReplacerConfigWindow(QDialog):
             self.proxy_master.cache_manager,
             self.proxy_master.cache_scraper,
             self._tab_pages['scraper'],
-            config_manager=self.config_manager,
+            self.config_manager.settings,
+            layout=self.config_manager.layout,
             defer_setup=True,
         )
         # Store direct reference so Send-to-Replacer can find the entry fields

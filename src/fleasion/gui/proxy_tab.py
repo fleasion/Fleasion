@@ -52,7 +52,7 @@ lazy from . import delete_cache
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-    from fleasion.config.manager import ColumnTable
+    from fleasion.config.settings import ColumnTable, Layout, Settings
     from fleasion.proxy.inspection.traffic import TrafficInspector
     from fleasion.proxy.types import (
         AutoReplaceRule as _AutoReplaceRule,
@@ -62,17 +62,6 @@ if TYPE_CHECKING:
 type _ShortcutHandler = Callable[[], object]
 type _PendingResponseKey = tuple[int, Direction]
 type _CompletedResponseKey = tuple[int, bytes | bytearray | None]
-
-
-class ProxyTrafficConfig(Protocol):
-    @property
-    def proxy_traffic_preserve(self) -> bool: ...
-    @proxy_traffic_preserve.setter
-    def proxy_traffic_preserve(self, value: bool) -> None: ...
-
-    def column_widths(self, table: ColumnTable) -> dict[str, int]: ...
-
-    def set_column_widths(self, table: ColumnTable, widths: Mapping[str, int]) -> None: ...
 
 
 def _load_imported_rule_objects(file_path: str) -> list[dict[str, object]]:
@@ -352,13 +341,13 @@ class _TableColumnResizer(QObject):
         self,
         table: QTableWidget,
         headers: tuple[str, ...],
-        config_manager: ProxyTrafficConfig | None,
+        layout: Layout | None,
         settings_table: ColumnTable,
     ) -> None:
         super().__init__(table)
         self._table = table
         self._headers = headers
-        self._config = config_manager
+        self._layout = layout
         self._settings_table: ColumnTable = settings_table
         self._last_col = len(headers) - 1
         self._resizing = False
@@ -381,15 +370,15 @@ class _TableColumnResizer(QObject):
         header.sectionResized.connect(self._on_resized)
         table.viewport().installEventFilter(self)
 
-    def _load_widths(self) -> dict[str, int]:
-        if self._config is None:
+    def _load_widths(self) -> Mapping[str, int]:
+        if self._layout is None:
             return {}
-        return self._config.column_widths(self._settings_table)
+        return self._layout.column_widths(self._settings_table)
 
     def _save_widths(self, widths: dict[str, int]) -> None:
-        if self._config is None:
+        if self._layout is None:
             return
-        self._config.set_column_widths(self._settings_table, widths)
+        self._layout.set_column_widths(self._settings_table, widths)
 
     def _recompute_last(self) -> None:
         table = self._table
@@ -424,9 +413,7 @@ class _TableColumnResizer(QObject):
                 new_size = clamped
         self._recompute_last()
 
-        widths = self._load_widths()
-        widths[self._headers[logical_index]] = new_size
-        self._save_widths(widths)
+        self._save_widths({**self._load_widths(), self._headers[logical_index]: new_size})
 
     @override
     def eventFilter(self, obj: QObject, event: QEvent) -> bool:
@@ -446,12 +433,12 @@ class AutoReplaceRulesDialog(QDialog):
     def __init__(
         self,
         proxy_master: ProxyTrafficSource | None = None,
-        config_manager: ProxyTrafficConfig | None = None,
+        layout: Layout | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self._proxy_master = proxy_master
-        self._config = config_manager
+        self._layout = layout
         self.ui = UiRulesDialog()
         self.ui.setup_ui(self)
         self.setWindowTitle(tr('ui.gui.proxy_tab.auto_replace_rules'))
@@ -467,7 +454,7 @@ class AutoReplaceRulesDialog(QDialog):
         self._col_resizer = _TableColumnResizer(
             self.ui.rulesTable,
             _RULES_TABLE_COLUMN_KEYS,
-            self._config,
+            self._layout,
             'auto_replace_rules',
         )
 
@@ -666,12 +653,15 @@ class ProxyTrafficTab(QWidget):
 
     def __init__(
         self,
-        config_manager: ProxyTrafficConfig | None,
+        settings: Settings | None,
         proxy_master: ProxyTrafficSource | None = None,
         parent: QWidget | None = None,
+        *,
+        layout: Layout | None = None,
     ) -> None:
         super().__init__(parent)
-        self._config = config_manager
+        self._settings = settings
+        self._layout = layout
         self._proxy_master = proxy_master
         self._rules_dialog: AutoReplaceRulesDialog | None = None
 
@@ -711,7 +701,7 @@ class ProxyTrafficTab(QWidget):
         self._col_resizer = _TableColumnResizer(
             self.ui.trafficTable,
             _TABLE_COLUMN_KEYS,
-            self._config,
+            self._layout,
             'proxy_traffic',
         )
 
@@ -815,7 +805,7 @@ class ProxyTrafficTab(QWidget):
         # Set the checkbox and load any previously-saved rows BEFORE wiring
         # the toggled signal, so restoring the saved state doesn't get
         # mistaken for the user flipping it (which would re-save/clear it).
-        preserve_enabled = self._config is not None and self._config.proxy_traffic_preserve
+        preserve_enabled = self._settings is not None and self._settings.proxy_traffic_preserve
         self._preserve_enabled = preserve_enabled
         self._preserved_traffic = _load_preserved_traffic() if preserve_enabled else []
         # Preserved rows use negative synthetic ids (-N..-1) so they can
@@ -1274,8 +1264,8 @@ class ProxyTrafficTab(QWidget):
     def _on_preserve_toggled(self, checked: bool) -> None:
         """Unlike enableCheckBox, this setting DOES persist across launches."""
         self._preserve_enabled = checked
-        if self._config is not None:
-            self._config.proxy_traffic_preserve = checked
+        if self._settings is not None:
+            self._settings.proxy_traffic_preserve = checked
         if checked:
             self._maybe_save_preserved_traffic(force=True)
         else:
@@ -1333,7 +1323,7 @@ class ProxyTrafficTab(QWidget):
 
     def _show_rules_dialog(self) -> None:
         if self._rules_dialog is None:
-            self._rules_dialog = AutoReplaceRulesDialog(self._proxy_master, self._config, self)
+            self._rules_dialog = AutoReplaceRulesDialog(self._proxy_master, self._layout, self)
         self._rules_dialog.show()
         self._rules_dialog.raise_()
         self._rules_dialog.activateWindow()

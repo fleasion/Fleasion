@@ -8,20 +8,17 @@ caller takes the models directly.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 
-from fleasion.appearance import accent_name
 from fleasion.utils.formats.json_types import as_json_object
-from fleasion.utils.macos.rosemary import gate as macos_rosemary_gate
 from fleasion.utils.paths import CONFIG_FILE, CONFIGS_FOLDER
 
 from . import fflags
-from .gating import managed_rosemary_on, proxy_features_on, proxy_supported
+from .gating import proxy_supported
 from .json_files import inspect_config_file
 from .profiles import DEFAULT_CONFIG, ConfigProfiles, is_valid_config_name, write_legacy_configs
-from .settings import MACOS_AUTH_SOURCES, ProfilePicture, SpooferChoices, one_of, replaced
+from .settings import ColumnTable, ProfilePicture, SpooferChoices, replaced
 from .settings_file import SettingsFile, read_settings
-from .types import ProxyMode, UpstreamMode
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator, Mapping
@@ -29,22 +26,11 @@ if TYPE_CHECKING:
 
     from psygnal import SignalInstance
 
-    from fleasion.appearance import AppearanceStyle, ColorMode
     from fleasion.utils.formats.json_types import JsonObject
 
     from .json_files import ConfigFileInspection
     from .replacements import FilteredReplacements
     from .types import FileSignature, ReplacementMaps, ReplacementRules, ReplacementsSignature
-
-type ColumnTable = Literal['replacer', 'scraper', 'proxy_traffic', 'auto_replace_rules']
-
-
-def _proxy_mode(value: str) -> ProxyMode:
-    return ProxyMode(value.lower()) if value.lower() in ProxyMode else ProxyMode.ENV
-
-
-def _upstream_mode(value: str) -> UpstreamMode:
-    return UpstreamMode(value.lower()) if value.lower() in UpstreamMode else UpstreamMode.AUTO
 
 
 def _legacy_settings(stored: JsonObject) -> JsonObject:
@@ -88,14 +74,14 @@ class ConfigManager:
         # globals that another test or application changes later
         self.profiles = ConfigProfiles(CONFIGS_FOLDER, self.settings)
 
-        # Builds without Rosemary withdraw an earlier beta opt-in for good, so a
-        # later build doesn't quietly turn it back on
-        if not proxy_supported():
-            withdrawn = self.settings.macos_rosemary_enabled or self.settings.proxy_features_enabled
-            self.settings.macos_rosemary_enabled = False
-            self.settings.proxy_features_enabled = False
-            if withdrawn:
-                self.file.flush()
+        # Builds without Rosemary load the proxy, which is on by default, and an
+        # earlier Rosemary opt-in as off. Write that now, so a later build doesn't
+        # quietly turn either back on
+        if not proxy_supported() and (
+            stored.get('proxy_features_enabled', True) is True
+            or stored.get('macos_rosemary_enabled') is True
+        ):
+            self.file.flush()
 
     @staticmethod
     def reset_invalid_settings(path: Path) -> None:
@@ -149,177 +135,17 @@ class ConfigManager:
     # Appearance
     #
 
-    @property
-    def appearance_style(self) -> AppearanceStyle:
-        return self.settings.appearance_style
-
-    @appearance_style.setter
-    def appearance_style(self, value: AppearanceStyle) -> None:
-        self.settings.appearance_style = value
-
-    @property
-    def color_mode(self) -> ColorMode:
-        return self.settings.color_mode
-
-    @color_mode.setter
-    def color_mode(self, value: ColorMode) -> None:
-        self.settings.color_mode = value
-
-    @property
-    def accent_color(self) -> str:
-        return self.settings.accent_color
-
-    @accent_color.setter
-    def accent_color(self, value: str) -> None:
-        self.settings.accent_color = value
-
-    @property
-    def language(self) -> str:
-        return self.settings.language
-
-    @language.setter
-    def language(self, value: str) -> None:
-        self.settings.language = value
-
-    @property
-    def always_on_top(self) -> bool:
-        return self.settings.always_on_top
-
-    @always_on_top.setter
-    def always_on_top(self, value: bool) -> None:
-        self.settings.always_on_top = value
-
-    @property
-    def audio_volume(self) -> int:
-        return self.settings.audio_volume
-
-    @audio_volume.setter
-    def audio_volume(self, value: int) -> None:
-        self.settings.audio_volume = value
-
     #
     # Startup and exit
     #
-
-    @property
-    def open_dashboard_on_launch(self) -> bool:
-        return self.settings.open_dashboard_on_launch
-
-    @open_dashboard_on_launch.setter
-    def open_dashboard_on_launch(self, value: bool) -> None:
-        self.settings.open_dashboard_on_launch = value
-
-    @property
-    def run_on_boot(self) -> bool:
-        return self.settings.run_on_boot
-
-    @run_on_boot.setter
-    def run_on_boot(self, value: bool) -> None:
-        self.settings.run_on_boot = value
-
-    @property
-    def desktop_integration(self) -> bool:
-        return self.settings.desktop_integration
-
-    @desktop_integration.setter
-    def desktop_integration(self, value: bool) -> None:
-        self.settings.desktop_integration = value
-
-    @property
-    def close_to_tray(self) -> bool:
-        return self.settings.close_to_tray
-
-    @close_to_tray.setter
-    def close_to_tray(self, value: bool) -> None:
-        self.settings.close_to_tray = value
-
-    @property
-    def auto_delete_cache_on_exit(self) -> bool:
-        return self.settings.auto_delete_cache_on_exit
-
-    @auto_delete_cache_on_exit.setter
-    def auto_delete_cache_on_exit(self, value: bool) -> None:
-        self.settings.auto_delete_cache_on_exit = value
-
-    @property
-    def clear_cache_on_launch(self) -> bool:
-        return self.settings.clear_cache_on_launch
-
-    @clear_cache_on_launch.setter
-    def clear_cache_on_launch(self, value: bool) -> None:
-        self.settings.clear_cache_on_launch = value
-
-    @property
-    def close_env_proxy_roblox_on_exit(self) -> bool:
-        return self.settings.close_env_proxy_roblox_on_exit
-
-    @close_env_proxy_roblox_on_exit.setter
-    def close_env_proxy_roblox_on_exit(self, value: bool) -> None:
-        self.settings.close_env_proxy_roblox_on_exit = value
-
-    @property
-    def multi_instance_launching(self) -> bool:
-        return self.settings.multi_instance_launching
-
-    @multi_instance_launching.setter
-    def multi_instance_launching(self, value: bool) -> None:
-        self.settings.multi_instance_launching = value
 
     #
     # Proxy
     #
 
     @property
-    def proxy_mode(self) -> ProxyMode:
-        return self.settings.proxy_mode
-
-    @proxy_mode.setter
-    def proxy_mode(self, value: str) -> None:
-        self.settings.proxy_mode = _proxy_mode(value)
-
-    @property
-    def upstream_transport_mode(self) -> UpstreamMode:
-        return self.settings.upstream_transport_mode
-
-    @upstream_transport_mode.setter
-    def upstream_transport_mode(self, value: str) -> None:
-        self.settings.upstream_transport_mode = _upstream_mode(value)
-
-    @property
-    def wire_preserving_passthrough(self) -> bool:
-        return self.settings.wire_preserving_passthrough
-
-    @wire_preserving_passthrough.setter
-    def wire_preserving_passthrough(self, value: bool) -> None:
-        self.settings.wire_preserving_passthrough = value
-
-    @property
-    def vpn_compat_max_assetdelivery_connections(self) -> int:
-        return self.settings.vpn_compat_max_assetdelivery_connections
-
-    @vpn_compat_max_assetdelivery_connections.setter
-    def vpn_compat_max_assetdelivery_connections(self, value: int) -> None:
-        self.settings.vpn_compat_max_assetdelivery_connections = value
-
-    @property
-    def vpn_compat_max_cdn_connections(self) -> int:
-        return self.settings.vpn_compat_max_cdn_connections
-
-    @vpn_compat_max_cdn_connections.setter
-    def vpn_compat_max_cdn_connections(self, value: int) -> None:
-        self.settings.vpn_compat_max_cdn_connections = value
-
-    @property
-    def proxy_traffic_preserve(self) -> bool:
-        return self.settings.proxy_traffic_preserve
-
-    @proxy_traffic_preserve.setter
-    def proxy_traffic_preserve(self, value: bool) -> None:
-        self.settings.proxy_traffic_preserve = value
-
-    @property
     def auto_replace_rules(self) -> list[dict[str, str | bool]]:
-        return list(self.settings.auto_replace_rules)
+        return [dict(rule) for rule in self.settings.auto_replace_rules]
 
     @auto_replace_rules.setter
     def auto_replace_rules(self, value: Iterable[dict[str, str | bool]]) -> None:
@@ -329,85 +155,13 @@ class ConfigManager:
     # Roblox files
     #
 
-    @property
-    def strip_textures(self) -> bool:
-        return self.settings.strip_textures
-
-    @strip_textures.setter
-    def strip_textures(self, value: bool) -> None:
-        self.settings.strip_textures = value
-
-    @property
-    def lock_roblox_files_read_only(self) -> bool:
-        return self.settings.lock_roblox_files_read_only
-
-    @lock_roblox_files_read_only.setter
-    def lock_roblox_files_read_only(self, value: bool) -> None:
-        self.settings.lock_roblox_files_read_only = value
-
-    @property
-    def skip_non_player_anim_replace(self) -> bool:
-        return self.settings.skip_non_player_anim_replace
-
-    @skip_non_player_anim_replace.setter
-    def skip_non_player_anim_replace(self, value: bool) -> None:
-        self.settings.skip_non_player_anim_replace = value
-
     #
     # Linux and macOS clients
     #
 
-    @property
-    def linux_client(self) -> str:
-        return self.settings.linux_client
-
-    @linux_client.setter
-    def linux_client(self, value: str) -> None:
-        self.settings.linux_client = value
-
-    @property
-    def rosemary_app_path(self) -> str:
-        return self.settings.rosemary_app_path
-
-    @rosemary_app_path.setter
-    def rosemary_app_path(self, value: str) -> None:
-        self.settings.rosemary_app_path = value
-
-    @property
-    def rosemary_binary_path(self) -> str:
-        return self.settings.rosemary_binary_path
-
-    @rosemary_binary_path.setter
-    def rosemary_binary_path(self, value: str) -> None:
-        self.settings.rosemary_binary_path = value
-
-    @property
-    def rosemary_prefix_path(self) -> str:
-        return self.settings.rosemary_prefix_path
-
-    @rosemary_prefix_path.setter
-    def rosemary_prefix_path(self, value: str) -> None:
-        self.settings.rosemary_prefix_path = value
-
-    @property
-    def macos_auth_source(self) -> str:
-        return self.settings.macos_auth_source
-
-    @macos_auth_source.setter
-    def macos_auth_source(self, value: str) -> None:
-        self.settings.macos_auth_source = one_of(value, MACOS_AUTH_SOURCES)
-
     #
     # FastFlags
     #
-
-    @property
-    def custom_fflags_enabled(self) -> bool:
-        return self.settings.custom_fflags_enabled
-
-    @custom_fflags_enabled.setter
-    def custom_fflags_enabled(self, value: bool) -> None:
-        self.settings.custom_fflags_enabled = value
 
     @property
     def custom_fflags(self) -> dict[str, str]:
@@ -427,7 +181,7 @@ class ConfigManager:
 
     @property
     def custom_fflag_folders(self) -> dict[str, list[str]]:
-        return dict(self.settings.custom_fflag_folders)
+        return {folder: list(names) for folder, names in self.settings.custom_fflag_folders.items()}
 
     @custom_fflag_folders.setter
     def custom_fflag_folders(self, value: object) -> None:
@@ -470,54 +224,6 @@ class ConfigManager:
     #
 
     @property
-    def close_scraped_games_on_open(self) -> bool:
-        return self.settings.close_scraped_games_on_open
-
-    @close_scraped_games_on_open.setter
-    def close_scraped_games_on_open(self, value: bool) -> None:
-        self.settings.close_scraped_games_on_open = value
-
-    @property
-    def close_scraped_games_menu_on_open(self) -> bool:
-        return self.settings.close_scraped_games_menu_on_open
-
-    @close_scraped_games_menu_on_open.setter
-    def close_scraped_games_menu_on_open(self, value: bool) -> None:
-        self.settings.close_scraped_games_menu_on_open = value
-
-    @property
-    def close_viewer_on_replace(self) -> bool:
-        return self.settings.close_viewer_on_replace
-
-    @close_viewer_on_replace.setter
-    def close_viewer_on_replace(self, value: bool) -> None:
-        self.settings.close_viewer_on_replace = value
-
-    @property
-    def show_replacer_notifications(self) -> bool:
-        return self.settings.show_replacer_notifications
-
-    @show_replacer_notifications.setter
-    def show_replacer_notifications(self, value: bool) -> None:
-        self.settings.show_replacer_notifications = value
-
-    @property
-    def show_names(self) -> bool:
-        return self.settings.show_names
-
-    @show_names.setter
-    def show_names(self, value: bool) -> None:
-        self.settings.show_names = value
-
-    @property
-    def show_creator_id(self) -> bool:
-        return self.settings.show_creator_id
-
-    @show_creator_id.setter
-    def show_creator_id(self, value: bool) -> None:
-        self.settings.show_creator_id = value
-
-    @property
     def export_naming(self) -> list[str]:
         return list(self.settings.export_naming)
 
@@ -542,14 +248,6 @@ class ConfigManager:
         self.settings.subplace_blacklist = list(value)
 
     @property
-    def subplace_blacklist_mode(self) -> str:
-        return self.settings.subplace_blacklist_mode
-
-    @subplace_blacklist_mode.setter
-    def subplace_blacklist_mode(self, value: str) -> None:
-        self.settings.subplace_blacklist_mode = one_of(value, ('block', 'stall'))
-
-    @property
     def profile_picture_entries(self) -> list[JsonObject]:
         return [entry.model_dump() for entry in self.settings.profile_picture_entries]
 
@@ -572,14 +270,6 @@ class ConfigManager:
     #
 
     @property
-    def window_geometry(self) -> str:
-        return self.layout.window_geometry
-
-    @window_geometry.setter
-    def window_geometry(self, value: str) -> None:
-        self.layout.window_geometry = value
-
-    @property
     def scraper_search_columns(self) -> list[str]:
         return list(self.layout.scraper_search_columns)
 
@@ -595,73 +285,9 @@ class ConfigManager:
     def scraper_column_visibility(self, value: Mapping[str, bool]) -> None:
         self.layout.scraper_column_visibility = dict(value)
 
-    @property
-    def fflag_browser_source(self) -> str:
-        return self.layout.fflag_browser_source
-
-    @fflag_browser_source.setter
-    def fflag_browser_source(self, value: str) -> None:
-        self.layout.fflag_browser_source = one_of(value, ('public', 'client'))
-
     #
     # App state
     #
-
-    @property
-    def first_time_setup_complete(self) -> bool:
-        return self.state.first_time_setup_complete
-
-    @first_time_setup_complete.setter
-    def first_time_setup_complete(self, value: bool) -> None:
-        self.state.first_time_setup_complete = value
-
-    @property
-    def env_proxy_migration_v1_complete(self) -> bool:
-        return self.state.env_proxy_migration_v1_complete
-
-    @env_proxy_migration_v1_complete.setter
-    def env_proxy_migration_v1_complete(self, value: bool) -> None:
-        self.state.env_proxy_migration_v1_complete = value
-
-    @property
-    def read_only_lock_migration_v1_complete(self) -> bool:
-        return self.state.read_only_lock_migration_v1_complete
-
-    @read_only_lock_migration_v1_complete.setter
-    def read_only_lock_migration_v1_complete(self, value: bool) -> None:
-        self.state.read_only_lock_migration_v1_complete = value
-
-    @property
-    def custom_fflags_warning_accepted(self) -> bool:
-        return self.state.custom_fflags_warning_accepted
-
-    @custom_fflags_warning_accepted.setter
-    def custom_fflags_warning_accepted(self, value: bool) -> None:
-        self.state.custom_fflags_warning_accepted = value
-
-    @property
-    def linux_fflag_keybind_setup_prompted(self) -> bool:
-        return self.state.linux_fflag_keybind_setup_prompted
-
-    @linux_fflag_keybind_setup_prompted.setter
-    def linux_fflag_keybind_setup_prompted(self, value: bool) -> None:
-        self.state.linux_fflag_keybind_setup_prompted = value
-
-    @property
-    def macos_rosemary_notice_shown(self) -> bool:
-        return self.state.macos_rosemary_notice_shown
-
-    @macos_rosemary_notice_shown.setter
-    def macos_rosemary_notice_shown(self, value: bool) -> None:
-        self.state.macos_rosemary_notice_shown = value
-
-    @property
-    def time_wasted_seconds(self) -> int:
-        return self.state.time_wasted_seconds
-
-    @time_wasted_seconds.setter
-    def time_wasted_seconds(self, value: int) -> None:
-        self.state.time_wasted_seconds = value
 
     #
     # Upstream proxies, grouped into one record each in the model
@@ -735,63 +361,15 @@ class ConfigManager:
     # Settings with platform rules
     #
 
-    @property
-    def proxy_features_enabled(self) -> bool:
-        """The user's proxy preference; always off on macOS builds without Rosemary."""
-        return proxy_features_on(self.settings)
-
-    @proxy_features_enabled.setter
-    def proxy_features_enabled(self, value: bool) -> None:
-        self.settings.proxy_features_enabled = value and proxy_supported()
-
-    @property
-    def macos_rosemary_enabled(self) -> bool:
-        """Whether the user opted into Fleasion-managed Rosemary on macOS."""
-        return managed_rosemary_on(self.settings)
-
-    @macos_rosemary_enabled.setter
-    def macos_rosemary_enabled(self, value: bool) -> None:
-        self.settings.macos_rosemary_enabled = (
-            value and macos_rosemary_gate.MACOS_ROSEMARY_AVAILABLE
-        )
-
-    @property
-    def custom_accent_color(self) -> str:
-        """The ``#rrggbb`` color behind the custom accent."""
-        return self.settings.custom_accent_color
-
-    @custom_accent_color.setter
-    def custom_accent_color(self, value: str) -> None:
-        # Anything but a color leaves the saved one alone
-        if (resolved := accent_name(value)).startswith('#'):
-            self.settings.custom_accent_color = resolved
-
     #
     # Column widths
     #
 
     def column_widths(self, table: ColumnTable) -> dict[str, int]:
-        """Saved widths of a table's columns, by column key."""
-        match table:
-            case 'replacer':
-                return dict(self.layout.replacer_column_widths)
-            case 'scraper':
-                return dict(self.layout.scraper_column_widths)
-            case 'proxy_traffic':
-                return dict(self.layout.proxy_traffic_column_widths)
-            case 'auto_replace_rules':
-                return dict(self.layout.auto_replace_rules_column_widths)
+        return dict(self.layout.column_widths(table))
 
     def set_column_widths(self, table: ColumnTable, widths: Mapping[str, int]) -> None:
-        match table:
-            case 'replacer':
-                self.layout.replacer_column_widths = dict(widths)
-            case 'scraper':
-                self.layout.scraper_column_widths = dict(widths)
-            case 'proxy_traffic':
-                self.layout.proxy_traffic_column_widths = dict(widths)
-            case 'auto_replace_rules':
-                self.layout.auto_replace_rules_column_widths = dict(widths)
+        self.layout.set_column_widths(table, widths)
 
     #
     # Export naming

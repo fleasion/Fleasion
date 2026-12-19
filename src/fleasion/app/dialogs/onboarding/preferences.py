@@ -29,14 +29,14 @@ class StartupOptions:
 class PreferencesPage(SetupPage):
     def __init__(self, config: ConfigManager) -> None:
         super().__init__()
-        self._saved_client = config.linux_client
+        self._saved_client = config.settings.linux_client
         self._clients_loaded = False
 
         # Startup integrations
         self.boot = QCheckBox()
-        self.boot.setChecked(config.run_on_boot)
+        self.boot.setChecked(config.settings.run_on_boot)
         self.shortcut = QCheckBox()
-        self.shortcut.setChecked(config.desktop_integration)
+        self.shortcut.setChecked(config.settings.desktop_integration)
 
         options = QVBoxLayout()
         for option in (self.boot, self.shortcut):

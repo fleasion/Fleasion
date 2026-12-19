@@ -30,6 +30,7 @@ from fleasion.app.error_details import (
     ErrorDetails,
     is_object_list as _is_object_list,
 )
+from fleasion.config.settings import MACOS_AUTH_SOURCES, one_of
 from fleasion.localization import tr
 from fleasion.utils import (
     APP_DISCORD,
@@ -55,16 +56,16 @@ def choose_macos_auth_source_on_launch(
     """Ask macOS users which browser should be queried for Roblox auth."""
     if sys.platform != 'darwin':
         return 'unavailable'
-    if config_manager.macos_auth_source and not force:
+    if config_manager.settings.macos_auth_source and not force:
 
         def _configured_auth_source_is_valid() -> bool:
             if roblox_auth.get_roblosecurity(include_keychain_browsers=True):
                 return True
             log_buffer.log(
                 'Auth',
-                f'Configured Roblox login source {config_manager.macos_auth_source} did not produce a valid token; reopening browser picker',
+                f'Configured Roblox login source {config_manager.settings.macos_auth_source} did not produce a valid token; reopening browser picker',
             )
-            config_manager.macos_auth_source = ''
+            config_manager.settings.macos_auth_source = ''
             roblox_auth.notify_auth_source_changed()
             return False
 
@@ -77,7 +78,7 @@ def choose_macos_auth_source_on_launch(
                 'Auth',
                 f'Unexpected error while validating configured macOS auth source: {type(exc).__name__}: {exc}',
             )
-            config_manager.macos_auth_source = ''
+            config_manager.settings.macos_auth_source = ''
 
     top = QApplication.topLevelWidgets()
     parent = next((w for w in top if w.isVisible()), None)
@@ -253,7 +254,7 @@ def choose_macos_auth_source_on_launch(
 
     dialog.exec()
     if selected_browser := selected.get('browser'):
-        config_manager.macos_auth_source = selected_browser
+        config_manager.settings.macos_auth_source = one_of(selected_browser, MACOS_AUTH_SOURCES)
         roblox_auth.notify_auth_source_changed()
         return 'selected'
     if selected.get('continue_without_token'):
@@ -468,14 +469,14 @@ def schedule_startup_auth_check(
     auth_check_invoker = AuthCheckInvoker(parent)
 
     def _retry_macos_auth(details: dict[str, object]) -> tuple[dict[str, object], bool]:
-        if not config_manager.macos_auth_source:
+        if not config_manager.settings.macos_auth_source:
             return details, False
 
         log_buffer.log(
             'Auth',
-            f'Configured Roblox login source {config_manager.macos_auth_source} did not produce a valid token; reopening browser picker',
+            f'Configured Roblox login source {config_manager.settings.macos_auth_source} did not produce a valid token; reopening browser picker',
         )
-        config_manager.macos_auth_source = ''
+        config_manager.settings.macos_auth_source = ''
         roblox_auth.notify_auth_source_changed()
         choice_result = choose_macos_auth_source_on_launch(config_manager, tray, force=True)
         if choice_result in {'selected', 'already-configured'}:

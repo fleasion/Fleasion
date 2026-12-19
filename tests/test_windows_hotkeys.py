@@ -1,6 +1,7 @@
 import os
 from collections.abc import Callable
-from tests.hotkey_fakes import HotkeyConfig, HotkeyProxy
+from tests.hotkey_fakes import HotkeyProxy
+from fleasion.config.settings import Settings
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 
@@ -240,7 +241,7 @@ def test_scan_code_binding_labels_and_modifier_categories_are_human_readable() -
 
 
 def test_custom_fflag_hotkey_controller_toggles_without_dashboard() -> None:
-    config = HotkeyConfig(
+    config = Settings(
         custom_fflags_enabled=True,
         custom_fflags={'FFlagExample': 'True'},
         custom_fflag_disabled=[],
@@ -260,7 +261,7 @@ def test_custom_fflag_hotkey_controller_toggles_without_dashboard() -> None:
 
 
 def test_custom_fflag_hotkey_controller_toggles_folder_without_dashboard() -> None:
-    config = HotkeyConfig(
+    config = Settings(
         custom_fflags_enabled=True,
         custom_fflags={'FFlagOne': 'True', 'FFlagTwo': 'False'},
         custom_fflag_disabled=[],
@@ -284,7 +285,7 @@ def test_custom_fflag_hotkey_controller_toggles_folder_without_dashboard() -> No
 
 
 def test_custom_fflag_actions_can_switch_same_flag_between_values() -> None:
-    config = HotkeyConfig(
+    config = Settings(
         custom_fflags_enabled=True,
         custom_fflags={'DFIntTaskSchedulerTargetFps': '60'},
         custom_fflag_disabled=[],

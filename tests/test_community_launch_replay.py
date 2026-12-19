@@ -25,9 +25,10 @@ from fleasion.utils.linux.client_registry import (
 )
 from fleasion.config.types import ProxyMode
 from fleasion.utils.linux.client_keys import LinuxClientKey, LinuxClientRuntime
+from tests.config_fakes import config_with
 
 if TYPE_CHECKING:
-    from fleasion.config import ConfigManager
+    pass
 
 
 _PROXY = 'http://127.0.0.1:58443'
@@ -333,7 +334,7 @@ def test_linux_auto_handoff_replays_selected_community_flatpak(
         client, app, scope, 712, 12345, ('--profile', 'P2', _TICKET), tmp_path, False
     )
     calls: list[object] = []
-    config = SimpleNamespace(
+    config = config_with(
         proxy_mode=ProxyMode.ENV, proxy_features_enabled=True, linux_client='auto',
         auto_delete_cache_on_exit=True,
     )
@@ -364,7 +365,7 @@ def test_linux_auto_handoff_replays_selected_community_flatpak(
         def set_roblox_player_running(self, _running: bool) -> None:
             calls.append('player')
 
-    monitor = monitor_module.RobloxExitMonitor(cast('ConfigManager', config))
+    monitor = monitor_module.RobloxExitMonitor(config)
     proxy = Proxy()
     monkeypatch.setattr(monitor, '_proxy_master', proxy)
     monkeypatch.setattr(monitor, '_community_preexisting_scopes', {})
@@ -406,7 +407,7 @@ def test_linux_auto_never_replays_preexisting_community_instance(
         client, installation.app_id, scope, 712, 12345, (), tmp_path, False
     )
     calls: list[str] = []
-    config = SimpleNamespace(
+    config = config_with(
         proxy_mode=ProxyMode.ENV, proxy_features_enabled=True, linux_client='auto',
         auto_delete_cache_on_exit=False,
     )
@@ -432,7 +433,7 @@ def test_linux_auto_never_replays_preexisting_community_instance(
         def set_roblox_player_running(self, _running: bool) -> None:
             pass
 
-    monitor = monitor_module.RobloxExitMonitor(cast('ConfigManager', config))
+    monitor = monitor_module.RobloxExitMonitor(config)
     monkeypatch.setattr(monitor, '_proxy_master', Proxy())
     monkeypatch.setattr(monitor, '_community_preexisting_scopes', {client: frozenset({scope})})
     monkeypatch.setattr(

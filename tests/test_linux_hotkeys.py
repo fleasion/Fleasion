@@ -3,12 +3,12 @@ import os
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from tests.hotkey_fakes import HotkeyConfig, HotkeyProxy
-from types import SimpleNamespace
+from tests.hotkey_fakes import HotkeyProxy
 from typing import Never, cast
 
 import pytest
 
+from fleasion.config.settings import Settings
 from fleasion.gui.linux_hotkeys import (
     MOD_ALT,
     MOD_CTRL,
@@ -172,7 +172,7 @@ def test_linux_modifier_codes_are_combined_generically() -> None:
 
 
 def test_linux_hotkey_controller_toggles_without_the_dashboard() -> None:
-    config = HotkeyConfig(
+    config = Settings(
         custom_fflags_enabled=True,
         custom_fflags={'FFlagExample': 'True'},
         custom_fflag_disabled=[],
@@ -384,7 +384,7 @@ def test_linux_identical_and_equal_specificity_bindings_both_activate() -> None:
 
 
 def test_linux_hotkey_controller_toggles_fastflag_folder() -> None:
-    config = SimpleNamespace(
+    config = Settings(
         custom_fflags_enabled=True,
         custom_fflags={'FFlagOne': 'True', 'FFlagTwo': 'False'},
         custom_fflag_disabled=[],
@@ -395,7 +395,7 @@ def test_linux_hotkey_controller_toggles_fastflag_folder() -> None:
     )
     proxy = HotkeyProxy()
 
-    controller = LinuxCustomFFlagHotkeyController(cast('HotkeyConfig', config), proxy)
+    controller = LinuxCustomFFlagHotkeyController(config, proxy)
     toggled: list[str] = []
     controller.toggled.connect(_record_toggled(toggled))
 
@@ -409,7 +409,7 @@ def test_linux_hotkey_controller_toggles_fastflag_folder() -> None:
 
 
 def test_linux_custom_fflag_actions_can_switch_same_flag_between_values() -> None:
-    config = HotkeyConfig(
+    config = Settings(
         custom_fflags_enabled=True,
         custom_fflags={'DFIntTaskSchedulerTargetFps': '60'},
         custom_fflag_disabled=[],

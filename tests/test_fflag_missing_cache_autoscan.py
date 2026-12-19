@@ -17,11 +17,11 @@ from PySide6.QtWidgets import QApplication
 from fleasion.gui import modifications_tab
 from fleasion.gui.modifications_tab import CustomFFlagEditor, CustomFFlagNameDelegate
 from fleasion.modifications.fflag_static import ClientBinary
+from tests.config_fakes import config_with
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from fleasion.config.manager import ConfigManager
     from fleasion.proxy.master import ProxyMaster
 
 
@@ -48,9 +48,7 @@ def _dispose_editor(editor: CustomFFlagEditor) -> None:
 
 
 def _editor(flags: dict[str, str]) -> CustomFFlagEditor:
-    config = cast(
-        'ConfigManager',
-        SimpleNamespace(
+    config = config_with(
             custom_fflags=flags,
             custom_fflags_enabled=False,
             custom_fflag_disabled=[],
@@ -59,8 +57,7 @@ def _editor(flags: dict[str, str]) -> CustomFFlagEditor:
             custom_fflag_keybinds={},
             custom_fflag_folder_keybinds={},
             custom_fflag_actions={},
-        ),
-    )
+        )
     proxy = cast(
         'ProxyMaster',
         SimpleNamespace(refresh_custom_fflag_interception=lambda: None),

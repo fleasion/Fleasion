@@ -25,9 +25,10 @@ from .hotkey_names import SMU_MOUSE_WHEEL_DOWN, SMU_MOUSE_WHEEL_UP, format_smu_v
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from fleasion.config.settings import Settings
     from fleasion.config.types import HotkeyBinding
 
-    from .hotkey_config import HotkeyConfig, HotkeyProxy
+    from .hotkey_config import HotkeyProxy
 
 
 class _WinFunction(Protocol):
@@ -534,12 +535,12 @@ class WindowsCustomFFlagHotkeyController(QObject):
 
     def __init__(
         self,
-        config_manager: HotkeyConfig | None = None,
+        settings: Settings | None = None,
         proxy_master: HotkeyProxy | None = None,
         parent: QObject | None = None,
     ) -> None:
         super().__init__(parent)
-        self._config = config_manager
+        self._config = settings
         self._proxy_master = proxy_master
         self._service = WindowsHotkeyService(self)
         self._service.activated.connect(self.toggle_target)
@@ -552,7 +553,7 @@ class WindowsCustomFFlagHotkeyController(QObject):
         if self._config is None or not self._config.custom_fflags_enabled:
             self._service.set_bindings({})
             return
-        bindings = dict(self._config.custom_fflag_keybinds)
+        bindings: dict[str, Mapping[str, object]] = dict(self._config.custom_fflag_keybinds)
         bindings.update(
             {
                 f'folder:{name}': binding

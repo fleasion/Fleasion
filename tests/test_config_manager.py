@@ -204,7 +204,7 @@ class ConfigManagerEncodingTests(unittest.TestCase):
             config_manager_module = self._load_manager_for(Path(tmp))
 
             manager = config_manager_module.ConfigManager()
-            self.assertFalse(manager.wire_preserving_passthrough)
+            self.assertFalse(manager.settings.wire_preserving_passthrough)
 
             off = Settings.model_validate({'wire_preserving_passthrough': 'false'})
             on = Settings.model_validate({'wire_preserving_passthrough': 'true'})
@@ -216,65 +216,65 @@ class ConfigManagerEncodingTests(unittest.TestCase):
             config_manager_module = self._load_manager_for(Path(tmp))
 
             manager = config_manager_module.ConfigManager()
-            self.assertEqual(manager.proxy_mode, 'env')
+            self.assertEqual(manager.settings.proxy_mode, 'env')
 
-            manager.proxy_mode = ProxyMode.HOSTS
-            self.assertEqual(manager.proxy_mode, 'hosts')
+            manager.settings.proxy_mode = ProxyMode.HOSTS
+            self.assertEqual(manager.settings.proxy_mode, 'hosts')
 
-            manager.proxy_mode = 'invalid'
-            self.assertEqual(manager.proxy_mode, 'env')
+            manager.settings.proxy_mode = 'invalid'
+            self.assertEqual(manager.settings.proxy_mode, 'env')
 
-            self.assertFalse(manager.env_proxy_migration_v1_complete)
-            manager.env_proxy_migration_v1_complete = True
-            self.assertTrue(manager.env_proxy_migration_v1_complete)
+            self.assertFalse(manager.state.env_proxy_migration_v1_complete)
+            manager.state.env_proxy_migration_v1_complete = True
+            self.assertTrue(manager.state.env_proxy_migration_v1_complete)
 
             manager.save()
             reloaded = config_manager_module.ConfigManager()
-            self.assertEqual(reloaded.proxy_mode, 'env')
-            self.assertTrue(reloaded.env_proxy_migration_v1_complete)
+            self.assertEqual(reloaded.settings.proxy_mode, 'env')
+            self.assertTrue(reloaded.state.env_proxy_migration_v1_complete)
 
-            self.assertFalse(manager.lock_roblox_files_read_only)
-            manager.lock_roblox_files_read_only = True
-            self.assertTrue(manager.lock_roblox_files_read_only)
+            self.assertFalse(manager.settings.lock_roblox_files_read_only)
+            manager.settings.lock_roblox_files_read_only = True
+            self.assertTrue(manager.settings.lock_roblox_files_read_only)
 
-            self.assertTrue(manager.close_env_proxy_roblox_on_exit)
-            manager.close_env_proxy_roblox_on_exit = False
-            self.assertFalse(manager.close_env_proxy_roblox_on_exit)
+            self.assertTrue(manager.settings.close_env_proxy_roblox_on_exit)
+            manager.settings.close_env_proxy_roblox_on_exit = False
+            self.assertFalse(manager.settings.close_env_proxy_roblox_on_exit)
 
     def test_fflag_browser_source_persists_across_reloads(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             module = self._load_manager_for(Path(tmp))
             first = module.ConfigManager()
-            self.assertEqual(first.fflag_browser_source, 'public')
-            first.fflag_browser_source = 'client'
+            self.assertEqual(first.layout.fflag_browser_source, 'public')
+            first.layout.fflag_browser_source = 'client'
             first.save()
-            self.assertEqual(module.ConfigManager().fflag_browser_source, 'client')
+            self.assertEqual(module.ConfigManager().layout.fflag_browser_source, 'client')
             second = module.ConfigManager()
-            second.fflag_browser_source = 'public'
+            second.layout.fflag_browser_source = 'public'
             second.save()
-            self.assertEqual(module.ConfigManager().fflag_browser_source, 'public')
-            second.fflag_browser_source = 'invalid'
+            self.assertEqual(module.ConfigManager().layout.fflag_browser_source, 'public')
+            second.layout.fflag_browser_source = 'invalid'
             second.save()
-            self.assertEqual(second.fflag_browser_source, 'public')
-            self.assertEqual(module.ConfigManager().fflag_browser_source, 'public')
+            self.assertEqual(second.layout.fflag_browser_source, 'public')
+            self.assertEqual(module.ConfigManager().layout.fflag_browser_source, 'public')
 
     def test_linux_client_selection_is_validated_and_persisted(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             config_manager_module = self._load_manager_for(Path(tmp))
 
             manager = config_manager_module.ConfigManager()
-            self.assertEqual(manager.linux_client, 'auto')
+            self.assertEqual(manager.settings.linux_client, 'auto')
 
-            manager.linux_client = 'Sober'
-            self.assertEqual(manager.linux_client, 'sober')
+            manager.settings.linux_client = 'Sober'
+            self.assertEqual(manager.settings.linux_client, 'sober')
             manager.save()
             self.assertEqual(
-                config_manager_module.ConfigManager().linux_client,
+                config_manager_module.ConfigManager().settings.linux_client,
                 'sober',
             )
 
-            manager.linux_client = 'not-a-client'
-            self.assertEqual(manager.linux_client, 'auto')
+            manager.settings.linux_client = 'not-a-client'
+            self.assertEqual(manager.settings.linux_client, 'auto')
 
     def test_linux_client_selection_uses_live_registry_keys(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -289,8 +289,8 @@ class ConfigManagerEncodingTests(unittest.TestCase):
                 },
             ):
                 manager = config_manager_module.ConfigManager()
-                manager.linux_client = 'Future-Client'
-                self.assertEqual(manager.linux_client, 'future-client')
+                manager.settings.linux_client = 'Future-Client'
+                self.assertEqual(manager.settings.linux_client, 'future-client')
 
     def test_requested_defaults_for_boot_and_export_naming(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -298,8 +298,8 @@ class ConfigManagerEncodingTests(unittest.TestCase):
 
             manager = config_manager_module.ConfigManager()
 
-            self.assertTrue(manager.run_on_boot)
-            self.assertTrue(manager.desktop_integration)
+            self.assertTrue(manager.settings.run_on_boot)
+            self.assertTrue(manager.settings.desktop_integration)
             self.assertEqual(manager.export_naming, ['name', 'id'])
 
     def test_custom_fflags_are_risk_gated_disabled_and_persisted(self) -> None:
@@ -307,8 +307,8 @@ class ConfigManagerEncodingTests(unittest.TestCase):
             config_manager_module = self._load_manager_for(Path(tmp))
             manager = config_manager_module.ConfigManager()
 
-            self.assertFalse(manager.custom_fflags_enabled)
-            self.assertFalse(manager.custom_fflags_warning_accepted)
+            self.assertFalse(manager.settings.custom_fflags_enabled)
+            self.assertFalse(manager.state.custom_fflags_warning_accepted)
             self.assertEqual(manager.custom_fflags, {})
 
             manager.custom_fflags = {
@@ -316,14 +316,14 @@ class ConfigManagerEncodingTests(unittest.TestCase):
                 'FFlagExample': True,
                 'invalid': ['nested'],
             }
-            manager.custom_fflags_warning_accepted = True
-            manager.custom_fflags_enabled = True
+            manager.state.custom_fflags_warning_accepted = True
+            manager.settings.custom_fflags_enabled = True
             manager.flush_pending_custom_fflag_save()
 
             manager.save()
             reloaded = config_manager_module.ConfigManager()
-            self.assertTrue(reloaded.custom_fflags_enabled)
-            self.assertTrue(reloaded.custom_fflags_warning_accepted)
+            self.assertTrue(reloaded.settings.custom_fflags_enabled)
+            self.assertTrue(reloaded.state.custom_fflags_warning_accepted)
             self.assertEqual(
                 reloaded.custom_fflags,
                 {
@@ -758,16 +758,16 @@ class ConfigManagerEncodingTests(unittest.TestCase):
             config_manager_module = self._load_manager_for(Path(tmp))
 
             manager = config_manager_module.ConfigManager()
-            self.assertEqual(manager.macos_auth_source, '')
+            self.assertEqual(manager.settings.macos_auth_source, '')
 
-            manager.macos_auth_source = 'Chrome'
-            self.assertEqual(manager.macos_auth_source, 'Chrome')
+            manager.settings.macos_auth_source = 'Chrome'
+            self.assertEqual(manager.settings.macos_auth_source, 'Chrome')
 
-            manager.macos_auth_source = 'manual'
-            self.assertEqual(manager.macos_auth_source, 'manual')
+            manager.settings.macos_auth_source = 'manual'
+            self.assertEqual(manager.settings.macos_auth_source, 'manual')
 
-            manager.macos_auth_source = 'Internet Explorer'
-            self.assertEqual(manager.macos_auth_source, '')
+            manager.settings.macos_auth_source = 'Internet Explorer'
+            self.assertEqual(manager.settings.macos_auth_source, '')
 
 
 if __name__ == '__main__':

@@ -15,7 +15,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 from PySide6.QtWidgets import QApplication, QLabel, QSizePolicy
 
-from fleasion.config.settings import Settings
+from tests.config_fakes import config_with
 from fleasion.gui import modifications_tab
 from fleasion.gui.modifications_tab import (
     CustomFFlagEditor,
@@ -26,7 +26,6 @@ from fleasion.utils.linux import desktop as platform_linux
 from fleasion.utils.macos import desktop as platform_macos
 
 if TYPE_CHECKING:
-    from fleasion.config.manager import ConfigManager
     from fleasion.proxy.master import ProxyMaster
 
 
@@ -95,16 +94,13 @@ def test_prefetch_runs_only_when_enabled_and_respects_failure_backoff(
     qt_app: QApplication,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    config = cast(
-        'ConfigManager',
-        Settings(
+    config = config_with(
             custom_fflags={},
             custom_fflags_enabled=False,
             custom_fflag_keybinds={},
             custom_fflag_folder_keybinds={},
             custom_fflag_actions={},
-        ),
-    )
+        )
     proxy = cast(
         'ProxyMaster',
         SimpleNamespace(
@@ -144,7 +140,7 @@ def test_prefetch_runs_only_when_enabled_and_respects_failure_backoff(
     try:
         editor.prefetch_flag_catalog_if_needed()
         assert calls == []
-        config.custom_fflags_enabled = True
+        config.settings.custom_fflags_enabled = True
         editor.prefetch_flag_catalog_if_needed()
         assert calls == ['fetch']
         editor.prefetch_flag_catalog_if_needed()
@@ -242,9 +238,7 @@ def test_unprefixed_warning_updates_only_after_real_cached_types_exist(
         return catalog[0]
 
     monkeypatch.setattr(modifications_tab, 'known_typed_names', known)
-    config = cast(
-        'ConfigManager',
-        Settings(
+    config = config_with(
             custom_fflags={'Network': '8'},
             custom_fflags_enabled=False,
             custom_fflag_disabled=[],
@@ -253,8 +247,7 @@ def test_unprefixed_warning_updates_only_after_real_cached_types_exist(
             custom_fflag_keybinds={},
             custom_fflag_folder_keybinds={},
             custom_fflag_actions={},
-        ),
-    )
+        )
     proxy = cast(
         'ProxyMaster',
         SimpleNamespace(

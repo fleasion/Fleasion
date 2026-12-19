@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
 from fleasion.app.dialogs.startup import show_run_on_boot_failure
 from fleasion.app.roblox_launch import arm_windows_gdk_env_proxy_when_ready
 from fleasion.appearance import STYLES
+from fleasion.config.settings import MACOS_AUTH_SOURCES, one_of
 from fleasion.config.types import ProxyMode, UpstreamMode
 from fleasion.gui.appearance_controls import AccentSelector, ThemeSelector, choice_label
 from fleasion.gui.bindings import bind_check, bind_member, bind_value, follow, show_choice
@@ -298,7 +299,7 @@ class SettingsTab(QWidget):
         for name in STYLES:
             button = QRadioButton(choice_label(name))
             button.setObjectName(f'Appearance{name}')
-            button.setChecked(name == self._config.appearance_style)
+            button.setChecked(name == self._config.settings.appearance_style)
             button.toggled.connect(partial(self._on_appearance_choice, 'style', name))
             group.addButton(button)
             row.addWidget(button)
@@ -307,14 +308,16 @@ class SettingsTab(QWidget):
         rows.addWidget(QLabel(tr('settings.appearance.style')), 0, 0)
         rows.addLayout(row, 0, 1)
         self._theme_selector = ThemeSelector()
-        self._theme_selector.set_theme(self._config.color_mode)
+        self._theme_selector.set_theme(self._config.settings.color_mode)
         self._theme_selector.theme_changed.connect(partial(self._set_appearance, 'color_mode'))
         theme_label = QLabel(tr('settings.appearance.color_mode'))
         theme_label.setAlignment(Qt.AlignmentFlag.AlignTop)
         rows.addWidget(theme_label, 1, 0)
         rows.addWidget(self._theme_selector, 1, 1)
-        self._accent_selector = AccentSelector(custom_color=self._config.custom_accent_color)
-        self._accent_selector.set_accent(self._config.accent_color)
+        self._accent_selector = AccentSelector(
+            custom_color=self._config.settings.custom_accent_color
+        )
+        self._accent_selector.set_accent(self._config.settings.accent_color)
         self._accent_selector.accent_changed.connect(partial(self._set_appearance, 'accent'))
         accent_label = QLabel(tr('settings.appearance.accent'))
         accent_label.setAlignment(Qt.AlignmentFlag.AlignTop)
@@ -733,8 +736,8 @@ class SettingsTab(QWidget):
 
     def _on_language_changed(self, *_args: object) -> None:
         language = str(self._language_combo.currentData() or 'en')
-        self._config.language = language
-        if self._config.language != get_language():
+        self._config.settings.language = language
+        if self._config.settings.language != get_language():
             QMessageBox.information(
                 self,
                 tr('settings.language.restart_required_title'),
@@ -744,10 +747,10 @@ class SettingsTab(QWidget):
     def _refresh_appearance(self) -> None:
         for name, button in self._style_buttons.items():
             with QSignalBlocker(button):
-                button.setChecked(name == self._config.appearance_style)
-        self._theme_selector.set_theme(self._config.color_mode)
-        self._accent_selector.set_custom_color(self._config.custom_accent_color)
-        self._accent_selector.set_accent(self._config.accent_color)
+                button.setChecked(name == self._config.settings.appearance_style)
+        self._theme_selector.set_theme(self._config.settings.color_mode)
+        self._accent_selector.set_custom_color(self._config.settings.custom_accent_color)
+        self._accent_selector.set_accent(self._config.settings.accent_color)
 
     def _on_appearance_choice(self, key: str, value: str, checked: bool) -> None:
         if checked:
@@ -775,17 +778,19 @@ class SettingsTab(QWidget):
         if self._tray is not None:
             self._tray.set_proxy_features_enabled(checked)
         else:
-            self._config.proxy_features_enabled = checked
+            self._config.settings.proxy_features_enabled = checked
 
         # Turning the feature on can fail and leave the setting unchanged
         self._show_proxy_features()
 
     def _show_proxy_features(self) -> None:
         with QSignalBlocker(self._proxy_features_chk):
-            self._proxy_features_chk.setChecked(self._config.proxy_features_enabled)
+            self._proxy_features_chk.setChecked(self._config.settings.proxy_features_enabled)
 
     def _on_upstream_mode_changed(self, *_args: object) -> None:
-        self._config.upstream_transport_mode = cast('str', self._upstream_mode_combo.currentData())
+        self._config.settings.upstream_transport_mode = cast(
+            'UpstreamMode', self._upstream_mode_combo.currentData()
+        )
         self._sync_manual_proxy_credentials_timer()
 
     def _browse_rosemary_path(
@@ -822,9 +827,9 @@ class SettingsTab(QWidget):
             mod_manager.restore_all()
         setattr(self._settings, setting_name, path)
         platform_linux.set_rosemary_paths(
-            self._config.rosemary_app_path,
-            self._config.rosemary_binary_path,
-            self._config.rosemary_prefix_path,
+            self._config.settings.rosemary_app_path,
+            self._config.settings.rosemary_binary_path,
+            self._config.settings.rosemary_prefix_path,
         )
         if mod_manager is not None:
             mod_manager.refresh_roblox_dirs()
@@ -836,7 +841,7 @@ class SettingsTab(QWidget):
         if not sys.platform.startswith('linux'):
             return
         new_client = str(self._linux_client_combo.currentData() or 'auto')
-        if new_client == self._config.linux_client:
+        if new_client == self._config.settings.linux_client:
             return
 
         proxy_master = self._tray.proxy_master if self._tray else None
@@ -850,7 +855,7 @@ class SettingsTab(QWidget):
             # Restore the old client's files before changing the selection.
             mod_manager.restore_all()
 
-        self._config.linux_client = new_client
+        self._config.settings.linux_client = new_client
         platform_linux.set_linux_client_preference(new_client)
 
         if mod_manager is not None:
@@ -860,14 +865,14 @@ class SettingsTab(QWidget):
             proxy_master.start()
 
     def _on_proxy_mode_changed(self, *_args: object) -> None:
-        previous_mode = self._config.proxy_mode
-        new_mode = cast('str', self._proxy_mode_combo.currentData())
+        previous_mode = self._config.settings.proxy_mode
+        new_mode = cast('ProxyMode', self._proxy_mode_combo.currentData())
 
         if (
             new_mode == 'hosts'
             and previous_mode != 'hosts'
             and sys.platform == 'darwin'
-            and self._config.proxy_features_enabled
+            and self._config.settings.proxy_features_enabled
             and not _ensure_macos_hosts_helper(self)
         ):
             # Do not persist Hosts mode or enter the verified restart handoff
@@ -880,8 +885,8 @@ class SettingsTab(QWidget):
                 )
             return
 
-        self._config.proxy_mode = new_mode
-        if self._config.run_on_boot:
+        self._config.settings.proxy_mode = new_mode
+        if self._config.settings.run_on_boot:
             boot_ok, sync_error = _refresh_autostart_proxy_mode(new_mode)
             if sync_error is not None:
                 log_buffer.log('Autostart', f'Run on Boot mode refresh failed: {sync_error}')
@@ -908,7 +913,7 @@ class SettingsTab(QWidget):
             if (
                 lifecycle is not None
                 and monitor is not None
-                and self._config.proxy_features_enabled
+                and self._config.settings.proxy_features_enabled
                 and monitor.is_player_running()
             ):
                 if sys.platform.startswith('linux'):
@@ -921,7 +926,7 @@ class SettingsTab(QWidget):
             can_live_switch = bool(
                 proxy_master is not None and proxy_master.can_live_switch_to_hosts()
             )
-            if not self._config.proxy_features_enabled:
+            if not self._config.settings.proxy_features_enabled:
                 # There is no active route to swap. Persisting Hosts File mode
                 # is sufficient; enabling proxy features later owns any helper
                 # install/elevation that mode requires.
@@ -958,8 +963,8 @@ class SettingsTab(QWidget):
                 # Restore every persisted
                 # surface so the still-running process and launch integration
                 # continue to describe the Env Proxy that is actually active.
-                self._config.proxy_mode = previous_mode
-                if self._config.run_on_boot:
+                self._config.settings.proxy_mode = previous_mode
+                if self._config.settings.run_on_boot:
                     _, sync_error = _refresh_autostart_proxy_mode(previous_mode)
                     if sync_error is not None:
                         log_buffer.log(
@@ -1028,7 +1033,7 @@ class SettingsTab(QWidget):
     def _revert_manual_proxy_without_credentials(self) -> None:
         if self._selected_manual_proxy_has_credentials():
             return
-        self._config.upstream_transport_mode = UpstreamMode.AUTO
+        self._config.settings.upstream_transport_mode = UpstreamMode.AUTO
         proxy_master = self._tray.proxy_master if self._tray else None
         if proxy_master is not None and proxy_master.is_running:
 
@@ -1042,14 +1047,16 @@ class SettingsTab(QWidget):
         ok = sync_autostart(
             checked,
             CONFIG_DIR,
-            proxy_mode=self._config.proxy_mode,
+            proxy_mode=self._config.settings.proxy_mode,
         )
         if ok:
-            self._config.run_on_boot = checked
+            self._config.settings.run_on_boot = checked
         else:
             if sys.platform == 'win32':
-                if show_run_on_boot_failure(self, self._config.proxy_mode, enabled=checked):
-                    self._config.run_on_boot = checked
+                if show_run_on_boot_failure(
+                    self, self._config.settings.proxy_mode, enabled=checked
+                ):
+                    self._config.settings.run_on_boot = checked
                     return
             self._show_run_on_boot()
             QMessageBox.warning(
@@ -1060,20 +1067,20 @@ class SettingsTab(QWidget):
 
     def _show_run_on_boot(self) -> None:
         with QSignalBlocker(self._run_on_boot_chk):
-            self._run_on_boot_chk.setChecked(self._config.run_on_boot)
+            self._run_on_boot_chk.setChecked(self._config.settings.run_on_boot)
 
     def _show_desktop_integration(self) -> None:
         with QSignalBlocker(self._desktop_integration_chk):
-            self._desktop_integration_chk.setChecked(self._config.desktop_integration)
+            self._desktop_integration_chk.setChecked(self._config.settings.desktop_integration)
 
     def _on_desktop_integration_toggled(self, checked: bool) -> None:
         ok = sync_desktop_integration(checked)
         if ok:
-            self._config.desktop_integration = checked
-            if sys.platform.startswith('linux') and self._config.run_on_boot:
+            self._config.settings.desktop_integration = checked
+            if sys.platform.startswith('linux') and self._config.settings.run_on_boot:
                 enable_autostart = True
                 if not sync_autostart(
-                    enable_autostart, CONFIG_DIR, proxy_mode=self._config.proxy_mode
+                    enable_autostart, CONFIG_DIR, proxy_mode=self._config.settings.proxy_mode
                 ):
                     QMessageBox.warning(
                         self,
@@ -1091,7 +1098,9 @@ class SettingsTab(QWidget):
     def _on_macos_auth_source_changed(self, *_args: object) -> None:
         if sys.platform != 'darwin':
             return
-        self._config.macos_auth_source = cast('str', self._macos_auth_source_combo.currentData())
+        self._config.settings.macos_auth_source = one_of(
+            str(self._macos_auth_source_combo.currentData() or ''), MACOS_AUTH_SOURCES
+        )
         notify_auth_source_changed()
 
     def _on_import_manual_token(self) -> None:
@@ -1124,7 +1133,7 @@ class SettingsTab(QWidget):
                 tr('ui.gui.settings_tab.fleasion_could_not_store_the_roblox_token'),
             )
             return
-        self._config.macos_auth_source = 'manual'
+        self._config.settings.macos_auth_source = 'manual'
         notify_auth_source_changed()
         username = dlg.result_username or tr('settings.roblox_login.roblox_account_fallback')
         QMessageBox.information(

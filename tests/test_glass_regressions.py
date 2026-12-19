@@ -190,12 +190,12 @@ def test_settings_tab_follows_style_setting(
     app: QApplication,
     config: manager.ConfigManager,
 ) -> None:
-    config.appearance_style = 'Fusion'
+    config.settings.appearance_style = 'Fusion'
     tab = SettingsTab(config)
     try:
         for style in ('Glass', 'Fusion', 'Glass'):
-            config.appearance_style = style
-            assert tab._style_buttons[config.appearance_style].isChecked()  # pyright: ignore[reportPrivateUsage]
+            config.settings.appearance_style = style
+            assert tab._style_buttons[config.settings.appearance_style].isChecked()  # pyright: ignore[reportPrivateUsage]
     finally:
         tab.deleteLater()
         app.processEvents()

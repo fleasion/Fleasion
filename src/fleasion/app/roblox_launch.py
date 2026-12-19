@@ -108,8 +108,8 @@ def launch_roblox_uri_for_instance(tray: SystemTray, target: str) -> bool:
         stud_proxy_enabled = (
             selected is not None
             and selected.stud_managed
-            and config.proxy_mode is ProxyMode.ENV
-            and config.proxy_features_enabled
+            and config.settings.proxy_mode is ProxyMode.ENV
+            and config.settings.proxy_features_enabled
         )
         if stud_proxy_enabled and lifecycle is not None and is_roblox_running():
             proxy = tray.proxy_master
@@ -124,8 +124,8 @@ def launch_roblox_uri_for_instance(tray: SystemTray, target: str) -> bool:
     config = tray.config_manager
     if (
         sys.platform == 'darwin'
-        and config.proxy_mode is ProxyMode.ENV
-        and config.proxy_features_enabled
+        and config.settings.proxy_mode is ProxyMode.ENV
+        and config.settings.proxy_features_enabled
     ):
         monitor = tray.roblox_monitor
         lifecycle = monitor.env_lifecycle if monitor is not None else None

@@ -134,14 +134,6 @@ class _RandoTab(Protocol):
     def selected_launch_account_cookie(self) -> str | None: ...
 
 
-class SubplaceJoinerConfig(Protocol):
-    @property
-    def proxy_mode(self) -> str: ...
-
-    @property
-    def proxy_features_enabled(self) -> bool: ...
-
-
 class _ProxyMaster(Protocol):
     def roblox_env_proxy_url(self) -> str: ...
 
@@ -743,14 +735,12 @@ class SubplaceJoinerTab(QWidget):
         self,
         parent: QWidget | None = None,
         rando_tab: _RandoTab | None = None,
-        config_manager: SubplaceJoinerConfig | None = None,
         proxy_master: _ProxyMaster | None = None,
         *,
         defer_setup: bool = False,
     ) -> None:
         super().__init__(parent)
         self._rando_tab = rando_tab
-        self._config_manager = config_manager
         self._proxy_master = proxy_master
         self._qt_destroyed = False
         self.destroyed.connect(self._on_qt_destroyed)

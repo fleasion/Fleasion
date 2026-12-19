@@ -1295,7 +1295,7 @@ class PreJsonsDialog(QDialog):
     def _fetch_and_open(self, url: str) -> None:
         parent = self.parent()
         cfg = _parent_config_manager(parent)
-        if cfg is None or cfg.close_scraped_games_menu_on_open:
+        if cfg is None or cfg.settings.close_scraped_games_menu_on_open:
             self.close()
 
         # Local file path - read directly

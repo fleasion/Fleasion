@@ -120,7 +120,7 @@ def test_safety_requires_explicit_acknowledgment(
         QTest.keyClick(dialog, Qt.Key.Key_Return)
         assert dialog.isVisible()
         assert dialog.pages.currentWidget() is safety
-        assert not config.first_time_setup_complete
+        assert not config.state.first_time_setup_complete
 
         QTest.keyClick(check, Qt.Key.Key_Space)
         assert dialog.next_button.isEnabled()
@@ -156,7 +156,7 @@ def test_back_preserves_choices_and_allows_withdrawing_acknowledgment(
         assert not dialog.next_button.isEnabled()
         check.click()
         dialog.next_button.click()
-        assert dialog.preferences.boot.isChecked() != config.run_on_boot
+        assert dialog.preferences.boot.isChecked() != config.settings.run_on_boot
         dialog.next_button.click()
         assert dialog.result() == QDialog.DialogCode.Accepted
     finally:
@@ -189,7 +189,7 @@ def test_escape_steps_back_and_exits_only_from_the_first_page(
 def test_language_preview_mirrors_and_cancel_keeps_settings(
     app: QApplication, config: manager.ConfigManager, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    config.appearance_style = 'Fusion'
+    config.settings.appearance_style = 'Fusion'
     ThemeManager.follow(config)
 
     def cancel(dialog: FirstTimeSetupDialog) -> int:
@@ -199,7 +199,7 @@ def test_language_preview_mirrors_and_cancel_keeps_settings(
         assert dialog.isRightToLeft()
         assert dialog.languages.title.text() == 'اختيار اللغة'
         assert dialog.next_button.text() == localization.tr('onboarding.next')
-        assert config.language == 'en'
+        assert config.settings.language == 'en'
         dialog.next_button.click()
         assert localization.tr('replacer.rules.add_new') in dialog.guide.replace_asset.text()
         dialog.next_button.click()
@@ -216,8 +216,8 @@ def test_language_preview_mirrors_and_cancel_keeps_settings(
 
     monkeypatch.setattr(FirstTimeSetupDialog, 'exec', cancel)
     assert prompt_first_time_setup(app, config) is None
-    assert localization.get_language() == config.language == 'en'
-    assert not config.first_time_setup_complete
+    assert localization.get_language() == config.settings.language == 'en'
+    assert not config.state.first_time_setup_complete
 
 
 @pytest.mark.skipif(not sys.platform.startswith('linux'), reason='Linux client choice')
@@ -233,7 +233,7 @@ def test_linux_first_client_choice_preselects_saved_preference(
         LinuxClientInstallation(client, client.paths(home=tmp_path), tmp_path / 'flatpak')
         for client in (SOBER_CLIENT, ROSEMARY_CLIENT)
     )
-    config.linux_client = preference
+    config.settings.linux_client = preference
     monkeypatch.setattr(desktop, 'linux_client_installations', lambda: installed)
 
     def finish(dialog: FirstTimeSetupDialog) -> int:
@@ -254,19 +254,19 @@ def test_linux_first_client_choice_preselects_saved_preference(
     choices = prompt_first_time_setup(app, config)
     assert choices is not None
     assert choices == StartupOptions(False, True)
-    assert config.linux_client == 'sober'
-    assert config.language == 'ar'
+    assert config.settings.linux_client == 'sober'
+    assert config.settings.language == 'ar'
     assert app.layoutDirection() == Qt.LayoutDirection.RightToLeft
-    assert not config.first_time_setup_complete
+    assert not config.state.first_time_setup_complete
     sync_boot = Mock(return_value=True)
     sync_desktop = Mock(return_value=True)
     monkeypatch.setattr(autostart, 'sync_autostart', sync_boot)
     monkeypatch.setattr(shortcuts, 'sync_desktop_integration', sync_desktop)
     startup.complete_first_time_setup(config, choices)
     sync_boot.assert_called_once_with(
-        enabled=False, config_dir=startup.CONFIG_DIR, proxy_mode=config.proxy_mode
+        enabled=False, config_dir=startup.CONFIG_DIR, proxy_mode=config.settings.proxy_mode
     )
     sync_desktop.assert_called_once_with(enabled=True)
-    assert not config.run_on_boot
-    assert config.desktop_integration
-    assert config.first_time_setup_complete
+    assert not config.settings.run_on_boot
+    assert config.settings.desktop_integration
+    assert config.state.first_time_setup_complete

@@ -15,9 +15,9 @@ from PySide6.QtWidgets import QApplication
 
 from fleasion.gui import modifications_tab
 from fleasion.gui.modifications_tab import CustomFFlagEditor
+from tests.config_fakes import config_with
 
 if TYPE_CHECKING:
-    from fleasion.config.manager import ConfigManager
     from fleasion.proxy.master import ProxyMaster
 
 
@@ -31,7 +31,7 @@ def test_macos_flags_keep_status_column_without_keybindings(
     monkeypatch.setattr(modifications_tab.sys, 'platform', 'darwin')
     if virtual:
         monkeypatch.setattr(CustomFFlagEditor, '_VIRTUAL_THRESHOLD', 1)
-    config = SimpleNamespace(
+    config = config_with(
         custom_fflags={'DFFlagExampleA': 'True', 'DFFlagExampleB': 'False'},
         custom_fflags_enabled=True,
         custom_fflag_disabled=[],
@@ -42,7 +42,7 @@ def test_macos_flags_keep_status_column_without_keybindings(
         custom_fflag_actions={},
     )
     proxy = cast('ProxyMaster', SimpleNamespace(refresh_custom_fflag_interception=lambda: None))
-    editor = CustomFFlagEditor(cast('ConfigManager', config), proxy)
+    editor = CustomFFlagEditor(config, proxy)
     try:
         assert not editor._hotkeys_supported  # pyright: ignore[reportPrivateUsage]
         assert editor._table.columnCount() == 3  # pyright: ignore[reportPrivateUsage]

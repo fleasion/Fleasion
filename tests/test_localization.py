@@ -13,6 +13,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QWidget
 
+from tests.config_fakes import config_with
 from fleasion import localization
 from fleasion.config import manager as manager_module
 from fleasion.translations.ar import ARABIC
@@ -1033,12 +1034,9 @@ def test_settings_language_change_is_saved_but_active_language_waits_for_restart
     class FakeCombo:
         @staticmethod
         def currentData() -> str:
-            return 'future-language'
+            return 'de'
 
-    class FakeConfig:
-        language = 'en'
-
-    config = FakeConfig()
+    config = config_with(language='en')
 
     class FakeSettingsTab:
         _language_combo = FakeCombo()
@@ -1055,7 +1053,7 @@ def test_settings_language_change_is_saved_but_active_language_waits_for_restart
 
     _settings_language_change(settings_module, fake_tab)
 
-    assert config.language == 'future-language'
+    assert config.settings.language == 'de'
     assert localization.get_language() == 'en'
     assert notices == [
         (
@@ -1079,10 +1077,10 @@ def test_config_language_invalid_saved_value_falls_back_to_english(
     monkeypatch.setattr(manager_module, 'CONFIGS_FOLDER', configs_folder)
 
     manager = manager_module.ConfigManager()
-    assert manager.language == 'en'
+    assert manager.settings.language == 'en'
 
-    manager.language = 'also-invalid'
-    assert manager.language == 'en'
+    manager.settings.language = 'also-invalid'
+    assert manager.settings.language == 'en'
     assert json.loads(config_file.read_text(encoding='utf-8'))['language'] == 'en'
 
 

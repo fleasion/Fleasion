@@ -14,9 +14,10 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from fleasion.gui.modifications_tab import CustomFFlagEditor
+from tests.config_fakes import config_with
+from fleasion.config.manager import ConfigManager
 
 if TYPE_CHECKING:
-    from fleasion.config.manager import ConfigManager
     from fleasion.proxy.master import ProxyMaster
 
 
@@ -25,8 +26,8 @@ def _app() -> QApplication:
     return cast('QApplication', instance) if instance is not None else QApplication([])
 
 
-def _editor(flags: dict[str, str], *, folders: dict[str, list[str]] | None = None) -> tuple[CustomFFlagEditor, SimpleNamespace]:
-    config = SimpleNamespace(
+def _editor(flags: dict[str, str], *, folders: dict[str, list[str]] | None = None) -> tuple[CustomFFlagEditor, ConfigManager]:
+    config = config_with(
         custom_fflags=flags,
         custom_fflags_enabled=False,
         custom_fflag_disabled=[],
@@ -37,7 +38,7 @@ def _editor(flags: dict[str, str], *, folders: dict[str, list[str]] | None = Non
         custom_fflag_actions={},
     )
     proxy = cast('ProxyMaster', SimpleNamespace(refresh_custom_fflag_interception=lambda: None))
-    return CustomFFlagEditor(cast('ConfigManager', config), proxy), config
+    return CustomFFlagEditor(config, proxy), config
 
 
 def test_virtual_table_keeps_its_viewport_bounded_and_data_editable(

@@ -85,7 +85,7 @@ class ManagedRobloxLaunch(QObject):
                 tr('macos_rosemary.already_running', pid=session.process.pid),
             )
             return
-        if self._proxy_master is None and self._config_manager.proxy_features_enabled:
+        if self._proxy_master is None and self._config_manager.settings.proxy_features_enabled:
             QMessageBox.warning(
                 self._window,
                 tr('macos_rosemary.title'),
@@ -126,7 +126,7 @@ class ManagedRobloxLaunch(QObject):
     def _launch_in_worker(self) -> None:
         try:
             proxy_master = self._proxy_master
-            if proxy_master is None and self._config_manager.proxy_features_enabled:
+            if proxy_master is None and self._config_manager.settings.proxy_features_enabled:
                 msg = 'The Fleasion proxy is unavailable'
                 raise PinnedRuntimeError(msg)
             launch_managed(
@@ -183,7 +183,7 @@ class ManagedRobloxLaunch(QObject):
         self._pending_refresh = None
         refresh_gate = getattr(self._window, 'set_proxy_features_enabled', None)
         if callable(refresh_gate):
-            refresh_gate(self._config_manager.proxy_features_enabled)
+            refresh_gate(self._config_manager.settings.proxy_features_enabled)
         if success:
             log_buffer.log('Launcher', message)
         else:

@@ -436,7 +436,7 @@ class ProxyErrorInvoker(QObject):
 
 
 def manual_upstream_credentials_missing(config_manager: ConfigManager) -> bool:
-    mode = config_manager.upstream_transport_mode
+    mode = config_manager.settings.upstream_transport_mode
     if mode is UpstreamMode.HTTP_CONNECT:
         return not bool(
             config_manager.upstream_http_connect_username.strip()
@@ -454,7 +454,7 @@ def disable_proxy_features_after_start_failure(
     config_manager: ConfigManager, tray: SystemTray | None, reason: str
 ) -> None:
     """Handle proxy startup failure without silently mutating the saved setting."""
-    if not config_manager.proxy_features_enabled:
+    if not config_manager.settings.proxy_features_enabled:
         return
     if sys.platform.startswith('linux'):
         log_buffer.log(
@@ -474,4 +474,4 @@ def disable_proxy_features_after_start_failure(
     if tray is not None:
         tray.set_proxy_features_enabled(False)
     else:
-        config_manager.proxy_features_enabled = False
+        config_manager.settings.proxy_features_enabled = False

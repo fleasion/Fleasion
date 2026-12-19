@@ -36,7 +36,7 @@ from fleasion.utils import log_buffer
 from fleasion.utils.formats.json_types import JsonValue, as_json_object
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable
+    from collections.abc import Callable, Iterable, Sequence
 
     from fleasion.config.settings import ProfilePicture
     from fleasion.proxy.flow import ProxyFlow
@@ -67,7 +67,7 @@ class PfpEntry(TypedDict):
 
 class _SettingsSource(Protocol):
     @property
-    def profile_picture_entries(self) -> list[ProfilePicture]: ...
+    def profile_picture_entries(self) -> Sequence[ProfilePicture]: ...
 
 
 class _CookieJarWithSet(Protocol):

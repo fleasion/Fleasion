@@ -110,7 +110,7 @@ def test_startup_only_resets_after_explicit_selection(
 
     monkeypatch.setattr(core, 'prompt_reset_unreadable_settings', accept_reset)
     config = core._load_config_manager_with_reset_prompt(suppress_dashboard=False)  # pyright: ignore[reportPrivateUsage]
-    assert config.first_time_setup_complete is False
+    assert config.state.first_time_setup_complete is False
     assert json.loads(path.read_text(encoding='utf-8'))['enabled_configs'] == []
 
 

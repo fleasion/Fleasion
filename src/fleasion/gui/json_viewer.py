@@ -742,8 +742,9 @@ class JsonTreeViewer(QDialog):
 
     def _show_replacer_notification(self, title: str, message: str) -> None:
         """Show the replacer success popup unless it is disabled in settings."""
-        if self.config_manager is not None and not getattr(
-            self.config_manager, 'show_replacer_notifications', True
+        if (
+            self.config_manager is not None
+            and not self.config_manager.settings.show_replacer_notifications
         ):
             return
 
@@ -760,9 +761,7 @@ class JsonTreeViewer(QDialog):
         dialog.exec()
 
     def _maybe_close_after_replace(self) -> None:
-        if self.config_manager is None or getattr(
-            self.config_manager, 'close_viewer_on_replace', True
-        ):
+        if self.config_manager is None or self.config_manager.settings.close_viewer_on_replace:
             self.close()
 
     def _import_as_replace_ids(self) -> None:

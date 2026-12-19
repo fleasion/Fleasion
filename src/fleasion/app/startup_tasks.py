@@ -26,9 +26,11 @@ class StartupTasks(QObject):
 
     def __init__(self, config: ConfigManager, *, autostart: bool, parent: QObject) -> None:
         super().__init__(parent)
-        self._desktop = config.first_time_setup_complete and config.desktop_integration
-        self._autostart = config.first_time_setup_complete and autostart
-        self._proxy_mode = config.proxy_mode
+        self._desktop = (
+            config.state.first_time_setup_complete and config.settings.desktop_integration
+        )
+        self._autostart = config.state.first_time_setup_complete and autostart
+        self._proxy_mode = config.settings.proxy_mode
         self._thread: Thread | None = None
         self.missing_packages: list[str] = []
         self.desktop_failed = False

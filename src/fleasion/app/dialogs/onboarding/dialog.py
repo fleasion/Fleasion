@@ -83,7 +83,7 @@ class FirstTimeSetupDialog(QDialog):
         self.setWindowTitle(APP_NAME)
 
         # Pages, in the order the user sees them
-        self.languages = LanguagePage(config.language)
+        self.languages = LanguagePage(config.settings.language)
         self.guide = GuidePage()
         self.safety = SafetyPage()
         self.preferences = PreferencesPage(config)
@@ -245,13 +245,13 @@ def prompt_first_time_setup(app: QApplication, config: ConfigManager) -> Startup
     try:
         if dialog.exec() != QDialog.DialogCode.Accepted:
             # Drop the previewed language
-            set_language(config.language)
+            set_language(config.settings.language)
             return None
 
-        config.language = get_language()
+        config.settings.language = get_language()
         apply_language_direction(app)
         if (client := dialog.preferences.linux_client()) is not None:
-            config.linux_client = client
+            config.settings.linux_client = client
         return dialog.preferences.options()
     finally:
         dialog.deleteLater()

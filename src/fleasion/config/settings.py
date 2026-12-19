@@ -10,6 +10,7 @@ invalid, so one damaged entry never resets the rest of the file.
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Annotated, Any, Final, Literal
 
 from psygnal import EventedModel
@@ -42,10 +43,12 @@ from fleasion.appearance import (
 )
 from fleasion.utils.formats.json_types import JsonObject, as_object_dict
 from fleasion.utils.linux.client_keys import LinuxClientKey
+from fleasion.utils.macos.rosemary import gate as macos_rosemary_gate
 lazy from fleasion.localization import normalize_language
 lazy from fleasion.utils.linux import client_registry as linux_clients
 
 from . import fflags
+from .gating import proxy_supported
 from .types import ProxyMode, UpstreamMode
 
 if TYPE_CHECKING:
@@ -79,11 +82,31 @@ Count = Annotated[int, _between(0)]
 Host = Annotated[str, StringConstraints(strip_whitespace=True)]
 """A host name without surrounding whitespace."""
 
-Names = list[OnErrorOmit[str]]
+# Collections are read-only to the type checker and stored as fresh lists and
+# dicts. A change is made by assigning a new value, which is validated, announced
+# and saved; changing one in place would do none of that
+
+AsList = AfterValidator(list)
+"""Store a sequence as a list, whatever kind was assigned."""
+
+AsDict = AfterValidator(dict)
+"""Store a mapping as a dict, whatever kind was assigned."""
+
+Names = Annotated[Sequence[OnErrorOmit[str]], AsList]
 """Strings, skipping anything that isn't one."""
 
-Widths = dict[str, OnErrorOmit[Annotated[StrictInt, Field(gt=0)]]]
+Widths = Annotated[Mapping[str, OnErrorOmit[Annotated[StrictInt, Field(gt=0)]]], AsDict]
 """Positive column widths by column key, skipping anything that isn't one."""
+
+
+def _gated_proxy(enabled: bool) -> bool:
+    """Proxy features stay off on builds that can't run the proxy."""
+    return enabled and proxy_supported()
+
+
+def _gated_rosemary(enabled: bool) -> bool:
+    """Managed Rosemary stays off on builds that don't ship it."""
+    return enabled and macos_rosemary_gate.MACOS_ROSEMARY_AVAILABLE
 
 
 def _language(value: object) -> str:
@@ -251,7 +274,10 @@ class Settings(Section):
     multi_instance_launching: bool = False
 
     # Proxy
-    proxy_features_enabled: bool = True
+    # Validated even as the default, so builds that can't run the proxy start with it off
+    proxy_features_enabled: Annotated[bool, AfterValidator(_gated_proxy)] = Field(
+        default=True, validate_default=True
+    )
     proxy_mode: Annotated[ProxyMode, BeforeValidator(_lowercase)] = ProxyMode.ENV
     upstream_transport_mode: Annotated[UpstreamMode, BeforeValidator(_lowercase)] = (
         UpstreamMode.AUTO
@@ -262,7 +288,9 @@ class Settings(Section):
     vpn_compat_max_assetdelivery_connections: Annotated[int, _between(1, 128)] = 16
     vpn_compat_max_cdn_connections: Annotated[int, _between(1, 256)] = 32
     proxy_traffic_preserve: bool = False
-    auto_replace_rules: list[OnErrorOmit[dict[str, str | bool]]] = []
+    auto_replace_rules: Annotated[
+        Sequence[OnErrorOmit[Annotated[Mapping[str, str | bool], AsDict]]], AsList
+    ] = []
 
     # Roblox files
     strip_textures: bool = False
@@ -276,24 +304,28 @@ class Settings(Section):
     rosemary_prefix_path: str = ''
     macos_auth_source: MacOSAuthSource = ''
     # Left out of the file until it's turned on, so dormant builds add no key
-    macos_rosemary_enabled: bool = Field(default=False, exclude_if=lambda enabled: not enabled)
+    macos_rosemary_enabled: Annotated[bool, AfterValidator(_gated_rosemary)] = Field(
+        default=False, exclude_if=lambda enabled: not enabled
+    )
 
     # FastFlags
     custom_fflags_enabled: bool = False
-    custom_fflags: Annotated[dict[str, str], BeforeValidator(fflags.custom_fflags)] = {}
-    custom_fflag_disabled: Annotated[list[str], BeforeValidator(fflags.flag_names)] = []
+    custom_fflags: Annotated[Mapping[str, str], BeforeValidator(fflags.custom_fflags), AsDict] = {}
+    custom_fflag_disabled: Annotated[Sequence[str], BeforeValidator(fflags.flag_names), AsList] = []
     custom_fflag_folders: Annotated[
-        dict[str, list[str]], BeforeValidator(fflags.fflag_folders)
+        Mapping[str, Sequence[str]], BeforeValidator(fflags.fflag_folders), AsDict
     ] = {}
-    custom_fflag_disabled_folders: Annotated[list[str], BeforeValidator(fflags.flag_names)] = []
+    custom_fflag_disabled_folders: Annotated[
+        Sequence[str], BeforeValidator(fflags.flag_names), AsList
+    ] = []
     custom_fflag_keybinds: Annotated[
-        dict[str, fflags.Binding], BeforeValidator(fflags.keybinds)
+        Mapping[str, fflags.Binding], BeforeValidator(fflags.keybinds), AsDict
     ] = {}
     custom_fflag_folder_keybinds: Annotated[
-        dict[str, fflags.Binding], BeforeValidator(fflags.keybinds)
+        Mapping[str, fflags.Binding], BeforeValidator(fflags.keybinds), AsDict
     ] = {}
     custom_fflag_actions: Annotated[
-        dict[str, JsonObject], BeforeValidator(fflags.fflag_actions)
+        Mapping[str, JsonObject], BeforeValidator(fflags.fflag_actions), AsDict
     ] = {}
 
     # Dashboard
@@ -307,7 +339,7 @@ class Settings(Section):
     scraper_blacklist: Names = []
     subplace_blacklist: Names = []
     subplace_blacklist_mode: Literal['block', 'stall'] = 'block'
-    profile_picture_entries: list[OnErrorOmit[ProfilePicture]] = []
+    profile_picture_entries: Annotated[Sequence[OnErrorOmit[ProfilePicture]], AsList] = []
     username_spoofer: SpooferChoices = SpooferChoices()
 
     # Configs
@@ -345,6 +377,10 @@ class Settings(Section):
 #
 
 
+type ColumnTable = Literal['replacer', 'scraper', 'proxy_traffic', 'auto_replace_rules']
+"""A table whose column widths are remembered."""
+
+
 class Layout(Section):
     """How windows and tables were last arranged."""
 
@@ -353,7 +389,7 @@ class Layout(Section):
     scraper_column_widths: Widths = {}
     proxy_traffic_column_widths: Widths = {}
     auto_replace_rules_column_widths: Widths = {}
-    scraper_column_visibility: dict[str, OnErrorOmit[bool]] = {
+    scraper_column_visibility: Annotated[Mapping[str, OnErrorOmit[bool]], AsDict] = {
         'hash_name': True,
         'creator': False,
         'asset_id': True,
@@ -364,6 +400,29 @@ class Layout(Section):
     }
     scraper_search_columns: Names = []
     fflag_browser_source: Literal['public', 'client'] = 'public'
+
+    def column_widths(self, table: ColumnTable) -> Mapping[str, int]:
+        """Saved widths of a table's columns, by column key."""
+        match table:
+            case 'replacer':
+                return self.replacer_column_widths
+            case 'scraper':
+                return self.scraper_column_widths
+            case 'proxy_traffic':
+                return self.proxy_traffic_column_widths
+            case 'auto_replace_rules':
+                return self.auto_replace_rules_column_widths
+
+    def set_column_widths(self, table: ColumnTable, widths: Mapping[str, int]) -> None:
+        match table:
+            case 'replacer':
+                self.replacer_column_widths = widths
+            case 'scraper':
+                self.scraper_column_widths = widths
+            case 'proxy_traffic':
+                self.proxy_traffic_column_widths = widths
+            case 'auto_replace_rules':
+                self.auto_replace_rules_column_widths = widths
 
 
 class AppState(Section):

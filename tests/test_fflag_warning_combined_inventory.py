@@ -18,6 +18,7 @@ from PySide6.QtCore import QEvent
 from PySide6.QtGui import QHelpEvent
 from PySide6.QtWidgets import QApplication, QStyleOptionViewItem
 
+from tests.config_fakes import config_with
 from fleasion.config.settings import Settings
 from fleasion.gui import modifications_tab
 from fleasion.gui.modifications_tab import CustomFFlagEditor, CustomFFlagNameDelegate
@@ -37,7 +38,6 @@ from fleasion.utils.roblox.fflag_resolution import (
 )
 
 if TYPE_CHECKING:
-    from fleasion.config.manager import ConfigManager
     from fleasion.proxy.master import ProxyMaster
 
 
@@ -139,9 +139,7 @@ def test_warning_white_for_ambiguous_or_untyped_orange_only_for_missing(
     app = QApplication.instance()
     if not isinstance(app, QApplication):
         app = QApplication([])
-    config = cast(
-        'ConfigManager',
-        Settings(
+    config = config_with(
             custom_fflags={
                 'ExtraFloorRaycastDistanceHipHeightPercent': '1000000',
                 'Shared': '9',
@@ -151,8 +149,7 @@ def test_warning_white_for_ambiguous_or_untyped_orange_only_for_missing(
                 'FIntOnlyPublic': '1',
             },
             custom_fflags_enabled=False,
-        ),
-    )
+        )
     proxy = cast(
         'ProxyMaster',
         SimpleNamespace(
@@ -215,17 +212,14 @@ def test_missing_warning_is_hidden_only_on_windows(
     app = QApplication.instance()
     if not isinstance(app, QApplication):
         app = QApplication([])
-    config = cast(
-        'ConfigManager',
-        Settings(
+    config = config_with(
             custom_fflags={
                 'DoesNotExistAnywhere': '7',
                 'Shared': '9',
                 'UntypedInBinary': '8',
             },
             custom_fflags_enabled=False,
-        ),
-    )
+        )
     proxy = cast(
         'ProxyMaster',
         SimpleNamespace(refresh_custom_fflag_interception=lambda: None),

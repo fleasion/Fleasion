@@ -55,12 +55,12 @@ class GlassState:
         if self._config is None:
             return
 
-        self.settings = GlassSettings(accent=self._config.accent_color)
+        self.settings = GlassSettings(accent=self._config.settings.accent_color)
 
     def set_accent(self, name: str) -> None:
         self.settings.accent = name
         if self._config is not None:
-            self._config.accent_color = name
+            self._config.settings.accent_color = name
 
 
 state = GlassState()

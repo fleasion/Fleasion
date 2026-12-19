@@ -30,7 +30,7 @@ from .export_formats import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable, Mapping, Sequence
     from pathlib import Path
 
     from .types import AssetEntry, CacheIndex, CacheStats
@@ -46,7 +46,7 @@ def _export_boundary[T](action: Callable[[], T], *, category: str, message: str,
 
 class _ExportConfig(Protocol):
     @property
-    def export_naming(self) -> list[str]: ...
+    def export_naming(self) -> Sequence[str]: ...
 
 
 class _CacheScraper(Protocol):

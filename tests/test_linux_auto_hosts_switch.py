@@ -23,6 +23,7 @@ from fleasion.proxy.system import host_os
 from fleasion.utils.linux.launch.sober_replay import SoberLaunchSnapshot
 from fleasion.config.types import ProxyMode
 from fleasion.utils.linux.client_keys import LinuxClientKey
+from tests.config_fakes import config_with
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -162,7 +163,7 @@ def _monitor(monkeypatch: pytest.MonkeyPatch, proxy: object) -> roblox_monitor.R
     monkeypatch.setattr(roblox_monitor, 'running_sober_launchers', lambda: ())
     monkeypatch.setattr(roblox_monitor, 'running_sober_players', lambda: ())
     monkeypatch.setattr(roblox_monitor, 'flatpak_community_scopes', lambda _installed: frozenset())
-    config = SimpleNamespace(
+    config = config_with(
         linux_client='auto', proxy_mode=ProxyMode.HOSTS, proxy_features_enabled=True
     )
     return roblox_monitor.RobloxExitMonitor(config, proxy_master=proxy)  # type: ignore[arg-type]
