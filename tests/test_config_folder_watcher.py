@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 class _TestConfigManager(manager_module.ConfigManager):
     @property
     def replacements_cache_populated(self) -> bool:
-        return self._all_replacements_cache is not None
+        return self._profiles._compiled is not None  # pyright: ignore[reportPrivateUsage]
 
 
 class _TestConfigFolderWatcher(ConfigFolderWatcher):

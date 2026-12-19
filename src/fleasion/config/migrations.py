@@ -62,10 +62,17 @@ def _v3_rerun_onboarding(settings: JsonObject) -> None:
     settings['first_time_setup_complete'] = False
 
 
+def _v4_drop_runtime_and_retired_keys(settings: JsonObject) -> None:
+    """Drop debug flags that older builds saved by mistake, and retired settings."""
+    for key in ('_runtime_proxy_debug', '_runtime_proxy_debug_mode', 'auto_convert_anim_rig'):
+        settings.pop(key, None)
+
+
 MIGRATIONS: Final[tuple[Migration, ...]] = (
     _v1_enable_the_active_config,
     _v2_split_the_combined_theme,
     _v3_rerun_onboarding,
+    _v4_drop_runtime_and_retired_keys,
 )
 """Every migration in order; ``MIGRATIONS[n]`` upgrades a file from version ``n``."""
 

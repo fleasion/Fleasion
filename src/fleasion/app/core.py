@@ -422,10 +422,8 @@ def run_application() -> None:
 
         run_in_thread(_clear_legacy_macos_proxy_hosts)()
 
-    config_manager.settings['_runtime_proxy_debug'] = bool(args.proxy_debug)
-    config_manager.settings['_runtime_proxy_debug_mode'] = (
-        args.proxy_debug_mode or ProxyDebugMode.FULL
-    )
+    config_manager.proxy_debug = bool(args.proxy_debug)
+    config_manager.proxy_debug_mode = args.proxy_debug_mode or ProxyDebugMode.FULL
 
     # Gate non-admin launches before opening the usable GUI. Some Windows setups
     # show UAC as a taskbar item instead of foregrounding it, so startup must
@@ -956,7 +954,7 @@ def run_application() -> None:
     elif (
         sys.platform == 'darwin'
         and not suppress_dashboard
-        and not config_manager.settings.get('macos_rosemary_notice_shown', False)
+        and not config_manager.macos_rosemary_notice_shown
     ):
 
         def _show_macos_rosemary_notice() -> None:

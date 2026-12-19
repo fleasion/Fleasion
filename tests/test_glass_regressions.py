@@ -191,11 +191,11 @@ def test_tray_theme_refresh_updates_glass_controls(
     app: QApplication,
     config: manager.ConfigManager,
 ) -> None:
-    config.theme = 'Light'
+    config.appearance_style = 'Fusion'
     tab = SettingsTab(config)
     try:
-        for theme in ('Glass', 'Light', 'Glass'):
-            config.theme = theme
+        for style in ('Glass', 'Fusion', 'Glass'):
+            config.appearance_style = style
             tab.refresh_from_config()
             assert tab._style_buttons[config.appearance_style].isChecked()  # pyright: ignore[reportPrivateUsage]
     finally:

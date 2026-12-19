@@ -65,14 +65,11 @@ def test_auto_replace_rules_drop_invalid_config_entries() -> None:
         master,
         'config_manager',
         SimpleNamespace(
-            settings={
-                'auto_replace_rules': [
-                    {'enabled': True, 'type': 'Plain text', 'match': 'old', 'replacement': 'new'},
-                    {'enabled': 'yes', 'match': 'invalid boolean'},
-                    {'match': 3},
-                    'not an object',
-                ]
-            }
+            auto_replace_rules=[
+                {'enabled': True, 'type': 'Plain text', 'match': 'old', 'replacement': 'new'},
+                {'enabled': 'yes', 'match': 'invalid boolean'},
+                {'match': 3},
+            ]
         ),
     )
 

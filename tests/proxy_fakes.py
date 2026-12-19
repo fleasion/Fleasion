@@ -5,7 +5,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
-from fleasion.config.types import ProxyMode, UpstreamMode
+from fleasion.config.types import ProxyDebugMode, ProxyMode, UpstreamMode
 from fleasion.proxy.runtime.linux_client import LinuxClientSession
 from fleasion.utils.linux.client_keys import LinuxClientKey
 
@@ -89,6 +89,9 @@ def fake_config(**overrides: object) -> SimpleNamespace:
         'upstream_socks5_password': '',
         'vpn_compat_max_assetdelivery_connections': 0,
         'vpn_compat_max_cdn_connections': 0,
+        'proxy_debug': False,
+        'proxy_debug_mode': ProxyDebugMode.FULL,
+        'auto_replace_rules': [],
     }
     settings.update(overrides)
 

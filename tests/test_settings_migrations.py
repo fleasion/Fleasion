@@ -115,3 +115,15 @@ def test_the_active_config_becomes_the_enabled_list() -> None:
 def test_migration_names_match_their_version() -> None:
     for version, migration in enumerate(migrations.MIGRATIONS, start=1):
         assert migration.__name__.startswith(f'_v{version}_'), migration.__name__
+
+
+def test_leaked_debug_flags_and_retired_settings_are_dropped() -> None:
+    settings: JsonObject = {
+        VERSION_KEY: 3,
+        '_runtime_proxy_debug': True,
+        '_runtime_proxy_debug_mode': 'c',
+        'auto_convert_anim_rig': False,
+        'language': 'fr',
+    }
+    assert migrations.migrate(settings)
+    assert settings == {VERSION_KEY: SETTINGS_VERSION, 'language': 'fr'}

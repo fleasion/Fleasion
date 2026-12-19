@@ -76,10 +76,6 @@ from PySide6.QtWidgets import (
 )
 
 from fleasion.appearance import ACCENT_KEYS, COLOR_MODES, STYLES
-from fleasion.config.manager import (
-    local_replacement_path_for_storage,
-    resolve_local_replacement_path,
-)
 from fleasion.config.replacement_filters import ReplacementFilter, describe as describe_filters
 from fleasion.config.rules import is_group_rule, is_profile_rule, is_rule_entry as _is_rule_entry
 from fleasion.config.types import ProxyMode
@@ -1200,15 +1196,6 @@ class ReplacerConfigWindow(QDialog):
         commands.extend(Command(title, kind_action, run) for title, run in actions)
         return commands
 
-    def _apply_theme(self, theme_name: str) -> None:
-        if self._system_tray is not None:
-            # Goes through the tray so its theme checkmarks stay in sync
-            self._system_tray.set_theme(theme_name)
-        else:
-            self.config_manager.theme = theme_name
-            ThemeManager.apply_from_config(self.config_manager)
-            self.refresh_settings_tab()
-
     def _proxy_required(self, widget: QWidget) -> ProxyGate:
         gate = ProxyGate(widget, parent=self.tab_widget)
         self._proxy_gates.append(gate)
@@ -1456,16 +1443,8 @@ class ReplacerConfigWindow(QDialog):
         parent_layout.addWidget(self.tree)
 
     def _load_replacer_column_widths(self) -> dict[str, int]:
-        saved = self.config_manager.settings.get('replacer_column_widths')
-        if not isinstance(saved, dict):
-            return {}
-        return {
-            key: width
-            for key in _REPLACER_COLUMN_KEYS[:-1]
-            if isinstance(width := saved.get(key), int)
-            and not isinstance(width, bool)
-            and width > 0
-        }
+        saved = self.config_manager.column_widths('replacer')
+        return {key: saved[key] for key in _REPLACER_COLUMN_KEYS[:-1] if key in saved}
 
     def _on_replacer_column_resized(self, index: int, _old_size: int, new_size: int) -> None:
         if not 0 <= index < len(_REPLACER_COLUMN_KEYS) - 1:
@@ -1476,8 +1455,7 @@ class ReplacerConfigWindow(QDialog):
         if self._replacer_column_widths.get(key) == new_size:
             return
         self._replacer_column_widths[key] = new_size
-        self.config_manager.settings['replacer_column_widths'] = dict(self._replacer_column_widths)
-        self.config_manager.save()
+        self.config_manager.set_column_widths('replacer', self._replacer_column_widths)
 
     def _create_edit_section(self, parent_layout: QVBoxLayout) -> None:
         """Create the add/edit profile section."""
@@ -2167,7 +2145,7 @@ class ReplacerConfigWindow(QDialog):
         current_val = self.replacement_entry.text().strip(' \t"\'')
         initial_dir = ''
         if current_val:
-            path = resolve_local_replacement_path(current_val)
+            path = self.config_manager.resolve_local_path(current_val)
             if path.parent.exists():
                 initial_dir = str(path.parent)
 
@@ -2178,11 +2156,11 @@ class ReplacerConfigWindow(QDialog):
             tr('ui.gui.replacer_config.all_files'),
         )
         if file_path:
-            self.replacement_entry.setText(local_replacement_path_for_storage(file_path))
+            self.replacement_entry.setText(self.config_manager.portable_local_path(file_path))
 
     def _store_dropped_replacement_path(self, file_path: str) -> None:
         """Make dropped Configs assets portable while preserving external paths."""
-        self.replacement_entry.setText(local_replacement_path_for_storage(file_path))
+        self.replacement_entry.setText(self.config_manager.portable_local_path(file_path))
 
     def _config_action(self, action: str) -> None:
         """Handle config management actions."""
@@ -2751,7 +2729,7 @@ class ReplacerConfigWindow(QDialog):
         line_edit.setToolTip(_replacement_path_tooltip())
 
         def _store_dropped_path(file_path: str) -> None:
-            line_edit.setText(local_replacement_path_for_storage(file_path))
+            line_edit.setText(self.config_manager.portable_local_path(file_path))
 
         line_edit.fileDropped.connect(_store_dropped_path)
         layout.addWidget(line_edit)
@@ -2766,7 +2744,7 @@ class ReplacerConfigWindow(QDialog):
             current_val = line_edit.text().strip(' \t"\'')
             initial_dir = ''
             if current_val:
-                path = resolve_local_replacement_path(current_val)
+                path = self.config_manager.resolve_local_path(current_val)
                 if path.parent.exists():
                     initial_dir = str(path.parent)
 
@@ -2777,7 +2755,7 @@ class ReplacerConfigWindow(QDialog):
                 tr('ui.gui.replacer_config.all_files'),
             )
             if path:
-                line_edit.setText(local_replacement_path_for_storage(path))
+                line_edit.setText(self.config_manager.portable_local_path(path))
                 dialog.accept()
 
         browse_btn.clicked.connect(_on_browse)
@@ -2816,7 +2794,7 @@ class ReplacerConfigWindow(QDialog):
         if (
             new_mode == 'local'
             and 'local_path' in extra
-            and not resolve_local_replacement_path(extra['local_path']).is_file()
+            and not self.config_manager.resolve_local_path(extra['local_path']).is_file()
         ):
             QMessageBox.critical(
                 self,
@@ -3134,7 +3112,7 @@ class ReplacerConfigWindow(QDialog):
             rule['cdn_url'] = cdn_url
         elif mode == 'local':
             local_path = extra.get('local_path', '')
-            if not resolve_local_replacement_path(local_path).is_file():
+            if not self.config_manager.resolve_local_path(local_path).is_file():
                 QMessageBox.critical(
                     self,
                     tr('ui.gui.replacer_config.error'),

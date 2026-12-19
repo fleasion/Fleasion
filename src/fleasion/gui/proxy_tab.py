@@ -50,12 +50,14 @@ from .rules_dialog_ui import UiDialog as UiRulesDialog
 lazy from . import delete_cache
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+    from fleasion.config.manager import ColumnTable
     from fleasion.proxy.inspection.traffic import TrafficInspector
     from fleasion.proxy.types import (
         AutoReplaceRule as _AutoReplaceRule,
         ProxyRequestLogEntry as _TrafficEntry,
     )
-    from fleasion.utils.formats.json_types import JsonValue
 
 type _ShortcutHandler = Callable[[], object]
 type _PendingResponseKey = tuple[int, Direction]
@@ -64,9 +66,13 @@ type _CompletedResponseKey = tuple[int, bytes | bytearray | None]
 
 class ProxyTrafficConfig(Protocol):
     @property
-    def settings(self) -> dict[str, JsonValue]: ...
+    def proxy_traffic_preserve(self) -> bool: ...
+    @proxy_traffic_preserve.setter
+    def proxy_traffic_preserve(self, value: bool) -> None: ...
 
-    def save(self) -> None: ...
+    def column_widths(self, table: ColumnTable) -> dict[str, int]: ...
+
+    def set_column_widths(self, table: ColumnTable, widths: Mapping[str, int]) -> None: ...
 
 
 def _load_imported_rule_objects(file_path: str) -> list[dict[str, object]]:
@@ -333,7 +339,7 @@ def _set_text_preserving_scroll(text_edit: QTextEdit, text: str) -> None:
 class _TableColumnResizer(QObject):
     """Makes every column of a QTableWidget Interactive-resizable except the
     last one, which has no drag handle and always fills whatever's left -
-    and persists the resizable widths to config_manager.settings[settings_key].
+    and saves the resizable widths as the config's widths for ``table``.
 
     The last column deliberately doesn't use Qt's own Stretch resize mode:
     that doesn't reliably shrink back down once the other columns already
@@ -347,13 +353,13 @@ class _TableColumnResizer(QObject):
         table: QTableWidget,
         headers: tuple[str, ...],
         config_manager: ProxyTrafficConfig | None,
-        settings_key: str,
+        settings_table: ColumnTable,
     ) -> None:
         super().__init__(table)
         self._table = table
         self._headers = headers
         self._config = config_manager
-        self._settings_key = settings_key
+        self._settings_table: ColumnTable = settings_table
         self._last_col = len(headers) - 1
         self._resizing = False
 
@@ -378,14 +384,12 @@ class _TableColumnResizer(QObject):
     def _load_widths(self) -> dict[str, int]:
         if self._config is None:
             return {}
-        saved = cast('dict[str, object]', self._config.settings.get(self._settings_key, {}))
-        return {k: int(v) for k, v in saved.items() if isinstance(v, (int, float)) and v > 0}
+        return self._config.column_widths(self._settings_table)
 
     def _save_widths(self, widths: dict[str, int]) -> None:
         if self._config is None:
             return
-        self._config.settings[self._settings_key] = dict(widths)
-        self._config.save()
+        self._config.set_column_widths(self._settings_table, widths)
 
     def _recompute_last(self) -> None:
         table = self._table
@@ -464,7 +468,7 @@ class AutoReplaceRulesDialog(QDialog):
             self.ui.rulesTable,
             _RULES_TABLE_COLUMN_KEYS,
             self._config,
-            'auto_replace_rules_column_widths',
+            'auto_replace_rules',
         )
 
         self._rules: list[_AutoReplaceRule] = (
@@ -708,7 +712,7 @@ class ProxyTrafficTab(QWidget):
             self.ui.trafficTable,
             _TABLE_COLUMN_KEYS,
             self._config,
-            'proxy_traffic_column_widths',
+            'proxy_traffic',
         )
 
         self.ui.filterEdit.textChanged.connect(self._apply_filter)
@@ -811,11 +815,7 @@ class ProxyTrafficTab(QWidget):
         # Set the checkbox and load any previously-saved rows BEFORE wiring
         # the toggled signal, so restoring the saved state doesn't get
         # mistaken for the user flipping it (which would re-save/clear it).
-        preserve_enabled = (
-            bool(self._config.settings.get('proxy_traffic_preserve', False))
-            if self._config is not None
-            else False
-        )
+        preserve_enabled = self._config is not None and self._config.proxy_traffic_preserve
         self._preserve_enabled = preserve_enabled
         self._preserved_traffic = _load_preserved_traffic() if preserve_enabled else []
         # Preserved rows use negative synthetic ids (-N..-1) so they can
@@ -1275,8 +1275,7 @@ class ProxyTrafficTab(QWidget):
         """Unlike enableCheckBox, this setting DOES persist across launches."""
         self._preserve_enabled = checked
         if self._config is not None:
-            self._config.settings['proxy_traffic_preserve'] = checked
-            self._config.save()
+            self._config.proxy_traffic_preserve = checked
         if checked:
             self._maybe_save_preserved_traffic(force=True)
         else:

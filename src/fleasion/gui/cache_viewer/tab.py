@@ -82,7 +82,6 @@ from fleasion.cache.workers import (
 from fleasion.gui.page_margins import PageMargins
 from fleasion.localization import tr, tr_count
 from fleasion.utils import format_count, log_buffer, open_folder
-from fleasion.utils.formats.json_types import JsonValue
 from fleasion.utils.qt.clipboard import copy_file
 from fleasion.utils.qt.gui_work import GuiWork
 from fleasion.utils.roblox.asset_types import AssetType
@@ -112,7 +111,7 @@ from .dialogs import BlacklistDialog, LoadAssetsDialog
 from .export_prompts import Exporter
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Generator, Sequence
+    from collections.abc import Generator, Sequence
 
     from libfleasion.rbx import Document
 
@@ -303,10 +302,8 @@ class CacheViewerTab(QWidget):
         defaults = self._default_col_visibility()
         if self.config_manager is None:
             return defaults
-        saved = cast(
-            'dict[str, object]', self.config_manager.settings.get('scraper_column_visibility', {})
-        )
-        merged = {**defaults, **{k: bool(v) for k, v in saved.items() if k in defaults}}
+        saved = self.config_manager.scraper_column_visibility
+        merged = {**defaults, **{key: shown for key, shown in saved.items() if key in defaults}}
         # Validate: at least one visible
         if not any(merged.values()):
             # All off - fall back to Hash/Name only (per spec)
@@ -320,14 +317,8 @@ class CacheViewerTab(QWidget):
         defaults: dict[str, int | None] = {column.key: None for column in DATA_COLUMNS}
         if self.config_manager is None:
             return defaults
-        saved = cast(
-            'dict[str, object]', self.config_manager.settings.get('scraper_column_widths', {})
-        )
-        merged: dict[str, int | None] = {}
-        for column in DATA_COLUMNS:
-            w = saved.get(column.key)
-            merged[column.key] = int(w) if isinstance(w, (int, float)) and w > 0 else None
-        return merged
+        saved = self.config_manager.column_widths('scraper')
+        return {column.key: saved.get(column.key) for column in DATA_COLUMNS}
 
     def _recalc_toggle_width(self, total_rows: int | None = None) -> None:
         """Recalculate and apply the minimal width for the counter column so numeric
@@ -384,9 +375,10 @@ class CacheViewerTab(QWidget):
         """Persist column visibility and widths to config."""
         if self.config_manager is None:
             return
-        self.config_manager.settings['scraper_column_visibility'] = dict(self._col_visibility)
-        self.config_manager.settings['scraper_column_widths'] = dict(self._col_widths)
-        self.config_manager.save()
+        self.config_manager.scraper_column_visibility = self._col_visibility
+        self.config_manager.set_column_widths(
+            'scraper', {key: width for key, width in self._col_widths.items() if width}
+        )
 
     def _apply_column_visibility(self, initial: bool = False) -> None:
         """Show/hide table data columns and update resize modes.
@@ -729,20 +721,14 @@ class CacheViewerTab(QWidget):
     def _load_search_cols(self) -> set[str]:
         if self.config_manager is None:
             return set(DEFAULT_SEARCH_COL_KEYS)
-        saved = self.config_manager.settings.get('scraper_search_columns', None)
-        if saved is None:
-            return set(DEFAULT_SEARCH_COL_KEYS)
-        saved_columns = cast('Collection[object]', saved)
-        valid = {k for k in saved_columns if isinstance(k, str) and k in ALL_SEARCH_COL_KEYS}
+        saved = self.config_manager.scraper_search_columns
+        valid = {key for key in saved if key in ALL_SEARCH_COL_KEYS}
         return valid or set(DEFAULT_SEARCH_COL_KEYS)
 
     def _save_search_cols(self) -> None:
         if self.config_manager is None:
             return
-        self.config_manager.settings['scraper_search_columns'] = list[JsonValue](
-            sorted(self._active_search_cols)
-        )
-        self.config_manager.save()
+        self.config_manager.scraper_search_columns = sorted(self._active_search_cols)
 
     def _update_search_col_btn(self) -> None:
         cols = self._active_search_cols

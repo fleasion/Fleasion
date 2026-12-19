@@ -15,8 +15,8 @@ from threading import Thread
 from typing import TYPE_CHECKING, Literal, cast
 from urllib.parse import parse_qsl, urlparse
 
-from fleasion.config.manager import VIRTUAL_ANIMATION_KEYS
 from fleasion.config.replacement_filters import choose_route
+from fleasion.config.replacements import VIRTUAL_ANIMATION_KEYS
 from fleasion.config.types import ReplacementMode
 from fleasion.proxy.addons.profile_picture_spoofer import lookup_local_image
 from fleasion.proxy.assets.delivery import (

@@ -766,12 +766,6 @@ class SystemTray:
                 self.config_manager, cast("Literal['style', 'color_mode', 'accent']", key), value
             )
 
-    def set_theme(self, theme: str) -> None:
-        """Apply a legacy theme command through the independent preferences."""
-        self.config_manager.theme = theme
-        ThemeManager.apply_from_config(self.config_manager)
-        self.refresh_settings_tab()
-
     def _toggle_export_naming(self, option: str) -> None:
         """Toggle an export naming option."""
         new_state = self.config_manager.toggle_export_naming(option)

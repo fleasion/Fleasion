@@ -1392,8 +1392,7 @@ def test_windows_custom_fflags_intercept_clientsettings_before_player_starts(
 
     proxy = _TestProxyMaster.__new__(_TestProxyMaster)
     attach_runtime(proxy)
-    settings: dict[str, object] = {}
-    _set_test_attr(proxy, 'config_manager', SimpleNamespace(settings=settings))
+    _set_test_attr(proxy, 'config_manager', SimpleNamespace(proxy_debug=False))
     _set_test_attr(proxy, 'username_spoofer', SimpleNamespace(is_enabled=lambda: False))
     _set_test_attr(proxy, 'custom_fflag_modifier', SimpleNamespace(is_enabled=lambda: True))
     _set_test_attr(proxy, '_roblox_player_running', value=False)

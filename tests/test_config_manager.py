@@ -617,13 +617,13 @@ class ConfigManagerEncodingTests(unittest.TestCase):
             configs_asset.write_text('configs', encoding='utf-8')
 
             self.assertEqual(
-                config_manager_module.resolve_local_replacement_path(portable_value),
+                config_manager_module.ConfigManager().resolve_local_path(portable_value),
                 configs_asset,
             )
 
             configs_asset.unlink()
             self.assertEqual(
-                config_manager_module.resolve_local_replacement_path(portable_value),
+                config_manager_module.ConfigManager().resolve_local_path(portable_value),
                 absolute_asset,
             )
 
@@ -678,14 +678,15 @@ class ConfigManagerEncodingTests(unittest.TestCase):
             ]
             manager.get_all_replacements()
 
-            original_file_signature = manager._file_signature
+            profiles = manager._profiles
+            original_file_signature = profiles.file_signature
             checked_paths: list[Path] = []
 
             def record_file_signature(path: Path):
                 checked_paths.append(Path(path))
                 return original_file_signature(path)
 
-            manager._file_signature = record_file_signature
+            profiles.file_signature = record_file_signature
             manager.get_all_replacements()
 
             self.assertEqual(checked_paths, [configs_dir / 'Default.json'])
@@ -708,11 +709,11 @@ class ConfigManagerEncodingTests(unittest.TestCase):
             too_deep_value = '/' + '/'.join((*eleven_folders, 'asset.obj'))
 
             self.assertEqual(
-                config_manager_module.resolve_local_replacement_path(valid_value),
+                config_manager_module.ConfigManager().resolve_local_path(valid_value),
                 valid_asset,
             )
             self.assertNotEqual(
-                config_manager_module.resolve_local_replacement_path(too_deep_value),
+                config_manager_module.ConfigManager().resolve_local_path(too_deep_value),
                 too_deep_asset,
             )
 
@@ -725,7 +726,7 @@ class ConfigManagerEncodingTests(unittest.TestCase):
             asset.write_text('stick', encoding='utf-8')
 
             self.assertEqual(
-                config_manager_module.local_replacement_path_for_storage(asset),
+                config_manager_module.ConfigManager().portable_local_path(asset),
                 '/Pack/Models/stick.obj',
             )
 

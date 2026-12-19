@@ -15,9 +15,6 @@ from PySide6.QtWidgets import QApplication
 
 from fleasion.config import manager
 from fleasion.gui import conflicts
-from fleasion.gui.replacer_config import ReplacerConfigWindow
-from fleasion.gui.settings_tab import SettingsTab
-from fleasion.gui.theme import ThemeManager
 from fleasion.proxy.addons.texture_stripper import TextureStripper
 from fleasion.utils.formats.json_types import JsonValue
 
@@ -148,26 +145,3 @@ def test_canonical_texturepack_key_still_matches_and_reports_exact_conflict(
         batch='canonical-slot',
     )
     assert result['assetId'] == 20001
-
-
-def test_command_palette_without_tray_refreshes_settings_theme_and_glass_controls(
-    app: QApplication, config: manager.ConfigManager
-) -> None:
-    previous_theme = ThemeManager._current_theme  # pyright: ignore[reportPrivateUsage]
-    previous_effective = ThemeManager._effective_theme  # pyright: ignore[reportPrivateUsage]
-    config.theme = 'System'
-    window = ReplacerConfigWindow(config, system_tray=None)
-    tab = SettingsTab(config, parent=window)
-    window._settings_tab = tab  # pyright: ignore[reportPrivateUsage]
-    try:
-        for theme in ('Dark', 'Glass', 'Light'):
-            window._apply_theme(theme)  # pyright: ignore[reportPrivateUsage]
-            assert config.theme == theme
-            assert tab._style_buttons[config.appearance_style].isChecked()  # pyright: ignore[reportPrivateUsage]
-            assert tab._theme_selector.theme() == config.color_mode  # pyright: ignore[reportPrivateUsage]
-    finally:
-        ThemeManager.apply_theme(previous_theme)
-        ThemeManager._effective_theme = previous_effective  # pyright: ignore[reportPrivateUsage]
-        window.close()
-        window.deleteLater()
-        app.processEvents()

@@ -119,15 +119,11 @@ def test_existing_one_time_flag_is_saved_only_after_button_acknowledgment(
     app: QApplication, monkeypatch: pytest.MonkeyPatch, accepted: bool
 ) -> None:
     del app
-    saved: list[dict[str, object]] = []
-    state: dict[str, object] = {}
-    config = SimpleNamespace(settings=state, save=lambda: saved.append(dict(state)))
+    config = SimpleNamespace(macos_rosemary_notice_shown=False)
     code = QDialog.DialogCode.Accepted if accepted else QDialog.DialogCode.Rejected
     monkeypatch.setattr(notice.MacOSRosemaryNoticeDialog, 'exec', lambda _self: code)
 
     result = notice.show_macos_rosemary_notice(cast('ConfigManager', config))
 
     assert result is accepted
-    assert state.get('macos_rosemary_notice_shown') is (True if accepted else None)
-    assert saved == ([{'macos_rosemary_notice_shown': True}] if accepted else [])
-    assert 'macos_rosemary_launch_notice_ack_v2' not in state
+    assert config.macos_rosemary_notice_shown is accepted

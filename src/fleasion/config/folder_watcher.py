@@ -11,10 +11,12 @@ from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
 from fleasion.localization import tr
 from fleasion.utils import log_buffer
 
-from .manager import MAX_CONFIG_ASSET_FOLDER_DEPTH, ConfigManager
+from .replacements import MAX_CONFIG_ASSET_FOLDER_DEPTH
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+    from .manager import ConfigManager
 
 _WATCH_RETRY_INTERVAL_MS = 2000
 

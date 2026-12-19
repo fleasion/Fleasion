@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (
 )
 lazy from libfleasion.animation import Rig
 
-from fleasion.config.manager import VIRTUAL_ANIMATION_KEYS, replacement_rule_claims
+from fleasion.config.replacements import VIRTUAL_ANIMATION_KEYS, replacement_rule_claims
 from fleasion.config.types import ReplacementMode as Mode
 from fleasion.localization import tr
 from fleasion.utils.animation.rig import VIRTUAL_ANIMATION_RIGS

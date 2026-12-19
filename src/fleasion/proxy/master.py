@@ -58,7 +58,7 @@ from fleasion.utils import (
     log_buffer,
     run_in_thread,
 )
-from fleasion.utils.formats.json_types import JsonObject, JsonValue, as_object_list, is_object_dict
+from fleasion.utils.formats.json_types import JsonObject, JsonValue, is_object_dict
 from fleasion.utils.linux.client_keys import LinuxClientKey
 from fleasion.utils.macos import proxy_helper as macos_proxy_helper
 from fleasion.utils.macos.rosemary import gate as macos_rosemary_gate
@@ -303,11 +303,10 @@ class ProxyMaster:
             )
 
     def _proxy_debug_enabled(self) -> bool:
-        return bool(self.config_manager.settings.get('_runtime_proxy_debug', False))
+        return self.config_manager.proxy_debug
 
     def _proxy_debug_mode(self) -> ProxyDebugMode:
-        mode = str(self.config_manager.settings.get('_runtime_proxy_debug_mode') or '').lower()
-        return ProxyDebugMode(mode) if mode in ProxyDebugMode else ProxyDebugMode.FULL
+        return self.config_manager.proxy_debug_mode
 
     def _effective_upstream_mode(self) -> UpstreamMode:
         if self._proxy_debug_enabled() and self._proxy_debug_mode() is ProxyDebugMode.SYSTEM_PROXY:
@@ -568,8 +567,9 @@ class ProxyMaster:
         toggles above) so they survive a restart without the dialog needing
         to have been opened.
         """
-        stored = as_object_list(self.config_manager.settings.get('auto_replace_rules', []))
-        return [value for value in stored or [] if _is_auto_replace_rule(value)]
+        return [
+            rule for rule in self.config_manager.auto_replace_rules if _is_auto_replace_rule(rule)
+        ]
 
     def set_auto_replace_rules(self, rules: list[AutoReplaceRule]) -> None:
         stored_rules: list[JsonValue] = []
@@ -579,8 +579,7 @@ class ProxyMaster:
                 if isinstance(value, str | bool):
                     stored_rule[key] = value
             stored_rules.append(stored_rule)
-        self.config_manager.settings['auto_replace_rules'] = stored_rules
-        self.config_manager.save()
+        self.config_manager.auto_replace_rules = stored_rules
         if self._proxy is not None:
             self._proxy.auto_replace_rules = list(rules)
 
