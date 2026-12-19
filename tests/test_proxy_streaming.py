@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from tests.proxy_fakes import replacements_from
+
 import asyncio
 import gzip
 from collections.abc import AsyncGenerator, Awaitable, Callable
@@ -19,7 +21,6 @@ from fleasion.proxy.transport.upstream import UpstreamConnectResult
 if TYPE_CHECKING:
     import pytest
 
-    from fleasion.config.manager import ConfigManager
     from fleasion.proxy.addons.cache_scraper import CacheScraper
 
 _HOST = 'fts.rbxcdn.com'
@@ -46,8 +47,7 @@ async def _cdn_session(
         return replacements if replacements is not None else _empty_replacements()
 
     stripper = TextureStripper(
-        cast(
-            'ConfigManager',
+        replacements_from(
             SimpleNamespace(get_all_replacements=replacement_maps, enabled_configs=['Default']),
         )
     )

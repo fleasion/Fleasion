@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from tests.proxy_fakes import attach_runtime
+from fleasion.config.settings import ProfilePicture
 from fleasion.proxy.flow import FlowResponse, ProxyFlow
 from fleasion.proxy import master as proxy_module
 from fleasion.proxy.system import host_os
@@ -24,7 +25,6 @@ from fleasion.proxy.addons.profile_picture_spoofer import (
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
-    from fleasion.utils.formats.json_types import JsonObject
 
 
 @pytest.fixture(autouse=True)
@@ -120,10 +120,10 @@ def test_saved_config_load_cannot_overwrite_concurrent_gui_update() -> None:
 
     class SlowConfig:
         @property
-        def profile_picture_entries(self) -> list[JsonObject]:
+        def profile_picture_entries(self) -> list[ProfilePicture]:
             read_started.set()
             assert finish_read.wait(timeout=3)
-            return [{'enabled': True, 'target': '1', 'image_url': 'https://example.com/old.png'}]
+            return [ProfilePicture(enabled=True, target='1', image_url='https://example.com/old.png')]
 
     spoofer = ProfilePictureSpoofer(SlowConfig())
     completed = threading.Event()
@@ -161,10 +161,10 @@ def test_concurrent_initial_readers_wait_until_configuration_is_published(
 
     class SlowConfig:
         @property
-        def profile_picture_entries(self) -> list[JsonObject]:
+        def profile_picture_entries(self) -> list[ProfilePicture]:
             read_started.set()
             assert release_read.wait(timeout=3)
-            return [{'enabled': True, 'target': '1', 'image_url': 'https://example.com/yes.png'}]
+            return [ProfilePicture(enabled=True, target='1', image_url='https://example.com/yes.png')]
 
     spoofer = ProfilePictureSpoofer(SlowConfig())
     condition = spoofer._config_condition  # pyright: ignore[reportPrivateUsage]
@@ -214,10 +214,12 @@ def test_concurrent_reader_uses_gui_snapshot_even_if_initial_disk_read_is_pendin
 
     class SlowConfig:
         @property
-        def profile_picture_entries(self) -> list[JsonObject]:
+        def profile_picture_entries(self) -> list[ProfilePicture]:
             read_started.set()
             assert release_read.wait(timeout=3)
-            return [{'enabled': False, 'target': '1', 'image_url': 'https://example.com/old.png'}]
+            return [
+                ProfilePicture(enabled=False, target='1', image_url='https://example.com/old.png')
+            ]
 
     spoofer = ProfilePictureSpoofer(SlowConfig())
     first = threading.Thread(target=spoofer.is_enabled, daemon=True)

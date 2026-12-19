@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from tests.proxy_fakes import replacements_from
+
 import asyncio
 import json
 import socket
@@ -21,7 +23,6 @@ if TYPE_CHECKING:
     from pathlib import Path
     from types import TracebackType
 
-    from fleasion.config.manager import ConfigManager
     from fleasion.config.types import ReplacementMaps
     from fleasion.proxy.addons.cache_scraper import CacheScraper
 
@@ -40,7 +41,7 @@ _HEADERS_END = b'\r\n\r\n'
 
 def _stripper(maps: ReplacementMaps) -> TextureStripper:
     config = SimpleNamespace(get_all_replacements=lambda: maps, enabled_configs=['Default'])
-    return TextureStripper(cast('ConfigManager', config))
+    return TextureStripper(replacements_from(config))
 
 
 def _response(body: bytes, *, status: str = '200 OK', content_type: str = 'application/json') -> bytes:

@@ -202,11 +202,11 @@ class HttpSession:
         if self._host != ASSET_DELIVERY_HOST:
             exchange.replacements = NO_REPLACEMENTS
             return
-        config = self._proxy.texture_stripper.config_manager
-        exchange.replacements = config.get_all_replacements()
+        snapshot = self._proxy.texture_stripper.replacements.current()
+        exchange.replacements = snapshot.maps
         trace = self._proxy.asset_trace
         if trace.enabled:
-            trace.rule_state(exchange.replacements, config.enabled_configs)
+            trace.rule_state(snapshot.maps, list(snapshot.enabled_configs))
 
     async def _forward(self, exchange: Exchange) -> bool:
         """Send the request upstream, re-framed only when something changed it."""

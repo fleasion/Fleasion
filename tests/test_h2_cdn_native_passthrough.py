@@ -10,6 +10,8 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 
 import pytest
+
+from tests.proxy_fakes import replacements_from
 from h2.config import H2Configuration
 from h2.connection import H2Connection
 from h2.events import DataReceived, RequestReceived, ResponseReceived, StreamEnded, TrailersReceived
@@ -19,7 +21,6 @@ from fleasion.proxy.server import FleasionProxy
 from fleasion.proxy.transport.upstream import UpstreamConnectResult
 
 if TYPE_CHECKING:
-    from fleasion.config.manager import ConfigManager
     from fleasion.proxy.addons.cache_scraper import CacheScraper
 
 _HOST = 'contentdelivery.roblox.com'
@@ -40,7 +41,7 @@ async def _h2_session(
         return {}, set(), {}, {45678: str(replacement)} if replacement else {}
 
     stripper = TextureStripper(
-        cast('ConfigManager', SimpleNamespace(get_all_replacements=mappings))
+        replacements_from(SimpleNamespace(get_all_replacements=mappings))
     )
     if replacement is not None and route:
         stripper.routes.local_redirects[f'https://{_HOST}/asset'] = str(replacement)

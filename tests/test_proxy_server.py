@@ -10,6 +10,8 @@ from typing import TYPE_CHECKING, cast
 
 import pytest
 
+from tests.proxy_fakes import FakeReplacements, replacements_from
+
 from fleasion.proxy.http.local_file import serve_local_file
 from fleasion.proxy.http.message import HttpBody, HttpHead
 from fleasion.proxy.http.reader import read_body, read_head
@@ -29,7 +31,6 @@ from fleasion.proxy.transport.upstream import (
 from fleasion.utils.security.certs import generate_ca, generate_host_cert, generate_multi_host_cert
 
 if TYPE_CHECKING:
-    from fleasion.config.manager import ConfigManager
     from fleasion.proxy.addons.cache_scraper import CacheScraper
     from fleasion.proxy.addons.texture_stripper import TextureStripper
 
@@ -616,7 +617,7 @@ def test_explicit_proxy_connect_upgrades_to_tls_and_serves_http(tmp_path: Path) 
         )
         proxy = FleasionProxy(
             texture_stripper=_texture_stub(
-                config_manager=SimpleNamespace(get_all_replacements=_empty_replacements),
+                replacements=FakeReplacements(get_all_replacements=_empty_replacements),
                 process_batch_request=_identity_batch_request,
                 discard_batch=_discard_batch,
             ),
@@ -938,7 +939,7 @@ def test_explicit_proxy_rewrites_unbatched_asset_id_upstream(tmp_path: Path) -> 
         default_cert = generate_multi_host_cert(
             'default', {ASSET_DELIVERY_HOST}, ca_cert, ca_key, tmp_path
         )
-        stripper = TextureStripper(cast('ConfigManager', _Config()))
+        stripper = TextureStripper(replacements_from(_Config()))
         proxy = FleasionProxy(
             texture_stripper=stripper,
             cache_scraper=_cache_stub(enabled=False),
@@ -1032,14 +1033,14 @@ def test_cdn_head_probe_preserves_pending_local_replacement(tmp_path: Path) -> N
     async def run_test() -> None:
         host = 'fts.rbxcdn.com'
         config = _Config()
-        stripper = TextureStripper(cast('ConfigManager', config))
+        stripper = TextureStripper(replacements_from(config))
         original_batch = json.dumps(
             [{'assetId': 12345, 'assetTypeId': 4, 'assetType': 'Mesh', 'requestId': 'one'}]
         ).encode()
         response_batch = json.dumps(
             [{'requestId': 'one', 'location': 'https://fts.rbxcdn.com/known-hash?sig=opaque'}]
         ).encode()
-        stripper.process_batch_request(original_batch, {}, config.get_all_replacements(), 'probe')
+        stripper.process_batch_request(original_batch, {}, 'probe')
         stripper.process_batch_response(original_batch, response_batch, {}, 'probe')
 
         ca, key = generate_ca(tmp_path)

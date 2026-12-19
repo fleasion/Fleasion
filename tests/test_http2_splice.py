@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from tests.proxy_fakes import FakeReplacements
+
 import asyncio
 import contextlib
 import socket
@@ -172,7 +174,7 @@ def test_tls_h2_multiplexed_replacements_and_flow_control(
         texture = cast(
             'TextureStripper',
             SimpleNamespace(
-                config_manager=SimpleNamespace(
+                replacements=FakeReplacements(
                     get_all_replacements=lambda: (
                         dict[str, str](),
                         set[str](),

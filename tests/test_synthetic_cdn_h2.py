@@ -10,6 +10,8 @@ from typing import TYPE_CHECKING, cast
 from urllib.parse import urlsplit
 
 import pytest
+
+from tests.proxy_fakes import replacements_from
 from h2.config import H2Configuration
 from h2.connection import H2Connection
 from h2.events import DataReceived, RequestReceived, ResponseReceived, StreamEnded
@@ -21,7 +23,6 @@ from fleasion.proxy.transport.upstream import UpstreamConnectResult
 from fleasion.utils.security.certs import generate_ca, generate_multi_host_cert
 
 if TYPE_CHECKING:
-    from fleasion.config.manager import ConfigManager
     from fleasion.config.types import ReplacementMaps
     from fleasion.proxy.addons.cache_scraper import CacheScraper
 
@@ -42,12 +43,12 @@ def test_h2_repeat_get_head_and_expired_synthetic_route(
             def get_all_replacements() -> ReplacementMaps:
                 return {}, set(), {}, {111: str(content)}
 
-        stripper = TextureStripper(cast('ConfigManager', _LocalConfig()))
+        stripper = TextureStripper(replacements_from(_LocalConfig()))
         request = b'[{"requestId":"A","assetId":111,"assetType":"Audio"}]'
         original = json.dumps(
             [{'requestId': 'A', 'location': f'https://{_HOST}/original-hash?__token__=hidden'}]
         ).encode()
-        stripper.process_batch_request(request, {}, _LocalConfig.get_all_replacements(), 'h2')
+        stripper.process_batch_request(request, {}, 'h2')
         rewritten = stripper.process_batch_response(request, original, {}, 'h2')
         assert rewritten is not None
         items = cast('list[dict[str, object]]', json.loads(rewritten))

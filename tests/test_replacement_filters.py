@@ -8,6 +8,8 @@ from typing import TYPE_CHECKING, cast
 
 import numpy as np
 import pytest
+
+from tests.proxy_fakes import replacements_from
 import soundfile  # pyright: ignore[reportMissingTypeStubs]
 
 from fleasion.config import manager as config_module
@@ -111,7 +113,7 @@ def _route_one(
 ) -> tuple[str, object] | None:
     body = json.dumps([{'assetId': asset_id, 'assetType': 'Audio', 'requestId': 'a'}]).encode()
     process_request = cast('Callable[..., tuple[bytes, bytes]]', stripper.process_batch_request)
-    modified, _ = process_request(body, {}, config.get_all_replacements(), 'b')
+    modified, _ = process_request(body, {}, 'b')
     response = json.dumps([{'requestId': 'a', 'location': 'https://fts.rbxcdn.com/sound'}])
     stripper.process_batch_response(modified, response.encode(), {}, 'b')
     # HTTP/2 bypass checks must not consume or miss a filtered route
@@ -120,7 +122,7 @@ def _route_one(
 
 
 def _stripper(config: _Config) -> TextureStripper:
-    return TextureStripper(cast('ConfigManager', config))
+    return TextureStripper(replacements_from(config))
 
 
 def test_type_rule_with_filters_is_decided_at_download_time() -> None:

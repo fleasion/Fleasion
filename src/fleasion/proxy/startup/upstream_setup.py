@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
-    from fleasion.config.manager import ConfigManager
+    from fleasion.config.settings import UpstreamProxy
     from fleasion.proxy.addons import CacheScraper
     from fleasion.proxy.server import FleasionProxy
     from fleasion.proxy.system.windows_proxy import WindowsProxyInfo
@@ -180,29 +180,25 @@ def log_upstream_transport_settings(
     )
 
 
-def manual_http_proxy_from_settings(config_manager: ConfigManager) -> HttpProxyConfig | None:
+def manual_http_proxy(upstream: UpstreamProxy) -> HttpProxyConfig | None:
     """The configured HTTP CONNECT upstream proxy, or None when unset."""
-    host = config_manager.upstream_http_connect_host.strip()
-    port = config_manager.upstream_http_connect_port
-    if not host or port <= 0:
+    if not upstream.host or upstream.port <= 0:
         return None
     return HttpProxyConfig(
-        host=host,
-        port=port,
-        username=config_manager.upstream_http_connect_username or None,
-        password=config_manager.upstream_http_connect_password or None,
+        host=upstream.host,
+        port=upstream.port,
+        username=upstream.username or None,
+        password=upstream.password or None,
     )
 
 
-def manual_socks5_proxy_from_settings(config_manager: ConfigManager) -> Socks5ProxyConfig | None:
+def manual_socks5_proxy(upstream: UpstreamProxy) -> Socks5ProxyConfig | None:
     """The configured SOCKS5 upstream proxy, or None when unset."""
-    host = config_manager.upstream_socks5_host.strip()
-    port = config_manager.upstream_socks5_port
-    if not host or port <= 0:
+    if not upstream.host or upstream.port <= 0:
         return None
     return Socks5ProxyConfig(
-        host=host,
-        port=port,
-        username=config_manager.upstream_socks5_username or None,
-        password=config_manager.upstream_socks5_password or None,
+        host=upstream.host,
+        port=upstream.port,
+        username=upstream.username or None,
+        password=upstream.password or None,
     )

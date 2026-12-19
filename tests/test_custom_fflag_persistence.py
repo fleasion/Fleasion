@@ -32,7 +32,7 @@ def test_fastflag_changes_use_memory_without_persisting_until_debounce(
     disk_before = path.read_bytes()
     events: list[dict[str, str]] = []
     config.subscribe_custom_fflag_changes(lambda: events.append(config.custom_fflags))
-    modifier = CustomFFlagModifier(config, settings_path=path)
+    modifier = CustomFFlagModifier(config.settings, settings_file=config.file)
     config.custom_fflags_enabled = True
     config.custom_fflags = {'FFlagImmediate': '1'}
     assert config.has_pending_custom_fflag_save
@@ -130,7 +130,7 @@ def test_external_disk_edit_is_still_detected_at_explicit_refresh(
     config.custom_fflags_enabled = True
     config.custom_fflags = {'FFlagA': 'FromGUI'}
     config.flush_pending_custom_fflag_save()
-    modifier = CustomFFlagModifier(config, settings_path=path)
+    modifier = CustomFFlagModifier(config.settings, settings_file=config.file)
     assert modifier.runtime_flags()['FFlagA'] == 'FromGUI'
 
     modified = json.loads(path.read_text())
@@ -164,7 +164,7 @@ def test_windows_cache_uses_live_flags_after_an_external_settings_edit(
         + json.dumps({'applicationSettings': {'FFlagNew': 'Old', 'Existing': 'Yes'}}).encode()
     )
     modifier = CustomFFlagModifier(
-        config, settings_path=settings_path, flag_cache_path=cache_path
+        config.settings, cache_path, settings_file=config.file
     )
 
     # An out-of-process change is read only at the explicit cache boundary
@@ -195,7 +195,7 @@ def test_invalid_external_settings_do_not_preserve_stale_external_overrides(
     config.custom_fflags_enabled = True
     config.custom_fflags = {'FFlagA': 'GUI'}
     config.flush_pending_custom_fflag_save()
-    modifier = CustomFFlagModifier(config, settings_path=settings_path)
+    modifier = CustomFFlagModifier(config.settings, settings_file=config.file)
     external = json.loads(settings_path.read_text())
     external['custom_fflags'] = {'FFlagA': 'External'}
     settings_path.write_text(json.dumps(external))

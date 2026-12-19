@@ -33,11 +33,12 @@ from urllib.parse import unquote, urlparse
 lazy import requests
 
 from fleasion.utils import log_buffer
-from fleasion.utils.formats.json_types import JsonObject, JsonValue, as_json_object
+from fleasion.utils.formats.json_types import JsonValue, as_json_object
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
 
+    from fleasion.config.settings import ProfilePicture
     from fleasion.proxy.flow import ProxyFlow
 
 THUMBNAILS_HOST = 'thumbnails.roblox.com'
@@ -64,9 +65,9 @@ class PfpEntry(TypedDict):
     image_url: str
 
 
-class _ConfigSource(Protocol):
+class _SettingsSource(Protocol):
     @property
-    def profile_picture_entries(self) -> list[JsonObject]: ...
+    def profile_picture_entries(self) -> list[ProfilePicture]: ...
 
 
 class _CookieJarWithSet(Protocol):
@@ -220,8 +221,8 @@ def _selected_account_user_id(cookie: str) -> str | None:
 class ProfilePictureSpoofer:
     """Rewrites avatar thumbnail responses for the configured player ids."""
 
-    def __init__(self, config_manager: _ConfigSource | None = None) -> None:
-        self._config = config_manager
+    def __init__(self, settings: _SettingsSource | None = None) -> None:
+        self._config = settings
         self._lock = threading.Lock()
         self._config_condition = threading.Condition(self._lock)
         self._config_loading = False
@@ -231,7 +232,7 @@ class ProfilePictureSpoofer:
         self._has_explicit_selection = False
         self._identity_listeners: list[Callable[[], None]] = []
         self._log_seen = 0
-        self._config_loaded = config_manager is None
+        self._config_loaded = settings is None
         self._entries_revision = 0
 
     def _load_config_entries(self) -> None:
@@ -249,7 +250,7 @@ class ProfilePictureSpoofer:
         try:
             config = self._config
             entries = (
-                normalize_entries(list(config.profile_picture_entries))
+                normalize_entries([entry.model_dump() for entry in config.profile_picture_entries])
                 if config is not None
                 else []
             )

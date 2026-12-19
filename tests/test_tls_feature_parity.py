@@ -6,6 +6,8 @@ No Roblox client, game account, or process secrets are involved.
 
 from __future__ import annotations
 
+from tests.proxy_fakes import FakeReplacements
+
 import asyncio
 from pathlib import Path
 from types import SimpleNamespace
@@ -63,7 +65,7 @@ def _fake_addons(
         return None
 
     def process_batch_request(
-        _body: bytes, _headers: dict[bytes, bytes], _replacements: object, _batch_id: str
+        _body: bytes, _headers: dict[bytes, bytes], _batch_id: str
     ) -> tuple[bytes, bytes]:
         return b'[{"id":42,"type":"Mesh"}]', b'[{"id":42,"type":"Mesh"}]'
 
@@ -105,7 +107,7 @@ def _fake_addons(
     stripper = cast(
         'TextureStripper',
         SimpleNamespace(
-            config_manager=SimpleNamespace(get_all_replacements=_empty_replacements),
+            replacements=FakeReplacements(get_all_replacements=_empty_replacements),
             check_cdn_request=check_cdn_request,
             has_pending=lambda: False,
             has_filtered_replacements=lambda: False,

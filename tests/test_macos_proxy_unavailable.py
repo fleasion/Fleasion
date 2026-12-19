@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import json
 import os
 from collections.abc import Callable
@@ -14,6 +15,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 from PySide6.QtWidgets import QApplication, QCheckBox, QLabel, QWidget
 
 from tests.proxy_fakes import attach_runtime
+from fleasion.config.settings import Settings
 from fleasion.app import tray as tray_module
 from fleasion.app.dialogs.startup import prepare_env_proxy_migration
 from fleasion.config import manager as config_module
@@ -51,7 +53,7 @@ def test_macos_proxy_cannot_be_enabled_even_with_stale_settings(
     config_paths.write_text(json.dumps({'proxy_features_enabled': True}), encoding='utf-8')
 
     with monkeypatch.context() as macos:
-        macos.setattr(config_module.sys, 'platform', 'darwin')
+        macos.setattr(sys, 'platform', 'darwin')
         config = config_module.ConfigManager()
         assert config.proxy_features_enabled is False
         assert json.loads(config_paths.read_text(encoding='utf-8'))['proxy_features_enabled'] is False
@@ -62,7 +64,7 @@ def test_macos_proxy_cannot_be_enabled_even_with_stale_settings(
         assert config.proxy_features_enabled is False
 
     with monkeypatch.context() as linux:
-        linux.setattr(config_module.sys, 'platform', 'linux')
+        linux.setattr(sys, 'platform', 'linux')
         config.proxy_features_enabled = True
         assert config.proxy_features_enabled is True
 
@@ -85,7 +87,7 @@ def test_macos_proxy_settings_are_not_interactive(
         app = QApplication([])
 
     with monkeypatch.context() as macos:
-        macos.setattr(config_module.sys, 'platform', 'darwin')
+        macos.setattr(sys, 'platform', 'darwin')
         config = config_module.ConfigManager()
         settings = SettingsTab(config)
         toggle = cast('QCheckBox', getattr(settings, '_proxy_features_chk'))
@@ -106,7 +108,7 @@ def test_macos_tray_cannot_bypass_disabled_proxy(
     monkeypatch: pytest.MonkeyPatch, config_paths: Path
 ) -> None:
     with monkeypatch.context() as macos:
-        macos.setattr(config_module.sys, 'platform', 'darwin')
+        macos.setattr(sys, 'platform', 'darwin')
         config = config_module.ConfigManager()
         calls: list[str] = []
 
@@ -138,7 +140,7 @@ def test_macos_skips_obsolete_env_proxy_migration(
     monkeypatch: pytest.MonkeyPatch, config_paths: Path
 ) -> None:
     with monkeypatch.context() as macos:
-        macos.setattr(config_module.sys, 'platform', 'darwin')
+        macos.setattr(sys, 'platform', 'darwin')
         config = config_module.ConfigManager()
         config.proxy_mode = ProxyMode.HOSTS
         assert config.env_proxy_migration_v1_complete is False
@@ -152,7 +154,7 @@ def test_env_proxy_migration_persists_silently_and_preserves_later_choice(
     monkeypatch: pytest.MonkeyPatch, config_paths: Path
 ) -> None:
     with monkeypatch.context() as linux:
-        linux.setattr(config_module.sys, 'platform', 'linux')
+        linux.setattr(sys, 'platform', 'linux')
         config = config_module.ConfigManager()
         config.first_time_setup_complete = True
         config.proxy_mode = ProxyMode.HOSTS
@@ -182,7 +184,7 @@ def test_stale_managed_rosemary_opt_in_is_revoked_until_rendering_is_ready(
         encoding='utf-8',
     )
     with monkeypatch.context() as macos:
-        macos.setattr(config_module.sys, 'platform', 'darwin')
+        macos.setattr(sys, 'platform', 'darwin')
         config = config_module.ConfigManager()
         assert config.macos_rosemary_enabled is False
         assert config.proxy_features_enabled is False
@@ -200,13 +202,11 @@ def test_stale_managed_rosemary_opt_in_is_revoked_until_rendering_is_ready(
 def test_dormant_macos_proxy_rejects_direct_stale_opt_in(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from types import SimpleNamespace
-
     assert macos_rosemary_gate.MACOS_ROSEMARY_AVAILABLE is False
     monkeypatch.setattr(host_os, 'IS_MACOS', True)
     proxy = proxy_module.ProxyMaster.__new__(proxy_module.ProxyMaster)
     attach_runtime(proxy)
-    proxy.config_manager = cast('object', SimpleNamespace(macos_rosemary_enabled=True))
+    proxy.settings = Settings(macos_rosemary_enabled=True)
     proxy.start()
     assert vars(proxy)['_thread'] is None
     assert proxy._use_splice_transport() is False
@@ -255,7 +255,7 @@ def test_dormant_settings_add_no_new_default_keys(
     monkeypatch: pytest.MonkeyPatch, config_paths: Path
 ) -> None:
     with monkeypatch.context() as macos:
-        macos.setattr(config_module.sys, 'platform', 'darwin')
+        macos.setattr(sys, 'platform', 'darwin')
         config = config_module.ConfigManager()
         assert config.proxy_features_enabled is False
         assert 'macos_rosemary_enabled' not in config.file.stored()

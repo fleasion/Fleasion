@@ -74,7 +74,7 @@ async def wait_for_client_settings_change(
 ) -> ClientSettingsHoldOutcome:
     """Wait for a pushed change, retaining bounded fallback for external edits.
 
-    Changes saved through ConfigManager wake immediately; externally edited
+    Changes made to the settings wake immediately; externally edited
     settings are detected when the four-and-a-half-second hold expires
     """
     if not (0 <= max_hold_seconds <= CLIENT_SETTINGS_MAX_HOLD_SECONDS):

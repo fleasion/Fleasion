@@ -112,9 +112,10 @@ def test_selected_sober_exact_name_is_accepted_and_sent_to_correct_type(
     assert installed_name_evidence(catalog_sources) is not None
     assert 'UntypedInBinary' in known_untyped_names()
     assert expand_unprefixed_fflags({key: '1000000'}) == {'DFInt' + key: '1000000'}
+    from fleasion.config.settings import Settings
     from fleasion.proxy.addons.custom_fflags import CustomFFlagModifier
 
-    config = SimpleNamespace(
+    config = Settings(
         custom_fflags={key: '1000000'},
         custom_fflags_enabled=True,
         custom_fflag_disabled=[],

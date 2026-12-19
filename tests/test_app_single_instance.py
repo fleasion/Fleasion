@@ -1845,7 +1845,7 @@ def test_windows_auto_cache_clear_on_real_player_exit(
 
     lifecycle_factory = cast('Callable[..., EnvProxyLifecycleController]', EnvProxyLifecycleController)
     lifecycle = lifecycle_factory(
-        config_manager=config,
+        settings=Settings.model_validate(vars(config)),
         proxy_master=proxy,
         resolve_player_exe=lambda: exe_path,
         relaunch_player=relaunch,

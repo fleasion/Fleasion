@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import os
 from typing import TYPE_CHECKING
 
@@ -47,7 +48,7 @@ def test_mac_proxy_preference_is_independent_of_managed_launch_opt_in(
     monkeypatch: pytest.MonkeyPatch, config_paths: Path
 ) -> None:
     with monkeypatch.context() as macos:
-        macos.setattr(config_module.sys, 'platform', 'darwin')
+        macos.setattr(sys, 'platform', 'darwin')
         config = config_module.ConfigManager()
         assert config.macos_rosemary_enabled is False
         assert config.proxy_features_enabled is True
@@ -77,7 +78,7 @@ def test_production_macos_preserves_existing_proxy_preference_without_migration(
     config_paths.mkdir(parents=True)
     file.write_text(json.dumps({'proxy_features_enabled': False}), encoding='utf-8')
     with monkeypatch.context() as macos:
-        macos.setattr(config_module.sys, 'platform', 'darwin')
+        macos.setattr(sys, 'platform', 'darwin')
         config = config_module.ConfigManager()
         assert config.settings.proxy_features_enabled is False
         assert config.proxy_features_enabled is False
@@ -90,14 +91,14 @@ def test_production_mac_proxy_remains_unstarted_before_managed_launch(
     monkeypatch: pytest.MonkeyPatch, config_paths: Path
 ) -> None:
     with monkeypatch.context() as macos:
-        macos.setattr(config_module.sys, 'platform', 'darwin')
+        macos.setattr(sys, 'platform', 'darwin')
         config = config_module.ConfigManager()
         assert config.settings.proxy_features_enabled is True
         assert not config.macos_rosemary_enabled
         macos.setattr(host_os, 'IS_MACOS', True)
         proxy = proxy_module.ProxyMaster.__new__(proxy_module.ProxyMaster)
         attach_runtime(proxy)
-        proxy.config_manager = config
+        proxy.settings = config.settings
         proxy.start()
         assert vars(proxy)['_thread'] is None
 
@@ -109,7 +110,7 @@ def test_production_macos_settings_enable_after_managed_launch_opt_in(
     if not isinstance(app, QApplication):
         app = QApplication([])
     with monkeypatch.context() as macos:
-        macos.setattr(config_module.sys, 'platform', 'darwin')
+        macos.setattr(sys, 'platform', 'darwin')
         config = config_module.ConfigManager()
         settings = SettingsTab(config)
         proxy_toggle = getattr(settings, '_proxy_features_chk')
@@ -164,7 +165,7 @@ def test_mac_replacer_profiles_remain_editable_before_first_managed_launch(
         app = QApplication([])
     with monkeypatch.context() as macos:
         macos.setattr(replacer_module.sys, 'platform', 'darwin')
-        macos.setattr(config_module.sys, 'platform', 'darwin')
+        macos.setattr(sys, 'platform', 'darwin')
         config = config_module.ConfigManager()
         assert not config.macos_rosemary_enabled
         config.proxy_features_enabled = False
@@ -191,7 +192,7 @@ def test_dormant_macos_gui_hides_managed_launch(
         app = QApplication([])
     with monkeypatch.context() as macos:
         macos.setattr(replacer_module.sys, 'platform', 'darwin')
-        macos.setattr(config_module.sys, 'platform', 'darwin')
+        macos.setattr(sys, 'platform', 'darwin')
         config = config_module.ConfigManager()
         window = ReplacerConfigWindow(config)
         assert window.findChild(QPushButton, 'LaunchRobloxWithFleasion') is None

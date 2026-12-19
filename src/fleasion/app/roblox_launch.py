@@ -244,7 +244,7 @@ def create_env_proxy_lifecycle(
         terminate_env_player = terminate_roblox
 
     return EnvProxyLifecycleController(
-        config_manager=config_manager,
+        settings=config_manager.settings,
         proxy_master=proxy_master,
         resolve_player_exe=get_roblox_player_exe_path,
         relaunch_player=_relaunch_env_player,

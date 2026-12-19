@@ -8,6 +8,8 @@ from unittest.mock import patch
 
 import pytest
 
+from tests.proxy_fakes import replacements_from, use_replacements
+
 from fleasion.cache import conversions
 from fleasion.proxy.assets import texpack_slots
 from fleasion.proxy.addons.texture_stripper import TextureStripper, textures
@@ -20,7 +22,6 @@ from libfleasion.animation import Rig
 if TYPE_CHECKING:
     from typing import Never
 
-    from fleasion.config.manager import ConfigManager
     from fleasion.config.types import ReplacementMaps
     from fleasion.proxy.addons.texture_stripper.scraper import CacheScraperLike
 
@@ -42,7 +43,7 @@ class _Config:
 
 
 def _make_stripper(config: _ConfigLike) -> TextureStripper:
-    return TextureStripper(cast('ConfigManager', config))
+    return TextureStripper(replacements_from(config))
 
 
 def _process_batch_request(
@@ -52,7 +53,8 @@ def _process_batch_request(
     replacements: ReplacementMaps,
     batch_id: str,
 ) -> tuple[bytes, bytes]:
-    return stripper.process_batch_request(body, req_headers, replacements, batch_id)
+    use_replacements(stripper, replacements)
+    return stripper.process_batch_request(body, req_headers, batch_id)
 
 
 def _set_cache_scraper(stripper: TextureStripper, scraper: object) -> None:
@@ -429,11 +431,12 @@ def test_unmodified_nested_batch_retains_original_wire_bytes() -> None:
         b'[ { "assetId": 1, "assetType": "MeshPart", '
         b'"extra": {"nested": [true, null, {"value": 2.5}]} } ]'
     )
-    result = stripper.process_batch_request(body, {}, ({999: 1000}, set(), {}, {}), 'nested')
+    use_replacements(stripper, ({999: 1000}, set(), {}, {}))
+    result = stripper.process_batch_request(body, {}, 'nested')
     assert result == (body, body)
 
     # Malformed JSON is forwarded untouched instead of breaking the session
-    malformed = stripper.process_batch_request(b'[{}', {}, ({999: 1000}, set(), {}, {}), 'bad')
+    malformed = stripper.process_batch_request(b'[{}', {}, 'bad')
     assert malformed == (b'[{}', b'[{}')
 
 

@@ -15,6 +15,8 @@ from urllib.parse import urlsplit
 
 import pytest
 
+from tests.proxy_fakes import replacements_from
+
 from fleasion.proxy.addons.cache_scraper import CacheScraper
 from fleasion.proxy.addons.texture_stripper import TextureStripper
 from fleasion.proxy.assets.delivery import (
@@ -35,7 +37,6 @@ from fleasion.config.types import ReplacementMode
 
 if TYPE_CHECKING:
     from fleasion.cache.cache_manager import CacheManager
-    from fleasion.config.manager import ConfigManager
     from fleasion.config.types import ReplacementMaps
 
 _HOST = 'assetdelivery.roblox.com'
@@ -125,7 +126,7 @@ def test_batch_response_registers_all_locations(version: str, tmp_path: Path) ->
     replacement = tmp_path / 'replacement.png'
     replacement.write_bytes(b'REPLACEMENT-IMAGE')
     config = _Config(str(replacement))
-    stripper = TextureStripper(cast('ConfigManager', config))
+    stripper = TextureStripper(replacements_from(config))
     request = json.dumps([{'assetId': _SOURCE, 'assetType': 'Image', 'requestId': 'one'}]).encode()
     response_entry: dict[str, object] = {'requestId': 'one'}
     locations = [
@@ -140,7 +141,7 @@ def test_batch_response_registers_all_locations(version: str, tmp_path: Path) ->
             {'assetFormat': 'alternative', 'location': locations[1]},
         ]
     outbound, _ = stripper.process_batch_request(
-        request, {}, config.get_all_replacements(), version
+        request, {}, version
     )
     stripper.process_batch_response(outbound, json.dumps([response_entry]).encode(), {}, version)
     for i, location in enumerate(locations[: 1 if version == 'v1' else 2]):
@@ -214,7 +215,7 @@ def test_proxy_batch_transport_compat(
         )
         if kind in {'gzip_modified', 'zstd_modified'}:
             config.get_all_replacements = lambda: ({_SOURCE: 123456}, set(), {}, {})  # type: ignore[method-assign]
-        stripper = TextureStripper(cast('ConfigManager', config))
+        stripper = TextureStripper(replacements_from(config))
         ca, key = generate_ca(tmp_path)
         certs = {h: generate_host_cert(h, ca, key, tmp_path) for h in (_HOST, _CDN)}
         default = generate_multi_host_cert('asset-batch', {_HOST, _CDN}, ca, key, tmp_path)

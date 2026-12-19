@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 import pytest
+
+from tests.proxy_fakes import replacements_from
 
 from fleasion.proxy.addons.texture_stripper import TextureStripper
 from fleasion.proxy.assets.delivery import is_asset_prewarm_path
@@ -13,7 +15,6 @@ from fleasion.proxy.assets.prewarm import PrewarmAsset, filter_prewarm_stream
 from fleasion.utils import log_buffer
 
 if TYPE_CHECKING:
-    from fleasion.config.manager import ConfigManager
     from fleasion.config.types import ReplacementMaps
 
 _PLACE = 292439477
@@ -80,7 +81,7 @@ def log(monkeypatch: pytest.MonkeyPatch) -> _Log:
 
 
 def _filter(config: _Config, body: bytes) -> bytes | None:
-    stripper = TextureStripper(cast('ConfigManager', config))
+    stripper = TextureStripper(replacements_from(config))
     return stripper.filter_prewarm(body, config.get_all_replacements())
 
 

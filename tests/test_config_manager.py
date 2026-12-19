@@ -486,12 +486,9 @@ class ConfigManagerEncodingTests(unittest.TestCase):
             self.assertEqual(manager.custom_fflag_keybinds, {})
 
     def test_malformed_subplace_blacklist_mode_falls_back_without_raising(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            config_manager_module = self._load_manager_for(Path(tmp))
-            manager = config_manager_module.ConfigManager()
-            stored = Settings.model_validate({'subplace_blacklist_mode': []})
+        stored = Settings.model_validate({'subplace_blacklist_mode': []})
 
-            self.assertEqual(stored.subplace_blacklist_mode, 'block')
+        self.assertEqual(stored.subplace_blacklist_mode, 'block')
 
     def test_dummy_replacement_ids_are_ignored(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -689,7 +686,7 @@ class ConfigManagerEncodingTests(unittest.TestCase):
             ]
             manager.get_all_replacements()
 
-            profiles = manager._profiles
+            profiles = manager.profiles
             original_file_signature = profiles.file_signature
             checked_paths: list[Path] = []
 

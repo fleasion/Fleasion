@@ -3,19 +3,19 @@
 from __future__ import annotations
 
 import threading
-from types import SimpleNamespace
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 import pytest
 
 from tests.proxy_fakes import attach_runtime
+from fleasion.config.settings import Settings
 from fleasion.proxy import master
 from fleasion.proxy.system import host_os
 from fleasion.utils.macos.rosemary import gate as macos_rosemary_gate
 from fleasion.config.types import ProxyMode
 
 if TYPE_CHECKING:
-    from fleasion.config.manager import ConfigManager
+    pass
 
 
 class _FakeThread:
@@ -38,9 +38,9 @@ def test_proxy_starts_hosts_only_when_managed_guest_is_armed(
     monkeypatch.setattr(master.threading, 'Thread', _FakeThread)
     proxy = master.ProxyMaster.__new__(master.ProxyMaster)
     attach_runtime(proxy)
-    proxy.config_manager = cast('ConfigManager', SimpleNamespace(
+    proxy.settings = Settings(
         macos_rosemary_enabled=True, proxy_mode=ProxyMode.HOSTS if hosts else ProxyMode.ENV
-    ))
+    )
     proxy._lock = threading.Lock()  # pyright: ignore[reportPrivateUsage]
     proxy._thread = None  # pyright: ignore[reportPrivateUsage]
     proxy._running = False  # pyright: ignore[reportPrivateUsage]
@@ -66,6 +66,6 @@ def test_proxy_starts_hosts_only_when_managed_guest_is_armed(
         assert not proxy._macos_managed_hosts_armed  # pyright: ignore[reportPrivateUsage]
         proxy.release_macos_managed_rosemary_hosts(generation)
         assert cleaned == [True]
-        proxy.config_manager.proxy_mode = ProxyMode.ENV
+        proxy.settings.proxy_mode = ProxyMode.ENV
         proxy.release_macos_managed_rosemary_hosts(generation)
         assert cleaned == [True]

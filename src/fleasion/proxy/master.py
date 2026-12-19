@@ -37,7 +37,9 @@ from typing import TYPE_CHECKING, TypedDict, TypeIs
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from fleasion.config.manager import ConfigManager
+    from fleasion.config.settings import Settings
+    from fleasion.config.settings_file import SettingsFile
+    from fleasion.proxy.replacement_index import ReplacementSource
     from fleasion.utils.linux.client_registry import LinuxClientInstallation
 
     from .types import (
@@ -47,6 +49,7 @@ if TYPE_CHECKING:
     )
 
 from fleasion.cache.cache_manager import CacheManager
+from fleasion.config.gating import managed_rosemary_on
 from fleasion.config.types import ProxyDebugMode, ProxyMode
 from fleasion.proxy.options import RuntimeOptions
 from fleasion.proxy.types import ProxyStartError
@@ -165,12 +168,15 @@ class ProxyMaster:
 
     def __init__(
         self,
-        config_manager: ConfigManager,
+        settings: Settings,
+        replacements: ReplacementSource,
         on_proxy_start_error: Callable[[ProxyStartError, host_os.ErrorDetails], None] | None = None,
         *,
+        settings_file: SettingsFile | None = None,
         runtime: RuntimeOptions | None = None,
     ) -> None:
-        self.config_manager = config_manager
+        self.settings = settings
+        self.replacements = replacements
         self.runtime = runtime or RuntimeOptions()
         self._on_proxy_start_error = on_proxy_start_error
         if host_os.IS_LINUX and not platform_linux.recover_stale_linux_client_env_proxy_override():
@@ -179,7 +185,7 @@ class ProxyMaster:
                 'Could not recover a stale Linux Env Proxy override during startup; '
                 'the persisted ownership marker was kept for a later retry',
             )
-        self.cache_manager = CacheManager(config_manager)
+        self.cache_manager = CacheManager(settings)
 
         # Singleton addon instances - GUI holds references to these directly
         self.cache_scraper = CacheScraper(self.cache_manager)
@@ -187,11 +193,9 @@ class ProxyMaster:
 
         # Wire scraper into cache_manager for private asset downloads
         self.cache_manager.set_scraper(self.cache_scraper)
-        self.username_spoofer = UsernameSpoofer(config_manager)
-        self.profile_picture_spoofer = ProfilePictureSpoofer(config_manager)
-        self.custom_fflag_modifier = CustomFFlagModifier(
-            config_manager, reload_settings_from_disk=True
-        )
+        self.username_spoofer = UsernameSpoofer(settings)
+        self.profile_picture_spoofer = ProfilePictureSpoofer(settings)
+        self.custom_fflag_modifier = CustomFFlagModifier(settings, settings_file=settings_file)
 
         self._module_interceptors: list[_ModuleInterceptor] = [
             self.username_spoofer,
@@ -229,7 +233,7 @@ class ProxyMaster:
         self._roblox_player_running = False
 
         # In-memory only, on purpose - never read from or written to
-        # config_manager, so it always resets to False on every app launch
+        # the settings, so it always resets to False on every app launch
         self._env_proxy_intercept_all = False
 
         # macOS Hosts File routing is global: authorize it only for an owned guest
@@ -315,10 +319,10 @@ class ProxyMaster:
     def _effective_upstream_mode(self) -> UpstreamMode:
         if self._proxy_debug_enabled() and self._proxy_debug_mode() is ProxyDebugMode.SYSTEM_PROXY:
             return UpstreamMode.SYSTEM_PROXY
-        return self.config_manager.upstream_transport_mode
+        return self.settings.upstream_transport_mode
 
     def _use_env_proxy_mode(self) -> bool:
-        return self.config_manager.proxy_mode is ProxyMode.ENV
+        return self.settings.proxy_mode is ProxyMode.ENV
 
     @staticmethod
     def _has_active_linux_splice_target(splice_env: str) -> bool:
@@ -339,9 +343,7 @@ class ProxyMaster:
         if host_os.IS_WINDOWS:
             return True
         if host_os.IS_MACOS:
-            return macos_rosemary_gate.MACOS_ROSEMARY_AVAILABLE and bool(
-                self.config_manager.macos_rosemary_enabled
-            )
+            return managed_rosemary_on(self.settings)
         if not host_os.IS_LINUX:
             return False
         return self._linux_splice_client_selected() or self._has_active_linux_splice_target(
@@ -571,12 +573,10 @@ class ProxyMaster:
         toggles above) so they survive a restart without the dialog needing
         to have been opened.
         """
-        return [
-            rule for rule in self.config_manager.auto_replace_rules if _is_auto_replace_rule(rule)
-        ]
+        return [rule for rule in self.settings.auto_replace_rules if _is_auto_replace_rule(rule)]
 
     def set_auto_replace_rules(self, rules: list[AutoReplaceRule]) -> None:
-        self.config_manager.auto_replace_rules = [
+        self.settings.auto_replace_rules = [
             {key: value for key, value in rule.items() if isinstance(value, str | bool)}
             for rule in rules
         ]
@@ -615,7 +615,7 @@ class ProxyMaster:
             # Helper/relay platforms keep their existing passthrough behavior.
             # Do not use this as evidence that Windows should enable it globally.
             return True
-        return self.config_manager.wire_preserving_passthrough
+        return self.settings.wire_preserving_passthrough
 
     def original_thumbnail_upstreams(self) -> list[UpstreamEndpoint]:
         """Return real thumbnail endpoints for verified, unspoofed GUI previews."""
@@ -1175,7 +1175,7 @@ class ProxyMaster:
         if host_os.IS_MACOS and not macos_rosemary_gate.MACOS_ROSEMARY_AVAILABLE:
             log_buffer.log('Proxy', 'Native macOS proxy support is disabled; skipping startup')
             return
-        if host_os.IS_MACOS and not bool(self.config_manager.macos_rosemary_enabled):
+        if host_os.IS_MACOS and not managed_rosemary_on(self.settings):
             log_buffer.log('Proxy', 'macOS proxy requires an opted-in managed Rosemary launch')
             return
         if (
@@ -1204,7 +1204,7 @@ class ProxyMaster:
 
     def restart_for_mode_switch(self) -> None:
         """Live-swap the running proxy to a new mode without restarting the
-        app. The mode change (self.config_manager.proxy_mode) must already
+        app. The mode change (self.settings.proxy_mode) must already
         be persisted by the caller before this runs; stop() cleans up
         whatever the old mode had in place (hosts entries, port bindings),
         then start() picks the new mode back up from config. Only safe to
@@ -1304,7 +1304,7 @@ class ProxyMaster:
         return True
 
     def _handle_proxy_startup_cache_clear(self, env_proxy_mode: bool) -> None:
-        custom_fflags_active = bool(self.config_manager.custom_fflags_enabled)
+        custom_fflags_active = self.settings.custom_fflags_enabled
         if env_proxy_mode and is_roblox_running():
             log_buffer.log(
                 'Cleanup',
@@ -1316,7 +1316,7 @@ class ProxyMaster:
                 'Cleanup',
                 'Custom FastFlags are active and Roblox is already running; skipping cache clear',
             )
-        elif self.config_manager.clear_cache_on_launch:
+        elif self.settings.clear_cache_on_launch:
             log_buffer.log('Cleanup', 'Clear cache on launch enabled - deleting cache')
 
             def _delete_and_log() -> None:
@@ -1642,12 +1642,12 @@ class ProxyMaster:
         windows_proxy_info = detect_windows_proxy()
         system_http_proxy = detected_http_proxy(windows_proxy_info)
         upstream_setup.log_system_proxy_info(windows_proxy_info, system_http_proxy)
-        manual_http_proxy = upstream_setup.manual_http_proxy_from_settings(self.config_manager)
-        manual_socks5_proxy = upstream_setup.manual_socks5_proxy_from_settings(self.config_manager)
-        configured_upstream_mode = self.config_manager.upstream_transport_mode
+        manual_http_proxy = upstream_setup.manual_http_proxy(self.settings.http_connect)
+        manual_socks5_proxy = upstream_setup.manual_socks5_proxy(self.settings.socks5)
+        configured_upstream_mode = self.settings.upstream_transport_mode
         effective_upstream_mode = self._effective_upstream_mode()
-        asset_connection_limit = self.config_manager.vpn_compat_max_assetdelivery_connections
-        cdn_connection_limit = self.config_manager.vpn_compat_max_cdn_connections
+        asset_connection_limit = self.settings.vpn_compat_max_assetdelivery_connections
+        cdn_connection_limit = self.settings.vpn_compat_max_cdn_connections
         upstream_setup.log_upstream_transport_settings(
             configured_mode=configured_upstream_mode,
             effective_mode=effective_upstream_mode,
@@ -1658,7 +1658,7 @@ class ProxyMaster:
             cdn_limit=cdn_connection_limit,
         )
 
-        self._texture_stripper = TextureStripper(self.config_manager)
+        self._texture_stripper = TextureStripper(self.replacements)
         self._texture_stripper.set_cache_scraper(self.cache_scraper)
         self._apply_synthetic_cdn_default()
         scraper_ips = upstream_setup.endpoint_ip_candidates(real_endpoints)

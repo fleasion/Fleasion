@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from tests.proxy_fakes import attach_runtime
+from fleasion.config.settings import Settings
 from fleasion.proxy.runtime import linux_client as linux_client_module
 from fleasion.proxy import master as proxy_master
 from fleasion.proxy.system import host_os
@@ -41,7 +42,7 @@ def windows_compatibility(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.mark.parametrize('custom_enabled', [False, True])
 def test_legacy_ca_flag_is_not_forced_or_exempt_from_user_filters(*, custom_enabled: bool) -> None:
     saved_flags = {EMBEDDED_CA_FLAG: 'True', 'FFlagExample': 'True'}
-    config = SimpleNamespace(
+    config = Settings(
         custom_fflags_enabled=custom_enabled,
         custom_fflags=saved_flags.copy(),
         custom_fflag_disabled=[EMBEDDED_CA_FLAG, DYNAMIC_VARIABLE_RELOAD_INTERVAL_FLAG],
@@ -64,7 +65,7 @@ def test_disabling_custom_flags_preserves_upstream_ca_flag_in_startup_cache(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    config = SimpleNamespace(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'True'})
+    config = Settings(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'True'})
     cache_path = tmp_path / 'flag_cache.dat'
     monkeypatch.setattr(custom_fflags_module, 'WINDOWS_FLAG_CACHE_PATH', cache_path)
     header = b'\x03\x00\x00\x00sig\x00'
@@ -108,11 +109,7 @@ def test_startup_cache_is_cleaned_when_saved_toggle_is_already_off(tmp_path: Pat
     cache_path.write_bytes(
         header + b'{"applicationSettings":{"FFlagExample":"True"}}',
     )
-    modifier = CustomFFlagModifier(
-        SimpleNamespace(custom_fflags_enabled=True, custom_fflags={}),
-        flag_cache_path=cache_path,
-        settings_path=settings_path,
-    )
+    modifier = CustomFFlagModifier(Settings.model_validate(settings), flag_cache_path=cache_path)
 
     assert modifier.prime_startup_flag_cache()
     assert json.loads(cache_path.read_bytes()[len(header) :])['applicationSettings'] == {}
@@ -129,7 +126,7 @@ def test_macos_custom_flags_leave_local_client_settings_untouched(
     settings_path.write_text(json.dumps(original), encoding='utf-8')
     before = settings_path.read_bytes()
     modifier = CustomFFlagModifier(
-        SimpleNamespace(custom_fflags_enabled=False, custom_fflags={'FFlagExample': 'True'}),
+        Settings(custom_fflags_enabled=False, custom_fflags={'FFlagExample': 'True'}),
     )
 
     assert not modifier.prime_startup_flag_cache()
@@ -153,7 +150,7 @@ def test_other_platforms_preserve_upstream_ca_flag(
     monkeypatch.setattr(custom_fflags_module, 'IS_WINDOWS', False)
     monkeypatch.setattr(custom_fflags_module.sys, 'platform', platform)
     modifier = CustomFFlagModifier(
-        SimpleNamespace(custom_fflags_enabled=enabled, custom_fflags={'FFlagExample': 'True'}),
+        Settings(custom_fflags_enabled=enabled, custom_fflags={'FFlagExample': 'True'}),
     )
     original = b'{"applicationSettings":{"DFFlagHttpUseEmbeddedCaCerts":"True"}}'
     modified = modifier.modify_response('/v2/settings/application/PCDesktopClient', original)
@@ -170,7 +167,7 @@ def test_explicit_user_ca_flag_is_respected_only_while_custom_flags_are_enabled(
     *, enabled: bool
 ) -> None:
     modifier = CustomFFlagModifier(
-        SimpleNamespace(
+        Settings(
             custom_fflags_enabled=enabled,
             custom_fflags={EMBEDDED_CA_FLAG: 'False'},
         ),
@@ -191,7 +188,7 @@ def test_explicit_user_ca_flag_is_respected_only_while_custom_flags_are_enabled(
     ],
 )
 def test_windows_compatibility_leaves_bootstrapper_documents_unchanged(path: str) -> None:
-    modifier = CustomFFlagModifier(SimpleNamespace(custom_fflags_enabled=False, custom_fflags={}))
+    modifier = CustomFFlagModifier(Settings(custom_fflags_enabled=False, custom_fflags={}))
     original = b'{"applicationSettings":{"DFFlagHttpUseEmbeddedCaCerts":"True"}}'
 
     assert modifier.modify_response(path, original) is original
@@ -209,9 +206,9 @@ def test_windows_does_not_route_clientsettings_with_user_flags_off(
     monkeypatch.setattr(proxy_master, 'log_buffer', SimpleNamespace(log=record_log))
     proxy = proxy_master.ProxyMaster.__new__(proxy_master.ProxyMaster)
     attach_runtime(proxy)
-    setattr(proxy, 'config_manager', SimpleNamespace())
+    setattr(proxy, 'settings', Settings())
     proxy.custom_fflag_modifier = CustomFFlagModifier(
-        SimpleNamespace(custom_fflags_enabled=False, custom_fflags={}),
+        Settings(custom_fflags_enabled=False, custom_fflags={}),
     )
     hosts = proxy._desired_intercept_hosts()  # pyright: ignore[reportPrivateUsage]
     assert 'assetdelivery.roblox.com' in hosts
@@ -235,7 +232,7 @@ def test_sober_arms_delayed_interception_with_custom_flags_off(
     monkeypatch.setattr(platform_linux, 'linux_client_main_process', running_process)
     proxy = proxy_master.ProxyMaster.__new__(proxy_master.ProxyMaster)
     attach_runtime(proxy)
-    setattr(proxy, 'config_manager', SimpleNamespace(custom_fflags_enabled=False))
+    setattr(proxy, 'settings', Settings(custom_fflags_enabled=False))
     proxy.linux_client.installation = SimpleNamespace(  # pyright: ignore[reportAttributeAccessIssue]
         client=SOBER_CLIENT, display_name=SOBER_CLIENT.display_name
     )

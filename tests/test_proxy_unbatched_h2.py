@@ -8,6 +8,8 @@ from typing import TYPE_CHECKING, cast
 
 import pytest
 
+from tests.proxy_fakes import replacements_from
+
 from h2.config import H2Configuration
 from h2.connection import H2Connection
 from h2.events import DataReceived, RequestReceived, ResponseReceived, StreamEnded
@@ -18,7 +20,6 @@ from fleasion.proxy.transport.upstream import UpstreamConnectResult
 from fleasion.utils.security.certs import generate_ca, generate_multi_host_cert
 
 if TYPE_CHECKING:
-    from fleasion.config.manager import ConfigManager
     from fleasion.config.types import ReplacementMaps
     from fleasion.proxy.addons.cache_scraper import CacheScraper
 
@@ -46,7 +47,7 @@ def test_h2_asset_delivery_rewrites_unbatched_id_before_forwarding(
         ca, key = generate_ca(tmp_path)
         default_cert = generate_multi_host_cert('h2-asset', {_HOST}, ca, key, tmp_path)
         proxy = FleasionProxy(
-            texture_stripper=TextureStripper(cast('ConfigManager', _Config())),
+            texture_stripper=TextureStripper(replacements_from(_Config())),
             cache_scraper=cast('CacheScraper', type('Scraper', (), {'enabled': False})()),
             host_certs={},
             default_cert=default_cert,

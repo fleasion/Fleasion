@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, cast
 
 import pytest
 
-from tests.proxy_fakes import attach_runtime
+from tests.proxy_fakes import FakeReplacements, attach_runtime, replacements_from
 from fleasion.proxy.transport.splice_state import SpliceState
 from fleasion.proxy.addons.texture_stripper import TextureStripper
 from fleasion.proxy.server import FleasionProxy
@@ -28,7 +28,6 @@ from fleasion.utils.security.certs import generate_ca, generate_host_cert
 from fleasion.utils.linux.client_keys import LinuxClientKey
 
 if TYPE_CHECKING:
-    from fleasion.config.manager import ConfigManager
     from fleasion.proxy.addons.cache_scraper import CacheScraper
 
 
@@ -252,8 +251,7 @@ def test_real_tls_reuses_existing_http_rules_and_logging(
         server = await asyncio.start_server(upstream, '127.0.0.1', 0, ssl=server_context)
         upstream_port = server.sockets[0].getsockname()[1]
         texture = TextureStripper(
-            cast(
-                'ConfigManager',
+            replacements_from(
                 SimpleNamespace(
                     get_all_replacements=lambda: (
                         dict[str, str](),
@@ -446,7 +444,7 @@ def test_tls_splice_http1_upgrade_relays_binary_bytes(
             texture_stripper=cast(
                 'TextureStripper',
                 SimpleNamespace(
-                    config_manager=SimpleNamespace(
+                    replacements=FakeReplacements(
                         get_all_replacements=lambda: (
                             dict[str, str](), set[str](), dict[str, str](), dict[str, str]()
                         )

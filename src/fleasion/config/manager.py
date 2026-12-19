@@ -8,7 +8,6 @@ caller takes the models directly.
 
 from __future__ import annotations
 
-import sys
 import threading
 from copy import deepcopy
 from typing import TYPE_CHECKING, Literal
@@ -19,6 +18,7 @@ from fleasion.utils.macos.rosemary import gate as macos_rosemary_gate
 from fleasion.utils.paths import CONFIG_FILE, CONFIGS_FOLDER
 
 from . import fflags
+from .gating import managed_rosemary_on, proxy_features_on, proxy_supported
 from .json_files import inspect_config_file
 from .profiles import DEFAULT_CONFIG, ConfigProfiles, is_valid_config_name
 from .replacements import portable_local_path, resolve_local_path
@@ -78,13 +78,13 @@ class ConfigManager:
     def __init__(self) -> None:
         # Bind the paths now: deferred Qt callbacks must not follow module
         # globals that another test or application changes later
-        self._profiles = ConfigProfiles(CONFIGS_FOLDER, threading.RLock())
-        self._profiles.folder.mkdir(parents=True, exist_ok=True)
+        self.profiles = ConfigProfiles(CONFIGS_FOLDER, threading.RLock())
+        self.profiles.folder.mkdir(parents=True, exist_ok=True)
 
         # Very old builds kept the configs inside the settings file
         stored = read_settings(CONFIG_FILE)
         if 'configs' in stored:
-            self._profiles.write_legacy_configs(as_json_object(stored['configs']) or {})
+            self.profiles.write_legacy_configs(as_json_object(stored['configs']) or {})
             stored = _legacy_settings(stored)
 
         self.file = SettingsFile(CONFIG_FILE, stored)
@@ -92,12 +92,12 @@ class ConfigManager:
         self.layout = self.file.layout
         self.state = self.file.state
 
-        self._profiles.ensure_default()
+        self.profiles.ensure_default()
         self.reconcile_configs()
 
         # Builds without Rosemary withdraw an earlier beta opt-in for good, so a
         # later build doesn't quietly turn it back on
-        if sys.platform == 'darwin' and not macos_rosemary_gate.MACOS_ROSEMARY_AVAILABLE:
+        if not proxy_supported():
             withdrawn = self.settings.macos_rosemary_enabled or self.settings.proxy_features_enabled
             self.settings.macos_rosemary_enabled = False
             self.settings.proxy_features_enabled = False
@@ -745,19 +745,16 @@ class ConfigManager:
     @property
     def proxy_features_enabled(self) -> bool:
         """The user's proxy preference; always off on macOS builds without Rosemary."""
-        if sys.platform == 'darwin' and not macos_rosemary_gate.MACOS_ROSEMARY_AVAILABLE:
-            return False
-        return self.settings.proxy_features_enabled
+        return proxy_features_on(self.settings)
 
     @proxy_features_enabled.setter
     def proxy_features_enabled(self, value: bool) -> None:
-        available = sys.platform != 'darwin' or macos_rosemary_gate.MACOS_ROSEMARY_AVAILABLE
-        self.settings.proxy_features_enabled = value and available
+        self.settings.proxy_features_enabled = value and proxy_supported()
 
     @property
     def macos_rosemary_enabled(self) -> bool:
         """Whether the user opted into Fleasion-managed Rosemary on macOS."""
-        return macos_rosemary_gate.MACOS_ROSEMARY_AVAILABLE and self.settings.macos_rosemary_enabled
+        return managed_rosemary_on(self.settings)
 
     @macos_rosemary_enabled.setter
     def macos_rosemary_enabled(self, value: bool) -> None:
@@ -826,11 +823,11 @@ class ConfigManager:
     @property
     def configs_folder(self) -> Path:
         """The folder this manager reads configs from."""
-        return self._profiles.folder
+        return self.profiles.folder
 
     @property
     def config_names(self) -> list[str]:
-        return self._profiles.names()
+        return self.profiles.names()
 
     @staticmethod
     def is_valid_config_name(name: str) -> bool:
@@ -845,7 +842,7 @@ class ConfigManager:
 
     @enabled_configs.setter
     def enabled_configs(self, value: Iterable[str]) -> None:
-        self._profiles.invalidate_replacements()
+        self.profiles.invalidate_replacements()
         self.settings.enabled_configs = list(value)
 
     def is_config_enabled(self, name: str) -> bool:
@@ -882,7 +879,7 @@ class ConfigManager:
 
     def reconcile_configs(self) -> bool:
         """Drop enabled and last configs whose files are gone; return whether anything changed."""
-        self._profiles.ensure_default()
+        self.profiles.ensure_default()
         names = self.config_names
         changed = False
 
@@ -903,14 +900,14 @@ class ConfigManager:
     def create_config(self, name: str) -> bool:
         if name in self.config_names or not is_valid_config_name(name):
             return False
-        self._profiles.save(name, {'replacement_rules': []})
+        self.profiles.save(name, {'replacement_rules': []})
         return True
 
     def duplicate_config(self, name: str, new_name: str) -> bool:
         names = self.config_names
         if name not in names or new_name in names or not is_valid_config_name(new_name):
             return False
-        self._profiles.save(new_name, deepcopy(self._profiles.load(name)))
+        self.profiles.save(new_name, deepcopy(self.profiles.load(name)))
         return True
 
     def delete_config(self, name: str) -> bool:
@@ -919,7 +916,7 @@ class ConfigManager:
         if name not in names or len(names) <= 1:
             return False
         try:
-            self._profiles.delete(name)
+            self.profiles.delete(name)
         except OSError:
             return False
         self.reconcile_configs()
@@ -930,7 +927,7 @@ class ConfigManager:
         if old_name not in names or new_name in names or not is_valid_config_name(new_name):
             return False
         try:
-            self._profiles.rename(old_name, new_name)
+            self.profiles.rename(old_name, new_name)
         except OSError:
             return False
 
@@ -940,7 +937,7 @@ class ConfigManager:
         ]
         if self.settings.last_config == old_name:
             self.settings.last_config = new_name
-        self._profiles.invalidate_replacements()
+        self.profiles.invalidate_replacements()
         return True
 
     def inspect_config_file(self, path: Path) -> ConfigFileInspection:
@@ -949,17 +946,17 @@ class ConfigManager:
 
     def import_config_file(self, path: Path) -> Path:
         """Adopt an inspected external config into the configs folder."""
-        return self._profiles.import_file(path)
+        return self.profiles.import_file(path)
 
     #
     # Rules and replacements
     #
 
     def get_replacement_rules(self, config_name: str) -> ReplacementRules:
-        return self._profiles.rules(config_name)
+        return self.profiles.rules(config_name)
 
     def set_replacement_rules(self, config_name: str, rules: ReplacementRules) -> None:
-        self._profiles.set_rules(config_name, rules)
+        self.profiles.set_rules(config_name, rules)
 
     @property
     def replacement_rules(self) -> ReplacementRules:
@@ -977,21 +974,21 @@ class ConfigManager:
         for the same asset, as in :meth:`get_all_replacements`.
         """
         for order, name in enumerate(self.enabled_configs):
-            for rule in self._profiles.enabled_rules(name):
+            for rule in self.profiles.enabled_rules(name):
                 yield name, order, rule
 
     def enabled_configs_signature(self) -> ReplacementsSignature:
         """Changes whenever an enabled config is toggled or edited on disk."""
-        return self._profiles.signature(self.enabled_configs)
+        return self.profiles.signature(self.enabled_configs)
 
     @property
     def replacements_generation(self) -> int:
         """Bumped whenever in-flight proxy routes may be out of date."""
-        return self._profiles.generation
+        return self.profiles.generation
 
     def invalidate_replacements_cache(self) -> None:
         """Rebuild the maps after an asset changed outside Fleasion."""
-        self._profiles.invalidate_replacements()
+        self.profiles.invalidate_replacements()
 
     def get_all_replacements(self) -> ReplacementMaps:
         """The proxy's unconditional maps from every enabled config.
@@ -1004,7 +1001,7 @@ class ConfigManager:
             - cdn_replacements: asset IDs or types mapped to CDN URLs
             - local_replacements: asset IDs or types mapped to local file paths
         """
-        maps, _filtered = self._profiles.compiled(tuple(self.enabled_configs))
+        maps, _filtered = self.profiles.compiled(tuple(self.enabled_configs))
         return maps
 
     def get_filtered_replacements(self) -> FilteredReplacements:
@@ -1013,13 +1010,13 @@ class ConfigManager:
         These stay out of ``get_all_replacements`` because whether they apply
         depends on the original asset's bytes.
         """
-        _maps, filtered = self._profiles.compiled(tuple(self.enabled_configs))
+        _maps, filtered = self.profiles.compiled(tuple(self.enabled_configs))
         return filtered
 
     def resolve_local_path(self, value: str | Path) -> Path:
         """The file a rule's local path points at, preferring the configs folder."""
-        return resolve_local_path(value, self._profiles.folder)
+        return resolve_local_path(value, self.profiles.folder)
 
     def portable_local_path(self, path: str | Path) -> str:
         """How to store a chosen file, portably when it's inside the configs folder."""
-        return portable_local_path(path, self._profiles.folder)
+        return portable_local_path(path, self.profiles.folder)

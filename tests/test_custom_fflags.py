@@ -8,7 +8,9 @@ from compression.zstd import compress as zstd_compress
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 
-from tests.proxy_fakes import attach_runtime
+from tests.proxy_fakes import FakeReplacements, attach_runtime
+from fleasion.config.settings import Settings
+from fleasion.config.settings_file import SettingsFile
 from fleasion.proxy.http.encoding import compress_dcz, dcz_dictionary_sha256, decompress_body, decompress_dcz
 from fleasion.proxy.http.message import HttpHead
 from fleasion.proxy.http.responses import modified_response
@@ -165,7 +167,7 @@ def _run_client_settings_session(
             return []
 
         texture_stripper = SimpleNamespace(
-            config_manager=SimpleNamespace(get_all_replacements=_empty_replacements)
+            replacements=FakeReplacements(get_all_replacements=_empty_replacements)
         )
         _set_test_attr(proxy, 'texture_stripper', texture_stripper)
         _set_test_attr(proxy, 'cache_scraper', SimpleNamespace(enabled=False))
@@ -236,7 +238,7 @@ def _run_client_settings_session(
 def test_local_dynamic_fastflag_cache_rewrites_dictionary_compressed_android_settings() -> None:
     dictionary = b'shared dcz dictionary for custom flags ' * 100
     path = '/v2/settings-compressed/application/GoogleAndroidApp/' + 'a' * 64 + '.dcz'
-    config = SimpleNamespace(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'True'})
+    config = Settings(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'True'})
     modifier = CustomFFlagModifier(config)
     cache = ClientSettingsLocalCache()
     original = b'{"applicationSettings":{"FFlagExample":"Original"}}'
@@ -276,7 +278,7 @@ def test_local_dynamic_fastflag_cache_rewrites_dictionary_compressed_android_set
 
 
 def test_local_dynamic_fastflag_cache_uses_304_and_updates_on_toggle() -> None:
-    config = SimpleNamespace(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'True'})
+    config = Settings(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'True'})
     modifier = CustomFFlagModifier(config)
     cache = ClientSettingsLocalCache()
     body = b'{"applicationSettings":{"Base":"Old","FFlagExample":"Off"}}'
@@ -362,7 +364,7 @@ def test_clientsettings_cache_cookie_isolation_and_response_vary() -> None:
 
 
 def test_live_shaped_signed_200_avoids_unsigned_304_and_updates_flags() -> None:
-    config = SimpleNamespace(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'A'})
+    config = Settings(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'A'})
     modifier = CustomFFlagModifier(config)
     cache = ClientSettingsLocalCache()
     last_modified = b'Wed, 03 Dec 2025 10:00:00 GMT'
@@ -447,7 +449,7 @@ def test_live_shaped_signed_200_avoids_unsigned_304_and_updates_flags() -> None:
 
 
 def test_long_poll_completes_with_changed_full_response_before_timeout() -> None:
-    config = SimpleNamespace(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'A'})
+    config = Settings(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'A'})
     modifier = CustomFFlagModifier(config)
     cache = ClientSettingsLocalCache()
     body = b'{"applicationSettings":{"FFlagExample":"Off"}}'
@@ -494,7 +496,7 @@ def test_long_poll_completes_with_changed_full_response_before_timeout() -> None
 
 
 def test_local_dynamic_fastflag_cache_revalidates_and_isolates_new_players() -> None:
-    config = SimpleNamespace(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'True'})
+    config = Settings(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'True'})
     modifier = CustomFFlagModifier(config)
     cache = ClientSettingsLocalCache()
 
@@ -534,7 +536,7 @@ def test_local_dynamic_fastflag_cache_revalidates_and_isolates_new_players() -> 
 
 
 def test_local_dynamic_fastflag_cache_does_not_commit_on_failed_delivery() -> None:
-    config = SimpleNamespace(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'True'})
+    config = Settings(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'True'})
     modifier = CustomFFlagModifier(config)
     cache = ClientSettingsLocalCache()
     body = b'{"applicationSettings":{"Base":"original"}}'
@@ -565,7 +567,7 @@ def test_parsed_clientsettings_cache_reuses_pristine_document_across_toggles(
     from fleasion.proxy.addons.custom_fflags import CLIENT_SETTINGS_PARSED_CACHE_MAX_ENTRIES
 
     assert CLIENT_SETTINGS_PARSED_CACHE_MAX_ENTRIES == 2
-    config = SimpleNamespace(custom_fflags_enabled=True, custom_fflags={'FFlagToggle': 'One'})
+    config = Settings(custom_fflags_enabled=True, custom_fflags={'FFlagToggle': 'One'})
     modifier = CustomFFlagModifier(config)
     path = '/settings/application/PCDesktopClient'
     upstream = json.dumps(
@@ -604,7 +606,7 @@ def test_parsed_clientsettings_cache_reuses_pristine_document_across_toggles(
 def test_parsed_clientsettings_cache_invalidates_on_upstream_change(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    config = SimpleNamespace(custom_fflags_enabled=True, custom_fflags={'FFlagToggle': 'One'})
+    config = Settings(custom_fflags_enabled=True, custom_fflags={'FFlagToggle': 'One'})
     modifier = CustomFFlagModifier(config)
     path = '/settings/application/PCDesktopClient'
     upstream_a = b'{"applicationSettings":{"FFlagToggle":"OriginalA","Other":"A"}}'
@@ -629,7 +631,7 @@ def test_parsed_clientsettings_cache_invalidates_on_upstream_change(
 
 def test_fast_json_serializer_preserves_unrelated_nested_values() -> None:
     modifier = CustomFFlagModifier(
-        SimpleNamespace(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'New'})
+        Settings(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'New'})
     )
     payload = {
         'applicationSettings': {'FFlagExample': 'Old', 'Other': ['你好', {'nested': True}]},
@@ -648,7 +650,7 @@ def test_fast_json_serializer_preserves_unrelated_nested_values() -> None:
 
 def test_fast_json_serializer_falls_back_without_losing_large_integers() -> None:
     modifier = CustomFFlagModifier(
-        SimpleNamespace(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'New'})
+        Settings(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'New'})
     )
     giant = 2**100 + 12345
     original = (
@@ -667,7 +669,7 @@ def test_fast_json_serializer_falls_back_without_losing_large_integers() -> None
 
 def test_fast_json_serializer_preserves_legacy_nonstandard_constants() -> None:
     modifier = CustomFFlagModifier(
-        SimpleNamespace(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'New'})
+        Settings(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'New'})
     )
     original = (
         b'{"applicationSettings":{"FFlagExample":"Old","Legacy":NaN},'
@@ -687,7 +689,7 @@ def test_fast_json_serializer_preserves_legacy_nonstandard_constants() -> None:
 
 def test_fast_json_serializer_rejects_invalid_root_shapes_unchanged() -> None:
     modifier = CustomFFlagModifier(
-        SimpleNamespace(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'New'})
+        Settings(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'New'})
     )
     for malformed in (b'[]', b'null', b'{"applicationSettings":[]}', b'{"different":{}}'):
         result, signature = modifier.modify_response_with_delivery(
@@ -716,7 +718,7 @@ def test_normalize_custom_fflags_matches_roblox_string_values() -> None:
 
 
 def test_runtime_flags_skip_individually_disabled_custom_fflags() -> None:
-    config = SimpleNamespace(
+    config = Settings(
         custom_fflags_enabled=True,
         custom_fflags={'FFlagEnabled': 'True', 'FFlagDisabled': 'False'},
         custom_fflag_disabled=['FFlagDisabled'],
@@ -729,7 +731,7 @@ def test_runtime_flags_skip_individually_disabled_custom_fflags() -> None:
 
 
 def test_modifier_merges_all_platform_application_settings() -> None:
-    config = SimpleNamespace(
+    config = Settings(
         custom_fflags_enabled=True,
         custom_fflags={'DFIntTaskSchedulerTargetFps': '20'},
     )
@@ -755,7 +757,7 @@ def test_modifier_merges_all_platform_application_settings() -> None:
 
 
 def test_modifier_always_enforces_fast_dynamic_reload_without_saving_it() -> None:
-    config = SimpleNamespace(
+    config = Settings(
         custom_fflags_enabled=True,
         custom_fflags={DYNAMIC_VARIABLE_RELOAD_INTERVAL_FLAG: '120'},
     )
@@ -771,7 +773,7 @@ def test_modifier_always_enforces_fast_dynamic_reload_without_saving_it() -> Non
 
 
 def test_modifier_primes_the_uncompressed_windows_flag_cache(tmp_path: Path) -> None:
-    config = SimpleNamespace(
+    config = Settings(
         custom_fflags_enabled=True,
         custom_fflags={'DFIntTaskSchedulerTargetFps': '37'},
     )
@@ -792,7 +794,7 @@ def test_modifier_primes_the_uncompressed_windows_flag_cache(tmp_path: Path) -> 
 
 
 def test_modifier_removes_disabled_override_from_windows_flag_cache(tmp_path: Path) -> None:
-    config = SimpleNamespace(
+    config = Settings(
         custom_fflags_enabled=True,
         custom_fflags={'FFlagFleasionGateMarker': 'True'},
         custom_fflag_disabled=[],
@@ -815,7 +817,7 @@ def test_modifier_removes_disabled_override_from_windows_flag_cache(tmp_path: Pa
 def test_modifier_removes_all_saved_overrides_when_windows_feature_is_disabled(
     tmp_path: Path,
 ) -> None:
-    config = SimpleNamespace(
+    config = Settings(
         custom_fflags_enabled=True,
         custom_fflags={'FFlagFleasionGateMarker': 'True'},
         custom_fflag_disabled=[],
@@ -840,7 +842,7 @@ def test_macos_custom_flags_are_only_delivered_through_proxy(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(custom_fflags_module, 'IS_WINDOWS', False)
-    config = SimpleNamespace(
+    config = Settings(
         custom_fflags_enabled=True,
         custom_fflags={'DFFlagDebugDrawBroadPhaseAABBs': 'True', 'FFlagExample': 'False'},
     )
@@ -868,7 +870,7 @@ def test_macos_custom_flag_changes_and_disabling_never_edit_local_settings(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(custom_fflags_module, 'IS_WINDOWS', False)
-    config = SimpleNamespace(
+    config = Settings(
         custom_fflags_enabled=True,
         custom_fflags={'FFlagExample': 'True'},
     )
@@ -888,7 +890,7 @@ def test_macos_custom_flag_changes_and_disabling_never_edit_local_settings(
 
 
 def test_modifier_does_not_replace_an_unknown_compressed_flag_cache(tmp_path: Path) -> None:
-    config = SimpleNamespace(custom_fflags_enabled=True, custom_fflags={})
+    config = Settings(custom_fflags_enabled=True, custom_fflags={})
     cache_path = tmp_path / 'flag_cache.dat'
     original = b'\x00\x00\x00\x00\x01compressed'
     cache_path.write_bytes(original)
@@ -898,7 +900,7 @@ def test_modifier_does_not_replace_an_unknown_compressed_flag_cache(tmp_path: Pa
 
 
 def test_modifier_requests_fresh_responses_until_each_flag_set_is_delivered() -> None:
-    config = SimpleNamespace(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'True'})
+    config = Settings(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'True'})
     modifier = CustomFFlagModifier(config)
 
     assert modifier.requires_fresh_response()
@@ -912,7 +914,7 @@ def test_modifier_requests_fresh_responses_until_each_flag_set_is_delivered() ->
 
 
 def test_modifier_requests_a_fresh_response_again_after_player_relaunch() -> None:
-    config = SimpleNamespace(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'True'})
+    config = Settings(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'True'})
     modifier = CustomFFlagModifier(config)
 
     assert modifier.requires_fresh_response()
@@ -925,7 +927,7 @@ def test_modifier_requests_a_fresh_response_again_after_player_relaunch() -> Non
 
 
 def test_late_response_from_previous_player_cannot_satisfy_new_launch() -> None:
-    config = SimpleNamespace(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'True'})
+    config = Settings(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'True'})
     modifier = CustomFFlagModifier(config)
     old_generation = modifier.delivery_generation()
 
@@ -940,7 +942,7 @@ def test_late_response_from_previous_player_cannot_satisfy_new_launch() -> None:
 
 
 def test_delivery_generation_check_and_commit_are_atomic(monkeypatch: pytest.MonkeyPatch) -> None:
-    config = SimpleNamespace(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'True'})
+    config = Settings(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'True'})
     modifier = CustomFFlagModifier(config)
     generation = modifier.delivery_generation()
     signature = _modifier_flag_signature(modifier, modifier.runtime_flags())
@@ -995,8 +997,8 @@ def test_modifier_reloads_saved_flags_without_restarting_the_proxy(tmp_path: Pat
         ),
         encoding='utf-8',
     )
-    config = SimpleNamespace(custom_fflags_enabled=False, custom_fflags={})
-    modifier = CustomFFlagModifier(config, settings_path=settings_path)
+    settings_file = SettingsFile(settings_path)
+    modifier = CustomFFlagModifier(settings_file.settings, settings_file=settings_file)
 
     assert modifier.is_enabled()
     assert modifier.runtime_flags()['DFFlagDebugDrawBroadPhaseAABBs'] == 'True'
@@ -1004,6 +1006,7 @@ def test_modifier_reloads_saved_flags_without_restarting_the_proxy(tmp_path: Pat
     modifier.note_response_success()
     assert not modifier.requires_fresh_response()
 
+    # Another process edits the file; a held request's timeout picks it up
     settings_path.write_text(
         json.dumps(
             {
@@ -1013,13 +1016,14 @@ def test_modifier_reloads_saved_flags_without_restarting_the_proxy(tmp_path: Pat
         ),
         encoding='utf-8',
     )
+    modifier.check_external_settings_changes()
 
     assert modifier.runtime_flags()['DFFlagDebugDrawBroadPhaseAABBs'] == 'False'
     assert modifier.requires_fresh_response()
 
 
 def test_proxy_applies_custom_fflags_when_enabled_while_request_is_in_flight() -> None:
-    config = SimpleNamespace(custom_fflags_enabled=False, custom_fflags={'FFlagExample': 'True'})
+    config = Settings(custom_fflags_enabled=False, custom_fflags={'FFlagExample': 'True'})
     modifier = CustomFFlagModifier(config)
     body = b'{"applicationSettings":{"Existing":"True"}}'
     response = (
@@ -1043,7 +1047,7 @@ def test_proxy_applies_custom_fflags_when_enabled_while_request_is_in_flight() -
 
 def test_proxy_logs_empty_2xx_client_settings_responses_as_delivery_failures() -> None:
     for status_line, status_code in ((b'200 OK', 200), (b'204 No Content', 204)):
-        config = SimpleNamespace(
+        config = Settings(
             custom_fflags_enabled=True,
             custom_fflags={'FFlagExample': 'True'},
         )
@@ -1073,7 +1077,7 @@ def test_proxy_logs_empty_2xx_client_settings_responses_as_delivery_failures() -
 
 
 def test_proxy_counts_already_correct_client_settings_response_as_success() -> None:
-    config = SimpleNamespace(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'True'})
+    config = Settings(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'True'})
     modifier = CustomFFlagModifier(config)
     body = json.dumps(
         {
@@ -1098,7 +1102,7 @@ def test_proxy_counts_already_correct_client_settings_response_as_success() -> N
 
 
 def test_failed_fresh_response_keeps_next_conditional_request_armed() -> None:
-    config = SimpleNamespace(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'True'})
+    config = Settings(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'True'})
     modifier = CustomFFlagModifier(config)
 
     _client_response, first_request = _run_client_settings_session(
@@ -1127,7 +1131,7 @@ def test_failed_fresh_response_keeps_next_conditional_request_armed() -> None:
 
 
 def test_dropped_intercepted_client_settings_response_keeps_freshness_armed() -> None:
-    config = SimpleNamespace(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'True'})
+    config = Settings(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'True'})
     modifier = CustomFFlagModifier(config)
     body = b'{"applicationSettings":{"Existing":"True"}}'
     response = (
@@ -1148,7 +1152,7 @@ def test_dropped_intercepted_client_settings_response_keeps_freshness_armed() ->
 
 
 def test_forwarded_intercepted_client_settings_response_acknowledges_delivery() -> None:
-    config = SimpleNamespace(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'True'})
+    config = Settings(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'True'})
     modifier = CustomFFlagModifier(config)
     body = b'{"applicationSettings":{"Existing":"True"}}'
     response = (
@@ -1170,7 +1174,7 @@ def test_forwarded_intercepted_client_settings_response_acknowledges_delivery() 
 
 
 def test_auto_replace_that_changes_injected_flag_keeps_freshness_armed() -> None:
-    config = SimpleNamespace(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'True'})
+    config = Settings(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'True'})
     modifier = CustomFFlagModifier(config)
     body = b'{"applicationSettings":{"Existing":"True"}}'
     response = (
@@ -1202,7 +1206,7 @@ def test_auto_replace_that_changes_injected_flag_keeps_freshness_armed() -> None
 
 
 def test_client_disconnect_before_drain_keeps_freshness_armed() -> None:
-    config = SimpleNamespace(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'True'})
+    config = Settings(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'True'})
     modifier = CustomFFlagModifier(config)
     body = b'{"applicationSettings":{"Existing":"True"}}'
     response = (
@@ -1222,7 +1226,7 @@ def test_client_disconnect_before_drain_keeps_freshness_armed() -> None:
 
 
 def test_request_started_before_launch_generation_bump_cannot_satisfy_new_player() -> None:
-    config = SimpleNamespace(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'True'})
+    config = Settings(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'True'})
     modifier = CustomFFlagModifier(config)
     body = b'{"applicationSettings":{"Existing":"True"}}'
     response = (
@@ -1267,7 +1271,7 @@ def test_browser_bypass_header_is_never_sent_upstream() -> None:
 
 
 def test_modifier_passes_the_windows_bootstrapper_through_unchanged() -> None:
-    config = SimpleNamespace(
+    config = Settings(
         custom_fflags_enabled=True,
         custom_fflags={'DFIntTaskSchedulerTargetFps': '20'},
     )
@@ -1282,7 +1286,7 @@ def test_modifier_passes_the_windows_bootstrapper_through_unchanged() -> None:
 
 
 def test_modifier_leaves_configuration_unchanged_when_disabled() -> None:
-    config = SimpleNamespace(
+    config = Settings(
         custom_fflags_enabled=False,
         custom_fflags={'DFIntTaskSchedulerTargetFps': '20'},
     )
@@ -1295,7 +1299,7 @@ def test_modifier_leaves_configuration_unchanged_when_disabled() -> None:
 
 
 def test_proxy_preserves_upstream_certificate_flag_with_custom_flags_off() -> None:
-    config = SimpleNamespace(custom_fflags_enabled=False, custom_fflags={'FFlagExample': 'True'})
+    config = Settings(custom_fflags_enabled=False, custom_fflags={'FFlagExample': 'True'})
     modifier = CustomFFlagModifier(config)
     body = b'{"applicationSettings":{"DFFlagHttpUseEmbeddedCaCerts":"True","Existing":"True"}}'
     response = (
@@ -1392,7 +1396,7 @@ def test_windows_custom_fflags_intercept_clientsettings_before_player_starts(
 
     proxy = _TestProxyMaster.__new__(_TestProxyMaster)
     attach_runtime(proxy)
-    _set_test_attr(proxy, 'config_manager', SimpleNamespace())
+    _set_test_attr(proxy, 'settings', Settings())
     _set_test_attr(proxy, 'username_spoofer', SimpleNamespace(is_enabled=lambda: False))
     _set_test_attr(proxy, 'custom_fflag_modifier', SimpleNamespace(is_enabled=lambda: True))
     _set_test_attr(proxy, '_roblox_player_running', value=False)
@@ -1488,7 +1492,7 @@ def test_successful_client_settings_injection_does_not_log_per_refresh(
         calls.append((category, message))
 
     monkeypatch.setattr(custom_fflags_module.log_buffer, 'log', _capture_log)
-    config = SimpleNamespace(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'True'})
+    config = Settings(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'True'})
     modifier = CustomFFlagModifier(config)
     original = b'{"applicationSettings":{"Existing":"True"}}'
 
@@ -1509,7 +1513,7 @@ def test_repeated_client_settings_failures_are_rate_limited_and_report_stall(
 
     monkeypatch.setattr(custom_fflags_module.time, 'monotonic', lambda: now[0])
     monkeypatch.setattr(custom_fflags_module.log_buffer, 'log', _capture_log)
-    config = SimpleNamespace(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'True'})
+    config = Settings(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'True'})
     modifier = CustomFFlagModifier(config)
 
     bad = b'not-json'
@@ -1535,7 +1539,7 @@ def test_successful_client_settings_response_resets_failure_stall_timer(
 
     monkeypatch.setattr(custom_fflags_module.time, 'monotonic', lambda: now[0])
     monkeypatch.setattr(custom_fflags_module.log_buffer, 'log', _capture_log)
-    config = SimpleNamespace(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'True'})
+    config = Settings(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'True'})
     modifier = CustomFFlagModifier(config)
 
     modifier.log_response_failure('decode', 'first failure')
@@ -1549,7 +1553,7 @@ def test_successful_client_settings_response_resets_failure_stall_timer(
 
 
 def test_runtime_flags_skip_members_of_disabled_fastflag_folders() -> None:
-    config = SimpleNamespace(
+    config = Settings(
         custom_fflags_enabled=True,
         custom_fflags={
             'FFlagFolderMember': 'True',
@@ -1568,7 +1572,7 @@ def test_runtime_flags_skip_members_of_disabled_fastflag_folders() -> None:
 
 def test_cached_unconditional_zstd_requests_are_rate_limited() -> None:
     """Reproduce repeated GoogleAndroidApp.zst GETs without validators."""
-    config = SimpleNamespace(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'True'})
+    config = Settings(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'True'})
     modifier = CustomFFlagModifier(config)
     cache = ClientSettingsLocalCache()
     path = '/v2/settings-compressed/application/GoogleAndroidApp.zst'
@@ -1601,7 +1605,7 @@ def test_cached_unconditional_zstd_requests_are_rate_limited() -> None:
 
 
 def test_cached_unconditional_request_wakes_when_a_flag_changes() -> None:
-    config = SimpleNamespace(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'True'})
+    config = Settings(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'True'})
     modifier = CustomFFlagModifier(config)
     cache = ClientSettingsLocalCache()
     body = b'{"applicationSettings":{"FFlagExample":"Upstream"}}'
@@ -1632,7 +1636,7 @@ def test_cached_unconditional_request_wakes_when_a_flag_changes() -> None:
 
 
 def test_stale_conditional_validator_gets_immediate_cached_full_response() -> None:
-    config = SimpleNamespace(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'True'})
+    config = Settings(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'True'})
     modifier = CustomFFlagModifier(config)
     cache = ClientSettingsLocalCache()
     body = b'{"applicationSettings":{"FFlagExample":"Upstream"}}'
@@ -1662,7 +1666,7 @@ def test_stale_conditional_validator_gets_immediate_cached_full_response() -> No
 
 
 def test_matching_signed_last_modified_304_is_still_long_polled() -> None:
-    config = SimpleNamespace(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'True'})
+    config = Settings(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'True'})
     modifier = CustomFFlagModifier(config)
     cache = ClientSettingsLocalCache()
     body = b'{"applicationSettings":{"FFlagExample":"Upstream"}}'

@@ -8,7 +8,7 @@ import sys
 import threading
 import time
 from collections import OrderedDict
-from typing import Protocol, TypeGuard, cast
+from typing import TYPE_CHECKING, cast
 lazy from pathlib import Path
 
 import orjson
@@ -22,28 +22,12 @@ from fleasion.utils.formats.json_types import (
     as_json_object,
     as_object_dict,
 )
-from fleasion.utils.paths import CONFIG_FILE, LOCAL_APPDATA
+from fleasion.utils.paths import LOCAL_APPDATA
 from fleasion.utils.roblox.fflag_resolution import expand_unprefixed_fflags
 
-
-class _CustomFFlagConfig(Protocol):
-    @property
-    def custom_fflags_enabled(self) -> bool: ...
-
-    @property
-    def custom_fflags(self) -> object: ...
-
-
-def _is_custom_fflag_config(value: object) -> TypeGuard[_CustomFFlagConfig]:
-    enabled: object = getattr(value, 'custom_fflags_enabled', None)
-    flags: object = getattr(value, 'custom_fflags', None)
-    return isinstance(enabled, bool) and isinstance(flags, dict)
-
-
-def _config_value(config: object, name: str) -> object:
-    """Read an optional config member that older or test configs may lack."""
-    value: object = getattr(config, name, None)
-    return value
+if TYPE_CHECKING:
+    from fleasion.config.settings import Settings
+    from fleasion.config.settings_file import SettingsFile
 
 
 CLIENT_SETTINGS_APPLICATION_PATH = '/settings/application/'
@@ -94,21 +78,20 @@ class CustomFFlagModifier:
 
     def __init__(
         self,
-        config_manager: object,
+        settings: Settings,
         flag_cache_path: Path | None = None,
-        settings_path: Path | None = None,
-        reload_settings_from_disk: bool = False,
+        *,
+        settings_file: SettingsFile | None = None,
     ) -> None:
-        if not _is_custom_fflag_config(config_manager):
-            msg = 'Custom FastFlag config is missing its enabled state or flag mapping'
-            raise TypeError(msg)
-        self.config_manager = config_manager
+        self.settings = settings
+        self._settings_file = settings_file
         self._flag_cache_path = flag_cache_path
         self._windows_seeded_flag_names: set[str] = set()
         self._last_fresh_response_flags: tuple[tuple[str, str], ...] | None = None
         self._delivery_generation = 0
         self._delivery_state_lock = threading.Lock()
-        self._settings_path = settings_path or (CONFIG_FILE if reload_settings_from_disk else None)
+
+        # Values from an edit made outside Fleasion, read when a held request times out
         self._settings_signature: tuple[int, int] | None = None
         self._disk_enabled: bool | None = None
         self._disk_flags: JsonObject | None = None
@@ -120,12 +103,19 @@ class CustomFFlagModifier:
         self._last_failure_log_at: dict[str, float] = {}
         # Cache pristine decoded documents; never store a mutated flag overlay
         self._parsed_response_cache: OrderedDict[bytes, tuple[JsonObject, bool]] = OrderedDict()
-        self.change_signal = ClientSettingsChangeSignal()
-        subscribe = _config_value(config_manager, 'subscribe_custom_fflag_changes')
-        self._use_live_config = callable(subscribe)
         self._external_settings_active = False
-        if callable(subscribe):
-            subscribe(self._on_saved_config_change)
+
+        # Changes to the delivered flags wake held ClientSettings requests at once
+        self.change_signal = ClientSettingsChangeSignal()
+        events = settings.events
+        for signal in (
+            events.custom_fflags_enabled,
+            events.custom_fflags,
+            events.custom_fflag_disabled,
+            events.custom_fflag_folders,
+            events.custom_fflag_disabled_folders,
+        ):
+            signal.connect(self._on_saved_config_change)
 
     def _on_saved_config_change(self) -> None:
         """Prioritize the shared in-memory settings without a disk read."""
@@ -134,22 +124,20 @@ class CustomFFlagModifier:
 
     def check_external_settings_changes(self) -> None:
         """Import out-of-process file edits at a held request's timeout."""
-        if not self._use_live_config or self._settings_path is None:
-            return
-        if _config_value(self.config_manager, 'has_pending_custom_fflag_save'):
+        settings_file = self._settings_file
+        if settings_file is None or settings_file.has_pending_save:
             return
         try:
-            stat_result = self._settings_path.stat()
+            stat_result = settings_file.path.stat()
         except OSError:
             return
         signature = (stat_result.st_mtime_ns, stat_result.st_size)
-        persisted = _config_value(self.config_manager, 'last_written_settings_signature')
-        if signature == persisted:
+        if signature == settings_file.last_written_signature:
             self._external_settings_active = False
             return
         if signature == self._settings_signature:
             return
-        self._refresh_settings_from_disk(force=True)
+        self._refresh_settings_from_disk()
         self._external_settings_active = self._settings_signature == signature
 
     @staticmethod
@@ -219,16 +207,17 @@ class CustomFFlagModifier:
                 )
         log_buffer.log('CustomFFlags', message)
 
-    def _refresh_settings_from_disk(self, *, force: bool = False) -> None:
-        """Refresh external settings only when explicitly polling for file edits."""
-        if self._settings_path is None or (self._use_live_config and not force):
+    def _refresh_settings_from_disk(self) -> None:
+        """Read the delivered flags from the file, after it was edited outside Fleasion."""
+        if self._settings_file is None:
             return
+        path = self._settings_file.path
         try:
-            stat_result = self._settings_path.stat()
+            stat_result = path.stat()
             signature = (stat_result.st_mtime_ns, stat_result.st_size)
             if signature == self._settings_signature:
                 return
-            data_value: object = json.loads(self._settings_path.read_text(encoding='utf-8'))
+            data_value: object = json.loads(path.read_text(encoding='utf-8'))
         except OSError, UnicodeDecodeError, json.JSONDecodeError:
             return
 
@@ -252,12 +241,9 @@ class CustomFFlagModifier:
 
     def custom_flags_enabled(self) -> bool:
         """Return the user's custom FastFlag toggle independently of compatibility."""
-        self._refresh_settings_from_disk()
-        if (
-            not self._use_live_config or self._external_settings_active
-        ) and self._disk_enabled is not None:
+        if self._external_settings_active and self._disk_enabled is not None:
             return self._disk_enabled
-        return self.config_manager.custom_fflags_enabled
+        return self.settings.custom_fflags_enabled
 
     @staticmethod
     def handles_path(path: str) -> bool:
@@ -278,39 +264,38 @@ class CustomFFlagModifier:
 
     def runtime_flags(self) -> dict[str, str]:
         """Return enabled custom flags and the non-persisted refresh companion."""
-        self._refresh_settings_from_disk()
-        use_external = not self._use_live_config or self._external_settings_active
-        saved_flags = (
+        settings = self.settings
+        use_external = self._external_settings_active
+        saved_flags: object = (
             self._disk_flags
             if use_external and self._disk_flags is not None
-            else self.config_manager.custom_fflags
+            else settings.custom_fflags
         )
         enabled = (
             self._disk_enabled
             if use_external and self._disk_enabled is not None
-            else self.config_manager.custom_fflags_enabled
+            else settings.custom_fflags_enabled
         )
         if not enabled:
             return {}
         flags = normalize_custom_fflags(saved_flags)
-        disabled = (
+        disabled: list[JsonValue] = (
             self._disk_disabled
             if use_external and self._disk_disabled is not None
-            else as_json_array(_config_value(self.config_manager, 'custom_fflag_disabled')) or []
+            else [*settings.custom_fflag_disabled]
         )
         disabled_names = {str(name).strip() for name in disabled}
-        folders = (
+        folders: object = (
             self._disk_folders
             if use_external and self._disk_folders is not None
-            else _config_value(self.config_manager, 'custom_fflag_folders')
+            else settings.custom_fflag_folders
         )
-        disabled_folders = (
+        disabled_folders: list[JsonValue] = (
             self._disk_disabled_folders
             if use_external and self._disk_disabled_folders is not None
-            else as_json_array(_config_value(self.config_manager, 'custom_fflag_disabled_folders'))
-            or []
+            else [*settings.custom_fflag_disabled_folders]
         )
-        folder_mapping = as_json_object(folders) or {}
+        folder_mapping = as_object_dict(folders) or {}
         disabled_folder_names = {str(name).strip() for name in disabled_folders}
         for folder_name in disabled_folder_names:
             members = as_json_array(folder_mapping.get(folder_name, [])) or []
@@ -379,12 +364,11 @@ class CustomFFlagModifier:
 
         enabled = self.is_enabled()
         flags = self.runtime_flags() if enabled else {}
-        self._refresh_settings_from_disk()
-        use_external = not self._use_live_config or self._external_settings_active
-        saved_flags = (
+        use_external = self._external_settings_active
+        saved_flags: object = (
             self._disk_flags
             if use_external and self._disk_flags is not None
-            else self.config_manager.custom_fflags
+            else self.settings.custom_fflags
         )
         saved_names = set(normalize_custom_fflags(saved_flags))
         stale_names = (

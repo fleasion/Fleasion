@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from tests.proxy_fakes import FakeReplacements
+
 import asyncio
 import ssl
 from pathlib import Path
@@ -39,7 +41,7 @@ def _proxy(path: Path) -> FleasionProxy:
         texture_stripper=cast(
             "TextureStripper",
             SimpleNamespace(
-                config_manager=SimpleNamespace(get_all_replacements=_empty_replacements)
+                replacements=FakeReplacements(get_all_replacements=_empty_replacements)
             ),
         ),
         cache_scraper=cast("CacheScraper", SimpleNamespace(enabled=False)),

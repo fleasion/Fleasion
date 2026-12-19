@@ -96,6 +96,7 @@ from fleasion.modifications import ModificationManager
 from fleasion.prejsons import download_prejsons
 from fleasion.proxy.master import ProxyMaster
 from fleasion.proxy.options import RuntimeOptions
+from fleasion.proxy.replacement_index import ReplacementIndex
 from fleasion.proxy.types import ProxyStartError
 from fleasion.utils import (
     APP_NAME,
@@ -548,7 +549,11 @@ def run_application() -> None:
 
     # Initialize proxy master
     proxy_master = ProxyMaster(
-        config_manager, on_proxy_start_error=_on_proxy_start_error, runtime=runtime
+        config_manager.settings,
+        ReplacementIndex(config_manager.profiles, config_manager.settings),
+        on_proxy_start_error=_on_proxy_start_error,
+        settings_file=config_manager.file,
+        runtime=runtime,
     )
     # The spoofer survives proxy stop/start; only release identity and
     # advertised local-image URLs when the application actually exits

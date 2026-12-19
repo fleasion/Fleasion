@@ -211,7 +211,7 @@ def test_config_manager_notifies_modifier_only_on_relevant_saved_changes(
         received.append((config.custom_fflags_enabled, config.custom_fflags))
 
     config.subscribe_custom_fflag_changes(callback)
-    modifier = CustomFFlagModifier(config, settings_path=folder / 'settings.json')
+    modifier = CustomFFlagModifier(config.settings, settings_file=config.file)
     original = tuple(sorted(modifier.runtime_flags().items()))
 
     async def run() -> None:

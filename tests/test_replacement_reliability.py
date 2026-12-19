@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from tests.proxy_fakes import attach_runtime
+from tests.proxy_fakes import attach_runtime, replacements_from
 from fleasion.config.types import ProxyDebugMode
 from fleasion.proxy.options import RuntimeOptions
 from fleasion.proxy.addons.texture_stripper import removals, routes, textures
@@ -36,7 +36,6 @@ from fleasion.config.types import ReplacementMode
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from fleasion.config.manager import ConfigManager
     from fleasion.proxy.addons.cache_scraper import CacheScraper
     from fleasion.config.types import ReplacementMaps
 
@@ -79,7 +78,7 @@ def log(monkeypatch: pytest.MonkeyPatch) -> _Log:
 
 
 def _stripper(config: _Config) -> TextureStripper:
-    return TextureStripper(cast('ConfigManager', config))
+    return TextureStripper(replacements_from(config))
 
 
 # Durable route defaults
@@ -510,7 +509,7 @@ def test_removed_batch_entries_receive_permanent_errors() -> None:
         ]
     ).encode()
     sent, _ = stripper.process_batch_request(
-        request, {}, config.get_all_replacements(), 'removal'
+        request, {}, 'removal'
     )
     assert [item['requestId'] for item in json.loads(sent)] == ['keep']
     upstream = json.dumps([{'requestId': 'keep', 'location': _ORIGINAL}]).encode()
@@ -527,7 +526,7 @@ def test_discarded_batch_forgets_removed_entries() -> None:
     config = _Config(removals={10})
     stripper = _stripper(config)
     request = b'[{"requestId":"a","assetId":10},{"requestId":"b","assetId":12}]'
-    stripper.process_batch_request(request, {}, config.get_all_replacements(), 'failed')
+    stripper.process_batch_request(request, {}, 'failed')
     stripper.discard_batch('failed')
     assert stripper.take_removed_response_items('failed') == []
 
@@ -600,7 +599,7 @@ def _route_original(
     stripper: TextureStripper, config: _Config, entry: dict[str, object], response: object
 ) -> None:
     request = json.dumps([{'requestId': 'a', **entry}]).encode()
-    sent, _ = stripper.process_batch_request(request, {}, config.get_all_replacements(), 'b')
+    sent, _ = stripper.process_batch_request(request, {}, 'b')
     stripper.process_batch_response(sent, json.dumps(response).encode(), {}, 'b')
 
 

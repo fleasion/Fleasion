@@ -13,6 +13,7 @@ from fleasion.utils.formats.json_types import JsonObject, JsonValue, as_json_obj
 lazy from fleasion.utils.roblox import auth as roblox_auth
 
 if TYPE_CHECKING:
+    from fleasion.config.settings import SpooferChoices
     from fleasion.proxy.flow import ProxyFlow
 
 PROFILE_ENDPOINT_FRAGMENT = '/v1/user/profiles/get-profiles'
@@ -59,16 +60,16 @@ class _SpooferState(TypedDict):
     self_game_creator: bool
 
 
-class _ConfigSource(Protocol):
+class _SettingsSource(Protocol):
     @property
-    def username_spoofer(self) -> JsonObject: ...
+    def username_spoofer(self) -> SpooferChoices: ...
 
 
 class UsernameSpoofer:
     """Central username spoofer state and response modifier."""
 
-    def __init__(self, config_manager: _ConfigSource | None = None) -> None:
-        self._config = config_manager
+    def __init__(self, settings: _SettingsSource | None = None) -> None:
+        self._config = settings
         self._lock = threading.Lock()
         self._current_user_id: str | None = None
         self._current_username = ''
@@ -88,24 +89,10 @@ class UsernameSpoofer:
         }
 
     def _load_state_from_config(self) -> _SpooferState:
-        state = self._default_state()
-        if self._config is None:
-            return state
-        saved = self._config.username_spoofer
-        merged: JsonObject = {
-            'save_settings': state['save_settings'],
-            'others_name': state['others_name'],
-            'others_apply_ingame': state['others_apply_ingame'],
-            'others_verified': state['others_verified'],
-            'self_name': state['self_name'],
-            'self_apply_ingame': state['self_apply_ingame'],
-            'self_verified': state['self_verified'],
-            'self_game_creator': state['self_game_creator'],
-        }
-        merged.update(saved)
-        if not merged.get('save_settings', False):
+        # Saved choices apply only when the user asked to keep them
+        if self._config is None or not (saved := self._config.username_spoofer).save_settings:
             return self._default_state()
-        return self._normalize_state(merged)
+        return self._normalize_state(saved.model_dump())
 
     def _normalize_state(self, state: JsonObject) -> _SpooferState:
         base = self._default_state()

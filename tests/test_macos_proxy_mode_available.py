@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import os
 from pathlib import Path
 
@@ -21,7 +22,7 @@ def test_managed_macos_proxy_mode_is_selectable(
 ) -> None:
     if QApplication.instance() is None:
         QApplication([])
-    monkeypatch.setattr(config_module.sys, 'platform', 'darwin')
+    monkeypatch.setattr(sys, 'platform', 'darwin')
     monkeypatch.setattr(macos_rosemary_gate, 'MACOS_ROSEMARY_AVAILABLE', True)
     storage = tmp_path / 'config'
     monkeypatch.setattr(config_module, 'CONFIG_FILE', storage / 'settings.json')

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from tests.proxy_fakes import FakeReplacements
+
 import asyncio
 from pathlib import Path
 from types import SimpleNamespace
@@ -39,7 +41,7 @@ def _proxy(
         texture_stripper=cast(
             'TextureStripper',
             SimpleNamespace(
-                config_manager=SimpleNamespace(
+                replacements=FakeReplacements(
                     get_all_replacements=_empty_replacements
                 )
             ),

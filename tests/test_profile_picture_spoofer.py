@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, cast
 import pytest
 import requests
 
+from fleasion.config.settings import ProfilePicture
 from fleasion.proxy.flow import ProxyFlow
 from fleasion.proxy.http.local_file import serve_local_file
 from fleasion.proxy.addons import profile_picture_spoofer as pfp_module
@@ -26,7 +27,7 @@ from fleasion.proxy.addons.profile_picture_spoofer import (
 )
 
 if TYPE_CHECKING:
-    from fleasion.utils.formats.json_types import JsonObject
+    pass
 
 REMOTE = 'https://example.com/me.png'
 AVATAR_URL = 'https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds=5'
@@ -97,9 +98,9 @@ def test_saved_rows_are_read_on_first_use_not_at_construction() -> None:
         reads = 0
 
         @property
-        def profile_picture_entries(self) -> list[JsonObject]:
+        def profile_picture_entries(self) -> list[ProfilePicture]:
             Config.reads += 1
-            return [{'enabled': True, 'target': '5', 'image_url': REMOTE}]
+            return [ProfilePicture(enabled=True, target='5', image_url=REMOTE)]
 
     spoofer = ProfilePictureSpoofer(Config())
     assert Config.reads == 0

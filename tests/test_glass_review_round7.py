@@ -16,6 +16,7 @@ from PySide6.QtWidgets import QApplication
 from fleasion.config import manager
 from fleasion.gui import conflicts
 from fleasion.proxy.addons.texture_stripper import TextureStripper
+from fleasion.proxy.replacement_index import ReplacementIndex
 from fleasion.utils.formats.json_types import JsonValue
 
 if TYPE_CHECKING:
@@ -56,7 +57,8 @@ def _process(
     batch: str,
 ) -> dict[str, JsonValue]:
     body = json.dumps([entry]).encode()
-    changed, _ = stripper.process_batch_request(body, {}, replacements, batch_id=batch)
+    assert stripper.replacements.current().maps == replacements
+    changed, _ = stripper.process_batch_request(body, {}, batch_id=batch)
     return cast('dict[str, JsonValue]', json.loads(changed)[0])
 
 
@@ -69,7 +71,7 @@ def test_virtual_animation_config_has_no_effective_proxy_route(
     assert conflicts.find_conflicts(config) == []
     replacements = config.get_all_replacements()
     assert 'R6Animation' in replacements[{'id': 0, 'cdn': 2, 'local': 3}[mode]]
-    stripper = TextureStripper(config)
+    stripper = TextureStripper(ReplacementIndex(config.profiles, config.settings))
     result = _process(
         stripper,
         {'assetId': 1001, 'assetType': 'Animation', 'assetTypeId': 24, 'requestId': 'a'},
@@ -102,7 +104,7 @@ def test_exact_inert_texturepack_keys_are_not_reported_as_conflicts(
     _enable(config, 'b', key)
     assert conflicts.find_conflicts(config) == []
     assert key in config.get_all_replacements()[0]
-    stripper = TextureStripper(config)
+    stripper = TextureStripper(ReplacementIndex(config.profiles, config.settings))
 
     def generated_slot_map(
         data: list[JsonValue], slot_target_ids: set[int] | None = None
@@ -128,7 +130,7 @@ def test_canonical_texturepack_key_still_matches_and_reports_exact_conflict(
     (reported,) = conflicts.find_conflicts(config)
     assert not reported.potential
     assert reported.winner.config == 'b'
-    stripper = TextureStripper(config)
+    stripper = TextureStripper(ReplacementIndex(config.profiles, config.settings))
 
     def generated_slot_map(
         data: list[JsonValue], slot_target_ids: set[int] | None = None

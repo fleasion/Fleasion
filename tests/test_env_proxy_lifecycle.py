@@ -11,6 +11,7 @@ import pytest
 from tests.proxy_fakes import linux_session
 from fleasion.proxy.runtime import env_lifecycle as env_lifecycle_module
 from fleasion.proxy.runtime.env_lifecycle import EnvProxyLifecycleController
+from fleasion.config.settings import Settings
 from fleasion.config.types import ProxyMode
 from fleasion.utils.linux.client_keys import LinuxClientKey, RosemaryProxyStatus
 from fleasion.proxy.system import host_os
@@ -145,7 +146,7 @@ def _controller(
 
     factory = cast('Callable[..., EnvProxyLifecycleController]', EnvProxyLifecycleController)
     controller = factory(
-        config_manager=SimpleNamespace(proxy_features_enabled=True, proxy_mode=ProxyMode.ENV),
+        settings=Settings(proxy_mode=ProxyMode.ENV),
         proxy_master=proxy,
         resolve_player_exe=resolve_exe,
         relaunch_player=relaunch,

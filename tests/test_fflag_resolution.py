@@ -5,10 +5,10 @@ from __future__ import annotations
 import json
 import time
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
+from fleasion.config.settings import Settings
 from fleasion.proxy.addons.custom_fflags import (
     DYNAMIC_VARIABLE_RELOAD_INTERVAL_FLAG,
     CustomFFlagModifier,
@@ -85,7 +85,7 @@ def test_proxy_expands_unprefixed_flags_only_on_delivery(monkeypatch: pytest.Mon
         'known_typed_names',
         lambda: frozenset({'DFIntNetwork', 'FLogNetwork'}),
     )
-    config = SimpleNamespace(
+    config = Settings(
         custom_fflags={'Network': '8', 'DFIntNetwork': '12'},
         custom_fflags_enabled=True,
         custom_fflag_disabled=[],

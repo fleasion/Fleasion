@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from tests.proxy_fakes import attach_runtime
+from fleasion.config.settings import Settings
 from fleasion.proxy import master as proxy_master
 from fleasion.proxy.runtime.event_loop import WindowsLoopFallback
 from fleasion.proxy.runtime.linux_client import LinuxClientSession
@@ -24,7 +25,7 @@ def _new_sober_owner() -> proxy_master.ProxyMaster:
         key=LinuxClientKey.SOBER, client=SOBER_CLIENT
     ))
     owner.linux_client.native_keylog_armed = False
-    setattr(owner, 'config_manager', SimpleNamespace())
+    setattr(owner, 'settings', Settings())
     setattr(owner, 'custom_fflag_modifier', SimpleNamespace(is_enabled=lambda: True))
     setattr(owner, '_loop_fallback', WindowsLoopFallback())
     return owner

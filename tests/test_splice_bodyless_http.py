@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from tests.proxy_fakes import FakeReplacements
+
 import asyncio
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -40,7 +42,7 @@ async def _proxy_session(
     proxy = FleasionProxy(
         texture_stripper=cast(
             'TextureStripper',
-            SimpleNamespace(config_manager=SimpleNamespace(get_all_replacements=_empty_replacements)),
+            SimpleNamespace(replacements=FakeReplacements(get_all_replacements=_empty_replacements)),
         ),
         cache_scraper=cast('CacheScraper', SimpleNamespace(enabled=False)),
         host_certs={},

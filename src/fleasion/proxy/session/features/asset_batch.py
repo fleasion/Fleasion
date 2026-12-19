@@ -140,7 +140,7 @@ class AssetBatches(SessionFeature):
 
         stripper = proxy.texture_stripper
         self._sent_body, self._scraper_body = stripper.process_batch_request(
-            request, exchange.headers, replacements, self._batch_id
+            request, exchange.headers, self._batch_id
         )
         proxy.asset_trace.batch(request, self._sent_body, replacements)
         if self._v3:

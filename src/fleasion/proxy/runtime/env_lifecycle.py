@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from fleasion.config.gating import proxy_features_on
 from fleasion.config.types import ProxyMode
 from fleasion.proxy.system import host_os
 from fleasion.utils.linux.client_keys import (
@@ -21,7 +22,7 @@ lazy from fleasion.utils.windows import desktop as platform_windows
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from fleasion.config.manager import ConfigManager
+    from fleasion.config.settings import Settings
     from fleasion.proxy.master import ProxyMaster
 
 
@@ -78,7 +79,7 @@ class EnvProxyLifecycleController:
     def __init__(
         self,
         *,
-        config_manager: ConfigManager,
+        settings: Settings,
         proxy_master: ProxyMaster,
         resolve_player_exe: Callable[[], Path | None],
         relaunch_player: Callable[
@@ -91,7 +92,7 @@ class EnvProxyLifecycleController:
         adopted_player: bool = False,
         max_repairs: int = 2,
     ) -> None:
-        self._config = config_manager
+        self._settings = settings
         self._proxy_master = proxy_master
         self._resolve_player_exe = resolve_player_exe
         self._relaunch_player = relaunch_player
@@ -161,8 +162,8 @@ class EnvProxyLifecycleController:
         return (
             not self._shutting_down
             and not self._cancel_event.is_set()
-            and self._config.proxy_features_enabled
-            and self._config.proxy_mode is ProxyMode.ENV
+            and proxy_features_on(self._settings)
+            and self._settings.proxy_mode is ProxyMode.ENV
         )
 
     def _run_serialized_operation(

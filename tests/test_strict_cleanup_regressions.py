@@ -15,6 +15,7 @@ from PySide6.QtWidgets import QApplication
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 from tests.proxy_fakes import attach_runtime
+from fleasion.config.settings import Settings
 from fleasion.proxy.http.encoding import decompress_body
 from fleasion.proxy.http.reader import read_head
 from fleasion.app import qt_runtime as qt_runtime_module
@@ -63,13 +64,13 @@ def test_auto_replace_rules_drop_invalid_config_entries() -> None:
     attach_runtime(master)
     setattr(
         master,
-        'config_manager',
-        SimpleNamespace(
-            auto_replace_rules=[
+        'settings',
+        Settings.model_validate(
+            {'auto_replace_rules': [
                 {'enabled': True, 'type': 'Plain text', 'match': 'old', 'replacement': 'new'},
                 {'enabled': 'yes', 'match': 'invalid boolean'},
                 {'match': 3},
-            ]
+            ]}
         ),
     )
 
