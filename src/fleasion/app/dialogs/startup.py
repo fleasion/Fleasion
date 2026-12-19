@@ -206,3 +206,6 @@ def complete_first_time_setup(
 
     config_manager.env_proxy_migration_v1_complete = True
     config_manager.first_time_setup_complete = True
+
+    # Finishing setup is written at once, so a crash can't bring it back
+    config_manager.save()

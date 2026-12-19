@@ -18,7 +18,7 @@ from fleasion.widgets.text import fit_label_to, style_text
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
 
-    from fleasion.config.types import SettingsSource
+    from fleasion.widgets.scene.settings import SceneSettings
     from libfleasion import animation, mesh
 
 MESH_FRAMING: Final = Framing()
@@ -114,7 +114,7 @@ class ScenePreview(SceneView):
     """The scene viewport with a mesh's counts or an animation's playback controls."""
 
     def __init__(
-        self, parent: QWidget | None = None, *, settings: SettingsSource | None = None
+        self, parent: QWidget | None = None, *, settings: SceneSettings | None = None
     ) -> None:
         super().__init__(parent, settings=settings)
         self._rig: RigScene | None = None

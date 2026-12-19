@@ -76,7 +76,6 @@ def _qapp() -> QApplication:
 def _manager(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[_TestConfigManager, Path]:
     config_dir = tmp_path / 'Fleasion'
     configs_dir = config_dir / 'configs'
-    monkeypatch.setattr(manager_module, 'CONFIG_DIR', config_dir)
     monkeypatch.setattr(manager_module, 'CONFIG_FILE', config_dir / 'settings.json')
     monkeypatch.setattr(manager_module, 'CONFIGS_FOLDER', configs_dir)
     return _TestConfigManager(), configs_dir

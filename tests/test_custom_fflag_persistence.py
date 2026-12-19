@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from fleasion.config import manager as config_module
+from fleasion.config import settings_file
 from fleasion.proxy.addons.custom_fflags import CustomFFlagModifier
 
 if TYPE_CHECKING:
@@ -17,7 +18,6 @@ if TYPE_CHECKING:
 
 def _new_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> config_module.ConfigManager:
     root = tmp_path / 'Fleasion'
-    monkeypatch.setattr(config_module, 'CONFIG_DIR', root)
     monkeypatch.setattr(config_module, 'CONFIG_FILE', root / 'settings.json')
     monkeypatch.setattr(config_module, 'CONFIGS_FOLDER', root / 'configs')
     return config_module.ConfigManager()
@@ -67,8 +67,8 @@ def test_500ms_trailing_debounce_only_persists_the_final_fastflag_state(
     path = tmp_path / 'Fleasion' / 'settings.json'
     config.save()
     original = path.read_bytes()
-    assert config_module.CUSTOM_FFLAG_SAVE_DEBOUNCE_SECONDS == 0.5
-    monkeypatch.setattr(config_module, 'CUSTOM_FFLAG_SAVE_DEBOUNCE_SECONDS', 0.08)
+    assert settings_file.SAVE_DELAY_SECONDS == 0.5
+    monkeypatch.setattr(settings_file, 'SAVE_DELAY_SECONDS', 0.08)
 
     config.custom_fflags_enabled = True
     config.custom_fflags = {'FFlagA': 'A'}
@@ -84,16 +84,17 @@ def test_500ms_trailing_debounce_only_persists_the_final_fastflag_state(
     assert not config.has_pending_custom_fflag_save
 
 
-def test_immediate_unrelated_save_includes_pending_flags_and_prevents_stale_timer(
+def test_an_explicit_save_includes_pending_flags_and_stops_the_timer(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     config = _new_config(tmp_path, monkeypatch)
     path = tmp_path / 'Fleasion' / 'settings.json'
     config.save()
-    monkeypatch.setattr(config_module, 'CUSTOM_FFLAG_SAVE_DEBOUNCE_SECONDS', 0.04)
+    monkeypatch.setattr(settings_file, 'SAVE_DELAY_SECONDS', 0.04)
     config.custom_fflags_enabled = True
     config.custom_fflags = {'FFlagB': 'Saved'}
     config.time_wasted_seconds += 3
+    config.save()
     written = path.read_bytes()
     saved = json.loads(written)
     assert not config.has_pending_custom_fflag_save

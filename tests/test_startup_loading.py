@@ -38,7 +38,6 @@ def app() -> QApplication:
 
 @pytest.fixture
 def config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ConfigManager:
-    monkeypatch.setattr(config_module, 'CONFIG_DIR', tmp_path)
     monkeypatch.setattr(config_module, 'CONFIG_FILE', tmp_path / 'settings.json')
     monkeypatch.setattr(config_module, 'CONFIGS_FOLDER', tmp_path / 'configs')
     return ConfigManager()

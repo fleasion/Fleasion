@@ -16,7 +16,8 @@ from PySide6.QtWidgets import QApplication, QMessageBox, QPushButton
 
 from fleasion.app.dialogs.startup import prompt_reset_unreadable_settings
 from fleasion.config import manager as config_module
-from fleasion.config.manager import ConfigManager, SettingsLoadError
+from fleasion.config.manager import ConfigManager
+from fleasion.config.settings_file import SettingsLoadError
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -52,7 +53,6 @@ def test_invalid_settings_dialog_requires_reset_click(
 def test_invalid_file_is_preserved_until_reset_is_explicitly_selected(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, app: QApplication
 ) -> None:
-    monkeypatch.setattr(config_module, 'CONFIG_DIR', tmp_path)
     monkeypatch.setattr(config_module, 'CONFIG_FILE', tmp_path / 'settings.json')
     monkeypatch.setattr(config_module, 'CONFIGS_FOLDER', tmp_path / 'configs')
     path = tmp_path / 'settings.json'
@@ -81,7 +81,6 @@ def test_startup_exits_without_writing_when_reset_is_declined(
 ) -> None:
     from fleasion.app import core
 
-    monkeypatch.setattr(config_module, 'CONFIG_DIR', tmp_path)
     monkeypatch.setattr(config_module, 'CONFIG_FILE', tmp_path / 'settings.json')
     monkeypatch.setattr(config_module, 'CONFIGS_FOLDER', tmp_path / 'configs')
     path = tmp_path / 'settings.json'
@@ -102,7 +101,6 @@ def test_startup_only_resets_after_explicit_selection(
 ) -> None:
     from fleasion.app import core
 
-    monkeypatch.setattr(config_module, 'CONFIG_DIR', tmp_path)
     monkeypatch.setattr(config_module, 'CONFIG_FILE', tmp_path / 'settings.json')
     monkeypatch.setattr(config_module, 'CONFIGS_FOLDER', tmp_path / 'configs')
     path = tmp_path / 'settings.json'
@@ -121,7 +119,6 @@ def test_background_launch_refuses_to_reset_without_prompt(
 ) -> None:
     from fleasion.app import core
 
-    monkeypatch.setattr(config_module, 'CONFIG_DIR', tmp_path)
     monkeypatch.setattr(config_module, 'CONFIG_FILE', tmp_path / 'settings.json')
     monkeypatch.setattr(config_module, 'CONFIGS_FOLDER', tmp_path / 'configs')
     path = tmp_path / 'settings.json'

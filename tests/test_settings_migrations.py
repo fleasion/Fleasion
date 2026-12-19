@@ -18,7 +18,6 @@ if TYPE_CHECKING:
 
 @pytest.fixture
 def settings_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    monkeypatch.setattr(manager, 'CONFIG_DIR', tmp_path)
     monkeypatch.setattr(manager, 'CONFIG_FILE', tmp_path / 'settings.json')
     monkeypatch.setattr(manager, 'CONFIGS_FOLDER', tmp_path / 'configs')
     return tmp_path / 'settings.json'
@@ -42,6 +41,7 @@ def test_unversioned_settings_rerun_onboarding_once(settings_file: Path) -> None
     assert _saved(settings_file)['first_time_setup_complete'] is False
 
     config.first_time_setup_complete = True
+    config.save()
     assert manager.ConfigManager().first_time_setup_complete
 
 
@@ -60,12 +60,12 @@ def test_settings_from_a_newer_build_keep_their_version(settings_file: Path) -> 
 
     config = manager.ConfigManager()
     assert config.first_time_setup_complete
-    assert config.settings[VERSION_KEY] == SETTINGS_VERSION + 5
+    assert config.file.stored()[VERSION_KEY] == SETTINGS_VERSION + 5
 
 
 def test_new_installs_start_at_the_current_version(settings_file: Path) -> None:
     config = manager.ConfigManager()
-    assert config.settings[VERSION_KEY] == SETTINGS_VERSION
+    assert config.file.stored()[VERSION_KEY] == SETTINGS_VERSION
     assert not settings_file.exists()
 
 

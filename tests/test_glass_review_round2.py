@@ -21,7 +21,6 @@ from fleasion.utils.formats.json_types import JsonValue
 
 @pytest.fixture
 def config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> manager.ConfigManager:
-    monkeypatch.setattr(manager, 'CONFIG_DIR', tmp_path)
     monkeypatch.setattr(manager, 'CONFIG_FILE', tmp_path / 'settings.json')
     monkeypatch.setattr(manager, 'CONFIGS_FOLDER', tmp_path / 'configs')
     return manager.ConfigManager()

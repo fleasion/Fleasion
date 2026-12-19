@@ -6,17 +6,12 @@ from typing import TYPE_CHECKING
 
 from PySide6.QtWidgets import QHBoxLayout, QMenu, QMessageBox, QPushButton, QVBoxLayout, QWidget
 
-from fleasion.config.values import bool_value
 from fleasion.localization import tr
 
 from .viewport import SceneViewport
 
 if TYPE_CHECKING:
-    from fleasion.config.types import SettingsSource
-
-# The settings that remember the display options between previews
-_GRID_SETTING = 'obj_show_grid'
-_WIREFRAME_SETTING = 'obj_show_wireframe'
+    from .settings import SceneSettings
 
 
 class SceneView(QWidget):
@@ -26,15 +21,14 @@ class SceneView(QWidget):
     """
 
     def __init__(
-        self, parent: QWidget | None = None, *, settings: SettingsSource | None = None
+        self, parent: QWidget | None = None, *, settings: SceneSettings | None = None
     ) -> None:
         super().__init__(parent)
         self._settings = settings
         self.viewport = SceneViewport()
         if settings is not None:
-            values = settings.settings
-            self.viewport.show_grid = bool_value(values.get(_GRID_SETTING), default=True)
-            self.viewport.show_wireframe = bool_value(values.get(_WIREFRAME_SETTING))
+            self.viewport.show_grid = settings.obj_show_grid
+            self.viewport.show_wireframe = settings.obj_show_wireframe
 
         # Options for any scene; a scene's own go after a separator
         self.options_menu = QMenu(self)
@@ -82,13 +76,10 @@ class SceneView(QWidget):
 
     def _set_grid(self, enabled: bool) -> None:
         self.viewport.set_grid(enabled)
-        self._remember(_GRID_SETTING, enabled)
+        if self._settings is not None:
+            self._settings.obj_show_grid = enabled
 
     def _set_wireframe(self, enabled: bool) -> None:
         self.viewport.set_wireframe(enabled)
-        self._remember(_WIREFRAME_SETTING, enabled)
-
-    def _remember(self, setting: str, enabled: bool) -> None:
         if self._settings is not None:
-            self._settings.settings[setting] = enabled
-            self._settings.save()
+            self._settings.obj_show_wireframe = enabled

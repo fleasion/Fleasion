@@ -43,6 +43,7 @@ from fleasion.utils import log_buffer
 from fleasion.utils.qt.jobs import JOB_ERRORS, Jobs
 from fleasion.widgets.preview.image_preview import ImagePreviewLabel
 from fleasion.widgets.preview.texture_pack import TexturePackPage
+from fleasion.widgets.scene.settings import SceneSettings
 from fleasion.widgets.spacing import GAP
 from fleasion.widgets.text import style_text
 lazy from fleasion.widgets.preview.audio_player import AudioPlayerWidget
@@ -58,23 +59,16 @@ if TYPE_CHECKING:
     from libfleasion.rbx import Document
 
     from fleasion.cache.preview.texture_pack import TextureSource
-    from fleasion.utils.formats.json_types import JsonValue
 
 LOADING_DELAY_MS: Final = 150
 """How long a job runs before the loading message covers the page, so quick loads never flash it."""
 
 
-class PreviewSettings(Protocol):
+class PreviewSettings(SceneSettings, Protocol):
     """The settings previews remember: the scene's display options and the audio volume."""
 
     @property
-    def settings(self) -> dict[str, JsonValue]: ...
-
-    def save(self) -> None: ...
-
-    @property
     def audio_volume(self) -> int: ...
-
     @audio_volume.setter
     def audio_volume(self, value: int) -> None: ...
 

@@ -32,6 +32,8 @@ dependencies = [
     'h2>=4.4.1,<5',
     'tomlkit>=0.15.2',
     'libfleasion',
+    "pydantic>=2.14.4",
+    "psygnal>=0.17.0",
 ]
 
 [project.urls]
@@ -164,6 +166,9 @@ unfixable = [
 'src/fleasion/macos_proxy_helper_daemon.py' = ['banned-api']
 # The stubs stand in for the compiled module, so editors only find docs here
 'libfleasion/python/libfleasion/*.pyi' = ['docstring-in-stub']
+# Pydantic copies a mutable field default for every instance, so the models
+# can declare list and dict defaults directly
+'src/fleasion/config/settings.py' = ['mutable-class-default']
 
 [tool.ruff.format]
 quote-style = "single"

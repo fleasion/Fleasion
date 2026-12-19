@@ -850,7 +850,7 @@ class CacheViewerTab(QWidget):
         """Create the panel previewing the selected asset."""
         self.preview = PreviewPanel(
             placeholder=tr('ui.cache.cache_viewer.select_an_asset_to_preview'),
-            settings=self.config_manager,
+            settings=self.config_manager.settings if self.config_manager is not None else None,
             texture_source=partial(cached_texture, self.cache_manager, self.cache_scraper),
             export_slots=True,
             show_title=self._show_preview_title,

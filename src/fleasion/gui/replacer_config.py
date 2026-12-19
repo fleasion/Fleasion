@@ -2041,7 +2041,7 @@ class ReplacerConfigWindow(QDialog):
 
     def _sync_config_state_from_disk(self, *, update_enabled_menu: bool = True) -> bool:
         """Refresh config settings from disk and update dependent UI."""
-        previous_config = self.config_manager.settings.get('last_config', 'Default')
+        previous_config = self.config_manager.settings.last_config
         previous_tree_config = self._tree_config_name
         changed = self.config_manager.reconcile_configs()
         current_config = self.config_manager.last_config

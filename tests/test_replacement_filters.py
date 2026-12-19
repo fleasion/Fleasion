@@ -151,7 +151,6 @@ def test_an_unfiltered_rule_for_the_asset_itself_beats_a_filtered_type_rule() ->
 def test_config_keeps_filtered_rules_out_of_the_unconditional_maps(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(config_module, 'CONFIG_DIR', tmp_path)
     monkeypatch.setattr(config_module, 'CONFIG_FILE', tmp_path / 'settings.json')
     monkeypatch.setattr(config_module, 'CONFIGS_FOLDER', tmp_path / 'configs')
     replacement = tmp_path / 'click.ogg'

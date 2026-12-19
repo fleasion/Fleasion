@@ -279,7 +279,6 @@ def test_dashboard_recreates_widget_backed_popups_on_style_changes(
 ) -> None:
     app = _qapp()
     config_dir = tmp_path / 'FleasionNT'
-    monkeypatch.setattr(manager_module, 'CONFIG_DIR', config_dir)
     monkeypatch.setattr(manager_module, 'CONFIG_FILE', config_dir / 'settings.json')
     monkeypatch.setattr(manager_module, 'CONFIGS_FOLDER', config_dir / 'configs')
     config = manager_module.ConfigManager()
@@ -401,7 +400,6 @@ def test_open_configs_uses_config_manager_active_folder(
     app = _qapp()
     config_dir = tmp_path / 'FleasionNT'
     configs_dir = config_dir / 'configs'
-    monkeypatch.setattr(manager_module, 'CONFIG_DIR', config_dir)
     monkeypatch.setattr(manager_module, 'CONFIG_FILE', config_dir / 'settings.json')
     monkeypatch.setattr(manager_module, 'CONFIGS_FOLDER', configs_dir)
 
@@ -431,7 +429,6 @@ def test_enabled_menu_button_press_loads_new_config_file_from_disk(
     app = _qapp()
     config_dir = tmp_path / 'FleasionNT'
     configs_dir = config_dir / 'configs'
-    monkeypatch.setattr(manager_module, 'CONFIG_DIR', config_dir)
     monkeypatch.setattr(manager_module, 'CONFIG_FILE', config_dir / 'settings.json')
     monkeypatch.setattr(manager_module, 'CONFIGS_FOLDER', configs_dir)
 
@@ -465,7 +462,6 @@ def test_enabled_menu_uses_one_enabled_config_snapshot_per_rebuild(
     app = _qapp()
     config_dir = tmp_path / 'FleasionNT'
     configs_dir = config_dir / 'configs'
-    monkeypatch.setattr(manager_module, 'CONFIG_DIR', config_dir)
     monkeypatch.setattr(manager_module, 'CONFIG_FILE', config_dir / 'settings.json')
     monkeypatch.setattr(manager_module, 'CONFIGS_FOLDER', configs_dir)
 
@@ -508,7 +504,6 @@ def test_config_menu_buttons_do_not_rebuild_during_mouse_press(
     app = _qapp()
     config_dir = tmp_path / 'FleasionNT'
     configs_dir = config_dir / 'configs'
-    monkeypatch.setattr(manager_module, 'CONFIG_DIR', config_dir)
     monkeypatch.setattr(manager_module, 'CONFIG_FILE', config_dir / 'settings.json')
     monkeypatch.setattr(manager_module, 'CONFIGS_FOLDER', configs_dir)
 
@@ -557,7 +552,6 @@ def test_replace_ids_parser_splits_multiline_pastes(
     app = _qapp()
     config_dir = tmp_path / 'FleasionNT'
     configs_dir = config_dir / 'configs'
-    monkeypatch.setattr(manager_module, 'CONFIG_DIR', config_dir)
     monkeypatch.setattr(manager_module, 'CONFIG_FILE', config_dir / 'settings.json')
     monkeypatch.setattr(manager_module, 'CONFIGS_FOLDER', configs_dir)
 
@@ -587,7 +581,6 @@ def test_replacer_explains_portable_configs_asset_path(
     app = _qapp()
     config_dir = tmp_path / 'FleasionNT'
     configs_dir = config_dir / 'configs'
-    monkeypatch.setattr(manager_module, 'CONFIG_DIR', config_dir)
     monkeypatch.setattr(manager_module, 'CONFIG_FILE', config_dir / 'settings.json')
     monkeypatch.setattr(manager_module, 'CONFIGS_FOLDER', configs_dir)
 

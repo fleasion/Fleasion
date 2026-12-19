@@ -64,7 +64,6 @@ def test_invalid_persisted_settings_and_replacement_targets_are_safe(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(config_module, 'CONFIG_DIR', tmp_path)
     monkeypatch.setattr(config_module, 'CONFIG_FILE', tmp_path / 'settings.json')
     monkeypatch.setattr(config_module, 'CONFIGS_FOLDER', tmp_path / 'configs')
     (tmp_path / 'settings.json').write_text(

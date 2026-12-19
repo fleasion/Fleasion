@@ -466,7 +466,7 @@ class JsonTreeViewer(QDialog):
         """Create the right-side preview panel, with its stop and structure buttons."""
         self.preview = PreviewPanel(
             placeholder=tr('ui.gui.json_viewer.select_a_single_asset_id_or_url'),
-            settings=self.config_manager,
+            settings=self.config_manager.settings if self.config_manager is not None else None,
             texture_source=_fetched_texture,
             show_title=self._show_preview_title,
         )

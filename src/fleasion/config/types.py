@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import TYPE_CHECKING, Any, Literal, NotRequired, Protocol, TypedDict
+from typing import TYPE_CHECKING, Any, Literal, NotRequired, TypedDict
 
 if TYPE_CHECKING:
     from fleasion.utils.formats.json_types import JsonValue
@@ -129,10 +129,3 @@ class FastFlagAction(TypedDict, total=False):
 
 
 type FastFlagActions = dict[str, FastFlagAction]
-
-
-class SettingsSource(Protocol):
-    @property
-    def settings(self) -> dict[str, JsonValue]: ...
-
-    def save(self) -> None: ...

@@ -19,6 +19,8 @@ from fleasion.appearance.colors import contrast
 from fleasion.appearance.palettes import theme_colors
 from fleasion.app.tray import SystemTray
 from fleasion.config import manager
+from fleasion.config.migrations import migrate
+from fleasion.config.settings import Settings
 from fleasion.gui import glass
 from fleasion.gui.glass import style as glass_style
 from fleasion.gui.glass.state import state
@@ -33,11 +35,11 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from fleasion.appearance import AppearanceStyle, ColorMode
+    from fleasion.utils.formats.json_types import JsonObject
 
 
 @pytest.fixture
 def config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> manager.ConfigManager:
-    monkeypatch.setattr(manager, 'CONFIG_DIR', tmp_path)
     monkeypatch.setattr(manager, 'CONFIG_FILE', tmp_path / 'settings.json')
     monkeypatch.setattr(manager, 'CONFIGS_FOLDER', tmp_path / 'configs')
     return manager.ConfigManager()
@@ -56,30 +58,32 @@ def app() -> Iterator[QApplication]:
     application.processEvents()
 
 
+def _upgraded(stored: JsonObject) -> Settings:
+    """Settings as loaded from an unversioned file."""
+    migrate(stored)
+    return Settings.model_validate(stored)
+
+
 @pytest.mark.parametrize('legacy', ['Glass', 'Dark', 'Light', 'System'])
-def test_migrate_combined_theme_preserves_existing_choices(
-    config: manager.ConfigManager, legacy: str
-) -> None:
-    loaded = config._settings_from_loaded(  # pyright: ignore[reportPrivateUsage]
-        {
-            'theme': legacy,
-            'glass_accent': 'Violet',
-            'glass_opacity': 0.72,
-            'glass_backdrop': 'wallpaper',
-        }
-    )
-    config.settings = loaded
-    assert config.appearance_style == ('Glass' if legacy == 'Glass' else 'Fusion')
-    assert config.color_mode == ('Dark' if legacy == 'Glass' else legacy)
-    assert config.accent_color == 'Violet'
-    assert 'glass_opacity' not in loaded
-    assert 'glass_backdrop' not in loaded
-    assert 'theme' not in loaded
-    assert 'glass_accent' not in loaded
+def test_migrate_combined_theme_preserves_existing_choices(legacy: str) -> None:
+    stored: JsonObject = {
+        'theme': legacy,
+        'glass_accent': 'Violet',
+        'glass_opacity': 0.72,
+        'glass_backdrop': 'wallpaper',
+    }
+    settings = _upgraded(stored)
+    assert settings.appearance_style == ('Glass' if legacy == 'Glass' else 'Fusion')
+    assert settings.color_mode == ('Dark' if legacy == 'Glass' else legacy)
+    assert settings.accent_color == 'Violet'
+    assert 'glass_opacity' not in stored
+    assert 'glass_backdrop' not in stored
+    assert 'theme' not in stored
+    assert 'glass_accent' not in stored
 
 
-def test_new_preferences_win_over_legacy_values(config: manager.ConfigManager) -> None:
-    config.settings = config._settings_from_loaded(  # pyright: ignore[reportPrivateUsage]
+def test_new_preferences_win_over_legacy_values() -> None:
+    settings = _upgraded(
         {
             'theme': 'Glass',
             'glass_accent': 'Amber',
@@ -88,7 +92,7 @@ def test_new_preferences_win_over_legacy_values(config: manager.ConfigManager) -
             'accent_color': 'Teal',
         }
     )
-    assert (config.appearance_style, config.color_mode, config.accent_color) == (
+    assert (settings.appearance_style, settings.color_mode, settings.accent_color) == (
         'Fusion',
         'Light',
         'Teal',
@@ -101,17 +105,20 @@ def test_defaults_validation_and_persistence(config: manager.ConfigManager) -> N
         DEFAULT_COLOR_MODE,
         'Theme',
     )
-    assert 'glass_opacity' not in config.settings
+    assert 'glass_opacity' not in config.file.stored()
     config.appearance_style = 'Glass'
     config.color_mode = 'Light'
     config.accent_color = 'Coral'
+    config.save()
     config = manager.ConfigManager()
     assert (config.appearance_style, config.color_mode, config.accent_color) == (
         'Glass',
         'Light',
         'Coral',
     )
-    config.settings.update(appearance_style=['bad'], color_mode=42, accent_color={'bad': True})
+    config.settings = Settings.model_validate(
+        {'appearance_style': ['bad'], 'color_mode': 42, 'accent_color': {'bad': True}}
+    )
     assert (config.appearance_style, config.color_mode, config.accent_color) == (
         'Fusion',
         'System',
@@ -225,11 +232,13 @@ def test_swatches_apply_live_and_settings_refresh_without_writes(
         assert tab._style_buttons['Glass'].isChecked()  # pyright: ignore[reportPrivateUsage]
         assert tab._theme_selector.theme() == 'Light'  # pyright: ignore[reportPrivateUsage]
         assert tab.findChild(QComboBox, 'GlassBackdropCombo') is None
+        config.save()
         saved = json.loads((manager.CONFIG_FILE).read_text())
-        writes: list[bool] = []
-        monkeypatch.setattr(config, '_save_settings', lambda: writes.append(True))
+        changes: list[bool] = []
+        config.settings.events.all.connect(lambda: changes.append(True))
         tab.refresh_from_config()
-        assert writes == []
+        assert changes == []
+        assert not config.file.has_pending_save
         assert json.loads(manager.CONFIG_FILE.read_text()) == saved
     finally:
         tab.deleteLater()

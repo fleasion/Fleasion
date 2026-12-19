@@ -88,7 +88,7 @@ from fleasion.app.single_instance import (
 from fleasion.app.startup_tasks import StartupTasks
 from fleasion.app.tray import SystemTray
 from fleasion.config import ConfigFolderWatcher, ConfigManager
-from fleasion.config.manager import SettingsLoadError
+from fleasion.config.settings_file import SettingsLoadError
 from fleasion.config.types import ProxyDebugMode, ProxyMode, UpstreamMode
 from fleasion.gui.theme import ThemeManager
 from fleasion.localization import apply_language_direction, set_language, tr
@@ -480,7 +480,7 @@ def run_application() -> None:
         parent_provider=visible_parent_widget,
     )
     config_folder_watcher.configs_changed.connect(_refresh_config_surfaces)
-    app.aboutToQuit.connect(config_manager.flush_pending_custom_fflag_save)
+    app.aboutToQuit.connect(config_manager.save)
     app.aboutToQuit.connect(config_folder_watcher.stop)
 
     def _revert_uncredentialed_manual_upstream() -> None:
@@ -758,6 +758,9 @@ def run_application() -> None:
         QApplication.processEvents()
 
         log_buffer.log('UAC', 'Requesting administrator relaunch from GUI startup path')
+
+        # Onboarding choices must reach the file the elevated copy reads
+        config_manager.save()
         if relaunch_as_admin(parent_hwnd=window_handle(gate)):
             gate.close()
             sys.exit(0)

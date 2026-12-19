@@ -8,7 +8,8 @@ from pathlib import Path
 import pytest
 
 from fleasion.config import manager as config_module
-from fleasion.config.manager import ConfigManager, SettingsLoadError
+from fleasion.config.manager import ConfigManager
+from fleasion.config.settings_file import SettingsLoadError
 
 
 def test_manager_keeps_its_original_paths_when_globals_change(
@@ -16,7 +17,6 @@ def test_manager_keeps_its_original_paths_when_globals_change(
 ) -> None:
     first = tmp_path / 'first'
     second = tmp_path / 'second'
-    monkeypatch.setattr(config_module, 'CONFIG_DIR', first)
     monkeypatch.setattr(config_module, 'CONFIG_FILE', first / 'settings.json')
     monkeypatch.setattr(config_module, 'CONFIGS_FOLDER', first / 'configs')
     original = ConfigManager()
@@ -24,13 +24,13 @@ def test_manager_keeps_its_original_paths_when_globals_change(
     assert original.create_config('Kept')
     original.enabled_configs = ['Kept']
 
-    monkeypatch.setattr(config_module, 'CONFIG_DIR', second)
     monkeypatch.setattr(config_module, 'CONFIG_FILE', second / 'settings.json')
     monkeypatch.setattr(config_module, 'CONFIGS_FOLDER', second / 'configs')
 
     original.last_config = 'Kept'
     original.enabled_configs = ['Kept']
     original.create_config('Another')
+    original.save()
     assert original.configs_folder == first / 'configs'
     assert sorted(original.config_names) == ['Another', 'Default', 'Kept']
     assert original.first_time_setup_complete
@@ -44,7 +44,6 @@ def test_manager_keeps_its_original_paths_when_globals_change(
 def test_unreadable_existing_settings_fail_without_resetting_or_rewriting(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, invalid_data: str
 ) -> None:
-    monkeypatch.setattr(config_module, 'CONFIG_DIR', tmp_path)
     monkeypatch.setattr(config_module, 'CONFIG_FILE', tmp_path / 'settings.json')
     monkeypatch.setattr(config_module, 'CONFIGS_FOLDER', tmp_path / 'configs')
     path = tmp_path / 'settings.json'
@@ -62,12 +61,12 @@ def test_unreadable_existing_settings_fail_without_resetting_or_rewriting(
 def test_settings_atomic_write_leaves_no_temp_files(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(config_module, 'CONFIG_DIR', tmp_path)
     monkeypatch.setattr(config_module, 'CONFIG_FILE', tmp_path / 'settings.json')
     monkeypatch.setattr(config_module, 'CONFIGS_FOLDER', tmp_path / 'configs')
     config = ConfigManager()
     config.first_time_setup_complete = True
     config.audio_volume = 42
+    config.save()
     assert json.loads((tmp_path / 'settings.json').read_text())['audio_volume'] == 42
     assert not list(tmp_path.glob('*.tmp'))
     assert not list(tmp_path.glob('.*.tmp'))

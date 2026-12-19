@@ -7,17 +7,14 @@ from typing import TYPE_CHECKING, Literal, Protocol, cast
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from fleasion.utils.formats.json_types import JsonValue
+    from fleasion.widgets.preview.panel import PreviewSettings
 
 
 class CacheViewerConfig(Protocol):
     """The settings the cache viewer reads and remembers."""
 
-    # The preview widgets keep their scene options through the raw settings
     @property
-    def settings(self) -> dict[str, JsonValue]: ...
-
-    def save(self) -> None: ...
+    def settings(self) -> PreviewSettings: ...
 
     @property
     def audio_volume(self) -> int: ...

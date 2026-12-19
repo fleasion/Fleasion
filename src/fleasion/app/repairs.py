@@ -12,13 +12,14 @@ from fleasion.app.compatibility import (
 )
 from fleasion.app.dialogs.common import window_handle
 from fleasion.app.elevation import WINDOWS_WAIT_TIMEOUT, is_admin, relaunch_as_admin
-from fleasion.config import ConfigManager
+from fleasion.config.settings_file import load_settings
 from fleasion.localization import tr
 from fleasion.proxy.roblox_hosts import INTERCEPT_HOSTS
 from fleasion.utils import (
     CONFIG_DIR,
     log_buffer,
 )
+from fleasion.utils.paths import CONFIG_FILE
 lazy from fleasion.proxy.system import hosts_file
 lazy from fleasion.utils.integration import autostart
 lazy from fleasion.utils.linux import proxy_helper as linux_proxy_helper
@@ -142,7 +143,7 @@ def repair_autostart_once(requesting_user_sid: str | None = None, *, enabled: bo
             return 1
 
     try:
-        proxy_mode = ConfigManager().proxy_mode
+        proxy_mode = load_settings(CONFIG_FILE).proxy_mode
     except OSError, RuntimeError, TypeError, ValueError:
         proxy_mode = None
     if autostart.sync_autostart(

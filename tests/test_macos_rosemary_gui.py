@@ -38,7 +38,6 @@ def enable_managed_gui_for_internal_tests(monkeypatch: pytest.MonkeyPatch) -> No
 @pytest.fixture
 def config_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     root = tmp_path / 'FleasionNT'
-    monkeypatch.setattr(config_module, 'CONFIG_DIR', root)
     monkeypatch.setattr(config_module, 'CONFIG_FILE', root / 'settings.json')
     monkeypatch.setattr(config_module, 'CONFIGS_FOLDER', root / 'configs')
     return root
@@ -52,8 +51,8 @@ def test_mac_proxy_preference_is_independent_of_managed_launch_opt_in(
         config = config_module.ConfigManager()
         assert config.macos_rosemary_enabled is False
         assert config.proxy_features_enabled is True
-        assert config.settings['proxy_features_enabled'] is True
-        assert 'macos_rosemary_enabled' not in config.settings
+        assert config.settings.proxy_features_enabled is True
+        assert 'macos_rosemary_enabled' not in config.file.stored()
         config.proxy_features_enabled = False
         assert config.proxy_features_enabled is False
         assert config.macos_rosemary_enabled is False
@@ -61,6 +60,7 @@ def test_mac_proxy_preference_is_independent_of_managed_launch_opt_in(
         assert config.proxy_features_enabled is True
         assert config.macos_rosemary_enabled is False
         config.macos_rosemary_enabled = True
+        config.save()
         reloaded = config_module.ConfigManager()
         assert reloaded.macos_rosemary_enabled is True
         assert reloaded.proxy_features_enabled is True
@@ -79,10 +79,10 @@ def test_production_macos_preserves_existing_proxy_preference_without_migration(
     with monkeypatch.context() as macos:
         macos.setattr(config_module.sys, 'platform', 'darwin')
         config = config_module.ConfigManager()
-        assert config.settings['proxy_features_enabled'] is False
+        assert config.settings.proxy_features_enabled is False
         assert config.proxy_features_enabled is False
         assert config.macos_rosemary_enabled is False
-        assert 'macos_rosemary_enabled' not in config.settings
+        assert 'macos_rosemary_enabled' not in config.file.stored()
         assert json.loads(file.read_text(encoding='utf-8'))['proxy_features_enabled'] is False
 
 
@@ -92,7 +92,7 @@ def test_production_mac_proxy_remains_unstarted_before_managed_launch(
     with monkeypatch.context() as macos:
         macos.setattr(config_module.sys, 'platform', 'darwin')
         config = config_module.ConfigManager()
-        assert config.settings['proxy_features_enabled'] is True
+        assert config.settings.proxy_features_enabled is True
         assert not config.macos_rosemary_enabled
         macos.setattr(host_os, 'IS_MACOS', True)
         proxy = proxy_module.ProxyMaster.__new__(proxy_module.ProxyMaster)

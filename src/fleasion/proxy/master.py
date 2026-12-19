@@ -58,7 +58,7 @@ from fleasion.utils import (
     log_buffer,
     run_in_thread,
 )
-from fleasion.utils.formats.json_types import JsonObject, JsonValue, is_object_dict
+from fleasion.utils.formats.json_types import is_object_dict
 from fleasion.utils.linux.client_keys import LinuxClientKey
 from fleasion.utils.macos import proxy_helper as macos_proxy_helper
 from fleasion.utils.macos.rosemary import gate as macos_rosemary_gate
@@ -572,14 +572,10 @@ class ProxyMaster:
         ]
 
     def set_auto_replace_rules(self, rules: list[AutoReplaceRule]) -> None:
-        stored_rules: list[JsonValue] = []
-        for rule in rules:
-            stored_rule: JsonObject = {}
-            for key, value in rule.items():
-                if isinstance(value, str | bool):
-                    stored_rule[key] = value
-            stored_rules.append(stored_rule)
-        self.config_manager.auto_replace_rules = stored_rules
+        self.config_manager.auto_replace_rules = [
+            {key: value for key, value in rule.items() if isinstance(value, str | bool)}
+            for rule in rules
+        ]
         if self._proxy is not None:
             self._proxy.auto_replace_rules = list(rules)
 

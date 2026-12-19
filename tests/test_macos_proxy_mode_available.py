@@ -24,7 +24,6 @@ def test_managed_macos_proxy_mode_is_selectable(
     monkeypatch.setattr(config_module.sys, 'platform', 'darwin')
     monkeypatch.setattr(macos_rosemary_gate, 'MACOS_ROSEMARY_AVAILABLE', True)
     storage = tmp_path / 'config'
-    monkeypatch.setattr(config_module, 'CONFIG_DIR', storage)
     monkeypatch.setattr(config_module, 'CONFIG_FILE', storage / 'settings.json')
     monkeypatch.setattr(config_module, 'CONFIGS_FOLDER', storage / 'configs')
     config = config_module.ConfigManager()

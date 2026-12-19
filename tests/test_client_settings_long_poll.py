@@ -201,10 +201,10 @@ def test_config_manager_notifies_modifier_only_on_relevant_saved_changes(
     from fleasion.proxy.addons.custom_fflags import CustomFFlagModifier
 
     folder = tmp_path / 'fleasion'
-    monkeypatch.setattr(config_module, 'CONFIG_DIR', folder)
     monkeypatch.setattr(config_module, 'CONFIG_FILE', folder / 'settings.json')
     monkeypatch.setattr(config_module, 'CONFIGS_FOLDER', folder / 'configs')
     config = config_module.ConfigManager()
+    config.save()
     received: list[tuple[bool, dict[str, str]]] = []
 
     def callback() -> None:

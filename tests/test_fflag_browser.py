@@ -1230,7 +1230,6 @@ def test_fastflag_text_edit_survives_configuration_restart(
     app = _qapp()
     config_dir = tmp_path / 'Fleasion'
     config_file = config_dir / 'settings.json'
-    monkeypatch.setattr(config_manager_module, 'CONFIG_DIR', config_dir)
     monkeypatch.setattr(config_manager_module, 'CONFIG_FILE', config_file)
     monkeypatch.setattr(config_manager_module, 'CONFIGS_FOLDER', config_dir / 'configs')
     config = config_manager_module.ConfigManager()

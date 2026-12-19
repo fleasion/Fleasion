@@ -138,7 +138,6 @@ def test_merged_glass_navigation_preserves_active_tab(app: QApplication) -> None
 def isolated_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ConfigManager:
     from fleasion.config import manager
 
-    monkeypatch.setattr(manager, 'CONFIG_DIR', tmp_path)
     monkeypatch.setattr(manager, 'CONFIG_FILE', tmp_path / 'settings.json')
     monkeypatch.setattr(manager, 'CONFIGS_FOLDER', tmp_path / 'configs')
     return manager.ConfigManager()

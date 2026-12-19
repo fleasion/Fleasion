@@ -14,6 +14,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 from PySide6.QtWidgets import QApplication, QHeaderView
 
 from fleasion.config import manager as manager_module
+from fleasion.config.settings import Layout
 from fleasion.gui.replacer_config import ReplacerConfigWindow
 
 _app: QApplication | None = None
@@ -31,7 +32,6 @@ def test_replacer_columns_resize_and_persist_without_truncating_cdn_urls(
 ) -> None:
     app = _qapp()
     config_dir = tmp_path / 'FleasionNT'
-    monkeypatch.setattr(manager_module, 'CONFIG_DIR', config_dir)
     monkeypatch.setattr(manager_module, 'CONFIG_FILE', config_dir / 'settings.json')
     monkeypatch.setattr(manager_module, 'CONFIGS_FOLDER', config_dir / 'configs')
 
@@ -57,7 +57,7 @@ def test_replacer_columns_resize_and_persist_without_truncating_cdn_urls(
         header.resizeSection(1, 310)
         header.resizeSection(3, 160)
         app.processEvents()
-        assert config.settings['replacer_column_widths'] == {
+        assert config.layout.replacer_column_widths == {
             'profile_name': 310,
             'asset_ids': 160,
         }
@@ -73,6 +73,7 @@ def test_replacer_columns_resize_and_persist_without_truncating_cdn_urls(
         window.deleteLater()
         app.processEvents()
 
+    config.save()
     reopened_config = manager_module.ConfigManager()
     reopened = ReplacerConfigWindow(reopened_config)
     reopened.resize(1250, 750)
@@ -95,17 +96,20 @@ def test_invalid_saved_replacer_widths_fall_back_to_defaults(
 ) -> None:
     app = _qapp()
     config_dir = tmp_path / 'FleasionNT'
-    monkeypatch.setattr(manager_module, 'CONFIG_DIR', config_dir)
     monkeypatch.setattr(manager_module, 'CONFIG_FILE', config_dir / 'settings.json')
     monkeypatch.setattr(manager_module, 'CONFIGS_FOLDER', config_dir / 'configs')
     config = manager_module.ConfigManager()
-    config.settings['replacer_column_widths'] = {
-        'status': True,
-        'profile_name': -15,
-        'mode': '300',
-        'asset_ids': 170,
-        'replacement': 800,
-    }
+    config.layout = Layout.model_validate(
+        {
+            'replacer_column_widths': {
+                'status': True,
+                'profile_name': -15,
+                'mode': '300',
+                'asset_ids': 170,
+                'replacement': 800,
+            }
+        }
+    )
     window = ReplacerConfigWindow(config)
     window.resize(1250, 750)
     window.show()

@@ -721,6 +721,7 @@ class SystemTray:
                 self.proxy_master.start()
             else:
                 log_buffer.log('Proxy', 'Proxy features enabled: requesting administrator relaunch')
+                self.config_manager.save()
                 if _relaunch_as_admin():
                     self._exiting = True
                     self.app.quit()
@@ -1295,6 +1296,9 @@ class SystemTray:
             and self.config_manager.proxy_mode is not ProxyMode.ENV
             and not _app_is_admin()
         )
+
+        # The new process reads the settings file, so pending changes go first
+        self.config_manager.save()
         try:
             restarted = restart_fleasion_normally(
                 preserve_env_proxy_player=preserve_player,

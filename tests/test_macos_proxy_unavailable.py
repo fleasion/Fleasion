@@ -39,7 +39,6 @@ def simulate_dormant_macos_release(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture
 def config_paths(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     config_dir = tmp_path / 'settings'
-    monkeypatch.setattr(config_module, 'CONFIG_DIR', config_dir)
     monkeypatch.setattr(config_module, 'CONFIG_FILE', config_dir / 'settings.json')
     monkeypatch.setattr(config_module, 'CONFIGS_FOLDER', config_dir / 'configs')
     return config_dir / 'settings.json'
@@ -58,8 +57,8 @@ def test_macos_proxy_cannot_be_enabled_even_with_stale_settings(
         assert json.loads(config_paths.read_text(encoding='utf-8'))['proxy_features_enabled'] is False
 
         config.proxy_features_enabled = True
-        assert config.settings['proxy_features_enabled'] is False
-        config.settings['proxy_features_enabled'] = True
+        assert config.settings.proxy_features_enabled is False
+        config.settings.proxy_features_enabled = True
         assert config.proxy_features_enabled is False
 
     with monkeypatch.context() as linux:
@@ -162,12 +161,14 @@ def test_env_proxy_migration_persists_silently_and_preserves_later_choice(
         assert config.proxy_mode == 'env'
         assert config.env_proxy_migration_v1_complete is True
 
+        config.save()
         reloaded = config_module.ConfigManager()
         assert reloaded.proxy_mode == 'env'
         assert reloaded.env_proxy_migration_v1_complete is True
 
         reloaded.proxy_mode = ProxyMode.HOSTS
         assert prepare_env_proxy_migration(reloaded) is False
+        reloaded.save()
         assert config_module.ConfigManager().proxy_mode == 'hosts'
 
 
@@ -185,17 +186,15 @@ def test_stale_managed_rosemary_opt_in_is_revoked_until_rendering_is_ready(
         config = config_module.ConfigManager()
         assert config.macos_rosemary_enabled is False
         assert config.proxy_features_enabled is False
-        assert json.loads(config_paths.read_text(encoding='utf-8')) == {
-            **config.settings,
-            'proxy_features_enabled': False,
-            'macos_rosemary_enabled': False,
-        }
+        assert json.loads(config_paths.read_text(encoding='utf-8')) == config.file.stored()
+        assert config.settings.proxy_features_enabled is False
+        assert config.settings.macos_rosemary_enabled is False
         config.macos_rosemary_enabled = True
         config.proxy_features_enabled = True
         assert config.macos_rosemary_enabled is False
         assert config.proxy_features_enabled is False
-        assert config.settings['macos_rosemary_enabled'] is False
-        assert config.settings['proxy_features_enabled'] is False
+        assert config.settings.macos_rosemary_enabled is False
+        assert config.settings.proxy_features_enabled is False
 
 
 def test_dormant_macos_proxy_rejects_direct_stale_opt_in(
@@ -259,8 +258,8 @@ def test_dormant_settings_add_no_new_default_keys(
         macos.setattr(config_module.sys, 'platform', 'darwin')
         config = config_module.ConfigManager()
         assert config.proxy_features_enabled is False
-        assert 'macos_rosemary_enabled' not in config.settings
-        assert 'macos_rosemary_notice_shown' not in config.settings
+        assert 'macos_rosemary_enabled' not in config.file.stored()
+        assert 'macos_rosemary_notice_shown' not in config.file.stored()
         assert config_paths.is_file()
         on_disk = json.loads(config_paths.read_text(encoding='utf-8'))
         assert 'macos_rosemary_enabled' not in on_disk

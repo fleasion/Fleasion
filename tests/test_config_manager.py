@@ -7,6 +7,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from fleasion.config.settings import Settings
+
 from fleasion.utils.linux import client_registry as linux_clients
 from fleasion.config.types import ProxyMode
 
@@ -63,6 +65,7 @@ class ConfigManagerEncodingTests(unittest.TestCase):
                 }
             ]
 
+            manager.save()
             reloaded = config_manager_module.ConfigManager()
             reloaded.last_config = '日本語'
 
@@ -203,11 +206,10 @@ class ConfigManagerEncodingTests(unittest.TestCase):
             manager = config_manager_module.ConfigManager()
             self.assertFalse(manager.wire_preserving_passthrough)
 
-            manager.settings['wire_preserving_passthrough'] = 'false'
-            self.assertFalse(manager.wire_preserving_passthrough)
-
-            manager.settings['wire_preserving_passthrough'] = 'true'
-            self.assertTrue(manager.wire_preserving_passthrough)
+            off = Settings.model_validate({'wire_preserving_passthrough': 'false'})
+            on = Settings.model_validate({'wire_preserving_passthrough': 'true'})
+            self.assertFalse(off.wire_preserving_passthrough)
+            self.assertTrue(on.wire_preserving_passthrough)
 
     def test_proxy_mode_defaults_to_env_and_accepts_hosts(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -226,6 +228,7 @@ class ConfigManagerEncodingTests(unittest.TestCase):
             manager.env_proxy_migration_v1_complete = True
             self.assertTrue(manager.env_proxy_migration_v1_complete)
 
+            manager.save()
             reloaded = config_manager_module.ConfigManager()
             self.assertEqual(reloaded.proxy_mode, 'env')
             self.assertTrue(reloaded.env_proxy_migration_v1_complete)
@@ -244,11 +247,14 @@ class ConfigManagerEncodingTests(unittest.TestCase):
             first = module.ConfigManager()
             self.assertEqual(first.fflag_browser_source, 'public')
             first.fflag_browser_source = 'client'
+            first.save()
             self.assertEqual(module.ConfigManager().fflag_browser_source, 'client')
             second = module.ConfigManager()
             second.fflag_browser_source = 'public'
+            second.save()
             self.assertEqual(module.ConfigManager().fflag_browser_source, 'public')
             second.fflag_browser_source = 'invalid'
+            second.save()
             self.assertEqual(second.fflag_browser_source, 'public')
             self.assertEqual(module.ConfigManager().fflag_browser_source, 'public')
 
@@ -261,6 +267,7 @@ class ConfigManagerEncodingTests(unittest.TestCase):
 
             manager.linux_client = 'Sober'
             self.assertEqual(manager.linux_client, 'sober')
+            manager.save()
             self.assertEqual(
                 config_manager_module.ConfigManager().linux_client,
                 'sober',
@@ -313,6 +320,7 @@ class ConfigManagerEncodingTests(unittest.TestCase):
             manager.custom_fflags_enabled = True
             manager.flush_pending_custom_fflag_save()
 
+            manager.save()
             reloaded = config_manager_module.ConfigManager()
             self.assertTrue(reloaded.custom_fflags_enabled)
             self.assertTrue(reloaded.custom_fflags_warning_accepted)
@@ -337,6 +345,7 @@ class ConfigManagerEncodingTests(unittest.TestCase):
                 'BadModifier': {'scan_code': 0x30, 'extended': False, 'modifiers': 0x10},
             }
 
+            manager.save()
             reloaded = config_manager_module.ConfigManager()
             self.assertEqual(reloaded.custom_fflag_disabled, ['FFlagExample'])
             self.assertEqual(
@@ -362,6 +371,7 @@ class ConfigManagerEncodingTests(unittest.TestCase):
                 ' Visual ': {'scan_code': 0x1E, 'extended': False, 'modifiers': 0}
             }
 
+            manager.save()
             reloaded = config_manager_module.ConfigManager()
             self.assertEqual(
                 reloaded.custom_fflag_folders,
@@ -391,6 +401,7 @@ class ConfigManagerEncodingTests(unittest.TestCase):
                 },
             }
 
+            manager.save()
             reloaded = config_manager_module.ConfigManager()
             self.assertEqual(
                 reloaded.custom_fflag_actions,
@@ -478,9 +489,9 @@ class ConfigManagerEncodingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             config_manager_module = self._load_manager_for(Path(tmp))
             manager = config_manager_module.ConfigManager()
-            manager.settings['subplace_blacklist_mode'] = []
+            stored = Settings.model_validate({'subplace_blacklist_mode': []})
 
-            self.assertEqual(manager.subplace_blacklist_mode, 'block')
+            self.assertEqual(stored.subplace_blacklist_mode, 'block')
 
     def test_dummy_replacement_ids_are_ignored(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
