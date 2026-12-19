@@ -1,4 +1,4 @@
-"""Watch the Fleasion config folder for externally copied configuration files."""
+"""Watch the Fleasion config folder for config files added or removed outside Fleasion."""
 
 import contextlib
 import os
@@ -11,12 +11,13 @@ from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
 from fleasion.localization import tr
 from fleasion.utils import log_buffer
 
+from .json_files import inspect_config_file
 from .replacements import MAX_CONFIG_ASSET_FOLDER_DEPTH
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from .manager import ConfigManager
+    from .profiles import ConfigProfiles
 
 _WATCH_RETRY_INTERVAL_MS = 2000
 
@@ -48,21 +49,21 @@ def _is_ignored_name(name: str) -> bool:
 
 
 class ConfigFolderWatcher(QObject):
-    """Import newly appearing config files while Fleasion is running."""
+    """Import config files that appear while Fleasion runs, and forget ones that vanish."""
 
     configs_changed = Signal()
 
     def __init__(
         self,
-        config_manager: ConfigManager,
+        profiles: ConfigProfiles,
         parent: QObject | None = None,
         *,
         folder: Path | None = None,
         parent_provider: Callable[[], QWidget | None] | None = None,
     ) -> None:
         super().__init__(parent)
-        self.config_manager = config_manager
-        self.folder = Path(config_manager.configs_folder if folder is None else folder)
+        self.profiles = profiles
+        self.folder = Path(profiles.folder if folder is None else folder)
         self.folder.mkdir(parents=True, exist_ok=True)
         self._parent_provider = parent_provider
         self._stopped = False
@@ -147,14 +148,14 @@ class ConfigFolderWatcher(QObject):
         """Keep asset resolution current while OS watcher capacity is exhausted."""
         if self._stopped:
             return
-        self.config_manager.invalidate_replacements_cache()
+        self.profiles.invalidate_replacements()
         self._sync_watched_directories()
 
     def _on_directory_changed(self, _path: str = '') -> None:
         """Invalidate resolved assets and process any root-level config changes."""
         if self._stopped:
             return
-        self.config_manager.invalidate_replacements_cache()
+        self.profiles.invalidate_replacements()
         self._schedule_scan()
 
     def _schedule_scan(self, _path: str = '') -> None:
@@ -188,12 +189,20 @@ class ConfigFolderWatcher(QObject):
         self._pending_names.intersection_update(current_names)
 
         new_names = sorted((current_names - self._known_names) - self._ignored_names)
-        self._known_names = current_names
+        self._forget_removed(current_names)
         for name in new_names:
             self._check_new_file(name, files[name])
 
         if self._pending_names:
             self._retry_timer.start(1000)
+
+    def _forget_removed(self, current_names: set[str]) -> None:
+        """Note the folder's files, dropping enabled or shown configs whose file vanished."""
+        removed = self._known_names - current_names
+        self._known_names = current_names
+        if any(name.casefold().endswith('.json') for name in removed):
+            self.profiles.reconcile()
+            self.configs_changed.emit()
 
     def _check_new_file(self, name: str, _path: Path) -> None:
         # Defer every candidate until it has survived the one-second stability
@@ -204,7 +213,7 @@ class ConfigFolderWatcher(QObject):
     def _try_import(self, name: str, path: Path) -> bool:
         self._last_import_failure = None
         try:
-            destination = self.config_manager.import_config_file(path)
+            destination = self.profiles.import_file(path)
         except FileExistsError:
             self._last_import_failure = 'collision'
             return False
@@ -216,7 +225,6 @@ class ConfigFolderWatcher(QObject):
         self._known_names.add(destination.name)
         self._pending_names.discard(name)
         self._warning_names.pop(name, None)
-        self.config_manager.refresh_config_names()
         self.configs_changed.emit()
         return True
 
@@ -230,7 +238,7 @@ class ConfigFolderWatcher(QObject):
         new_names = sorted((current_names - self._known_names) - self._ignored_names)
         pending = sorted(self._pending_names)
         self._pending_names.clear()
-        self._known_names = current_names
+        self._forget_removed(current_names)
 
         for name in new_names:
             self._check_new_file(name, files[name])
@@ -240,7 +248,7 @@ class ConfigFolderWatcher(QObject):
             if path is None or name in self._ignored_names:
                 continue
 
-            inspection = self.config_manager.inspect_config_file(path)
+            inspection = inspect_config_file(path)
             if inspection.status == 'valid':
                 if not self._try_import(name, path):
                     self._warning_names[name] = self._last_import_failure or 'import'

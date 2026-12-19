@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING, Protocol
 if TYPE_CHECKING:
     from fleasion.config.profiles import ConfigProfiles
     from fleasion.config.replacements import FilteredReplacements
-    from fleasion.config.settings import Settings
     from fleasion.config.types import ReplacementMaps
 
 
@@ -32,16 +31,18 @@ class ReplacementSource(Protocol):
 
 
 class ReplacementIndex:
-    """The maps of the enabled configs that exist, rebuilt when a config file changes."""
+    """The maps of the enabled configs, rebuilt when a config file changes.
 
-    def __init__(self, profiles: ConfigProfiles, settings: Settings) -> None:
+    An enabled config whose file is gone adds nothing until the profiles
+    reconcile it away, so serving a request never scans the configs folder.
+    """
+
+    def __init__(self, profiles: ConfigProfiles) -> None:
         self._profiles = profiles
-        self._settings = settings
         self._snapshot: ReplacementSnapshot | None = None
 
     def current(self) -> ReplacementSnapshot:
-        names = set(self._profiles.names())
-        enabled = tuple(name for name in self._settings.enabled_configs if name in names)
+        enabled = tuple(self._profiles.enabled)
         maps, filtered = self._profiles.compiled(enabled)
 
         snapshot = self._snapshot

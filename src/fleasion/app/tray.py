@@ -449,10 +449,10 @@ class SystemTray:
     def _populate_configs_menu(self) -> None:
         """Populate the Configs submenu with current configs."""
         self.configs_menu.clear()
-        for name in self.config_manager.config_names:
+        for name in self.config_manager.profiles.names():
             action = QAction(name, self.configs_menu)
             action.setCheckable(True)
-            action.setChecked(self.config_manager.is_config_enabled(name))
+            action.setChecked(self.config_manager.profiles.is_enabled(name))
 
             def toggle_config(_checked: bool = False, config_name: str = name) -> None:
                 self._toggle_config(config_name)
@@ -462,7 +462,7 @@ class SystemTray:
 
     def _toggle_config(self, name: str) -> None:
         """Toggle a config's enabled state."""
-        self.config_manager.toggle_config_enabled(name)
+        self.config_manager.profiles.toggle_enabled(name)
 
     def _create_settings_menu(self) -> None:
         """Create the Settings submenu."""

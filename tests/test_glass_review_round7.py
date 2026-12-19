@@ -68,10 +68,10 @@ def test_virtual_animation_config_has_no_effective_proxy_route(
 ) -> None:
     _enable(config, 'r6', 'R6Animation', mode=mode)
     _enable(config, 'r15', 'R15Animation', mode=mode)
-    assert conflicts.find_conflicts(config) == []
+    assert conflicts.find_conflicts(config.profiles) == []
     replacements = config.get_all_replacements()
     assert 'R6Animation' in replacements[{'id': 0, 'cdn': 2, 'local': 3}[mode]]
-    stripper = TextureStripper(ReplacementIndex(config.profiles, config.settings))
+    stripper = TextureStripper(ReplacementIndex(config.profiles))
     result = _process(
         stripper,
         {'assetId': 1001, 'assetType': 'Animation', 'assetTypeId': 24, 'requestId': 'a'},
@@ -102,9 +102,9 @@ def test_exact_inert_texturepack_keys_are_not_reported_as_conflicts(
 ) -> None:
     _enable(config, 'a', key)
     _enable(config, 'b', key)
-    assert conflicts.find_conflicts(config) == []
+    assert conflicts.find_conflicts(config.profiles) == []
     assert key in config.get_all_replacements()[0]
-    stripper = TextureStripper(ReplacementIndex(config.profiles, config.settings))
+    stripper = TextureStripper(ReplacementIndex(config.profiles))
 
     def generated_slot_map(
         data: list[JsonValue], slot_target_ids: set[int] | None = None
@@ -127,10 +127,10 @@ def test_canonical_texturepack_key_still_matches_and_reports_exact_conflict(
 ) -> None:
     _enable(config, 'a', 'TexturePack:0')
     _enable(config, 'b', 'TexturePack:0')
-    (reported,) = conflicts.find_conflicts(config)
+    (reported,) = conflicts.find_conflicts(config.profiles)
     assert not reported.potential
     assert reported.winner.config == 'b'
-    stripper = TextureStripper(ReplacementIndex(config.profiles, config.settings))
+    stripper = TextureStripper(ReplacementIndex(config.profiles))
 
     def generated_slot_map(
         data: list[JsonValue], slot_target_ids: set[int] | None = None

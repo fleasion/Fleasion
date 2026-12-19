@@ -73,7 +73,7 @@ def test_conflict_retains_higher_priority_rule(config: manager.ConfigManager) ->
         ],
     )
     assert 1001 in config.get_all_replacements()[3]
-    (conflict,) = find_conflicts(config)
+    (conflict,) = find_conflicts(config.profiles)
     assert conflict.winner.config == 'a'
     assert conflict.winner.rule == 'local'
     assert conflict.winner.mode == 'local'
@@ -88,7 +88,7 @@ def test_asset_aliases_are_normalized(
     _enable(config, 'a', [{'replace_ids': [first], 'with_id': 2001}])
     _enable(config, 'b', [{'replace_ids': [second], 'with_id': 2002}])
     assert len(config.get_all_replacements()[0]) == 1
-    (conflict,) = find_conflicts(config)
+    (conflict,) = find_conflicts(config.profiles)
     assert conflict.winner.config == 'b'
 
 
@@ -98,7 +98,7 @@ def test_invalid_id_list_does_not_crash_badge(
 ) -> None:
     _enable(config, 'a', [{'replace_ids': 1001, 'with_id': 2001}])
     assert config.get_all_replacements() == ({}, set(), {}, {})
-    badge = ConflictBadge(config)
+    badge = ConflictBadge(config.profiles)
     assert badge.conflicts == []
     badge.deleteLater()
     app.processEvents()
@@ -118,7 +118,7 @@ def test_ignored_rules_do_not_create_conflicts(
 ) -> None:
     _enable(config, 'a', [rule])
     _enable(config, 'b', [{'replace_ids': [1001], 'with_id': 2001}])
-    assert find_conflicts(config) == []
+    assert find_conflicts(config.profiles) == []
 
 
 @pytest.mark.parametrize('existing', [False, True])

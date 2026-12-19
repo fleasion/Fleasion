@@ -76,7 +76,7 @@ def test_asset_type_and_exact_id_are_reported_as_potential_overlap(
 ) -> None:
     _enable(config, 'type', [{'replace_ids': ['Mesh'], 'with_id': 2010}])
     _enable(config, 'asset', [{'replace_ids': [1001], 'with_id': 2020}])
-    (conflict,) = find_conflicts(config)
+    (conflict,) = find_conflicts(config.profiles)
     assert conflict.potential
     assert '1001' in conflict.asset and 'Mesh' in conflict.asset
     assert {claim.config for claim in conflict.claims} == {'type', 'asset'}
@@ -91,13 +91,13 @@ def test_potential_overlap_requires_different_configs(config: manager.ConfigMana
             {'replace_ids': [1001], 'with_id': 2020},
         ],
     )
-    assert find_conflicts(config) == []
+    assert find_conflicts(config.profiles) == []
 
 
 def test_texpack_slot_scope_overlap(config: manager.ConfigManager) -> None:
     _enable(config, 'wildcard', [{'replace_ids': ['TexturePack:1'], 'with_id': 2010}])
     _enable(config, 'exact', [{'replace_ids': ['1001:1'], 'with_id': 2020}])
-    (conflict,) = find_conflicts(config)
+    (conflict,) = find_conflicts(config.profiles)
     assert conflict.potential
     assert 'TexturePack:1' in conflict.asset
     assert {claim.config for claim in conflict.claims} == {'wildcard', 'exact'}
@@ -130,7 +130,7 @@ def test_conflict_overlap_follows_possible_proxy_request(
 ) -> None:
     _enable(config, 'a', [{'replace_ids': [first], 'with_id': 2001}])
     _enable(config, 'b', [{'replace_ids': [second], 'with_id': 2002}])
-    overlaps = find_conflicts(config)
+    overlaps = find_conflicts(config.profiles)
     assert bool(overlaps) is expected
     if expected:
         assert len(overlaps) == 1
@@ -151,4 +151,4 @@ def test_many_unrelated_asset_ids_do_not_create_spurious_conflicts(
 ) -> None:
     _enable(config, 'even', [{'replace_ids': list(range(1000, 5000, 2)), 'with_id': 8001}])
     _enable(config, 'odd', [{'replace_ids': list(range(1001, 5000, 2)), 'with_id': 8002}])
-    assert find_conflicts(config) == []
+    assert find_conflicts(config.profiles) == []

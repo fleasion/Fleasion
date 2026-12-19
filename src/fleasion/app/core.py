@@ -469,7 +469,6 @@ def run_application() -> None:
     tray_ref: dict[str, SystemTray | None] = {'tray': None}
 
     def _refresh_config_surfaces() -> None:
-        config_manager.refresh_config_names()
         tray = tray_ref.get('tray')
         dashboard = getattr(tray, 'dashboard_window', None)
         if dashboard is not None:
@@ -482,11 +481,11 @@ def run_application() -> None:
             except CompatibilityBoundaryError as wrapped:
                 log_buffer.log(
                     'Config',
-                    f'Failed to refresh Dashboard after config import: {wrapped.cause}',
+                    f'Failed to refresh Dashboard after the configs changed: {wrapped.cause}',
                 )
 
     config_folder_watcher = ConfigFolderWatcher(
-        config_manager,
+        config_manager.profiles,
         parent=app,
         parent_provider=visible_parent_widget,
     )
@@ -552,7 +551,7 @@ def run_application() -> None:
     # Initialize proxy master
     proxy_master = ProxyMaster(
         config_manager.settings,
-        ReplacementIndex(config_manager.profiles, config_manager.settings),
+        ReplacementIndex(config_manager.profiles),
         on_proxy_start_error=_on_proxy_start_error,
         settings_file=config_manager.file,
         runtime=runtime,

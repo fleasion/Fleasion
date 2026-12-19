@@ -77,7 +77,7 @@ def test_conflict_footer_reports_exact_and_potential_separately(
         assert config.create_config(name)
         config.set_replacement_rules(name, [{'replace_ids': [asset], 'with_id': 2010}])
         config.set_config_enabled(name, True)
-    badge = ConflictBadge(config)
+    badge = ConflictBadge(config.profiles)
     try:
         assert sum(not c.potential for c in badge.conflicts) == counts[0]
         assert sum(c.potential for c in badge.conflicts) == counts[1]

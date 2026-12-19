@@ -97,7 +97,7 @@ def test_default_watcher_folder_matches_config_manager_active_folder(
 ) -> None:
     app = _qapp()
     manager, configs_dir = _manager(tmp_path, monkeypatch)
-    watcher = _TestConfigFolderWatcher(manager)
+    watcher = _TestConfigFolderWatcher(manager.profiles)
     try:
         assert watcher.folder == configs_dir
     finally:
@@ -110,7 +110,7 @@ def test_new_valid_files_are_renamed_and_external_configs_are_visible(
 ) -> None:
     app = _qapp()
     manager, configs_dir = _manager(tmp_path, monkeypatch)
-    watcher = _TestConfigFolderWatcher(manager, folder=configs_dir)
+    watcher = _TestConfigFolderWatcher(manager.profiles, folder=configs_dir)
     changed: list[bool] = []
     watcher.configs_changed.connect(lambda: changed.append(True))
     try:
@@ -136,7 +136,7 @@ def test_uppercase_extension_is_normalized_without_overwriting_collisions(
     manager, configs_dir = _manager(tmp_path, monkeypatch)
     existing = configs_dir / 'Existing.json'
     existing.write_text(json.dumps({'replacement_rules': []}), encoding='utf-8')
-    watcher = _TestConfigFolderWatcher(manager, folder=configs_dir)
+    watcher = _TestConfigFolderWatcher(manager.profiles, folder=configs_dir)
     messages: list[str] = []
     _patch_message_box(monkeypatch, messages)
     try:
@@ -167,7 +167,7 @@ def test_editor_atomic_save_artifacts_are_not_imported(
 ) -> None:
     app = _qapp()
     manager, configs_dir = _manager(tmp_path, monkeypatch)
-    watcher = _TestConfigFolderWatcher(manager, folder=configs_dir)
+    watcher = _TestConfigFolderWatcher(manager.profiles, folder=configs_dir)
     changed: list[bool] = []
     watcher.configs_changed.connect(lambda: changed.append(True))
     try:
@@ -200,7 +200,7 @@ def test_existing_files_are_not_processed_at_startup(
     manager, configs_dir = _manager(tmp_path, monkeypatch)
     source = configs_dir / 'already-here.txt'
     source.write_text('not json', encoding='utf-8')
-    watcher = _TestConfigFolderWatcher(manager, folder=configs_dir)
+    watcher = _TestConfigFolderWatcher(manager.profiles, folder=configs_dir)
     try:
         watcher.scan()
         assert source.exists()
@@ -219,7 +219,7 @@ def test_asset_directories_are_watched_through_depth_ten(
     deepest = configs_dir.joinpath(*levels)
     deepest.mkdir(parents=True)
 
-    watcher = _TestConfigFolderWatcher(manager, folder=configs_dir)
+    watcher = _TestConfigFolderWatcher(manager.profiles, folder=configs_dir)
     try:
         watched = set(watcher.filesystem_watcher.directories())
         depth_ten = configs_dir.joinpath(*levels[:10])
@@ -252,7 +252,7 @@ def test_asset_directory_change_invalidates_replacements_cache(
     manager.get_all_replacements()
     assert manager.replacements_cache_populated
 
-    watcher = _TestConfigFolderWatcher(manager, folder=configs_dir)
+    watcher = _TestConfigFolderWatcher(manager.profiles, folder=configs_dir)
     try:
         watcher.directory_changed(str(asset_dir))
 
@@ -267,7 +267,7 @@ def test_new_asset_directories_are_added_to_watcher(
 ) -> None:
     app = _qapp()
     manager, configs_dir = _manager(tmp_path, monkeypatch)
-    watcher = _TestConfigFolderWatcher(manager, folder=configs_dir)
+    watcher = _TestConfigFolderWatcher(manager.profiles, folder=configs_dir)
     new_asset_dir = configs_dir / 'Pack' / 'Models'
     try:
         new_asset_dir.mkdir(parents=True)
@@ -298,7 +298,7 @@ def test_watcher_registration_failure_uses_cache_invalidation_fallback(
         return original_add_paths(watcher, paths)
 
     monkeypatch.setattr(QFileSystemWatcher, 'addPaths', controlled_add_paths)
-    watcher = _TestConfigFolderWatcher(manager, folder=configs_dir)
+    watcher = _TestConfigFolderWatcher(manager.profiles, folder=configs_dir)
     try:
         assert watcher.unwatched_directories == {str(configs_dir)}
         assert watcher.watch_retry_timer.isActive()
@@ -324,7 +324,7 @@ def test_incomplete_text_is_retried_and_binary_is_ignored(
 ) -> None:
     app = _qapp()
     manager, configs_dir = _manager(tmp_path, monkeypatch)
-    watcher = _TestConfigFolderWatcher(manager, folder=configs_dir)
+    watcher = _TestConfigFolderWatcher(manager.profiles, folder=configs_dir)
     try:
         incomplete = configs_dir / 'incomplete.data'
         incomplete.write_text('{"replacement_rules":', encoding='utf-8')
@@ -352,7 +352,7 @@ def test_invalid_names_are_ignored_until_they_disappear_and_reappear(
     manager, configs_dir = _manager(tmp_path, monkeypatch)
     messages: list[str] = []
     _patch_message_box(monkeypatch, messages)
-    watcher = _TestConfigFolderWatcher(manager, folder=configs_dir)
+    watcher = _TestConfigFolderWatcher(manager.profiles, folder=configs_dir)
     try:
         names = ['one.txt', 'two.txt', 'three.txt', 'four.txt']
         for name in names:

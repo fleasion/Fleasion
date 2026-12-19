@@ -20,7 +20,7 @@ class _FakeConfigs:
                 if rule.get('enabled', True):
                     yield name, order, rule
 
-    def enabled_configs_signature(self) -> tuple[tuple[str, tuple[int, int] | None], ...]:
+    def enabled_signature(self) -> tuple[tuple[str, tuple[int, int] | None], ...]:
         return tuple((name, None) for name in self._configs)
 
 

@@ -49,11 +49,11 @@ _BADGE_RADIUS: Final = 8.0
 
 
 class RuleSource(Protocol):
-    """The parts of ConfigManager the checker needs."""
+    """The enabled rules the checker compares, as ``ConfigProfiles`` serves them."""
 
     def iter_enabled_rules(self) -> Iterator[tuple[str, int, Rule]]: ...
 
-    def enabled_configs_signature(self) -> Signature: ...
+    def enabled_signature(self) -> Signature: ...
 
 
 @dataclass(frozen=True)
@@ -309,7 +309,7 @@ class ConflictBadge(QPushButton):
 
     def refresh(self, *, force: bool = False) -> None:
         try:
-            signature = self._source.enabled_configs_signature()
+            signature = self._source.enabled_signature()
         except OSError:
             return
         if signature == self._signature and not force:

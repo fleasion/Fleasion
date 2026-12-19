@@ -41,7 +41,7 @@ def test_imported_noncanonical_slot_keys_do_not_create_potential_overlaps(
         assert config.create_config(name)
         config.set_replacement_rules(name, [{'replace_ids': [key], 'with_id': 12345678}])
         config.set_config_enabled(name, True)
-    found = find_conflicts(config)
+    found = find_conflicts(config.profiles)
     assert bool(found) is expected
     if expected:
         assert all(conflict.potential for conflict in found)

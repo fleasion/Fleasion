@@ -8,8 +8,6 @@ caller takes the models directly.
 
 from __future__ import annotations
 
-import threading
-from copy import deepcopy
 from typing import TYPE_CHECKING, Literal
 
 from fleasion.appearance import accent_name
@@ -20,8 +18,7 @@ from fleasion.utils.paths import CONFIG_FILE, CONFIGS_FOLDER
 from . import fflags
 from .gating import managed_rosemary_on, proxy_features_on, proxy_supported
 from .json_files import inspect_config_file
-from .profiles import DEFAULT_CONFIG, ConfigProfiles, is_valid_config_name
-from .replacements import portable_local_path, resolve_local_path
+from .profiles import DEFAULT_CONFIG, ConfigProfiles, is_valid_config_name, write_legacy_configs
 from .settings import MACOS_AUTH_SOURCES, ProfilePicture, SpooferChoices, one_of, replaced
 from .settings_file import SettingsFile, read_settings
 from .types import ProxyMode, UpstreamMode
@@ -76,15 +73,10 @@ class ConfigManager:
     #
 
     def __init__(self) -> None:
-        # Bind the paths now: deferred Qt callbacks must not follow module
-        # globals that another test or application changes later
-        self.profiles = ConfigProfiles(CONFIGS_FOLDER, threading.RLock())
-        self.profiles.folder.mkdir(parents=True, exist_ok=True)
-
         # Very old builds kept the configs inside the settings file
         stored = read_settings(CONFIG_FILE)
         if 'configs' in stored:
-            self.profiles.write_legacy_configs(as_json_object(stored['configs']) or {})
+            write_legacy_configs(CONFIGS_FOLDER, as_json_object(stored['configs']) or {})
             stored = _legacy_settings(stored)
 
         self.file = SettingsFile(CONFIG_FILE, stored)
@@ -92,8 +84,9 @@ class ConfigManager:
         self.layout = self.file.layout
         self.state = self.file.state
 
-        self.profiles.ensure_default()
-        self.reconcile_configs()
+        # Bind the folder now: deferred Qt callbacks must not follow module
+        # globals that another test or application changes later
+        self.profiles = ConfigProfiles(CONFIGS_FOLDER, self.settings)
 
         # Builds without Rosemary withdraw an earlier beta opt-in for good, so a
         # later build doesn't quietly turn it back on
@@ -836,116 +829,53 @@ class ConfigManager:
 
     @property
     def enabled_configs(self) -> list[str]:
-        """Enabled configs in priority order, skipping any that no longer exist."""
-        names = set(self.config_names)
-        return [name for name in self.settings.enabled_configs if name in names]
+        return self.profiles.enabled
 
     @enabled_configs.setter
     def enabled_configs(self, value: Iterable[str]) -> None:
-        self.profiles.invalidate_replacements()
-        self.settings.enabled_configs = list(value)
+        self.profiles.enabled = value
 
     def is_config_enabled(self, name: str) -> bool:
-        return name in self.enabled_configs
+        return self.profiles.is_enabled(name)
 
     def set_config_enabled(self, name: str, enabled: bool) -> None:
-        if name not in self.config_names:
-            self.reconcile_configs()
-            return
-        configs = self.enabled_configs
-        if enabled and name not in configs:
-            configs.append(name)
-        elif not enabled and name in configs:
-            configs.remove(name)
-        self.enabled_configs = configs
+        self.profiles.set_enabled(name, enabled)
 
     def toggle_config_enabled(self, name: str) -> bool:
-        """Toggle a config and return its new state."""
-        enabled = name in self.config_names and not self.is_config_enabled(name)
-        self.set_config_enabled(name, enabled)
-        return enabled
+        return self.profiles.toggle_enabled(name)
 
     @property
     def last_config(self) -> str:
-        """The config the dashboard last showed, or the first one if it's gone."""
-        names = self.config_names
-        stored = self.settings.last_config
-        return stored if stored in names else next(iter(names), DEFAULT_CONFIG)
+        return self.profiles.shown
 
     @last_config.setter
     def last_config(self, value: str) -> None:
-        self.settings.last_config = value
-        self.reconcile_configs()
+        self.profiles.show(value)
 
     def reconcile_configs(self) -> bool:
-        """Drop enabled and last configs whose files are gone; return whether anything changed."""
-        self.profiles.ensure_default()
-        names = self.config_names
-        changed = False
-
-        enabled = self.settings.enabled_configs
-        if (kept := [name for name in enabled if name in names]) != enabled:
-            self.settings.enabled_configs = kept
-            changed = True
-
-        if self.settings.last_config not in names:
-            self.settings.last_config = next(iter(names), DEFAULT_CONFIG)
-            changed = True
-        return changed
+        return self.profiles.reconcile()
 
     def refresh_config_names(self) -> None:
         """Pick up configs added or removed outside Fleasion."""
-        self.reconcile_configs()
+        self.profiles.reconcile()
 
     def create_config(self, name: str) -> bool:
-        if name in self.config_names or not is_valid_config_name(name):
-            return False
-        self.profiles.save(name, {'replacement_rules': []})
-        return True
+        return self.profiles.create(name)
 
     def duplicate_config(self, name: str, new_name: str) -> bool:
-        names = self.config_names
-        if name not in names or new_name in names or not is_valid_config_name(new_name):
-            return False
-        self.profiles.save(new_name, deepcopy(self.profiles.load(name)))
-        return True
+        return self.profiles.duplicate(name, new_name)
 
     def delete_config(self, name: str) -> bool:
-        """Delete a config, unless it's the last one."""
-        names = self.config_names
-        if name not in names or len(names) <= 1:
-            return False
-        try:
-            self.profiles.delete(name)
-        except OSError:
-            return False
-        self.reconcile_configs()
-        return True
+        return self.profiles.delete(name)
 
     def rename_config(self, old_name: str, new_name: str) -> bool:
-        names = self.config_names
-        if old_name not in names or new_name in names or not is_valid_config_name(new_name):
-            return False
-        try:
-            self.profiles.rename(old_name, new_name)
-        except OSError:
-            return False
-
-        # The renamed config keeps its place and stays shown if it was
-        self.settings.enabled_configs = [
-            new_name if name == old_name else name for name in self.settings.enabled_configs
-        ]
-        if self.settings.last_config == old_name:
-            self.settings.last_config = new_name
-        self.profiles.invalidate_replacements()
-        return True
+        return self.profiles.rename(old_name, new_name)
 
     def inspect_config_file(self, path: Path) -> ConfigFileInspection:
         """Inspect an external file without changing it or requiring a .json suffix."""
         return inspect_config_file(path)
 
     def import_config_file(self, path: Path) -> Path:
-        """Adopt an inspected external config into the configs folder."""
         return self.profiles.import_file(path)
 
     #
@@ -961,62 +891,35 @@ class ConfigManager:
     @property
     def replacement_rules(self) -> ReplacementRules:
         """Rules of the config the dashboard shows."""
-        return self.get_replacement_rules(self.last_config)
+        return self.profiles.rules(self.profiles.shown)
 
     @replacement_rules.setter
     def replacement_rules(self, value: ReplacementRules) -> None:
-        self.set_replacement_rules(self.last_config, value)
+        self.profiles.set_rules(self.profiles.shown, value)
 
     def iter_enabled_rules(self) -> Iterator[tuple[str, int, JsonObject]]:
-        """Yield ``(config_name, enabled_order, rule)`` for enabled configs.
-
-        Configs come in enabled order, so a later one overrides an earlier one
-        for the same asset, as in :meth:`get_all_replacements`.
-        """
-        for order, name in enumerate(self.enabled_configs):
-            for rule in self.profiles.enabled_rules(name):
-                yield name, order, rule
+        return self.profiles.iter_enabled_rules()
 
     def enabled_configs_signature(self) -> ReplacementsSignature:
-        """Changes whenever an enabled config is toggled or edited on disk."""
-        return self.profiles.signature(self.enabled_configs)
+        return self.profiles.enabled_signature()
 
     @property
     def replacements_generation(self) -> int:
-        """Bumped whenever in-flight proxy routes may be out of date."""
         return self.profiles.generation
 
     def invalidate_replacements_cache(self) -> None:
-        """Rebuild the maps after an asset changed outside Fleasion."""
         self.profiles.invalidate_replacements()
 
     def get_all_replacements(self) -> ReplacementMaps:
-        """The proxy's unconditional maps from every enabled config.
-
-        Returns
-        -------
-        tuple
-            - replacements: asset IDs or types mapped to replacement IDs
-            - removals: asset IDs or types to remove entirely
-            - cdn_replacements: asset IDs or types mapped to CDN URLs
-            - local_replacements: asset IDs or types mapped to local file paths
-        """
-        maps, _filtered = self.profiles.compiled(tuple(self.enabled_configs))
+        maps, _filtered = self.profiles.compiled(tuple(self.profiles.enabled))
         return maps
 
     def get_filtered_replacements(self) -> FilteredReplacements:
-        """Local and CDN routes that carry filters, by asset ID or type key, in rule order.
-
-        These stay out of ``get_all_replacements`` because whether they apply
-        depends on the original asset's bytes.
-        """
-        _maps, filtered = self.profiles.compiled(tuple(self.enabled_configs))
+        _maps, filtered = self.profiles.compiled(tuple(self.profiles.enabled))
         return filtered
 
     def resolve_local_path(self, value: str | Path) -> Path:
-        """The file a rule's local path points at, preferring the configs folder."""
-        return resolve_local_path(value, self.profiles.folder)
+        return self.profiles.resolve_local_path(value)
 
     def portable_local_path(self, path: str | Path) -> str:
-        """How to store a chosen file, portably when it's inside the configs folder."""
-        return portable_local_path(path, self.profiles.folder)
+        return self.profiles.portable_local_path(path)

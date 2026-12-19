@@ -76,6 +76,7 @@ from PySide6.QtWidgets import (
 )
 
 from fleasion.appearance import ACCENT_KEYS, COLOR_MODES, STYLES
+from fleasion.config.profiles import is_valid_config_name
 from fleasion.config.replacement_filters import ReplacementFilter, describe as describe_filters
 from fleasion.config.rules import is_group_rule, is_profile_rule, is_rule_entry as _is_rule_entry
 from fleasion.config.types import ProxyMode
@@ -808,6 +809,7 @@ class ReplacerConfigWindow(QDialog):
         mark_main_window(self)
 
         self.config_manager = config_manager
+        self.profiles = config_manager.profiles
         self._replacer_column_widths = self._load_replacer_column_widths()
         self.proxy_master = proxy_master
         self._mod_manager = mod_manager
@@ -836,7 +838,7 @@ class ReplacerConfigWindow(QDialog):
         self._registered_module_interceptors: list[RandoStuffTab | SubplaceJoinerTab] = []
         self._group_depth_by_path: dict[tuple[int, ...], int] = {}
         self._refreshing_tree = False
-        self._tree_config_name = self.config_manager.last_config
+        self._tree_config_name = self.profiles.shown
         self._tab_pages: dict[str, QWidget] = {}
         self._tab_indices: dict[str, int] = {}
         self._proxy_gates: list[ProxyGate] = []
@@ -916,11 +918,11 @@ class ReplacerConfigWindow(QDialog):
     @property
     def _replacement_rules(self) -> _RuleList:
         # Preserve unknown imported entries and their positions
-        return list(self.config_manager.replacement_rules)
+        return list(self.profiles.rules(self.profiles.shown))
 
     @_replacement_rules.setter
     def _replacement_rules(self, rules: _RuleList) -> None:
-        self.config_manager.replacement_rules = [require_json_value(rule) for rule in rules]
+        self.profiles.set_rules(self.profiles.shown, [require_json_value(rule) for rule in rules])
 
     def _unregister_module_interceptors(self) -> None:
         if self.proxy_master is None:
@@ -1151,8 +1153,8 @@ class ReplacerConfigWindow(QDialog):
             for index in range(self.tab_widget.count())
             if self.tab_widget.isTabEnabled(index)
         ]
-        for name in config.config_names:
-            enabled = config.is_config_enabled(name)
+        for name in self.profiles.names():
+            enabled = self.profiles.is_enabled(name)
             commands.append(
                 Command(
                     name,
@@ -1324,7 +1326,7 @@ class ReplacerConfigWindow(QDialog):
         # Use button with menu (same style as enabled configs)
         # Prepend a single space plus a tiny hair-space to give a subtle gap
         self.config_menu_btn = QPushButton(
-            tr('ui.gui.replacer_config.value', value0=self.config_manager.last_config)
+            tr('ui.gui.replacer_config.value', value0=self.profiles.shown)
         )
         self.config_menu = _ScrollableConfigMenu(self.config_menu_btn)
         self.config_menu.aboutToShow.connect(self._rebuild_editing_menu)
@@ -1540,7 +1542,7 @@ class ReplacerConfigWindow(QDialog):
         footer_layout = footer_widget.content_layout
 
         self._configs_path_label = _ElidedLabel(
-            tr('ui.gui.replacer_config.configs_value', value0=self.config_manager.configs_folder)
+            tr('ui.gui.replacer_config.configs_value', value0=self.profiles.folder)
         )
         style_text(self._configs_path_label, tone='muted', point_size=8)
         self._configs_path_label.setContentsMargins(5, 0, 0, 0)
@@ -1564,7 +1566,7 @@ class ReplacerConfigWindow(QDialog):
             launch_btn.clicked.connect(self._macos_rosemary_launch.launch)
             footer_layout.addWidget(launch_btn)
 
-        self._conflict_badge = ConflictBadge(self.config_manager)
+        self._conflict_badge = ConflictBadge(self.config_manager.profiles)
         footer_layout.addWidget(self._conflict_badge)
 
         help_btn = QPushButton(tr('ui.gui.replacer_config.text_2'))
@@ -1588,7 +1590,7 @@ class ReplacerConfigWindow(QDialog):
 
     def _open_configs_folder(self) -> None:
         """Open the same config folder used by this window's ConfigManager."""
-        configs_folder = self.config_manager.configs_folder
+        configs_folder = self.profiles.folder
         self._configs_path_label.set_full_text(
             tr('ui.gui.replacer_config.configs_value', value0=configs_folder)
         )
@@ -1631,12 +1633,12 @@ class ReplacerConfigWindow(QDialog):
         self.config_enabled_vars.clear()
 
         # Clean up enabled configs that no longer exist on disk
-        current_configs = self.config_manager.config_names
-        enabled = self.config_manager.enabled_configs
+        current_configs = self.profiles.names()
+        enabled = self.profiles.enabled
         enabled_set = set(enabled)
         for name in enabled[:]:  # Copy list to allow modification
             if name not in current_configs:
-                self.config_manager.set_config_enabled(name, enabled=False)
+                self.profiles.set_enabled(name, enabled=False)
 
         self.enabled_menu.set_entries(
             [
@@ -1659,7 +1661,7 @@ class ReplacerConfigWindow(QDialog):
 
     def _update_enabled_menu_text(self) -> None:
         """Update the enabled menu button text."""
-        enabled = self.config_manager.enabled_configs
+        enabled = self.profiles.enabled
         if not enabled:
             self.enabled_menu_btn.setText(tr('ui.gui.replacer_config.no_configs_enabled'))
             _ensure_text_width(self.enabled_menu_btn)
@@ -1675,7 +1677,7 @@ class ReplacerConfigWindow(QDialog):
 
     def _on_config_toggle(self, name: str, checked: bool) -> None:
         """Handle config toggle."""
-        self.config_manager.set_config_enabled(name, checked)
+        self.profiles.set_enabled(name, checked)
         self._update_enabled_menu_text()
         status = 'Enabled' if checked else 'Disabled'
         log_buffer.log('Config', f'{status}: {name}')
@@ -2017,7 +2019,7 @@ class ReplacerConfigWindow(QDialog):
             self.tree.sortItems(sort_column, sort_order)
         finally:
             self._refreshing_tree = False
-        self._tree_config_name = self.config_manager.last_config
+        self._tree_config_name = self.profiles.shown
         has_groups = has_groups or self._config_has_groups(rules)
         self.tree.setDragEnabled(has_groups)
         self.tree.setAcceptDrops(has_groups)
@@ -2033,10 +2035,10 @@ class ReplacerConfigWindow(QDialog):
 
     def _sync_config_state_from_disk(self, *, update_enabled_menu: bool = True) -> bool:
         """Refresh config settings from disk and update dependent UI."""
-        previous_config = self.config_manager.settings.last_config
+        previous_config = self.profiles.shown
         previous_tree_config = self._tree_config_name
-        changed = self.config_manager.reconcile_configs()
-        current_config = self.config_manager.last_config
+        changed = self.profiles.reconcile()
+        current_config = self.profiles.shown
         selected_config_changed = previous_config != current_config
         tree_config_changed = previous_tree_config != current_config
 
@@ -2057,8 +2059,8 @@ class ReplacerConfigWindow(QDialog):
     def _rebuild_editing_menu(self) -> None:
         """Rebuild the editing config menu."""
         self._sync_config_state_from_disk()
-        current_configs = self.config_manager.config_names
-        enabled = set(self.config_manager.enabled_configs)
+        current_configs = self.profiles.names()
+        enabled = set(self.profiles.enabled)
 
         entries: list[_ConfigMenuEntry] = []
         for name in current_configs:
@@ -2085,10 +2087,10 @@ class ReplacerConfigWindow(QDialog):
     def _on_config_select(self, name: str) -> None:
         """Handle config selection from menu."""
         self._sync_config_state_from_disk()
-        if name not in self.config_manager.config_names:
+        if name not in self.profiles.names():
             return
-        if name != self.config_manager.last_config:
-            self.config_manager.last_config = name
+        if name != self.profiles.shown:
+            self.profiles.show(name)
             # Keep a single space plus a hair-space between icon and text
             self.config_menu_btn.setText(tr('ui.gui.replacer_config.value', value0=name))
             self.undo_manager.clear()
@@ -2106,8 +2108,8 @@ class ReplacerConfigWindow(QDialog):
         if not hasattr(self, 'config_menu_btn') or not hasattr(self, 'config_manager'):
             return
 
-        name = self.config_manager.last_config
-        enabled = self.config_manager.is_config_enabled(name)
+        name = self.profiles.shown
+        enabled = self.profiles.is_enabled(name)
 
         # Set the same small colored dot icon on the parent dropdown button
         color = '#55cc66' if enabled else '#cc5555'
@@ -2137,7 +2139,7 @@ class ReplacerConfigWindow(QDialog):
         current_val = self.replacement_entry.text().strip(' \t"\'')
         initial_dir = ''
         if current_val:
-            path = self.config_manager.resolve_local_path(current_val)
+            path = self.profiles.resolve_local_path(current_val)
             if path.parent.exists():
                 initial_dir = str(path.parent)
 
@@ -2148,15 +2150,15 @@ class ReplacerConfigWindow(QDialog):
             tr('ui.gui.replacer_config.all_files'),
         )
         if file_path:
-            self.replacement_entry.setText(self.config_manager.portable_local_path(file_path))
+            self.replacement_entry.setText(self.profiles.portable_local_path(file_path))
 
     def _store_dropped_replacement_path(self, file_path: str) -> None:
         """Make dropped Configs assets portable while preserving external paths."""
-        self.replacement_entry.setText(self.config_manager.portable_local_path(file_path))
+        self.replacement_entry.setText(self.profiles.portable_local_path(file_path))
 
     def _config_action(self, action: str) -> None:
         """Handle config management actions."""
-        current = self.config_manager.last_config
+        current = self.profiles.shown
 
         if action == 'new':
             name, ok = QInputDialog.getText(
@@ -2164,13 +2166,13 @@ class ReplacerConfigWindow(QDialog):
             )
             if ok and name:
                 name = name.strip()
-                if not self.config_manager.is_valid_config_name(name):
+                if not is_valid_config_name(name):
                     QMessageBox.warning(
                         self,
                         tr('ui.gui.replacer_config.invalid_name'),
                         tr('ui.gui.replacer_config.config_names_cannot_contain'),
                     )
-                elif not self.config_manager.create_config(name):
+                elif not self.profiles.create(name):
                     QMessageBox.warning(
                         self,
                         tr('ui.gui.replacer_config.invalid_name'),
@@ -2180,7 +2182,7 @@ class ReplacerConfigWindow(QDialog):
                         ),
                     )
                 else:
-                    self.config_manager.last_config = name
+                    self.profiles.show(name)
                     self.undo_manager.clear()
                     self.undo_manager.save_state(self._replacement_rules, copy_state=False)
                     self._refresh_combo()
@@ -2194,13 +2196,13 @@ class ReplacerConfigWindow(QDialog):
             )
             if ok and name:
                 name = name.strip()
-                if not self.config_manager.is_valid_config_name(name):
+                if not is_valid_config_name(name):
                     QMessageBox.warning(
                         self,
                         tr('ui.gui.replacer_config.invalid_name'),
                         tr('ui.gui.replacer_config.config_names_cannot_contain'),
                     )
-                elif not self.config_manager.duplicate_config(current, name):
+                elif not self.profiles.duplicate(current, name):
                     QMessageBox.warning(
                         self,
                         tr('ui.gui.replacer_config.invalid_name'),
@@ -2210,7 +2212,7 @@ class ReplacerConfigWindow(QDialog):
                         ),
                     )
                 else:
-                    self.config_manager.last_config = name
+                    self.profiles.show(name)
                     self.undo_manager.clear()
                     self.undo_manager.save_state(self._replacement_rules, copy_state=False)
                     self._refresh_combo()
@@ -2225,13 +2227,13 @@ class ReplacerConfigWindow(QDialog):
             )
             if ok and name:
                 name = name.strip()
-                if not self.config_manager.is_valid_config_name(name):
+                if not is_valid_config_name(name):
                     QMessageBox.warning(
                         self,
                         tr('ui.gui.replacer_config.invalid_name'),
                         tr('ui.gui.replacer_config.config_names_cannot_contain'),
                     )
-                elif name != current and not self.config_manager.rename_config(current, name):
+                elif name != current and not self.profiles.rename(current, name):
                     QMessageBox.warning(
                         self,
                         tr('ui.gui.replacer_config.invalid_name'),
@@ -2244,7 +2246,7 @@ class ReplacerConfigWindow(QDialog):
                     self._refresh_combo()
 
         elif action == 'delete':
-            if len(self.config_manager.config_names) <= 1:
+            if len(self.profiles.names()) <= 1:
                 QMessageBox.critical(
                     self,
                     tr('ui.gui.replacer_config.error'),
@@ -2259,7 +2261,7 @@ class ReplacerConfigWindow(QDialog):
                     QMessageBox.StandardButton.Yes,
                 )
                 if reply == QMessageBox.StandardButton.Yes:
-                    self.config_manager.delete_config(current)
+                    self.profiles.delete(current)
                     self.undo_manager.clear()
                     self.undo_manager.save_state(self._replacement_rules, copy_state=False)
                     self._refresh_combo()
@@ -2721,7 +2723,7 @@ class ReplacerConfigWindow(QDialog):
         line_edit.setToolTip(_replacement_path_tooltip())
 
         def _store_dropped_path(file_path: str) -> None:
-            line_edit.setText(self.config_manager.portable_local_path(file_path))
+            line_edit.setText(self.profiles.portable_local_path(file_path))
 
         line_edit.fileDropped.connect(_store_dropped_path)
         layout.addWidget(line_edit)
@@ -2736,7 +2738,7 @@ class ReplacerConfigWindow(QDialog):
             current_val = line_edit.text().strip(' \t"\'')
             initial_dir = ''
             if current_val:
-                path = self.config_manager.resolve_local_path(current_val)
+                path = self.profiles.resolve_local_path(current_val)
                 if path.parent.exists():
                     initial_dir = str(path.parent)
 
@@ -2747,7 +2749,7 @@ class ReplacerConfigWindow(QDialog):
                 tr('ui.gui.replacer_config.all_files'),
             )
             if path:
-                line_edit.setText(self.config_manager.portable_local_path(path))
+                line_edit.setText(self.profiles.portable_local_path(path))
                 dialog.accept()
 
         browse_btn.clicked.connect(_on_browse)
@@ -2786,7 +2788,7 @@ class ReplacerConfigWindow(QDialog):
         if (
             new_mode == 'local'
             and 'local_path' in extra
-            and not self.config_manager.resolve_local_path(extra['local_path']).is_file()
+            and not self.profiles.resolve_local_path(extra['local_path']).is_file()
         ):
             QMessageBox.critical(
                 self,
@@ -3104,7 +3106,7 @@ class ReplacerConfigWindow(QDialog):
             rule['cdn_url'] = cdn_url
         elif mode == 'local':
             local_path = extra.get('local_path', '')
-            if not self.config_manager.resolve_local_path(local_path).is_file():
+            if not self.profiles.resolve_local_path(local_path).is_file():
                 QMessageBox.critical(
                     self,
                     tr('ui.gui.replacer_config.error'),
