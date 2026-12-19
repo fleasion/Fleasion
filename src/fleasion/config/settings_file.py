@@ -9,7 +9,7 @@ from copy import deepcopy
 from functools import partial
 from typing import TYPE_CHECKING, Final, override
 
-from psygnal import Signal
+from PySide6.QtCore import QObject, Signal
 
 from fleasion.utils import log_buffer
 from fleasion.utils.formats.json_types import as_json_object
@@ -23,8 +23,6 @@ from .values import int_value
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
-
-    from psygnal import EmissionInfo
 
     from fleasion.utils.formats.json_types import JsonObject
 
@@ -103,6 +101,13 @@ class _SaveTimer(threading.Thread):
             self._save()
 
 
+class _SaveRequests(QObject):
+    """Lives on the thread that owns the settings, which Qt queues its requests to."""
+
+    merge = Signal()
+    """Save now, merging edits another program made to the file."""
+
+
 class SettingsFile:
     """Owns the settings file: validates what it holds, and writes every change back.
 
@@ -121,9 +126,6 @@ class SettingsFile:
     state : AppState
         What Fleasion has already done or shown on this machine.
     """
-
-    _merge_requested = Signal()
-    """Asks the thread that owns the settings to save, merging edits made elsewhere."""
 
     def __init__(self, path: Path, stored: JsonObject | None = None) -> None:
         self.path = path
@@ -155,10 +157,11 @@ class SettingsFile:
         self._last_written = file_signature(path)
 
         for section in self._sections():
-            section.events.all.connect(self._schedule_save)
+            section.events.changed.connect(self._schedule_save)
 
         # Merging assigns settings, which happens only on the thread that owns them
-        self._merge_requested.connect(self._save_now, thread='main')
+        self._requests = _SaveRequests()
+        self._requests.merge.connect(self._save_now)
 
         # Keep upgraded settings, so migrations never run twice. If this write
         # fails, the next saved change writes them instead
@@ -212,11 +215,11 @@ class SettingsFile:
     def _sections(self) -> tuple[Settings, Layout, AppState]:
         return self.settings, self.layout, self.state
 
-    def _schedule_save(self, info: EmissionInfo) -> None:
+    def _schedule_save(self, field: str) -> None:
         with self._lock:
             if self._merging:
                 return
-            self._changed.add(info.signal.name)
+            self._changed.add(field)
             self._unsaved = True
             self._start_timer(SAVE_DELAY_SECONDS)
 
@@ -285,7 +288,7 @@ class SettingsFile:
             if self._edited_elsewhere():
                 # Merging assigns settings, so the owning thread saves instead
                 self._timer = None
-                self._merge_requested.emit()
+                self._requests.merge.emit()
                 return
             try:
                 self.flush()

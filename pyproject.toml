@@ -33,7 +33,6 @@ dependencies = [
     'tomlkit>=0.15.2',
     'libfleasion',
     "pydantic>=2.14.4",
-    "psygnal>=0.17.0",
 ]
 
 [project.urls]

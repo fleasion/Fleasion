@@ -91,7 +91,7 @@ def test_recoloring_keeps_widget_style_and_application_rules(
 
 def test_reselecting_current_preference_does_no_work(monkeypatch: pytest.MonkeyPatch) -> None:
     config = config_with(appearance_style='Glass', color_mode='Dark', accent_color='Rose')
-    config.settings.events.all.connect(_unexpected_setup)
+    config.settings.events.changed.connect(_unexpected_setup)
     monkeypatch.setattr(ThemeManager, 'apply_appearance', _unexpected_setup)
     ThemeManager.set_preference(config.settings, 'style', 'Glass')
     ThemeManager.set_preference(config.settings, 'color_mode', 'Dark')

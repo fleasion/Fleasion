@@ -6,7 +6,6 @@ import threading
 from functools import partial
 from typing import TYPE_CHECKING
 
-import psygnal
 import pytest
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
@@ -58,7 +57,7 @@ def test_redrawing_a_control_does_not_record_it_again(app: QApplication) -> None
     del app
     settings = Settings(close_to_tray=True)
     changes: list[bool] = []
-    settings.events.close_to_tray.connect(lambda: changes.append(settings.close_to_tray))
+    settings.events['close_to_tray'].connect(lambda: changes.append(settings.close_to_tray))
     control = QCheckBox()
     bind_check(control, settings, 'close_to_tray')
 
@@ -127,7 +126,6 @@ def test_combo_selects_the_stored_choice(app: QApplication) -> None:
 
 
 def test_changes_from_worker_threads_reach_the_gui_thread(app: QApplication) -> None:
-    del app
     settings = Settings(always_on_top=False)
     control = QCheckBox()
     redraw_threads: list[str] = []
@@ -144,7 +142,7 @@ def test_changes_from_worker_threads_reach_the_gui_thread(app: QApplication) -> 
     worker.join()
     assert not control.isChecked()
 
-    psygnal.emit_queued()
+    app.processEvents()
     assert control.isChecked()
     assert redraw_threads == [threading.main_thread().name]
 
@@ -227,7 +225,7 @@ def test_change_queued_before_the_widget_goes_is_dropped(
     worker.start()
     worker.join()
     _destroy(app, control)
-    psygnal.emit_queued()
+    app.processEvents()
 
     assert errors == []
     assert settings.always_on_top is True

@@ -10,7 +10,6 @@ import sys
 import time
 from typing import TYPE_CHECKING
 
-import psygnal
 from PySide6.QtCore import QSharedMemory, Qt, QTimer
 from PySide6.QtGui import QIcon
 from PySide6.QtNetwork import QLocalServer
@@ -92,6 +91,7 @@ from fleasion.config import ConfigFolderWatcher
 from fleasion.config.app_config import AppConfig, load_app_config, reset_settings
 from fleasion.config.settings_file import SettingsLoadError
 from fleasion.config.types import ProxyDebugMode, ProxyMode, UpstreamMode
+from fleasion.gui.bindings import follow
 from fleasion.gui.theme import ThemeManager
 from fleasion.localization import apply_language_direction, set_language, tr
 from fleasion.modifications import ModificationManager
@@ -393,11 +393,6 @@ def run_application() -> None:
     # process can still build the prompt UI and show a fallback dialog
     app_config = _load_app_config_with_reset_prompt(suppress_dashboard=suppress_dashboard)
 
-    # Deliver setting changes made on worker threads to their GUI subscribers
-    setting_change_pump = QTimer(app, interval=10)
-    setting_change_pump.timeout.connect(psygnal.emit_queued)
-    setting_change_pump.start()
-
     set_language(app_config.settings.language)
     apply_language_direction(app)
     ThemeManager.follow(app_config.settings)
@@ -591,9 +586,7 @@ def run_application() -> None:
     def _apply_read_only_lock() -> None:
         mod_manager.set_read_only_lock_enabled(app_config.settings.lock_roblox_files_read_only)
 
-    app_config.settings.events.lock_roblox_files_read_only.connect(
-        _apply_read_only_lock, thread='main'
-    )
+    follow(app, app_config.settings, 'lock_roblox_files_read_only', _apply_read_only_lock)
 
     macos_bootstrapper_bridge = None
     if sys.platform == 'darwin':

@@ -1,11 +1,15 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 from typing import TYPE_CHECKING
 
-import psygnal
 import pytest
+
+os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+
+from PySide6.QtWidgets import QApplication
 
 from fleasion.config import settings_file as settings_file_module
 from fleasion.config.migrations import SETTINGS_VERSION, VERSION_KEY
@@ -23,9 +27,11 @@ def _saved(path: Path, **values: object) -> Path:
 
 
 def _wait_for(condition: object, timeout: float = 3.0) -> None:
+    # Saves handed to the GUI thread arrive through its event loop
+    app = QApplication.instance() or QApplication([])
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        psygnal.emit_queued()
+        app.processEvents()
         if callable(condition) and condition():
             return
         time.sleep(0.02)
@@ -79,7 +85,7 @@ def test_a_flush_writes_once_and_cancels_the_pending_save(
     file.state.custom_fflags_warning_accepted = True
     file.flush()
     time.sleep(0.2)
-    psygnal.emit_queued()
+    _wait_for(lambda: True)
 
     assert len(writes) == 1
     saved = json.loads(path.read_text())

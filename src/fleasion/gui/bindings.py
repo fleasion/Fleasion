@@ -10,46 +10,53 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, get_origin
 
-from PySide6.QtCore import QSignalBlocker
+from PySide6.QtCore import QObject, QSignalBlocker, Slot
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from PySide6.QtCore import QObject
+    from PySide6.QtCore import SignalInstance
     from PySide6.QtGui import QAction
     from PySide6.QtWidgets import QAbstractButton, QComboBox, QSpinBox
 
     from fleasion.config.settings import Section
 
 
-def follow(owner: QObject, section: Section, field: str, slot: Callable[[], object]) -> None:
-    """Run ``slot`` on the GUI thread whenever one setting changes, while ``owner`` lives.
+class Follower(QObject):
+    """Runs a slot when any of the signals it listens to fires, while its owner lives.
+
+    It's the owner's child, so Qt deletes it with the owner and then never
+    calls it again, even for a change already queued from another thread.
+    """
+
+    def __init__(self, owner: QObject | None, slot: Callable[[], object]) -> None:
+        super().__init__(owner)
+        self._slot = slot
+        self._signals: list[SignalInstance] = []
+
+    def listen(self, signal: SignalInstance) -> Follower:
+        signal.connect(self.run)
+        self._signals.append(signal)
+        return self
+
+    def stop(self) -> None:
+        """Stop following before the owner goes."""
+        for signal in self._signals:
+            signal.disconnect(self.run)
+        self._signals.clear()
+
+    @Slot()
+    def run(self) -> None:
+        self._slot()
+
+
+def follow(owner: QObject, section: Section, field: str, slot: Callable[[], object]) -> Follower:
+    """Run ``slot`` on the owner's thread whenever one setting changes, while ``owner`` lives.
 
     The slot takes no arguments and reads the setting itself, so it always
     sees the stored, validated value.
     """
-    if field not in type(section).model_fields:
-        msg = f'{type(section).__name__} has no setting named {field!r}'
-        raise KeyError(msg)
-
-    signal = section.events[field]
-    alive = True
-
-    # A plain function, so psygnal never inspects a Qt object that may already be
-    # deleted. A change made on another thread can be queued just before the owner
-    # goes, so the slot runs only while the owner lives
-    def run() -> None:
-        if alive:
-            slot()
-
-    signal.connect(run, thread='main')
-
-    def release() -> None:
-        nonlocal alive
-        alive = False
-        signal.disconnect(run)  # pyright: ignore[reportUnknownMemberType]
-
-    owner.destroyed.connect(release)
+    return Follower(owner, slot).listen(section.events[field])
 
 
 def _require(section: Section, field: str, kind: type) -> None:
