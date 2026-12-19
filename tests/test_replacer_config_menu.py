@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from fleasion.config import manager as manager_module
+from fleasion.config import app_config as manager_module
 from fleasion.gui import replacer_config as replacer_config_module
 from fleasion.gui.replacer_config import ReplacerConfigWindow
 from fleasion.gui.theme import ThemeManager
@@ -111,9 +111,9 @@ def _guard_opening_release(menu: QMenu) -> None:
     callback()
 
 
-def _window(config_manager: object, *args: object) -> ReplacerConfigWindow:
+def _window(app_config: object, *args: object) -> ReplacerConfigWindow:
     factory = cast('Callable[..., ReplacerConfigWindow]', ReplacerConfigWindow)
-    return factory(config_manager, *args)
+    return factory(app_config, *args)
 
 
 def _rebuild_enabled_menu(window: ReplacerConfigWindow) -> None:
@@ -281,8 +281,8 @@ def test_dashboard_recreates_widget_backed_popups_on_style_changes(
     config_dir = tmp_path / 'FleasionNT'
     monkeypatch.setattr(manager_module, 'CONFIG_FILE', config_dir / 'settings.json')
     monkeypatch.setattr(manager_module, 'CONFIGS_FOLDER', config_dir / 'configs')
-    config = manager_module.ConfigManager()
-    config.set_config_enabled('Default', True)
+    config = manager_module.load_app_config()
+    config.profiles.set_enabled('Default', True)
     ThemeManager.apply_appearance('Fusion', 'Dark', 'Ice')
     window = _window(config)
     window.show()
@@ -409,8 +409,8 @@ def test_open_configs_uses_config_manager_active_folder(
         opened.append(path)
 
     monkeypatch.setattr(replacer_config_module, 'open_folder', record_open)
-    config_manager = manager_module.ConfigManager()
-    window = _window(config_manager)
+    app_config = manager_module.load_app_config()
+    window = _window(app_config)
     try:
         open_buttons = [
             button for button in window.findChildren(QPushButton) if button.text() == 'Open Configs'
@@ -432,9 +432,9 @@ def test_enabled_menu_button_press_loads_new_config_file_from_disk(
     monkeypatch.setattr(manager_module, 'CONFIG_FILE', config_dir / 'settings.json')
     monkeypatch.setattr(manager_module, 'CONFIGS_FOLDER', configs_dir)
 
-    config_manager = manager_module.ConfigManager()
-    config_manager.set_config_enabled('Default', True)
-    window = _window(config_manager)
+    app_config = manager_module.load_app_config()
+    app_config.profiles.set_enabled('Default', True)
+    window = _window(app_config)
     try:
         assert list(window.enabled_menu.item_widgets) == ['Default']
 
@@ -446,7 +446,7 @@ def test_enabled_menu_button_press_loads_new_config_file_from_disk(
         _rebuild_enabled_menu(window)
         app.processEvents()
 
-        assert 'z copy' in window.config_manager.config_names
+        assert 'z copy' in window.app_config.profiles.names()
         assert list(window.enabled_menu.item_widgets) == ['Default', 'z copy']
         assert not _enabled_row_checked(window, 'z copy')
         assert window.enabled_menu_btn.text() == 'Default'
@@ -465,25 +465,25 @@ def test_enabled_menu_uses_one_enabled_config_snapshot_per_rebuild(
     monkeypatch.setattr(manager_module, 'CONFIG_FILE', config_dir / 'settings.json')
     monkeypatch.setattr(manager_module, 'CONFIGS_FOLDER', configs_dir)
 
-    config_manager = manager_module.ConfigManager()
+    app_config = manager_module.load_app_config()
     names = [f'Config {i:03d}' for i in range(120)]
     for name in names:
         (configs_dir / f'{name}.json').write_text(
             json.dumps({'replacement_rules': []}),
             encoding='utf-8',
         )
-    config_manager.refresh_config_names()
-    config_manager.enabled_configs = names[::2]
+    app_config.profiles.reconcile()
+    app_config.profiles.enabled = names[::2]
 
     is_enabled_calls: list[str] = []
-    original_is_config_enabled = config_manager.is_config_enabled
+    original_is_config_enabled = app_config.profiles.is_enabled
 
     def record_is_config_enabled(name: str) -> bool:
         is_enabled_calls.append(name)
         return original_is_config_enabled(name)
 
-    monkeypatch.setattr(config_manager, 'is_config_enabled', record_is_config_enabled)
-    window = _window(config_manager)
+    monkeypatch.setattr(app_config.profiles, 'is_enabled', record_is_config_enabled)
+    window = _window(app_config)
     try:
         is_enabled_calls.clear()
         monkeypatch.setattr(window, '_update_editing_button_style', _noop)
@@ -522,9 +522,9 @@ def test_config_menu_buttons_do_not_rebuild_during_mouse_press(
             self.enabled_rebuilds += 1
             super()._rebuild_enabled_menu(*args, **kwargs)
 
-    config_manager = manager_module.ConfigManager()
+    app_config = manager_module.load_app_config()
     spy_factory = cast('Callable[..., SpyReplacerConfigWindow]', SpyReplacerConfigWindow)
-    window = spy_factory(config_manager)
+    window = spy_factory(app_config)
     try:
         window.editing_rebuilds = 0
         window.enabled_rebuilds = 0
@@ -555,8 +555,8 @@ def test_replace_ids_parser_splits_multiline_pastes(
     monkeypatch.setattr(manager_module, 'CONFIG_FILE', config_dir / 'settings.json')
     monkeypatch.setattr(manager_module, 'CONFIGS_FOLDER', configs_dir)
 
-    config_manager = manager_module.ConfigManager()
-    window = _window(config_manager)
+    app_config = manager_module.load_app_config()
+    window = _window(app_config)
     try:
         assert _parse_ids(window, '101\n202\t303;404,505 606') == [101, 202, 303, 404, 505, 606]
 
@@ -565,7 +565,7 @@ def test_replace_ids_parser_splits_multiline_pastes(
         window.replacement_entry.clear()
         _add_rule(window)
 
-        first_rule = cast('dict[str, object]', config_manager.replacement_rules[0])
+        first_rule = cast('dict[str, object]', app_config.profiles.rules(app_config.profiles.shown)[0])
         assert first_rule['replace_ids'] == [101, 202, 303]
         top_item = window.tree.topLevelItem(0)
         assert top_item is not None
@@ -584,8 +584,8 @@ def test_replacer_explains_portable_configs_asset_path(
     monkeypatch.setattr(manager_module, 'CONFIG_FILE', config_dir / 'settings.json')
     monkeypatch.setattr(manager_module, 'CONFIGS_FOLDER', configs_dir)
 
-    config_manager = manager_module.ConfigManager()
-    window = _window(config_manager)
+    app_config = manager_module.load_app_config()
+    window = _window(app_config)
     try:
         assert '/ExampleOBJ/Example.obj' in window.replacement_entry.placeholderText()
         tooltip = window.replacement_entry.toolTip()

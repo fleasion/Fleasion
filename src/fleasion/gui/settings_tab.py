@@ -31,7 +31,7 @@ from PySide6.QtWidgets import (
 from fleasion.app.dialogs.startup import show_run_on_boot_failure
 from fleasion.app.roblox_launch import arm_windows_gdk_env_proxy_when_ready
 from fleasion.appearance import STYLES
-from fleasion.config.settings import MACOS_AUTH_SOURCES, one_of
+from fleasion.config.settings import MACOS_AUTH_SOURCES, one_of, replaced
 from fleasion.config.types import ProxyMode, UpstreamMode
 from fleasion.gui.appearance_controls import AccentSelector, ThemeSelector, choice_label
 from fleasion.gui.bindings import bind_check, bind_member, bind_value, follow, show_choice
@@ -62,7 +62,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Generator
 
     from fleasion.app.tray import SystemTray
-    from fleasion.config.manager import ConfigManager
+    from fleasion.config.app_config import AppConfig
     from fleasion.config.settings import UpstreamProxy
 
 
@@ -172,15 +172,15 @@ class SettingsTab(QWidget):
 
     def __init__(
         self,
-        config_manager: ConfigManager,
+        app_config: AppConfig,
         system_tray: SystemTray | None = None,
         parent: QWidget | None = None,
         *,
         defer_setup: bool = False,
     ) -> None:
         super().__init__(parent)
-        self._config = config_manager
-        self._settings = config_manager.settings
+        self._config = app_config
+        self._settings = app_config.settings
         self._tray = system_tray
         self._manual_proxy_credentials_timer = QTimer(self)
         self._manual_proxy_credentials_timer.setSingleShot(True)
@@ -981,21 +981,31 @@ class SettingsTab(QWidget):
             self._tray.notify_proxy_mode_changed()
 
     def _on_http_proxy_changed(self, *_args: object) -> None:
-        self._config.upstream_http_connect_host = self._http_proxy_host.text()
-        self._config.upstream_http_connect_port = self._http_proxy_port.value()
+        self._settings.http_connect = replaced(
+            self._settings.http_connect,
+            host=self._http_proxy_host.text(),
+            port=self._http_proxy_port.value(),
+        )
 
     def _on_http_proxy_auth_changed(self) -> None:
-        self._config.upstream_http_connect_username = self._http_proxy_user.text()
-        self._config.upstream_http_connect_password = self._http_proxy_pass.text()
+        self._settings.http_connect = replaced(
+            self._settings.http_connect,
+            username=self._http_proxy_user.text(),
+            password=self._http_proxy_pass.text(),
+        )
         self._sync_manual_proxy_credentials_timer()
 
     def _on_socks5_proxy_changed(self, *_args: object) -> None:
-        self._config.upstream_socks5_host = self._socks5_host.text()
-        self._config.upstream_socks5_port = self._socks5_port.value()
+        self._settings.socks5 = replaced(
+            self._settings.socks5, host=self._socks5_host.text(), port=self._socks5_port.value()
+        )
 
     def _on_socks5_proxy_auth_changed(self) -> None:
-        self._config.upstream_socks5_username = self._socks5_user.text()
-        self._config.upstream_socks5_password = self._socks5_pass.text()
+        self._settings.socks5 = replaced(
+            self._settings.socks5,
+            username=self._socks5_user.text(),
+            password=self._socks5_pass.text(),
+        )
         self._sync_manual_proxy_credentials_timer()
 
     def _show_http_proxy(self) -> None:

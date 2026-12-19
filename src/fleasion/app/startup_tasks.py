@@ -16,7 +16,7 @@ from fleasion.utils.paths import CONFIG_DIR
 from fleasion.utils.roblox.fflag_resolution import warm_known_names
 
 if TYPE_CHECKING:
-    from fleasion.config.manager import ConfigManager
+    from fleasion.config.app_config import AppConfig
 
 
 class StartupTasks(QObject):
@@ -24,7 +24,7 @@ class StartupTasks(QObject):
 
     completed = Signal()
 
-    def __init__(self, config: ConfigManager, *, autostart: bool, parent: QObject) -> None:
+    def __init__(self, config: AppConfig, *, autostart: bool, parent: QObject) -> None:
         super().__init__(parent)
         self._desktop = (
             config.state.first_time_setup_complete and config.settings.desktop_integration

@@ -34,7 +34,7 @@ if TYPE_CHECKING:
     from PySide6.QtGui import QFileOpenEvent
 
     from fleasion.app.tray import SystemTray
-    from fleasion.config import ConfigManager
+    from fleasion.config.app_config import AppConfig
     from fleasion.proxy.master import ProxyMaster
 
 
@@ -102,7 +102,7 @@ def launch_roblox_uri_for_instance(tray: SystemTray, target: str) -> bool:
     """Launch a URI through the active proxy mode."""
     if sys.platform.startswith('linux'):
         selected = platform_linux.get_selected_linux_client_installation()
-        config = tray.config_manager
+        config = tray.app_config
         monitor = getattr(tray, 'roblox_monitor', None)
         lifecycle = monitor.env_lifecycle if monitor is not None else None
         stud_proxy_enabled = (
@@ -121,7 +121,7 @@ def launch_roblox_uri_for_instance(tray: SystemTray, target: str) -> bool:
         # Other Linux clients use their own scoped proxy launch/replay mechanisms
         return launch_as_standard_user(target)
 
-    config = tray.config_manager
+    config = tray.app_config
     if (
         sys.platform == 'darwin'
         and config.settings.proxy_mode is ProxyMode.ENV
@@ -152,7 +152,7 @@ def arm_windows_gdk_env_proxy_when_ready(proxy_master: ProxyMaster, timeout: flo
 
 
 def create_env_proxy_lifecycle(
-    config_manager: ConfigManager, proxy_master: ProxyMaster, *, adopted_player: bool = False
+    app_config: AppConfig, proxy_master: ProxyMaster, *, adopted_player: bool = False
 ) -> EnvProxyLifecycleController:
     """Build the Player lifecycle with callbacks for the current platform."""
     if sys.platform == 'win32':
@@ -244,7 +244,7 @@ def create_env_proxy_lifecycle(
         terminate_env_player = terminate_roblox
 
     return EnvProxyLifecycleController(
-        settings=config_manager.settings,
+        settings=app_config.settings,
         proxy_master=proxy_master,
         resolve_player_exe=get_roblox_player_exe_path,
         relaunch_player=_relaunch_env_player,

@@ -13,7 +13,7 @@ from fleasion.config.types import ProxyMode
 from tests.config_fakes import config_with
 
 if TYPE_CHECKING:
-    from fleasion.config.manager import ConfigManager
+    from fleasion.config.app_config import AppConfig
     from pathlib import Path
 
 
@@ -179,7 +179,7 @@ def test_managed_exits_without_update_signal_fail_closed(
         )
 
 
-def _managed_fixture(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[Path, list[str], object, ConfigManager]:
+def _managed_fixture(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[Path, list[str], object, AppConfig]:
     app = _installed_app(tmp_path)
     runtime = tmp_path / 'Rosemary/bin/rosemary'
     events: list[str] = []
@@ -285,7 +285,7 @@ def test_macos_launch_exchanges_browser_session_for_player_ticket(
 
     monkeypatch.setattr(launcher.roblox_client_ticket, 'get_auth_ticket', ticket)
     assert not hasattr(launcher.macos_rosemary_home, 'seed_roblox_session')
-    launcher.launch_managed(cast('object', config), cast('object', proxy))
+    launcher.launch_managed(config, cast('object', proxy))
     assert ticket_calls == ['test-only-synthetic-cookie']
     assert events.index('managed-launch') > events.index('prefix-ready')
 
@@ -301,7 +301,7 @@ def test_macos_launch_without_token_source_uses_manual_login_path(
         launcher.roblox_auth, 'get_roblosecurity',
         lambda **_kwargs: pytest.fail('Skipped token flow must never read a browser token'),
     )
-    launcher.launch_managed(cast('object', config), cast('object', proxy))
+    launcher.launch_managed(config, cast('object', proxy))
 
 
 def test_macos_automatic_ticket_reissued_after_native_update(
@@ -317,7 +317,7 @@ def test_macos_automatic_ticket_reissued_after_native_update(
     monkeypatch.setattr(launcher, '_check_managed_session', lambda *_args: next(decisions))
     monkeypatch.setattr(launcher, '_stop_owned_updating_guest', lambda *_args: events.append('stop-guest'))
     monkeypatch.setattr(launcher, '_native_update_handoff', lambda *_a, **_kw: events.append('native-upgrade'))
-    assert launcher.launch_managed(cast('object', config), cast('object', proxy)).running
+    assert launcher.launch_managed(config, cast('object', proxy)).running
     assert events.count('managed-launch') == 2
     assert events.index('native-upgrade') < events.index('managed-launch', events.index('managed-launch') + 1)
 
@@ -331,7 +331,7 @@ def test_macos_automatic_ticket_failure_does_not_launch_guest(
     monkeypatch.setattr(launcher.roblox_auth, 'get_roblosecurity', lambda **_kw: 'synthetic-cookie')
     monkeypatch.setattr(launcher.roblox_client_ticket, 'get_auth_ticket', lambda _cookie: None)
     with pytest.raises(launcher.ManagedLaunchError, match='authentication ticket'):
-        launcher.launch_managed(cast('object', config), cast('object', proxy))
+        launcher.launch_managed(config, cast('object', proxy))
     assert 'managed-launch' not in events
 
 
@@ -347,7 +347,7 @@ def test_macos_existing_browser_launch_ticket_is_preserved(
     monkeypatch.setattr(launcher.roblox_client_ticket, 'get_auth_ticket',
                         lambda _cookie: pytest.fail('No new ticket needed for an existing URI'))
     launcher.launch_managed(
-        cast('object', config), cast('object', proxy),
+        config, cast('object', proxy),
         launch_uri='roblox-player:1+launchmode:play+gameinfo:existing-test-ticket',
     )
     assert 'managed-launch' in events
@@ -364,7 +364,7 @@ def test_disabled_proxy_still_launches_rosemary_without_interception(
     monkeypatch.setenv('http_proxy', 'http://unrelated:1234')
     monkeypatch.setenv('ROSEMARY_ENVIRON', 'HTTPS_PROXY=http://unrelated:1234')
     monkeypatch.setattr(launcher, '_check_managed_session', lambda *_args: False)
-    result = launcher.launch_managed(cast('object', config), cast('object', proxy))
+    result = launcher.launch_managed(config, cast('object', proxy))
     assert result.running
     assert config.settings.proxy_features_enabled is False
     assert config.settings.macos_rosemary_enabled
@@ -384,7 +384,7 @@ def test_player_closed_after_completed_update_check_is_not_launch_failure(
         lambda *_args, **_kwargs: already_exited,
     )
     monkeypatch.setattr(launcher, '_check_managed_session', lambda *_args: False)
-    result = launcher.launch_managed(cast('object', config), cast('object', proxy))
+    result = launcher.launch_managed(config, cast('object', proxy))
     assert result is already_exited
     assert events == ['prefix-ready', 'registered']
 
@@ -396,7 +396,7 @@ def test_proxy_off_stops_old_listener_without_blocking_guest(
     config.settings.proxy_features_enabled = False
     proxy.is_running = True
     monkeypatch.setattr(launcher, '_check_managed_session', lambda *_args: False)
-    assert launcher.launch_managed(cast('object', config), cast('object', proxy)).running
+    assert launcher.launch_managed(config, cast('object', proxy)).running
     assert not proxy.is_running
     assert events == ['prefix-ready', 'proxy-stop', 'managed-launch', 'registered']
 
@@ -407,7 +407,7 @@ def test_proxy_off_runs_without_proxy_master(
     _app, events, _proxy, config = _managed_fixture(monkeypatch, tmp_path)
     config.settings.proxy_features_enabled = False
     monkeypatch.setattr(launcher, '_check_managed_session', lambda *_args: False)
-    assert launcher.launch_managed(cast('object', config), None).running
+    assert launcher.launch_managed(config, None).running
     assert events == ['prefix-ready', 'managed-launch', 'registered']
 
 
@@ -427,7 +427,7 @@ def test_proxy_disabled_keeps_off_during_official_roblox_update_handoff(
         launcher, '_native_update_handoff',
         lambda *_args, **_kwargs: events.append('native-upgrade'),
     )
-    assert launcher.launch_managed(cast('object', config), cast('object', proxy)).running
+    assert launcher.launch_managed(config, cast('object', proxy)).running
     assert config.settings.proxy_features_enabled is False
     assert config.settings.proxy_mode == 'hosts'
     assert events == [
@@ -442,7 +442,7 @@ def test_macos_hosts_mode_reuses_privileged_helper_without_env_proxy(
     _app, events, proxy, config = _managed_fixture(monkeypatch, tmp_path)
     config.settings.proxy_mode = ProxyMode.HOSTS
     monkeypatch.setattr(launcher, '_check_managed_session', lambda *_args: False)
-    assert launcher.launch_managed(cast('object', config), cast('object', proxy)).running
+    assert launcher.launch_managed(config, cast('object', proxy)).running
     assert config.settings.proxy_mode == 'hosts'
     assert events == [
         'prefix-ready', 'hosts-activate', 'proxy-start', 'hosts-ready',
@@ -457,7 +457,7 @@ def test_macos_hosts_mode_refuses_guest_when_helper_not_ready(
     config.settings.proxy_mode = ProxyMode.HOSTS
     monkeypatch.setattr(proxy, 'wait_for_hosts_proxy_ready', lambda timeout: False)
     with pytest.raises(launcher.ManagedLaunchError, match='Hosts File proxy did not become ready'):
-        launcher.launch_managed(cast('object', config), cast('object', proxy))
+        launcher.launch_managed(config, cast('object', proxy))
     assert 'managed-launch' not in events
 
 
@@ -468,7 +468,7 @@ def test_macos_hosts_proxy_is_released_after_readiness_failure(
     config.settings.proxy_mode = ProxyMode.HOSTS
     monkeypatch.setattr(proxy, 'wait_for_hosts_proxy_ready', lambda timeout: False)
     with pytest.raises(launcher.ManagedLaunchError, match='Hosts File proxy did not become ready'):
-        launcher.launch_managed(cast('object', config), cast('object', proxy))
+        launcher.launch_managed(config, cast('object', proxy))
     assert events == [
         'prefix-ready', 'hosts-activate', 'proxy-start', 'hosts-release', 'proxy-stop'
     ]
@@ -506,7 +506,7 @@ def test_macos_hosts_proxy_released_when_guest_closes_during_probe(
     closed = SimpleNamespace(running=False, process=SimpleNamespace(pid=2146))
     monkeypatch.setattr(launcher.macos_rosemary_memory, 'launch_managed_process',
                         lambda *_args, **_kwargs: closed)
-    assert launcher.launch_managed(cast('object', config), cast('object', proxy)) is closed
+    assert launcher.launch_managed(config, cast('object', proxy)) is closed
     assert events[-2:] == ['hosts-release', 'proxy-stop']
     assert 'watch-guest-exit' not in events
 
@@ -520,7 +520,7 @@ def test_macos_hosts_proxy_pauses_during_native_update_and_rearms_for_guest(
     monkeypatch.setattr(launcher, '_check_managed_session', lambda *_args: next(decisions))
     monkeypatch.setattr(launcher, '_stop_owned_updating_guest', lambda *_args: events.append('stop-guest'))
     monkeypatch.setattr(launcher, '_native_update_handoff', lambda *_a, **_kw: events.append('native-upgrade'))
-    assert launcher.launch_managed(cast('object', config), cast('object', proxy)).running
+    assert launcher.launch_managed(config, cast('object', proxy)).running
     assert events == [
         'prefix-ready',
         'hosts-activate', 'proxy-start', 'hosts-ready', 'managed-launch', 'registered',
@@ -535,7 +535,7 @@ def test_proxy_enabled_requires_a_proxy_master(
 ) -> None:
     _app, events, _proxy, config = _managed_fixture(monkeypatch, tmp_path)
     with pytest.raises(launcher.ManagedLaunchError, match='proxy is unavailable'):
-        launcher.launch_managed(cast('object', config), None)
+        launcher.launch_managed(config, None)
     assert config.settings.proxy_features_enabled is True
     assert 'managed-launch' not in events
 
@@ -550,7 +550,7 @@ def test_no_update_launch_does_not_query_versions_or_open_native_player(
         launcher.subprocess, 'run',
         lambda command, **_kwargs: pytest.fail(f'unexpected external command: {command}'),
     )
-    result = launcher.launch_managed(cast('object', config), cast('object', proxy))
+    result = launcher.launch_managed(config, cast('object', proxy))
     assert result.running
     assert events == ['prefix-ready', 'proxy-start', 'proxy-ready', 'managed-launch', 'registered']
     assert config.settings.proxy_mode == 'env'
@@ -565,7 +565,7 @@ def test_update_handoff_stops_owned_guest_uses_native_and_retries_once(
     monkeypatch.setattr(launcher, '_check_managed_session', lambda *_args: next(decisions))
     monkeypatch.setattr(launcher, '_stop_owned_updating_guest', lambda *_args: events.append('stop-guest'))
     monkeypatch.setattr(launcher, '_native_update_handoff', lambda path, **_kw: events.append('native-upgrade') if path == app else None)
-    result = launcher.launch_managed(cast('object', config), cast('object', proxy))
+    result = launcher.launch_managed(config, cast('object', proxy))
     assert result.running
     assert events == [
         'prefix-ready', 'proxy-start', 'proxy-ready',
@@ -595,7 +595,7 @@ def test_guest_installed_signed_update_skips_redundant_native_handoff(
                         lambda *_args: events.append('stop-guest'))
     monkeypatch.setattr(launcher, '_native_update_handoff',
                         lambda *_args, **_kwargs: pytest.fail('Guest already installed update'))
-    result = launcher.launch_managed(cast('object', config), cast('object', proxy))
+    result = launcher.launch_managed(config, cast('object', proxy))
     assert result.running
     assert events.count('managed-launch') == 2
     assert events.count('stop-guest') == 1
@@ -621,7 +621,7 @@ def test_native_handoff_retains_original_guest_revision(
     monkeypatch.setattr(launcher, '_stop_owned_updating_guest',
                         lambda *_args: events.append('stop-guest'))
     monkeypatch.setattr(launcher, '_native_update_handoff', native_handoff)
-    result = launcher.launch_managed(cast('object', config), cast('object', proxy))
+    result = launcher.launch_managed(config, cast('object', proxy))
     assert result.running
     assert seen_revisions == ['7471481']
 
@@ -634,7 +634,7 @@ def test_repeated_updater_aborts_without_second_native_handoff(
     monkeypatch.setattr(launcher, '_stop_owned_updating_guest', lambda *_args: events.append('stop-guest'))
     monkeypatch.setattr(launcher, '_native_update_handoff', lambda *_a, **_kw: events.append('native-upgrade'))
     with pytest.raises(launcher.ManagedLaunchError, match='still requests an update'):
-        launcher.launch_managed(cast('object', config), cast('object', proxy))
+        launcher.launch_managed(config, cast('object', proxy))
     assert events.count('native-upgrade') == 1
     assert events.count('stop-guest') == 2
 
@@ -772,7 +772,7 @@ def test_proxy_not_ready_never_spawns_managed_client(
         lambda *_a, **_kw: pytest.fail('must not launch without proxy'),
     )
     with pytest.raises(launcher.ManagedLaunchError, match='did not become ready'):
-        launcher.launch_managed(cast('object', config), cast('object', proxy))
+        launcher.launch_managed(config, cast('object', proxy))
 
 
 def test_managed_launch_disabled_before_download_or_process_changes(
@@ -848,7 +848,7 @@ def test_targeted_uri_stays_inside_rosemary_across_native_update(
 
     monkeypatch.setattr(launcher.macos_rosemary_memory, 'launch_managed_process', spawn)
     result = launcher.launch_managed(
-        cast('object', config), cast('object', proxy), launch_uri=target
+        config, cast('object', proxy), launch_uri=target
     )
     assert result.running
     expected = [str(tmp_path / 'Rosemary/bin/rosemary'), 'run', '--native', str(app), '-protocolString', target]
@@ -906,7 +906,7 @@ def test_expired_ticket_is_refreshed_only_after_native_update(
         return refreshed
 
     session = launcher.launch_managed(
-        cast('object', config),
+        config,
         cast('object', proxy),
         launch_uri=initial,
         refresh_launch_uri=supply_fresh_uri,
@@ -937,7 +937,7 @@ def test_refreshed_uri_must_still_pass_protocol_validation(
     )
     with pytest.raises(launcher.ManagedLaunchError, match='only Roblox launch protocol'):
         launcher.launch_managed(
-            cast('object', config),
+            config,
             cast('object', proxy),
             launch_uri='roblox://experiences/start?placeId=1818',
             refresh_launch_uri=lambda: 'https://attacker.example.invalid',
@@ -965,7 +965,7 @@ def test_managed_launch_uses_consented_signed_rosemary_selection(
 
     monkeypatch.setattr(launcher.macos_rosemary_installer, 'install_pinned_runtime', install)
     monkeypatch.setattr(launcher, '_check_managed_session', lambda *_args: False)
-    session = launcher.launch_managed(cast('object', config), cast('object', proxy))
+    session = launcher.launch_managed(config, cast('object', proxy))
     assert session.running
     assert selected_pins == [selected]
     assert 'managed-launch' in events
@@ -1074,7 +1074,7 @@ def test_managed_handoff_forwards_signed_version_guid_from_player_log(
         seen_guids.append(target_version_guid)
 
     monkeypatch.setattr(launcher, '_native_update_handoff', fake_handoff)
-    assert launcher.launch_managed(cast('object', config), cast('object', proxy)).running
+    assert launcher.launch_managed(config, cast('object', proxy)).running
     assert seen_guids == ['version-b1d67a8b6a484cff']
 
 

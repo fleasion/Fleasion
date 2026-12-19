@@ -96,7 +96,7 @@ def test_unproxied_existing_stud_receives_fleasion_uri_after_relaunch(
     config = config_with(proxy_mode=ProxyMode.ENV, proxy_features_enabled=True)
     lifecycle = cast('EnvProxyLifecycleController', SimpleNamespace(handle_player_launch=relaunch))
     tray = cast('roblox_launch.SystemTray', SimpleNamespace(
-        config_manager=config,
+        app_config=config,
         roblox_monitor=SimpleNamespace(env_lifecycle=lifecycle),
         proxy_master=SimpleNamespace(roblox_env_proxy_url=lambda: PROXY),
     ))

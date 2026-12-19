@@ -13,6 +13,7 @@ lazy from pathlib import Path
 
 import orjson
 
+from fleasion.config.settings import CUSTOM_FFLAG_FIELDS
 from fleasion.proxy.client_settings.long_poll import ClientSettingsChangeSignal
 from fleasion.utils import log_buffer
 from fleasion.utils.formats.json_types import (
@@ -107,15 +108,8 @@ class CustomFFlagModifier:
 
         # Changes to the delivered flags wake held ClientSettings requests at once
         self.change_signal = ClientSettingsChangeSignal()
-        events = settings.events
-        for signal in (
-            events.custom_fflags_enabled,
-            events.custom_fflags,
-            events.custom_fflag_disabled,
-            events.custom_fflag_folders,
-            events.custom_fflag_disabled_folders,
-        ):
-            signal.connect(self._on_saved_config_change)
+        for field in CUSTOM_FFLAG_FIELDS:
+            settings.events[field].connect(self._on_saved_config_change)
 
     def _on_saved_config_change(self) -> None:
         """Prioritize the shared in-memory settings without a disk read."""

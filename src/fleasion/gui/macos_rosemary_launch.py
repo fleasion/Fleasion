@@ -28,7 +28,7 @@ lazy from fleasion.utils.macos.rosemary.launcher import launch_managed
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from fleasion.config.manager import ConfigManager
+    from fleasion.config.app_config import AppConfig
     from fleasion.proxy.master import ProxyMaster
 
 
@@ -42,14 +42,14 @@ class ManagedRobloxLaunch(QObject):
     def __init__(
         self,
         parent: QWidget,
-        config_manager: ConfigManager,
+        app_config: AppConfig,
         proxy_master: ProxyMaster | None,
         *,
         framerate_cap: Callable[[], int] | None = None,
     ) -> None:
         super().__init__(parent)
         self._window = parent
-        self._config_manager = config_manager
+        self._app_config = app_config
         self._proxy_master = proxy_master
         self._framerate_cap = framerate_cap
         self._busy = False
@@ -85,7 +85,7 @@ class ManagedRobloxLaunch(QObject):
                 tr('macos_rosemary.already_running', pid=session.process.pid),
             )
             return
-        if self._proxy_master is None and self._config_manager.settings.proxy_features_enabled:
+        if self._proxy_master is None and self._app_config.settings.proxy_features_enabled:
             QMessageBox.warning(
                 self._window,
                 tr('macos_rosemary.title'),
@@ -126,11 +126,11 @@ class ManagedRobloxLaunch(QObject):
     def _launch_in_worker(self) -> None:
         try:
             proxy_master = self._proxy_master
-            if proxy_master is None and self._config_manager.settings.proxy_features_enabled:
+            if proxy_master is None and self._app_config.settings.proxy_features_enabled:
                 msg = 'The Fleasion proxy is unavailable'
                 raise PinnedRuntimeError(msg)
             launch_managed(
-                self._config_manager,
+                self._app_config,
                 proxy_master,
                 announce=self.progress.emit,
                 launch_uri=self._pending_target,
@@ -183,7 +183,7 @@ class ManagedRobloxLaunch(QObject):
         self._pending_refresh = None
         refresh_gate = getattr(self._window, 'set_proxy_features_enabled', None)
         if callable(refresh_gate):
-            refresh_gate(self._config_manager.settings.proxy_features_enabled)
+            refresh_gate(self._app_config.settings.proxy_features_enabled)
         if success:
             log_buffer.log('Launcher', message)
         else:

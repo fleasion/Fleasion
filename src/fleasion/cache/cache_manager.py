@@ -158,12 +158,12 @@ class _ExportJob:
 class CacheManager:
     """Manages cached Roblox assets organized by type."""
 
-    def __init__(self, config_manager: _ExportConfig | None = None) -> None:
+    def __init__(self, app_config: _ExportConfig | None = None) -> None:
         """Initialize cache manager."""
         self.cache_dir = CONFIG_DIR / 'FleasionNT' / 'Cache'
         self.export_dir = CONFIG_DIR / 'FleasionNT' / 'Exports'
         self.index_file = self.cache_dir / 'index.json'
-        self.config_manager = config_manager
+        self.app_config = app_config
         self._lock = threading.Lock()
 
         # Cache scraper for asset downloads (optional, set by ProxyMaster)
@@ -619,8 +619,8 @@ class CacheManager:
         asset_info = self.get_asset_info(asset_id, asset_type)
         hash_val = asset_info.get('hash', '') if asset_info else ''
         filename_parts: list[str] = []
-        if self.config_manager:
-            naming_options = self.config_manager.export_naming
+        if self.app_config:
+            naming_options = self.app_config.export_naming
             if 'name' in naming_options and resolved_name:
                 sanitized_name = ''.join(
                     char if char.isalnum() or char in {' ', '-', '_'} else '_'

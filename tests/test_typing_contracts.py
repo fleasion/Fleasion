@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from fleasion.config import manager as config_module
+from fleasion.config import app_config as config_module
 from fleasion.config.rules import is_rule_entry
 from fleasion.config.values import bool_value, int_value, parse_int, str_value, string_list
 
@@ -70,16 +70,16 @@ def test_invalid_persisted_settings_and_replacement_targets_are_safe(
         json.dumps({'strip_textures': 'false', 'audio_volume': {}, 'scraper_blacklist': [1, '123']}),
         encoding='utf-8',
     )
-    manager = config_module.ConfigManager()
+    manager = config_module.load_app_config()
     assert manager.settings.strip_textures is False
     assert manager.settings.audio_volume == 70
-    assert manager.scraper_blacklist == ['123']
-    manager.replacement_rules = [
+    assert manager.settings.scraper_blacklist == ['123']
+    manager.profiles.set_rules(manager.profiles.shown, [
         {'replace_ids': [123], 'mode': 'cdn', 'cdn_url': 42},
         {'replace_ids': [456], 'mode': 'local', 'local_path': {'bad': 'path'}},
         {'replace_ids': [789], 'mode': 'cdn', 'cdn_url': 'https://example.test/asset'},
-    ]
-    manager.enabled_configs = ['Default']
-    _, _, cdn, local = manager.get_all_replacements()
+    ])
+    manager.profiles.enabled = ['Default']
+    _, _, cdn, local = manager.profiles.maps()[0]
     assert cdn == {789: 'https://example.test/asset'}
     assert local == {}

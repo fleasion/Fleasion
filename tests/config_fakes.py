@@ -1,55 +1,30 @@
-"""Real settings objects for tests, without a settings file or configs folder behind them."""
+"""Real settings objects for tests, kept in a throwaway folder."""
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+import tempfile
+from pathlib import Path
+from typing import TYPE_CHECKING, cast
 
-from fleasion.config.manager import ConfigManager
-from fleasion.config.settings import AppState, Layout, Settings
+from fleasion.config.app_config import AppConfig
+from fleasion.config.migrations import SETTINGS_VERSION, VERSION_KEY
+from fleasion.config.profiles import ConfigProfiles
+from fleasion.config.settings_file import SettingsFile
 
 if TYPE_CHECKING:
-    from pydantic import BaseModel
-
-_SECTIONS: tuple[tuple[str, type[BaseModel]], ...] = (
-    ('settings', Settings),
-    ('layout', Layout),
-    ('state', AppState),
-)
-_UPSTREAM_PREFIXES = {'upstream_http_connect_': 'http_connect', 'upstream_socks5_': 'socks5'}
+    from fleasion.utils.formats.json_types import JsonObject
 
 
-def is_setting(name: str) -> bool:
-    """Whether ``name`` is a value some settings section stores."""
-    return any(name in model.model_fields for _, model in _SECTIONS) or any(
-        name.startswith(prefix) for prefix in _UPSTREAM_PREFIXES
-    )
+def config_with(**values: object) -> AppConfig:
+    """An ``AppConfig`` loaded from ``values``, as if this build had saved them.
 
-
-def config_with(**values: object) -> ConfigManager:
-    """A ``ConfigManager`` whose sections hold ``values``, each in the section that owns it.
-
-    Flat ``upstream_*`` keys fill the upstream proxy records, as they do on
-    disk. Any other value is set on the manager as an attribute, for tests
-    that replace one of its methods.
+    Keys are spelled as on disk, so flat ``upstream_*`` keys fill the upstream
+    proxy records. The settings file and configs folder live in a fresh
+    temporary folder.
     """
-    sections: dict[str, dict[str, object]] = {name: {} for name, _ in _SECTIONS}
-    extras: dict[str, object] = {}
-    for name, value in values.items():
-        owner = next((section for section, model in _SECTIONS if name in model.model_fields), None)
-        if owner is not None:
-            sections[owner][name] = value
-            continue
-        prefix = next((prefix for prefix in _UPSTREAM_PREFIXES if name.startswith(prefix)), None)
-        if prefix is not None:
-            # Settings gathers these flat keys into its upstream records
-            sections['settings'][name] = value
-            continue
-        extras[name] = value
-
-    config = ConfigManager.__new__(ConfigManager)
-    config.settings = Settings.model_validate(sections['settings'])
-    config.layout = Layout.model_validate(sections['layout'])
-    config.state = AppState.model_validate(sections['state'])
-    for name, value in extras.items():
-        setattr(config, name, value)
-    return config
+    folder = Path(tempfile.mkdtemp(prefix='fleasion-test-config-'))
+    # Saved by this build, so no migration rewrites them
+    stored = {VERSION_KEY: SETTINGS_VERSION, **values}
+    file = SettingsFile(folder / 'settings.json', cast('JsonObject', stored))
+    profiles = ConfigProfiles(folder / 'configs', file.settings)
+    return AppConfig(file.settings, file.layout, file.state, profiles, file)

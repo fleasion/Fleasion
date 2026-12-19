@@ -57,9 +57,9 @@ def test_macos_flags_keep_status_column_without_keybindings(
             assert model.setData(status, Qt.CheckState.Unchecked, Qt.ItemDataRole.CheckStateRole)
         else:
             editor._table.item(0, 2).setCheckState(Qt.CheckState.Unchecked)  # pyright: ignore[reportPrivateUsage,reportOptionalMemberAccess]
-        assert config.custom_fflag_disabled == ['DFFlagExampleA']
+        assert config.settings.custom_fflag_disabled == ['DFFlagExampleA']
         assert editor._flag_is_enabled(0) is False  # pyright: ignore[reportPrivateUsage]
-        assert '1 of 2' in editor._status.text() or config.custom_fflag_disabled  # pyright: ignore[reportPrivateUsage]
+        assert '1 of 2' in editor._status.text() or config.settings.custom_fflag_disabled  # pyright: ignore[reportPrivateUsage]
     finally:
         editor.close()
         editor.deleteLater()

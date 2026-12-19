@@ -33,7 +33,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
 
-    from fleasion.config.manager import ConfigManager
+    from fleasion.config.app_config import AppConfig
 
 
 @pytest.fixture
@@ -135,12 +135,12 @@ def test_merged_glass_navigation_preserves_active_tab(app: QApplication) -> None
 
 
 @pytest.fixture
-def isolated_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ConfigManager:
-    from fleasion.config import manager
+def isolated_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AppConfig:
+    from fleasion.config import app_config as app_config_module
 
-    monkeypatch.setattr(manager, 'CONFIG_FILE', tmp_path / 'settings.json')
-    monkeypatch.setattr(manager, 'CONFIGS_FOLDER', tmp_path / 'configs')
-    return manager.ConfigManager()
+    monkeypatch.setattr(app_config_module, 'CONFIG_FILE', tmp_path / 'settings.json')
+    monkeypatch.setattr(app_config_module, 'CONFIGS_FOLDER', tmp_path / 'configs')
+    return app_config_module.load_app_config()
 
 
 @pytest.mark.parametrize('mode', ['Fusion', 'Glass'])
@@ -183,7 +183,7 @@ def test_combo_popup_starts_below_selector(
 
 @pytest.mark.parametrize('mode', ['Fusion', 'Glass'])
 def test_dashboard_restores_original_zero_outer_margins(
-    app: QApplication, isolated_config: ConfigManager, mode: Literal['Fusion', 'Glass']
+    app: QApplication, isolated_config: AppConfig, mode: Literal['Fusion', 'Glass']
 ) -> None:
     from fleasion.gui.replacer_config import ReplacerConfigWindow
 
@@ -204,7 +204,7 @@ def test_dashboard_restores_original_zero_outer_margins(
 
 
 def test_accent_is_offered_for_both_styles(
-    app: QApplication, isolated_config: ConfigManager,
+    app: QApplication, isolated_config: AppConfig,
     monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from PySide6.QtWidgets import QMenu
@@ -219,7 +219,7 @@ def test_accent_is_offered_for_both_styles(
     tab = SettingsTab(isolated_config)
     tab.show()
     tray = SystemTray.__new__(SystemTray)
-    tray.config_manager = isolated_config
+    tray.app_config = isolated_config
     tray.menu = QMenu()
     monkeypatch.setattr(tray, '_is_cache_scraper_enabled', lambda: False)
     tray._create_settings_menu()  # pyright: ignore[reportPrivateUsage]
@@ -259,7 +259,7 @@ def test_accent_is_offered_for_both_styles(
 
 
 def test_replacer_border_margins_match_historical_layout_and_glass_inset(
-    app: QApplication, isolated_config: ConfigManager
+    app: QApplication, isolated_config: AppConfig
 ) -> None:
     from fleasion.gui.replacer_config import ReplacerConfigWindow
     from fleasion.widgets.spacing import page_content_margins
@@ -341,7 +341,7 @@ def test_page_margins_live_with_their_layout_and_follow_style(app: QApplication)
 
 
 def test_glass_tab_switch_keeps_live_page_and_window_background(
-    app: QApplication, isolated_config: ConfigManager
+    app: QApplication, isolated_config: AppConfig
 ) -> None:
     from fleasion.gui.replacer_config import ReplacerConfigWindow
 
@@ -365,7 +365,7 @@ def test_glass_tab_switch_keeps_live_page_and_window_background(
 
 @pytest.mark.parametrize('mode', ['Fusion', 'Glass'])
 def test_replacer_headings_and_tree_indent_align_with_section_borders(
-    app: QApplication, isolated_config: ConfigManager, mode: Literal['Fusion', 'Glass']
+    app: QApplication, isolated_config: AppConfig, mode: Literal['Fusion', 'Glass']
 ) -> None:
     from PySide6.QtCore import QPoint
     from PySide6.QtWidgets import QGroupBox, QStyle, QStyleOptionGroupBox

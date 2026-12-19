@@ -14,7 +14,7 @@ lazy from fleasion.utils.linux import desktop as platform_linux
 from .page import CONTROL_HEIGHT, SetupPage, card, paragraph
 
 if TYPE_CHECKING:
-    from fleasion.config import ConfigManager
+    from fleasion.config.app_config import AppConfig
 
 AUTO_CLIENT: Final = 'auto'
 """Client key that lets Fleasion pick whichever installed client is running."""
@@ -27,7 +27,7 @@ class StartupOptions:
 
 
 class PreferencesPage(SetupPage):
-    def __init__(self, config: ConfigManager) -> None:
+    def __init__(self, config: AppConfig) -> None:
         super().__init__()
         self._saved_client = config.settings.linux_client
         self._clients_loaded = False

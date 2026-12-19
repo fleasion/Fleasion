@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from fleasion.config import manager
+from fleasion.config import app_config as app_config_module
 from fleasion.gui import glass, replacer_config
 from fleasion.gui.theme import ThemeManager
 
@@ -49,10 +49,10 @@ def app() -> Iterator[QApplication]:
 
 
 @pytest.fixture
-def config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> manager.ConfigManager:
-    monkeypatch.setattr(manager, 'CONFIG_FILE', tmp_path / 'settings.json')
-    monkeypatch.setattr(manager, 'CONFIGS_FOLDER', tmp_path / 'configs')
-    return manager.ConfigManager()
+def config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> app_config_module.AppConfig:
+    monkeypatch.setattr(app_config_module, 'CONFIG_FILE', tmp_path / 'settings.json')
+    monkeypatch.setattr(app_config_module, 'CONFIGS_FOLDER', tmp_path / 'configs')
+    return app_config_module.load_app_config()
 
 
 def _no_user_resolution(_tab: replacer_config.SubplaceJoinerTab) -> None:
@@ -60,7 +60,7 @@ def _no_user_resolution(_tab: replacer_config.SubplaceJoinerTab) -> None:
 
 
 def test_dashboard_created_while_glass_active_restores_opaque_window(
-    app: QApplication, config: manager.ConfigManager, monkeypatch: pytest.MonkeyPatch
+    app: QApplication, config: app_config_module.AppConfig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(replacer_config.SubplaceJoinerTab, '_resolve_current_user', _no_user_resolution)
     ThemeManager.apply_theme('Glass')
@@ -196,7 +196,7 @@ def test_x11_existing_translucent_popup_keeps_its_original_visual(app: QApplicat
 @pytest.mark.parametrize('open_at_each_theme', [False, True])
 def test_x11_config_menus_keep_matching_native_visual_after_repeated_theme_changes(
     app: QApplication,
-    config: manager.ConfigManager,
+    config: app_config_module.AppConfig,
     monkeypatch: pytest.MonkeyPatch,
     themes: tuple[str, str, str],
     open_at_each_theme: bool,
@@ -276,7 +276,7 @@ def test_x11_existing_combo_mask_survives_glass_roundtrip(app: QApplication) -> 
 
 
 def test_footer_keybind_help_is_flat_in_all_themes(
-    app: QApplication, config: manager.ConfigManager
+    app: QApplication, config: app_config_module.AppConfig
 ) -> None:
     window = replacer_config.ReplacerConfigWindow(config)
     try:
@@ -299,7 +299,7 @@ def test_footer_keybind_help_is_flat_in_all_themes(
 
 
 def test_misc_and_proxy_help_buttons_are_flat_and_small(
-    app: QApplication, config: manager.ConfigManager, monkeypatch: pytest.MonkeyPatch
+    app: QApplication, config: app_config_module.AppConfig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(replacer_config.SubplaceJoinerTab, '_resolve_current_user', _no_user_resolution)
     window = replacer_config.ReplacerConfigWindow(config)

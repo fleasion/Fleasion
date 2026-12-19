@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from fleasion.config import manager
+from fleasion.config import app_config as app_config_module
 from fleasion.gui.glass import chrome
 from fleasion.gui.settings_tab import SettingsTab
 
@@ -35,16 +35,16 @@ def app() -> Iterator[QApplication]:
 
 
 @pytest.fixture
-def config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> manager.ConfigManager:
-    monkeypatch.setattr(manager, 'CONFIG_FILE', tmp_path / 'settings.json')
-    monkeypatch.setattr(manager, 'CONFIGS_FOLDER', tmp_path / 'configs')
-    return manager.ConfigManager()
+def config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> app_config_module.AppConfig:
+    monkeypatch.setattr(app_config_module, 'CONFIG_FILE', tmp_path / 'settings.json')
+    monkeypatch.setattr(app_config_module, 'CONFIGS_FOLDER', tmp_path / 'configs')
+    return app_config_module.load_app_config()
 
 
 @pytest.mark.parametrize('width', [680, 720, 740, 780])
 def test_appearance_glass_controls_do_not_force_horizontal_scrolling(
     app: QApplication,
-    config: manager.ConfigManager,
+    config: app_config_module.AppConfig,
     width: int,
 ) -> None:
     config.settings.appearance_style = 'Glass'
@@ -64,7 +64,7 @@ def test_appearance_glass_controls_do_not_force_horizontal_scrolling(
 
 
 def test_settings_tab_follows_accent_setting_without_signals(
-    app: QApplication, config: manager.ConfigManager
+    app: QApplication, config: app_config_module.AppConfig
 ) -> None:
     config.settings.appearance_style = 'Glass'
     tab = SettingsTab(config)

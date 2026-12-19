@@ -44,7 +44,8 @@ lazy from fleasion.utils.macos import proxy_helper as macos_proxy_helper
 
 if TYPE_CHECKING:
     from fleasion.app.tray import SystemTray
-    from fleasion.config import ConfigManager
+    from fleasion.config.app_config import AppConfig
+    from fleasion.config.settings import Settings
 
 
 UNSPECIFIED_LOCAL_ADDRESS = str(ipaddress.IPv4Address(0))
@@ -435,26 +436,23 @@ class ProxyErrorInvoker(QObject):
             show_tls_self_test_failed_dialog(details)
 
 
-def manual_upstream_credentials_missing(config_manager: ConfigManager) -> bool:
-    mode = config_manager.settings.upstream_transport_mode
-    if mode is UpstreamMode.HTTP_CONNECT:
-        return not bool(
-            config_manager.upstream_http_connect_username.strip()
-            or config_manager.upstream_http_connect_password
-        )
-    if mode is UpstreamMode.SOCKS5:
-        return not bool(
-            config_manager.upstream_socks5_username.strip()
-            or config_manager.upstream_socks5_password
-        )
-    return False
+def manual_upstream_credentials_missing(settings: Settings) -> bool:
+    """Whether the selected manual upstream proxy has neither a username nor a password."""
+    match settings.upstream_transport_mode:
+        case UpstreamMode.HTTP_CONNECT:
+            upstream = settings.http_connect
+        case UpstreamMode.SOCKS5:
+            upstream = settings.socks5
+        case _:
+            return False
+    return not (upstream.username.strip() or upstream.password)
 
 
 def disable_proxy_features_after_start_failure(
-    config_manager: ConfigManager, tray: SystemTray | None, reason: str
+    app_config: AppConfig, tray: SystemTray | None, reason: str
 ) -> None:
     """Handle proxy startup failure without silently mutating the saved setting."""
-    if not config_manager.settings.proxy_features_enabled:
+    if not app_config.settings.proxy_features_enabled:
         return
     if sys.platform.startswith('linux'):
         log_buffer.log(
@@ -474,4 +472,4 @@ def disable_proxy_features_after_start_failure(
     if tray is not None:
         tray.set_proxy_features_enabled(False)
     else:
-        config_manager.settings.proxy_features_enabled = False
+        app_config.settings.proxy_features_enabled = False

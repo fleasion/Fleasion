@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from fleasion.config import manager, migrations
+from fleasion.config import app_config as app_config_module, migrations
 from fleasion.config.migrations import SETTINGS_VERSION, VERSION_KEY
 
 if TYPE_CHECKING:
@@ -18,8 +18,8 @@ if TYPE_CHECKING:
 
 @pytest.fixture
 def settings_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    monkeypatch.setattr(manager, 'CONFIG_FILE', tmp_path / 'settings.json')
-    monkeypatch.setattr(manager, 'CONFIGS_FOLDER', tmp_path / 'configs')
+    monkeypatch.setattr(app_config_module, 'CONFIG_FILE', tmp_path / 'settings.json')
+    monkeypatch.setattr(app_config_module, 'CONFIGS_FOLDER', tmp_path / 'configs')
     return tmp_path / 'settings.json'
 
 
@@ -32,7 +32,7 @@ def test_unversioned_settings_rerun_onboarding_once(settings_file: Path) -> None
         json.dumps({'first_time_setup_complete': True, 'language': 'de'}), encoding='utf-8'
     )
 
-    config = manager.ConfigManager()
+    config = app_config_module.load_app_config()
     assert not config.state.first_time_setup_complete
     assert config.settings.language == 'de'
 
@@ -41,8 +41,8 @@ def test_unversioned_settings_rerun_onboarding_once(settings_file: Path) -> None
     assert _saved(settings_file)['first_time_setup_complete'] is False
 
     config.state.first_time_setup_complete = True
-    config.save()
-    assert manager.ConfigManager().state.first_time_setup_complete
+    config.file.flush()
+    assert app_config_module.load_app_config().state.first_time_setup_complete
 
 
 def test_current_settings_are_left_alone(settings_file: Path) -> None:
@@ -50,7 +50,7 @@ def test_current_settings_are_left_alone(settings_file: Path) -> None:
     settings_file.write_text(json.dumps(current), encoding='utf-8')
     before = settings_file.stat().st_mtime_ns
 
-    assert manager.ConfigManager().state.first_time_setup_complete
+    assert app_config_module.load_app_config().state.first_time_setup_complete
     assert settings_file.stat().st_mtime_ns == before
 
 
@@ -58,13 +58,13 @@ def test_settings_from_a_newer_build_keep_their_version(settings_file: Path) -> 
     newer = {VERSION_KEY: SETTINGS_VERSION + 5, 'first_time_setup_complete': True}
     settings_file.write_text(json.dumps(newer), encoding='utf-8')
 
-    config = manager.ConfigManager()
+    config = app_config_module.load_app_config()
     assert config.state.first_time_setup_complete
     assert config.file.stored()[VERSION_KEY] == SETTINGS_VERSION + 5
 
 
 def test_new_installs_start_at_the_current_version(settings_file: Path) -> None:
-    config = manager.ConfigManager()
+    config = app_config_module.load_app_config()
     assert config.file.stored()[VERSION_KEY] == SETTINGS_VERSION
     assert not settings_file.exists()
 

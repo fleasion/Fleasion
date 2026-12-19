@@ -1,6 +1,6 @@
 """Configuration package."""
 
+from .app_config import AppConfig, load_app_config
 from .folder_watcher import ConfigFolderWatcher
-from .manager import ConfigManager
 
-__all__ = ['ConfigFolderWatcher', 'ConfigManager']
+__all__ = ['AppConfig', 'ConfigFolderWatcher', 'load_app_config']

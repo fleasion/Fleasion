@@ -122,7 +122,7 @@ def test_source_selection_restores_across_dialog_instances(
 
     monkeypatch.setattr(FFlagBrowserDialog, '_refresh', record_refresh)
     preference = config_with(fflag_browser_source='public')
-    first = FFlagBrowserDialog(config_manager=preference)
+    first = FFlagBrowserDialog(app_config=preference)
     try:
         source, _, _ = _browser_controls(first)
         assert source.currentData() == 'public'
@@ -131,7 +131,7 @@ def test_source_selection_restores_across_dialog_instances(
     finally:
         first.close()
 
-    second = FFlagBrowserDialog(config_manager=preference)
+    second = FFlagBrowserDialog(app_config=preference)
     try:
         source, _, _ = _browser_controls(second)
         assert source.currentData() == 'installed'
@@ -140,7 +140,7 @@ def test_source_selection_restores_across_dialog_instances(
         assert preference.layout.fflag_browser_source == 'public'
     finally:
         second.close()
-    third = FFlagBrowserDialog(config_manager=preference)
+    third = FFlagBrowserDialog(app_config=preference)
     try:
         assert _browser_controls(third)[0].currentData() == 'public'
     finally:
@@ -155,7 +155,7 @@ def test_saved_client_mode_initializes_windows_header_and_choose_button(
         FFlagBrowserDialog, '_client_source_mode', staticmethod(lambda: 'windows')
     )
     preference = config_with(fflag_browser_source='client')
-    dialog = FFlagBrowserDialog(config_manager=preference)
+    dialog = FFlagBrowserDialog(app_config=preference)
     try:
         source, _, _ = _browser_controls(dialog)
         assert source.currentData() == 'windows'

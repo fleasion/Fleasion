@@ -39,7 +39,7 @@ type AudioArray = NDArray[np.float32]
 type AudioCallback = Callable[[AudioArray, int, object, object], None]
 
 
-class _AudioConfig(Protocol):
+class _AudioSettings(Protocol):
     @property
     def audio_volume(self) -> int: ...
 
@@ -242,7 +242,7 @@ class AudioPlayerWidget(QWidget):
         self,
         audio_file_path: str,
         parent: QWidget | None = None,
-        config_manager: _AudioConfig | None = None,
+        settings: _AudioSettings | None = None,
     ) -> None:
         """
         Initialize audio player.
@@ -250,12 +250,12 @@ class AudioPlayerWidget(QWidget):
         Args:
             audio_file_path: Path to audio file (mp3, ogg, wav, etc.)
             parent: Parent widget
-            config_manager: ConfigManager for persisting volume
+            settings: Where the chosen volume is remembered
         """
         super().__init__(parent)
         self._playback_ui_update.connect(self._safe_set_play_pause_text)
         self.audio_file_path = audio_file_path
-        self.config_manager = config_manager
+        self._settings = settings
 
         # Playback state
         self.is_playing = False
@@ -272,7 +272,7 @@ class AudioPlayerWidget(QWidget):
         self.duration = 0.0
 
         # Volume
-        initial_slider = config_manager.audio_volume if config_manager else 70
+        initial_slider = settings.audio_volume if settings else 70
 
         if initial_slider <= 0:
             self.volume = 0.0
@@ -346,7 +346,7 @@ class AudioPlayerWidget(QWidget):
         self.volume_slider = JumpSlider()
         self.volume_slider.setRange(0, 100)
         # Set initial slider value from config if available, otherwise default to 70
-        initial_val = self.config_manager.audio_volume if self.config_manager else 70
+        initial_val = self._settings.audio_volume if self._settings else 70
         self.volume_slider.setValue(initial_val)
         self.volume_slider.valueChanged.connect(self._set_volume)
         self.volume_slider.setFixedWidth(175)
@@ -610,8 +610,8 @@ class AudioPlayerWidget(QWidget):
         else:
             self.volume = (pow(10, value / 100.0) - 1.0) / 9.0
 
-        if self.config_manager:
-            self.config_manager.audio_volume = value
+        if self._settings:
+            self._settings.audio_volume = value
 
     # Showing the position
 

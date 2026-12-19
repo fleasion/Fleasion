@@ -31,7 +31,7 @@ from fleasion.app import process_control as process_control_module
 from fleasion.app import roblox_monitor as roblox_monitor_module
 from fleasion.proxy.system import hosts_file, processes
 from fleasion.utils.macos import proxy_helper as macos_proxy_helper
-from fleasion.config.settings import Settings
+from fleasion.config.settings import Settings, replaced
 from fleasion.config.types import ProxyMode, UpstreamMode
 from fleasion.utils.linux.client_keys import LinuxClientKey
 from fleasion.proxy.system import host_os
@@ -198,7 +198,7 @@ class _WaitForRestartMarker(Protocol):
 class _RobloxExitMonitorFactory(Protocol):
     def __call__(
         self,
-        config_manager: object,
+        app_config: object,
         proxy_master: object | None = None,
         mod_manager: object | None = None,
         env_lifecycle: object | None = None,
@@ -655,7 +655,7 @@ def test_single_instance_launch_command_preserves_uri(monkeypatch: pytest.Monkey
             return QByteArray(b'launch-roblox\nroblox://experiences/start?placeId=1\n')
 
     class _TrayStub:
-        config_manager = type(
+        app_config = type(
             'Config', (), {'proxy_mode': ProxyMode.HOSTS, 'proxy_features_enabled': False}
         )()
         proxy_master = None
@@ -1846,7 +1846,7 @@ def test_windows_auto_cache_clear_on_real_player_exit(
 
     lifecycle_factory = cast('Callable[..., EnvProxyLifecycleController]', EnvProxyLifecycleController)
     lifecycle = lifecycle_factory(
-        settings=Settings.model_validate(vars(config)),
+        settings=config.settings,
         proxy_master=proxy,
         resolve_player_exe=lambda: exe_path,
         relaunch_player=relaunch,
@@ -2192,7 +2192,7 @@ def test_linux_instance_uri_uses_sober_without_env_proxy_relaunch(
 ) -> None:
     launches: list[object] = []
     tray = SimpleNamespace(
-        config_manager=config_with(proxy_mode=ProxyMode.ENV, proxy_features_enabled=True),
+        app_config=config_with(proxy_mode=ProxyMode.ENV, proxy_features_enabled=True),
         proxy_master=SimpleNamespace(),
     )
     target = 'roblox://experiences/start?placeId=1'
@@ -3261,12 +3261,13 @@ def test_linux_hosts_nix_snippet_default_includes_profile_api_host() -> None:
 def test_manual_upstream_credentials_missing_only_for_empty_selected_manual_mode() -> None:
     config = config_with(upstream_transport_mode=UpstreamMode.HTTP_CONNECT)
 
-    assert _manual_upstream_credentials_missing(config) is True
-    config.upstream_http_connect_username = 'proxy-user'
-    assert _manual_upstream_credentials_missing(config) is False
-    config.settings.upstream_transport_mode = UpstreamMode.AUTO
-    config.upstream_http_connect_username = ''
-    assert _manual_upstream_credentials_missing(config) is False
+    settings = config.settings
+    assert _manual_upstream_credentials_missing(settings) is True
+    settings.http_connect = replaced(settings.http_connect, username='proxy-user')
+    assert _manual_upstream_credentials_missing(settings) is False
+    settings.upstream_transport_mode = UpstreamMode.AUTO
+    settings.http_connect = replaced(settings.http_connect, username='')
+    assert _manual_upstream_credentials_missing(settings) is False
 
 
 def test_macos_relay_failure_retry_action_restarts_proxy(monkeypatch: pytest.MonkeyPatch) -> None:

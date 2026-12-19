@@ -562,7 +562,7 @@ def test_catalog_load_refreshes_custom_warning_without_reloading_flag_rows(
         known[0] = frozenset({'DFFlagDebugDrawBroadPhaseAABBs'})
         editor._on_browser_inventory_loaded({})  # pyright: ignore[reportPrivateUsage]
         assert delegate._matches(index) == ('DFFlagDebugDrawBroadPhaseAABBs',)  # pyright: ignore[reportPrivateUsage]
-        assert config.custom_fflags == {'DebugDrawBroadPhaseAABBs': 'True'}
+        assert config.settings.custom_fflags == {'DebugDrawBroadPhaseAABBs': 'True'}
         assert table.rowCount() == 1
     finally:
         editor.close()
@@ -746,7 +746,7 @@ def test_unprefixed_custom_flag_warning_is_in_editor_not_browser(
             assert expected_message in seen[-1]
         row = next(i for i in range(table.rowCount()) if editor._row_name(i) == 'FIntSingle')  # pyright: ignore[reportPrivateUsage]
         assert delegate._matches(table.model().index(row, 0)) == ()  # pyright: ignore[reportPrivateUsage]
-        assert config.custom_fflags == {
+        assert config.settings.custom_fflags == {
             'Network': '3', 'TaskSchedulerTargetFps': '50', 'FIntSingle': '25'
         }
         exported = json.loads(editor._json_text())  # pyright: ignore[reportPrivateUsage]
@@ -977,8 +977,8 @@ def test_custom_fflag_editor_renders_and_toggles_folder_rows() -> None:
     folder_status.setCheckState(Qt.CheckState.Unchecked)
     app.processEvents()
 
-    assert config.custom_fflag_disabled_folders == ['Visual']
-    assert config.custom_fflag_disabled == []
+    assert config.settings.custom_fflag_disabled_folders == ['Visual']
+    assert config.settings.custom_fflag_disabled == []
     assert app is not None
 
 
@@ -1103,7 +1103,7 @@ def test_create_folder_rejects_existing_name_without_changing_membership(
 
     editor._create_folder_from_selected()  # pyright: ignore[reportPrivateUsage]
 
-    assert config.custom_fflag_folders == {'Visual': ['FFlagOne']}
+    assert config.settings.custom_fflag_folders == {'Visual': ['FFlagOne']}
     assert warnings
     assert app is not None
 
@@ -1140,15 +1140,15 @@ def test_fastflag_rename_preserves_same_family_values_and_converts_to_boolean() 
             assert name_item is not None
             name_item.setText(new_name)
             app.processEvents()
-            assert config.custom_fflags[new_name] == expected
+            assert config.settings.custom_fflags[new_name] == expected
             assert editor._value_from_row(row) == expected  # pyright: ignore[reportPrivateUsage]
-            assert old_name not in config.custom_fflags
+            assert old_name not in config.settings.custom_fflags
         row = next(r for r in range(table.rowCount()) if editor._row_name(r) == 'DFIntRenamedSpeed')  # pyright: ignore[reportPrivateUsage]
         name_item = table.item(row, 0)
         assert name_item is not None
         name_item.setText('FFlagSpeed')
         app.processEvents()
-        assert config.custom_fflags['FFlagSpeed'] == 'False'
+        assert config.settings.custom_fflags['FFlagSpeed'] == 'False'
     finally:
         editor.close()
 
@@ -1181,13 +1181,13 @@ def test_fastflag_text_edits_update_stored_value_before_editor_closes() -> None:
         assert value_item is not None
         assert value_item.text() == '50'
         assert value_item.data(Qt.ItemDataRole.UserRole) == '50'
-        assert config.custom_fflags['DFIntTaskSchedulerTargetFps'] == '50'
+        assert config.settings.custom_fflags['DFIntTaskSchedulerTargetFps'] == '50'
         editor._load_flags()  # pyright: ignore[reportPrivateUsage]
         app.processEvents()
         value_item = table.item(0, 1)
         assert value_item is not None
         assert value_item.text() == '50'
-        assert config.custom_fflags['DFIntTaskSchedulerTargetFps'] == '50'
+        assert config.settings.custom_fflags['DFIntTaskSchedulerTargetFps'] == '50'
     finally:
         editor.close()
 
@@ -1195,15 +1195,15 @@ def test_fastflag_text_edits_update_stored_value_before_editor_closes() -> None:
 def test_fastflag_text_edit_survives_configuration_restart(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    from fleasion.config import manager as config_manager_module
+    from fleasion.config import app_config as config_manager_module
 
     app = _qapp()
     config_dir = tmp_path / 'Fleasion'
     config_file = config_dir / 'settings.json'
     monkeypatch.setattr(config_manager_module, 'CONFIG_FILE', config_file)
     monkeypatch.setattr(config_manager_module, 'CONFIGS_FOLDER', config_dir / 'configs')
-    config = config_manager_module.ConfigManager()
-    config.custom_fflags = {'DFIntTaskSchedulerTargetFps': ''}
+    config = config_manager_module.load_app_config()
+    config.settings.custom_fflags = {'DFIntTaskSchedulerTargetFps': ''}
     editor = CustomFFlagEditor(
         config,
         cast('ProxyMaster', SimpleNamespace(refresh_custom_fflag_interception=_refresh_proxy_noop)),
@@ -1218,14 +1218,14 @@ def test_fastflag_text_edit_survives_configuration_restart(
         text_editor.setFocus()
         QTest.keyClicks(text_editor, '50')
         app.processEvents()
-        assert config.custom_fflags['DFIntTaskSchedulerTargetFps'] == '50'
-        # Simulate normal shutdown before constructing a fresh ConfigManager
-        config.flush_pending_custom_fflag_save()
+        assert config.settings.custom_fflags['DFIntTaskSchedulerTargetFps'] == '50'
+        # Simulate normal shutdown before constructing a fresh AppConfig
+        config.file.flush()
         assert json.loads(config_file.read_text(encoding='utf-8'))['custom_fflags'][
             'DFIntTaskSchedulerTargetFps'
         ] == '50'
-        reloaded = config_manager_module.ConfigManager()
-        assert reloaded.custom_fflags['DFIntTaskSchedulerTargetFps'] == '50'
+        reloaded = config_manager_module.load_app_config()
+        assert reloaded.settings.custom_fflags['DFIntTaskSchedulerTargetFps'] == '50'
     finally:
         editor.close()
 
@@ -1271,8 +1271,8 @@ def test_inline_fastflag_name_editor_is_opaque_aligned_and_preserves_value(
         QTest.keyClicks(text_editor, 'DFIntRenamedSpeed')
         QTest.keyClick(text_editor, Qt.Key.Key_Return)
         app.processEvents()
-        assert config.custom_fflags['DFIntRenamedSpeed'] == '360'
-        assert 'DFIntSpeed' not in config.custom_fflags
+        assert config.settings.custom_fflags['DFIntRenamedSpeed'] == '360'
+        assert 'DFIntSpeed' not in config.settings.custom_fflags
     finally:
         editor.close()
 
@@ -1338,7 +1338,7 @@ def test_inline_duplicate_fastflag_rename_is_reverted(
     app.processEvents()
 
     assert first_name.text() == 'FFlagOne'
-    assert config.custom_fflags == {'FFlagOne': '1', 'FFlagTwo': '2'}
+    assert config.settings.custom_fflags == {'FFlagOne': '1', 'FFlagTwo': '2'}
     assert warnings
 
 
@@ -1359,7 +1359,7 @@ def test_hotkey_refresh_preserves_active_value_sort() -> None:
         cast('ProxyMaster', SimpleNamespace(refresh_custom_fflag_interception=_refresh_proxy_noop)),
     )
     editor._sort_rows(1)  # pyright: ignore[reportPrivateUsage]
-    config.custom_fflags = {'FFlagOne': '0', 'FFlagTwo': '3'}
+    config.settings.custom_fflags = {'FFlagOne': '0', 'FFlagTwo': '3'}
 
     editor._on_hotkey_toggled('action:test')  # pyright: ignore[reportPrivateUsage]
 

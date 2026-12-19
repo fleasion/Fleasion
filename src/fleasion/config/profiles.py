@@ -314,6 +314,10 @@ class ConfigProfiles:
             self._compiled = None
             self._generation += 1
 
+    def maps(self) -> tuple[ReplacementMaps, FilteredReplacements]:
+        """The proxy maps for the enabled configs."""
+        return self.compiled(tuple(self.enabled))
+
     def compiled(self, names: tuple[str, ...]) -> tuple[ReplacementMaps, FilteredReplacements]:
         """The proxy maps for these enabled configs, rebuilt only when a file changes."""
         signature = self.signature(names)

@@ -33,7 +33,7 @@ lazy from fleasion.utils.formats.json_types import JsonValue
 lazy from fleasion.utils.roblox import auth as roblox_auth, web
 
 if TYPE_CHECKING:
-    from fleasion.config.manager import ConfigManager
+    from fleasion.config.app_config import AppConfig
 
 
 type ImportValue = int | str
@@ -194,12 +194,12 @@ class JsonTreeViewer(QDialog):
         filename: str,
         on_import_ids: ImportIdsCallback,
         on_import_replacement: ImportReplacementCallback,
-        config_manager: ConfigManager | None = None,
+        app_config: AppConfig | None = None,
         *,
         show_preview_title: bool = False,
     ) -> None:
         super().__init__(parent)
-        self.config_manager = config_manager
+        self.app_config = app_config
         self._show_preview_title = show_preview_title
         self.setWindowTitle(tr('ui.gui.json_viewer.json_value', value0=filename))
         self.resize(1200, 650)
@@ -466,7 +466,7 @@ class JsonTreeViewer(QDialog):
         """Create the right-side preview panel, with its stop and structure buttons."""
         self.preview = PreviewPanel(
             placeholder=tr('ui.gui.json_viewer.select_a_single_asset_id_or_url'),
-            settings=self.config_manager.settings if self.config_manager is not None else None,
+            settings=self.app_config.settings if self.app_config is not None else None,
             texture_source=_fetched_texture,
             show_title=self._show_preview_title,
         )
@@ -742,10 +742,7 @@ class JsonTreeViewer(QDialog):
 
     def _show_replacer_notification(self, title: str, message: str) -> None:
         """Show the replacer success popup unless it is disabled in settings."""
-        if (
-            self.config_manager is not None
-            and not self.config_manager.settings.show_replacer_notifications
-        ):
+        if self.app_config is not None and not self.app_config.settings.show_replacer_notifications:
             return
 
         dialog = QMessageBox(self)
@@ -761,7 +758,7 @@ class JsonTreeViewer(QDialog):
         dialog.exec()
 
     def _maybe_close_after_replace(self) -> None:
-        if self.config_manager is None or self.config_manager.settings.close_viewer_on_replace:
+        if self.app_config is None or self.app_config.settings.close_viewer_on_replace:
             self.close()
 
     def _import_as_replace_ids(self) -> None:

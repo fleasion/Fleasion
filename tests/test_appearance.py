@@ -14,11 +14,12 @@ from PySide6.QtCore import QCoreApplication, QEvent
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication, QComboBox, QMenu
 
+from tests.config_fakes import config_with
 from fleasion.appearance import COLOR_MODES, DEFAULT_COLOR_MODE, STYLES
 from fleasion.appearance.colors import contrast
 from fleasion.appearance.palettes import theme_colors
 from fleasion.app.tray import SystemTray
-from fleasion.config import manager
+from fleasion.config import app_config as app_config_module
 from fleasion.config.migrations import migrate
 from fleasion.config.settings import Settings
 from fleasion.gui import glass
@@ -39,10 +40,10 @@ if TYPE_CHECKING:
 
 
 @pytest.fixture
-def config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> manager.ConfigManager:
-    monkeypatch.setattr(manager, 'CONFIG_FILE', tmp_path / 'settings.json')
-    monkeypatch.setattr(manager, 'CONFIGS_FOLDER', tmp_path / 'configs')
-    return manager.ConfigManager()
+def config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> app_config_module.AppConfig:
+    monkeypatch.setattr(app_config_module, 'CONFIG_FILE', tmp_path / 'settings.json')
+    monkeypatch.setattr(app_config_module, 'CONFIGS_FOLDER', tmp_path / 'configs')
+    return app_config_module.load_app_config()
 
 
 @pytest.fixture
@@ -99,7 +100,7 @@ def test_new_preferences_win_over_legacy_values() -> None:
     )
 
 
-def test_defaults_validation_and_persistence(config: manager.ConfigManager) -> None:
+def test_defaults_validation_and_persistence(config: app_config_module.AppConfig) -> None:
     assert (config.settings.appearance_style, config.settings.color_mode, config.settings.accent_color) == (
         'Glass',
         DEFAULT_COLOR_MODE,
@@ -109,16 +110,14 @@ def test_defaults_validation_and_persistence(config: manager.ConfigManager) -> N
     config.settings.appearance_style = 'Glass'
     config.settings.color_mode = 'Light'
     config.settings.accent_color = 'Coral'
-    config.save()
-    config = manager.ConfigManager()
+    config.file.flush()
+    config = app_config_module.load_app_config()
     assert (config.settings.appearance_style, config.settings.color_mode, config.settings.accent_color) == (
         'Glass',
         'Light',
         'Coral',
     )
-    config.settings = Settings.model_validate(
-        {'appearance_style': ['bad'], 'color_mode': 42, 'accent_color': {'bad': True}}
-    )
+    config = config_with(appearance_style=['bad'], color_mode=42, accent_color={'bad': True})
     assert (config.settings.appearance_style, config.settings.color_mode, config.settings.accent_color) == (
         'Fusion',
         'System',
@@ -144,7 +143,7 @@ def test_all_combinations_have_readable_palettes(
 
 
 def test_switching_style_preserves_mode_and_accent(
-    app: QApplication, config: manager.ConfigManager
+    app: QApplication, config: app_config_module.AppConfig
 ) -> None:
     ThemeManager.follow(config)
     config.settings.color_mode = 'Light'
@@ -218,7 +217,7 @@ def test_external_native_palette_update_refreshes_system_glass(
 
 
 def test_swatches_apply_live_and_settings_refresh_without_writes(
-    app: QApplication, config: manager.ConfigManager, monkeypatch: pytest.MonkeyPatch
+    app: QApplication, config: app_config_module.AppConfig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     ThemeManager.follow(config)
     tab = SettingsTab(config)
@@ -233,26 +232,26 @@ def test_swatches_apply_live_and_settings_refresh_without_writes(
         assert tab._style_buttons['Glass'].isChecked()  # pyright: ignore[reportPrivateUsage]
         assert tab._theme_selector.theme() == 'Light'  # pyright: ignore[reportPrivateUsage]
         assert tab.findChild(QComboBox, 'GlassBackdropCombo') is None
-        config.save()
-        saved = json.loads((manager.CONFIG_FILE).read_text())
+        config.file.flush()
+        saved = json.loads((app_config_module.CONFIG_FILE).read_text())
         changes: list[bool] = []
         config.settings.events.all.connect(lambda: changes.append(True))
         shown_again = SettingsTab(config)
         shown_again.deleteLater()
         assert changes == []
         assert not config.file.has_pending_save
-        assert json.loads(manager.CONFIG_FILE.read_text()) == saved
+        assert json.loads(app_config_module.CONFIG_FILE.read_text()) == saved
     finally:
         tab.deleteLater()
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
 def test_tray_actions_and_settings_stay_in_sync(
-    app: QApplication, config: manager.ConfigManager, monkeypatch: pytest.MonkeyPatch
+    app: QApplication, config: app_config_module.AppConfig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     ThemeManager.follow(config)
     tray = SystemTray.__new__(SystemTray)
-    tray.config_manager = config
+    tray.app_config = config
     tray.menu = QMenu()
     monkeypatch.setattr(tray, '_is_cache_scraper_enabled', lambda: False)
     tray._create_settings_menu()  # pyright: ignore[reportPrivateUsage]
@@ -285,7 +284,7 @@ def test_tray_actions_and_settings_stay_in_sync(
 
 
 def test_command_palette_changes_each_preference_independently(
-    app: QApplication, config: manager.ConfigManager
+    app: QApplication, config: app_config_module.AppConfig
 ) -> None:
     ThemeManager.follow(config)
     window = ReplacerConfigWindow(config, system_tray=None)
@@ -346,7 +345,7 @@ def test_glass_surfaces_follow_the_theme_except_dark_and_light(
 
 
 def test_theme_cards_and_swatches_follow_preferences(
-    app: QApplication, config: manager.ConfigManager
+    app: QApplication, config: app_config_module.AppConfig
 ) -> None:
     ThemeManager.follow(config)
     tab = SettingsTab(config)

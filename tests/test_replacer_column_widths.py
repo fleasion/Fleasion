@@ -13,8 +13,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 from PySide6.QtWidgets import QApplication, QHeaderView
 
-from fleasion.config import manager as manager_module
-from fleasion.config.settings import Layout
+from fleasion.config import app_config as manager_module
 from fleasion.gui.replacer_config import ReplacerConfigWindow
 
 _app: QApplication | None = None
@@ -35,9 +34,9 @@ def test_replacer_columns_resize_and_persist_without_truncating_cdn_urls(
     monkeypatch.setattr(manager_module, 'CONFIG_FILE', config_dir / 'settings.json')
     monkeypatch.setattr(manager_module, 'CONFIGS_FOLDER', config_dir / 'configs')
 
-    config = manager_module.ConfigManager()
+    config = manager_module.load_app_config()
     url = 'https://example.invalid/assets/' + 'very-long-replacement-asset-id-' * 5
-    config.set_replacement_rules(
+    config.profiles.set_rules(
         'Default',
         [{'name': 'A profile', 'replace_ids': [123], 'mode': 'cdn', 'cdn_url': url}],
     )
@@ -73,8 +72,8 @@ def test_replacer_columns_resize_and_persist_without_truncating_cdn_urls(
         window.deleteLater()
         app.processEvents()
 
-    config.save()
-    reopened_config = manager_module.ConfigManager()
+    config.file.flush()
+    reopened_config = manager_module.load_app_config()
     reopened = ReplacerConfigWindow(reopened_config)
     reopened.resize(1250, 750)
     reopened.show()
@@ -98,18 +97,14 @@ def test_invalid_saved_replacer_widths_fall_back_to_defaults(
     config_dir = tmp_path / 'FleasionNT'
     monkeypatch.setattr(manager_module, 'CONFIG_FILE', config_dir / 'settings.json')
     monkeypatch.setattr(manager_module, 'CONFIGS_FOLDER', config_dir / 'configs')
-    config = manager_module.ConfigManager()
-    config.layout = Layout.model_validate(
-        {
-            'replacer_column_widths': {
-                'status': True,
-                'profile_name': -15,
-                'mode': '300',
-                'asset_ids': 170,
-                'replacement': 800,
-            }
-        }
-    )
+    config = manager_module.load_app_config()
+    config.layout.replacer_column_widths = {
+        'status': True,
+        'profile_name': -15,
+        'mode': '300',
+        'asset_ids': 170,
+        'replacement': 800,
+    }
     window = ReplacerConfigWindow(config)
     window.resize(1250, 750)
     window.show()

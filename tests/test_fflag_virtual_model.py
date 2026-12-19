@@ -15,7 +15,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 
 from fleasion.gui.modifications_tab import CustomFFlagEditor
 from tests.config_fakes import config_with
-from fleasion.config.manager import ConfigManager
+from fleasion.config.app_config import AppConfig
 
 if TYPE_CHECKING:
     from fleasion.proxy.master import ProxyMaster
@@ -26,7 +26,7 @@ def _app() -> QApplication:
     return cast('QApplication', instance) if instance is not None else QApplication([])
 
 
-def _editor(flags: dict[str, str], *, folders: dict[str, list[str]] | None = None) -> tuple[CustomFFlagEditor, ConfigManager]:
+def _editor(flags: dict[str, str], *, folders: dict[str, list[str]] | None = None) -> tuple[CustomFFlagEditor, AppConfig]:
     config = config_with(
         custom_fflags=flags,
         custom_fflags_enabled=False,
@@ -67,14 +67,14 @@ def test_virtual_table_keeps_its_viewport_bounded_and_data_editable(
     assert model.index(0, 1).data(Qt.ItemDataRole.UserRole) == '123'
     assert model.setData(model.index(0, 1), '456', Qt.ItemDataRole.EditRole)
     app.processEvents()
-    assert config.custom_fflags['DFIntStressFlag000123'] == '456'
+    assert config.settings.custom_fflags['DFIntStressFlag000123'] == '456'
 
     assert model.setData(model.index(0, 2), Qt.CheckState.Unchecked, Qt.ItemDataRole.CheckStateRole)
-    assert config.custom_fflag_disabled == ['DFIntStressFlag000123']
+    assert config.settings.custom_fflag_disabled == ['DFIntStressFlag000123']
 
     assert model.setData(model.index(0, 0), 'DFIntRenamed', Qt.ItemDataRole.EditRole)
-    assert config.custom_fflags['DFIntRenamed'] == '456'
-    assert 'DFIntStressFlag000123' not in config.custom_fflags
+    assert config.settings.custom_fflags['DFIntRenamed'] == '456'
+    assert 'DFIntStressFlag000123' not in config.settings.custom_fflags
 
     editor._search.clear()  # pyright: ignore[reportPrivateUsage]
     app.processEvents()
@@ -87,7 +87,7 @@ def test_virtual_table_keeps_its_viewport_bounded_and_data_editable(
 
     monkeypatch.setattr(QMessageBox, 'question', approve_clear)
     editor._clear_all_flags()  # pyright: ignore[reportPrivateUsage]
-    assert not config.custom_fflags
+    assert not config.settings.custom_fflags
     assert not editor._virtual_active  # pyright: ignore[reportPrivateUsage]
     assert editor._table.rowCount() == 0  # pyright: ignore[reportPrivateUsage]
     editor.close()
@@ -103,10 +103,10 @@ def test_virtual_fastflag_rename_preserves_value_or_converts_boolean(
         model = editor._virtual_model  # pyright: ignore[reportPrivateUsage]
         index = model.index(0, 0)
         assert model.setData(index, 'DFIntRenamedSpeed', Qt.ItemDataRole.EditRole)
-        assert config.custom_fflags['DFIntRenamedSpeed'] == '360'
+        assert config.settings.custom_fflags['DFIntRenamedSpeed'] == '360'
         assert model.setData(index, 'FFlagSpeed', Qt.ItemDataRole.EditRole)
-        assert config.custom_fflags['FFlagSpeed'] == 'False'
-        assert 'DFIntSpeed' not in config.custom_fflags
+        assert config.settings.custom_fflags['FFlagSpeed'] == 'False'
+        assert 'DFIntSpeed' not in config.settings.custom_fflags
     finally:
         editor.close()
 
@@ -126,16 +126,16 @@ def test_virtual_table_preserves_folder_and_selected_row_actions(
     assert model.index(1, 0).data(Qt.ItemDataRole.DisplayRole) == '    DFIntFirst'
     assert model.index(0, 1).data(Qt.ItemDataRole.DisplayRole) == '1 FastFlag'
     assert model.setData(model.index(0, 2), Qt.CheckState.Unchecked, Qt.ItemDataRole.CheckStateRole)
-    assert config.custom_fflag_disabled_folders == ['Folder']
+    assert config.settings.custom_fflag_disabled_folders == ['Folder']
     assert model.setData(model.index(1, 0), 'DFIntRenamed', Qt.ItemDataRole.EditRole)
     assert model.index(1, 0).data(Qt.ItemDataRole.DisplayRole) == '    DFIntRenamed'
-    assert config.custom_fflag_folders == {'Folder': ['DFIntRenamed']}
+    assert config.settings.custom_fflag_folders == {'Folder': ['DFIntRenamed']}
 
     editor._virtual_table.selectRow(2)  # pyright: ignore[reportPrivateUsage]
     assert editor._selected_flag_names() == ['DFIntSecond']  # pyright: ignore[reportPrivateUsage]
     editor._delete_selected()  # pyright: ignore[reportPrivateUsage]
-    assert config.custom_fflags == {'DFIntRenamed': '1', 'DFIntThird': '3'}
-    assert config.custom_fflag_folders == {'Folder': ['DFIntRenamed']}
+    assert config.settings.custom_fflags == {'DFIntRenamed': '1', 'DFIntThird': '3'}
+    assert config.settings.custom_fflag_folders == {'Folder': ['DFIntRenamed']}
     app.processEvents()
     editor.close()
 
@@ -167,7 +167,7 @@ def test_ctrl_a_delete_clears_full_virtual_selection_without_materializing_rows(
     QTest.keyClick(table, Qt.Key.Key_Delete)
     app.processEvents()
     assert confirmed == [True]
-    assert config.custom_fflags == {}
+    assert config.settings.custom_fflags == {}
     assert not editor._virtual_active  # pyright: ignore[reportPrivateUsage]
     editor.close()
 

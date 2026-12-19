@@ -264,7 +264,7 @@ def test_unprefixed_warning_updates_only_after_real_cached_types_exist(
         catalog[0] = frozenset({'DFIntNetwork', 'FLogNetwork'})
         editor._reload_known_flag_names()  # pyright: ignore[reportPrivateUsage]
         assert delegate._matches(index) == ('DFIntNetwork', 'FLogNetwork')  # pyright: ignore[reportPrivateUsage]
-        assert config.custom_fflags == {'Network': '8'}
+        assert config.settings.custom_fflags == {'Network': '8'}
         qt_app.processEvents()
     finally:
         editor.close()

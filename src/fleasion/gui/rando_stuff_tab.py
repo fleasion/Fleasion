@@ -39,6 +39,7 @@ from PySide6.QtWidgets import (
 )
 lazy import requests as _requests
 
+from fleasion.config.settings import SpooferChoices
 from fleasion.gui.page_margins import PageMargins
 from fleasion.localization import tr, tr_count
 from fleasion.utils import desktop as _platform_windows
@@ -69,9 +70,9 @@ from .theme import ThemeManager
 lazy from . import macos_rosemary_launch
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator
+    from collections.abc import Callable, Generator, Sequence
 
-    from fleasion.config.manager import ConfigManager
+    from fleasion.config.app_config import AppConfig
     from fleasion.proxy.flow import ProxyFlow
     from fleasion.proxy.master import ProxyMaster
 
@@ -829,13 +830,13 @@ class RandoStuffTab(QWidget):
     def __init__(
         self,
         parent: QWidget | None = None,
-        config_manager: ConfigManager | None = None,
+        app_config: AppConfig | None = None,
         proxy_master: ProxyMaster | None = None,
         *,
         defer_setup: bool = False,
     ) -> None:
         super().__init__(parent)
-        self._config = config_manager
+        self._config = app_config
         self._proxy_master = proxy_master
         self._qt_destroyed = False
         self.destroyed.connect(self._on_qt_destroyed)
@@ -847,10 +848,10 @@ class RandoStuffTab(QWidget):
         self._doing_rejoin = False
         self._awaiting_rejoin_response = False
         self._active_rejoin_attempt_id: object | None = None  # gameJoinAttemptId being redirected
-        loaded_subplace_blacklist: list[str] = []
+        loaded_subplace_blacklist: Sequence[str] = []
         loaded_subplace_mode = 'block'
         if self._config is not None:
-            loaded_subplace_blacklist = self._config.subplace_blacklist
+            loaded_subplace_blacklist = self._config.settings.subplace_blacklist
             loaded_subplace_mode = self._config.settings.subplace_blacklist_mode
         self._subplace_blacklisted_ids: set[str] = set(
             self._parse_numeric_id_list(','.join(str(x) for x in loaded_subplace_blacklist))
@@ -1066,7 +1067,7 @@ class RandoStuffTab(QWidget):
         state = self._default_username_spoofer_state()
         if self._config is None:
             return state
-        state.update(self._config.username_spoofer)
+        state.update(self._config.settings.username_spoofer.model_dump())
         if not state.get('save_settings', False):
             return self._default_username_spoofer_state()
         return state
@@ -1098,7 +1099,7 @@ class RandoStuffTab(QWidget):
 
     def _persist_username_spoofer_state(self, state: UsernameSpooferState) -> None:
         if self._config is not None:
-            self._config.username_spoofer = state
+            self._config.settings.username_spoofer = SpooferChoices.model_validate(state)
 
     def _push_username_spoofer_runtime_state(self) -> None:
         spoofer = getattr(self._proxy_master, 'username_spoofer', None)
@@ -1679,7 +1680,7 @@ class RandoStuffTab(QWidget):
             ids = self._parse_numeric_id_list(text_edit.toPlainText().strip())
             self._subplace_blacklisted_ids = set(ids)
             if self._config is not None:
-                self._config.subplace_blacklist = ids
+                self._config.settings.subplace_blacklist = ids
             count = len(self._subplace_blacklisted_ids)
             status_label.setText(
                 tr(

@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from fleasion.config import manager
+from fleasion.config import app_config as app_config_module
 from fleasion.gui.conflicts import find_conflicts
 from fleasion.localization import get_language, set_language, tr
 from fleasion.translations.en import ENGLISH
@@ -17,10 +17,10 @@ if TYPE_CHECKING:
 
 
 @pytest.fixture
-def config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> manager.ConfigManager:
-    monkeypatch.setattr(manager, 'CONFIG_FILE', tmp_path / 'settings.json')
-    monkeypatch.setattr(manager, 'CONFIGS_FOLDER', tmp_path / 'configs')
-    return manager.ConfigManager()
+def config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> app_config_module.AppConfig:
+    monkeypatch.setattr(app_config_module, 'CONFIG_FILE', tmp_path / 'settings.json')
+    monkeypatch.setattr(app_config_module, 'CONFIGS_FOLDER', tmp_path / 'configs')
+    return app_config_module.load_app_config()
 
 
 @pytest.mark.parametrize(
@@ -35,12 +35,12 @@ def config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> manager.ConfigMan
     ],
 )
 def test_imported_noncanonical_slot_keys_do_not_create_potential_overlaps(
-    config: manager.ConfigManager, left: str, right: str, expected: bool
+    config: app_config_module.AppConfig, left: str, right: str, expected: bool
 ) -> None:
     for name, key in (('a', left), ('b', right)):
-        assert config.create_config(name)
-        config.set_replacement_rules(name, [{'replace_ids': [key], 'with_id': 12345678}])
-        config.set_config_enabled(name, True)
+        assert config.profiles.create(name)
+        config.profiles.set_rules(name, [{'replace_ids': [key], 'with_id': 12345678}])
+        config.profiles.set_enabled(name, True)
     found = find_conflicts(config.profiles)
     assert bool(found) is expected
     if expected:

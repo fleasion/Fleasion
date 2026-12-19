@@ -13,7 +13,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 from PySide6.QtWidgets import QApplication, QPushButton
 
 from tests.proxy_fakes import attach_runtime
-from fleasion.config import manager as config_module
+from fleasion.config import app_config as config_module
 from fleasion.gui import replacer_config as replacer_module
 from fleasion.gui.settings_tab import SettingsTab
 from fleasion.proxy import master as proxy_module
@@ -49,7 +49,7 @@ def test_mac_proxy_preference_is_independent_of_managed_launch_opt_in(
 ) -> None:
     with monkeypatch.context() as macos:
         macos.setattr(sys, 'platform', 'darwin')
-        config = config_module.ConfigManager()
+        config = config_module.load_app_config()
         assert config.settings.macos_rosemary_enabled is False
         assert config.settings.proxy_features_enabled is True
         assert config.settings.proxy_features_enabled is True
@@ -61,8 +61,8 @@ def test_mac_proxy_preference_is_independent_of_managed_launch_opt_in(
         assert config.settings.proxy_features_enabled is True
         assert config.settings.macos_rosemary_enabled is False
         config.settings.macos_rosemary_enabled = True
-        config.save()
-        reloaded = config_module.ConfigManager()
+        config.file.flush()
+        reloaded = config_module.load_app_config()
         assert reloaded.settings.macos_rosemary_enabled is True
         assert reloaded.settings.proxy_features_enabled is True
         reloaded.settings.macos_rosemary_enabled = False
@@ -79,7 +79,7 @@ def test_production_macos_preserves_existing_proxy_preference_without_migration(
     file.write_text(json.dumps({'proxy_features_enabled': False}), encoding='utf-8')
     with monkeypatch.context() as macos:
         macos.setattr(sys, 'platform', 'darwin')
-        config = config_module.ConfigManager()
+        config = config_module.load_app_config()
         assert config.settings.proxy_features_enabled is False
         assert config.settings.proxy_features_enabled is False
         assert config.settings.macos_rosemary_enabled is False
@@ -92,7 +92,7 @@ def test_production_mac_proxy_remains_unstarted_before_managed_launch(
 ) -> None:
     with monkeypatch.context() as macos:
         macos.setattr(sys, 'platform', 'darwin')
-        config = config_module.ConfigManager()
+        config = config_module.load_app_config()
         assert config.settings.proxy_features_enabled is True
         assert not config.settings.macos_rosemary_enabled
         macos.setattr(host_os, 'IS_MACOS', True)
@@ -111,7 +111,7 @@ def test_production_macos_settings_enable_after_managed_launch_opt_in(
         app = QApplication([])
     with monkeypatch.context() as macos:
         macos.setattr(sys, 'platform', 'darwin')
-        config = config_module.ConfigManager()
+        config = config_module.load_app_config()
         settings = SettingsTab(config)
         proxy_toggle = getattr(settings, '_proxy_features_chk')
         warning = getattr(settings, '_proxy_warning_label')
@@ -136,7 +136,7 @@ def test_replacer_footer_has_managed_roblox_button_only_on_mac(
         app = QApplication([])
     with monkeypatch.context() as macos:
         macos.setattr(replacer_module.sys, 'platform', 'darwin')
-        config = config_module.ConfigManager()
+        config = config_module.load_app_config()
         window = ReplacerConfigWindow(config)
         button = window.findChild(QPushButton, 'LaunchRobloxWithFleasion')
         assert button is not None
@@ -146,7 +146,7 @@ def test_replacer_footer_has_managed_roblox_button_only_on_mac(
         window.close()
     with monkeypatch.context() as linux:
         linux.setattr(replacer_module.sys, 'platform', 'linux')
-        other = ReplacerConfigWindow(config_module.ConfigManager())
+        other = ReplacerConfigWindow(config_module.load_app_config())
         assert other.findChild(QPushButton, 'LaunchRobloxWithFleasion') is None
         other.close()
     app.processEvents()
@@ -161,7 +161,7 @@ def test_mac_replacer_profiles_remain_editable_before_first_managed_launch(
     with monkeypatch.context() as macos:
         macos.setattr(replacer_module.sys, 'platform', 'darwin')
         macos.setattr(sys, 'platform', 'darwin')
-        config = config_module.ConfigManager()
+        config = config_module.load_app_config()
         assert not config.settings.macos_rosemary_enabled
         config.settings.proxy_features_enabled = False
         window = ReplacerConfigWindow(config)
@@ -188,7 +188,7 @@ def test_dormant_macos_gui_hides_managed_launch(
     with monkeypatch.context() as macos:
         macos.setattr(replacer_module.sys, 'platform', 'darwin')
         macos.setattr(sys, 'platform', 'darwin')
-        config = config_module.ConfigManager()
+        config = config_module.load_app_config()
         window = ReplacerConfigWindow(config)
         assert window.findChild(QPushButton, 'LaunchRobloxWithFleasion') is None
         assert not hasattr(window, '_macos_rosemary_launch')

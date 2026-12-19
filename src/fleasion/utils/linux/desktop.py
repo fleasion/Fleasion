@@ -337,7 +337,7 @@ def _set_linux_client_preference_state(value: str | None) -> None:
 
 
 def set_linux_client_preference(value: str | None) -> None:
-    """Set the in-process Linux client preference from ``ConfigManager``."""
+    """Set the in-process Linux client preference from ``AppConfig``."""
     _set_linux_client_preference_state(_normalized_linux_client_preference(value))
 
 

@@ -12,8 +12,8 @@ import pytest
 from tests.proxy_fakes import replacements_from
 import soundfile  # pyright: ignore[reportMissingTypeStubs]
 
-from fleasion.config import manager as config_module
-from fleasion.config.manager import ConfigManager
+from fleasion.config import app_config as config_module
+from fleasion.config.app_config import load_app_config
 from fleasion.proxy.addons.texture_stripper import TextureStripper
 from fleasion.config.replacement_filters import (
     ALWAYS,
@@ -157,9 +157,9 @@ def test_config_keeps_filtered_rules_out_of_the_unconditional_maps(
     monkeypatch.setattr(config_module, 'CONFIGS_FOLDER', tmp_path / 'configs')
     replacement = tmp_path / 'click.ogg'
     replacement.write_bytes(b'OggS')
-    manager = ConfigManager()
-    manager.create_config('c')
-    manager.set_replacement_rules(
+    manager = load_app_config()
+    manager.profiles.create('c')
+    manager.profiles.set_rules(
         'c',
         [
             {
@@ -171,10 +171,10 @@ def test_config_keeps_filtered_rules_out_of_the_unconditional_maps(
             }
         ],
     )
-    manager.enabled_configs = ['c']
+    manager.profiles.enabled = ['c']
 
-    _replacements, _removals, _cdn, local = manager.get_all_replacements()
-    filtered = manager.get_filtered_replacements()
+    _replacements, _removals, _cdn, local = manager.profiles.maps()[0]
+    filtered = manager.profiles.maps()[1]
 
     assert local == {}
     (route,) = filtered[3]

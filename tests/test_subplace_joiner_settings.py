@@ -108,10 +108,10 @@ class _SettingsOwner(subplace_joiner_tab.SubplaceJoinerTab):
 
     def configure_proxy(
         self,
-        config_manager: _ConfigManagerStub,
+        app_config: _ConfigManagerStub,
         proxy_master: _ProxyMasterStub,
     ) -> None:
-        self._config_manager = config_manager
+        self._app_config = app_config
         self._proxy_master = proxy_master
 
     def request_verify(self, url: str) -> bool | str:

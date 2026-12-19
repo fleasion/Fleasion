@@ -35,7 +35,7 @@ if TYPE_CHECKING:
     from typing import Literal
 
     from fleasion.appearance import AppearanceStyle, ColorMode
-    from fleasion.config.manager import ConfigManager
+    from fleasion.config.app_config import AppConfig
     from fleasion.config.settings import Settings
 
 
@@ -126,7 +126,7 @@ class ThemeManager:
         return ThemeManager._events
 
     @staticmethod
-    def follow(config: ConfigManager) -> None:
+    def follow(config: AppConfig) -> None:
         """Apply the saved appearance now, and again whenever one of its settings changes."""
         glass.theme.configure(config)
         settings = config.settings
@@ -149,7 +149,7 @@ class ThemeManager:
 
     @staticmethod
     def set_preference(
-        config: ConfigManager, preference: Literal['style', 'color_mode', 'accent'], value: str
+        config: AppConfig, preference: Literal['style', 'color_mode', 'accent'], value: str
     ) -> None:
         if preference == 'style':
             style = appearance_style(value)

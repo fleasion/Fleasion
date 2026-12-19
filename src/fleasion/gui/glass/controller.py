@@ -22,7 +22,7 @@ from .surface import GlassWindows
 if TYPE_CHECKING:
     from PySide6.QtGui import QPalette
 
-    from fleasion.config.manager import ConfigManager
+    from fleasion.config.app_config import AppConfig
 
 
 # Object names of the settings controls kept in step from outside the settings tab
@@ -65,8 +65,8 @@ class GlassTheme:
         return self._filter is not None
 
     @staticmethod
-    def configure(config: ConfigManager) -> None:
-        """Read and persist Glass settings through this ConfigManager."""
+    def configure(config: AppConfig) -> None:
+        """Read and persist Glass settings through this AppConfig."""
         state.configure(config)
 
     #

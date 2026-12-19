@@ -6,7 +6,8 @@ import json
 import threading
 from contextlib import suppress
 from copy import deepcopy
-from typing import TYPE_CHECKING, Final
+from functools import partial
+from typing import TYPE_CHECKING, Final, override
 
 from fleasion.utils.formats.json_types import as_json_object
 
@@ -17,6 +18,7 @@ from .settings import AppState, Layout, Settings, stored_keys
 from .values import int_value
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
     from fleasion.utils.formats.json_types import JsonObject
@@ -66,6 +68,28 @@ def load_settings(path: Path) -> Settings:
     return Settings.model_validate(raw)
 
 
+class _SaveTimer(threading.Thread):
+    """Runs one save after a delay, unless it's cancelled first.
+
+    A ``Thread`` subclass rather than ``threading.Timer``, which looks its base
+    class up by name each time and breaks when that name is replaced.
+    """
+
+    def __init__(self, delay: float, save: Callable[[], None]) -> None:
+        super().__init__(name='SettingsSave', daemon=True)
+        self._delay = delay
+        self._save = save
+        self._cancelled = threading.Event()
+
+    def cancel(self) -> None:
+        self._cancelled.set()
+
+    @override
+    def run(self) -> None:
+        if not self._cancelled.wait(self._delay):
+            self._save()
+
+
 class SettingsFile:
     """Owns the settings file: validates what it holds, and writes every change back.
 
@@ -103,7 +127,7 @@ class SettingsFile:
 
         # The pending save, and a count that tells a stale timer it was replaced
         self._lock = threading.RLock()
-        self._timer: threading.Timer | None = None
+        self._timer: _SaveTimer | None = None
         self._revision = 0
         self._last_written = file_signature(path)
 
@@ -149,10 +173,7 @@ class SettingsFile:
     def _schedule_save(self) -> None:
         with self._lock:
             self._cancel_pending_save()
-            timer = threading.Timer(
-                SAVE_DELAY_SECONDS, self._save_if_current, args=(self._revision,)
-            )
-            timer.daemon = True
+            timer = _SaveTimer(SAVE_DELAY_SECONDS, partial(self._save_if_current, self._revision))
             self._timer = timer
             timer.start()
 

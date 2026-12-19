@@ -15,8 +15,8 @@ from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication, QMessageBox, QPushButton
 
 from fleasion.app.dialogs.startup import prompt_reset_unreadable_settings
-from fleasion.config import manager as config_module
-from fleasion.config.manager import ConfigManager
+from fleasion.config import app_config as config_module
+from fleasion.config.app_config import load_app_config, reset_settings
 from fleasion.config.settings_file import SettingsLoadError
 
 if TYPE_CHECKING:
@@ -59,7 +59,7 @@ def test_invalid_file_is_preserved_until_reset_is_explicitly_selected(
     damaged = b'{"custom_fflags":{"Important":"True"}, "enabled_configs": ['
     path.write_bytes(damaged)
     with pytest.raises(SettingsLoadError) as failure:
-        ConfigManager()
+        load_app_config()
     assert failure.value.path == path
 
     QTimer.singleShot(0, lambda: _choose_dialog_button('Exit Without Changes'))
@@ -68,11 +68,11 @@ def test_invalid_file_is_preserved_until_reset_is_explicitly_selected(
 
     QTimer.singleShot(0, lambda: _choose_dialog_button('Reset Settings to Defaults'))
     assert prompt_reset_unreadable_settings(str(failure.value.path))
-    ConfigManager.reset_invalid_settings(failure.value.path)
+    reset_settings(failure.value.path)
     settings = json.loads(path.read_text(encoding='utf-8'))
     assert settings['first_time_setup_complete'] is False
     assert settings['enabled_configs'] == []
-    assert ConfigManager().enabled_configs == []
+    assert load_app_config().profiles.enabled == []
     assert not (tmp_path / 'settings.json.bak').exists()
 
 
@@ -91,7 +91,7 @@ def test_startup_exits_without_writing_when_reset_is_declined(
 
     monkeypatch.setattr(core, 'prompt_reset_unreadable_settings', decline_reset)
     with pytest.raises(SystemExit) as result:
-        core._load_config_manager_with_reset_prompt(suppress_dashboard=False)  # pyright: ignore[reportPrivateUsage]
+        core._load_app_config_with_reset_prompt(suppress_dashboard=False)  # pyright: ignore[reportPrivateUsage]
     assert result.value.code == 1
     assert path.read_bytes() == damaged
 
@@ -109,7 +109,7 @@ def test_startup_only_resets_after_explicit_selection(
         return True
 
     monkeypatch.setattr(core, 'prompt_reset_unreadable_settings', accept_reset)
-    config = core._load_config_manager_with_reset_prompt(suppress_dashboard=False)  # pyright: ignore[reportPrivateUsage]
+    config = core._load_app_config_with_reset_prompt(suppress_dashboard=False)  # pyright: ignore[reportPrivateUsage]
     assert config.state.first_time_setup_complete is False
     assert json.loads(path.read_text(encoding='utf-8'))['enabled_configs'] == []
 
@@ -128,6 +128,6 @@ def test_background_launch_refuses_to_reset_without_prompt(
         raise AssertionError('Headless launches must never open a destructive prompt')
     monkeypatch.setattr(core, 'prompt_reset_unreadable_settings', must_not_prompt)
     with pytest.raises(SystemExit) as result:
-        core._load_config_manager_with_reset_prompt(suppress_dashboard=True)  # pyright: ignore[reportPrivateUsage]
+        core._load_app_config_with_reset_prompt(suppress_dashboard=True)  # pyright: ignore[reportPrivateUsage]
     assert result.value.code == 1
     assert path.read_bytes() == contents

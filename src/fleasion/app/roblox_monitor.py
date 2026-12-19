@@ -76,7 +76,7 @@ else:
     _platform_windows = None
 
 if TYPE_CHECKING:
-    from fleasion.config import ConfigManager
+    from fleasion.config.app_config import AppConfig
     from fleasion.modifications import ModificationManager
     from fleasion.proxy.master import ProxyMaster
     from fleasion.proxy.runtime.env_lifecycle import EnvProxyLifecycleController
@@ -99,13 +99,13 @@ class RobloxExitMonitor(QObject):
 
     def __init__(
         self,
-        config_manager: ConfigManager,
+        app_config: AppConfig,
         proxy_master: ProxyMaster | None = None,
         mod_manager: ModificationManager | None = None,
         env_lifecycle: EnvProxyLifecycleController | None = None,
     ) -> None:
         super().__init__()
-        self.config_manager = config_manager
+        self.app_config = app_config
         self._proxy_master = proxy_master
         self._mod_manager = mod_manager
         self.env_lifecycle = env_lifecycle
@@ -200,8 +200,8 @@ class RobloxExitMonitor(QObject):
             sys.platform == 'darwin'
             and env_lifecycle is not None
             and proxy_master is not None
-            and config_manager.settings.proxy_mode is ProxyMode.ENV
-            and config_manager.settings.proxy_features_enabled
+            and app_config.settings.proxy_mode is ProxyMode.ENV
+            and app_config.settings.proxy_features_enabled
         )
         if (
             macos_env_proxy_enabled
@@ -255,8 +255,8 @@ class RobloxExitMonitor(QObject):
         master = self._proxy_master
         if (
             master is None
-            or self.config_manager.settings.proxy_mode is not ProxyMode.ENV
-            or not self.config_manager.settings.proxy_features_enabled
+            or self.app_config.settings.proxy_mode is not ProxyMode.ENV
+            or not self.app_config.settings.proxy_features_enabled
             or master.linux_client.key is not LinuxClientKey.ROSEMARY
         ):
             return False
@@ -282,8 +282,8 @@ class RobloxExitMonitor(QObject):
         master = self._proxy_master
         return bool(
             master is not None
-            and self.config_manager.settings.proxy_mode is ProxyMode.ENV
-            and self.config_manager.settings.proxy_features_enabled
+            and self.app_config.settings.proxy_mode is ProxyMode.ENV
+            and self.app_config.settings.proxy_features_enabled
             and master.linux_client.key in {LinuxClientKey.MOCKTAIL, LinuxClientKey.NIGHTCAP}
             and (installation := get_selected_linux_client_installation()) is not None
             and installation.client.runtime is LinuxClientRuntime.NATIVE
@@ -294,8 +294,8 @@ class RobloxExitMonitor(QObject):
         master = self._proxy_master
         return bool(
             master is not None
-            and self.config_manager.settings.proxy_mode is ProxyMode.ENV
-            and self.config_manager.settings.proxy_features_enabled
+            and self.app_config.settings.proxy_mode is ProxyMode.ENV
+            and self.app_config.settings.proxy_features_enabled
             and master.linux_client.key is LinuxClientKey.CORDIAL
             and (installation := get_selected_linux_client_installation()) is not None
             and installation.client.runtime is LinuxClientRuntime.NATIVE
@@ -306,12 +306,12 @@ class RobloxExitMonitor(QObject):
         """Return whether it is safe to stop and replay a browser URI launch."""
         if sys.platform != 'darwin' or self._proxy_master is None or self.env_lifecycle is None:
             return False
-        if self.config_manager.settings.macos_rosemary_enabled:
+        if self.app_config.settings.macos_rosemary_enabled:
             # Browser/deeplink replay is not implemented for pinned Rosemary.
             return False
         if (
-            self.config_manager.settings.proxy_mode is not ProxyMode.ENV
-            or not self.config_manager.settings.proxy_features_enabled
+            self.app_config.settings.proxy_mode is not ProxyMode.ENV
+            or not self.app_config.settings.proxy_features_enabled
             or self.env_lifecycle.owns_player
             or self.env_lifecycle.operation_in_progress
         ):
@@ -394,9 +394,9 @@ class RobloxExitMonitor(QObject):
             exe_path = Path(selected_linux_client_app_id())
             if self._mod_manager is not None:
                 self._mod_manager.refresh_roblox_dirs(reapply_if_changed=True)
-            proxy_features_enabled = self.config_manager.settings.proxy_features_enabled
+            proxy_features_enabled = self.app_config.settings.proxy_features_enabled
             if (
-                self.config_manager.settings.proxy_mode is ProxyMode.ENV
+                self.app_config.settings.proxy_mode is ProxyMode.ENV
                 and self._proxy_master is not None
                 and proxy_features_enabled
             ):
@@ -446,12 +446,12 @@ class RobloxExitMonitor(QObject):
                     if exe_path is not None:
                         break
             if exe_path is not None:
-                proxy_features_enabled = self.config_manager.settings.proxy_features_enabled
+                proxy_features_enabled = self.app_config.settings.proxy_features_enabled
                 if self._mod_manager is not None:
                     self._mod_manager.refresh_roblox_dirs(reapply_if_changed=True)
                 if (
                     sys.platform == 'win32'
-                    and self.config_manager.settings.proxy_mode is ProxyMode.ENV
+                    and self.app_config.settings.proxy_mode is ProxyMode.ENV
                     and self._proxy_master is not None
                     and proxy_features_enabled
                 ):
@@ -491,7 +491,7 @@ class RobloxExitMonitor(QObject):
                         # An unsampled handoff must not suppress the next genuine exit
                         run_in_thread(self.env_lifecycle.handle_player_launch)(exe_path)
                 elif (
-                    self.config_manager.settings.proxy_mode is ProxyMode.ENV
+                    self.app_config.settings.proxy_mode is ProxyMode.ENV
                     and self._proxy_master is not None
                     and proxy_features_enabled
                 ):
@@ -578,9 +578,9 @@ class RobloxExitMonitor(QObject):
         ):
             return True
         if (
-            self.config_manager.settings.linux_client != 'auto'
-            or self.config_manager.settings.proxy_mode not in ProxyMode
-            or not self.config_manager.settings.proxy_features_enabled
+            self.app_config.settings.linux_client != 'auto'
+            or self.app_config.settings.proxy_mode not in ProxyMode
+            or not self.app_config.settings.proxy_features_enabled
         ):
             return True
         selected = get_selected_linux_client_installation()
@@ -610,7 +610,7 @@ class RobloxExitMonitor(QObject):
             self._community_handoff = None
         if not self._linux_auto_observed_running:
             if (
-                self.config_manager.settings.proxy_mode is ProxyMode.HOSTS
+                self.app_config.settings.proxy_mode is ProxyMode.HOSTS
                 and selected.key == proxy.linux_client.key is LinuxClientKey.SOBER
                 and not proxy.linux_client.hosts_keylog_active
             ):
@@ -620,7 +620,7 @@ class RobloxExitMonitor(QObject):
             return True
         if selected.key == proxy.linux_client.key:
             if (
-                self.config_manager.settings.proxy_mode is ProxyMode.HOSTS
+                self.app_config.settings.proxy_mode is ProxyMode.HOSTS
                 and selected.key is LinuxClientKey.SOBER
                 and not proxy.linux_client.hosts_keylog_active
                 and not self._sober_preexisting_ambiguous
@@ -632,7 +632,7 @@ class RobloxExitMonitor(QObject):
                     # it becomes available, without changing backend again.
                     return self._sync_linux_auto_hosts_client(selected)
             return True
-        if self.config_manager.settings.proxy_mode is ProxyMode.HOSTS:
+        if self.app_config.settings.proxy_mode is ProxyMode.HOSTS:
             return self._sync_linux_auto_hosts_client(selected)
         # Capture one-time launch arguments before reconfiguring the proxy
         # Flatpak overrides only affect a process started after they are armed
@@ -798,7 +798,7 @@ class RobloxExitMonitor(QObject):
         self._player_was_running = is_running
 
         # Roblox Player: auto cache deletion on exit
-        if self.config_manager.settings.auto_delete_cache_on_exit:
+        if self.app_config.settings.auto_delete_cache_on_exit:
             if is_running:
                 self._windows_cache_exit_pending = False
             elif pending_windows_exit_ready:
@@ -836,7 +836,7 @@ class RobloxExitMonitor(QObject):
         studio_running = is_studio_running()
 
         if not self._studio_was_running and studio_running:
-            env_proxy_mode = self.config_manager.settings.proxy_mode is ProxyMode.ENV
+            env_proxy_mode = self.app_config.settings.proxy_mode is ProxyMode.ENV
             if env_proxy_mode:
                 log_buffer.log(
                     'Launcher',
@@ -855,7 +855,7 @@ class RobloxExitMonitor(QObject):
             if (
                 not env_proxy_mode
                 and studio_exe_path is not None
-                and self.config_manager.settings.proxy_features_enabled
+                and self.app_config.settings.proxy_features_enabled
             ):
                 if sys.platform == 'darwin':
                     log_buffer.log(

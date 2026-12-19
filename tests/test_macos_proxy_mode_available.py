@@ -12,7 +12,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 from PySide6.QtWidgets import QApplication
 
-from fleasion.config import manager as config_module
+from fleasion.config import app_config as config_module
 from fleasion.gui.settings_tab import SettingsTab
 from fleasion.utils.macos.rosemary import gate as macos_rosemary_gate
 
@@ -27,7 +27,7 @@ def test_managed_macos_proxy_mode_is_selectable(
     storage = tmp_path / 'config'
     monkeypatch.setattr(config_module, 'CONFIG_FILE', storage / 'settings.json')
     monkeypatch.setattr(config_module, 'CONFIGS_FOLDER', storage / 'configs')
-    config = config_module.ConfigManager()
+    config = config_module.load_app_config()
     config.settings.macos_rosemary_enabled = True
     tab = SettingsTab(config)
     try:

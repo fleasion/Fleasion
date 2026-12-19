@@ -44,28 +44,28 @@ lazy from fleasion.utils.roblox import auth as roblox_auth
 
 if TYPE_CHECKING:
     from fleasion.app.tray import SystemTray
-    from fleasion.config import ConfigManager
+    from fleasion.config.app_config import AppConfig
 
 
 AUTH_SKIP_SELECTION_KEY = 'continue_without_token'
 
 
 def choose_macos_auth_source_on_launch(
-    config_manager: ConfigManager, tray: SystemTray | None = None, *, force: bool = False
+    app_config: AppConfig, tray: SystemTray | None = None, *, force: bool = False
 ) -> str:
     """Ask macOS users which browser should be queried for Roblox auth."""
     if sys.platform != 'darwin':
         return 'unavailable'
-    if config_manager.settings.macos_auth_source and not force:
+    if app_config.settings.macos_auth_source and not force:
 
         def _configured_auth_source_is_valid() -> bool:
             if roblox_auth.get_roblosecurity(include_keychain_browsers=True):
                 return True
             log_buffer.log(
                 'Auth',
-                f'Configured Roblox login source {config_manager.settings.macos_auth_source} did not produce a valid token; reopening browser picker',
+                f'Configured Roblox login source {app_config.settings.macos_auth_source} did not produce a valid token; reopening browser picker',
             )
-            config_manager.settings.macos_auth_source = ''
+            app_config.settings.macos_auth_source = ''
             roblox_auth.notify_auth_source_changed()
             return False
 
@@ -78,7 +78,7 @@ def choose_macos_auth_source_on_launch(
                 'Auth',
                 f'Unexpected error while validating configured macOS auth source: {type(exc).__name__}: {exc}',
             )
-            config_manager.settings.macos_auth_source = ''
+            app_config.settings.macos_auth_source = ''
 
     top = QApplication.topLevelWidgets()
     parent = next((w for w in top if w.isVisible()), None)
@@ -254,7 +254,7 @@ def choose_macos_auth_source_on_launch(
 
     dialog.exec()
     if selected_browser := selected.get('browser'):
-        config_manager.settings.macos_auth_source = one_of(selected_browser, MACOS_AUTH_SOURCES)
+        app_config.settings.macos_auth_source = one_of(selected_browser, MACOS_AUTH_SOURCES)
         roblox_auth.notify_auth_source_changed()
         return 'selected'
     if selected.get('continue_without_token'):
@@ -461,24 +461,22 @@ class AuthCheckInvoker(QObject):
     completed = Signal(bool, dict)
 
 
-def schedule_startup_auth_check(
-    config_manager: ConfigManager, tray: SystemTray, parent: QObject
-) -> None:
+def schedule_startup_auth_check(app_config: AppConfig, tray: SystemTray, parent: QObject) -> None:
     """Schedule browser discovery and deliver its result on the GUI thread."""
     auth_prompt_shown = False
     auth_check_invoker = AuthCheckInvoker(parent)
 
     def _retry_macos_auth(details: dict[str, object]) -> tuple[dict[str, object], bool]:
-        if not config_manager.settings.macos_auth_source:
+        if not app_config.settings.macos_auth_source:
             return details, False
 
         log_buffer.log(
             'Auth',
-            f'Configured Roblox login source {config_manager.settings.macos_auth_source} did not produce a valid token; reopening browser picker',
+            f'Configured Roblox login source {app_config.settings.macos_auth_source} did not produce a valid token; reopening browser picker',
         )
-        config_manager.settings.macos_auth_source = ''
+        app_config.settings.macos_auth_source = ''
         roblox_auth.notify_auth_source_changed()
-        choice_result = choose_macos_auth_source_on_launch(config_manager, tray, force=True)
+        choice_result = choose_macos_auth_source_on_launch(app_config, tray, force=True)
         if choice_result in {'selected', 'already-configured'}:
             if roblox_auth.get_roblosecurity(include_keychain_browsers=True):
                 return details, True
@@ -508,7 +506,7 @@ def schedule_startup_auth_check(
         show_auth_cookie_unavailable_dialog(details, tray)
 
     auth_check_invoker.completed.connect(_handle_auth_check_complete)
-    initial_auth_choice = choose_macos_auth_source_on_launch(config_manager, tray)
+    initial_auth_choice = choose_macos_auth_source_on_launch(app_config, tray)
     if initial_auth_choice == 'skipped':
         auth_prompt_shown = True
 

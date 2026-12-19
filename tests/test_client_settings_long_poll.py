@@ -11,6 +11,7 @@ import pytest
 if TYPE_CHECKING:
     from pathlib import Path
 
+from fleasion.config.settings import CUSTOM_FFLAG_FIELDS
 from fleasion.proxy.client_settings.long_poll import (
     CLIENT_SETTINGS_MAX_HOLD_SECONDS,
     ClientSettingsHoldOutcome,
@@ -197,20 +198,22 @@ def test_signal_wait_cleans_up_on_timeout_and_cancellation() -> None:
 def test_config_manager_notifies_modifier_only_on_relevant_saved_changes(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 ) -> None:
-    from fleasion.config import manager as config_module
+    from fleasion.config import app_config as config_module
     from fleasion.proxy.addons.custom_fflags import CustomFFlagModifier
 
     folder = tmp_path / 'fleasion'
     monkeypatch.setattr(config_module, 'CONFIG_FILE', folder / 'settings.json')
     monkeypatch.setattr(config_module, 'CONFIGS_FOLDER', folder / 'configs')
-    config = config_module.ConfigManager()
-    config.save()
+    config = config_module.load_app_config()
+    config.file.flush()
     received: list[tuple[bool, dict[str, str]]] = []
 
     def callback() -> None:
-        received.append((config.settings.custom_fflags_enabled, config.custom_fflags))
+        received.append((config.settings.custom_fflags_enabled, config.settings.custom_fflags))
 
-    config.subscribe_custom_fflag_changes(callback)
+    for field in CUSTOM_FFLAG_FIELDS:
+
+        config.settings.events[field].connect(callback)
     modifier = CustomFFlagModifier(config.settings, settings_file=config.file)
     original = tuple(sorted(modifier.runtime_flags().items()))
 
@@ -233,7 +236,7 @@ def test_config_manager_notifies_modifier_only_on_relevant_saved_changes(
 
         # A FastFlag setter wakes the proxy before writing to disk
         config.settings.custom_fflags_enabled = True
-        config.custom_fflags = {'FFlagExample': 'A'}
+        config.settings.custom_fflags = {'FFlagExample': 'A'}
         result = await asyncio.wait_for(task, timeout=0.2)
         assert result == ClientSettingsHoldOutcome.CHANGED
         assert received == [(True, {}), (True, {'FFlagExample': 'A'})]
@@ -241,18 +244,19 @@ def test_config_manager_notifies_modifier_only_on_relevant_saved_changes(
         saved = json.loads((folder / 'settings.json').read_text())
         assert not saved['custom_fflags_enabled']
         assert saved['custom_fflags'] == {}
-        assert config.has_pending_custom_fflag_save
+        assert config.file.has_pending_save
 
         # Explicit save flushes pending flags without an additional notification
-        config.save()
+        config.file.flush()
         assert len(received) == 2
-        assert not config.has_pending_custom_fflag_save
+        assert not config.file.has_pending_save
         persisted = json.loads((folder / 'settings.json').read_text())
         assert persisted['custom_fflags_enabled']
         assert persisted['custom_fflags'] == {'FFlagExample': 'A'}
-        config.unsubscribe_custom_fflag_changes(callback)
-        config.custom_fflags = {'FFlagExample': 'B'}
+        for field in CUSTOM_FFLAG_FIELDS:
+            config.settings.events[field].disconnect(callback)
+        config.settings.custom_fflags = {'FFlagExample': 'B'}
         assert len(received) == 2
-        config.flush_pending_custom_fflag_save()
+        config.file.flush()
 
     asyncio.run(run())

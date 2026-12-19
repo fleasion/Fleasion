@@ -22,7 +22,7 @@ from fleasion.app.dialogs.onboarding import (
     StartupOptions,
     prompt_first_time_setup,
 )
-from fleasion.config import manager
+from fleasion.config import app_config as app_config_module
 from fleasion.gui.glass.chrome import GlassTitleBar
 from fleasion.gui.theme import ThemeManager
 from fleasion.utils.integration import autostart, shortcuts
@@ -54,15 +54,15 @@ def app() -> Iterator[QApplication]:
 
 
 @pytest.fixture
-def config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> manager.ConfigManager:
-    monkeypatch.setattr(manager, 'CONFIG_FILE', tmp_path / 'settings.json')
-    monkeypatch.setattr(manager, 'CONFIGS_FOLDER', tmp_path / 'configs')
+def config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> app_config_module.AppConfig:
+    monkeypatch.setattr(app_config_module, 'CONFIG_FILE', tmp_path / 'settings.json')
+    monkeypatch.setattr(app_config_module, 'CONFIGS_FOLDER', tmp_path / 'configs')
     monkeypatch.setattr(desktop, 'linux_client_installations', lambda: ())
-    return manager.ConfigManager()
+    return app_config_module.load_app_config()
 
 
 def test_glass_from_first_paint_and_keyboard_navigation(
-    app: QApplication, config: manager.ConfigManager
+    app: QApplication, config: app_config_module.AppConfig
 ) -> None:
     ThemeManager.follow(config)
     dialog = FirstTimeSetupDialog(config)
@@ -94,7 +94,7 @@ def test_glass_from_first_paint_and_keyboard_navigation(
 
 
 def test_safety_requires_explicit_acknowledgment(
-    app: QApplication, config: manager.ConfigManager
+    app: QApplication, config: app_config_module.AppConfig
 ) -> None:
     dialog = FirstTimeSetupDialog(config)
     try:
@@ -137,7 +137,7 @@ def test_safety_requires_explicit_acknowledgment(
 
 
 def test_back_preserves_choices_and_allows_withdrawing_acknowledgment(
-    app: QApplication, config: manager.ConfigManager
+    app: QApplication, config: app_config_module.AppConfig
 ) -> None:
     dialog = FirstTimeSetupDialog(config)
     try:
@@ -164,7 +164,7 @@ def test_back_preserves_choices_and_allows_withdrawing_acknowledgment(
 
 
 def test_escape_steps_back_and_exits_only_from_the_first_page(
-    app: QApplication, config: manager.ConfigManager
+    app: QApplication, config: app_config_module.AppConfig
 ) -> None:
     dialog = FirstTimeSetupDialog(config)
     try:
@@ -187,7 +187,7 @@ def test_escape_steps_back_and_exits_only_from_the_first_page(
 
 
 def test_language_preview_mirrors_and_cancel_keeps_settings(
-    app: QApplication, config: manager.ConfigManager, monkeypatch: pytest.MonkeyPatch
+    app: QApplication, config: app_config_module.AppConfig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     config.settings.appearance_style = 'Fusion'
     ThemeManager.follow(config)
@@ -224,7 +224,7 @@ def test_language_preview_mirrors_and_cancel_keeps_settings(
 @pytest.mark.parametrize('preference', ['auto', 'rosemary'])
 def test_linux_first_client_choice_preselects_saved_preference(
     app: QApplication,
-    config: manager.ConfigManager,
+    config: app_config_module.AppConfig,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     preference: str,

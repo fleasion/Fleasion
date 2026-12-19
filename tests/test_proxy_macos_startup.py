@@ -184,7 +184,7 @@ def test_linux_proxy_constructor_recovers_stale_flatpak_env_override(
     recovered: list[bool] = []
 
     class CacheManagerStub:
-        def __init__(self, _config_manager: object) -> None:
+        def __init__(self, _app_config: object) -> None:
             pass
 
         def set_scraper(self, _scraper: object) -> None:
@@ -201,12 +201,12 @@ def test_linux_proxy_constructor_recovers_stale_flatpak_env_override(
     monkeypatch.setattr(proxy_master, 'CacheManager', CacheManagerStub)
     monkeypatch.setattr(proxy_master, 'CacheScraper', CacheScraperStub)
     monkeypatch.setattr(
-        proxy_master, 'UsernameSpoofer', _callback1(lambda _config_manager: object())
+        proxy_master, 'UsernameSpoofer', _callback1(lambda _app_config: object())
     )
     monkeypatch.setattr(
         proxy_master,
         'CustomFFlagModifier',
-        _callback1_kwargs(lambda _config_manager, **_kwargs: object()),
+        _callback1_kwargs(lambda _app_config, **_kwargs: object()),
     )
     monkeypatch.setattr(
         roblox_installs, 'selected_linux_client_installation', _callback0(lambda: None)

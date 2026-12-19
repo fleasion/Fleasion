@@ -27,7 +27,7 @@ if TYPE_CHECKING:
     from PySide6.QtGui import QKeyEvent
     from PySide6.QtWidgets import QApplication
 
-    from fleasion.config import ConfigManager
+    from fleasion.config.app_config import AppConfig
 
     from .page import SetupPage
     from .preferences import StartupOptions
@@ -77,7 +77,7 @@ class FirstTimeSetupDialog(QDialog):
     choices once the user finishes.
     """
 
-    def __init__(self, config: ConfigManager) -> None:
+    def __init__(self, config: AppConfig) -> None:
         super().__init__()
         glass.theme.prepare(self)
         self.setWindowTitle(APP_NAME)
@@ -233,7 +233,7 @@ class FirstTimeSetupDialog(QDialog):
         super().keyPressEvent(event)
 
 
-def prompt_first_time_setup(app: QApplication, config: ConfigManager) -> StartupOptions | None:
+def prompt_first_time_setup(app: QApplication, config: AppConfig) -> StartupOptions | None:
     """Run the setup dialog, saving its language and client only if the user finishes.
 
     Returns

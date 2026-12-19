@@ -14,7 +14,7 @@ from fleasion.appearance import (
 if TYPE_CHECKING:
     from PySide6.QtGui import QColor, QPalette
 
-    from fleasion.config.manager import ConfigManager
+    from fleasion.config.app_config import AppConfig
 
 
 @dataclass
@@ -34,7 +34,7 @@ class GlassSettings:
 
 
 class GlassState:
-    """Current settings plus the ConfigManager they are saved through."""
+    """Current settings plus the AppConfig they are saved through."""
 
     def __init__(self) -> None:
         self.settings = GlassSettings()
@@ -45,9 +45,9 @@ class GlassState:
         self.theme_accent: QColor | None = None
         self.dark = True
 
-        self._config: ConfigManager | None = None
+        self._config: AppConfig | None = None
 
-    def configure(self, config: ConfigManager) -> None:
+    def configure(self, config: AppConfig) -> None:
         self._config = config
         self.reload()
 

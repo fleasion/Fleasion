@@ -95,6 +95,8 @@ from PySide6.QtWidgets import (
 )
 lazy import requests
 
+from fleasion.config import fflags
+from fleasion.config.settings import ProfilePicture
 from fleasion.gui.page_margins import PageMargins
 from fleasion.localization import tr, tr_count, translation_values
 from fleasion.modifications.fflag_profiles import FastFlagProfileManager
@@ -179,7 +181,7 @@ if TYPE_CHECKING:
     from typing import ClassVar, TypeIs
 
     from fleasion.app.roblox_monitor import RobloxExitMonitor
-    from fleasion.config.manager import ConfigManager
+    from fleasion.config.app_config import AppConfig
     from fleasion.config.types import (
         FastFlagAction as _FastFlagAction,
         FastFlagActions as _FastFlagActions,
@@ -254,7 +256,7 @@ def _fastflag_actions(value: object) -> _FastFlagActions:
     return actions
 
 
-def _required_config(config: ConfigManager | None) -> ConfigManager:
+def _required_config(config: AppConfig | None) -> AppConfig:
     if config is None:
         msg = 'FastFlag configuration is unavailable'
         raise RuntimeError(msg)
@@ -1812,10 +1814,10 @@ class FFlagBrowserDialog(QDialog):
         self,
         parent: QWidget | None = None,
         *,
-        config_manager: ConfigManager | None = None,
+        app_config: AppConfig | None = None,
     ) -> None:
         super().__init__(parent)
-        self._config_manager = config_manager
+        self._app_config = app_config
         self.setWindowTitle(tr('ui.gui.modifications_tab.browse_roblox_fastflags'))
         self.setMinimumSize(820, 580)
         # ``None`` means no current PCDesktopClient value was retrieved
@@ -1863,8 +1865,8 @@ class FFlagBrowserDialog(QDialog):
         self._source_mode.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
         self._source_mode.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         if (
-            self._config_manager is not None
-            and self._config_manager.layout.fflag_browser_source == 'client'
+            self._app_config is not None
+            and self._app_config.layout.fflag_browser_source == 'client'
         ):
             self._source_mode.setCurrentIndex(1)
         self._fit_source_width()
@@ -2017,8 +2019,8 @@ class FFlagBrowserDialog(QDialog):
                     self._source_mode.setCurrentIndex(0)
                 self._choose_exe_button.setVisible(False)
                 local = False
-        if self._config_manager is not None:
-            self._config_manager.layout.fflag_browser_source = (
+        if self._app_config is not None:
+            self._app_config.layout.fflag_browser_source = (
                 'public' if self._source_mode.currentData() == 'public' else 'client'
             )
         self._table.setHorizontalHeaderLabels(
@@ -3384,13 +3386,13 @@ class CustomFFlagEditor(QWidget):
 
     def __init__(
         self,
-        config_manager: ConfigManager | None = None,
+        app_config: AppConfig | None = None,
         proxy_master: ProxyMaster | None = None,
         parent: QWidget | None = None,
         hotkey_controller: CustomFFlagHotkeyController | None = None,
     ) -> None:
         super().__init__(parent)
-        self._config = config_manager
+        self._config = app_config
         self._proxy_master = proxy_master
         self._windows_keybinds = sys.platform == 'win32'
         self._linux_keybinds = sys.platform.startswith('linux')
@@ -3403,7 +3405,7 @@ class CustomFFlagEditor(QWidget):
             self._hotkey_controller = hotkey_controller
             if self._hotkey_controller is None:
                 self._hotkey_controller = WindowsCustomFFlagHotkeyController(
-                    config_manager.settings if config_manager else None, proxy_master, self
+                    app_config.settings if app_config else None, proxy_master, self
                 )
                 self._owns_hotkey_controller = True
             self._hotkey_service = self._hotkey_controller.service
@@ -3412,7 +3414,7 @@ class CustomFFlagEditor(QWidget):
             self._hotkey_controller = hotkey_controller
             if self._hotkey_controller is None:
                 self._hotkey_controller = LinuxCustomFFlagHotkeyController(
-                    config_manager.settings if config_manager else None, proxy_master, self
+                    app_config.settings if app_config else None, proxy_master, self
                 )
                 self._owns_hotkey_controller = True
             self._hotkey_service = self._hotkey_controller.service
@@ -3443,7 +3445,7 @@ class CustomFFlagEditor(QWidget):
 
     def _maybe_scan_missing_client_cache(self) -> None:
         """Scan only when an orange custom name needs an uncached client inventory."""
-        flags = self._config.custom_fflags if self._config else {}
+        flags: Mapping[str, str] = self._config.settings.custom_fflags if self._config else {}
         if (
             not flags
             or self._known_flag_names is None
@@ -3774,7 +3776,7 @@ class CustomFFlagEditor(QWidget):
             log_buffer.log(
                 'FastFlags', f'Loaded {len(self._known_flag_names):,} cached names for warnings'
             )
-        flags = dict(self._config.custom_fflags) if self._config else {}
+        flags = dict(self._config.settings.custom_fflags) if self._config else {}
         if len(flags) > self._VIRTUAL_THRESHOLD:
             self._virtual_active = True
             self._virtual_flags = flags
@@ -3956,24 +3958,27 @@ class CustomFFlagEditor(QWidget):
             self._loading = was_loading
 
     def _disabled_flag_names(self) -> set[str]:
-        return set(self._config.custom_fflag_disabled) if self._config else set()
+        return set(self._config.settings.custom_fflag_disabled) if self._config else set()
 
     def _folders(self) -> dict[str, list[str]]:
         if self._config is None:
             return {}
-        return {folder: list(names) for folder, names in self._config.custom_fflag_folders.items()}
+        return {
+            folder: list(names)
+            for folder, names in self._config.settings.custom_fflag_folders.items()
+        }
 
     def _disabled_folder_names(self) -> set[str]:
-        return set(self._config.custom_fflag_disabled_folders) if self._config else set()
+        return set(self._config.settings.custom_fflag_disabled_folders) if self._config else set()
 
     def _folder_keybinds(self) -> _HotkeyBindings:
-        return dict(self._config.custom_fflag_folder_keybinds) if self._config else {}
+        return dict(self._config.settings.custom_fflag_folder_keybinds) if self._config else {}
 
     def _keybinds(self) -> _HotkeyBindings:
-        return dict(self._config.custom_fflag_keybinds) if self._config else {}
+        return dict(self._config.settings.custom_fflag_keybinds) if self._config else {}
 
     def _custom_actions(self) -> _FastFlagActions:
-        return _fastflag_actions(self._config.custom_fflag_actions) if self._config else {}
+        return _fastflag_actions(self._config.settings.custom_fflag_actions) if self._config else {}
 
     @staticmethod
     def _keybind_text(binding: _HotkeyBinding | None) -> str:
@@ -3998,9 +4003,9 @@ class CustomFFlagEditor(QWidget):
             virtual_disabled = sorted(self._virtual_model.disabled_flags)
             virtual_disabled_folders = sorted(self._virtual_model.disabled_folders)
             if virtual_disabled != sorted(self._disabled_flag_names()):
-                self._config.custom_fflag_disabled = virtual_disabled
+                self._config.settings.custom_fflag_disabled = virtual_disabled
             if virtual_disabled_folders != sorted(self._disabled_folder_names()):
-                self._config.custom_fflag_disabled_folders = virtual_disabled_folders
+                self._config.settings.custom_fflag_disabled_folders = virtual_disabled_folders
             self._update_status()
             return
         disabled: set[str] = set()
@@ -4016,9 +4021,9 @@ class CustomFFlagEditor(QWidget):
         disabled_names = sorted(disabled)
         disabled_folder_names = sorted(disabled_folders)
         if disabled_names != sorted(self._disabled_flag_names()):
-            self._config.custom_fflag_disabled = disabled_names
+            self._config.settings.custom_fflag_disabled = disabled_names
         if disabled_folder_names != sorted(self._disabled_folder_names()):
-            self._config.custom_fflag_disabled_folders = disabled_folder_names
+            self._config.settings.custom_fflag_disabled_folders = disabled_folder_names
         # Status toggles do not change interception routes or hotkey bindings.
         # Runtime flag reads pick up the saved state directly.
         self._update_status()
@@ -4032,26 +4037,26 @@ class CustomFFlagEditor(QWidget):
             for folder, members in current_folders.items()
         }
         if folders != current_folders:
-            self._config.custom_fflag_folders = folders
+            self._config.settings.custom_fflag_folders = folders
         folder_names = set(folders)
         disabled = sorted(self._disabled_flag_names() & names)
         current_disabled = sorted(self._disabled_flag_names())
         if disabled != current_disabled:
-            self._config.custom_fflag_disabled = disabled
+            self._config.settings.custom_fflag_disabled = disabled
         disabled_folders = sorted(self._disabled_folder_names() & folder_names)
         current_disabled_folders = sorted(self._disabled_folder_names())
         if disabled_folders != current_disabled_folders:
-            self._config.custom_fflag_disabled_folders = disabled_folders
+            self._config.settings.custom_fflag_disabled_folders = disabled_folders
         if not self._hotkeys_supported:
             return
         bindings = {name: spec for name, spec in self._keybinds().items() if name in names}
         if bindings != self._keybinds():
-            self._config.custom_fflag_keybinds = bindings
+            self._config.settings.custom_fflag_keybinds = bindings
         folder_bindings = {
             name: spec for name, spec in self._folder_keybinds().items() if name in folder_names
         }
         if folder_bindings != self._folder_keybinds():
-            self._config.custom_fflag_folder_keybinds = folder_bindings
+            self._config.settings.custom_fflag_folder_keybinds = folder_bindings
         if sync_hotkeys:
             self._sync_hotkeys()
 
@@ -4167,16 +4172,16 @@ class CustomFFlagEditor(QWidget):
         if binding is None:
             bindings.pop(name, None)
             if is_folder:
-                config.custom_fflag_folder_keybinds = bindings
+                config.settings.custom_fflag_folder_keybinds = bindings
             else:
-                config.custom_fflag_keybinds = bindings
+                config.settings.custom_fflag_keybinds = bindings
             self._load_flags()
             return
         bindings[name] = binding
         if is_folder:
-            config.custom_fflag_folder_keybinds = bindings
+            config.settings.custom_fflag_folder_keybinds = bindings
         else:
-            config.custom_fflag_keybinds = bindings
+            config.settings.custom_fflag_keybinds = bindings
         self._load_flags()
 
     def _toggle_flag_from_hotkey(self, name: str) -> None:
@@ -4220,7 +4225,7 @@ class CustomFFlagEditor(QWidget):
                     members[index] = name
                     changed_folders = True
         if changed_folders:
-            self._config.custom_fflag_folders = folders
+            self._config.settings.custom_fflag_folders = folders
         self._save_table()
 
     def _on_virtual_status_changed(self, _kind: str, _name: str, _enabled: bool) -> None:
@@ -4286,7 +4291,7 @@ class CustomFFlagEditor(QWidget):
         if self._loading or self._config is None:
             return
         flags = self._flags_from_table()
-        self._config.custom_fflags = flags
+        self._config.settings.custom_fflags = flags
         self._prune_hotkey_settings(set(flags))
         self._update_status()
         self._maybe_scan_missing_client_cache()
@@ -4407,7 +4412,7 @@ class CustomFFlagEditor(QWidget):
         self._reload_known_flag_names()
 
     def _browse_fflags(self) -> None:
-        dialog = FFlagBrowserDialog(self, config_manager=self._config)
+        dialog = FFlagBrowserDialog(self, app_config=self._config)
         dialog.flags_loaded.connect(self._on_browser_inventory_loaded)
         self._reload_known_flag_names()
         result = dialog.exec()
@@ -4421,7 +4426,7 @@ class CustomFFlagEditor(QWidget):
     def _set_flags(self, flags: dict[str, str]) -> None:
         if self._config is None:
             return
-        self._config.custom_fflags = flags
+        self._config.settings.custom_fflags = flags
         self._prune_hotkey_settings(set(flags), sync_hotkeys=False)
         # Flag values are consumed directly from settings; only the master
         # enable toggle changes the interception route set.
@@ -4510,7 +4515,7 @@ class CustomFFlagEditor(QWidget):
         )
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
-        self._config.custom_fflag_actions = dialog.action_definitions
+        self._config.settings.custom_fflag_actions = fflags.fflag_actions(dialog.action_definitions)
         self._sync_hotkeys()
 
     def _ordered_flag_rows(self, flags: dict[str, str]) -> list[tuple[str, str]]:
@@ -4610,7 +4615,7 @@ class CustomFFlagEditor(QWidget):
                 for members in folders.values():
                     with contextlib.suppress(ValueError):
                         members.remove(name)
-        self._config.custom_fflag_folders = folders
+        self._config.settings.custom_fflag_folders = folders
         self._set_flags(flags)
 
     def _selected_flag_names(self) -> list[str]:
@@ -4654,7 +4659,7 @@ class CustomFFlagEditor(QWidget):
         for members in folders.values():
             members[:] = [member for member in members if member not in selected]
         folders[name] = selected
-        self._config.custom_fflag_folders = folders
+        self._config.settings.custom_fflag_folders = folders
         self._load_flags()
 
     def _move_selected_to_folder(self) -> None:
@@ -4682,7 +4687,7 @@ class CustomFFlagEditor(QWidget):
         for members in folders.values():
             members[:] = [member for member in members if member not in selected]
         folders[str(folder)] = sorted({*folders[str(folder)], *selected}, key=str.casefold)
-        self._config.custom_fflag_folders = folders
+        self._config.settings.custom_fflag_folders = folders
         self._load_flags()
 
     def _remove_selected_from_folders(self) -> None:
@@ -4694,7 +4699,7 @@ class CustomFFlagEditor(QWidget):
         folders = self._folders()
         for members in folders.values():
             members[:] = [member for member in members if member not in selected]
-        self._config.custom_fflag_folders = folders
+        self._config.settings.custom_fflag_folders = folders
         self._load_flags()
 
     def _clear_all_flags(self) -> None:
@@ -4752,7 +4757,7 @@ class FFlagSection(QWidget):
         manager: ModificationManager,
         *,
         roblox_monitor: RobloxExitMonitor | None = None,
-        config_manager: ConfigManager | None = None,
+        app_config: AppConfig | None = None,
         proxy_master: ProxyMaster | None = None,
         hotkey_controller: CustomFFlagHotkeyController | None = None,
         parent: QWidget | None = None,
@@ -4760,7 +4765,7 @@ class FFlagSection(QWidget):
         super().__init__(parent)
         self._manager = manager
         self._roblox_monitor = roblox_monitor
-        self._config_manager = config_manager
+        self._app_config = app_config
         self._proxy_master = proxy_master
         self._hotkey_controller = hotkey_controller
 
@@ -4954,7 +4959,7 @@ class FFlagSection(QWidget):
         layout.addLayout(btn_row)
 
         self._custom_fflag_editor = CustomFFlagEditor(
-            self._config_manager,
+            self._app_config,
             self._proxy_master,
             self,
             hotkey_controller=self._hotkey_controller,
@@ -5192,7 +5197,7 @@ class ModificationsTab(QWidget):
         self,
         mod_manager: ModificationManager,
         roblox_monitor: RobloxExitMonitor | None = None,
-        config_manager: ConfigManager | None = None,
+        app_config: AppConfig | None = None,
         proxy_master: ProxyMaster | None = None,
         hotkey_controller: CustomFFlagHotkeyController | None = None,
         parent: QWidget | None = None,
@@ -5202,7 +5207,7 @@ class ModificationsTab(QWidget):
         super().__init__(parent)
         self._manager = mod_manager
         self._roblox_monitor = roblox_monitor
-        self._config_manager = config_manager
+        self._app_config = app_config
         self._proxy_master = proxy_master
         self._hotkey_controller = hotkey_controller
         self._row_widgets: dict[str, ModRowWidget] = {}  # target_path -> widget
@@ -5298,7 +5303,7 @@ class ModificationsTab(QWidget):
         self._fflag_widget = FFlagSection(
             self._manager,
             roblox_monitor=self._roblox_monitor,
-            config_manager=self._config_manager,
+            app_config=self._app_config,
             proxy_master=self._proxy_master,
             hotkey_controller=self._hotkey_controller,
         )
@@ -5622,8 +5627,10 @@ class ModificationsTab(QWidget):
         return wrapper
 
     def _load_pfp_rows(self) -> None:
-        entries = (
-            self._config_manager.profile_picture_entries if self._config_manager is not None else []
+        entries: list[JsonObject] = (
+            [entry.model_dump() for entry in self._app_config.settings.profile_picture_entries]
+            if self._app_config is not None
+            else []
         )
         self._pfp_loading = True
         try:
@@ -6121,8 +6128,10 @@ class ModificationsTab(QWidget):
         if self._pfp_loading:
             return
         entries = self._pfp_rows_to_entries()
-        if self._config_manager is not None:
-            self._config_manager.profile_picture_entries = cast('list[JsonObject]', entries)
+        if self._app_config is not None:
+            self._app_config.settings.profile_picture_entries = [
+                ProfilePicture.model_validate(entry) for entry in entries
+            ]
         self._push_pfp_entries(entries)
 
     def _push_pfp_entries(self, entries: Sequence[Mapping[str, object]]) -> None:

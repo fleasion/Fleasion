@@ -9,7 +9,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 from PySide6.QtCore import QFileSystemWatcher, QTimer
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from fleasion.config import ConfigFolderWatcher, manager as manager_module
+from fleasion.config import ConfigFolderWatcher, app_config as manager_module
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -17,10 +17,8 @@ if TYPE_CHECKING:
     import pytest
 
 
-class _TestConfigManager(manager_module.ConfigManager):
-    @property
-    def replacements_cache_populated(self) -> bool:
-        return self.profiles._compiled is not None  # pyright: ignore[reportPrivateUsage]
+def _maps_cached(config: manager_module.AppConfig) -> bool:
+    return config.profiles._compiled is not None  # pyright: ignore[reportPrivateUsage]
 
 
 class _TestConfigFolderWatcher(ConfigFolderWatcher):
@@ -73,12 +71,12 @@ def _qapp() -> QApplication:
     return app
 
 
-def _manager(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[_TestConfigManager, Path]:
+def _manager(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[manager_module.AppConfig, Path]:
     config_dir = tmp_path / 'Fleasion'
     configs_dir = config_dir / 'configs'
     monkeypatch.setattr(manager_module, 'CONFIG_FILE', config_dir / 'settings.json')
     monkeypatch.setattr(manager_module, 'CONFIGS_FOLDER', configs_dir)
-    return _TestConfigManager(), configs_dir
+    return manager_module.load_app_config(), configs_dir
 
 
 def _patch_message_box(monkeypatch: pytest.MonkeyPatch, messages: list[str]) -> None:
@@ -122,7 +120,7 @@ def test_new_valid_files_are_renamed_and_external_configs_are_visible(
 
         assert not source.exists()
         assert (configs_dir / 'Imported profile.json').exists()
-        assert 'Imported profile' in manager.config_names
+        assert 'Imported profile' in manager.profiles.names()
         assert changed == [True]
     finally:
         watcher.stop()
@@ -184,7 +182,7 @@ def test_editor_atomic_save_artifacts_are_not_imported(
         assert temporary.exists()
         assert hidden_config.exists()
         assert hidden_non_json.exists()
-        assert '.manually-created' in manager.config_names
+        assert '.manually-created' in manager.profiles.names()
         assert changed == [True]
         assert not watcher.pending_names
         assert not watcher.warning_names
@@ -239,8 +237,8 @@ def test_asset_directory_change_invalidates_replacements_cache(
     manager, configs_dir = _manager(tmp_path, monkeypatch)
     asset_dir = configs_dir / 'StickObj'
     asset_dir.mkdir()
-    manager.enabled_configs = ['Default']
-    manager.replacement_rules = [
+    manager.profiles.enabled = ['Default']
+    manager.profiles.set_rules(manager.profiles.shown, [
         {
             'name': 'Sticks',
             'enabled': True,
@@ -248,15 +246,15 @@ def test_asset_directory_change_invalidates_replacements_cache(
             'mode': 'local',
             'local_path': '/StickObj/stick.obj',
         }
-    ]
-    manager.get_all_replacements()
-    assert manager.replacements_cache_populated
+    ])
+    manager.profiles.maps()[0]
+    assert _maps_cached(manager)
 
     watcher = _TestConfigFolderWatcher(manager.profiles, folder=configs_dir)
     try:
         watcher.directory_changed(str(asset_dir))
 
-        assert not manager.replacements_cache_populated
+        assert not _maps_cached(manager)
     finally:
         watcher.stop()
     assert app is not None
@@ -285,9 +283,9 @@ def test_watcher_registration_failure_uses_cache_invalidation_fallback(
 ) -> None:
     app = _qapp()
     manager, configs_dir = _manager(tmp_path, monkeypatch)
-    manager.enabled_configs = ['Default']
-    manager.get_all_replacements()
-    assert manager.replacements_cache_populated
+    manager.profiles.enabled = ['Default']
+    manager.profiles.maps()[0]
+    assert _maps_cached(manager)
 
     registration_fails = True
     original_add_paths = QFileSystemWatcher.addPaths
@@ -305,7 +303,7 @@ def test_watcher_registration_failure_uses_cache_invalidation_fallback(
 
         watcher.retry_incomplete_watches()
 
-        assert not manager.replacements_cache_populated
+        assert not _maps_cached(manager)
         assert watcher.watch_retry_timer.isActive()
 
         registration_fails = False

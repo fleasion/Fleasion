@@ -62,7 +62,7 @@ lazy from . import json_viewer
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from fleasion.config.manager import ConfigManager
+    from fleasion.config.app_config import AppConfig
 
 
 type ImportValue = int | str
@@ -85,8 +85,8 @@ def _preserve_int_source(value: object) -> str | int | float:
     return value
 
 
-def _parent_config_manager(parent: object) -> ConfigManager | None:
-    return getattr(parent, 'config_manager', None)
+def _parent_config_manager(parent: object) -> AppConfig | None:
+    return getattr(parent, 'app_config', None)
 
 
 def _append_replace_ids(parent: object, ids: list[ImportValue]) -> None:
@@ -1334,14 +1334,14 @@ class PreJsonsDialog(QDialog):
         def on_repl(val: ImportValue) -> None:
             _set_replacement_value(parent, val)
 
-        config_manager = _parent_config_manager(parent)
+        app_config = _parent_config_manager(parent)
         viewer = json_viewer.JsonTreeViewer(
             None,
             data,
             filename,
             on_import_ids=on_ids,
             on_import_replacement=on_repl,
-            config_manager=config_manager,
+            app_config=app_config,
         )
         viewer.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         viewer.destroyed.connect(self._on_viewer_destroyed)

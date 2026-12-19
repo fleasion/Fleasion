@@ -13,7 +13,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 from PySide6.QtWidgets import QApplication
 
-from fleasion.config import manager
+from fleasion.config import app_config as app_config_module
 from fleasion.gui import conflicts
 from fleasion.proxy.addons.texture_stripper import TextureStripper
 from fleasion.proxy.replacement_index import ReplacementIndex
@@ -24,10 +24,10 @@ if TYPE_CHECKING:
 
 
 @pytest.fixture
-def config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> manager.ConfigManager:
-    monkeypatch.setattr(manager, 'CONFIG_FILE', tmp_path / 'settings.json')
-    monkeypatch.setattr(manager, 'CONFIGS_FOLDER', tmp_path / 'configs')
-    return manager.ConfigManager()
+def config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> app_config_module.AppConfig:
+    monkeypatch.setattr(app_config_module, 'CONFIG_FILE', tmp_path / 'settings.json')
+    monkeypatch.setattr(app_config_module, 'CONFIGS_FOLDER', tmp_path / 'configs')
+    return app_config_module.load_app_config()
 
 
 @pytest.fixture
@@ -36,8 +36,8 @@ def app() -> QApplication:
     return instance if isinstance(instance, QApplication) else QApplication([])
 
 
-def _enable(config: manager.ConfigManager, name: str, key: str, *, mode: str = 'id') -> None:
-    assert config.create_config(name)
+def _enable(config: app_config_module.AppConfig, name: str, key: str, *, mode: str = 'id') -> None:
+    assert config.profiles.create(name)
     rule: dict[str, JsonValue] = {'replace_ids': [key], 'mode': mode}
     if mode == 'id':
         rule['with_id'] = 20001
@@ -45,8 +45,8 @@ def _enable(config: manager.ConfigManager, name: str, key: str, *, mode: str = '
         rule['local_path'] = '/tmp/animation.rbxm'
     elif mode == 'cdn':
         rule['cdn_url'] = 'https://example.invalid/animation'
-    config.set_replacement_rules(name, [rule])
-    config.set_config_enabled(name, True)
+    config.profiles.set_rules(name, [rule])
+    config.profiles.set_enabled(name, True)
 
 
 def _process(
@@ -64,12 +64,12 @@ def _process(
 
 @pytest.mark.parametrize('mode', ['id', 'cdn', 'local'])
 def test_virtual_animation_config_has_no_effective_proxy_route(
-    config: manager.ConfigManager, mode: str
+    config: app_config_module.AppConfig, mode: str
 ) -> None:
     _enable(config, 'r6', 'R6Animation', mode=mode)
     _enable(config, 'r15', 'R15Animation', mode=mode)
     assert conflicts.find_conflicts(config.profiles) == []
-    replacements = config.get_all_replacements()
+    replacements = config.profiles.maps()[0]
     assert 'R6Animation' in replacements[{'id': 0, 'cdn': 2, 'local': 3}[mode]]
     stripper = TextureStripper(ReplacementIndex(config.profiles))
     result = _process(
@@ -98,12 +98,12 @@ def test_virtual_animation_rig_scopes_are_disjoint_even_if_routing_is_added() ->
 
 @pytest.mark.parametrize('key', ['TexturePack:00', '01001:0', '1001:00'])
 def test_exact_inert_texturepack_keys_are_not_reported_as_conflicts(
-    config: manager.ConfigManager, monkeypatch: pytest.MonkeyPatch, key: str
+    config: app_config_module.AppConfig, monkeypatch: pytest.MonkeyPatch, key: str
 ) -> None:
     _enable(config, 'a', key)
     _enable(config, 'b', key)
     assert conflicts.find_conflicts(config.profiles) == []
-    assert key in config.get_all_replacements()[0]
+    assert key in config.profiles.maps()[0][0]
     stripper = TextureStripper(ReplacementIndex(config.profiles))
 
     def generated_slot_map(
@@ -116,14 +116,14 @@ def test_exact_inert_texturepack_keys_are_not_reported_as_conflicts(
     result = _process(
         stripper,
         {'assetId': 1001, 'assetType': 'TexturePack', 'assetTypeId': 63, 'requestId': 'a'},
-        config.get_all_replacements(),
+        config.profiles.maps()[0],
         batch=f'slot-{key}',
     )
     assert result['assetId'] == 1001
 
 
 def test_canonical_texturepack_key_still_matches_and_reports_exact_conflict(
-    config: manager.ConfigManager, monkeypatch: pytest.MonkeyPatch
+    config: app_config_module.AppConfig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _enable(config, 'a', 'TexturePack:0')
     _enable(config, 'b', 'TexturePack:0')
@@ -142,7 +142,7 @@ def test_canonical_texturepack_key_still_matches_and_reports_exact_conflict(
     result = _process(
         stripper,
         {'assetId': 1001, 'assetType': 'TexturePack', 'assetTypeId': 63, 'requestId': 'a'},
-        config.get_all_replacements(),
+        config.profiles.maps()[0],
         batch='canonical-slot',
     )
     assert result['assetId'] == 20001

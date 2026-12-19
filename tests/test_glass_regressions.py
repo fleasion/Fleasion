@@ -13,7 +13,7 @@ from PySide6.QtCore import QCoreApplication, QEvent, Qt
 from PySide6.QtWidgets import QApplication, QDialog, QTreeWidget, QVBoxLayout, QWidget
 from shiboken6 import isValid
 
-from fleasion.config import manager
+from fleasion.config import app_config as app_config_module
 from fleasion.gui import glass
 from fleasion.gui.command_palette import CommandPalette
 from fleasion.gui.conflicts import Claim, Conflict, ConflictBadge, ConflictsDialog, find_conflicts
@@ -31,10 +31,10 @@ if TYPE_CHECKING:
 
 
 @pytest.fixture
-def config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> manager.ConfigManager:
-    monkeypatch.setattr(manager, 'CONFIG_FILE', tmp_path / 'settings.json')
-    monkeypatch.setattr(manager, 'CONFIGS_FOLDER', tmp_path / 'configs')
-    return manager.ConfigManager()
+def config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> app_config_module.AppConfig:
+    monkeypatch.setattr(app_config_module, 'CONFIG_FILE', tmp_path / 'settings.json')
+    monkeypatch.setattr(app_config_module, 'CONFIGS_FOLDER', tmp_path / 'configs')
+    return app_config_module.load_app_config()
 
 
 @pytest.fixture
@@ -50,13 +50,13 @@ def app(monkeypatch: pytest.MonkeyPatch) -> Iterator[QApplication]:
     application.processEvents()
 
 
-def _enable(config: manager.ConfigManager, name: str, rules: list[JsonObject]) -> None:
-    assert config.create_config(name)
-    config.set_replacement_rules(name, list(rules))
-    config.set_config_enabled(name, True)
+def _enable(config: app_config_module.AppConfig, name: str, rules: list[JsonObject]) -> None:
+    assert config.profiles.create(name)
+    config.profiles.set_rules(name, list(rules))
+    config.profiles.set_enabled(name, True)
 
 
-def test_conflict_retains_higher_priority_rule(config: manager.ConfigManager) -> None:
+def test_conflict_retains_higher_priority_rule(config: app_config_module.AppConfig) -> None:
     _enable(
         config,
         'a',
@@ -72,7 +72,7 @@ def test_conflict_retains_higher_priority_rule(config: manager.ConfigManager) ->
             {'mode': 'cdn', 'replace_ids': [1001], 'cdn_url': 'https://example.invalid/b'},
         ],
     )
-    assert 1001 in config.get_all_replacements()[3]
+    assert 1001 in config.profiles.maps()[0][3]
     (conflict,) = find_conflicts(config.profiles)
     assert conflict.winner.config == 'a'
     assert conflict.winner.rule == 'local'
@@ -81,23 +81,23 @@ def test_conflict_retains_higher_priority_rule(config: manager.ConfigManager) ->
 
 @pytest.mark.parametrize('first,second', [('01001', 1001), ('Mesh', 'mesh')])
 def test_asset_aliases_are_normalized(
-    config: manager.ConfigManager,
+    config: app_config_module.AppConfig,
     first: str,
     second: str | int,
 ) -> None:
     _enable(config, 'a', [{'replace_ids': [first], 'with_id': 2001}])
     _enable(config, 'b', [{'replace_ids': [second], 'with_id': 2002}])
-    assert len(config.get_all_replacements()[0]) == 1
+    assert len(config.profiles.maps()[0][0]) == 1
     (conflict,) = find_conflicts(config.profiles)
     assert conflict.winner.config == 'b'
 
 
 def test_invalid_id_list_does_not_crash_badge(
     app: QApplication,
-    config: manager.ConfigManager,
+    config: app_config_module.AppConfig,
 ) -> None:
     _enable(config, 'a', [{'replace_ids': 1001, 'with_id': 2001}])
-    assert config.get_all_replacements() == ({}, set(), {}, {})
+    assert config.profiles.maps()[0] == ({}, set(), {}, {})
     badge = ConflictBadge(config.profiles)
     assert badge.conflicts == []
     badge.deleteLater()
@@ -113,7 +113,7 @@ def test_invalid_id_list_does_not_crash_badge(
     ],
 )
 def test_ignored_rules_do_not_create_conflicts(
-    config: manager.ConfigManager,
+    config: app_config_module.AppConfig,
     rule: JsonObject,
 ) -> None:
     _enable(config, 'a', [rule])
@@ -188,7 +188,7 @@ def test_only_frameless_windows_get_an_alpha_surface(app: QApplication, frameles
 
 def test_settings_tab_follows_style_setting(
     app: QApplication,
-    config: manager.ConfigManager,
+    config: app_config_module.AppConfig,
 ) -> None:
     config.settings.appearance_style = 'Fusion'
     tab = SettingsTab(config)

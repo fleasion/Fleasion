@@ -121,7 +121,7 @@ if TYPE_CHECKING:
 
     from fleasion.app.roblox_monitor import RobloxExitMonitor
     from fleasion.app.tray import SystemTray
-    from fleasion.config.manager import ConfigManager
+    from fleasion.config.app_config import AppConfig
     from fleasion.config.types import (
         GroupRule as _GroupRule,
         ProfileRule as _ProfileRule,
@@ -795,7 +795,7 @@ class ReplacerConfigWindow(QDialog):
 
     def __init__(  # ruff: ignore[too-many-positional-arguments]
         self,
-        config_manager: ConfigManager,
+        app_config: AppConfig,
         proxy_master: ProxyMaster | None = None,
         mod_manager: ModificationManager | None = None,
         roblox_monitor: RobloxExitMonitor | None = None,
@@ -808,8 +808,8 @@ class ReplacerConfigWindow(QDialog):
         # A dialog only for Qt's convenience; no button is the default Enter presses
         mark_main_window(self)
 
-        self.config_manager = config_manager
-        self.profiles = config_manager.profiles
+        self.app_config = app_config
+        self.profiles = app_config.profiles
         self._replacer_column_widths = self._load_replacer_column_widths()
         self.proxy_master = proxy_master
         self._mod_manager = mod_manager
@@ -862,7 +862,7 @@ class ReplacerConfigWindow(QDialog):
             | Qt.WindowType.WindowCloseButtonHint
         )
         # Apply always on top if enabled
-        if self.config_manager.settings.always_on_top:
+        if self.app_config.settings.always_on_top:
             flags |= Qt.WindowType.WindowStaysOnTopHint
         self.setWindowFlags(flags)
         glass.theme.prepare(self)
@@ -871,7 +871,7 @@ class ReplacerConfigWindow(QDialog):
         self._refresh_tree()
 
         # Restore geometry
-        geometry_hex = self.config_manager.layout.window_geometry
+        geometry_hex = self.app_config.layout.window_geometry
         if geometry_hex:
             self.restoreGeometry(QByteArray.fromHex(geometry_hex.encode('utf-8')))
 
@@ -902,13 +902,13 @@ class ReplacerConfigWindow(QDialog):
         self._preload.cancel()
         if self._cache_viewer_tab is not None:
             self._cache_viewer_tab.shutdown()
-        self.config_manager.layout.window_geometry = bytes(
-            self.saveGeometry().toHex().data()
-        ).decode('utf-8')
+        self.app_config.layout.window_geometry = bytes(self.saveGeometry().toHex().data()).decode(
+            'utf-8'
+        )
         self._unregister_module_interceptors()
         if (
             self._system_tray is not None
-            and self._system_tray.config_manager.settings.close_to_tray
+            and self._system_tray.app_config.settings.close_to_tray
             and not self._system_tray.exiting
         ):
             with _BestEffortExceptionGuard():
@@ -978,7 +978,7 @@ class ReplacerConfigWindow(QDialog):
         main_layout.addWidget(self.tab_widget)
 
         self.setLayout(main_layout)
-        self.set_proxy_features_enabled(self.config_manager.settings.proxy_features_enabled)
+        self.set_proxy_features_enabled(self.app_config.settings.proxy_features_enabled)
 
         # Setup keyboard shortcuts
         undo_shortcut = QShortcut(QKeySequence('Ctrl+Z'), self)
@@ -994,7 +994,7 @@ class ReplacerConfigWindow(QDialog):
         escape_shortcut.activated.connect(self.close)
 
         self._command_palette = command_palette.install(self, self._palette_commands)
-        glass.theme.configure(self.config_manager)
+        glass.theme.configure(self.app_config)
         glass.theme.attach(self)
         self._popup_theme_style = glass.theme.active
         ThemeManager.events().changed.connect(self._reset_popup_widgets_after_style_change)
@@ -1048,7 +1048,7 @@ class ReplacerConfigWindow(QDialog):
         layout.addWidget(widget)
         self.tab_widget.setTabEnabled(self._tab_indices[name], enabled)
         glass.chrome.sync_dashboard_tabs(self)
-        self.set_proxy_features_enabled(self.config_manager.settings.proxy_features_enabled)
+        self.set_proxy_features_enabled(self.app_config.settings.proxy_features_enabled)
         if name == 'settings' and self._pending_open_settings_tab:
             self.open_settings_tab()
 
@@ -1063,11 +1063,11 @@ class ReplacerConfigWindow(QDialog):
             self._pending_open_settings_tab = False
 
     def _preload_tabs(self) -> Generator[None]:
-        config = self.config_manager
+        config = self.app_config
         # The account selector feeds the joiner, so construct it first
         rando_tab = RandoStuffTab(
             parent=self._tab_pages['miscellaneous'],
-            config_manager=config,
+            app_config=config,
             proxy_master=self.proxy_master,
             defer_setup=True,
         )
@@ -1123,7 +1123,7 @@ class ReplacerConfigWindow(QDialog):
             tab = ModificationsTab(
                 self._mod_manager,
                 self.roblox_monitor,
-                config_manager=config,
+                app_config=config,
                 proxy_master=self.proxy_master,
                 hotkey_controller=self._hotkey_controller,
                 parent=self._tab_pages['modifications'],
@@ -1142,7 +1142,7 @@ class ReplacerConfigWindow(QDialog):
 
     def _palette_commands(self) -> list[Command]:
         """Everything the Ctrl+K palette can do from the dashboard."""
-        config = self.config_manager
+        config = self.app_config
         go_to = tr('ui.gui.command_palette.kind_go_to')
         commands = [
             Command(
@@ -1215,8 +1215,8 @@ class ReplacerConfigWindow(QDialog):
 
     def _env_proxy_effective_enabled(self) -> bool:
         return bool(
-            self.config_manager.settings.proxy_features_enabled
-            and self.config_manager.settings.proxy_mode is ProxyMode.ENV
+            self.app_config.settings.proxy_features_enabled
+            and self.app_config.settings.proxy_mode is ProxyMode.ENV
         )
 
     def refresh_env_proxy_gate(self) -> None:
@@ -1294,15 +1294,15 @@ class ReplacerConfigWindow(QDialog):
             self.proxy_master.cache_manager,
             self.proxy_master.cache_scraper,
             self._tab_pages['scraper'],
-            self.config_manager.settings,
-            layout=self.config_manager.layout,
+            self.app_config.settings,
+            layout=self.app_config.layout,
             defer_setup=True,
         )
         # Store direct reference so Send-to-Replacer can find the entry fields
         # regardless of how Qt re-parents the widget when added to QTabWidget.
         tab.replacer_window = self
 
-        settings = self.config_manager.settings
+        settings = self.app_config.settings
         follow(tab, settings, 'show_names', lambda: tab.set_show_names(settings.show_names))
         follow(
             tab,
@@ -1438,7 +1438,7 @@ class ReplacerConfigWindow(QDialog):
         parent_layout.addWidget(self.tree)
 
     def _load_replacer_column_widths(self) -> dict[str, int]:
-        saved = self.config_manager.column_widths('replacer')
+        saved = self.app_config.layout.column_widths('replacer')
         return {key: saved[key] for key in _REPLACER_COLUMN_KEYS[:-1] if key in saved}
 
     def _on_replacer_column_resized(self, index: int, _old_size: int, new_size: int) -> None:
@@ -1450,7 +1450,7 @@ class ReplacerConfigWindow(QDialog):
         if self._replacer_column_widths.get(key) == new_size:
             return
         self._replacer_column_widths[key] = new_size
-        self.config_manager.set_column_widths('replacer', self._replacer_column_widths)
+        self.app_config.layout.set_column_widths('replacer', self._replacer_column_widths)
 
     def _create_edit_section(self, parent_layout: QVBoxLayout) -> None:
         """Create the add/edit profile section."""
@@ -1554,7 +1554,7 @@ class ReplacerConfigWindow(QDialog):
         if sys.platform == 'darwin' and macos_rosemary_gate.MACOS_ROSEMARY_AVAILABLE:
             self._macos_rosemary_launch = ManagedRobloxLaunch(
                 self,
-                self.config_manager,
+                self.app_config,
                 self.proxy_master,
                 framerate_cap=(
                     self._mod_manager.managed_framerate_cap
@@ -1567,7 +1567,7 @@ class ReplacerConfigWindow(QDialog):
             launch_btn.clicked.connect(self._macos_rosemary_launch.launch)
             footer_layout.addWidget(launch_btn)
 
-        self._conflict_badge = ConflictBadge(self.config_manager.profiles)
+        self._conflict_badge = ConflictBadge(self.app_config.profiles)
         footer_layout.addWidget(self._conflict_badge)
 
         help_btn = QPushButton(tr('ui.gui.replacer_config.text_2'))
@@ -1590,7 +1590,7 @@ class ReplacerConfigWindow(QDialog):
         parent_layout.addWidget(footer_widget)
 
     def _open_configs_folder(self) -> None:
-        """Open the same config folder used by this window's ConfigManager."""
+        """Open the same config folder used by this window's AppConfig."""
         configs_folder = self.profiles.folder
         self._configs_path_label.set_full_text(
             tr('ui.gui.replacer_config.configs_value', value0=configs_folder)
@@ -2106,7 +2106,7 @@ class ReplacerConfigWindow(QDialog):
         is not enabled in the Enabled: menu.
         """
         # Guard if UI not yet created
-        if not hasattr(self, 'config_menu_btn') or not hasattr(self, 'config_manager'):
+        if not hasattr(self, 'config_menu_btn') or not hasattr(self, 'app_config'):
             return
 
         name = self.profiles.shown

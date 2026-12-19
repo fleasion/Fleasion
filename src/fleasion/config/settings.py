@@ -438,6 +438,15 @@ class AppState(Section):
     time_wasted_seconds: Count = 0
 
 
+CUSTOM_FFLAG_FIELDS: Final = (
+    'custom_fflags_enabled',
+    'custom_fflags',
+    'custom_fflag_disabled',
+    'custom_fflag_folders',
+    'custom_fflag_disabled_folders',
+)
+"""The settings that decide which FastFlags Roblox is sent."""
+
 SECTIONS: Final = (Settings, Layout, AppState)
 """Every section stored in the settings file."""
 

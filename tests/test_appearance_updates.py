@@ -25,9 +25,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from tests.config_fakes import config_with
 from fleasion.appearance.colors import contrast
-from fleasion.config.manager import ConfigManager
-from fleasion.config.settings import AppState, Layout, Settings
 from fleasion.gui import glass
 from fleasion.gui.settings_tab import SettingsTab
 from fleasion.gui.theme import ThemeManager
@@ -91,8 +90,7 @@ def test_recoloring_keeps_widget_style_and_application_rules(
 
 
 def test_reselecting_current_preference_does_no_work(monkeypatch: pytest.MonkeyPatch) -> None:
-    config = ConfigManager.__new__(ConfigManager)
-    config.settings = Settings(appearance_style='Glass', color_mode='Dark', accent_color='Rose')
+    config = config_with(appearance_style='Glass', color_mode='Dark', accent_color='Rose')
     config.settings.events.all.connect(_unexpected_setup)
     monkeypatch.setattr(ThemeManager, 'apply_appearance', _unexpected_setup)
     ThemeManager.set_preference(config, 'style', 'Glass')
@@ -117,10 +115,7 @@ def test_native_palette_updates_reach_settings_background_and_controls(
     app: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr('fleasion.gui.theme.sys.platform', 'linux')
-    config = ConfigManager.__new__(ConfigManager)
-    config.settings = Settings()
-    config.layout = Layout()
-    config.state = AppState()
+    config = config_with()
     window = QDialog()
     settings = SettingsTab(config)
     QVBoxLayout(window).addWidget(settings)

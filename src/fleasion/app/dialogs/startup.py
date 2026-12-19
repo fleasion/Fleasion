@@ -19,7 +19,7 @@ lazy from fleasion.utils.integration import autostart, shortcuts as desktop_inte
 
 if TYPE_CHECKING:
     from fleasion.app.dialogs.onboarding import StartupOptions
-    from fleasion.config import ConfigManager
+    from fleasion.config.app_config import AppConfig
 
 
 def prompt_reset_unreadable_settings(error_path: str) -> bool:
@@ -41,22 +41,22 @@ def prompt_reset_unreadable_settings(error_path: str) -> bool:
     return prompt.clickedButton() is reset_button
 
 
-def prepare_env_proxy_migration(config_manager: ConfigManager) -> bool:
+def prepare_env_proxy_migration(app_config: AppConfig) -> bool:
     """Apply the one-time Env Proxy default migration without prompting."""
-    if config_manager.state.env_proxy_migration_v1_complete:
+    if app_config.state.env_proxy_migration_v1_complete:
         return False
     if sys.platform == 'darwin':
         # Native macOS cannot enable the proxy, so this migration is obsolete
-        config_manager.state.env_proxy_migration_v1_complete = True
+        app_config.state.env_proxy_migration_v1_complete = True
         return False
 
     # Save the new default before marking migration complete so it cannot
     # silently overwrite a later manual choice of Hosts File mode
-    config_manager.settings.proxy_mode = ProxyMode.ENV
-    config_manager.state.env_proxy_migration_v1_complete = True
+    app_config.settings.proxy_mode = ProxyMode.ENV
+    app_config.state.env_proxy_migration_v1_complete = True
 
     # Only existing users need the monitor to preserve a running Player session
-    return bool(config_manager.state.first_time_setup_complete)
+    return bool(app_config.state.first_time_setup_complete)
 
 
 def should_sync_autostart_on_launch(run_on_boot: bool) -> bool:
@@ -156,7 +156,7 @@ def show_desktop_integration_failure(parent: QWidget | None) -> None:
     msg.exec()
 
 
-def complete_first_time_setup(config_manager: ConfigManager, options: StartupOptions) -> None:
+def complete_first_time_setup(app_config: AppConfig, options: StartupOptions) -> None:
     """Apply the confirmed integrations once the tray is ready."""
     try:
         desktop_ok = desktop_integration.sync_desktop_integration(
@@ -170,23 +170,23 @@ def complete_first_time_setup(config_manager: ConfigManager, options: StartupOpt
         boot_ok = autostart.sync_autostart(
             enabled=options.run_on_boot,
             config_dir=CONFIG_DIR,
-            proxy_mode=config_manager.settings.proxy_mode,
+            proxy_mode=app_config.settings.proxy_mode,
         )
     except (ImportError, OSError, RuntimeError, TypeError, ValueError) as exc:
         boot_ok = False
         log_buffer.log('Autostart', f'First-time run on boot failed: {exc}')
 
     # Only record what was actually created
-    config_manager.settings.run_on_boot = options.run_on_boot and boot_ok
-    config_manager.settings.desktop_integration = options.desktop_integration and desktop_ok
+    app_config.settings.run_on_boot = options.run_on_boot and boot_ok
+    app_config.settings.desktop_integration = options.desktop_integration and desktop_ok
 
     if options.run_on_boot and not boot_ok:
-        show_run_on_boot_failure(visible_parent_widget(), config_manager.settings.proxy_mode)
+        show_run_on_boot_failure(visible_parent_widget(), app_config.settings.proxy_mode)
     if options.desktop_integration and not desktop_ok:
         show_desktop_integration_failure(visible_parent_widget())
 
-    config_manager.state.env_proxy_migration_v1_complete = True
-    config_manager.state.first_time_setup_complete = True
+    app_config.state.env_proxy_migration_v1_complete = True
+    app_config.state.first_time_setup_complete = True
 
     # Finishing setup is written at once, so a crash can't bring it back
-    config_manager.save()
+    app_config.file.flush()

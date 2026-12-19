@@ -12,7 +12,7 @@ from fleasion.utils.linux.client_registry import LINUX_CLIENTS_BY_KEY
 from fleasion.utils.linux.desktop import detect_running_linux_client_mismatch
 
 if TYPE_CHECKING:
-    from fleasion.config.manager import ConfigManager
+    from fleasion.config.app_config import AppConfig
     from fleasion.proxy.master import ProxyMaster
 
 
@@ -22,11 +22,9 @@ class LinuxClientMismatchWatcher(QObject):
     mismatch_detected = Signal(str, str)
     _scan_complete = Signal(str, str, str)
 
-    def __init__(
-        self, config_manager: ConfigManager, proxy_master: ProxyMaster, parent: QObject
-    ) -> None:
+    def __init__(self, app_config: AppConfig, proxy_master: ProxyMaster, parent: QObject) -> None:
         super().__init__(parent)
-        self._config = config_manager
+        self._config = app_config
         self._proxy = proxy_master
         self._scanning = False
         self._stopped = False

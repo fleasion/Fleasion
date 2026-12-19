@@ -170,7 +170,7 @@ def test_mismatch_popup_opens_settings_without_changing_client(
     setattr(tray, '_linux_client_mismatch_dialog', None)
     setattr(tray, 'dashboard_window', None)
     config = config_with(linux_client='sober')
-    setattr(tray, 'config_manager', config)
+    setattr(tray, 'app_config', config)
     opened: list[str] = []
     setattr(tray, '_open_linux_client_settings', lambda: opened.append('settings'))
     monkeypatch.setattr('fleasion.app.tray.get_icon_path', lambda: None)

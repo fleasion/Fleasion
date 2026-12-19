@@ -88,7 +88,8 @@ from fleasion.app.single_instance import (
 )
 from fleasion.app.startup_tasks import StartupTasks
 from fleasion.app.tray import SystemTray
-from fleasion.config import ConfigFolderWatcher, ConfigManager
+from fleasion.config import ConfigFolderWatcher
+from fleasion.config.app_config import AppConfig, load_app_config, reset_settings
 from fleasion.config.settings_file import SettingsLoadError
 from fleasion.config.types import ProxyDebugMode, ProxyMode, UpstreamMode
 from fleasion.gui.theme import ThemeManager
@@ -129,17 +130,17 @@ if TYPE_CHECKING:
     from PySide6.QtGui import QSessionManager
 
 
-def _load_config_manager_with_reset_prompt(*, suppress_dashboard: bool) -> ConfigManager:
+def _load_app_config_with_reset_prompt(*, suppress_dashboard: bool) -> AppConfig:
     """Never reset unreadable saved settings without an explicit GUI decision."""
     try:
-        return ConfigManager()
+        return load_app_config()
     except SettingsLoadError as error:
         log_buffer.log('Config', f'Settings could not be loaded: {error}')
         if suppress_dashboard or not prompt_reset_unreadable_settings(str(error.path)):
             sys.exit(1)
         try:
-            ConfigManager.reset_invalid_settings(error.path)
-            return ConfigManager()
+            reset_settings(error.path)
+            return load_app_config()
         except (OSError, SettingsLoadError) as reset_error:
             QMessageBox.critical(
                 None,
@@ -387,39 +388,39 @@ def run_application() -> None:
         # Note: shared_memory object will be garbage collected or go out of scope,
         # but since we didn't successfully create it, we don't hold the lock
 
-    # Initialize config manager before the elevation gate so the non-elevated
+    # Load the settings before the elevation gate so the non-elevated
     # process can still build the prompt UI and show a fallback dialog
-    config_manager = _load_config_manager_with_reset_prompt(suppress_dashboard=suppress_dashboard)
+    app_config = _load_app_config_with_reset_prompt(suppress_dashboard=suppress_dashboard)
 
     # Deliver setting changes made on worker threads to their GUI subscribers
     setting_change_pump = QTimer(app, interval=10)
     setting_change_pump.timeout.connect(psygnal.emit_queued)
     setting_change_pump.start()
 
-    set_language(config_manager.settings.language)
+    set_language(app_config.settings.language)
     apply_language_direction(app)
-    ThemeManager.follow(config_manager)
+    ThemeManager.follow(app_config)
     if sys.platform.startswith('linux'):
         restore_legacy_blur()
         platform_linux.set_rosemary_paths(
-            config_manager.settings.rosemary_app_path,
-            config_manager.settings.rosemary_binary_path,
-            config_manager.settings.rosemary_prefix_path,
+            app_config.settings.rosemary_app_path,
+            app_config.settings.rosemary_binary_path,
+            app_config.settings.rosemary_prefix_path,
         )
 
     # First run: the theme is already applied, so setup opens in Glass. Exiting
     # setup quits before any background service starts
     startup_options = None
-    if not suppress_dashboard and not config_manager.state.first_time_setup_complete:
-        startup_options = prompt_first_time_setup(app, config_manager)
+    if not suppress_dashboard and not app_config.state.first_time_setup_complete:
+        startup_options = prompt_first_time_setup(app, app_config)
         if startup_options is None:
             return
 
     # Setup may have just chosen the Linux client, so apply it only now
     if sys.platform.startswith('linux'):
-        platform_linux.set_linux_client_preference(config_manager.settings.linux_client)
+        platform_linux.set_linux_client_preference(app_config.settings.linux_client)
 
-    env_proxy_migration_pending = prepare_env_proxy_migration(config_manager)
+    env_proxy_migration_pending = prepare_env_proxy_migration(app_config)
     if sys.platform == 'darwin':
 
         def _clear_legacy_macos_proxy_hosts() -> None:
@@ -441,27 +442,27 @@ def run_application() -> None:
     # block here until UAC is accepted, denied, or fails
     admin_prompt_needed = (
         sys.platform == 'win32'
-        and config_manager.settings.proxy_features_enabled
-        and config_manager.settings.proxy_mode is not ProxyMode.ENV
+        and app_config.settings.proxy_features_enabled
+        and app_config.settings.proxy_mode is not ProxyMode.ENV
         and not is_admin()
     )
     if sys.platform == 'darwin':
         # A checked preference does not grant early native interception
         start_proxy = (
-            config_manager.settings.proxy_features_enabled
-            and config_manager.settings.macos_rosemary_enabled
-            and config_manager.settings.proxy_mode is ProxyMode.ENV
+            app_config.settings.proxy_features_enabled
+            and app_config.settings.macos_rosemary_enabled
+            and app_config.settings.proxy_mode is ProxyMode.ENV
         )
     else:
-        start_proxy = config_manager.settings.proxy_features_enabled and not admin_prompt_needed
+        start_proxy = app_config.settings.proxy_features_enabled and not admin_prompt_needed
 
     # Start tracking time wasted from the stored total
-    time_tracker.init(config_manager.state.time_wasted_seconds)
+    time_tracker.init(app_config.state.time_wasted_seconds)
 
     # Exit handlers run after Qt's, so write the final total straight away
     def _save_time_wasted() -> None:
-        time_tracker.save(config_manager.state)
-        config_manager.save()
+        time_tracker.save(app_config.state)
+        app_config.file.flush()
 
     atexit.register(_save_time_wasted)
 
@@ -490,19 +491,19 @@ def run_application() -> None:
                 )
 
     config_folder_watcher = ConfigFolderWatcher(
-        config_manager.profiles,
+        app_config.profiles,
         parent=app,
         parent_provider=visible_parent_widget,
     )
     config_folder_watcher.configs_changed.connect(_refresh_config_surfaces)
-    app.aboutToQuit.connect(config_manager.save)
+    app.aboutToQuit.connect(app_config.file.flush)
     app.aboutToQuit.connect(config_folder_watcher.stop)
 
     def _revert_uncredentialed_manual_upstream() -> None:
-        if not manual_upstream_credentials_missing(config_manager):
+        if not manual_upstream_credentials_missing(app_config.settings):
             return
-        previous_mode = config_manager.settings.upstream_transport_mode
-        config_manager.settings.upstream_transport_mode = UpstreamMode.AUTO
+        previous_mode = app_config.settings.upstream_transport_mode
+        app_config.settings.upstream_transport_mode = UpstreamMode.AUTO
         log_buffer.log(
             'Proxy',
             f'Reset upstream transport from {previous_mode} to auto after '
@@ -519,7 +520,7 @@ def run_application() -> None:
     QTimer.singleShot(10_000, _revert_uncredentialed_manual_upstream)
 
     def _handle_proxy_features_start_failure(reason: str) -> None:
-        disable_proxy_features_after_start_failure(config_manager, tray_ref.get('tray'), reason)
+        disable_proxy_features_after_start_failure(app_config, tray_ref.get('tray'), reason)
 
     proxy_error_invoker.disable_proxy_features.connect(_handle_proxy_features_start_failure)
 
@@ -555,10 +556,10 @@ def run_application() -> None:
 
     # Initialize proxy master
     proxy_master = ProxyMaster(
-        config_manager.settings,
-        ReplacementIndex(config_manager.profiles),
+        app_config.settings,
+        ReplacementIndex(app_config.profiles),
         on_proxy_start_error=_on_proxy_start_error,
-        settings_file=config_manager.file,
+        settings_file=app_config.file,
         runtime=runtime,
     )
     # The spoofer survives proxy stop/start; only release identity and
@@ -569,17 +570,17 @@ def run_application() -> None:
     # Initialize modification manager (pass cache_scraper for asset-id resolution)
     mod_manager = ModificationManager(
         cache_scraper=getattr(proxy_master, 'cache_scraper', None),
-        read_only_lock_enabled=config_manager.settings.lock_roblox_files_read_only,
+        read_only_lock_enabled=app_config.settings.lock_roblox_files_read_only,
     )
-    if not config_manager.settings.lock_roblox_files_read_only:
-        if not config_manager.state.read_only_lock_migration_v1_complete:
+    if not app_config.settings.lock_roblox_files_read_only:
+        if not app_config.state.read_only_lock_migration_v1_complete:
             # Never change Roblox's CA bundle (including its mode) on native macOS
             if sys.platform != 'darwin':
                 mod_manager.clear_managed_file_read_only(
                     (roblox_dir / 'ssl' / 'cacert.pem' for roblox_dir in mod_manager.roblox_dirs),
                     clear_untracked=True,
                 )
-            config_manager.state.read_only_lock_migration_v1_complete = True
+            app_config.state.read_only_lock_migration_v1_complete = True
         else:
             # Exact original modes persisted by the new opt-in guard survive a
             # crash and can be restored without changing unrelated files
@@ -587,9 +588,9 @@ def run_application() -> None:
 
     # Lock or unlock the managed files whenever the setting changes, from any window
     def _apply_read_only_lock() -> None:
-        mod_manager.set_read_only_lock_enabled(config_manager.settings.lock_roblox_files_read_only)
+        mod_manager.set_read_only_lock_enabled(app_config.settings.lock_roblox_files_read_only)
 
-    config_manager.settings.events.lock_roblox_files_read_only.connect(
+    app_config.settings.events.lock_roblox_files_read_only.connect(
         _apply_read_only_lock, thread='main'
     )
 
@@ -605,7 +606,7 @@ def run_application() -> None:
 
     def _refresh_managed_read_only_guard() -> None:
         try:
-            if config_manager.settings.lock_roblox_files_read_only:
+            if app_config.settings.lock_roblox_files_read_only:
                 call_compatibility_boundary(mod_manager.protect_managed_files)
         except CompatibilityBoundaryError as wrapped:
             log_buffer.log(
@@ -641,8 +642,8 @@ def run_application() -> None:
     start_update_check()
 
     startup_tasks = StartupTasks(
-        config_manager,
-        autostart=should_sync_autostart_on_launch(config_manager.settings.run_on_boot),
+        app_config,
+        autostart=should_sync_autostart_on_launch(app_config.settings.run_on_boot),
         parent=app,
     )
     app.aboutToQuit.connect(startup_tasks.shutdown)
@@ -651,8 +652,8 @@ def run_application() -> None:
     # Start proxy only if enabled and we have admin rights
     if (
         start_proxy
-        and config_manager.settings.proxy_features_enabled
-        and config_manager.settings.proxy_mode is ProxyMode.ENV
+        and app_config.settings.proxy_features_enabled
+        and app_config.settings.proxy_mode is ProxyMode.ENV
         and not show_env_proxy_stale_hosts_dialog()
     ):
         start_proxy = False
@@ -667,10 +668,10 @@ def run_application() -> None:
     elif (
         sys.platform == 'darwin'
         and macos_rosemary_gate.MACOS_ROSEMARY_AVAILABLE
-        and not config_manager.settings.macos_rosemary_enabled
+        and not app_config.settings.macos_rosemary_enabled
     ):
         log_buffer.log('Proxy', 'Proxy awaits a Fleasion-managed Rosemary launch')
-    elif not config_manager.settings.proxy_features_enabled:
+    elif not app_config.settings.proxy_features_enabled:
         log_buffer.log('Proxy', 'Proxy features disabled in settings: proxy not started')
     elif sys.platform == 'darwin':
         log_buffer.log('Proxy', 'Waiting for the macOS proxy helper before starting interception')
@@ -680,33 +681,33 @@ def run_application() -> None:
     if (
         sys.platform == 'win32'
         and start_proxy
-        and config_manager.settings.proxy_mode is ProxyMode.ENV
-        and config_manager.settings.proxy_features_enabled
+        and app_config.settings.proxy_mode is ProxyMode.ENV
+        and app_config.settings.proxy_features_enabled
     ):
         arm_windows_gdk_env_proxy_when_ready(proxy_master)
 
     env_lifecycle = create_env_proxy_lifecycle(
-        config_manager, proxy_master, adopted_player=args.preserve_env_proxy_player
+        app_config, proxy_master, adopted_player=args.preserve_env_proxy_player
     )
     atexit.register(env_lifecycle.cancel)
 
     # Setup Roblox exit monitor for auto cache deletion (before tray to pass to it)
-    roblox_monitor = RobloxExitMonitor(config_manager, proxy_master, mod_manager, env_lifecycle)
+    roblox_monitor = RobloxExitMonitor(app_config, proxy_master, mod_manager, env_lifecycle)
     app.aboutToQuit.connect(roblox_monitor.stop)
     if sys.platform == 'darwin' and macos_rosemary_gate.MACOS_ROSEMARY_AVAILABLE:
         app.aboutToQuit.connect(
             lambda: shutdown_active_session(
-                terminate=config_manager.settings.close_env_proxy_roblox_on_exit
+                terminate=app_config.settings.close_env_proxy_roblox_on_exit
             )
         )
 
     # Create system tray
-    tray = SystemTray(app, config_manager, proxy_master, mod_manager, roblox_monitor)
+    tray = SystemTray(app, app_config, proxy_master, mod_manager, roblox_monitor)
     tray_ref['tray'] = tray
     if (
         sys.platform.startswith('linux')
         and proxy_master.is_running
-        and config_manager.settings.proxy_mode is ProxyMode.ENV
+        and app_config.settings.proxy_mode is ProxyMode.ENV
     ):
         # Client detection spawns flatpak, so keep it off the GUI thread
         @run_in_thread
@@ -787,7 +788,7 @@ def run_application() -> None:
         log_buffer.log('UAC', 'Requesting administrator relaunch from GUI startup path')
 
         # Onboarding choices must reach the file the elevated copy reads
-        config_manager.save()
+        app_config.file.flush()
         if relaunch_as_admin(parent_hwnd=window_handle(gate)):
             gate.close()
             sys.exit(0)
@@ -801,7 +802,7 @@ def run_application() -> None:
     def _install_macos_helper_and_start_proxy() -> None:
         if (
             sys.platform != 'darwin'
-            or not config_manager.settings.proxy_features_enabled
+            or not app_config.settings.proxy_features_enabled
             or proxy_master.is_running
         ):
             return
@@ -847,9 +848,9 @@ def run_application() -> None:
 
     if (
         sys.platform == 'darwin'
-        and config_manager.settings.proxy_features_enabled
-        and config_manager.settings.macos_rosemary_enabled
-        and config_manager.settings.proxy_mode is ProxyMode.HOSTS
+        and app_config.settings.proxy_features_enabled
+        and app_config.settings.macos_rosemary_enabled
+        and app_config.settings.proxy_mode is ProxyMode.HOSTS
         and not macos_proxy_helper.helper_is_ready()
     ):
         # Provisioning the helper is safe at startup; installing global
@@ -871,10 +872,10 @@ def run_application() -> None:
                 'Restart',
                 'Replacement could not claim the single-instance control endpoint',
             )
-        if replacement_ready and config_manager.settings.proxy_features_enabled:
-            if sys.platform == 'darwin' and config_manager.settings.proxy_mode is ProxyMode.HOSTS:
+        if replacement_ready and app_config.settings.proxy_features_enabled:
+            if sys.platform == 'darwin' and app_config.settings.proxy_mode is ProxyMode.HOSTS:
                 replacement_ready = macos_proxy_helper.helper_is_ready()
-            elif config_manager.settings.proxy_mode is ProxyMode.ENV:
+            elif app_config.settings.proxy_mode is ProxyMode.ENV:
                 replacement_ready = proxy_master.wait_for_env_proxy_ready(
                     timeout=30.0,
                     cancelled=restart_cancelled,
@@ -914,7 +915,7 @@ def run_application() -> None:
             tray.exit_app()
             return
         if startup_tasks.autostart_failed:
-            show_run_on_boot_failure(visible_parent_widget(), config_manager.settings.proxy_mode)
+            show_run_on_boot_failure(visible_parent_widget(), app_config.settings.proxy_mode)
         if startup_tasks.desktop_failed:
             show_desktop_integration_failure(visible_parent_widget())
         if startup_tasks.roblox_found:
@@ -954,9 +955,9 @@ def run_application() -> None:
     QTimer.singleShot(1500, _refresh_managed_read_only_guard)
 
     if startup_options is not None:
-        complete_first_time_setup(config_manager, startup_options)
+        complete_first_time_setup(app_config, startup_options)
         tray.show_replacer_config()
-    elif not suppress_dashboard and config_manager.settings.open_dashboard_on_launch:
+    elif not suppress_dashboard and app_config.settings.open_dashboard_on_launch:
         # Open dashboard on launch if enabled (suppressed when started by autostart task)
         tray.show_replacer_config()
 
@@ -970,7 +971,7 @@ def run_application() -> None:
     else:
         QTimer.singleShot(0, startup_tasks.start)
 
-    schedule_startup_auth_check(config_manager, tray, app)
+    schedule_startup_auth_check(app_config, tray, app)
 
     if sys.platform == 'darwin' and not macos_rosemary_gate.MACOS_ROSEMARY_AVAILABLE:
         QTimer.singleShot(
@@ -984,7 +985,7 @@ def run_application() -> None:
     elif (
         sys.platform == 'darwin'
         and not suppress_dashboard
-        and not config_manager.state.macos_rosemary_notice_shown
+        and not app_config.state.macos_rosemary_notice_shown
     ):
 
         def _show_macos_rosemary_notice() -> None:
@@ -992,7 +993,7 @@ def run_application() -> None:
                 QTimer.singleShot(250, _show_macos_rosemary_notice)
                 return
 
-            show_macos_rosemary_notice(config_manager, visible_parent_widget())
+            show_macos_rosemary_notice(app_config, visible_parent_widget())
 
         QTimer.singleShot(3500, _show_macos_rosemary_notice)
 

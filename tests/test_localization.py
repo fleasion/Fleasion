@@ -15,7 +15,7 @@ from PySide6.QtWidgets import QApplication, QWidget
 
 from tests.config_fakes import config_with
 from fleasion import localization
-from fleasion.config import manager as manager_module
+from fleasion.config import app_config as manager_module
 from fleasion.translations.ar import ARABIC
 from fleasion.translations.de import GERMAN
 from fleasion.translations.es import SPANISH
@@ -1076,7 +1076,7 @@ def test_config_language_invalid_saved_value_falls_back_to_english(
     monkeypatch.setattr(manager_module, 'CONFIG_FILE', config_file)
     monkeypatch.setattr(manager_module, 'CONFIGS_FOLDER', configs_folder)
 
-    manager = manager_module.ConfigManager()
+    manager = manager_module.load_app_config()
     assert manager.settings.language == 'en'
 
     manager.settings.language = 'also-invalid'

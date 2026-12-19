@@ -17,8 +17,8 @@ from PySide6.QtWidgets import QApplication, QWidget
 
 from fleasion.app import startup_tasks as startup_module
 from fleasion.app.startup_tasks import StartupTasks
-from fleasion.config import manager as config_module
-from fleasion.config.manager import ConfigManager
+from fleasion.config import app_config as config_module
+from fleasion.config.app_config import AppConfig, load_app_config
 from fleasion.gui import replacer_config as dashboard_module
 from fleasion.gui.replacer_config import ReplacerConfigWindow
 from fleasion.utils.qt import gui_work as work_module
@@ -37,10 +37,10 @@ def app() -> QApplication:
 
 
 @pytest.fixture
-def config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ConfigManager:
+def config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AppConfig:
     monkeypatch.setattr(config_module, 'CONFIG_FILE', tmp_path / 'settings.json')
     monkeypatch.setattr(config_module, 'CONFIGS_FOLDER', tmp_path / 'configs')
-    return ConfigManager()
+    return load_app_config()
 
 
 class RecordingTab(QWidget):
@@ -72,13 +72,13 @@ def _record_tabs(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return created
 
 
-def _window(config: ConfigManager) -> ReplacerConfigWindow:
+def _window(config: AppConfig) -> ReplacerConfigWindow:
     return cast('Callable[..., ReplacerConfigWindow]', ReplacerConfigWindow)(config)
 
 
 def test_dashboard_paints_before_preloading_and_switching_never_constructs_tabs(
     app: QApplication,
-    config: ConfigManager,
+    config: AppConfig,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     created = _record_tabs(monkeypatch)
@@ -107,7 +107,7 @@ def test_dashboard_paints_before_preloading_and_switching_never_constructs_tabs(
 
 def test_close_before_paint_cancels_all_preload(
     app: QApplication,
-    config: ConfigManager,
+    config: AppConfig,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     created = _record_tabs(monkeypatch)
@@ -119,7 +119,7 @@ def test_close_before_paint_cancels_all_preload(
 
 def test_close_during_preload_cancels_remaining_pages(
     app: QApplication,
-    config: ConfigManager,
+    config: AppConfig,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     created = _record_tabs(monkeypatch)
@@ -171,7 +171,7 @@ def test_gui_work_cancellation_closes_generator_before_destroying_widgets(
 
 def test_startup_probes_do_not_block_qt_and_shutdown_finishes_integration_writes(
     app: QApplication,
-    config: ConfigManager,
+    config: AppConfig,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     entered = Event()
@@ -221,7 +221,7 @@ def test_startup_probes_do_not_block_qt_and_shutdown_finishes_integration_writes
 
 def test_shutdown_before_start_does_not_schedule_work(
     app: QApplication,
-    config: ConfigManager,
+    config: AppConfig,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     calls: list[bool] = []
@@ -336,7 +336,7 @@ assert not loaded, f'GUI import loaded deferred dependencies: {sorted(loaded)}'
 
 def test_dashboard_ignores_non_object_rules_without_rewriting_config(
     app: QApplication,
-    config: ConfigManager,
+    config: AppConfig,
 ) -> None:
     rules: list[JsonValue] = [
         'unexpected root string',
@@ -354,8 +354,8 @@ def test_dashboard_ignores_non_object_rules_without_rewriting_config(
         42,
         None,
     ]
-    config.replacement_rules = rules
-    path = config_module.CONFIGS_FOLDER / f'{config.last_config}.json'
+    config.profiles.set_rules(config.profiles.shown, rules)
+    path = config_module.CONFIGS_FOLDER / f'{config.profiles.shown}.json'
     original_bytes = path.read_bytes()
 
     window = _window(config)
@@ -374,7 +374,7 @@ def test_dashboard_ignores_non_object_rules_without_rewriting_config(
             if (item := group.child(index)) is not None
         }
         assert child_paths == {(2, 1), (2, 3)}
-        assert config.replacement_rules == rules
+        assert config.profiles.rules(config.profiles.shown) == rules
     finally:
         window.close()
     assert path.read_bytes() == original_bytes
@@ -382,12 +382,12 @@ def test_dashboard_ignores_non_object_rules_without_rewriting_config(
 
 def test_dashboard_handles_non_list_group_children_and_scalar_only_config(
     app: QApplication,
-    config: ConfigManager,
+    config: AppConfig,
 ) -> None:
-    config.replacement_rules = [
+    config.profiles.set_rules(config.profiles.shown, [
         {'type': 'group', 'name': 'Broken children', 'children': 'not a list'},
         ['also invalid'],
-    ]
+    ])
     window = _window(config)
     try:
         assert window.tree.topLevelItemCount() == 1
@@ -397,7 +397,7 @@ def test_dashboard_handles_non_list_group_children_and_scalar_only_config(
     finally:
         window.close()
 
-    config.replacement_rules = ['unexpected', 1, None]
+    config.profiles.set_rules(config.profiles.shown, ['unexpected', 1, None])
     window = _window(config)
     try:
         assert window.tree.topLevelItemCount() == 0

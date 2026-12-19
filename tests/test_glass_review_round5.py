@@ -14,7 +14,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
-from fleasion.config import manager
+from fleasion.config import app_config as app_config_module
 from fleasion.gui.conflicts import ConflictBadge
 from fleasion.gui.glass import chrome
 from fleasion.localization import tr
@@ -32,10 +32,10 @@ def app() -> Iterator[QApplication]:
 
 
 @pytest.fixture
-def config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> manager.ConfigManager:
-    monkeypatch.setattr(manager, 'CONFIG_FILE', tmp_path / 'settings.json')
-    monkeypatch.setattr(manager, 'CONFIGS_FOLDER', tmp_path / 'configs')
-    return manager.ConfigManager()
+def config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> app_config_module.AppConfig:
+    monkeypatch.setattr(app_config_module, 'CONFIG_FILE', tmp_path / 'settings.json')
+    monkeypatch.setattr(app_config_module, 'CONFIGS_FOLDER', tmp_path / 'configs')
+    return app_config_module.load_app_config()
 
 
 def test_glass_titlebar_maximizes_only_on_left_doubleclick(
@@ -68,15 +68,15 @@ def test_glass_titlebar_maximizes_only_on_left_doubleclick(
 )
 def test_conflict_footer_reports_exact_and_potential_separately(
     app: QApplication,
-    config: manager.ConfigManager,
+    config: app_config_module.AppConfig,
     rules: list[tuple[str, str | int]],
     expected_key: str,
     counts: tuple[int, int],
 ) -> None:
     for name, asset in rules:
-        assert config.create_config(name)
-        config.set_replacement_rules(name, [{'replace_ids': [asset], 'with_id': 2010}])
-        config.set_config_enabled(name, True)
+        assert config.profiles.create(name)
+        config.profiles.set_rules(name, [{'replace_ids': [asset], 'with_id': 2010}])
+        config.profiles.set_enabled(name, True)
     badge = ConflictBadge(config.profiles)
     try:
         assert sum(not c.potential for c in badge.conflicts) == counts[0]
