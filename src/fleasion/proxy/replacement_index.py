@@ -27,7 +27,14 @@ class ReplacementSnapshot:
 class ReplacementSource(Protocol):
     """Where the proxy gets its current replacement maps."""
 
-    def current(self) -> ReplacementSnapshot: ...
+    @property
+    def generation(self) -> int:
+        """Bumped whenever the maps may have been rebuilt; cheap to read on every request."""
+        ...
+
+    def current(self) -> ReplacementSnapshot:
+        """The maps of the enabled configs, rebuilt if a config file changed."""
+        ...
 
 
 class ReplacementIndex:
@@ -40,6 +47,10 @@ class ReplacementIndex:
     def __init__(self, profiles: ConfigProfiles) -> None:
         self._profiles = profiles
         self._snapshot: ReplacementSnapshot | None = None
+
+    @property
+    def generation(self) -> int:
+        return self._profiles.generation
 
     def current(self) -> ReplacementSnapshot:
         enabled = tuple(self._profiles.enabled)

@@ -64,7 +64,7 @@ def config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> app_config_module
 def test_glass_from_first_paint_and_keyboard_navigation(
     app: QApplication, config: app_config_module.AppConfig
 ) -> None:
-    ThemeManager.follow(config)
+    ThemeManager.follow(config.settings)
     dialog = FirstTimeSetupDialog(config)
     try:
         assert dialog.property('glassChrome')
@@ -190,7 +190,7 @@ def test_language_preview_mirrors_and_cancel_keeps_settings(
     app: QApplication, config: app_config_module.AppConfig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     config.settings.appearance_style = 'Fusion'
-    ThemeManager.follow(config)
+    ThemeManager.follow(config.settings)
 
     def cancel(dialog: FirstTimeSetupDialog) -> int:
         assert not dialog.property('glassChrome')

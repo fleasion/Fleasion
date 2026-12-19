@@ -994,7 +994,7 @@ class ReplacerConfigWindow(QDialog):
         escape_shortcut.activated.connect(self.close)
 
         self._command_palette = command_palette.install(self, self._palette_commands)
-        glass.theme.configure(self.app_config)
+        glass.theme.configure(self.app_config.settings)
         glass.theme.attach(self)
         self._popup_theme_style = glass.theme.active
         ThemeManager.events().changed.connect(self._reset_popup_widgets_after_style_change)
@@ -1115,6 +1115,7 @@ class ReplacerConfigWindow(QDialog):
         if self.proxy_master is not None:
             cache_tab = self._create_cache_tab()
             yield from cache_tab.build_ui()
+            self._follow_cache_display(cache_tab)
             self._cache_viewer_tab = cache_tab
             cache_tab.initial_population_finished.connect(self._enable_scraper_tab)
             self._install_tab('scraper', cache_tab, enabled=cache_tab.initial_population_ready)
@@ -1179,7 +1180,7 @@ class ReplacerConfigWindow(QDialog):
                     label,
                     partial(
                         ThemeManager.set_preference,
-                        config,
+                        config.settings,
                         cast("Literal['style', 'color_mode', 'accent']", key),
                         name,
                     ),
@@ -1301,16 +1302,25 @@ class ReplacerConfigWindow(QDialog):
         # Store direct reference so Send-to-Replacer can find the entry fields
         # regardless of how Qt re-parents the widget when added to QTabWidget.
         tab.replacer_window = self
-
-        settings = self.app_config.settings
-        follow(tab, settings, 'show_names', lambda: tab.set_show_names(settings.show_names))
-        follow(
-            tab,
-            settings,
-            'show_creator_id',
-            lambda: tab.set_show_creator_id(settings.show_creator_id),
-        )
         return tab
+
+    def _follow_cache_display(self, tab: CacheViewerTab) -> None:
+        """Keep the built cache tab's name and creator columns in step with their settings."""
+        settings = self.app_config.settings
+
+        def show_names() -> None:
+            tab.set_show_names(settings.show_names)
+
+        def show_creator_id() -> None:
+            tab.set_show_creator_id(settings.show_creator_id)
+
+        follow(tab, settings, 'show_names', show_names)
+        follow(tab, settings, 'show_creator_id', show_creator_id)
+
+        # Catch up on a change made while the tab was still being built; each
+        # redraws only if its value differs from what the tab shows
+        show_names()
+        show_creator_id()
 
     def _create_config_section(self, parent_layout: QVBoxLayout) -> None:
         """Create the configuration selector section."""
@@ -1615,7 +1625,7 @@ class ReplacerConfigWindow(QDialog):
         except RuntimeError:
             self._prejsons_dialog = None
 
-        dialog = prejsons_dialog.PreJsonsDialog(self)
+        dialog = prejsons_dialog.PreJsonsDialog(self, self.app_config.settings)
 
         def clear_prejson_dialog(*_args: object) -> None:
             self._prejsons_dialog = None

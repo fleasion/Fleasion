@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
@@ -93,6 +94,10 @@ def fake_settings(**overrides: object) -> Settings:
 _NO_MAPS: ReplacementMaps = ({}, set(), {}, {})
 
 
+_SOURCE_GENERATIONS = itertools.count(1)
+"""Gives every static source its own generation, so swapping sources reads as a rebuild."""
+
+
 class StaticReplacements:
     """A replacement source holding the maps a test gives it."""
 
@@ -103,6 +108,7 @@ class StaticReplacements:
         enabled_configs: tuple[str, ...] = (),
     ) -> None:
         self._snapshot = ReplacementSnapshot(maps, filtered or {}, enabled_configs)
+        self.generation = next(_SOURCE_GENERATIONS)
 
     def current(self) -> ReplacementSnapshot:
         return self._snapshot
@@ -120,6 +126,11 @@ class ConfigReplacements:
         self._config = config
         self._snapshot: ReplacementSnapshot | None = None
         self._generation: object = None
+
+    @property
+    def generation(self) -> int:
+        generation = getattr(self._config, 'replacements_generation', 0)
+        return generation if isinstance(generation, int) else 0
 
     def current(self) -> ReplacementSnapshot:
         config: Any = self._config

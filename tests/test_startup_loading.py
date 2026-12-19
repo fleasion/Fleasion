@@ -403,3 +403,29 @@ def test_dashboard_handles_non_list_group_children_and_scalar_only_config(
         assert window.tree.topLevelItemCount() == 0
     finally:
         window.close()
+
+
+def test_display_settings_changed_while_the_cache_tab_builds_apply_once_built(
+    app: QApplication, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from fleasion.cache import cache_manager as cache_module
+    from fleasion.cache.names import NameResolver
+    from fleasion.gui.cache_viewer.tab import CacheViewerTab
+
+    monkeypatch.setattr(cache_module, 'CONFIG_DIR', tmp_path)
+    monkeypatch.setattr(NameResolver, '_run', _skip_resolver)
+    tab = CacheViewerTab(cache_module.CacheManager(), defer_setup=True)
+    try:
+        # A tray toggle can land between the build's steps, before the table exists
+        build = tab.build_ui()
+        next(build)
+        tab.set_show_names(False)
+        tab.set_show_creator_id(True)
+        for _ in build:
+            app.processEvents()
+
+        assert tab._show_names is False  # pyright: ignore[reportPrivateUsage]
+        assert tab._show_creator_id is True  # pyright: ignore[reportPrivateUsage]
+    finally:
+        tab.shutdown()
+        tab.close()

@@ -21,7 +21,7 @@ from fleasion.localization import tr
 if TYPE_CHECKING:
     from PySide6.QtGui import QCloseEvent, QScreen, QShowEvent
 
-    from fleasion.config.app_config import AppConfig
+    from fleasion.config.settings import AppState
 
 
 READ_SECONDS = 20
@@ -130,10 +130,10 @@ class MacOSRosemaryNoticeDialog(QDialog):
         event.ignore()
 
 
-def show_macos_rosemary_notice(app_config: AppConfig, parent: QWidget | None = None) -> bool:
+def show_macos_rosemary_notice(state: AppState, parent: QWidget | None = None) -> bool:
     """Persist the existing one-time flag only after explicit acknowledgment."""
     dialog = MacOSRosemaryNoticeDialog(parent)
     if dialog.exec() != QDialog.DialogCode.Accepted:
         return False
-    app_config.state.macos_rosemary_notice_shown = True
+    state.macos_rosemary_notice_shown = True
     return True

@@ -119,6 +119,10 @@ class ManagedRobloxLaunch(QObject):
             self._launch_dialog = RosemaryLaunchProgressDialog(self._window)
             self._launch_dialog.show()
         self.progress.emit(tr('macos_rosemary.starting'))
+
+        # Launching through Fleasion is the opt-in. Settings change only on the GUI
+        # thread, so it's recorded here rather than by the launch worker
+        self._app_config.settings.macos_rosemary_enabled = True
         threading.Thread(
             target=self._launch_in_worker, name='FleasionMacOSRosemary', daemon=True
         ).start()

@@ -108,6 +108,9 @@ def show_run_on_boot_failure(
 
     if repair_button is not None and msg.clickedButton() == repair_button:
         repair_args = '--repair-autostart' if enabled else '--repair-autostart --disable-autostart'
+        if proxy_mode in ProxyMode:
+            # The child reads settings from disk, which may not have this change yet
+            repair_args += f' --autostart-proxy-mode {proxy_mode}'
         if relaunch_as_admin(
             extra_args=repair_args,
             parent_hwnd=window_handle(parent),

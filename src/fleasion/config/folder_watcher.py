@@ -145,11 +145,15 @@ class ConfigFolderWatcher(QObject):
             self._watch_fallback_logged = False
 
     def _retry_incomplete_watches(self) -> None:
-        """Keep asset resolution current while OS watcher capacity is exhausted."""
+        """Keep assets and configs current while OS watcher capacity is exhausted."""
         if self._stopped:
             return
         self.profiles.invalidate_replacements()
         self._sync_watched_directories()
+
+        # The root folder may be one of the unwatched ones, so look for configs
+        # added or removed here too
+        self._schedule_scan()
 
     def _on_directory_changed(self, _path: str = '') -> None:
         """Invalidate resolved assets and process any root-level config changes."""

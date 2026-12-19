@@ -768,7 +768,9 @@ class SystemTray:
     def _set_appearance(self, key: str, value: str, _checked: bool = False) -> None:
         if key in {'style', 'color_mode', 'accent'}:
             ThemeManager.set_preference(
-                self.app_config, cast("Literal['style', 'color_mode', 'accent']", key), value
+                self.app_config.settings,
+                cast("Literal['style', 'color_mode', 'accent']", key),
+                value,
             )
 
     def _show_run_on_boot(self) -> None:
@@ -914,11 +916,11 @@ class SystemTray:
             return
 
         window = ReplacerConfigWindow(
-            self.app_config,  # pyright: ignore[reportArgumentType]
+            self.app_config,
             self.proxy_master,
             self.mod_manager,
             self.roblox_monitor,
-            system_tray=self,  # pyright: ignore[reportArgumentType]
+            system_tray=self,
             hotkey_controller=self.custom_fflag_hotkeys,
         )
         window.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
@@ -1275,11 +1277,7 @@ class SystemTray:
             return
         if preserve_roblox:
             lifecycle.preserve_owned_player_for_restart()
-        elif force_close_roblox or getattr(
-            getattr(self, 'app_config', None),
-            'close_env_proxy_roblox_on_exit',
-            True,
-        ):
+        elif force_close_roblox or self.app_config.settings.close_env_proxy_roblox_on_exit:
             lifecycle.close_owned_player_for_exit()
         else:
             lifecycle.cancel()

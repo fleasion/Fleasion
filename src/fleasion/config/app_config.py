@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from fleasion.utils.formats.json_types import as_json_object
 from fleasion.utils.paths import CONFIG_FILE, CONFIGS_FOLDER
 
 from .gating import proxy_supported
+from .migrations import VERSION_KEY
 from .profiles import DEFAULT_CONFIG, ConfigProfiles, write_legacy_configs
 from .settings_file import SettingsFile, read_settings
 
@@ -18,6 +19,10 @@ if TYPE_CHECKING:
     from fleasion.utils.formats.json_types import JsonObject
 
     from .settings import AppState, Layout, Settings
+
+
+UNWRITTEN_CONFIGS_KEY: Final = 'unwritten_legacy_configs'
+"""Where configs from a very old settings file wait until they can be written out."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,11 +66,16 @@ def load_app_config(
     settings_path = CONFIG_FILE if settings_path is None else settings_path
     configs_folder = CONFIGS_FOLDER if configs_folder is None else configs_folder
 
-    # Very old builds kept the configs inside the settings file
+    # Very old builds, which didn't version their settings, kept the configs
+    # inside the settings file. Any that can't be written out yet are kept
+    # under their own key, for each later launch to try again
     stored = read_settings(settings_path)
-    if 'configs' in stored:
-        write_legacy_configs(configs_folder, as_json_object(stored['configs']) or {})
+    pending = as_json_object(stored.pop(UNWRITTEN_CONFIGS_KEY, None)) or {}
+    if 'configs' in stored and VERSION_KEY not in stored:
+        pending = {**(as_json_object(stored['configs']) or {}), **pending}
         stored = _legacy_settings(stored)
+    if pending and (unwritten := write_legacy_configs(configs_folder, pending)):
+        stored[UNWRITTEN_CONFIGS_KEY] = unwritten
 
     file = SettingsFile(settings_path, stored)
     profiles = ConfigProfiles(configs_folder, file.settings)

@@ -70,16 +70,27 @@ def config_import_destination(path: Path) -> Path:
     return path.with_suffix('.json') if path.suffix else path.with_name(f'{path.name}.json')
 
 
-def write_legacy_configs(folder: Path, configs: JsonObject) -> None:
-    """Write configs that very old builds kept inside the settings file."""
-    folder.mkdir(parents=True, exist_ok=True)
+def write_legacy_configs(folder: Path, configs: JsonObject) -> JsonObject:
+    """Write configs that very old builds kept inside the settings file.
+
+    Returns
+    -------
+    JsonObject
+        The configs that couldn't be written, to keep for another try.
+    """
+    unwritten: JsonObject = {}
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return dict(configs)
     for name, data in configs.items():
         path = folder / f'{name}.json'
         if not path.exists():
             try:
                 write_json(path, data)
             except OSError:
-                continue
+                unwritten[name] = data
+    return unwritten
 
 
 class ConfigProfiles:
@@ -314,20 +325,25 @@ class ConfigProfiles:
             self._compiled = None
             self._generation += 1
 
-    def maps(self) -> tuple[ReplacementMaps, FilteredReplacements]:
-        """The proxy maps for the enabled configs."""
-        return self.compiled(tuple(self.enabled))
-
     def compiled(self, names: tuple[str, ...]) -> tuple[ReplacementMaps, FilteredReplacements]:
         """The proxy maps for these enabled configs, rebuilt only when a file changes."""
         signature = self.signature(names)
-        if self._compiled is not None and self._compiled_signature == signature:
-            return self._compiled
+        with self._lock:
+            if self._compiled is not None and self._compiled_signature == signature:
+                return self._compiled
+            generation = self._generation
 
+        # Compiled outside the lock: resolving local assets touches the disk
         rules = (rule for name in names for rule in self.enabled_rules(name))
-        self._compiled = compile_rules(rules, self.folder)
-        self._compiled_signature = signature
-        return self._compiled
+        compiled = compile_rules(rules, self.folder)
+
+        # Kept only if nothing was invalidated meanwhile, such as an asset moving
+        # into the configs folder, so a stale build can't outlive the invalidation
+        with self._lock:
+            if self._generation == generation:
+                self._compiled = compiled
+                self._compiled_signature = signature
+        return compiled
 
     #
     # Local files

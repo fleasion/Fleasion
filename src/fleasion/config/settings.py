@@ -6,6 +6,11 @@ models only group them in code.
 
 Every field falls back to its default on its own when the stored value is
 invalid, so one damaged entry never resets the rest of the file.
+
+Assign settings only on the GUI thread. A validated assignment replaces the
+whole model's values, so two threads assigning different settings at once
+could lose one of the changes. Other threads read freely, and hand changes to
+the GUI thread instead.
 """
 
 from __future__ import annotations
@@ -180,9 +185,12 @@ def _default_on_error(value: Any, handler: ValidatorFunctionWrapHandler) -> Any:
 
 
 class Record(BaseModel):
-    """A small group of values that's always replaced as a whole."""
+    """A small group of values that's always replaced as a whole.
 
-    model_config = ConfigDict(frozen=True)
+    Values a newer build added are kept, so saving here doesn't drop them.
+    """
+
+    model_config = ConfigDict(frozen=True, extra='allow')
 
     @field_validator('*', mode='wrap')
     @classmethod
@@ -250,7 +258,10 @@ _UPSTREAM_GROUPS: Final = {'http_connect': 'upstream_http_connect_', 'socks5': '
 class Settings(Section):
     """The user's preferences."""
 
+    #
     # Appearance
+    #
+
     appearance_style: Annotated[AppearanceStyle, BeforeValidator(_appearance_style)] = 'Glass'
     color_mode: Annotated[ColorMode, BeforeValidator(_color_mode)] = DEFAULT_COLOR_MODE
     accent_color: Annotated[str, BeforeValidator(accent_name)] = DEFAULT_ACCENT
@@ -258,12 +269,18 @@ class Settings(Section):
     language: Annotated[str, BeforeValidator(_language)] = 'en'
     always_on_top: bool = False
 
+    #
     # Previews
+    #
+
     audio_volume: Percent = 70
     obj_show_grid: bool = True
     obj_show_wireframe: bool = False
 
+    #
     # Startup and exit
+    #
+
     open_dashboard_on_launch: bool = True
     run_on_boot: bool = True
     desktop_integration: bool = True
@@ -273,7 +290,10 @@ class Settings(Section):
     close_env_proxy_roblox_on_exit: bool = True
     multi_instance_launching: bool = False
 
+    #
     # Proxy
+    #
+
     # Validated even as the default, so builds that can't run the proxy start with it off
     proxy_features_enabled: Annotated[bool, AfterValidator(_gated_proxy)] = Field(
         default=True, validate_default=True
@@ -292,12 +312,18 @@ class Settings(Section):
         Sequence[OnErrorOmit[Annotated[Mapping[str, str | bool], AsDict]]], AsList
     ] = []
 
+    #
     # Roblox files
+    #
+
     strip_textures: bool = False
     lock_roblox_files_read_only: bool = False
     skip_non_player_anim_replace: bool = False
 
+    #
     # Linux and macOS clients
+    #
+
     linux_client: Annotated[str, BeforeValidator(_linux_client)] = 'auto'
     rosemary_app_path: str = ''
     rosemary_binary_path: str = ''
@@ -308,7 +334,10 @@ class Settings(Section):
         default=False, exclude_if=lambda enabled: not enabled
     )
 
+    #
     # FastFlags
+    #
+
     custom_fflags_enabled: bool = False
     custom_fflags: Annotated[Mapping[str, str], BeforeValidator(fflags.custom_fflags), AsDict] = {}
     custom_fflag_disabled: Annotated[Sequence[str], BeforeValidator(fflags.flag_names), AsList] = []
@@ -328,7 +357,10 @@ class Settings(Section):
         Mapping[str, JsonObject], BeforeValidator(fflags.fflag_actions), AsDict
     ] = {}
 
+    #
     # Dashboard
+    #
+
     close_scraped_games_on_open: bool = True
     close_scraped_games_menu_on_open: bool = True
     close_viewer_on_replace: bool = True
@@ -342,7 +374,10 @@ class Settings(Section):
     profile_picture_entries: Annotated[Sequence[OnErrorOmit[ProfilePicture]], AsList] = []
     username_spoofer: SpooferChoices = SpooferChoices()
 
+    #
     # Configs
+    #
+
     enabled_configs: Names = []
     last_config: str = 'Default'
 

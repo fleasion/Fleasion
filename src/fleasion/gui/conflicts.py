@@ -3,7 +3,7 @@
 Mirrors the proxy's real precedence so the reported winner is what players
 actually get: any replacement beats a removal, local files beat CDN URLs, CDN
 URLs beat ID swaps, and within a mode the config enabled later overwrites the
-earlier one (``AppConfig.get_all_replacements`` uses dict updates).
+earlier one (``compile_rules`` uses dict updates).
 """
 
 from __future__ import annotations

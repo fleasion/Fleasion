@@ -162,6 +162,7 @@ def run_application() -> None:
             repair_autostart_once(
                 args.fleasion_requesting_user_sid,
                 enabled=not args.disable_autostart,
+                proxy_mode=args.autostart_proxy_mode,
             )
         )
     if args.repair_roblox_permissions:
@@ -399,7 +400,7 @@ def run_application() -> None:
 
     set_language(app_config.settings.language)
     apply_language_direction(app)
-    ThemeManager.follow(app_config)
+    ThemeManager.follow(app_config.settings)
     if sys.platform.startswith('linux'):
         restore_legacy_blur()
         platform_linux.set_rosemary_paths(
@@ -993,7 +994,7 @@ def run_application() -> None:
                 QTimer.singleShot(250, _show_macos_rosemary_notice)
                 return
 
-            show_macos_rosemary_notice(app_config, visible_parent_widget())
+            show_macos_rosemary_notice(app_config.state, visible_parent_widget())
 
         QTimer.singleShot(3500, _show_macos_rosemary_notice)
 

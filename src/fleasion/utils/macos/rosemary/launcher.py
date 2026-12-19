@@ -626,8 +626,6 @@ def launch_managed(
     ):
         msg = 'Native Roblox must close before Fleasion can launch it through Rosemary'
         raise ManagedLaunchError(msg)
-    if not app_config.settings.macos_rosemary_enabled:
-        app_config.settings.macos_rosemary_enabled = True
     proxy_url: str | None = None
     managed_hosts = bool(
         app_config.settings.proxy_features_enabled

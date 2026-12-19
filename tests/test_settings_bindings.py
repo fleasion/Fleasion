@@ -19,6 +19,7 @@ from fleasion.config.types import ProxyMode
 from fleasion.gui.bindings import bind_check, bind_member, bind_value, follow, show_choice
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from types import TracebackType
 
 
@@ -193,3 +194,62 @@ def test_unknown_setting_is_refused(app: QApplication) -> None:
     del app
     with pytest.raises(KeyError, match='no_such_setting'):
         follow(QCheckBox(), Settings(), 'no_such_setting', lambda: None)
+
+
+def test_redrawing_from_the_model_emits_nothing_from_the_control(app: QApplication) -> None:
+    del app
+    settings = Settings(close_to_tray=True)
+    control = QCheckBox()
+    bind_check(control, settings, 'close_to_tray')
+    toggled: list[bool] = []
+    control.toggled.connect(toggled.append)
+
+    settings.close_to_tray = False
+    assert not control.isChecked()
+    assert toggled == []
+
+
+def test_change_queued_before_the_widget_goes_is_dropped(
+    app: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    errors: list[BaseException] = []
+
+    def record(_kind: type[BaseException], error: BaseException, _trace: TracebackType | None) -> None:
+        errors.append(error)
+
+    monkeypatch.setattr(sys, 'excepthook', record)
+    settings = Settings(always_on_top=False)
+    control = QCheckBox()
+    bind_check(control, settings, 'always_on_top')
+
+    # Queued for the GUI thread, then the widget is deleted before it runs
+    worker = threading.Thread(target=lambda: setattr(settings, 'always_on_top', True))
+    worker.start()
+    worker.join()
+    _destroy(app, control)
+    psygnal.emit_queued()
+
+    assert errors == []
+    assert settings.always_on_top is True
+
+
+@pytest.mark.parametrize(
+    'bind,field',
+    [
+        (bind_check, 'audio_volume'),
+        (bind_value, 'always_on_top'),
+    ],
+)
+def test_control_refuses_a_setting_of_another_type(
+    app: QApplication, bind: Callable[[QCheckBox | QSpinBox, Settings, str], None], field: str
+) -> None:
+    del app
+    control = QSpinBox() if bind is bind_value else QCheckBox()
+    with pytest.raises(TypeError, match=field):
+        bind(control, Settings(), field)
+
+
+def test_member_control_refuses_a_setting_that_is_not_a_list(app: QApplication) -> None:
+    del app
+    with pytest.raises(TypeError, match='language'):
+        bind_member(QCheckBox(), Settings(), 'language', 'en')

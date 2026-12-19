@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 def test_state_persists_through_config() -> None:
     config = config_with(accent_color='Mint')
     state = GlassState()
-    state.configure(config)
+    state.configure(config.settings)
     assert state.settings.accent == 'Mint'
     state.set_accent('Ice')
     assert config.settings.accent_color == 'Ice'

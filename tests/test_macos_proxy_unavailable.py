@@ -15,6 +15,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 from PySide6.QtWidgets import QApplication, QCheckBox, QLabel, QWidget
 
 from tests.proxy_fakes import attach_runtime
+from fleasion.config.migrations import SETTINGS_VERSION, VERSION_KEY
 from fleasion.config.settings import Settings
 from fleasion.app import tray as tray_module
 from fleasion.app.dialogs.startup import prepare_env_proxy_migration
@@ -50,7 +51,11 @@ def test_macos_proxy_cannot_be_enabled_even_with_stale_settings(
     monkeypatch: pytest.MonkeyPatch, config_paths: Path
 ) -> None:
     config_paths.parent.mkdir(parents=True)
-    config_paths.write_text(json.dumps({'proxy_features_enabled': True}), encoding='utf-8')
+    # Saved by this build, so only the explicit revocation, not a migration, writes the file
+    config_paths.write_text(
+        json.dumps({VERSION_KEY: SETTINGS_VERSION, 'proxy_features_enabled': True}),
+        encoding='utf-8',
+    )
 
     with monkeypatch.context() as macos:
         macos.setattr(sys, 'platform', 'darwin')
@@ -177,7 +182,13 @@ def test_stale_managed_rosemary_opt_in_is_revoked_until_rendering_is_ready(
     assert macos_rosemary_gate.MACOS_ROSEMARY_AVAILABLE is False
     config_paths.parent.mkdir(parents=True)
     config_paths.write_text(
-        json.dumps({'proxy_features_enabled': True, 'macos_rosemary_enabled': True}),
+        json.dumps(
+            {
+                VERSION_KEY: SETTINGS_VERSION,
+                'proxy_features_enabled': True,
+                'macos_rosemary_enabled': True,
+            }
+        ),
         encoding='utf-8',
     )
     with monkeypatch.context() as macos:
@@ -192,8 +203,12 @@ def test_stale_managed_rosemary_opt_in_is_revoked_until_rendering_is_ready(
         config.settings.proxy_features_enabled = True
         assert config.settings.macos_rosemary_enabled is False
         assert config.settings.proxy_features_enabled is False
-        assert config.settings.macos_rosemary_enabled is False
-        assert config.settings.proxy_features_enabled is False
+
+        # A later build with Rosemary doesn't quietly bring the old opt-in back
+        macos.setattr(macos_rosemary_gate, 'MACOS_ROSEMARY_AVAILABLE', True)
+        reloaded = config_module.load_app_config()
+        assert reloaded.settings.macos_rosemary_enabled is False
+        assert reloaded.settings.proxy_features_enabled is False
 
 
 def test_dormant_macos_proxy_rejects_direct_stale_opt_in(

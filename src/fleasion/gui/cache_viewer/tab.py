@@ -1370,12 +1370,19 @@ class CacheViewerTab(QWidget):
                 self.scraper_toggle.setChecked(enabled)
 
     def set_show_names(self, enabled: bool) -> None:
-        """Update whether resolved names are displayed in the asset table."""
-        self._on_show_names_toggled(enabled)
+        """Show resolved names instead of hashes in the asset table."""
+        if enabled != self._show_names:
+            self._show_names = enabled
+            # Before the table is built, its rows start out drawn this way
+            if self._ui_ready:
+                self._redraw_names()
 
     def set_show_creator_id(self, enabled: bool) -> None:
-        """Update whether creator IDs are displayed in the creator column."""
-        self._on_show_creator_id_toggled(enabled)
+        """Show creator IDs in the creator column."""
+        if enabled != self._show_creator_id:
+            self._show_creator_id = enabled
+            if self._ui_ready:
+                self._redraw_creators()
 
     def _on_search_text_changed(self) -> None:
         """Handle search text change - debounce to avoid too many searches."""
@@ -1479,11 +1486,8 @@ class CacheViewerTab(QWidget):
             return str(creator_id)
         return ''
 
-    def _on_show_creator_id_toggled(self, checked: bool) -> None:
-        """Handle Show User ID toggle — refresh the creator column for all rows."""
-        self._show_creator_id = checked
-        if self._settings is not None:
-            self._settings.show_creator_id = checked
+    def _redraw_creators(self) -> None:
+        """Refresh the creator column of every row."""
         self.table.setUpdatesEnabled(False)
         try:
             for info in self._asset_info.values():
@@ -1496,12 +1500,8 @@ class CacheViewerTab(QWidget):
         finally:
             self.table.setUpdatesEnabled(True)
 
-    def _on_show_names_toggled(self, checked: bool) -> None:
-        """Handle Show Names toggle."""
-        self._show_names = checked
-        if self._settings is not None:
-            self._settings.show_names = checked
-
+    def _redraw_names(self) -> None:
+        """Show each row's resolved name or its hash, as the setting asks."""
         # Disable updates for performance
         self.table.setUpdatesEnabled(False)
         try:
@@ -1514,7 +1514,9 @@ class CacheViewerTab(QWidget):
                     continue
 
                 resolved_name = info.get('resolved_name')
-                display_val = resolved_name if checked and resolved_name else info.get('hash', '')
+                display_val = (
+                    resolved_name if self._show_names and resolved_name else info.get('hash', '')
+                )
 
                 item = self.table.item(row, Column.HASH_NAME)
                 if item:

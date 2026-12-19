@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from tests.config_fakes import current_maps
 from fleasion.config import app_config as config_module
 from fleasion.config.rules import is_rule_entry
 from fleasion.config.values import bool_value, int_value, parse_int, str_value, string_list
@@ -80,6 +81,6 @@ def test_invalid_persisted_settings_and_replacement_targets_are_safe(
         {'replace_ids': [789], 'mode': 'cdn', 'cdn_url': 'https://example.test/asset'},
     ])
     manager.profiles.enabled = ['Default']
-    _, _, cdn, local = manager.profiles.maps()[0]
+    _, _, cdn, local = current_maps(manager).maps
     assert cdn == {789: 'https://example.test/asset'}
     assert local == {}

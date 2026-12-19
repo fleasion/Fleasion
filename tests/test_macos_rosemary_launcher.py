@@ -367,7 +367,6 @@ def test_disabled_proxy_still_launches_rosemary_without_interception(
     result = launcher.launch_managed(config, cast('object', proxy))
     assert result.running
     assert config.settings.proxy_features_enabled is False
-    assert config.settings.macos_rosemary_enabled
     assert config.settings.proxy_mode == 'hosts'
     assert events == ['prefix-ready', 'managed-launch', 'registered']
 

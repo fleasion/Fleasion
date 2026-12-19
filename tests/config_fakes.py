@@ -10,8 +10,10 @@ from fleasion.config.app_config import AppConfig
 from fleasion.config.migrations import SETTINGS_VERSION, VERSION_KEY
 from fleasion.config.profiles import ConfigProfiles
 from fleasion.config.settings_file import SettingsFile
+from fleasion.proxy.replacement_index import ReplacementIndex
 
 if TYPE_CHECKING:
+    from fleasion.proxy.replacement_index import ReplacementSnapshot
     from fleasion.utils.formats.json_types import JsonObject
 
 
@@ -28,3 +30,8 @@ def config_with(**values: object) -> AppConfig:
     file = SettingsFile(folder / 'settings.json', cast('JsonObject', stored))
     profiles = ConfigProfiles(folder / 'configs', file.settings)
     return AppConfig(file.settings, file.layout, file.state, profiles, file)
+
+
+def current_maps(config: AppConfig) -> ReplacementSnapshot:
+    """The replacement maps the proxy would serve now, read as the proxy reads them."""
+    return ReplacementIndex(config.profiles).current()

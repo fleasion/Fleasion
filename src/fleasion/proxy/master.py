@@ -573,7 +573,10 @@ class ProxyMaster:
         toggles above) so they survive a restart without the dialog needing
         to have been opened.
         """
-        return [rule for rule in self.settings.auto_replace_rules if _is_auto_replace_rule(rule)]
+        # Copies, so editing a rule can't change the stored one before it's saved
+        return [
+            rule.copy() for rule in self.settings.auto_replace_rules if _is_auto_replace_rule(rule)
+        ]
 
     def set_auto_replace_rules(self, rules: list[AutoReplaceRule]) -> None:
         self.settings.auto_replace_rules = [
@@ -581,7 +584,7 @@ class ProxyMaster:
             for rule in rules
         ]
         if self._proxy is not None:
-            self._proxy.auto_replace_rules = list(rules)
+            self._proxy.auto_replace_rules = self.get_auto_replace_rules()
 
     def replay_env_proxy_request(self, entry_id: int, edited_text: str | None = None) -> bool:
         """Resend a captured/edited request fresh, overwriting that SAME

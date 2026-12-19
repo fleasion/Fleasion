@@ -93,9 +93,9 @@ def test_reselecting_current_preference_does_no_work(monkeypatch: pytest.MonkeyP
     config = config_with(appearance_style='Glass', color_mode='Dark', accent_color='Rose')
     config.settings.events.all.connect(_unexpected_setup)
     monkeypatch.setattr(ThemeManager, 'apply_appearance', _unexpected_setup)
-    ThemeManager.set_preference(config, 'style', 'Glass')
-    ThemeManager.set_preference(config, 'color_mode', 'Dark')
-    ThemeManager.set_preference(config, 'accent', 'Rose')
+    ThemeManager.set_preference(config.settings, 'style', 'Glass')
+    ThemeManager.set_preference(config.settings, 'color_mode', 'Dark')
+    ThemeManager.set_preference(config.settings, 'accent', 'Rose')
 
 
 def test_glass_bevel_colors_follow_selected_mode_instead_of_previous_palette(

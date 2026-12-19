@@ -35,7 +35,6 @@ if TYPE_CHECKING:
     from typing import Literal
 
     from fleasion.appearance import AppearanceStyle, ColorMode
-    from fleasion.config.app_config import AppConfig
     from fleasion.config.settings import Settings
 
 
@@ -126,10 +125,9 @@ class ThemeManager:
         return ThemeManager._events
 
     @staticmethod
-    def follow(config: AppConfig) -> None:
+    def follow(settings: Settings) -> None:
         """Apply the saved appearance now, and again whenever one of its settings changes."""
-        glass.theme.configure(config)
-        settings = config.settings
+        glass.theme.configure(settings)
 
         def apply() -> None:
             ThemeManager.apply_appearance(
@@ -149,22 +147,22 @@ class ThemeManager:
 
     @staticmethod
     def set_preference(
-        config: AppConfig, preference: Literal['style', 'color_mode', 'accent'], value: str
+        settings: Settings, preference: Literal['style', 'color_mode', 'accent'], value: str
     ) -> None:
         if preference == 'style':
             style = appearance_style(value)
-            if config.settings.appearance_style == style:
+            if settings.appearance_style == style:
                 return
-            config.settings.appearance_style = style
+            settings.appearance_style = style
         elif preference == 'color_mode':
             mode = color_mode(value)
-            if config.settings.color_mode == mode:
+            if settings.color_mode == mode:
                 return
-            config.settings.color_mode = mode
+            settings.color_mode = mode
         else:
             if value == 'Custom':
                 picked = QColorDialog.getColor(
-                    QColor(config.settings.custom_accent_color),
+                    QColor(settings.custom_accent_color),
                     QApplication.activeWindow(),
                     tr('settings.appearance.accent'),
                 )
@@ -173,10 +171,10 @@ class ThemeManager:
                 value = picked.name()
             resolved = accent_name(value)
             if resolved.startswith('#'):
-                config.settings.custom_accent_color = resolved
-            if config.settings.accent_color == resolved:
+                settings.custom_accent_color = resolved
+            if settings.accent_color == resolved:
                 return
-            config.settings.accent_color = resolved
+            settings.accent_color = resolved
 
     @staticmethod
     def apply_theme(theme: str) -> None:

@@ -13,6 +13,7 @@ from PySide6.QtCore import QCoreApplication, QEvent, Qt
 from PySide6.QtWidgets import QApplication, QDialog, QTreeWidget, QVBoxLayout, QWidget
 from shiboken6 import isValid
 
+from tests.config_fakes import current_maps
 from fleasion.config import app_config as app_config_module
 from fleasion.gui import glass
 from fleasion.gui.command_palette import CommandPalette
@@ -72,7 +73,7 @@ def test_conflict_retains_higher_priority_rule(config: app_config_module.AppConf
             {'mode': 'cdn', 'replace_ids': [1001], 'cdn_url': 'https://example.invalid/b'},
         ],
     )
-    assert 1001 in config.profiles.maps()[0][3]
+    assert 1001 in current_maps(config).maps[3]
     (conflict,) = find_conflicts(config.profiles)
     assert conflict.winner.config == 'a'
     assert conflict.winner.rule == 'local'
@@ -87,7 +88,7 @@ def test_asset_aliases_are_normalized(
 ) -> None:
     _enable(config, 'a', [{'replace_ids': [first], 'with_id': 2001}])
     _enable(config, 'b', [{'replace_ids': [second], 'with_id': 2002}])
-    assert len(config.profiles.maps()[0][0]) == 1
+    assert len(current_maps(config).maps[0]) == 1
     (conflict,) = find_conflicts(config.profiles)
     assert conflict.winner.config == 'b'
 
@@ -97,7 +98,7 @@ def test_invalid_id_list_does_not_crash_badge(
     config: app_config_module.AppConfig,
 ) -> None:
     _enable(config, 'a', [{'replace_ids': 1001, 'with_id': 2001}])
-    assert config.profiles.maps()[0] == ({}, set(), {}, {})
+    assert current_maps(config).maps == ({}, set(), {}, {})
     badge = ConflictBadge(config.profiles)
     assert badge.conflicts == []
     badge.deleteLater()

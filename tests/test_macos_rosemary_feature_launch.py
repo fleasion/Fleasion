@@ -150,10 +150,13 @@ def test_download_requires_explicit_acceptance_without_native_macos_message_box(
     controller.launch()
     assert not controller.busy
     assert not started
+    assert not config.settings.macos_rosemary_enabled
     controller.launch()
     assert controller.busy
     assert started == ['worker']
     assert config.settings.proxy_features_enabled is True
+    # Starting a managed launch is the opt-in, recorded on the GUI thread
+    assert config.settings.macos_rosemary_enabled
     parent.close()
 
 

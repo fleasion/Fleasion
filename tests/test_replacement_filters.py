@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, cast
 import numpy as np
 import pytest
 
+from tests.config_fakes import current_maps
 from tests.proxy_fakes import replacements_from
 import soundfile  # pyright: ignore[reportMissingTypeStubs]
 
@@ -173,8 +174,8 @@ def test_config_keeps_filtered_rules_out_of_the_unconditional_maps(
     )
     manager.profiles.enabled = ['c']
 
-    _replacements, _removals, _cdn, local = manager.profiles.maps()[0]
-    filtered = manager.profiles.maps()[1]
+    _replacements, _removals, _cdn, local = current_maps(manager).maps
+    filtered = current_maps(manager).filtered
 
     assert local == {}
     (route,) = filtered[3]

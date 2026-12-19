@@ -145,12 +145,12 @@ def test_all_combinations_have_readable_palettes(
 def test_switching_style_preserves_mode_and_accent(
     app: QApplication, config: app_config_module.AppConfig
 ) -> None:
-    ThemeManager.follow(config)
+    ThemeManager.follow(config.settings)
     config.settings.color_mode = 'Light'
     config.settings.accent_color = 'Amber'
     config.settings.appearance_style = 'Fusion'
     for style in ('Glass', 'Fusion', 'Glass'):
-        ThemeManager.set_preference(config, 'style', style)
+        ThemeManager.set_preference(config.settings, 'style', style)
         assert config.settings.color_mode == 'Light'
         assert config.settings.accent_color == 'Amber'
         assert state.settings.accent == 'Amber'
@@ -219,7 +219,7 @@ def test_external_native_palette_update_refreshes_system_glass(
 def test_swatches_apply_live_and_settings_refresh_without_writes(
     app: QApplication, config: app_config_module.AppConfig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    ThemeManager.follow(config)
+    ThemeManager.follow(config.settings)
     tab = SettingsTab(config)
     try:
         button = tab.findChild(AccentSwatch, 'AccentTeal')
@@ -227,8 +227,8 @@ def test_swatches_apply_live_and_settings_refresh_without_writes(
         button.click()
         assert config.settings.accent_color == 'Teal'
         assert tab._accent_selector.accent() == 'Teal'  # pyright: ignore[reportPrivateUsage]
-        ThemeManager.set_preference(config, 'style', 'Glass')
-        ThemeManager.set_preference(config, 'color_mode', 'Light')
+        ThemeManager.set_preference(config.settings, 'style', 'Glass')
+        ThemeManager.set_preference(config.settings, 'color_mode', 'Light')
         assert tab._style_buttons['Glass'].isChecked()  # pyright: ignore[reportPrivateUsage]
         assert tab._theme_selector.theme() == 'Light'  # pyright: ignore[reportPrivateUsage]
         assert tab.findChild(QComboBox, 'GlassBackdropCombo') is None
@@ -249,7 +249,7 @@ def test_swatches_apply_live_and_settings_refresh_without_writes(
 def test_tray_actions_and_settings_stay_in_sync(
     app: QApplication, config: app_config_module.AppConfig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    ThemeManager.follow(config)
+    ThemeManager.follow(config.settings)
     tray = SystemTray.__new__(SystemTray)
     tray.app_config = config
     tray.menu = QMenu()
@@ -270,8 +270,8 @@ def test_tray_actions_and_settings_stay_in_sync(
         assert tab._style_buttons['Glass'].isChecked()  # pyright: ignore[reportPrivateUsage]
         assert tab._theme_selector.theme() == 'Light'  # pyright: ignore[reportPrivateUsage]
         assert tab._accent_selector.accent() == 'Coral'  # pyright: ignore[reportPrivateUsage]
-        ThemeManager.set_preference(config, 'style', 'Fusion')
-        ThemeManager.set_preference(config, 'accent', 'Teal')
+        ThemeManager.set_preference(config.settings, 'style', 'Fusion')
+        ThemeManager.set_preference(config.settings, 'accent', 'Teal')
         assert tray.style_actions['Fusion'].isChecked()
         assert not tray.style_actions['Glass'].isChecked()
         assert tray.accent_actions['Teal'].isChecked()
@@ -286,7 +286,7 @@ def test_tray_actions_and_settings_stay_in_sync(
 def test_command_palette_changes_each_preference_independently(
     app: QApplication, config: app_config_module.AppConfig
 ) -> None:
-    ThemeManager.follow(config)
+    ThemeManager.follow(config.settings)
     window = ReplacerConfigWindow(config, system_tray=None)
     try:
         def run_choice(kind: str, title: str) -> None:
@@ -347,14 +347,14 @@ def test_glass_surfaces_follow_the_theme_except_dark_and_light(
 def test_theme_cards_and_swatches_follow_preferences(
     app: QApplication, config: app_config_module.AppConfig
 ) -> None:
-    ThemeManager.follow(config)
+    ThemeManager.follow(config.settings)
     tab = SettingsTab(config)
     try:
         selector = tab._theme_selector  # pyright: ignore[reportPrivateUsage]
         selector.card('Dracula').click()
         assert config.settings.color_mode == 'Dracula'
         assert app.palette().window().color().rgb() == theme_colors('Dracula').window.rgb()
-        ThemeManager.set_preference(config, 'color_mode', 'Sand')
+        ThemeManager.set_preference(config.settings, 'color_mode', 'Sand')
         assert selector.theme() == 'Sand'
         swatches = tab._accent_selector  # pyright: ignore[reportPrivateUsage]
         assert swatches.button('Theme').color() == ThemeManager.theme_accent_color()

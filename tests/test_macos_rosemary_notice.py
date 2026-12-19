@@ -123,7 +123,9 @@ def test_existing_one_time_flag_is_saved_only_after_button_acknowledgment(
     code = QDialog.DialogCode.Accepted if accepted else QDialog.DialogCode.Rejected
     monkeypatch.setattr(notice.MacOSRosemaryNoticeDialog, 'exec', lambda _self: code)
 
-    result = notice.show_macos_rosemary_notice(config)
+    result = notice.show_macos_rosemary_notice(config.state)
 
     assert result is accepted
     assert config.state.macos_rosemary_notice_shown is accepted
+    # Only an acknowledgment changes anything, so only it is saved
+    assert config.file.has_pending_save is accepted

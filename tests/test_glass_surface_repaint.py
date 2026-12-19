@@ -100,7 +100,7 @@ def test_live_backing_store_has_no_old_content_after_move_and_scroll(
     previous_style = ThemeManager._style  # pyright: ignore[reportPrivateUsage]
     previous_mode = ThemeManager._color_mode  # pyright: ignore[reportPrivateUsage]
     previous_accent = ThemeManager._accent  # pyright: ignore[reportPrivateUsage]
-    monkeypatch.setattr(state, '_config', None)
+    monkeypatch.setattr(state, '_settings', None)
     window = QDialog()
     window.resize(400, 260)
     layout = QVBoxLayout(window)

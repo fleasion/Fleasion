@@ -50,6 +50,8 @@ from .synthetic import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from fleasion.config.replacement_filters import FilteredRoute
     from fleasion.config.types import ReplacementMaps
     from fleasion.proxy.assets.prewarm import PrewarmAsset
@@ -102,6 +104,7 @@ class TextureStripper:
 
         # Routes are dropped once the replacement maps are rebuilt
         self._seen = replacements.current()
+        self._seen_generation = replacements.generation
 
         # An explicit FLEASION_ASSET_SYNTHETIC_CDN always wins over the client default
         self._synthetic_cdn_override = _env_flag('FLEASION_ASSET_SYNTHETIC_CDN')
@@ -150,11 +153,22 @@ class TextureStripper:
 
     def _sync_replacements(self) -> ReplacementSnapshot:
         """The current maps, dropping every route once they were rebuilt."""
+        generation = self.replacements.generation
         snapshot = self.replacements.current()
         if snapshot is not self._seen:
             self.reset_routes('replacement configuration changed')
             self._seen = snapshot
+        self._seen_generation = generation
         return snapshot
+
+    def _sync_routes(self) -> None:
+        """Drop every route once the maps were rebuilt, without reading config files.
+
+        CDN requests come often, so they only notice rebuilds the generation
+        announces; batch requests also notice config files edited unannounced.
+        """
+        if self.replacements.generation != self._seen_generation:
+            self._sync_replacements()
 
     def reset_routes(self, reason: str = '') -> dict[str, int]:
         """Discard every request-derived route without deleting reusable assets."""
@@ -229,8 +243,9 @@ class TextureStripper:
         snapshot = self._sync_replacements()
         self.routes.register_batch(batch_id)
 
-        # The caller's maps may predate a UI config toggle, so use the current ones
-        rules = self._batch_rules(snapshot.maps)
+        # The caller's maps may predate a UI config toggle, so use the current ones, and
+        # take the filtered routes from the same snapshot so the batch sees one revision
+        rules = self._batch_rules(snapshot.maps, snapshot.filtered)
         result = BatchRequest(self, batch_id, items, rules).rewrite()
         if result is None:
             return body, body
@@ -238,9 +253,11 @@ class TextureStripper:
         encoded = fast_json.dumps(rewritten)
         return encoded, encoded if scraper_items is rewritten else fast_json.dumps(scraper_items)
 
-    def _batch_rules(self, maps: ReplacementMaps) -> BatchRules:
+    def _batch_rules(
+        self, maps: ReplacementMaps, filtered: Mapping[AssetKey, FilteredRoutes]
+    ) -> BatchRules:
         """Adjust the configured maps for one batch, starting a precheck for new targets."""
-        rules = BatchRules.from_maps(maps, self._filtered_replacements())
+        rules = BatchRules.from_maps(maps, filtered)
         if self.precheck.predownloaded:
             rules.use_predownloaded(self.precheck)
         scraper = self._cache_scraper
@@ -351,7 +368,7 @@ class TextureStripper:
         Used by the server to decide whether to wait briefly for the batch
         response coroutine to register a CDN URL before giving up.
         """
-        self._sync_replacements()
+        self._sync_routes()
         return self.routes.has_pending()
 
     def has_cdn_route(self, host: str, path: str) -> bool:
@@ -360,7 +377,7 @@ class TextureStripper:
         The HTTP/2 streaming path must not consume one-shot routes just to
         determine whether the request can be forwarded unmodified.
         """
-        self._sync_replacements()
+        self._sync_routes()
         if is_synthetic_cdn_request(host, path):
             return True
         return self.routes.has_route(f'https://{host}{path}'.split('?', 1)[0])
@@ -372,7 +389,7 @@ class TextureStripper:
         session can read the original response bytes, detect the rig, then
         serve the rig-matched local replacement file instead.
         """
-        self._sync_replacements()
+        self._sync_routes()
         base_url = f'https://{host}{path}'.split('?')[0]
         if not is_synthetic_cdn_request(host, path):
             match = self.routes.take(base_url, sticky=self._synthetic_cdn_enabled)
@@ -606,6 +623,11 @@ class TextureStripper:
             return path
         return f'{path[:start]}{replacement_id}{path[end:]}'
 
+    def route_generation(self) -> int:
+        """The current route generation, after dropping routes the maps have outgrown."""
+        self._sync_routes()
+        return self.routes.generation
+
     def issue_direct_route(
         self, asset_id: object, kind: RouteAction, target: str, original_location: str = ''
     ) -> str:
@@ -622,8 +644,13 @@ class TextureStripper:
         action: DirectAction,
         location: str,
         body: bytes,
+        generation: int | None = None,
     ) -> tuple[str | None, bytes | None]:
         """Point a direct endpoint's CDN location at the replacement.
+
+        ``generation`` is the route generation the action was decided under. If
+        the routes were reset since, such as by disabling the config, the
+        response is left alone rather than bringing the old route back.
 
         ``/v1/asset`` answers with a ``302`` Location; the ``assetId`` and V2
         endpoints answer with JSON ``location``/``locations``. Only the URL is
@@ -636,6 +663,8 @@ class TextureStripper:
         """
         kind, target = action
         asset_id = direct_asset_id(path)
+        if generation is not None and generation != self.route_generation():
+            return None, None
         if location:
             url = self.issue_direct_route(asset_id, kind, target, location)
             log_buffer.log('Replacer', f'Will serve {kind} replacement for {asset_id} (unbatched)')

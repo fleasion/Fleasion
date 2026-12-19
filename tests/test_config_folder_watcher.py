@@ -9,6 +9,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 from PySide6.QtCore import QFileSystemWatcher, QTimer
 from PySide6.QtWidgets import QApplication, QMessageBox
 
+from tests.config_fakes import current_maps
 from fleasion.config import ConfigFolderWatcher, app_config as manager_module
 
 if TYPE_CHECKING:
@@ -247,7 +248,7 @@ def test_asset_directory_change_invalidates_replacements_cache(
             'local_path': '/StickObj/stick.obj',
         }
     ])
-    manager.profiles.maps()[0]
+    current_maps(manager).maps
     assert _maps_cached(manager)
 
     watcher = _TestConfigFolderWatcher(manager.profiles, folder=configs_dir)
@@ -284,7 +285,7 @@ def test_watcher_registration_failure_uses_cache_invalidation_fallback(
     app = _qapp()
     manager, configs_dir = _manager(tmp_path, monkeypatch)
     manager.profiles.enabled = ['Default']
-    manager.profiles.maps()[0]
+    current_maps(manager).maps
     assert _maps_cached(manager)
 
     registration_fails = True

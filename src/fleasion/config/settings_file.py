@@ -9,9 +9,12 @@ from copy import deepcopy
 from functools import partial
 from typing import TYPE_CHECKING, Final, override
 
+from psygnal import Signal
+
+from fleasion.utils import log_buffer
 from fleasion.utils.formats.json_types import as_json_object
 
-from .json_files import load_json_file, write_json
+from .json_files import decode_json, load_json_file, write_json
 from .migrations import SETTINGS_VERSION, VERSION_KEY, migrate
 from .profiles import file_signature
 from .settings import AppState, Layout, Settings, stored_keys
@@ -21,12 +24,17 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+    from psygnal import EmissionInfo
+
     from fleasion.utils.formats.json_types import JsonObject
 
     from .types import FileSignature
 
 SAVE_DELAY_SECONDS: Final = 0.5
 """How long saving waits after the last change, so a burst of edits writes once."""
+
+RETRY_DELAY_SECONDS: Final = 5.0
+"""How long a save that failed waits before trying again."""
 
 
 class SettingsLoadError(ValueError):
@@ -37,8 +45,11 @@ class SettingsLoadError(ValueError):
         super().__init__(f'{reason}: {path}')
 
 
-def read_settings(path: Path) -> JsonObject:
+def read_settings(path: Path, *, rewrite: bool = True) -> JsonObject:
     """The raw settings stored at ``path``, or an empty object for a new install.
+
+    A file in a legacy text encoding is rewritten as UTF-8, unless ``rewrite``
+    is off.
 
     Raises
     ------
@@ -49,7 +60,9 @@ def read_settings(path: Path) -> JsonObject:
     if not path.exists():
         return {}
     try:
-        loaded = as_json_object(load_json_file(path))
+        loaded = as_json_object(
+            load_json_file(path) if rewrite else decode_json(path.read_bytes())[0]
+        )
     except (json.JSONDecodeError, OSError, TypeError, UnicodeDecodeError) as exc:
         raise SettingsLoadError(path, 'Could not read existing Fleasion settings') from exc
     if loaded is None:
@@ -63,7 +76,7 @@ def load_settings(path: Path) -> Settings:
     Short-lived helpers, such as elevated repairs, use this so they never
     rewrite the user's settings.
     """
-    raw = read_settings(path)
+    raw = read_settings(path, rewrite=False)
     migrate(raw)
     return Settings.model_validate(raw)
 
@@ -96,6 +109,9 @@ class SettingsFile:
     Saving waits ``SAVE_DELAY_SECONDS`` after the last change. Code that must
     reach the disk before the process restarts or exits calls ``flush``.
 
+    If another program edited the file since Fleasion last wrote it, a save
+    keeps those edits for every setting Fleasion hasn't changed meanwhile.
+
     Attributes
     ----------
     settings : Settings
@@ -105,6 +121,9 @@ class SettingsFile:
     state : AppState
         What Fleasion has already done or shown on this machine.
     """
+
+    _merge_requested = Signal()
+    """Asks the thread that owns the settings to save, merging edits made elsewhere."""
 
     def __init__(self, path: Path, stored: JsonObject | None = None) -> None:
         self.path = path
@@ -125,26 +144,34 @@ class SettingsFile:
             key: value for key, value in raw.items() if key not in known and key != VERSION_KEY
         }
 
-        # The pending save, and a count that tells a stale timer it was replaced
+        # Whether a change isn't written yet, the settings it touched, the save
+        # waiting to write it, and a count that tells a stale timer it was replaced
         self._lock = threading.RLock()
+        self._unsaved = False
+        self._changed: set[str] = set()
+        self._merging = False
         self._timer: _SaveTimer | None = None
         self._revision = 0
         self._last_written = file_signature(path)
 
-        for section in (self.settings, self.layout, self.state):
+        for section in self._sections():
             section.events.all.connect(self._schedule_save)
+
+        # Merging assigns settings, which happens only on the thread that owns them
+        self._merge_requested.connect(self._save_now, thread='main')
 
         # Keep upgraded settings, so migrations never run twice. If this write
         # fails, the next saved change writes them instead
         if migrated:
+            self._unsaved = True
             with suppress(OSError):
                 self.flush()
 
     @property
     def has_pending_save(self) -> bool:
-        """Whether a change is waiting to be written."""
+        """Whether a change isn't written yet, including one whose save failed."""
         with self._lock:
-            return self._timer is not None
+            return self._unsaved
 
     @property
     def last_written_signature(self) -> FileSignature:
@@ -163,25 +190,109 @@ class SettingsFile:
         }
 
     def flush(self) -> None:
-        """Write the settings now, cancelling any pending save."""
+        """Write the settings now, cancelling any pending save.
+
+        Call it on the thread that owns the settings, which merging edits made
+        elsewhere assigns.
+
+        Raises
+        ------
+        OSError
+            If the file can't be written; the changes stay unsaved.
+        """
         with self._lock:
             self._cancel_pending_save()
+            self._merge_edits_made_elsewhere()
             self.path.parent.mkdir(parents=True, exist_ok=True)
             write_json(self.path, self.stored())
             self._last_written = file_signature(self.path)
+            self._changed.clear()
+            self._unsaved = False
 
-    def _schedule_save(self) -> None:
+    def _sections(self) -> tuple[Settings, Layout, AppState]:
+        return self.settings, self.layout, self.state
+
+    def _schedule_save(self, info: EmissionInfo) -> None:
         with self._lock:
-            self._cancel_pending_save()
-            timer = _SaveTimer(SAVE_DELAY_SECONDS, partial(self._save_if_current, self._revision))
-            self._timer = timer
-            timer.start()
+            if self._merging:
+                return
+            self._changed.add(info.signal.name)
+            self._unsaved = True
+            self._start_timer(SAVE_DELAY_SECONDS)
+
+    def _edited_elsewhere(self) -> bool:
+        """Whether another program wrote the file since Fleasion last did."""
+        signature = file_signature(self.path)
+        return signature is not None and signature != self._last_written
+
+    def _merge_edits_made_elsewhere(self) -> None:
+        """Take another program's edits to every setting not changed here since the last write.
+
+        A deleted or unreadable file has nothing to merge, so it never resets settings.
+        """
+        if not self._edited_elsewhere():
+            return
+        try:
+            raw = read_settings(self.path, rewrite=False)
+        except SettingsLoadError:
+            return
+        if not raw:
+            return
+        migrate(raw)
+        theirs = (
+            Settings.model_validate(raw),
+            Layout.model_validate(raw),
+            AppState.model_validate(raw),
+        )
+
+        # The sections are generic here, so their fields are read and set by name
+        self._merging = True
+        try:
+            for ours, their in zip(self._sections(), theirs, strict=True):
+                for name in type(ours).model_fields:
+                    value = getattr(their, name)
+                    if name not in self._changed and value != getattr(ours, name):
+                        setattr(ours, name, value)
+        finally:
+            self._merging = False
+
+        known = stored_keys()
+        self._unknown = {
+            key: value for key, value in raw.items() if key not in known and key != VERSION_KEY
+        }
+        self.version = max(self.version, int_value(raw.get(VERSION_KEY)))
+        log_buffer.log('Settings', 'Kept settings another program changed in the settings file')
+
+    def _save_now(self) -> None:
+        try:
+            self.flush()
+        except OSError as exc:
+            log_buffer.log('Settings', f'Could not save settings, retrying: {exc}')
+            with self._lock:
+                self._start_timer(RETRY_DELAY_SECONDS)
+
+    def _start_timer(self, delay: float) -> None:
+        self._cancel_pending_save()
+        timer = _SaveTimer(delay, partial(self._save_if_current, self._revision))
+        self._timer = timer
+        timer.start()
 
     def _save_if_current(self, revision: int) -> None:
         with self._lock:
             # A later change restarted the delay, or flush already wrote it
-            if revision == self._revision and self._timer is not None:
+            if revision != self._revision or self._timer is None:
+                return
+            if self._edited_elsewhere():
+                # Merging assigns settings, so the owning thread saves instead
+                self._timer = None
+                self._merge_requested.emit()
+                return
+            try:
                 self.flush()
+            except OSError as exc:
+                # Another program may hold the file for a moment, so try again later
+                log_buffer.log('Settings', f'Could not save settings, retrying: {exc}')
+                self._start_timer(RETRY_DELAY_SECONDS)
 
     def _cancel_pending_save(self) -> None:
         self._revision += 1

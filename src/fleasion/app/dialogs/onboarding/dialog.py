@@ -86,7 +86,7 @@ class FirstTimeSetupDialog(QDialog):
         self.languages = LanguagePage(config.settings.language)
         self.guide = GuidePage()
         self.safety = SafetyPage()
-        self.preferences = PreferencesPage(config)
+        self.preferences = PreferencesPage(config.settings)
         self.steps: tuple[SetupPage, ...] = (
             self.languages,
             self.guide,

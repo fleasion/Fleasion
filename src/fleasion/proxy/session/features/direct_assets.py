@@ -39,6 +39,7 @@ class DirectAssets(SessionFeature):
 
     # What the current exchange needs once its response arrives
     _route: DirectAction | None = None
+    _route_generation = 0
     _id_rewritten = False
     _filters_prewarm = False
 
@@ -68,6 +69,9 @@ class DirectAssets(SessionFeature):
                 return await self.context.answer(local_response(404, _REMOVED_ASSET_BODY))
 
             self._route = action
+            if action is not None:
+                # Remembered so a route reset while the response is in flight sticks
+                self._route_generation = stripper.route_generation()
             self._rewrite_asset_id(exchange)
 
         self._filters_prewarm = (
@@ -144,7 +148,7 @@ class DirectAssets(SessionFeature):
         )
         body = decompress_body(response.payload, response.headers)
         new_location, new_body = self.proxy.texture_stripper.rewrite_direct_asset_response(
-            exchange.path, route, location, body
+            exchange.path, route, location, body, self._route_generation
         )
         if new_location is not None:
             response.headers = {**response.headers, b'location': new_location.encode()}

@@ -39,7 +39,7 @@ from PySide6.QtWidgets import (
 )
 lazy import requests as _requests
 
-from fleasion.config.settings import SpooferChoices
+from fleasion.config.settings import replaced
 from fleasion.gui.page_margins import PageMargins
 from fleasion.localization import tr, tr_count
 from fleasion.utils import desktop as _platform_windows
@@ -1099,7 +1099,10 @@ class RandoStuffTab(QWidget):
 
     def _persist_username_spoofer_state(self, state: UsernameSpooferState) -> None:
         if self._config is not None:
-            self._config.settings.username_spoofer = SpooferChoices.model_validate(state)
+            # Keeps any choices a newer build added
+            self._config.settings.username_spoofer = replaced(
+                self._config.settings.username_spoofer, **state
+            )
 
     def _push_username_spoofer_runtime_state(self) -> None:
         spoofer = getattr(self._proxy_master, 'username_spoofer', None)

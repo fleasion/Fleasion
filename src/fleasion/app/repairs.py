@@ -36,6 +36,7 @@ if TYPE_CHECKING:
     from fleasion.app.error_details import (
         ErrorDetails,
     )
+    from fleasion.config.types import ProxyMode
 
 
 WINDOWS_HOSTS_CLEANUP_TIMEOUT_SECONDS = 15 * 60
@@ -122,8 +123,17 @@ def run_privileged_hosts_cleanup(parent: QWidget | None = None) -> bool:
     return False
 
 
-def repair_autostart_once(requesting_user_sid: str | None = None, *, enabled: bool = True) -> int:
-    """Repair or remove Windows autostart from a one-shot elevated process."""
+def repair_autostart_once(
+    requesting_user_sid: str | None = None,
+    *,
+    enabled: bool = True,
+    proxy_mode: ProxyMode | None = None,
+) -> int:
+    """Repair or remove Windows autostart from a one-shot elevated process.
+
+    ``proxy_mode`` is the mode the requesting process uses, which may not be
+    saved yet; without it the saved mode is read.
+    """
     if sys.platform != 'win32' or not is_admin():
         log_buffer.log(
             'Autostart', 'Elevated autostart repair rejected: administrator access is required'
@@ -142,10 +152,11 @@ def repair_autostart_once(requesting_user_sid: str | None = None, *, enabled: bo
             log_buffer.log('Autostart', f'Invalid requesting Windows identity: {exc}')
             return 1
 
-    try:
-        proxy_mode = load_settings(CONFIG_FILE).proxy_mode
-    except OSError, RuntimeError, TypeError, ValueError:
-        proxy_mode = None
+    if proxy_mode is None:
+        try:
+            proxy_mode = load_settings(CONFIG_FILE).proxy_mode
+        except OSError, RuntimeError, TypeError, ValueError:
+            proxy_mode = None
     if autostart.sync_autostart(
         enabled=enabled,
         config_dir=CONFIG_DIR,

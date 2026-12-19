@@ -28,10 +28,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from fleasion.app.dialogs.auth import set_macos_auth_source
 from fleasion.app.dialogs.startup import show_run_on_boot_failure
 from fleasion.app.roblox_launch import arm_windows_gdk_env_proxy_when_ready
 from fleasion.appearance import STYLES
-from fleasion.config.settings import MACOS_AUTH_SOURCES, one_of, replaced
+from fleasion.config.settings import replaced
 from fleasion.config.types import ProxyMode, UpstreamMode
 from fleasion.gui.appearance_controls import AccentSelector, ThemeSelector, choice_label
 from fleasion.gui.bindings import bind_check, bind_member, bind_value, follow, show_choice
@@ -45,7 +46,6 @@ from fleasion.utils.linux.client_keys import LinuxClientKey
 from fleasion.utils.macos.proxy_helper import helper_is_ready, install_helper
 from fleasion.utils.macos.rosemary import gate as macos_rosemary_gate
 from fleasion.utils.roblox.auth import (
-    notify_auth_source_changed,
     store_manual_roblosecurity,
     validate_roblosecurity_for_import,
 )
@@ -81,22 +81,39 @@ def _refresh_autostart_proxy_mode(proxy_mode: str) -> tuple[bool, Exception | No
     return (False if result is None else result), error
 
 
-def _show_upstream(
-    upstream: UpstreamProxy,
-    host: QLineEdit,
-    port: QSpinBox,
-    username: QLineEdit,
-    password: QLineEdit,
-) -> None:
-    for edit, text in (
-        (host, upstream.host),
-        (username, upstream.username),
-        (password, upstream.password),
-    ):
-        with QSignalBlocker(edit):
-            edit.setText(text)
-    with QSignalBlocker(port):
-        port.setValue(upstream.port)
+class _UpstreamFields:
+    """The editors of one upstream proxy, each redrawn only when its stored value changes.
+
+    Saving the host and port leaves a username still being typed alone, and
+    the other way around.
+    """
+
+    def __init__(
+        self, host: QLineEdit, port: QSpinBox, username: QLineEdit, password: QLineEdit
+    ) -> None:
+        self.host = host
+        self.port = port
+        self.username = username
+        self.password = password
+        self._shown: UpstreamProxy | None = None
+
+    def show(self, upstream: UpstreamProxy) -> None:
+        shown = self._shown
+        if shown is None or upstream.host != shown.host:
+            _show_text(self.host, upstream.host)
+        if shown is None or upstream.username != shown.username:
+            _show_text(self.username, upstream.username)
+        if shown is None or upstream.password != shown.password:
+            _show_text(self.password, upstream.password)
+        if shown is None or upstream.port != shown.port:
+            with QSignalBlocker(self.port):
+                self.port.setValue(upstream.port)
+        self._shown = upstream
+
+
+def _show_text(edit: QLineEdit, text: str) -> None:
+    with QSignalBlocker(edit):
+        edit.setText(text)
 
 
 def _macos_auth_sources() -> tuple[tuple[str, str], ...]:
@@ -538,6 +555,15 @@ class SettingsTab(QWidget):
         self._socks5_user.editingFinished.connect(self._on_socks5_proxy_auth_changed)
         self._socks5_pass.editingFinished.connect(self._on_socks5_proxy_auth_changed)
 
+        self._http_fields = _UpstreamFields(
+            self._http_proxy_host,
+            self._http_proxy_port,
+            self._http_proxy_user,
+            self._http_proxy_pass,
+        )
+        self._socks5_fields = _UpstreamFields(
+            self._socks5_host, self._socks5_port, self._socks5_user, self._socks5_pass
+        )
         self._show_http_proxy()
         self._show_socks5_proxy()
         follow(auth_widget, self._settings, 'http_connect', self._show_http_proxy)
@@ -759,7 +785,7 @@ class SettingsTab(QWidget):
     def _set_appearance(self, key: str, value: str) -> None:
         if key in {'style', 'color_mode', 'accent'}:
             ThemeManager.set_preference(
-                self._config, cast("Literal['style', 'color_mode', 'accent']", key), value
+                self._settings, cast("Literal['style', 'color_mode', 'accent']", key), value
             )
 
     def _on_proxy_features_toggled(self, checked: bool) -> None:
@@ -1009,22 +1035,10 @@ class SettingsTab(QWidget):
         self._sync_manual_proxy_credentials_timer()
 
     def _show_http_proxy(self) -> None:
-        _show_upstream(
-            self._settings.http_connect,
-            self._http_proxy_host,
-            self._http_proxy_port,
-            self._http_proxy_user,
-            self._http_proxy_pass,
-        )
+        self._http_fields.show(self._settings.http_connect)
 
     def _show_socks5_proxy(self) -> None:
-        _show_upstream(
-            self._settings.socks5,
-            self._socks5_host,
-            self._socks5_port,
-            self._socks5_user,
-            self._socks5_pass,
-        )
+        self._socks5_fields.show(self._settings.socks5)
 
     def _selected_manual_proxy_has_credentials(self) -> bool:
         mode = self._upstream_mode_combo.currentData()
@@ -1108,10 +1122,7 @@ class SettingsTab(QWidget):
     def _on_macos_auth_source_changed(self, *_args: object) -> None:
         if sys.platform != 'darwin':
             return
-        self._config.settings.macos_auth_source = one_of(
-            str(self._macos_auth_source_combo.currentData() or ''), MACOS_AUTH_SOURCES
-        )
-        notify_auth_source_changed()
+        set_macos_auth_source(self._config, str(self._macos_auth_source_combo.currentData() or ''))
 
     def _on_import_manual_token(self) -> None:
         if sys.platform != 'darwin':
@@ -1143,8 +1154,7 @@ class SettingsTab(QWidget):
                 tr('ui.gui.settings_tab.fleasion_could_not_store_the_roblox_token'),
             )
             return
-        self._config.settings.macos_auth_source = 'manual'
-        notify_auth_source_changed()
+        set_macos_auth_source(self._config, 'manual')
         username = dlg.result_username or tr('settings.roblox_login.roblox_account_fallback')
         QMessageBox.information(
             self,

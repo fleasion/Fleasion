@@ -62,7 +62,7 @@ lazy from . import json_viewer
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from fleasion.config.app_config import AppConfig
+    from fleasion.config.settings import Settings
 
 
 type ImportValue = int | str
@@ -83,10 +83,6 @@ def _preserve_int_source(value: object) -> str | int | float:
         msg = 'Expected a number or numeric string'
         raise TypeError(msg)
     return value
-
-
-def _parent_config_manager(parent: object) -> AppConfig | None:
-    return getattr(parent, 'app_config', None)
 
 
 def _append_replace_ids(parent: object, ids: list[ImportValue]) -> None:
@@ -679,8 +675,9 @@ class AddCard(Card):
 class PreJsonsDialog(QDialog):
     """Browse available PreJsons as interactive game cards with live thumbnails."""
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(self, parent: QWidget | None = None, settings: Settings | None = None) -> None:
         super().__init__(parent)
+        self._settings = settings
         self.setWindowTitle(tr('ui.gui.prejsons_dialog.scraped_games'))
         self.resize(760, 580)
         self.setMinimumSize(640, 480)
@@ -1293,9 +1290,7 @@ class PreJsonsDialog(QDialog):
     # Open JSON in tree viewer
 
     def _fetch_and_open(self, url: str) -> None:
-        parent = self.parent()
-        cfg = _parent_config_manager(parent)
-        if cfg is None or cfg.settings.close_scraped_games_menu_on_open:
+        if self._settings is None or self._settings.close_scraped_games_menu_on_open:
             self.close()
 
         # Local file path - read directly
@@ -1334,14 +1329,13 @@ class PreJsonsDialog(QDialog):
         def on_repl(val: ImportValue) -> None:
             _set_replacement_value(parent, val)
 
-        app_config = _parent_config_manager(parent)
         viewer = json_viewer.JsonTreeViewer(
             None,
             data,
             filename,
             on_import_ids=on_ids,
             on_import_replacement=on_repl,
-            app_config=app_config,
+            settings=self._settings,
         )
         viewer.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         viewer.destroyed.connect(self._on_viewer_destroyed)

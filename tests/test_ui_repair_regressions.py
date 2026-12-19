@@ -188,7 +188,7 @@ def test_dashboard_restores_original_zero_outer_margins(
     from fleasion.gui.replacer_config import ReplacerConfigWindow
 
     isolated_config.settings.appearance_style = mode
-    ThemeManager.follow(isolated_config)
+    ThemeManager.follow(isolated_config.settings)
     window = ReplacerConfigWindow(isolated_config)
     window.show()
     try:
@@ -215,7 +215,7 @@ def test_accent_is_offered_for_both_styles(
     from fleasion.localization import tr
 
     isolated_config.settings.appearance_style = 'Fusion'
-    ThemeManager.follow(isolated_config)
+    ThemeManager.follow(isolated_config.settings)
     tab = SettingsTab(isolated_config)
     tab.show()
     tray = SystemTray.__new__(SystemTray)
@@ -235,7 +235,7 @@ def test_accent_is_offered_for_both_styles(
             for command in window._palette_commands()  # pyright: ignore[reportPrivateUsage]
         )
 
-        ThemeManager.set_preference(isolated_config, 'style', 'Glass')
+        ThemeManager.set_preference(isolated_config.settings, 'style', 'Glass')
         tray._sync_appearance_actions()  # pyright: ignore[reportPrivateUsage]
         app.processEvents()
         assert tab._accent_selector.isVisible()  # pyright: ignore[reportPrivateUsage]
@@ -245,7 +245,7 @@ def test_accent_is_offered_for_both_styles(
             for command in window._palette_commands()  # pyright: ignore[reportPrivateUsage]
         )
 
-        ThemeManager.set_preference(isolated_config, 'style', 'Fusion')
+        ThemeManager.set_preference(isolated_config.settings, 'style', 'Fusion')
         tray._sync_appearance_actions()  # pyright: ignore[reportPrivateUsage]
         app.processEvents()
         assert tab._accent_selector.isVisible()  # pyright: ignore[reportPrivateUsage]
@@ -374,7 +374,7 @@ def test_replacer_headings_and_tree_indent_align_with_section_borders(
     from fleasion.localization import tr
 
     isolated_config.settings.appearance_style = mode
-    ThemeManager.follow(isolated_config)
+    ThemeManager.follow(isolated_config.settings)
     window = ReplacerConfigWindow(isolated_config)
     window.show()
     app.processEvents()

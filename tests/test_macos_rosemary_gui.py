@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-import sys
+import importlib
 import os
+import sys
 from typing import TYPE_CHECKING
 
 import pytest
@@ -21,6 +22,10 @@ from fleasion.proxy.system import host_os
 from fleasion.utils.macos.rosemary import gate as macos_rosemary_gate
 from fleasion.gui.replacer_config import ReplacerConfigWindow
 from fleasion.localization import tr
+
+# Loaded under the real platform: its ctypes imports fail on Linux once the
+# tests pretend sys.platform is darwin
+importlib.import_module('fleasion.gui.macos_rosemary_launch')
 
 if TYPE_CHECKING:
     from pathlib import Path

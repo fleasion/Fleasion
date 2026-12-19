@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Final, TypeGuard, TypeIs
 
-from .values import json_list, json_object
+from .values import json_object
 
 if TYPE_CHECKING:
-    from fleasion.utils.formats.json_types import JsonObject, JsonValue
+    from fleasion.utils.formats.json_types import JsonObject
 
 type Binding = dict[str, int | bool | str]
 type ObjectCollection = list[object] | tuple[object, ...] | set[object]
@@ -199,11 +199,6 @@ def keybinds(value: object) -> dict[str, Binding]:
     return bindings
 
 
-def stored_keybinds(value: object) -> JsonObject:
-    """``keybinds`` in the shape the settings file stores."""
-    return {name: json_object(binding) for name, binding in keybinds(value).items()}
-
-
 #
 # Actions
 #
@@ -224,24 +219,3 @@ def fflag_actions(value: object) -> dict[str, JsonObject]:
             action['keybind'] = json_object(binding)
         actions[name] = action
     return actions
-
-
-#
-# Stored forms
-#
-
-
-def stored_custom_fflags(value: object) -> JsonValue:
-    return json_object(custom_fflags(value))
-
-
-def stored_flag_names(value: object) -> JsonValue:
-    return json_list(flag_names(value))
-
-
-def stored_fflag_folders(value: object) -> JsonValue:
-    return {folder: json_list(members) for folder, members in fflag_folders(value).items()}
-
-
-def stored_fflag_actions(value: object) -> JsonValue:
-    return json_object(fflag_actions(value))

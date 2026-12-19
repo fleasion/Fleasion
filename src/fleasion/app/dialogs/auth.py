@@ -50,6 +50,17 @@ if TYPE_CHECKING:
 AUTH_SKIP_SELECTION_KEY = 'continue_without_token'
 
 
+def set_macos_auth_source(app_config: AppConfig, source: str) -> None:
+    """Record where macOS sign-in comes from, and wake anything waiting to sign in.
+
+    The auth module reads the choice from the settings file, so it's written
+    before the waiters are woken.
+    """
+    app_config.settings.macos_auth_source = one_of(source, MACOS_AUTH_SOURCES)
+    app_config.file.flush()
+    roblox_auth.notify_auth_source_changed()
+
+
 def choose_macos_auth_source_on_launch(
     app_config: AppConfig, tray: SystemTray | None = None, *, force: bool = False
 ) -> str:
@@ -65,8 +76,7 @@ def choose_macos_auth_source_on_launch(
                 'Auth',
                 f'Configured Roblox login source {app_config.settings.macos_auth_source} did not produce a valid token; reopening browser picker',
             )
-            app_config.settings.macos_auth_source = ''
-            roblox_auth.notify_auth_source_changed()
+            set_macos_auth_source(app_config, '')
             return False
 
         try:
@@ -78,7 +88,7 @@ def choose_macos_auth_source_on_launch(
                 'Auth',
                 f'Unexpected error while validating configured macOS auth source: {type(exc).__name__}: {exc}',
             )
-            app_config.settings.macos_auth_source = ''
+            set_macos_auth_source(app_config, '')
 
     top = QApplication.topLevelWidgets()
     parent = next((w for w in top if w.isVisible()), None)
@@ -254,8 +264,7 @@ def choose_macos_auth_source_on_launch(
 
     dialog.exec()
     if selected_browser := selected.get('browser'):
-        app_config.settings.macos_auth_source = one_of(selected_browser, MACOS_AUTH_SOURCES)
-        roblox_auth.notify_auth_source_changed()
+        set_macos_auth_source(app_config, selected_browser)
         return 'selected'
     if selected.get('continue_without_token'):
         return 'skipped'
@@ -474,8 +483,7 @@ def schedule_startup_auth_check(app_config: AppConfig, tray: SystemTray, parent:
             'Auth',
             f'Configured Roblox login source {app_config.settings.macos_auth_source} did not produce a valid token; reopening browser picker',
         )
-        app_config.settings.macos_auth_source = ''
-        roblox_auth.notify_auth_source_changed()
+        set_macos_auth_source(app_config, '')
         choice_result = choose_macos_auth_source_on_launch(app_config, tray, force=True)
         if choice_result in {'selected', 'already-configured'}:
             if roblox_auth.get_roblosecurity(include_keychain_browsers=True):

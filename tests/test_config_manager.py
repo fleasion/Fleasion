@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from tests.config_fakes import current_maps
 from fleasion.config.app_config import AppConfig, load_app_config
 from fleasion.config.json_files import inspect_config_file
 from fleasion.config.settings import Settings
@@ -499,7 +500,7 @@ class ConfigManagerEncodingTests(unittest.TestCase):
             ])
 
             replacements, removals, cdn_replacements, local_replacements = (
-                manager.profiles.maps()[0]
+                current_maps(manager).maps
             )
 
             self.assertEqual(replacements, {102: 999})
@@ -523,7 +524,7 @@ class ConfigManagerEncodingTests(unittest.TestCase):
                 }
             ])
 
-            replacements, _, _, _ = manager.profiles.maps()[0]
+            replacements, _, _, _ = current_maps(manager).maps
 
             self.assertEqual(replacements, {14098254579: 94820576007871})
 
@@ -543,7 +544,7 @@ class ConfigManagerEncodingTests(unittest.TestCase):
                 }
             ])
 
-            replacements, _, _, _ = manager.profiles.maps()[0]
+            replacements, _, _, _ = current_maps(manager).maps
 
             self.assertEqual(replacements, {1: 999})
 
@@ -563,7 +564,7 @@ class ConfigManagerEncodingTests(unittest.TestCase):
                 }
             ])
 
-            self.assertEqual(manager.profiles.maps()[0][0], {})
+            self.assertEqual(current_maps(manager).maps[0], {})
 
     def test_portable_local_replacement_resolves_below_configs(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -585,7 +586,7 @@ class ConfigManagerEncodingTests(unittest.TestCase):
                 }
             ])
 
-            _, _, _, local_replacements = manager.profiles.maps()[0]
+            _, _, _, local_replacements = current_maps(manager).maps
 
             self.assertEqual(local_replacements, {100: str(asset)})
 
@@ -636,13 +637,13 @@ class ConfigManagerEncodingTests(unittest.TestCase):
                 }
             ])
 
-            self.assertEqual(manager.profiles.maps()[0][3], {100: str(absolute_asset)})
+            self.assertEqual(current_maps(manager).maps[3], {100: str(absolute_asset)})
 
             configs_asset.parent.mkdir(parents=True)
             configs_asset.write_text('configs', encoding='utf-8')
             manager.profiles.invalidate_replacements()
 
-            self.assertEqual(manager.profiles.maps()[0][3], {100: str(configs_asset)})
+            self.assertEqual(current_maps(manager).maps[3], {100: str(configs_asset)})
 
     def test_replacement_cache_hit_does_not_stat_local_rules(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -662,7 +663,7 @@ class ConfigManagerEncodingTests(unittest.TestCase):
                     'local_path': '/StickObj/stick.obj',
                 }
             ])
-            manager.profiles.maps()[0]
+            current_maps(manager).maps
 
             profiles = manager.profiles
             original_file_signature = profiles.file_signature
@@ -673,7 +674,7 @@ class ConfigManagerEncodingTests(unittest.TestCase):
                 return original_file_signature(path)
 
             profiles.file_signature = record_file_signature
-            manager.profiles.maps()[0]
+            current_maps(manager).maps
 
             self.assertEqual(checked_paths, [configs_dir / 'Default.json'])
 

@@ -13,6 +13,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 from PySide6.QtWidgets import QApplication
 
+from tests.config_fakes import current_maps
 from fleasion.config import app_config as app_config_module
 from fleasion.gui import conflicts
 from fleasion.proxy.addons.texture_stripper import TextureStripper
@@ -69,7 +70,7 @@ def test_virtual_animation_config_has_no_effective_proxy_route(
     _enable(config, 'r6', 'R6Animation', mode=mode)
     _enable(config, 'r15', 'R15Animation', mode=mode)
     assert conflicts.find_conflicts(config.profiles) == []
-    replacements = config.profiles.maps()[0]
+    replacements = current_maps(config).maps
     assert 'R6Animation' in replacements[{'id': 0, 'cdn': 2, 'local': 3}[mode]]
     stripper = TextureStripper(ReplacementIndex(config.profiles))
     result = _process(
@@ -103,7 +104,7 @@ def test_exact_inert_texturepack_keys_are_not_reported_as_conflicts(
     _enable(config, 'a', key)
     _enable(config, 'b', key)
     assert conflicts.find_conflicts(config.profiles) == []
-    assert key in config.profiles.maps()[0][0]
+    assert key in current_maps(config).maps[0]
     stripper = TextureStripper(ReplacementIndex(config.profiles))
 
     def generated_slot_map(
@@ -116,7 +117,7 @@ def test_exact_inert_texturepack_keys_are_not_reported_as_conflicts(
     result = _process(
         stripper,
         {'assetId': 1001, 'assetType': 'TexturePack', 'assetTypeId': 63, 'requestId': 'a'},
-        config.profiles.maps()[0],
+        current_maps(config).maps,
         batch=f'slot-{key}',
     )
     assert result['assetId'] == 1001
@@ -142,7 +143,7 @@ def test_canonical_texturepack_key_still_matches_and_reports_exact_conflict(
     result = _process(
         stripper,
         {'assetId': 1001, 'assetType': 'TexturePack', 'assetTypeId': 63, 'requestId': 'a'},
-        config.profiles.maps()[0],
+        current_maps(config).maps,
         batch='canonical-slot',
     )
     assert result['assetId'] == 20001

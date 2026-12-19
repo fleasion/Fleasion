@@ -14,7 +14,7 @@ lazy from fleasion.utils.linux import desktop as platform_linux
 from .page import CONTROL_HEIGHT, SetupPage, card, paragraph
 
 if TYPE_CHECKING:
-    from fleasion.config.app_config import AppConfig
+    from fleasion.config.settings import Settings
 
 AUTO_CLIENT: Final = 'auto'
 """Client key that lets Fleasion pick whichever installed client is running."""
@@ -27,16 +27,16 @@ class StartupOptions:
 
 
 class PreferencesPage(SetupPage):
-    def __init__(self, config: AppConfig) -> None:
+    def __init__(self, settings: Settings) -> None:
         super().__init__()
-        self._saved_client = config.settings.linux_client
+        self._saved_client = settings.linux_client
         self._clients_loaded = False
 
         # Startup integrations
         self.boot = QCheckBox()
-        self.boot.setChecked(config.settings.run_on_boot)
+        self.boot.setChecked(settings.run_on_boot)
         self.shortcut = QCheckBox()
-        self.shortcut.setChecked(config.settings.desktop_integration)
+        self.shortcut.setChecked(settings.desktop_integration)
 
         options = QVBoxLayout()
         for option in (self.boot, self.shortcut):
