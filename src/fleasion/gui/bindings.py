@@ -14,7 +14,7 @@ from PySide6.QtCore import QSignalBlocker
 
 if TYPE_CHECKING:
     from PySide6.QtGui import QAction
-    from PySide6.QtWidgets import QAbstractButton, QComboBox, QSpinBox
+    from PySide6.QtWidgets import QAbstractButton, QComboBox, QLineEdit, QSpinBox
 
     from fleasion.config.models import Section
 
@@ -78,6 +78,28 @@ def bind_value(control: QSpinBox, section: Section, field: str) -> None:
     section.follow(control, field, slot=show)
     show()
     control.valueChanged.connect(record)
+
+
+def bind_text(control: QLineEdit, section: Section, field: str) -> None:
+    """Show one text setting in a line edit, and record it when editing finishes.
+
+    Text being typed isn't recorded, so another setting changing meanwhile
+    never replaces it.
+    """
+    _require(section, field, str)
+
+    def show() -> None:
+        with QSignalBlocker(control):
+            control.setText(getattr(section, field))
+
+    def record() -> None:
+        setattr(section, field, control.text())
+        # Show the stored spelling even when validation made it the same as before
+        show()
+
+    section.follow(control, field, slot=show)
+    show()
+    control.editingFinished.connect(record)
 
 
 def show_choice(control: QComboBox, section: Section, field: str) -> None:

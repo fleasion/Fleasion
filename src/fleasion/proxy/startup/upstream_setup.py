@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
-    from fleasion.config.settings import UpstreamProxy
+    from fleasion.config.settings import Settings
     from fleasion.proxy.addons import CacheScraper
     from fleasion.proxy.server import FleasionProxy
     from fleasion.proxy.system.windows_proxy import WindowsProxyInfo
@@ -180,25 +180,25 @@ def log_upstream_transport_settings(
     )
 
 
-def manual_http_proxy(upstream: UpstreamProxy) -> HttpProxyConfig | None:
+def manual_http_proxy(settings: Settings) -> HttpProxyConfig | None:
     """The configured HTTP CONNECT upstream proxy, or None when unset."""
-    if not upstream.host or upstream.port <= 0:
+    if not settings.upstream_http_connect_host or settings.upstream_http_connect_port <= 0:
         return None
     return HttpProxyConfig(
-        host=upstream.host,
-        port=upstream.port,
-        username=upstream.username or None,
-        password=upstream.password or None,
+        host=settings.upstream_http_connect_host,
+        port=settings.upstream_http_connect_port,
+        username=settings.upstream_http_connect_username or None,
+        password=settings.upstream_http_connect_password or None,
     )
 
 
-def manual_socks5_proxy(upstream: UpstreamProxy) -> Socks5ProxyConfig | None:
+def manual_socks5_proxy(settings: Settings) -> Socks5ProxyConfig | None:
     """The configured SOCKS5 upstream proxy, or None when unset."""
-    if not upstream.host or upstream.port <= 0:
+    if not settings.upstream_socks5_host or settings.upstream_socks5_port <= 0:
         return None
     return Socks5ProxyConfig(
-        host=upstream.host,
-        port=upstream.port,
-        username=upstream.username or None,
-        password=upstream.password or None,
+        host=settings.upstream_socks5_host,
+        port=settings.upstream_socks5_port,
+        username=settings.upstream_socks5_username or None,
+        password=settings.upstream_socks5_password or None,
     )

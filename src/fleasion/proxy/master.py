@@ -1645,8 +1645,8 @@ class ProxyMaster:
         windows_proxy_info = detect_windows_proxy()
         system_http_proxy = detected_http_proxy(windows_proxy_info)
         upstream_setup.log_system_proxy_info(windows_proxy_info, system_http_proxy)
-        manual_http_proxy = upstream_setup.manual_http_proxy(self.settings.http_connect)
-        manual_socks5_proxy = upstream_setup.manual_socks5_proxy(self.settings.socks5)
+        manual_http_proxy = upstream_setup.manual_http_proxy(self.settings)
+        manual_socks5_proxy = upstream_setup.manual_socks5_proxy(self.settings)
         configured_upstream_mode = self.settings.upstream_transport_mode
         effective_upstream_mode = self._effective_upstream_mode()
         asset_connection_limit = self.settings.vpn_compat_max_assetdelivery_connections

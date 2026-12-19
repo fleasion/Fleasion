@@ -440,12 +440,14 @@ def manual_upstream_credentials_missing(settings: Settings) -> bool:
     """Whether the selected manual upstream proxy has neither a username nor a password."""
     match settings.upstream_transport_mode:
         case UpstreamMode.HTTP_CONNECT:
-            upstream = settings.http_connect
+            username = settings.upstream_http_connect_username
+            password = settings.upstream_http_connect_password
         case UpstreamMode.SOCKS5:
-            upstream = settings.socks5
+            username = settings.upstream_socks5_username
+            password = settings.upstream_socks5_password
         case _:
             return False
-    return not (upstream.username.strip() or upstream.password)
+    return not (username.strip() or password)
 
 
 def disable_proxy_features_after_start_failure(

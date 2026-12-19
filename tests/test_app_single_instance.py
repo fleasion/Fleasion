@@ -3263,10 +3263,10 @@ def test_manual_upstream_credentials_missing_only_for_empty_selected_manual_mode
 
     settings = config.settings
     assert _manual_upstream_credentials_missing(settings) is True
-    settings.http_connect = settings.http_connect.replace(username='proxy-user')
+    settings.upstream_http_connect_username = 'proxy-user'
     assert _manual_upstream_credentials_missing(settings) is False
     settings.upstream_transport_mode = UpstreamMode.AUTO
-    settings.http_connect = settings.http_connect.replace(username='')
+    settings.upstream_http_connect_username = ''
     assert _manual_upstream_credentials_missing(settings) is False
 
 

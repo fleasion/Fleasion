@@ -15,7 +15,7 @@ from PySide6.QtWidgets import QApplication, QCheckBox, QComboBox, QLineEdit, QSp
 
 from fleasion.config.settings import Settings
 from fleasion.config.types import ProxyMode
-from fleasion.gui.bindings import bind_check, bind_member, bind_value, show_choice
+from fleasion.gui.bindings import bind_check, bind_member, bind_text, bind_value, show_choice
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -109,6 +109,32 @@ def test_spin_box_shows_the_validated_value(app: QApplication) -> None:
 
     control.setValue(12)
     assert settings.vpn_compat_max_cdn_connections == 12
+
+
+def test_line_edit_records_when_editing_finishes_and_shows_its_setting(
+    app: QApplication,
+) -> None:
+    del app
+    settings = Settings(upstream_socks5_host='old.host')
+    control = QLineEdit()
+    bind_text(control, settings, 'upstream_socks5_host')
+    assert control.text() == 'old.host'
+
+    # Typing alone records nothing; finishing the edit stores the validated value
+    control.setText('  new.host  ')
+    assert settings.upstream_socks5_host == 'old.host'
+    control.editingFinished.emit()
+    assert settings.upstream_socks5_host == 'new.host'
+    assert control.text() == 'new.host'
+
+    settings.upstream_socks5_host = 'other.host'
+    assert control.text() == 'other.host'
+
+
+def test_line_edit_refuses_a_setting_that_is_not_text(app: QApplication) -> None:
+    del app
+    with pytest.raises(TypeError, match='upstream_socks5_port'):
+        bind_text(QLineEdit(), Settings(), 'upstream_socks5_port')
 
 
 def test_combo_selects_the_stored_choice(app: QApplication) -> None:

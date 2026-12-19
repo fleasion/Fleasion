@@ -34,7 +34,7 @@ from fleasion.app.roblox_launch import arm_windows_gdk_env_proxy_when_ready
 from fleasion.appearance import STYLES
 from fleasion.config.types import ProxyMode, UpstreamMode
 from fleasion.gui.appearance_controls import AccentSelector, ThemeSelector, choice_label
-from fleasion.gui.bindings import bind_check, bind_member, bind_value, show_choice
+from fleasion.gui.bindings import bind_check, bind_member, bind_text, bind_value, show_choice
 from fleasion.gui.page_margins import PageMargins
 from fleasion.gui.theme import ThemeManager
 from fleasion.localization import available_languages, get_language, tr
@@ -62,7 +62,6 @@ if TYPE_CHECKING:
 
     from fleasion.app.tray import SystemTray
     from fleasion.config.app_config import AppConfig
-    from fleasion.config.settings import UpstreamProxy
 
 
 def _capture_failure[T](action: Callable[[], T]) -> tuple[T | None, Exception | None]:
@@ -78,41 +77,6 @@ def _refresh_autostart_proxy_mode(proxy_mode: str) -> tuple[bool, Exception | No
         lambda: sync_autostart(enable_autostart, CONFIG_DIR, proxy_mode=proxy_mode)
     )
     return (False if result is None else result), error
-
-
-class _UpstreamFields:
-    """The editors of one upstream proxy, each redrawn only when its stored value changes.
-
-    Saving the host and port leaves a username still being typed alone, and
-    the other way around.
-    """
-
-    def __init__(
-        self, host: QLineEdit, port: QSpinBox, username: QLineEdit, password: QLineEdit
-    ) -> None:
-        self.host = host
-        self.port = port
-        self.username = username
-        self.password = password
-        self._shown: UpstreamProxy | None = None
-
-    def show(self, upstream: UpstreamProxy) -> None:
-        shown = self._shown
-        if shown is None or upstream.host != shown.host:
-            _show_text(self.host, upstream.host)
-        if shown is None or upstream.username != shown.username:
-            _show_text(self.username, upstream.username)
-        if shown is None or upstream.password != shown.password:
-            _show_text(self.password, upstream.password)
-        if shown is None or upstream.port != shown.port:
-            with QSignalBlocker(self.port):
-                self.port.setValue(upstream.port)
-        self._shown = upstream
-
-
-def _show_text(edit: QLineEdit, text: str) -> None:
-    with QSignalBlocker(edit):
-        edit.setText(text)
 
 
 def _macos_auth_sources() -> tuple[tuple[str, str], ...]:
@@ -512,12 +476,8 @@ class SettingsTab(QWidget):
             return host, port
 
         self._http_proxy_host, self._http_proxy_port = _proxy_row('HTTP CONNECT')
-        self._http_proxy_host.editingFinished.connect(self._on_http_proxy_changed)
-        self._http_proxy_port.valueChanged.connect(self._on_http_proxy_changed)
 
         self._socks5_host, self._socks5_port = _proxy_row('SOCKS5')
-        self._socks5_host.editingFinished.connect(self._on_socks5_proxy_changed)
-        self._socks5_port.valueChanged.connect(self._on_socks5_proxy_changed)
 
         auth_row = QHBoxLayout()
         auth_row.setContentsMargins(0, 0, 0, 0)
@@ -542,24 +502,27 @@ class SettingsTab(QWidget):
         auth_widget = QWidget()
         auth_widget.setLayout(auth_row)
         section.add_widget(auth_widget)
-        self._http_proxy_user.editingFinished.connect(self._on_http_proxy_auth_changed)
-        self._http_proxy_pass.editingFinished.connect(self._on_http_proxy_auth_changed)
-        self._socks5_user.editingFinished.connect(self._on_socks5_proxy_auth_changed)
-        self._socks5_pass.editingFinished.connect(self._on_socks5_proxy_auth_changed)
 
-        self._http_fields = _UpstreamFields(
-            self._http_proxy_host,
-            self._http_proxy_port,
+        # Each editor follows only its own setting, so saving one never
+        # replaces text still being typed in another
+        for edit, field in (
+            (self._http_proxy_host, 'upstream_http_connect_host'),
+            (self._http_proxy_user, 'upstream_http_connect_username'),
+            (self._http_proxy_pass, 'upstream_http_connect_password'),
+            (self._socks5_host, 'upstream_socks5_host'),
+            (self._socks5_user, 'upstream_socks5_username'),
+            (self._socks5_pass, 'upstream_socks5_password'),
+        ):
+            bind_text(edit, self._settings, field)
+        bind_value(self._http_proxy_port, self._settings, 'upstream_http_connect_port')
+        bind_value(self._socks5_port, self._settings, 'upstream_socks5_port')
+        for edit in (
             self._http_proxy_user,
             self._http_proxy_pass,
-        )
-        self._socks5_fields = _UpstreamFields(
-            self._socks5_host, self._socks5_port, self._socks5_user, self._socks5_pass
-        )
-        self._show_http_proxy()
-        self._show_socks5_proxy()
-        self._settings.follow(auth_widget, 'http_connect', slot=self._show_http_proxy)
-        self._settings.follow(auth_widget, 'socks5', slot=self._show_socks5_proxy)
+            self._socks5_user,
+            self._socks5_pass,
+        ):
+            edit.editingFinished.connect(self._sync_manual_proxy_credentials_timer)
 
         limits_row = QHBoxLayout()
         limits_row.setContentsMargins(0, 0, 0, 0)
@@ -996,37 +959,6 @@ class SettingsTab(QWidget):
                 return
         if self._tray is not None:
             self._tray.notify_proxy_mode_changed()
-
-    def _on_http_proxy_changed(self, *_args: object) -> None:
-        self._settings.http_connect = self._settings.http_connect.replace(
-            host=self._http_proxy_host.text(),
-            port=self._http_proxy_port.value(),
-        )
-
-    def _on_http_proxy_auth_changed(self) -> None:
-        self._settings.http_connect = self._settings.http_connect.replace(
-            username=self._http_proxy_user.text(),
-            password=self._http_proxy_pass.text(),
-        )
-        self._sync_manual_proxy_credentials_timer()
-
-    def _on_socks5_proxy_changed(self, *_args: object) -> None:
-        self._settings.socks5 = self._settings.socks5.replace(
-            host=self._socks5_host.text(), port=self._socks5_port.value()
-        )
-
-    def _on_socks5_proxy_auth_changed(self) -> None:
-        self._settings.socks5 = self._settings.socks5.replace(
-            username=self._socks5_user.text(),
-            password=self._socks5_pass.text(),
-        )
-        self._sync_manual_proxy_credentials_timer()
-
-    def _show_http_proxy(self) -> None:
-        self._http_fields.show(self._settings.http_connect)
-
-    def _show_socks5_proxy(self) -> None:
-        self._socks5_fields.show(self._settings.socks5)
 
     def _selected_manual_proxy_has_credentials(self) -> bool:
         mode = self._upstream_mode_combo.currentData()

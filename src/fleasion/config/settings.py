@@ -1,8 +1,8 @@
 """Typed settings: what each one holds, its default and how it's validated.
 
 The models do no file access. ``SettingsFile`` loads them and saves their
-changes. On disk the keys stay flat, so older builds can read the file; the
-models only group them in code.
+changes. Each setting is stored under its own field name, a flat key older
+builds can read.
 
 Every field falls back to its default on its own when the stored value is
 invalid, so one damaged entry never resets the rest of the file.
@@ -13,7 +13,7 @@ How a change to a setting is announced and followed is in ``models``.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from typing import TYPE_CHECKING, Annotated, Any, Final, Literal
+from typing import TYPE_CHECKING, Annotated, Final, Literal
 
 from pydantic import (
     AfterValidator,
@@ -21,11 +21,8 @@ from pydantic import (
     ConfigDict,
     Field,
     OnErrorOmit,
-    SerializerFunctionWrapHandler,
     StrictInt,
     StringConstraints,
-    model_serializer,
-    model_validator,
 )
 
 from fleasion.appearance import (
@@ -37,10 +34,10 @@ from fleasion.appearance import (
     appearance_style as _appearance_style,
     color_mode as _color_mode,
 )
-from fleasion.utils.formats.json_types import JsonObject, as_object_dict
 from fleasion.utils.linux.client_keys import LinuxClientKey
 from fleasion.utils.macos.rosemary import gate as macos_rosemary_gate
 lazy from fleasion.localization import normalize_language
+lazy from fleasion.utils.formats.json_types import JsonObject
 lazy from fleasion.utils.linux import client_registry as linux_clients
 
 from . import fflags
@@ -163,15 +160,6 @@ def _lowercase(value: object) -> object:
 #
 
 
-class UpstreamProxy(Record):
-    """An upstream proxy's address and sign-in."""
-
-    host: Host = ''
-    port: Port = 0
-    username: str = ''
-    password: str = Field(default='', repr=False)
-
-
 class SpooferChoices(Record):
     """What the username spoofer shows, and whether to keep it between runs."""
 
@@ -193,10 +181,6 @@ class ProfilePicture(Record):
     enabled: bool = True
     target: str = ''
     image_url: str = ''
-
-
-_UPSTREAM_GROUPS: Final = {'http_connect': 'upstream_http_connect_', 'socks5': 'upstream_socks5_'}
-"""Upstream proxy records, by field, and the prefix of their flat keys on disk."""
 
 
 #
@@ -252,8 +236,14 @@ class Settings(Section):
         UpstreamMode.AUTO
     )
     wire_preserving_passthrough: bool = False
-    http_connect: UpstreamProxy = UpstreamProxy()
-    socks5: UpstreamProxy = UpstreamProxy()
+    upstream_http_connect_host: Host = ''
+    upstream_http_connect_port: Port = 0
+    upstream_http_connect_username: str = ''
+    upstream_http_connect_password: str = Field(default='', repr=False)
+    upstream_socks5_host: Host = ''
+    upstream_socks5_port: Port = 0
+    upstream_socks5_username: str = ''
+    upstream_socks5_password: str = Field(default='', repr=False)
     vpn_compat_max_assetdelivery_connections: Annotated[int, _between(1, 128)] = 16
     vpn_compat_max_cdn_connections: Annotated[int, _between(1, 256)] = 32
     proxy_traffic_preserve: bool = False
@@ -329,31 +319,6 @@ class Settings(Section):
 
     enabled_configs: Names = []
     last_config: str = 'Default'
-
-    @model_validator(mode='before')
-    @classmethod
-    def _gather_upstream_proxies(cls, data: Any) -> Any:
-        """Group the flat ``upstream_*`` keys on disk into their records."""
-        if (stored := as_object_dict(data)) is None:
-            return data
-        gathered = dict(stored)
-        for field, prefix in _UPSTREAM_GROUPS.items():
-            if field not in gathered:
-                gathered[field] = {
-                    name: gathered.pop(prefix + name)
-                    for name in UpstreamProxy.model_fields
-                    if prefix + name in gathered
-                }
-        return gathered
-
-    @model_serializer(mode='wrap')
-    def _spread_upstream_proxies(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
-        """Store the upstream proxy records as the flat keys older builds read."""
-        data: dict[str, Any] = handler(self)
-        for field, prefix in _UPSTREAM_GROUPS.items():
-            for name, value in data.pop(field, {}).items():
-                data[prefix + name] = value
-        return data
 
 
 #
@@ -437,8 +402,4 @@ SECTIONS: Final = (Settings, Layout, AppState)
 
 def stored_keys() -> frozenset[str]:
     """Every key the sections read from the file, as it's spelled on disk."""
-    keys = {name for section in SECTIONS for name in section.model_fields}
-    for field, prefix in _UPSTREAM_GROUPS.items():
-        keys.discard(field)
-        keys.update(prefix + name for name in UpstreamProxy.model_fields)
-    return frozenset(keys)
+    return frozenset(name for section in SECTIONS for name in section.model_fields)

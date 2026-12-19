@@ -112,7 +112,7 @@ def test_saving_a_proxy_port_keeps_a_username_being_typed(app: QApplication) -> 
         user.setText('still typing')
         port.setValue(8080)
 
-        assert config.settings.http_connect.port == 8080
+        assert config.settings.upstream_http_connect_port == 8080
         assert user.text() == 'still typing'
     finally:
         tab.deleteLater()

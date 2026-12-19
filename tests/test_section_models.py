@@ -209,3 +209,31 @@ def test_restyling_after_dropping_controls_that_follow_a_setting_never_crashes()
         check=False,
     )
     assert result.returncode == 0, result.stderr[-2000:]
+
+
+def test_upstream_proxy_keys_round_trip_unchanged() -> None:
+    stored = {
+        'upstream_http_connect_host': ' proxy.local ',
+        'upstream_http_connect_port': 8080,
+        'upstream_http_connect_username': 'me',
+        'upstream_http_connect_password': 'secret',
+        'upstream_socks5_host': 'socks.local',
+        'upstream_socks5_port': 1080,
+    }
+    settings = Settings.model_validate(stored)
+    assert settings.upstream_http_connect_host == 'proxy.local'
+    assert settings.upstream_socks5_port == 1080
+
+    dumped = settings.model_dump(mode='json')
+    assert {key: dumped[key] for key in stored} == {
+        **stored,
+        'upstream_http_connect_host': 'proxy.local',
+    }
+    assert 'http_connect' not in dumped
+    assert 'socks5' not in dumped
+
+
+def test_upstream_passwords_stay_out_of_the_repr() -> None:
+    settings = Settings(upstream_http_connect_password='secret', upstream_socks5_password='hush')
+    assert 'secret' not in repr(settings)
+    assert 'hush' not in repr(settings)
