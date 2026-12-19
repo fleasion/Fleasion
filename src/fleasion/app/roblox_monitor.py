@@ -61,6 +61,7 @@ from fleasion.utils.linux.launch.sober_replay import (
     capture_sober_launch,
     replay_sober_launch,
 )
+lazy from fleasion.modifications.roblox_versions import pinned_player_exe
 lazy from fleasion.utils.linux import desktop as platform_linux
 
 if sys.platform == 'darwin':
@@ -114,6 +115,9 @@ class RobloxExitMonitor(QObject):
         adopted_running = bool(env_lifecycle and env_lifecycle.owns_player)
         self.was_running = adopted_running
         self._player_was_running = adopted_running
+        # False until the first status check, so a Player that was running before
+        # Fleasion started is never closed to swap in a pinned version
+        self._player_status_sampled = False
         self._suppress_next_player_exit_cache_delete = False
         self._windows_cache_exit_pending = False
         self._mocktail_replay_suppress_until = 0.0
@@ -449,12 +453,17 @@ class RobloxExitMonitor(QObject):
                 proxy_features_enabled = self.config_manager.proxy_features_enabled
                 if self._mod_manager is not None:
                     self._mod_manager.refresh_roblox_dirs(reapply_if_changed=True)
-                if (
-                    sys.platform == 'win32'
-                    and self.config_manager.proxy_mode is ProxyMode.ENV
+                env_relaunch = (
+                    self.config_manager.proxy_mode is ProxyMode.ENV
                     and self._proxy_master is not None
                     and proxy_features_enabled
-                ):
+                )
+                if sys.platform == 'win32' and not env_relaunch:
+                    # Env Proxy swaps in the pinned version as it relaunches; without it, swap here
+                    exe_path = self._start_pinned_player_instead(
+                        exe_path, proxy_features_enabled=proxy_features_enabled
+                    )
+                if sys.platform == 'win32' and env_relaunch:
                     platform_windows = _platform_windows
                     if platform_windows is None:
                         log_buffer.log(
@@ -514,6 +523,33 @@ class RobloxExitMonitor(QObject):
                     'Certificate',
                     'Roblox launch detected but could not resolve exe path for CA check',
                 )
+
+    def _start_pinned_player_instead(self, exe_path: Path, *, proxy_features_enabled: bool) -> Path:
+        """Replace a launcher's Player with the pinned Roblox version; return the Player now running."""
+        platform_windows = _platform_windows
+        pinned = pinned_player_exe(self.config_manager)
+        if platform_windows is None or pinned is None:
+            return exe_path
+        if not self._player_status_sampled:
+            log_buffer.log(
+                'Launcher',
+                'Roblox was already running when Fleasion started; leaving its version as is',
+            )
+            return exe_path
+        proxy_master = self._proxy_master
+
+        def ensure_ca(path: Path) -> bool:
+            # The pinned version needs Fleasion's CA before it starts
+            if proxy_master is None:
+                return True
+            return bool(proxy_master.ca_guard.ensure(path, settle=False).get('success'))
+
+        prepare_launch = ensure_ca if proxy_master is not None and proxy_features_enabled else None
+        if platform_windows.relaunch_roblox_with_pinned_player(
+            pinned, prepare_launch=prepare_launch
+        ):
+            return pinned
+        return exe_path
 
     def _sync_linux_auto_hosts_client(self, selected: LinuxClientInstallation) -> bool:
         """Retarget Hosts TLS recovery for Auto without recycling the port-443 helper."""
@@ -796,6 +832,7 @@ class RobloxExitMonitor(QObject):
         if not self._player_was_running and is_running:
             self._handle_player_launch_detected()
         self._player_was_running = is_running
+        self._player_status_sampled = True
 
         # Roblox Player: auto cache deletion on exit
         if self.config_manager.auto_delete_cache_on_exit:

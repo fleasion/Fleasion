@@ -122,6 +122,9 @@ MODIFICATIONS_JSON = CONFIG_DIR / 'modifications.json'
 MOD_ORIGINALS_DIR = CONFIG_DIR / 'ModOriginals'
 MOD_CACHE_DIR = CONFIG_DIR / 'ModCache'
 
+# Roblox Player versions Fleasion downloaded, one version-<hash> folder each
+ROBLOX_VERSIONS_DIR = CONFIG_DIR / 'RobloxVersions'
+
 
 def get_icon_path() -> Path | None:
     """Get the path to the application icon file."""

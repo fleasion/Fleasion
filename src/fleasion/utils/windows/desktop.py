@@ -1517,6 +1517,25 @@ def _schedule_bloxstrap_watcher_handoff(
     )
 
 
+def _pinned_launch_exe(observed: Path, pinned: Path | None, label: str) -> Path:
+    """The executable a relaunch starts: the pinned Player, when it can stand in."""
+    if pinned is None or str(pinned).casefold() == str(observed).casefold():
+        return observed
+    if is_roblox_gdk_exe_path(observed):
+        return observed
+    if not _is_roblox_player_exe_path(pinned) or not pinned.is_file():
+        log_buffer.log(
+            'Launcher',
+            f'{label} pinned version is missing ({pinned}); keeping the launcher’s version',
+        )
+        return observed
+    log_buffer.log(
+        'Launcher',
+        f'{label} pinned version {pinned.parent.name} replaces {observed.parent.name}',
+    )
+    return pinned
+
+
 def _relaunch_roblox_exe_with_proxy_env(
     proxy_url: str,
     *,
@@ -1528,8 +1547,13 @@ def _relaunch_roblox_exe_with_proxy_env(
     force: bool = False,
     cancel_event: threading.Event | None = None,
     prepare_launch: Callable[[Path], bool] | None = None,
+    exe_override: Path | None = None,
 ) -> bool:
-    """Relaunch a browser/shortcut-started Roblox process with proxy environment variables."""
+    """Relaunch a browser/shortcut-started Roblox process with proxy environment variables.
+
+    ``exe_override`` names a pinned Player to start in place of the observed
+    one, with the same launch argument. Store/GDK Players are never swapped.
+    """
 
     now = time.monotonic()
     for key, timestamp in list(_env_proxy_relaunches.items()):
@@ -1551,8 +1575,11 @@ def _relaunch_roblox_exe_with_proxy_env(
             continue
         attempted_pids.add(pid)
 
+        # The key names the executable that runs after the relaunch, so a pinned
+        # Player observed after its own relaunch is recognised as handled
+        launch_exe = _pinned_launch_exe(exe_path, exe_override, label)
         relaunch_key = hashlib.sha256(
-            f'{str(exe_path).casefold()}\n{launch_arg or "<no-arg>"}'.encode(
+            f'{str(launch_exe).casefold()}\n{launch_arg or "<no-arg>"}'.encode(
                 'utf-8', errors='replace'
             )
         ).hexdigest()
@@ -1617,7 +1644,7 @@ def _relaunch_roblox_exe_with_proxy_env(
         launch_kind = 'plain executable' if not launch_arg else 'deeplink'
         log_buffer.log(
             'Launcher',
-            f'Relaunching {label} through Fleasion env proxy ({launch_kind}): {exe_path}',
+            f'Relaunching {label} through Fleasion env proxy ({launch_kind}): {launch_exe}',
         )
         if cancel_event is not None and cancel_event.is_set():
             relaunch_result = False
@@ -1697,7 +1724,7 @@ def _relaunch_roblox_exe_with_proxy_env(
         # process is gone, so the replacement starts with the current CA.
         if prepare_launch is not None and not _run_launch_preparation(
             prepare_launch,
-            exe_path,
+            launch_exe,
             failure_message=f'{label} Env Proxy relaunch skipped: launch CA preparation failed',
             exception_prefix=f'{label} Env Proxy launch CA preparation failed',
         ):
@@ -1709,13 +1736,13 @@ def _relaunch_roblox_exe_with_proxy_env(
             if cancel_event is not None and cancel_event.is_set():
                 relaunch_result = False
                 break
-            args = [str(exe_path), launch_arg] if launch_arg else [str(exe_path)]
-            child = _spawn_windows_process(args, cwd=exe_path.parent, env=env)
+            args = [str(launch_exe), launch_arg] if launch_arg else [str(launch_exe)]
+            child = _spawn_windows_process(args, cwd=launch_exe.parent, env=env)
         except OSError as exc:
             log_buffer.log('Launcher', f'{label} Env Proxy relaunch failed: {exc}')
             relaunch_result = False
             break
-        globals()['_env_proxy_owned_process'] = (int(child.pid), str(exe_path))
+        globals()['_env_proxy_owned_process'] = (int(child.pid), str(launch_exe))
         _env_proxy_relaunches[relaunch_key] = time.monotonic()
         if bloxstrap_handoff is not None:
             try:
@@ -1741,8 +1768,12 @@ def relaunch_roblox_with_proxy_env(
     force: bool = False,
     cancel_event: threading.Event | None = None,
     prepare_launch: Callable[[Path], bool] | None = None,
+    exe_override: Path | None = None,
 ) -> bool:
-    """Relaunch a browser-started Roblox Player process with proxy environment variables."""
+    """Relaunch a browser-started Roblox Player process with proxy environment variables.
+
+    ``exe_override`` is the pinned Roblox build's Player, if one is pinned.
+    """
     return _relaunch_roblox_exe_with_proxy_env(
         proxy_url,
         label='Roblox',
@@ -1753,7 +1784,95 @@ def relaunch_roblox_with_proxy_env(
         force=force,
         cancel_event=cancel_event,
         prepare_launch=prepare_launch,
+        exe_override=exe_override,
     )
+
+
+def _spawn_player_as_desktop_user(args: list[str], cwd: Path) -> int:
+    """Start a Player without Fleasion's elevation and return its PID."""
+    if _is_process_elevated():
+        pid = _start_with_shell_token(args[0], arguments=args[1:])
+        if pid is None:
+            msg = 'Could not launch Roblox under the desktop user token'
+            raise OSError(msg)
+        return pid
+    return int(_spawn_windows_process(args, cwd=cwd).pid)
+
+
+def _replace_player(
+    pid: int,
+    launch_exe: Path,
+    launch_arg: str,
+    cancel_event: threading.Event | None,
+) -> bool:
+    """Close one Player and start ``launch_exe`` with its launch argument."""
+    bloxstrap_handoff = None
+    try:
+        bloxstrap_handoff = _capture_bloxstrap_watcher_handoff(pid)
+    except (AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
+        log_buffer.log('Launcher', f'Bloxstrap watcher detection skipped: {type(exc).__name__}')
+    if not _force_close_process_immediately(
+        pid, ROBLOX_PROCESS, label='Roblox', timeout=8.0, cancel_event=cancel_event
+    ) and (_pid_is_running(pid, ROBLOX_PROCESS) or launch_arg):
+        # A deeplink can carry a one-time ticket the exited Player already used
+        log_buffer.log('Launcher', f'Pinned version swap stopped: Player PID {pid} did not close')
+        return False
+    if cancel_event is not None and cancel_event.is_set():
+        return False
+
+    args = [str(launch_exe), launch_arg] if launch_arg else [str(launch_exe)]
+    try:
+        child_pid = _spawn_player_as_desktop_user(args, launch_exe.parent)
+    except OSError as exc:
+        log_buffer.log('Launcher', f'Pinned version launch failed: {exc}')
+        return False
+    if bloxstrap_handoff is not None:
+        try:
+            _schedule_bloxstrap_watcher_handoff(bloxstrap_handoff, child_pid, cancel_event)
+        except (OSError, RuntimeError, TypeError, ValueError) as exc:
+            log_buffer.log(
+                'Launcher', f'Bloxstrap watcher handoff scheduling skipped: {type(exc).__name__}'
+            )
+    return True
+
+
+def relaunch_roblox_with_pinned_player(
+    pinned: Path,
+    *,
+    prepare_launch: Callable[[Path], bool] | None = None,
+    cancel_event: threading.Event | None = None,
+) -> bool:
+    """Replace a launcher-started Player with the pinned build, keeping its launch link.
+
+    Used when Env Proxy does not relaunch Roblox, as in Hosts File mode. Store/GDK
+    Players, a pinned build that is already running and a pin that is missing are
+    left alone. ``prepare_launch`` runs on the pinned Player before anything is
+    closed, so a failed preparation keeps the launcher's Player running.
+
+    Returns
+    -------
+    bool
+        Whether the pinned build was started in place of the launcher's.
+    """
+    for process in _query_roblox_player_processes():
+        pid = _process_info_pid(process)
+        exe_text = str(process.get('ExecutablePath') or '')
+        if pid <= 0 or not exe_text:
+            continue
+        observed = Path(exe_text)
+        launch_exe = _pinned_launch_exe(observed, pinned, 'Roblox')
+        if launch_exe is observed:
+            return False
+        if prepare_launch is not None and not _run_launch_preparation(
+            prepare_launch,
+            launch_exe,
+            failure_message='Pinned version swap skipped: launch CA preparation failed',
+            exception_prefix='Pinned version launch CA preparation failed',
+        ):
+            return False
+        launch_arg = _extract_roblox_deeplink(str(process.get('CommandLine') or ''))
+        return _replace_player(pid, launch_exe, launch_arg, cancel_event)
+    return False
 
 
 def get_roblox_studio_exe_path() -> Path | None:
@@ -2606,13 +2725,13 @@ def _open_shell_process_for_launch(
     return shell_process
 
 
-def _launch_with_shell_token(
+def _start_with_shell_token(
     target_str: str,
     prefer_direct_roblox_uri: bool = False,
     *,
     arguments: list[str] | None = None,
-) -> bool:
-    """Launch target with the desktop shell's primary token (non-elevated)."""
+) -> int | None:
+    """Launch target with the desktop shell's primary token (non-elevated); return its PID."""
     user32 = _windll().user32
     kernel32 = _windll().kernel32
     advapi32 = _windll().advapi32
@@ -2649,7 +2768,7 @@ def _launch_with_shell_token(
 
     shell_process = _open_shell_process_for_launch(user32, kernel32)
     if shell_process is None:
-        return False
+        return None
 
     shell_token = ctypes.wintypes.HANDLE()
     primary_token = ctypes.wintypes.HANDLE()
@@ -2659,7 +2778,7 @@ def _launch_with_shell_token(
         if not advapi32.OpenProcessToken(shell_process, open_access, ctypes.byref(shell_token)):
             err = kernel32.GetLastError()
             log_buffer.log('Launcher', f'OpenProcessToken(shell) failed: WinError {err}')
-            return False
+            return None
 
         dup_access = (
             _TOKEN_ASSIGN_PRIMARY
@@ -2678,7 +2797,7 @@ def _launch_with_shell_token(
         ):
             err = kernel32.GetLastError()
             log_buffer.log('Launcher', f'DuplicateTokenEx(shell) failed: WinError {err}')
-            return False
+            return None
 
         cmdline, cwd = _build_launch_command(
             target_str,
@@ -2706,15 +2825,26 @@ def _launch_with_shell_token(
         if not created:
             err = kernel32.GetLastError()
             log_buffer.log('Launcher', f'CreateProcessWithTokenW failed: WinError {err}')
-            return False
+            return None
 
-        return True
+        return int(proc_info.dwProcessId)
     finally:
         _close_handle(proc_info.hThread)
         _close_handle(proc_info.hProcess)
         _close_handle(primary_token)
         _close_handle(shell_token)
         _close_handle(shell_process)
+
+
+def _launch_with_shell_token(
+    target_str: str,
+    prefer_direct_roblox_uri: bool = False,
+    *,
+    arguments: list[str] | None = None,
+) -> bool:
+    """Launch target with the desktop shell's primary token (non-elevated)."""
+    pid = _start_with_shell_token(target_str, prefer_direct_roblox_uri, arguments=arguments)
+    return pid is not None
 
 
 def _launch_roblox_uri_as_standard_user(target_str: str) -> bool:

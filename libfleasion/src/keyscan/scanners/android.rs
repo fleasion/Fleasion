@@ -1,7 +1,6 @@
 //! Community Android players on Linux: Cordial, Nightcap and Mocktail
 
 use super::Scan;
-use crate::keyscan::openssl::LP64_LAYOUT;
 use crate::keyscan::{Memory, ModuleBounds, Region, SecretMap, StopToken, Target};
 
 const CHUNK_SIZE: u64 = 4 * 1024 * 1024;
@@ -34,7 +33,7 @@ impl AndroidScanner {
         target: &Target,
         stop: &StopToken,
     ) -> SecretMap {
-        let mut scan = Scan::new(memory, target, target.field_offset(&LP64_LAYOUT), stop);
+        let mut scan = Scan::new(memory, target, stop);
         for &region in regions {
             if scan
                 .lp64_chunks(region, self.chunk_size, module, |_| {})

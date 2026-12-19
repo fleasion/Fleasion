@@ -125,6 +125,7 @@ from fleasion.modifications.platform_targets import (
     read_current_platform_original_asset,
     target_path_for_current_platform,
 )
+from fleasion.modifications.roblox_versions import VERSION_MANAGEMENT_SUPPORTED
 from fleasion.modifications.stash_paths import resource_stash_dir
 from fleasion.utils import APP_CACHE_DIR, log_buffer, open_folder
 from fleasion.utils.formats.json_types import as_json_object
@@ -172,6 +173,7 @@ from .collapsible_section import CollapsibleSection
 from .compact_combo import CompactCellComboBox
 from .fflag_virtual_model import VirtualFastFlagModel
 from .file_drop import FileDropLineEdit, local_file_path_example
+from .roblox_version_section import RobloxVersionSection
 from .theme import ThemeManager
 
 if TYPE_CHECKING:
@@ -5341,6 +5343,21 @@ class ModificationsTab(QWidget):
 
         self._container_layout.addWidget(fflag_section)
         yield
+
+        # Roblox Version: install and pin Player builds, as bootstrappers do
+        self._version_widget: RobloxVersionSection | None = None
+        if VERSION_MANAGEMENT_SUPPORTED:
+            self._version_widget = RobloxVersionSection(self._config_manager, self._manager)
+            version_section = CollapsibleSection(
+                tr('modifications.section.roblox_version'),
+                expanded=False,
+                header_widgets=[self._version_widget.pin_toggle],
+            )
+            version_section.add_widget(self._version_widget)
+            version_section.opened.connect(self._version_widget.on_opened)
+            self.destroyed.connect(self._version_widget.shutdown)
+            self._container_layout.addWidget(version_section)
+            yield
 
         # Default Skyboxes
         sky_section = CollapsibleSection(

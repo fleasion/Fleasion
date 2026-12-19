@@ -3,7 +3,6 @@
 
 use super::Scan;
 use crate::keyscan::hints::HintStore;
-use crate::keyscan::openssl::LP64_LAYOUT;
 use crate::keyscan::{Memory, ModuleBounds, Outcome, Region, SecretMap, StopToken, Target};
 
 const CHUNK_SIZE: u64 = 4 * 1024 * 1024;
@@ -58,7 +57,7 @@ impl RosemaryScanner {
         target: &Target,
         stop: &StopToken,
     ) -> SecretMap {
-        let mut scan = Scan::new(memory, target, target.field_offset(&LP64_LAYOUT), stop);
+        let mut scan = Scan::new(memory, target, stop);
         let regions = self.prioritize(pid, regions, target.is_targeted());
 
         if target.is_targeted() {

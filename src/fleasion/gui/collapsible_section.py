@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, override
 
 from libfleasion.spring import SpringTuning
-from PySide6.QtCore import QAbstractAnimation, QPointF, QRectF, QSize, Qt
+from PySide6.QtCore import QAbstractAnimation, QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPolygonF
 from PySide6.QtWidgets import (
     QHBoxLayout,
@@ -138,6 +138,9 @@ class CollapsibleSection(QWidget):
     """A section with a clickable header that collapses/expands its content."""
 
     WINDOWS_COLLAPSED_ARROW_SIZE = 19
+
+    opened = Signal()
+    """The user is opening the section, whose content may now load."""
 
     def __init__(
         self,
@@ -283,6 +286,7 @@ class CollapsibleSection(QWidget):
         self._content.setMaximumHeight(current_height)
 
         if self._expanded:
+            self.opened.emit()
             animation.animate_to(full_height, OPEN_SPRING)
         else:
             animation.animate_to(0, CLOSE_SPRING)

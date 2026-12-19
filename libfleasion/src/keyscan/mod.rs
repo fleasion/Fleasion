@@ -1,8 +1,9 @@
 //! Read-only recovery of TLS secrets from the memory of a running Roblox
 //! client, for the splice proxy
 //!
-//! Roblox links OpenSSL 3.5. Each client's `SSL_CONNECTION` holds the TLS 1.3
-//! secrets in a known layout, which [`openssl`] validates by rederiving them
+//! Roblox links OpenSSL 3.5, and older Windows players 3.4 or 1.1.1. Each
+//! connection holds the TLS 1.3 secrets in a layout known for that version,
+//! which [`openssl`] validates by rederiving them
 //! from the handshake secret, or a pointer to the TLS 1.2 session and its
 //! master secret. A scan looks for the connection's client random, or for
 //! any TLS 1.3 connection, through a [`Memory`] reader, and only ever reads.
@@ -142,10 +143,11 @@ impl Target {
         }
     }
 
-    /// Where the needle sits inside a connection
+    /// Where the needle sits inside a connection, or inside the state that
+    /// holds its hello randoms
     fn field_offset(&self, layout: &openssl::ConnectionLayout) -> u64 {
         let offset = match self {
-            Self::AnyTls13 => openssl::VERSION_OFFSET,
+            Self::AnyTls13 => layout.version,
             Self::ClientRandom(_) => layout.client_random,
         };
         return offset as u64;

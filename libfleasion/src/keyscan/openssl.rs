@@ -1,4 +1,4 @@
-//! Validation of OpenSSL 3.5 `SSL_CONNECTION` structures read from memory
+//! Validation of OpenSSL connection structures read from memory
 //!
 //! A TLS 1.3 candidate is accepted only when its application traffic,
 //! Finished and exporter secrets all rederive from its handshake and master
@@ -15,12 +15,6 @@ use crate::tls::{HashAlgorithm, expand_label};
 
 /// How much of a connection the TLS 1.3 validator reads
 pub const STRUCT_SIZE: usize = 0x900;
-
-/// The connection's `SSL_METHOD` pointer
-pub const METHOD_OFFSET: usize = 0x18;
-
-/// The negotiated protocol version, as a little-endian `u32`
-pub const VERSION_OFFSET: usize = 0x48;
 
 pub const TLS12_VERSION: u32 = 0x303;
 pub const TLS13_VERSION: u32 = 0x304;
@@ -39,9 +33,18 @@ const SESSION_READ_SIZE: usize = SESSION_MASTER_OFFSET + TLS12_MASTER_SIZE;
 const MIN_POINTER: u64 = 0x10000;
 const MAX_POINTER: u64 = 0x0000_8000_0000_0000;
 
-/// Field offsets of one build's `SSL_CONNECTION`
+/// Field offsets of one build's connection: an `SSL_CONNECTION`, or an `SSL`
+/// before OpenSSL 3.2
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ConnectionLayout {
+    /// The negotiated protocol version, as a little-endian `u32`
+    pub version: usize,
+    /// The `SSL_METHOD` pointer
+    pub method: usize,
+    /// The pointer to the `SSL3_STATE` holding the hello randoms, whose
+    /// offsets are then within it. Since OpenSSL 3 the connection itself
+    /// holds them
+    pub state: Option<usize>,
     /// A flags word that is zero on a client connection
     pub flags: usize,
     pub server_random: usize,
@@ -65,7 +68,7 @@ pub struct ConnectionLayout {
 impl ConnectionLayout {
     /// How much of a connection the TLS 1.2 validator reads
     pub const fn tls12_size(&self) -> usize {
-        let mut size = VERSION_OFFSET + 4;
+        let mut size = self.version + 4;
         let fields = [
             self.flags + 4,
             self.client_random + CLIENT_RANDOM_SIZE,
@@ -84,9 +87,13 @@ impl ConnectionLayout {
     }
 }
 
-/// The Windows x64 build. The first session pointer was verified against
-/// Roblox Studio 0.746 in Vinegar; the second covers other build options
+/// The Windows x64 build of OpenSSL 3.5, in Roblox since 0.688. The first
+/// session pointer was verified against Roblox Studio 0.746 in Vinegar; the
+/// second covers other build options
 pub const WINDOWS_LAYOUT: ConnectionLayout = ConnectionLayout {
+    version: 0x48,
+    method: 0x18,
+    state: None,
     flags: 0x78,
     server_random: 0x164,
     client_random: 0x184,
@@ -102,10 +109,59 @@ pub const WINDOWS_LAYOUT: ConnectionLayout = ConnectionLayout {
     sessions: [0x8F8, 0x900],
 };
 
+/// The Windows x64 build of OpenSSL 3.4, in Roblox from 0.664 to 0.687. The
+/// fields 3.5 added put its randoms 0x40 and its secrets 0x78 bytes earlier
+pub const WINDOWS_3_4_LAYOUT: ConnectionLayout = ConnectionLayout {
+    version: 0x48,
+    method: 0x18,
+    state: None,
+    flags: 0x78,
+    server_random: 0x124,
+    client_random: 0x144,
+    handshake_secret: 0x53C,
+    master_secret: 0x57C,
+    client_finished: 0x5FC,
+    server_finished: 0x63C,
+    finished_hash: 0x67C,
+    handshake_hash: 0x6BC,
+    client_traffic: 0x6FC,
+    server_traffic: 0x73C,
+    exporter: 0x77C,
+    sessions: [0x880, 0x888],
+};
+
+/// The Windows x64 build of OpenSSL 1.1.1, in Roblox until 0.663. Verified in
+/// a live 0.621 player
+pub const WINDOWS_1_1_LAYOUT: ConnectionLayout = ConnectionLayout {
+    version: 0x00,
+    method: 0x08,
+    state: Some(0xA8),
+    flags: 0x38,
+    server_random: 0x98,
+    client_random: 0xB8,
+    handshake_secret: 0x174,
+    master_secret: 0x1B4,
+    client_finished: 0x234,
+    server_finished: 0x274,
+    finished_hash: 0x2B4,
+    handshake_hash: 0x2F4,
+    client_traffic: 0x334,
+    server_traffic: 0x374,
+    exporter: 0x3B4,
+    sessions: [0x508, 0x508],
+};
+
+/// Every Windows build Roblox still serves, the current one first
+pub const WINDOWS_LAYOUTS: [ConnectionLayout; 3] =
+    [WINDOWS_LAYOUT, WINDOWS_3_4_LAYOUT, WINDOWS_1_1_LAYOUT];
+
 /// The LP64 build shared by the macOS and Android players. Its TLS 1.3
 /// layout is confirmed in live Mocktail, Sober and Rosemary processes; the
 /// TLS 1.2 session pointers are not yet verified
 pub const LP64_LAYOUT: ConnectionLayout = ConnectionLayout {
+    version: 0x48,
+    method: 0x18,
+    state: None,
     flags: 0x7C,
     server_random: 0x168,
     client_random: 0x188,
@@ -143,8 +199,28 @@ fn credible(bytes: &[u8]) -> bool {
     distinct_bytes(bytes) >= MIN_DISTINCT_BYTES
 }
 
-/// The client random, if both hello randoms look random
-fn hello_randoms(raw: &[u8], layout: &ConnectionLayout) -> Option<[u8; CLIENT_RANDOM_SIZE]> {
+/// The heap pointer at `offset`, if it can be one
+fn heap_pointer(raw: &[u8], offset: usize) -> Option<u64> {
+    return u64_at(raw, offset)
+        .filter(|pointer| (MIN_POINTER..MAX_POINTER).contains(pointer) && pointer & 7 == 0);
+}
+
+/// The client random of a connection, if both its hello randoms look random
+fn hello_randoms(
+    raw: &[u8],
+    layout: &ConnectionLayout,
+    memory: &dyn Memory,
+) -> Option<[u8; CLIENT_RANDOM_SIZE]> {
+    let Some(state) = layout.state else {
+        return credible_randoms(raw, layout);
+    };
+    let size = layout.client_random.max(layout.server_random) + CLIENT_RANDOM_SIZE;
+    return credible_randoms(&memory.read_vec(heap_pointer(raw, state)?, size), layout);
+}
+
+/// The client random in the structure that holds the hello randoms, if both
+/// look random
+pub fn credible_randoms(raw: &[u8], layout: &ConnectionLayout) -> Option<[u8; CLIENT_RANDOM_SIZE]> {
     let client: [u8; CLIENT_RANDOM_SIZE] = raw
         .get(layout.client_random..layout.client_random + CLIENT_RANDOM_SIZE)?
         .try_into()
@@ -154,23 +230,25 @@ fn hello_randoms(raw: &[u8], layout: &ConnectionLayout) -> Option<[u8; CLIENT_RA
 }
 
 /// The method pointer of a connection
-pub fn method(raw: &[u8]) -> Option<u64> {
-    u64_at(raw, METHOD_OFFSET)
+fn method(raw: &[u8], layout: &ConnectionLayout) -> Option<u64> {
+    u64_at(raw, layout.method)
 }
 
 /// The protocol version of a connection
-pub fn version(raw: &[u8]) -> Option<u32> {
-    u32_at(raw, VERSION_OFFSET)
+fn version(raw: &[u8], layout: &ConnectionLayout) -> Option<u32> {
+    u32_at(raw, layout.version)
 }
 
 /// Validate a TLS 1.3 client connection, at least [`STRUCT_SIZE`] bytes, by
 /// rederiving its secrets
-pub fn validate_tls13(raw: &[u8], layout: &ConnectionLayout) -> Option<Found> {
-    if raw.len() < STRUCT_SIZE || version(raw)? != TLS13_VERSION || u32_at(raw, layout.flags)? != 0
+pub fn validate_tls13(raw: &[u8], layout: &ConnectionLayout, memory: &dyn Memory) -> Option<Found> {
+    if raw.len() < STRUCT_SIZE
+        || version(raw, layout)? != TLS13_VERSION
+        || u32_at(raw, layout.flags)? != 0
     {
         return None;
     }
-    let client_random = hello_randoms(raw, layout)?;
+    let client_random = hello_randoms(raw, layout, memory)?;
 
     // The hash length shows in how much of each 64-byte transcript hash
     // buffer is used, with zeros after it
@@ -248,18 +326,17 @@ pub fn validate_tls13(raw: &[u8], layout: &ConnectionLayout) -> Option<Found> {
 /// session pointer, reading the session from `memory`
 pub fn validate_tls12(raw: &[u8], layout: &ConnectionLayout, memory: &dyn Memory) -> Option<Found> {
     if raw.len() < layout.tls12_size()
-        || version(raw)? != TLS12_VERSION
+        || version(raw, layout)? != TLS12_VERSION
         || u32_at(raw, layout.flags)? != 0
     {
         return None;
     }
-    let client_random = hello_randoms(raw, layout)?;
+    let client_random = hello_randoms(raw, layout, memory)?;
 
     for offset in layout.sessions {
-        let pointer = u64_at(raw, offset)?;
-        if !(MIN_POINTER..MAX_POINTER).contains(&pointer) || pointer & 7 != 0 {
+        let Some(pointer) = heap_pointer(raw, offset) else {
             continue;
-        }
+        };
         let mut session = [0; SESSION_READ_SIZE];
         if !memory.read_exact(pointer, &mut session) {
             continue;
@@ -287,23 +364,23 @@ pub fn validate_tls12(raw: &[u8], layout: &ConnectionLayout, memory: &dyn Memory
 pub fn validate_windows_candidate(
     memory: &dyn Memory,
     address: u64,
+    layout: &ConnectionLayout,
     module: ModuleBounds,
 ) -> Option<Found> {
     let mut raw = memory.read_vec(address, STRUCT_SIZE);
     if raw.len() < STRUCT_SIZE {
         return None;
     }
-    if version(&raw)? == TLS12_VERSION {
-        raw = memory.read_vec(address, WINDOWS_LAYOUT.tls12_size());
-        if raw.len() < WINDOWS_LAYOUT.tls12_size() {
+    if version(&raw, layout)? == TLS12_VERSION {
+        raw = memory.read_vec(address, layout.tls12_size());
+        if raw.len() < layout.tls12_size() {
             return None;
         }
     }
-    if !module.contains(method(&raw)?) {
+    if !module.contains(method(&raw, layout)?) {
         return None;
     }
-    return validate_tls13(&raw, &WINDOWS_LAYOUT)
-        .or_else(|| validate_tls12(&raw, &WINDOWS_LAYOUT, memory));
+    return validate_tls13(&raw, layout, memory).or_else(|| validate_tls12(&raw, layout, memory));
 }
 
 /// Validate an LP64 candidate found at `position` in a chunk read from
@@ -330,11 +407,13 @@ pub fn validate_lp64_candidate(
     if raw.len() != STRUCT_SIZE {
         return None;
     }
-    if module.is_some_and(|module| !method(&raw).is_some_and(|method| module.contains(method))) {
+    if module.is_some_and(|module| {
+        !method(&raw, &LP64_LAYOUT).is_some_and(|method| module.contains(method))
+    }) {
         return None;
     }
-    if version(&raw)? != TLS12_VERSION {
-        return validate_tls13(&raw, &LP64_LAYOUT);
+    if version(&raw, &LP64_LAYOUT)? != TLS12_VERSION {
+        return validate_tls13(&raw, &LP64_LAYOUT, memory);
     }
 
     // Only a plausible TLS 1.2 connection costs the longer read

@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 
 use super::discovery;
 use super::openssl::{
-    ConnectionLayout, LP64_LAYOUT, STRUCT_SIZE, TLS12_VERSION, TLS13_VERSION, WINDOWS_LAYOUT,
-    validate_lp64_candidate, validate_tls12, validate_tls13,
+    ConnectionLayout, LP64_LAYOUT, STRUCT_SIZE, TLS12_VERSION, TLS13_VERSION, WINDOWS_1_1_LAYOUT,
+    WINDOWS_LAYOUT, WINDOWS_LAYOUTS, validate_lp64_candidate, validate_tls12, validate_tls13,
 };
 use super::procfs::{self, MapsEntry};
 use super::{
@@ -37,13 +37,21 @@ fn derive(secret: &[u8], label: &[u8], context: &[u8]) -> Vec<u8> {
     expand_label(secret, label, 32, HashAlgorithm::Sha256, context).expect("valid label")
 }
 
-/// A cryptographically consistent TLS 1.3 connection
-fn tls13_connection(layout: &ConnectionLayout, client_random: [u8; 32], method: u64) -> Vec<u8> {
-    let mut raw = vec![0; STRUCT_SIZE];
-    put_u64(&mut raw, 0x18, method);
-    put_u32(&mut raw, 0x48, TLS13_VERSION);
+/// Write both hello randoms where `layout` keeps them
+fn put_randoms(raw: &mut [u8], layout: &ConnectionLayout, client_random: [u8; 32]) {
     raw[layout.client_random..layout.client_random + 32].copy_from_slice(&client_random);
     raw[layout.server_random..layout.server_random + 32].copy_from_slice(&random(33));
+}
+
+/// A cryptographically consistent TLS 1.3 connection, without its hello
+/// randoms when `layout` keeps them in a separate state
+fn tls13_connection(layout: &ConnectionLayout, client_random: [u8; 32], method: u64) -> Vec<u8> {
+    let mut raw = vec![0; STRUCT_SIZE];
+    put_u64(&mut raw, layout.method, method);
+    put_u32(&mut raw, layout.version, TLS13_VERSION);
+    if layout.state.is_none() {
+        put_randoms(&mut raw, layout, client_random);
+    }
     let finished_hash = random(10);
     let handshake_hash = random(42);
     let handshake_secret = random(100);
@@ -87,8 +95,8 @@ fn tls12_connection(
     method: u64,
 ) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
     let mut raw = vec![0; layout.tls12_size()];
-    put_u64(&mut raw, 0x18, method);
-    put_u32(&mut raw, 0x48, TLS12_VERSION);
+    put_u64(&mut raw, layout.method, method);
+    put_u32(&mut raw, layout.version, TLS12_VERSION);
     raw[layout.client_random..layout.client_random + 32].copy_from_slice(&random(10));
     raw[layout.server_random..layout.server_random + 32].copy_from_slice(&random(42));
     put_u64(&mut raw, session_offset, pointer);
@@ -226,7 +234,7 @@ fn windows_around_an_address_stay_inside_their_region() {
 fn tls13_connections_validate_in_both_layouts() {
     for layout in [&WINDOWS_LAYOUT, &LP64_LAYOUT] {
         let raw = tls13_connection(layout, random(1), 0);
-        let found = validate_tls13(&raw, layout).expect("valid connection");
+        let found = validate_tls13(&raw, layout, &FakeMemory::default()).expect("valid connection");
         assert_eq!(found.client_random, random(1));
         let Secrets::Tls13 { client_traffic, .. } = &found.secrets else {
             panic!("expected TLS 1.3 secrets");
@@ -257,21 +265,28 @@ fn tls13_connections_validate_in_both_layouts() {
 #[test]
 fn tls13_validation_rejects_truncated_wrong_version_and_corrupted_connections() {
     let raw = tls13_connection(&LP64_LAYOUT, random(1), 0);
-    assert!(validate_tls13(&raw[..STRUCT_SIZE - 1], &LP64_LAYOUT).is_none());
+    assert!(
+        validate_tls13(
+            &raw[..STRUCT_SIZE - 1],
+            &LP64_LAYOUT,
+            &FakeMemory::default()
+        )
+        .is_none()
+    );
     // The other layout's fields do not line up
-    assert!(validate_tls13(&raw, &WINDOWS_LAYOUT).is_none());
+    assert!(validate_tls13(&raw, &WINDOWS_LAYOUT, &FakeMemory::default()).is_none());
 
     let mut wrong_version = raw.clone();
     put_u32(&mut wrong_version, 0x48, TLS12_VERSION);
-    assert!(validate_tls13(&wrong_version, &LP64_LAYOUT).is_none());
+    assert!(validate_tls13(&wrong_version, &LP64_LAYOUT, &FakeMemory::default()).is_none());
 
     let mut corrupted = raw.clone();
     corrupted[LP64_LAYOUT.client_traffic..LP64_LAYOUT.client_traffic + 32].fill(b'B');
-    assert!(validate_tls13(&corrupted, &LP64_LAYOUT).is_none());
+    assert!(validate_tls13(&corrupted, &LP64_LAYOUT, &FakeMemory::default()).is_none());
 
     let mut server_side = raw;
     put_u32(&mut server_side, LP64_LAYOUT.flags, 1);
-    assert!(validate_tls13(&server_side, &LP64_LAYOUT).is_none());
+    assert!(validate_tls13(&server_side, &LP64_LAYOUT, &FakeMemory::default()).is_none());
 }
 
 #[test]
@@ -479,6 +494,69 @@ fn windows_rejects_connections_outside_the_player_and_does_not_remember_them() {
     memory.write(address, &raw);
     assert!(scan_windows(&scanner, &memory, 106, &regions, 1).is_empty());
     assert!(scanner.hinted_chunks(106).is_empty());
+}
+
+/// Where a connection keeping its hello randoms in a separate state, as
+/// OpenSSL 1.1.1 does, and that state are in the fake player
+const OWNER: u64 = WINDOWS_REGIONS[0] + 0x1008;
+const STATE: u64 = WINDOWS_REGIONS[1] + 0x2010;
+
+/// Install an OpenSSL 1.1.1 connection at `OWNER` pointing at `STATE`
+fn install_windows_1_1(memory: &FakeMemory, seed: u8, method: u64) {
+    let layout = &WINDOWS_1_1_LAYOUT;
+    let mut raw = tls13_connection(layout, random(seed), method);
+    put_u64(&mut raw, layout.state.expect("separate state"), STATE);
+    memory.write(OWNER, &raw);
+    let mut state = vec![0; layout.client_random + 32];
+    put_randoms(&mut state, layout, random(seed));
+    memory.write(STATE, &state);
+}
+
+#[test]
+fn windows_finds_connections_of_every_openssl_version() {
+    for layout in WINDOWS_LAYOUTS
+        .iter()
+        .filter(|layout| layout.state.is_none())
+    {
+        let (scanner, memory, regions) = windows_fixture();
+        let raw = tls13_connection(layout, random(1), 0x50_0000);
+        memory.write(regions[1].start + 512, &raw);
+        let found = scan_windows(&scanner, &memory, 1, &regions, 1);
+        assert!(found.get(&random(1)).is_some(), "{layout:?}");
+    }
+}
+
+#[test]
+fn windows_follows_a_separate_state_back_to_its_connection() {
+    for target in [targeted(1), Target::AnyTls13] {
+        let (scanner, memory, regions) = windows_fixture();
+        install_windows_1_1(&memory, 1, 0x50_0000);
+        // The client random is in the sent ClientHello too, before the state
+        memory.write(regions[0].start + 64, &random(1));
+        let found = scanner.scan(
+            &memory,
+            1,
+            &regions,
+            WINDOWS_MODULE,
+            &target,
+            &StopToken::new(),
+        );
+        assert_eq!(found.len(), 1);
+        assert!(matches!(found.get(&random(1)), Some(Secrets::Tls13 { .. })));
+    }
+}
+
+#[test]
+fn windows_rejects_a_separate_state_without_a_valid_connection() {
+    let (scanner, memory, regions) = windows_fixture();
+    // Its method is outside the player
+    install_windows_1_1(&memory, 1, 0x90_0000);
+    assert!(scan_windows(&scanner, &memory, 1, &regions, 1).is_empty());
+
+    install_windows_1_1(&memory, 1, 0x50_0000);
+    let pointer = WINDOWS_1_1_LAYOUT.state.expect("separate state") as u64;
+    memory.write(OWNER + pointer, &[0; 8]);
+    assert!(scan_windows(&scanner, &memory, 1, &regions, 1).is_empty());
 }
 
 #[test]

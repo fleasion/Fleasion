@@ -7,7 +7,7 @@ pub mod windows;
 
 use memchr::memmem::Finder;
 
-use super::openssl::validate_lp64_candidate;
+use super::openssl::{LP64_LAYOUT, validate_lp64_candidate};
 use super::{Memory, ModuleBounds, Outcome, Region, SecretMap, StopToken, Target, positions};
 
 /// One scan in progress: what it looks for, where it reads from and what it
@@ -16,8 +16,6 @@ pub(crate) struct Scan<'a> {
     pub memory: &'a dyn Memory,
     pub target: &'a Target,
     pub finder: Finder<'a>,
-    /// Where the needle sits inside a connection
-    pub field_offset: u64,
     pub stop: &'a StopToken,
     pub found: SecretMap,
     /// Reused for every chunk
@@ -25,17 +23,11 @@ pub(crate) struct Scan<'a> {
 }
 
 impl<'a> Scan<'a> {
-    pub fn new(
-        memory: &'a dyn Memory,
-        target: &'a Target,
-        field_offset: u64,
-        stop: &'a StopToken,
-    ) -> Self {
+    pub fn new(memory: &'a dyn Memory, target: &'a Target, stop: &'a StopToken) -> Self {
         Self {
             memory,
             target,
             finder: Finder::new(target.needle()),
-            field_offset,
             stop,
             found: SecretMap::default(),
             buffer: Vec::new(),
@@ -70,19 +62,19 @@ impl<'a> Scan<'a> {
             memory,
             target,
             finder,
-            field_offset,
             found,
             buffer,
             ..
         } = self;
+        let field_offset = target.field_offset(&LP64_LAYOUT);
         let chunk = &buffer[..read];
         for position in positions(finder, chunk) {
             let Some(connection) =
-                validate_lp64_candidate(*memory, chunk, address, position, *field_offset, module)
+                validate_lp64_candidate(*memory, chunk, address, position, field_offset, module)
             else {
                 continue;
             };
-            on_valid(address + position as u64 - *field_offset);
+            on_valid(address + position as u64 - field_offset);
             let matched = target.is_match(&connection.client_random);
             found.insert(connection);
             if matched {

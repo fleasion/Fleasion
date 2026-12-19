@@ -250,6 +250,28 @@ def http_get(url: str, timeout: int = 15, headers: dict[str, str] | None = None)
         return resp.read()
 
 
+def http_open(
+    url: str, timeout: int = 15, headers: dict[str, str] | None = None
+) -> http.client.HTTPResponse:
+    """Open a verified response to read in chunks, as for a download with progress.
+
+    The caller closes it, best with ``with``.
+    """
+    _validate_http_url(url)
+    request_headers = {'User-Agent': _USER_AGENT}
+    if headers:
+        request_headers.update(headers)
+    return _open_verified(_request(url, request_headers), url, timeout)
+
+
+def https_connection(host: str, timeout: int = 15) -> http.client.HTTPSConnection:
+    """Create a verified connection that can carry many requests to one host.
+
+    It connects on the first request. The caller closes it.
+    """
+    return _IPv4FirstHTTPSConnection(host, timeout=timeout, context=ssl.create_default_context())
+
+
 def http_head_status(url: str, timeout: int = 15, headers: dict[str, str] | None = None) -> int:
     _validate_http_url(url)
     request_headers = {'User-Agent': _USER_AGENT}

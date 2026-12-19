@@ -163,6 +163,24 @@ Fleasion can override Roblox FastFlags through the proxy while Roblox is running
 </details>
 
 <details>
+<summary><b>Roblox version pinning (Windows)</b></summary>
+
+Stay on an older Roblox Player build, or try one from another release channel, as bootstrappers such as Bloxstrap and Fishstrap allow. Open **Roblox Version** in the Dashboard's **Modifications** tab to:
+
+- Pick a release channel from the ones Roblox serves publicly, or type any channel name. Fleasion checks once a day which ones are public.
+- See the build the chosen channel serves now, and every build already installed by Roblox, Bloxstrap, Fishstrap or Fleasion.
+- Browse every Player build in Roblox's deploy history, or enter a `version-<hash>` directly, and install it into Fleasion's own versions folder. Each file is downloaded from Roblox's setup CDN and checked against Roblox's package manifest. Roblox has deleted the builds from before April 2024, so those are listed but cannot be installed.
+- Pin an installed build. Whenever Roblox launches, Fleasion starts the pinned build in its place with the same launch link, whichever launcher started Roblox. Your Modifications and FastFlags apply to it too.
+- Launch the pinned build directly, copy another launcher's build into Fleasion, or remove builds Fleasion installed.
+
+Env Proxy swaps in the pinned build as it relaunches Roblox. In Hosts File mode, Fleasion closes the Player your launcher started and opens the pinned build, so Roblox may close and reopen once as you join. A Player that was already running when Fleasion started, and the Microsoft Store version of Roblox, are never replaced.
+
+> [!NOTE]
+> Roblox's game servers refuse old builds, so a pinned build works for about five weeks. Fleasion marks the builds that are probably too old to join; they still open.
+
+</details>
+
+<details>
 <summary><b>Cache scraper</b></summary>
 
 The cache scraper captures every asset Roblox downloads while you play. Turn it on in the Dashboard and it runs in the background.
@@ -250,6 +268,7 @@ Settings are stored in:
 | `settings.json` | Application settings |
 | `configs/` | Replacement configuration profiles (JSON) |
 | `FastFlagProfiles/` | Named custom FastFlag profiles (JSON) |
+| `RobloxVersions/` | Roblox Player builds installed from the Roblox Version section (Windows) |
 | `Cache/` | Cached asset files and index |
 | `Exports/` | Exported assets |
 | `PreJsons/` | Community preset data |
