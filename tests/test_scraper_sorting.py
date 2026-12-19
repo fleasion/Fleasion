@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import os
 from typing import TYPE_CHECKING, cast
 
@@ -9,7 +10,8 @@ import pytest
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+from PySide6.QtGui import QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -22,6 +24,8 @@ from fleasion.widgets.sortable_table import NO_SORT_COLUMN
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
     from pathlib import Path
+
+    from PySide6.QtWidgets import QTableWidget
 
 # Newest first, as the cache lists them; the first two share a second
 _ASSETS = [
@@ -77,6 +81,29 @@ def _click(tab: CacheViewerTab, column: Column) -> None:
     QApplication.processEvents()
 
 
+def _fast_clicks(table: QTableWidget, column: int) -> Generator[None]:
+    """Click a header faster than the double-click time, pausing after each click."""
+    header = table.horizontalHeader()
+    viewport = header.viewport()
+    middle = header.sectionViewportPosition(column) + header.sectionSize(column) // 2
+    position = QPointF(middle, header.height() // 2)
+    for press in itertools.cycle((QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonDblClick)):
+        for kind, held in (
+            (press, Qt.MouseButton.LeftButton),
+            (QEvent.Type.MouseButtonRelease, Qt.MouseButton.NoButton),
+        ):
+            event = QMouseEvent(
+                kind,
+                position,
+                QPointF(viewport.mapToGlobal(position)),
+                Qt.MouseButton.LeftButton,
+                held,
+                Qt.KeyboardModifier.NoModifier,
+            )
+            QApplication.sendEvent(viewport, event)
+        yield
+
+
 def _assert_default(tab: CacheViewerTab) -> None:
     assert _texts(tab, Column.ASSET_ID) == '1234'
     assert _texts(tab, Column.COUNTER) == '1234'
@@ -105,6 +132,26 @@ def test_a_third_click_returns_to_the_newest_cached_first(
     _assert_default(tab)
     _fill(tab)
     _assert_default(tab)
+
+
+def test_every_fast_click_sorts(tab: CacheViewerTab) -> None:
+    clicks = _fast_clicks(tab.table, Column.SIZE)
+    orders: list[str] = []
+    for _ in range(7):
+        next(clicks)
+        orders.append(_texts(tab, Column.ASSET_ID))
+
+    assert orders == ['3142', '2413', '1234', '3142', '2413', '1234', '3142']
+
+
+def test_a_fast_click_on_another_column_sorts_it(tab: CacheViewerTab) -> None:
+    next(_fast_clicks(tab.table, Column.SIZE))
+    clicks = _fast_clicks(tab.table, Column.CACHED_AT)
+    next(clicks)
+    next(clicks)
+
+    assert _texts(tab, Column.ASSET_ID) == '1234'
+    assert tab.table.horizontalHeader().sortIndicatorSection() == Column.CACHED_AT
 
 
 def test_hiding_the_sorted_column_returns_to_the_default(tab: CacheViewerTab) -> None:

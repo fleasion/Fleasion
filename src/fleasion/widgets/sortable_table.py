@@ -31,6 +31,18 @@ class SortableTable(QTableWidget):
         header.setSortIndicatorClearable(True)
         header.setSortIndicator(NO_SORT_COLUMN, default_order)
         header.sortIndicatorChanged.connect(self._on_sort_changed)
+        header.sectionDoubleClicked.connect(self._on_fast_click)
+
+    def _on_fast_click(self, column: int) -> None:
+        # Qt reports every second fast click as a double-click, which headers
+        # do not sort on, so this takes the step the click would have
+        header = self.horizontalHeader()
+        if header.sortIndicatorSection() != column:
+            header.setSortIndicator(column, Qt.SortOrder.AscendingOrder)
+        elif header.sortIndicatorOrder() == Qt.SortOrder.AscendingOrder:
+            header.setSortIndicator(column, Qt.SortOrder.DescendingOrder)
+        else:
+            header.setSortIndicator(NO_SORT_COLUMN, self._default_order)
 
     def _on_sort_changed(self, column: int) -> None:
         # Clearing the arrow leaves the rows as they were. Sorting the model
