@@ -28,7 +28,6 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QPushButton,
-    QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
@@ -64,6 +63,7 @@ from fleasion.modifications.roblox_versions import (
 from fleasion.utils import is_roblox_running, launch_as_standard_user, log_buffer, open_folder
 from fleasion.utils.threading import run_in_thread
 from fleasion.widgets.no_wheel import DropdownComboBox
+from fleasion.widgets.sortable_table import SortableTable
 from fleasion.widgets.table_items import NumericSortItem, TupleSortItem
 from fleasion.widgets.text import style_text
 lazy from fleasion.cache.preview.content import format_size
@@ -262,7 +262,7 @@ class RobloxVersionSection(QWidget):
         action_row.addWidget(open_button)
         layout.addLayout(action_row)
 
-        self._table = QTableWidget(0, 5)
+        self._table = SortableTable(0, 5)
         self._table.setHorizontalHeaderLabels(
             [
                 tr('modifications.versions.column.version'),

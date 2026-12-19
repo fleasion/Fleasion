@@ -17,7 +17,6 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QLineEdit,
-    QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
@@ -34,6 +33,7 @@ from fleasion.modifications.roblox_versions import (
     version_sort_key,
 )
 from fleasion.utils.threading import run_in_thread
+from fleasion.widgets.sortable_table import SortableTable
 from fleasion.widgets.table_items import NumericSortItem, TupleSortItem
 from fleasion.widgets.text import style_text
 
@@ -115,7 +115,7 @@ class RobloxVersionBrowserDialog(QDialog):
         self._search.textChanged.connect(self._filter_rows)
         layout.addWidget(self._search)
 
-        self._table = QTableWidget(0, 4)
+        self._table = SortableTable(0, 4)
         self._table.setHorizontalHeaderLabels(
             [
                 tr('modifications.versions.column.version'),
