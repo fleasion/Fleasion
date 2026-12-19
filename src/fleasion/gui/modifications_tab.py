@@ -5182,16 +5182,29 @@ class FFlagSection(QWidget):
 # ModificationsTab — the top-level tab widget
 
 
+class _ProfilePictureResults(QObject):
+    """Results that profile picture lookups send from worker threads to the tab.
+
+    It has no parent, so it outlives the tab: a worker can always emit on it,
+    even while the window closes. Qt queues each result to the tab, and drops
+    it once the tab is gone.
+    """
+
+    username_resolved = Signal(str, str)
+    """A user ID and its username, empty if the lookup failed."""
+
+    image_loaded = Signal(str, bytes)
+    """A cache key and its image, empty if the download failed."""
+
+    self_id_resolved = Signal(int, str)
+    """The lookup generation and the selected account's user ID."""
+
+    identity_changed = Signal()
+    """Account Manager selected another account."""
+
+
 class ModificationsTab(QWidget):
     """The entire Modifications tab, added to the dashboard's QTabWidget."""
-
-    # Emitted from the background username-lookup thread; queued
-    # automatically across the thread boundary since this is a QObject,
-    # so the connected slot always runs safely on the GUI thread.
-    _pfp_username_resolved = Signal(str, str)  # target_id, username
-    _pfp_image_loaded = Signal(str, bytes)  # cache key, raw image bytes (empty on failure)
-    _pfp_self_id_resolved = Signal(int, str)  # lookup generation, active user id
-    _pfp_identity_changed = Signal()
 
     def __init__(  # ruff: ignore[too-many-positional-arguments]
         self,
@@ -5214,10 +5227,11 @@ class ModificationsTab(QWidget):
         self._custom_rows: list[ModRowWidget] = []
         self._pfp_username_cache: dict[str, str] = {}
         self._pfp_username_inflight: set[str] = set()
-        self._pfp_username_resolved.connect(self._on_pfp_username_resolved)
-        self._pfp_image_loaded.connect(self._on_pfp_image_loaded)
-        self._pfp_self_id_resolved.connect(self._on_pfp_self_id_resolved)
-        self._pfp_identity_changed.connect(self.invalidate_profile_picture_preview)
+        self._pfp_results = results = _ProfilePictureResults()
+        results.username_resolved.connect(self._on_pfp_username_resolved)
+        results.image_loaded.connect(self._on_pfp_image_loaded)
+        results.self_id_resolved.connect(self._on_pfp_self_id_resolved)
+        results.identity_changed.connect(self.invalidate_profile_picture_preview)
         self._pfp_pixmaps: dict[str, QPixmap] = {}
         self._pfp_image_inflight: set[str] = set()
         self._pfp_failed_until: dict[str, float] = {}
@@ -5233,12 +5247,10 @@ class ModificationsTab(QWidget):
         self.destroyed.connect(lambda: executor.shutdown(wait=False, cancel_futures=True))
         spoofer = getattr(proxy_master, 'profile_picture_spoofer', None)
         if spoofer is not None:
-
+            # The listener holds only the results, never the tab, so a worker
+            # thread can't keep the tab alive or reach it while it's deleted
             def on_identity_change() -> None:
-                try:
-                    self._pfp_identity_changed.emit()
-                except RuntimeError:
-                    pass
+                results.identity_changed.emit()
 
             spoofer.add_identity_listener(on_identity_change)
             self.destroyed.connect(lambda: spoofer.remove_identity_listener(on_identity_change))
@@ -5713,11 +5725,7 @@ class ModificationsTab(QWidget):
                 username = str(data.get('name') or '')
         except requests.RequestException, ValueError, AttributeError:
             username = ''
-        try:
-            self._pfp_username_resolved.emit(target, username)
-        except RuntimeError:
-            # The tab was destroyed while the lookup was in flight.
-            return
+        self._pfp_results.username_resolved.emit(target, username)
 
     def _on_pfp_username_resolved(self, target: str, username: str) -> None:
         self._pfp_username_inflight.discard(target)
@@ -5831,11 +5839,7 @@ class ModificationsTab(QWidget):
             data = self._load_pfp_image_bytes(kind, source)
         except requests.RequestException, OSError, ValueError, AttributeError, IndexError:
             data = b''
-        try:
-            self._pfp_image_loaded.emit(key, data)
-        except RuntimeError:
-            # The tab was destroyed while the download was in flight.
-            return
+        self._pfp_results.image_loaded.emit(key, data)
 
     def _load_pfp_image_bytes(self, kind: str, source: str) -> bytes:
         limit = self._PFP_MAX_IMAGE_BYTES
@@ -5917,10 +5921,7 @@ class ModificationsTab(QWidget):
             user_id = str(getter() or '') if callable(getter) else ''
         except AttributeError, OSError, ValueError, TypeError:
             user_id = ''
-        try:
-            self._pfp_self_id_resolved.emit(generation, user_id)
-        except RuntimeError:
-            return
+        self._pfp_results.self_id_resolved.emit(generation, user_id)
 
     def _on_pfp_self_id_resolved(self, generation: int, user_id: str) -> None:
         if generation != self._pfp_self_id_lookup_generation:

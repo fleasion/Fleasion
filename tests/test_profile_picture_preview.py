@@ -3,7 +3,10 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
+import subprocess
+import sys
 import threading
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
@@ -317,3 +320,54 @@ def test_failed_preview_retries_and_recovers_in_existing_qt_tab(
         tab.close()
         tab.deleteLater()
         app.processEvents()
+
+
+_DELETE_WHILE_ANNOUNCING = """
+import threading
+from types import SimpleNamespace
+
+import shiboken6
+from PySide6.QtWidgets import QApplication, QWidget
+
+from fleasion.gui.modifications_tab import ModificationsTab
+from fleasion.proxy.addons.profile_picture_spoofer import ProfilePictureSpoofer
+
+app = QApplication([])
+for _ in range(300):
+    spoofer = ProfilePictureSpoofer()
+    parent = QWidget()
+    proxy_master = SimpleNamespace(profile_picture_spoofer=spoofer)
+    tab = ModificationsTab(object(), proxy_master=proxy_master, defer_setup=True)
+    tab.setParent(parent)
+    started = threading.Event()
+    stop = threading.Event()
+
+    def announce() -> None:
+        started.set()
+        while not stop.is_set():
+            spoofer._notify_identity_change()
+
+    worker = threading.Thread(target=announce)
+    worker.start()
+    started.wait()
+    shiboken6.delete(parent)
+    stop.set()
+    worker.join()
+    app.processEvents()
+"""
+
+
+def test_deleting_the_tab_while_a_worker_announces_an_account_change_never_crashes() -> None:
+    """Account lookups announce from worker threads, while the window may be closing.
+
+    A crash ends the process, so the race runs in a fresh one.
+    """
+    result = subprocess.run(
+        [sys.executable, '-c', _DELETE_WHILE_ANNOUNCING],
+        env={**os.environ, 'QT_QPA_PLATFORM': 'offscreen'},
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr[-2000:]
