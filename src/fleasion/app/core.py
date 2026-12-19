@@ -10,6 +10,7 @@ import sys
 import time
 from typing import TYPE_CHECKING
 
+import psygnal
 from PySide6.QtCore import QSharedMemory, Qt, QTimer
 from PySide6.QtGui import QIcon
 from PySide6.QtNetwork import QLocalServer
@@ -389,9 +390,15 @@ def run_application() -> None:
     # Initialize config manager before the elevation gate so the non-elevated
     # process can still build the prompt UI and show a fallback dialog
     config_manager = _load_config_manager_with_reset_prompt(suppress_dashboard=suppress_dashboard)
+
+    # Deliver setting changes made on worker threads to their GUI subscribers
+    setting_change_pump = QTimer(app, interval=10)
+    setting_change_pump.timeout.connect(psygnal.emit_queued)
+    setting_change_pump.start()
+
     set_language(config_manager.language)
     apply_language_direction(app)
-    ThemeManager.apply_from_config(config_manager)
+    ThemeManager.follow(config_manager)
     if sys.platform.startswith('linux'):
         restore_legacy_blur()
         platform_linux.set_rosemary_paths(
@@ -497,11 +504,6 @@ def run_application() -> None:
             f'Reset upstream transport from {previous_mode} to auto after '
             '10 seconds without credentials',
         )
-        tray = tray_ref.get('tray')
-        dashboard = getattr(tray, 'dashboard_window', None)
-        settings_tab = getattr(dashboard, '_settings_tab', None)
-        if settings_tab is not None:
-            settings_tab.refresh_from_config()
         if proxy_master.is_running:
 
             def _restart_proxy() -> None:
@@ -578,6 +580,15 @@ def run_application() -> None:
             # Exact original modes persisted by the new opt-in guard survive a
             # crash and can be restored without changing unrelated files
             mod_manager.clear_managed_file_read_only(clear_untracked=False)
+
+    # Lock or unlock the managed files whenever the setting changes, from any window
+    def _apply_read_only_lock() -> None:
+        mod_manager.set_read_only_lock_enabled(config_manager.lock_roblox_files_read_only)
+
+    config_manager.settings.events.lock_roblox_files_read_only.connect(
+        _apply_read_only_lock, thread='main'
+    )
+
     macos_bootstrapper_bridge = None
     if sys.platform == 'darwin':
         macos_bootstrapper_bridge = MacBootstrapperBridge(
@@ -937,7 +948,7 @@ def run_application() -> None:
     QTimer.singleShot(1500, _refresh_managed_read_only_guard)
 
     if startup_options is not None:
-        complete_first_time_setup(config_manager, tray, startup_options)
+        complete_first_time_setup(config_manager, startup_options)
         tray.show_replacer_config()
     elif not suppress_dashboard and config_manager.open_dashboard_on_launch:
         # Open dashboard on launch if enabled (suppressed when started by autostart task)

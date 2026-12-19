@@ -35,8 +35,6 @@ def test_managed_macos_proxy_mode_is_selectable(
         assert combo.isEnabled()
         assert combo.findData('hosts') >= 0
         assert combo.findData('env') >= 0
-        tab.refresh_from_config()
-        assert combo.isEnabled()
     finally:
         tab.close()
         tab.deleteLater()

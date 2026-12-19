@@ -188,7 +188,7 @@ def test_dashboard_restores_original_zero_outer_margins(
     from fleasion.gui.replacer_config import ReplacerConfigWindow
 
     isolated_config.appearance_style = mode
-    ThemeManager.apply_from_config(isolated_config)
+    ThemeManager.follow(isolated_config)
     window = ReplacerConfigWindow(isolated_config)
     window.show()
     try:
@@ -215,7 +215,7 @@ def test_accent_is_offered_for_both_styles(
     from fleasion.localization import tr
 
     isolated_config.appearance_style = 'Fusion'
-    ThemeManager.apply_from_config(isolated_config)
+    ThemeManager.follow(isolated_config)
     tab = SettingsTab(isolated_config)
     tab.show()
     tray = SystemTray.__new__(SystemTray)
@@ -374,7 +374,7 @@ def test_replacer_headings_and_tree_indent_align_with_section_borders(
     from fleasion.localization import tr
 
     isolated_config.appearance_style = mode
-    ThemeManager.apply_from_config(isolated_config)
+    ThemeManager.follow(isolated_config)
     window = ReplacerConfigWindow(isolated_config)
     window.show()
     app.processEvents()

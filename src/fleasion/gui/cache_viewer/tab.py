@@ -1350,7 +1350,7 @@ class CacheViewerTab(QWidget):
     def _proxy_features_enabled(self) -> bool:
         if self.config_manager is None:
             return True
-        return bool(getattr(self.config_manager, 'proxy_features_enabled', True))
+        return self.config_manager.proxy_features_enabled
 
     def set_proxy_features_enabled(self, enabled: bool) -> None:
         """Keep scraper browsing available while blocking proxy-only actions."""

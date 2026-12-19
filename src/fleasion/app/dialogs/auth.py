@@ -255,8 +255,6 @@ def choose_macos_auth_source_on_launch(
     if selected_browser := selected.get('browser'):
         config_manager.macos_auth_source = selected_browser
         roblox_auth.notify_auth_source_changed()
-        if tray is not None:
-            tray.refresh_settings_tab()
         return 'selected'
     if selected.get('continue_without_token'):
         return 'skipped'

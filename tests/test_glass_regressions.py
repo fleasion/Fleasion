@@ -186,7 +186,7 @@ def test_only_frameless_windows_get_an_alpha_surface(app: QApplication, frameles
         dialog.deleteLater()
 
 
-def test_tray_theme_refresh_updates_glass_controls(
+def test_settings_tab_follows_style_setting(
     app: QApplication,
     config: manager.ConfigManager,
 ) -> None:
@@ -195,7 +195,6 @@ def test_tray_theme_refresh_updates_glass_controls(
     try:
         for style in ('Glass', 'Fusion', 'Glass'):
             config.appearance_style = style
-            tab.refresh_from_config()
             assert tab._style_buttons[config.appearance_style].isChecked()  # pyright: ignore[reportPrivateUsage]
     finally:
         tab.deleteLater()

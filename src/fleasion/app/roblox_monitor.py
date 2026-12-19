@@ -578,7 +578,7 @@ class RobloxExitMonitor(QObject):
         ):
             return True
         if (
-            getattr(self.config_manager, 'linux_client', 'auto') != 'auto'
+            self.config_manager.linux_client != 'auto'
             or self.config_manager.proxy_mode not in ProxyMode
             or not self.config_manager.proxy_features_enabled
         ):

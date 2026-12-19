@@ -118,15 +118,10 @@ def test_production_macos_settings_enable_after_managed_launch_opt_in(
         assert proxy_toggle.isEnabled()
         assert proxy_toggle.isChecked()
         assert warning.isHidden()
-        settings.refresh_from_config()
-        assert proxy_toggle.isEnabled()
-        assert proxy_toggle.isChecked()
         config.proxy_features_enabled = False
-        settings.refresh_from_config()
         assert proxy_toggle.isEnabled()
         assert not proxy_toggle.isChecked()
         config.macos_rosemary_enabled = True
-        settings.refresh_from_config()
         assert proxy_toggle.isEnabled()
         assert not proxy_toggle.isChecked()
         settings.close()

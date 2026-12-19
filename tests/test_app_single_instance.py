@@ -10,7 +10,7 @@ import pytest
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 from PySide6.QtCore import QByteArray, QEvent, QSharedMemory, QUrl
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QComboBox
 
 from tests.proxy_fakes import linux_session
 from fleasion import __version__
@@ -2924,8 +2924,9 @@ def test_macos_env_to_hosts_cancelled_helper_install_never_enters_restart(
 ) -> None:
     from fleasion.gui import settings_tab
 
+    if QApplication.instance() is None:
+        QApplication([])
     events: list[object] = []
-    selected_indexes: list[int] = []
     tray = SimpleNamespace(
         proxy_master=SimpleNamespace(
             can_live_switch_to_hosts=lambda: False,
@@ -2939,24 +2940,19 @@ def test_macos_env_to_hosts_cancelled_helper_install_never_enters_restart(
         proxy_features_enabled=True,
         run_on_boot=False,
     )
-    def find_mode(mode: object) -> int:
-        return 3 if mode == 'env' else -1
-
-    def block_signals(blocked: bool) -> None:
-        events.append(('blocked', blocked))
-
-    def set_current_index(index: int) -> None:
-        selected_indexes.append(index)
 
     def ensure_helper(_parent: object) -> bool:
         return False
 
-    combo = SimpleNamespace(
-        currentData=lambda: 'hosts',
-        findData=find_mode,
-        blockSignals=block_signals,
-        setCurrentIndex=set_current_index,
-    )
+    combo = QComboBox()
+    combo.addItem('Hosts', ProxyMode.HOSTS)
+    combo.addItem('Env', ProxyMode.ENV)
+    combo.setCurrentIndex(0)
+
+    def record_change(index: int) -> None:
+        events.append(('changed', index))
+
+    combo.currentIndexChanged.connect(record_change)
     tab = SimpleNamespace(_config=config, _tray=tray, _proxy_mode_combo=combo)
     monkeypatch.setattr(settings_tab.sys, 'platform', 'darwin')
     monkeypatch.setattr(settings_tab, '_ensure_macos_hosts_helper', ensure_helper)
@@ -2967,8 +2963,8 @@ def test_macos_env_to_hosts_cancelled_helper_install_never_enters_restart(
     )(tab)
 
     assert config.proxy_mode == 'env'
-    assert selected_indexes == [3]
-    assert events == [('blocked', True), ('blocked', False)]
+    assert combo.currentData() == ProxyMode.ENV
+    assert events == []
 
 
 def test_env_to_hosts_with_proxy_disabled_only_persists_mode() -> None:
@@ -3066,7 +3062,6 @@ def test_env_to_hosts_failed_replacement_rolls_back_mode_and_autostart(
 
     sync_modes: list[str] = []
     warnings: list[object] = []
-    selected_indexes: list[int] = []
     proxy_master = SimpleNamespace(can_live_switch_to_hosts=lambda: False)
     tray = SimpleNamespace(
         proxy_master=proxy_master,
@@ -3080,12 +3075,7 @@ def test_env_to_hosts_failed_replacement_rolls_back_mode_and_autostart(
         proxy_features_enabled=True,
         run_on_boot=True,
     )
-    combo = SimpleNamespace(
-        currentData=lambda: 'hosts',
-        findData=_str_callback(lambda mode: 0 if mode == 'env' else -1),
-        blockSignals=_bool_callback(lambda _blocked: None),
-        setCurrentIndex=_int_callback(lambda index: selected_indexes.append(index)),
-    )
+    combo = SimpleNamespace(currentData=lambda: 'hosts')
     tab = SimpleNamespace(_config=config, _tray=tray, _proxy_mode_combo=combo)
 
     def _sync_autostart(_enabled: bool, _config_dir: Path, *, proxy_mode: str) -> bool:
@@ -3106,7 +3096,6 @@ def test_env_to_hosts_failed_replacement_rolls_back_mode_and_autostart(
 
     assert config.proxy_mode == 'env'
     assert sync_modes == ['hosts', 'env']
-    assert selected_indexes == [0]
     assert warnings == ['Proxy Mode Change Failed']
 
 

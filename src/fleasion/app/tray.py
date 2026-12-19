@@ -60,6 +60,7 @@ from fleasion.gui import (
     ThemeManager,
 )
 from fleasion.gui.appearance_controls import choice_label, swatch_icon
+from fleasion.gui.bindings import bind_check, bind_member, follow
 from fleasion.localization import tr
 from fleasion.utils import (
     APP_DISCORD,
@@ -332,6 +333,7 @@ class SystemTray:
             self.tray.setContextMenu(self.menu)
 
         ThemeManager.events().changed.connect(self._sync_appearance_actions)
+        follow(self.tray, config_manager.settings, 'always_on_top', self._apply_always_on_top)
 
         # Connect tray activation signal
         self.tray.activated.connect(self._on_tray_activated)
@@ -521,12 +523,7 @@ class SystemTray:
         ]:
             action = QAction(label, export_menu)
             action.setCheckable(True)
-            action.setChecked(self.config_manager.is_export_naming_enabled(option))
-
-            def toggle_export(_checked: bool = False, export_option: str = option) -> None:
-                self._toggle_export_naming(export_option)
-
-            action.triggered.connect(toggle_export)
+            bind_member(action, self.config_manager.settings, 'export_naming', option)
             export_menu.addAction(action)
             self.export_naming_actions[option] = action
 
@@ -538,8 +535,7 @@ class SystemTray:
         # Always on Top toggle
         self.always_on_top_action = QAction(tr('ui.tray.always_on_top'), convenience_menu)
         self.always_on_top_action.setCheckable(True)
-        self.always_on_top_action.setChecked(self.config_manager.always_on_top)
-        self.always_on_top_action.triggered.connect(self._toggle_always_on_top)
+        bind_check(self.always_on_top_action, self.config_manager.settings, 'always_on_top')
         convenience_menu.addAction(self.always_on_top_action)
 
         # Open dashboard on launch
@@ -547,8 +543,9 @@ class SystemTray:
             tr('ui.tray.open_dashboard_on_start'), convenience_menu
         )
         self.open_dashboard_action.setCheckable(True)
-        self.open_dashboard_action.setChecked(self.config_manager.open_dashboard_on_launch)
-        self.open_dashboard_action.triggered.connect(self._toggle_open_dashboard_on_launch)
+        bind_check(
+            self.open_dashboard_action, self.config_manager.settings, 'open_dashboard_on_launch'
+        )
         convenience_menu.addAction(self.open_dashboard_action)
 
         # Auto delete cache on Roblox exit
@@ -556,15 +553,15 @@ class SystemTray:
             tr('ui.tray.auto_clear_cache_on_exit'), convenience_menu
         )
         self.auto_delete_cache_action.setCheckable(True)
-        self.auto_delete_cache_action.setChecked(self.config_manager.auto_delete_cache_on_exit)
-        self.auto_delete_cache_action.triggered.connect(self._toggle_auto_delete_cache)
+        bind_check(
+            self.auto_delete_cache_action, self.config_manager.settings, 'auto_delete_cache_on_exit'
+        )
         convenience_menu.addAction(self.auto_delete_cache_action)
 
         # Clear cache on launch
         self.clear_cache_action = QAction(tr('ui.tray.clear_cache_on_launch'), convenience_menu)
         self.clear_cache_action.setCheckable(True)
-        self.clear_cache_action.setChecked(self.config_manager.clear_cache_on_launch)
-        self.clear_cache_action.triggered.connect(self._toggle_clear_cache_on_launch)
+        bind_check(self.clear_cache_action, self.config_manager.settings, 'clear_cache_on_launch')
         convenience_menu.addAction(self.clear_cache_action)
 
         # Run on Boot
@@ -573,7 +570,13 @@ class SystemTray:
             convenience_menu,
         )
         self.run_on_boot_action.setCheckable(True)
-        self.run_on_boot_action.setChecked(self.config_manager.run_on_boot)
+        self._show_run_on_boot()
+        follow(
+            self.run_on_boot_action,
+            self.config_manager.settings,
+            'run_on_boot',
+            self._show_run_on_boot,
+        )
         self.run_on_boot_action.triggered.connect(self._toggle_run_on_boot)
         convenience_menu.addAction(self.run_on_boot_action)
 
@@ -581,7 +584,13 @@ class SystemTray:
             tr('ui.tray.create_desktop_start_menu_integration_on_boot'), convenience_menu
         )
         self.desktop_integration_action.setCheckable(True)
-        self.desktop_integration_action.setChecked(self.config_manager.desktop_integration)
+        self._show_desktop_integration()
+        follow(
+            self.desktop_integration_action,
+            self.config_manager.settings,
+            'desktop_integration',
+            self._show_desktop_integration,
+        )
         self.desktop_integration_action.triggered.connect(self._toggle_desktop_integration)
         convenience_menu.addAction(self.desktop_integration_action)
 
@@ -590,15 +599,17 @@ class SystemTray:
             tr('ui.tray.close_roblox_on_open'), convenience_menu
         )
         self.close_scraped_games_action.setCheckable(True)
-        self.close_scraped_games_action.setChecked(self.config_manager.close_scraped_games_on_open)
-        self.close_scraped_games_action.triggered.connect(self._toggle_close_scraped_games)
+        bind_check(
+            self.close_scraped_games_action,
+            self.config_manager.settings,
+            'close_scraped_games_on_open',
+        )
         convenience_menu.addAction(self.close_scraped_games_action)
 
         # Close to Tray
         self.close_to_tray_action = QAction(tr('ui.tray.close_to_tray'), convenience_menu)
         self.close_to_tray_action.setCheckable(True)
-        self.close_to_tray_action.setChecked(self.config_manager.close_to_tray)
-        self.close_to_tray_action.triggered.connect(self._toggle_close_to_tray)
+        bind_check(self.close_to_tray_action, self.config_manager.settings, 'close_to_tray')
         convenience_menu.addAction(self.close_to_tray_action)
 
         settings_menu.addMenu(convenience_menu)
@@ -609,15 +620,13 @@ class SystemTray:
         # Show Names
         self.show_names_action = QAction(tr('ui.tray.show_names'), scraper_menu)
         self.show_names_action.setCheckable(True)
-        self.show_names_action.setChecked(self.config_manager.show_names)
-        self.show_names_action.triggered.connect(self._toggle_show_names)
+        bind_check(self.show_names_action, self.config_manager.settings, 'show_names')
         scraper_menu.addAction(self.show_names_action)
 
         # Show User ID
         self.show_creator_id_action = QAction(tr('ui.tray.show_user_id'), scraper_menu)
         self.show_creator_id_action.setCheckable(True)
-        self.show_creator_id_action.setChecked(self.config_manager.show_creator_id)
-        self.show_creator_id_action.triggered.connect(self._toggle_show_creator_id)
+        bind_check(self.show_creator_id_action, self.config_manager.settings, 'show_creator_id')
         scraper_menu.addAction(self.show_creator_id_action)
 
         settings_menu.addMenu(scraper_menu)
@@ -627,39 +636,35 @@ class SystemTray:
             tr('ui.tray.show_replacer_notifications'), scraped_games_menu
         )
         self.show_replacer_notifications_action.setCheckable(True)
-        self.show_replacer_notifications_action.setChecked(
-            self.config_manager.show_replacer_notifications
-        )
-        self.show_replacer_notifications_action.triggered.connect(
-            self._toggle_show_replacer_notifications
+        bind_check(
+            self.show_replacer_notifications_action,
+            self.config_manager.settings,
+            'show_replacer_notifications',
         )
         scraped_games_menu.addAction(self.show_replacer_notifications_action)
         self.close_viewer_on_replace_action = QAction(
             tr('ui.tray.close_viewer_on_replace'), scraped_games_menu
         )
         self.close_viewer_on_replace_action.setCheckable(True)
-        self.close_viewer_on_replace_action.setChecked(self.config_manager.close_viewer_on_replace)
-        self.close_viewer_on_replace_action.triggered.connect(self._toggle_close_viewer_on_replace)
+        bind_check(
+            self.close_viewer_on_replace_action,
+            self.config_manager.settings,
+            'close_viewer_on_replace',
+        )
         scraped_games_menu.addAction(self.close_viewer_on_replace_action)
         self.close_scraped_games_menu_on_open_action = QAction(
             tr('ui.tray.close_scraped_games_menu_on_open'), scraped_games_menu
         )
         self.close_scraped_games_menu_on_open_action.setCheckable(True)
-        self.close_scraped_games_menu_on_open_action.setChecked(
-            self.config_manager.close_scraped_games_menu_on_open
-        )
-        self.close_scraped_games_menu_on_open_action.triggered.connect(
-            self._toggle_close_scraped_games_menu_on_open
+        bind_check(
+            self.close_scraped_games_menu_on_open_action,
+            self.config_manager.settings,
+            'close_scraped_games_menu_on_open',
         )
         scraped_games_menu.addAction(self.close_scraped_games_menu_on_open_action)
         settings_menu.addMenu(scraped_games_menu)
 
         self.menu.addMenu(settings_menu)
-
-    def refresh_settings_tab(self) -> None:
-        """Push current config state to the Settings tab if the dashboard is open."""
-        if self.dashboard_window:
-            self.dashboard_window.refresh_settings_tab()
 
     def _cache_scraper(self) -> CacheScraper:
         return self.proxy_master.cache_scraper
@@ -742,7 +747,6 @@ class SystemTray:
         self.update_status()
         if self.dashboard_window:
             self.dashboard_window.set_proxy_features_enabled(enabled)
-        self.refresh_settings_tab()
 
     def notify_proxy_mode_changed(self) -> None:
         """Let the dashboard's Proxy tab know hosts/env mode was switched in Settings."""
@@ -767,44 +771,13 @@ class SystemTray:
                 self.config_manager, cast("Literal['style', 'color_mode', 'accent']", key), value
             )
 
-    def _toggle_export_naming(self, option: str) -> None:
-        """Toggle an export naming option."""
-        new_state = self.config_manager.toggle_export_naming(option)
-        self.export_naming_actions[option].setChecked(new_state)
-        self.refresh_settings_tab()
+    def _show_run_on_boot(self) -> None:
+        with QSignalBlocker(self.run_on_boot_action):
+            self.run_on_boot_action.setChecked(self.config_manager.run_on_boot)
 
-    def _toggle_always_on_top(self) -> None:
-        """Toggle always on top setting."""
-        new_state = not self.config_manager.always_on_top
-        self.config_manager.always_on_top = new_state
-        self.always_on_top_action.setChecked(new_state)
-
-        # Apply to all open windows (only if they're visible)
-
-        for window in self.open_windows:
-            if window.isVisible():
-                flags = window.windowFlags()
-                if new_state:
-                    flags |= Qt.WindowType.WindowStaysOnTopHint
-                else:
-                    flags &= ~Qt.WindowType.WindowStaysOnTopHint
-                window.setWindowFlags(flags)
-                window.show()
-        self.refresh_settings_tab()
-
-    def _toggle_open_dashboard_on_launch(self) -> None:
-        """Toggle open dashboard on launch setting."""
-        new_state = not self.config_manager.open_dashboard_on_launch
-        self.config_manager.open_dashboard_on_launch = new_state
-        self.open_dashboard_action.setChecked(new_state)
-        self.refresh_settings_tab()
-
-    def _toggle_auto_delete_cache(self) -> None:
-        """Toggle auto delete cache on Roblox exit setting."""
-        new_state = not self.config_manager.auto_delete_cache_on_exit
-        self.config_manager.auto_delete_cache_on_exit = new_state
-        self.auto_delete_cache_action.setChecked(new_state)
-        self.refresh_settings_tab()
+    def _show_desktop_integration(self) -> None:
+        with QSignalBlocker(self.desktop_integration_action):
+            self.desktop_integration_action.setChecked(self.config_manager.desktop_integration)
 
     def _toggle_run_on_boot(self) -> None:
         """Toggle run-on-boot for the current platform."""
@@ -816,7 +789,6 @@ class SystemTray:
         )
         if ok:
             self.config_manager.run_on_boot = checked
-            self.refresh_settings_tab()
         else:
             if sys.platform == 'win32':
                 if show_run_on_boot_failure(
@@ -825,7 +797,6 @@ class SystemTray:
                     enabled=checked,
                 ):
                     self.config_manager.run_on_boot = checked
-                    self.refresh_settings_tab()
                     return
             # Revert UI state and show error dialog with detail
             self.run_on_boot_action.setChecked(not checked)
@@ -868,7 +839,6 @@ class SystemTray:
                     warn.setIcon(QMessageBox.Icon.Warning)
                     warn.setText(tr('ui.tray.failed_to_refresh_autostart_after_changing_desktop'))
                     warn.exec()
-            self.refresh_settings_tab()
         else:
             self.desktop_integration_action.setChecked(not checked)
 
@@ -886,71 +856,13 @@ class SystemTray:
                 warn.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint)
             warn.exec()
 
-    def _toggle_clear_cache_on_launch(self) -> None:
-        """Toggle clear cache on launch setting."""
-        new_state = not self.config_manager.clear_cache_on_launch
-        self.config_manager.clear_cache_on_launch = new_state
-        self.clear_cache_action.setChecked(new_state)
-        self.refresh_settings_tab()
-
-    def _toggle_close_scraped_games(self) -> None:
-        """Toggle close Roblox on open setting."""
-        new_state = not self.config_manager.close_scraped_games_on_open
-        self.config_manager.close_scraped_games_on_open = new_state
-        self.close_scraped_games_action.setChecked(new_state)
-        self.refresh_settings_tab()
-
-    def _toggle_close_viewer_on_replace(self) -> None:
-        """Toggle close viewer on replace setting."""
-        new_state = not self.config_manager.close_viewer_on_replace
-        self.config_manager.close_viewer_on_replace = new_state
-        self.close_viewer_on_replace_action.setChecked(new_state)
-        self.refresh_settings_tab()
-
-    def _toggle_close_scraped_games_menu_on_open(self) -> None:
-        """Toggle close Scraped Games menu on JSON open setting."""
-        new_state = not self.config_manager.close_scraped_games_menu_on_open
-        self.config_manager.close_scraped_games_menu_on_open = new_state
-        self.close_scraped_games_menu_on_open_action.setChecked(new_state)
-        self.refresh_settings_tab()
-
-    def _toggle_show_replacer_notifications(self) -> None:
-        """Toggle replacer notification popups."""
-        new_state = not self.config_manager.show_replacer_notifications
-        self.config_manager.show_replacer_notifications = new_state
-        self.show_replacer_notifications_action.setChecked(new_state)
-        self.refresh_settings_tab()
-
-    def _toggle_close_to_tray(self) -> None:
-        """Toggle close to tray setting."""
-        new_state = not self.config_manager.close_to_tray
-        self.config_manager.close_to_tray = new_state
-        self.close_to_tray_action.setChecked(new_state)
-        self.refresh_settings_tab()
-
-    def _toggle_show_names(self) -> None:
-        """Toggle Show Names setting."""
-        new_state = not self.config_manager.show_names
-        self.config_manager.show_names = new_state
-        self.show_names_action.setChecked(new_state)
-        if self.dashboard_window:
-            self.dashboard_window.apply_cache_viewer_display_setting(
-                'show_names',
-                enabled=new_state,
-            )
-        self.refresh_settings_tab()
-
-    def _toggle_show_creator_id(self) -> None:
-        """Toggle Show User ID setting."""
-        new_state = not self.config_manager.show_creator_id
-        self.config_manager.show_creator_id = new_state
-        self.show_creator_id_action.setChecked(new_state)
-        if self.dashboard_window:
-            self.dashboard_window.apply_cache_viewer_display_setting(
-                'show_creator_id',
-                enabled=new_state,
-            )
-        self.refresh_settings_tab()
+    def _apply_always_on_top(self) -> None:
+        """Pin or unpin every visible window to match the setting."""
+        enabled = self.config_manager.always_on_top
+        for window in self.open_windows:
+            if window.isVisible():
+                window.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, enabled)
+                window.show()
 
     def _apply_always_on_top_to_window(self, window: QWidget) -> None:
         """Apply always on top setting to a window."""

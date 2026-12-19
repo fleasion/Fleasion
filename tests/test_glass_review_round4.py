@@ -63,7 +63,7 @@ def test_appearance_glass_controls_do_not_force_horizontal_scrolling(
         app.processEvents()
 
 
-def test_refresh_from_config_synchronizes_all_glass_values_without_signals(
+def test_settings_tab_follows_accent_setting_without_signals(
     app: QApplication, config: manager.ConfigManager
 ) -> None:
     config.appearance_style = 'Glass'
@@ -76,7 +76,6 @@ def test_refresh_from_config_synchronizes_all_glass_values_without_signals(
 
         tab._accent_selector.accent_changed.connect(on_accent)  # pyright: ignore[reportPrivateUsage]
         config.accent_color = 'Violet'
-        tab.refresh_from_config()
         assert tab._accent_selector.accent() == 'Violet'  # pyright: ignore[reportPrivateUsage]
         assert changes == []
         assert config.accent_color == 'Violet'

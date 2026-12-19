@@ -7,7 +7,7 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, cast, override
 
-from PySide6.QtCore import QEvent, QObject, QSignalBlocker, Qt, QTimer
+from PySide6.QtCore import QEvent, QSignalBlocker, Qt, QTimer
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
@@ -33,6 +33,7 @@ from fleasion.app.roblox_launch import arm_windows_gdk_env_proxy_when_ready
 from fleasion.appearance import STYLES
 from fleasion.config.types import ProxyMode, UpstreamMode
 from fleasion.gui.appearance_controls import AccentSelector, ThemeSelector, choice_label
+from fleasion.gui.bindings import bind_check, bind_member, bind_value, follow, show_choice
 from fleasion.gui.page_margins import PageMargins
 from fleasion.gui.theme import ThemeManager
 from fleasion.localization import available_languages, get_language, tr
@@ -61,10 +62,7 @@ if TYPE_CHECKING:
 
     from fleasion.app.tray import SystemTray
     from fleasion.config.manager import ConfigManager
-
-
-def _set_signals_blocked(obj: QObject, *, blocked: bool) -> None:
-    obj.blockSignals(blocked)
+    from fleasion.config.settings import UpstreamProxy
 
 
 def _capture_failure[T](action: Callable[[], T]) -> tuple[T | None, Exception | None]:
@@ -80,6 +78,24 @@ def _refresh_autostart_proxy_mode(proxy_mode: str) -> tuple[bool, Exception | No
         lambda: sync_autostart(enable_autostart, CONFIG_DIR, proxy_mode=proxy_mode)
     )
     return (False if result is None else result), error
+
+
+def _show_upstream(
+    upstream: UpstreamProxy,
+    host: QLineEdit,
+    port: QSpinBox,
+    username: QLineEdit,
+    password: QLineEdit,
+) -> None:
+    for edit, text in (
+        (host, upstream.host),
+        (username, upstream.username),
+        (password, upstream.password),
+    ):
+        with QSignalBlocker(edit):
+            edit.setText(text)
+    with QSignalBlocker(port):
+        port.setValue(upstream.port)
 
 
 def _macos_auth_sources() -> tuple[tuple[str, str], ...]:
@@ -163,6 +179,7 @@ class SettingsTab(QWidget):
     ) -> None:
         super().__init__(parent)
         self._config = config_manager
+        self._settings = config_manager.settings
         self._tray = system_tray
         self._manual_proxy_credentials_timer = QTimer(self)
         self._manual_proxy_credentials_timer.setSingleShot(True)
@@ -249,8 +266,7 @@ class SettingsTab(QWidget):
         self._language_combo = DropdownComboBox()
         for code, display_name in available_languages():
             self._language_combo.addItem(display_name, code)
-        index = self._language_combo.findData(self._config.language)
-        self._language_combo.setCurrentIndex(max(0, index))
+        show_choice(self._language_combo, self._settings, 'language')
         self._language_combo.activated.connect(self._on_language_changed)
         row.addWidget(self._language_combo)
         row.addStretch()
@@ -305,7 +321,8 @@ class SettingsTab(QWidget):
         rows.addWidget(accent_label, 2, 0)
         rows.addWidget(self._accent_selector, 2, 1)
         section.add_widget(options)
-        ThemeManager.events().changed.connect(self._refresh_appearance)
+        for field in ('appearance_style', 'color_mode', 'accent_color', 'custom_accent_color'):
+            follow(options, self._settings, field, self._refresh_appearance)
 
         return section
 
@@ -319,8 +336,13 @@ class SettingsTab(QWidget):
         self._linux_client_combo.addItem(tr('ui.gui.settings_tab.auto'), 'auto')
         for client in linux_clients.LINUX_CLIENTS:
             self._linux_client_combo.addItem(client.display_name, client.key)
-        index = self._linux_client_combo.findData(getattr(self._config, 'linux_client', 'auto'))
-        self._linux_client_combo.setCurrentIndex(max(0, index))
+        show_choice(self._linux_client_combo, self._settings, 'linux_client')
+        follow(
+            self._linux_client_combo,
+            self._settings,
+            'linux_client',
+            self._update_rosemary_path_visibility,
+        )
         self._linux_client_combo.activated.connect(self._on_linux_client_changed)
         row.addWidget(self._linux_client_combo)
         row.addStretch()
@@ -337,9 +359,12 @@ class SettingsTab(QWidget):
         ):
             path_row = QHBoxLayout()
             path_row.addWidget(QLabel(name))
-            edit = QLineEdit(str(getattr(self._config, setting_name, '')))
+            edit = QLineEdit()
             edit.setPlaceholderText(tr('settings.linux_client.auto_detect'))
             self._rosemary_path_edits[setting_name] = edit
+            show_path = partial(self._show_rosemary_path, setting_name, edit)
+            show_path()
+            follow(edit, self._settings, setting_name, show_path)
             edit.editingFinished.connect(partial(self._on_rosemary_path_edited, setting_name, edit))
             path_row.addWidget(edit, 1)
             browse = QPushButton(tr('settings.linux_client.browse'))
@@ -352,6 +377,10 @@ class SettingsTab(QWidget):
 
         self._update_rosemary_path_visibility()
         return section
+
+    def _show_rosemary_path(self, setting_name: str, edit: QLineEdit) -> None:
+        with QSignalBlocker(edit):
+            edit.setText(str(getattr(self._settings, setting_name)))
 
     def _update_rosemary_path_visibility(self) -> None:
         show = self._linux_client_combo.currentData() in {'auto', LinuxClientKey.ROSEMARY}
@@ -367,8 +396,7 @@ class SettingsTab(QWidget):
         self._macos_auth_source_combo = QComboBox()
         for label, value in _macos_auth_sources():
             self._macos_auth_source_combo.addItem(label, value)
-        idx = self._macos_auth_source_combo.findData(self._config.macos_auth_source)
-        self._macos_auth_source_combo.setCurrentIndex(max(0, idx))
+        show_choice(self._macos_auth_source_combo, self._settings, 'macos_auth_source')
         self._macos_auth_source_combo.activated.connect(self._on_macos_auth_source_changed)
         row.addWidget(self._macos_auth_source_combo)
         self._manual_token_btn = QPushButton(tr('ui.gui.settings_tab.import_token'))
@@ -387,7 +415,13 @@ class SettingsTab(QWidget):
         section = CollapsibleSection(tr('settings.proxy.section'), expanded=True)
 
         self._proxy_features_chk = QCheckBox(tr('ui.gui.settings_tab.enable_proxy_features'))
-        self._proxy_features_chk.setChecked(self._config.proxy_features_enabled)
+        self._show_proxy_features()
+        follow(
+            self._proxy_features_chk,
+            self._settings,
+            'proxy_features_enabled',
+            self._show_proxy_features,
+        )
         self._proxy_features_chk.toggled.connect(self._on_proxy_features_toggled)
         section.add_widget(self._proxy_features_chk)
 
@@ -415,9 +449,13 @@ class SettingsTab(QWidget):
         self._upstream_mode_combo.addItem(
             tr('ui.gui.settings_tab.manual_socks5'), UpstreamMode.SOCKS5
         )
-        current_mode = self._config.upstream_transport_mode
-        idx = self._upstream_mode_combo.findData(current_mode)
-        self._upstream_mode_combo.setCurrentIndex(max(0, idx))
+        show_choice(self._upstream_mode_combo, self._settings, 'upstream_transport_mode')
+        follow(
+            self._upstream_mode_combo,
+            self._settings,
+            'upstream_transport_mode',
+            self._sync_manual_proxy_credentials_timer,
+        )
         self._upstream_mode_combo.activated.connect(self._on_upstream_mode_changed)
         mode_row.addWidget(self._upstream_mode_combo)
         mode_row.addStretch()
@@ -431,9 +469,7 @@ class SettingsTab(QWidget):
         self._proxy_mode_combo = DropdownComboBox()
         self._proxy_mode_combo.addItem(tr('ui.gui.settings_tab.hosts_file'), ProxyMode.HOSTS)
         self._proxy_mode_combo.addItem(tr('ui.gui.settings_tab.roblox_env_proxy'), ProxyMode.ENV)
-        current_proxy_mode = self._config.proxy_mode
-        proxy_mode_idx = self._proxy_mode_combo.findData(current_proxy_mode)
-        self._proxy_mode_combo.setCurrentIndex(max(0, proxy_mode_idx))
+        show_choice(self._proxy_mode_combo, self._settings, 'proxy_mode')
         self._proxy_mode_combo.activated.connect(self._on_proxy_mode_changed)
         proxy_mode_row.addWidget(self._proxy_mode_combo)
         proxy_mode_row.addStretch()
@@ -444,20 +480,17 @@ class SettingsTab(QWidget):
         self._wire_preserving_chk = QCheckBox(
             tr('ui.gui.settings_tab.enable_wire_preserving_passthrough_advanced_compatibility_mode')
         )
-        self._wire_preserving_chk.setChecked(self._config.wire_preserving_passthrough)
-        self._wire_preserving_chk.toggled.connect(self._on_wire_preserving_toggled)
+        bind_check(self._wire_preserving_chk, self._settings, 'wire_preserving_passthrough')
         section.add_widget(self._wire_preserving_chk)
 
-        def _proxy_row(label: str, host_value: str, port_value: int) -> tuple[QLineEdit, QSpinBox]:
+        def _proxy_row(label: str) -> tuple[QLineEdit, QSpinBox]:
             row = QHBoxLayout()
             row.setContentsMargins(0, 0, 0, 0)
             row.addWidget(QLabel(label))
             host = QLineEdit()
-            host.setText(host_value)
             host.setPlaceholderText(tr('ui.gui.settings_tab.host'))
             port = QSpinBox()
             port.setRange(0, 65535)
-            port.setValue(port_value)
             port.setPrefix(tr('ui.gui.settings_tab.port'))
             row.addWidget(host, 1)
             row.addWidget(port)
@@ -466,19 +499,11 @@ class SettingsTab(QWidget):
             section.add_widget(widget)
             return host, port
 
-        self._http_proxy_host, self._http_proxy_port = _proxy_row(
-            'HTTP CONNECT',
-            self._config.upstream_http_connect_host,
-            self._config.upstream_http_connect_port,
-        )
+        self._http_proxy_host, self._http_proxy_port = _proxy_row('HTTP CONNECT')
         self._http_proxy_host.editingFinished.connect(self._on_http_proxy_changed)
         self._http_proxy_port.valueChanged.connect(self._on_http_proxy_changed)
 
-        self._socks5_host, self._socks5_port = _proxy_row(
-            'SOCKS5',
-            self._config.upstream_socks5_host,
-            self._config.upstream_socks5_port,
-        )
+        self._socks5_host, self._socks5_port = _proxy_row('SOCKS5')
         self._socks5_host.editingFinished.connect(self._on_socks5_proxy_changed)
         self._socks5_port.valueChanged.connect(self._on_socks5_proxy_changed)
 
@@ -486,17 +511,13 @@ class SettingsTab(QWidget):
         auth_row.setContentsMargins(0, 0, 0, 0)
         auth_row.addWidget(QLabel(tr('ui.gui.settings_tab.proxy_auth')))
         self._http_proxy_user = QLineEdit()
-        self._http_proxy_user.setText(self._config.upstream_http_connect_username)
         self._http_proxy_user.setPlaceholderText(tr('ui.gui.settings_tab.http_user'))
         self._http_proxy_pass = QLineEdit()
-        self._http_proxy_pass.setText(self._config.upstream_http_connect_password)
         self._http_proxy_pass.setPlaceholderText(tr('ui.gui.settings_tab.http_password'))
         self._http_proxy_pass.setEchoMode(QLineEdit.EchoMode.Password)
         self._socks5_user = QLineEdit()
-        self._socks5_user.setText(self._config.upstream_socks5_username)
         self._socks5_user.setPlaceholderText(tr('ui.gui.settings_tab.socks_user'))
         self._socks5_pass = QLineEdit()
-        self._socks5_pass.setText(self._config.upstream_socks5_password)
         self._socks5_pass.setPlaceholderText(tr('ui.gui.settings_tab.socks_password'))
         self._socks5_pass.setEchoMode(QLineEdit.EchoMode.Password)
         for widget in (
@@ -514,19 +535,24 @@ class SettingsTab(QWidget):
         self._socks5_user.editingFinished.connect(self._on_socks5_proxy_auth_changed)
         self._socks5_pass.editingFinished.connect(self._on_socks5_proxy_auth_changed)
 
+        self._show_http_proxy()
+        self._show_socks5_proxy()
+        follow(auth_widget, self._settings, 'http_connect', self._show_http_proxy)
+        follow(auth_widget, self._settings, 'socks5', self._show_socks5_proxy)
+
         limits_row = QHBoxLayout()
         limits_row.setContentsMargins(0, 0, 0, 0)
         limits_row.addWidget(QLabel(tr('ui.gui.settings_tab.vpn_connection_limits')))
         self._asset_limit_spin = NoWheelSpinBox()
         self._asset_limit_spin.setRange(1, 128)
-        self._asset_limit_spin.setValue(self._config.vpn_compat_max_assetdelivery_connections)
         self._asset_limit_spin.setPrefix(tr('ui.gui.settings_tab.asset'))
+        bind_value(
+            self._asset_limit_spin, self._settings, 'vpn_compat_max_assetdelivery_connections'
+        )
         self._cdn_limit_spin = NoWheelSpinBox()
         self._cdn_limit_spin.setRange(1, 256)
-        self._cdn_limit_spin.setValue(self._config.vpn_compat_max_cdn_connections)
         self._cdn_limit_spin.setPrefix(tr('ui.gui.settings_tab.cdn'))
-        self._asset_limit_spin.valueChanged.connect(self._on_connection_limits_changed)
-        self._cdn_limit_spin.valueChanged.connect(self._on_connection_limits_changed)
+        bind_value(self._cdn_limit_spin, self._settings, 'vpn_compat_max_cdn_connections')
         limits_row.addWidget(self._asset_limit_spin)
         limits_row.addWidget(self._cdn_limit_spin)
         limits_row.addStretch()
@@ -566,65 +592,64 @@ class SettingsTab(QWidget):
         section = CollapsibleSection(tr('settings.convenience.section'), expanded=True)
 
         self._open_dashboard_chk = QCheckBox(tr('ui.gui.settings_tab.open_dashboard_on_start'))
-        self._open_dashboard_chk.setChecked(self._config.open_dashboard_on_launch)
-        self._open_dashboard_chk.toggled.connect(self._on_open_dashboard_toggled)
+        bind_check(self._open_dashboard_chk, self._settings, 'open_dashboard_on_launch')
         section.add_widget(self._open_dashboard_chk)
 
         self._auto_clear_cache_chk = QCheckBox(tr('ui.gui.settings_tab.auto_clear_cache_on_exit'))
-        self._auto_clear_cache_chk.setChecked(self._config.auto_delete_cache_on_exit)
-        self._auto_clear_cache_chk.toggled.connect(self._on_auto_clear_cache_toggled)
+        bind_check(self._auto_clear_cache_chk, self._settings, 'auto_delete_cache_on_exit')
         section.add_widget(self._auto_clear_cache_chk)
 
         self._clear_cache_launch_chk = QCheckBox(tr('ui.gui.settings_tab.clear_cache_on_launch'))
-        self._clear_cache_launch_chk.setChecked(self._config.clear_cache_on_launch)
-        self._clear_cache_launch_chk.toggled.connect(self._on_clear_cache_launch_toggled)
+        bind_check(self._clear_cache_launch_chk, self._settings, 'clear_cache_on_launch')
         section.add_widget(self._clear_cache_launch_chk)
 
         self._lock_roblox_files_chk = QCheckBox(
             tr('ui.gui.settings_tab.lock_roblox_files_to_read_only')
         )
-        self._lock_roblox_files_chk.setChecked(self._config.lock_roblox_files_read_only)
         self._lock_roblox_files_chk.setToolTip(
             tr('ui.gui.settings_tab.stops_roblox_from_overwriting_active_fleasion_modification')
         )
-        self._lock_roblox_files_chk.toggled.connect(self._on_lock_roblox_files_toggled)
+        bind_check(self._lock_roblox_files_chk, self._settings, 'lock_roblox_files_read_only')
         section.add_widget(self._lock_roblox_files_chk)
 
         self._close_env_roblox_chk = QCheckBox(
             tr('ui.gui.settings_tab.close_env_proxied_roblox_player_on_exit')
         )
-        self._close_env_roblox_chk.setChecked(self._config.close_env_proxy_roblox_on_exit)
         self._close_env_roblox_chk.setToolTip(
             tr('ui.gui.settings_tab.roblox_player_and_supported_linux_clients_depend')
         )
-        self._close_env_roblox_chk.toggled.connect(self._on_close_env_roblox_toggled)
+        bind_check(self._close_env_roblox_chk, self._settings, 'close_env_proxy_roblox_on_exit')
         section.add_widget(self._close_env_roblox_chk)
 
         self._run_on_boot_chk = QCheckBox(tr('ui.gui.settings_tab.run_on_boot'))
-        self._run_on_boot_chk.setChecked(self._config.run_on_boot)
+        self._show_run_on_boot()
+        follow(self._run_on_boot_chk, self._settings, 'run_on_boot', self._show_run_on_boot)
         self._run_on_boot_chk.toggled.connect(self._on_run_on_boot_toggled)
         section.add_widget(self._run_on_boot_chk)
 
         self._desktop_integration_chk = QCheckBox(
             tr('ui.gui.settings_tab.create_desktop_start_menu_integration_on_boot')
         )
-        self._desktop_integration_chk.setChecked(self._config.desktop_integration)
+        self._show_desktop_integration()
+        follow(
+            self._desktop_integration_chk,
+            self._settings,
+            'desktop_integration',
+            self._show_desktop_integration,
+        )
         self._desktop_integration_chk.toggled.connect(self._on_desktop_integration_toggled)
         section.add_widget(self._desktop_integration_chk)
 
         self._close_scraped_games_chk = QCheckBox(tr('ui.gui.settings_tab.close_roblox_on_open'))
-        self._close_scraped_games_chk.setChecked(self._config.close_scraped_games_on_open)
-        self._close_scraped_games_chk.toggled.connect(self._on_close_scraped_games_toggled)
+        bind_check(self._close_scraped_games_chk, self._settings, 'close_scraped_games_on_open')
         section.add_widget(self._close_scraped_games_chk)
 
         self._close_to_tray_chk = QCheckBox(tr('ui.gui.settings_tab.close_to_tray'))
-        self._close_to_tray_chk.setChecked(self._config.close_to_tray)
-        self._close_to_tray_chk.toggled.connect(self._on_close_to_tray_toggled)
+        bind_check(self._close_to_tray_chk, self._settings, 'close_to_tray')
         section.add_widget(self._close_to_tray_chk)
 
         self._always_on_top_chk = QCheckBox(tr('ui.gui.settings_tab.always_on_top'))
-        self._always_on_top_chk.setChecked(self._config.always_on_top)
-        self._always_on_top_chk.toggled.connect(self._on_always_on_top_toggled)
+        bind_check(self._always_on_top_chk, self._settings, 'always_on_top')
         section.add_widget(self._always_on_top_chk)
 
         return section
@@ -638,13 +663,11 @@ class SettingsTab(QWidget):
         section.add_widget(self._cache_scraper_chk)
 
         self._show_names_chk = QCheckBox(tr('ui.gui.settings_tab.show_names'))
-        self._show_names_chk.setChecked(self._config.show_names)
-        self._show_names_chk.toggled.connect(self._on_show_names_toggled)
+        bind_check(self._show_names_chk, self._settings, 'show_names')
         section.add_widget(self._show_names_chk)
 
         self._show_creator_id_chk = QCheckBox(tr('ui.gui.settings_tab.show_user_id'))
-        self._show_creator_id_chk.setChecked(self._config.show_creator_id)
-        self._show_creator_id_chk.toggled.connect(self._on_show_creator_id_toggled)
+        bind_check(self._show_creator_id_chk, self._settings, 'show_creator_id')
         section.add_widget(self._show_creator_id_chk)
 
         return section
@@ -663,8 +686,7 @@ class SettingsTab(QWidget):
             ('hash', tr('settings.export_naming.hash')),
         ):
             chk = QCheckBox(label)
-            chk.setChecked(self._config.is_export_naming_enabled(option))
-            chk.toggled.connect(partial(self._on_export_naming_toggled, option=option))
+            bind_member(chk, self._settings, 'export_naming', option)
             row.addWidget(chk)
             self._export_chks[option] = chk
         row.addStretch()
@@ -680,27 +702,24 @@ class SettingsTab(QWidget):
         self._show_replacer_notifications_chk = QCheckBox(
             tr('ui.gui.settings_tab.show_replacer_notifications')
         )
-        self._show_replacer_notifications_chk.setChecked(self._config.show_replacer_notifications)
-        self._show_replacer_notifications_chk.toggled.connect(
-            self._on_show_replacer_notifications_toggled
+        bind_check(
+            self._show_replacer_notifications_chk, self._settings, 'show_replacer_notifications'
         )
         section.add_widget(self._show_replacer_notifications_chk)
 
         self._close_viewer_on_replace_chk = QCheckBox(
             tr('ui.gui.settings_tab.close_viewer_on_replace')
         )
-        self._close_viewer_on_replace_chk.setChecked(self._config.close_viewer_on_replace)
-        self._close_viewer_on_replace_chk.toggled.connect(self._on_close_viewer_on_replace_toggled)
+        bind_check(self._close_viewer_on_replace_chk, self._settings, 'close_viewer_on_replace')
         section.add_widget(self._close_viewer_on_replace_chk)
 
         self._close_scraped_games_menu_on_open_chk = QCheckBox(
             tr('ui.gui.settings_tab.close_scraped_games_menu_on_open')
         )
-        self._close_scraped_games_menu_on_open_chk.setChecked(
-            self._config.close_scraped_games_menu_on_open
-        )
-        self._close_scraped_games_menu_on_open_chk.toggled.connect(
-            self._on_close_scraped_games_menu_on_open_toggled
+        bind_check(
+            self._close_scraped_games_menu_on_open_chk,
+            self._settings,
+            'close_scraped_games_menu_on_open',
         )
         section.add_widget(self._close_scraped_games_menu_on_open_chk)
 
@@ -709,104 +728,6 @@ class SettingsTab(QWidget):
     def _update_container_bg(self) -> None:
         """Keep the Settings tab background aligned with the tab theme."""
         ThemeManager.apply_panel_background(self._settings_container)
-
-    # Public
-
-    def refresh_from_config(self) -> None:
-        """Re-read all settings from config and update widgets (no signals emitted)."""
-        self._refresh_appearance()
-        if sys.platform == 'darwin' and macos_rosemary_gate.MACOS_ROSEMARY_AVAILABLE:
-            self._proxy_features_chk.setEnabled(True)
-
-        for chk, value in [
-            (self._open_dashboard_chk, self._config.open_dashboard_on_launch),
-            (self._proxy_features_chk, self._config.proxy_features_enabled),
-            (self._wire_preserving_chk, self._config.wire_preserving_passthrough),
-            (self._auto_clear_cache_chk, self._config.auto_delete_cache_on_exit),
-            (self._clear_cache_launch_chk, self._config.clear_cache_on_launch),
-            (self._lock_roblox_files_chk, self._config.lock_roblox_files_read_only),
-            (self._close_env_roblox_chk, self._config.close_env_proxy_roblox_on_exit),
-            (self._run_on_boot_chk, self._config.run_on_boot),
-            (self._desktop_integration_chk, self._config.desktop_integration),
-            (self._close_scraped_games_chk, self._config.close_scraped_games_on_open),
-            (self._close_to_tray_chk, self._config.close_to_tray),
-            (self._always_on_top_chk, self._config.always_on_top),
-            (
-                self._show_replacer_notifications_chk,
-                self._config.show_replacer_notifications,
-            ),
-            (self._close_viewer_on_replace_chk, self._config.close_viewer_on_replace),
-            (
-                self._close_scraped_games_menu_on_open_chk,
-                self._config.close_scraped_games_menu_on_open,
-            ),
-            (self._show_names_chk, self._config.show_names),
-            (self._show_creator_id_chk, self._config.show_creator_id),
-        ]:
-            _set_signals_blocked(chk, blocked=True)
-            chk.setChecked(value)
-            _set_signals_blocked(chk, blocked=False)
-
-        idx = self._upstream_mode_combo.findData(self._config.upstream_transport_mode)
-        _set_signals_blocked(self._upstream_mode_combo, blocked=True)
-        self._upstream_mode_combo.setCurrentIndex(max(0, idx))
-        _set_signals_blocked(self._upstream_mode_combo, blocked=False)
-
-        idx = self._proxy_mode_combo.findData(self._config.proxy_mode)
-        _set_signals_blocked(self._proxy_mode_combo, blocked=True)
-        self._proxy_mode_combo.setCurrentIndex(max(0, idx))
-        _set_signals_blocked(self._proxy_mode_combo, blocked=False)
-
-        if sys.platform.startswith('linux'):
-            idx = self._linux_client_combo.findData(getattr(self._config, 'linux_client', 'auto'))
-            _set_signals_blocked(self._linux_client_combo, blocked=True)
-            self._linux_client_combo.setCurrentIndex(max(0, idx))
-            _set_signals_blocked(self._linux_client_combo, blocked=False)
-            for name, edit in self._rosemary_path_edits.items():
-                edit.setText(str(getattr(self._config, name, '')))
-            self._update_rosemary_path_visibility()
-
-        for widget, value in [
-            (self._http_proxy_host, self._config.upstream_http_connect_host),
-            (self._http_proxy_user, self._config.upstream_http_connect_username),
-            (self._http_proxy_pass, self._config.upstream_http_connect_password),
-            (self._socks5_host, self._config.upstream_socks5_host),
-            (self._socks5_user, self._config.upstream_socks5_username),
-            (self._socks5_pass, self._config.upstream_socks5_password),
-        ]:
-            _set_signals_blocked(widget, blocked=True)
-            widget.setText(value)
-            _set_signals_blocked(widget, blocked=False)
-
-        for widget, value in [
-            (self._http_proxy_port, self._config.upstream_http_connect_port),
-            (self._socks5_port, self._config.upstream_socks5_port),
-            (
-                self._asset_limit_spin,
-                self._config.vpn_compat_max_assetdelivery_connections,
-            ),
-            (self._cdn_limit_spin, self._config.vpn_compat_max_cdn_connections),
-        ]:
-            _set_signals_blocked(widget, blocked=True)
-            widget.setValue(value)
-            _set_signals_blocked(widget, blocked=False)
-
-        self.set_cache_scraper_enabled(self._is_cache_scraper_enabled())
-
-        for option, chk in self._export_chks.items():
-            _set_signals_blocked(chk, blocked=True)
-            chk.setChecked(self._config.is_export_naming_enabled(option))
-            _set_signals_blocked(chk, blocked=False)
-        if sys.platform == 'darwin':
-            idx = self._macos_auth_source_combo.findData(self._config.macos_auth_source)
-            _set_signals_blocked(self._macos_auth_source_combo, blocked=True)
-            self._macos_auth_source_combo.setCurrentIndex(max(0, idx))
-            _set_signals_blocked(self._macos_auth_source_combo, blocked=False)
-
-        idx = self._language_combo.findData(self._config.language)
-        _set_signals_blocked(self._language_combo, blocked=True)
-        self._language_combo.setCurrentIndex(max(0, idx))
-        _set_signals_blocked(self._language_combo, blocked=False)
 
     # Handlers
 
@@ -838,11 +759,6 @@ class SettingsTab(QWidget):
                 self._config, cast("Literal['style', 'color_mode', 'accent']", key), value
             )
 
-    def _on_open_dashboard_toggled(self, checked: bool) -> None:
-        self._config.open_dashboard_on_launch = checked
-        if self._tray and hasattr(self._tray, 'open_dashboard_action'):
-            self._tray.open_dashboard_action.setChecked(checked)
-
     def _on_proxy_features_toggled(self, checked: bool) -> None:
         if not checked:
             result = QMessageBox.warning(
@@ -853,15 +769,20 @@ class SettingsTab(QWidget):
                 QMessageBox.StandardButton.Cancel,
             )
             if result != QMessageBox.StandardButton.Yes:
-                _set_signals_blocked(self._proxy_features_chk, blocked=True)
-                self._proxy_features_chk.setChecked(True)
-                _set_signals_blocked(self._proxy_features_chk, blocked=False)
+                self._show_proxy_features()
                 return
 
-        if self._tray and hasattr(self._tray, 'set_proxy_features_enabled'):
+        if self._tray is not None:
             self._tray.set_proxy_features_enabled(checked)
         else:
             self._config.proxy_features_enabled = checked
+
+        # Turning the feature on can fail and leave the setting unchanged
+        self._show_proxy_features()
+
+    def _show_proxy_features(self) -> None:
+        with QSignalBlocker(self._proxy_features_chk):
+            self._proxy_features_chk.setChecked(self._config.proxy_features_enabled)
 
     def _on_upstream_mode_changed(self, *_args: object) -> None:
         self._config.upstream_transport_mode = cast('str', self._upstream_mode_combo.currentData())
@@ -890,16 +811,16 @@ class SettingsTab(QWidget):
         if not sys.platform.startswith('linux'):
             return
         path = edit.text().strip()
-        if path == getattr(self._config, setting_name, ''):
+        if path == getattr(self._settings, setting_name):
             return
-        proxy_master = getattr(self._tray, 'proxy_master', None) if self._tray else None
+        proxy_master = self._tray.proxy_master if self._tray else None
         proxy_was_running = bool(proxy_master is not None and proxy_master.is_running)
         if proxy_was_running and proxy_master is not None:
             proxy_master.stop()
-        mod_manager = getattr(self._tray, 'mod_manager', None) if self._tray else None
+        mod_manager = self._tray.mod_manager if self._tray else None
         if mod_manager is not None:
             mod_manager.restore_all()
-        setattr(self._config, setting_name, path)
+        setattr(self._settings, setting_name, path)
         platform_linux.set_rosemary_paths(
             self._config.rosemary_app_path,
             self._config.rosemary_binary_path,
@@ -915,23 +836,21 @@ class SettingsTab(QWidget):
         if not sys.platform.startswith('linux'):
             return
         new_client = str(self._linux_client_combo.currentData() or 'auto')
-        previous_client = getattr(self._config, 'linux_client', 'auto')
-        if new_client == previous_client:
+        if new_client == self._config.linux_client:
             return
 
-        proxy_master = getattr(self._tray, 'proxy_master', None) if self._tray else None
+        proxy_master = self._tray.proxy_master if self._tray else None
         proxy_was_running = bool(proxy_master is not None and proxy_master.is_running)
         # Stop first so the old client's app-scoped Flatpak override is disarmed.
         if proxy_master is not None and proxy_was_running:
             proxy_master.stop()
 
-        mod_manager = getattr(self._tray, 'mod_manager', None) if self._tray else None
+        mod_manager = self._tray.mod_manager if self._tray else None
         if mod_manager is not None:
             # Restore the old client's files before changing the selection.
             mod_manager.restore_all()
 
         self._config.linux_client = new_client
-        self._update_rosemary_path_visibility()
         platform_linux.set_linux_client_preference(new_client)
 
         if mod_manager is not None:
@@ -955,11 +874,10 @@ class SettingsTab(QWidget):
             # until its privileged prerequisite is actually available
             # Prompting from the replacement process can deadlock the handoff while
             # the original process waits synchronously for replacement readiness
-            previous_index = self._proxy_mode_combo.findData(previous_mode)
-            if previous_index >= 0:
-                _set_signals_blocked(self._proxy_mode_combo, blocked=True)
-                self._proxy_mode_combo.setCurrentIndex(previous_index)
-                _set_signals_blocked(self._proxy_mode_combo, blocked=False)
+            with QSignalBlocker(self._proxy_mode_combo):
+                self._proxy_mode_combo.setCurrentIndex(
+                    max(0, self._proxy_mode_combo.findData(previous_mode))
+                )
             return
 
         self._config.proxy_mode = new_mode
@@ -977,16 +895,16 @@ class SettingsTab(QWidget):
             EnvProxyWarningDialog(self).exec()
             # Env mode needs nothing this process doesn't already have, so
             # swap the running proxy over live instead of restarting the app.
-            proxy_master = getattr(self._tray, 'proxy_master', None) if self._tray else None
-            if proxy_master is not None and hasattr(proxy_master, 'restart_for_mode_switch'):
+            proxy_master = self._tray.proxy_master if self._tray else None
+            if proxy_master is not None:
                 proxy_master.restart_for_mode_switch()
                 if sys.platform == 'win32':
                     # The proxy may have fallen back from 58443 to a dynamic
                     # port. Arm Store/GDK only after the restarted proxy has
                     # published its final loopback URL.
                     run_in_thread(arm_windows_gdk_env_proxy_when_ready)(proxy_master)
-            monitor = getattr(self._tray, 'roblox_monitor', None) if self._tray else None
-            lifecycle = getattr(monitor, 'env_lifecycle', None)
+            monitor = self._tray.roblox_monitor if self._tray else None
+            lifecycle = monitor.env_lifecycle if monitor is not None else None
             if (
                 lifecycle is not None
                 and monitor is not None
@@ -999,22 +917,16 @@ class SettingsTab(QWidget):
                     exe_path = get_roblox_player_exe_path()
                 run_in_thread(lifecycle.handle_player_launch)(exe_path)
         if new_mode == 'hosts' and previous_mode != 'hosts':
-            proxy_master = getattr(self._tray, 'proxy_master', None) if self._tray else None
+            proxy_master = self._tray.proxy_master if self._tray else None
             can_live_switch = bool(
-                proxy_master is not None
-                and hasattr(proxy_master, 'can_live_switch_to_hosts')
-                and proxy_master.can_live_switch_to_hosts()
+                proxy_master is not None and proxy_master.can_live_switch_to_hosts()
             )
             if not self._config.proxy_features_enabled:
                 # There is no active route to swap. Persisting Hosts File mode
                 # is sufficient; enabling proxy features later owns any helper
                 # install/elevation that mode requires.
                 pass
-            elif (
-                proxy_master is not None
-                and can_live_switch
-                and hasattr(proxy_master, 'restart_for_mode_switch')
-            ):
+            elif proxy_master is not None and can_live_switch:
                 # Prefer an in-process transition when this process already has
                 # a safe privileged path. stop() disarms Env Proxy state before
                 # start() applies hosts routing, so no stale route is left behind.
@@ -1025,7 +937,7 @@ class SettingsTab(QWidget):
                 # until the final replacement owns single-instance state and
                 # has established the configured Hosts File proxy.
                 restart_result = False
-                if self._tray and hasattr(self._tray, 'restart_fleasion'):
+                if self._tray is not None:
                     restart_result = self._tray.restart_fleasion()
                 if restart_result is True:
                     return
@@ -1047,11 +959,6 @@ class SettingsTab(QWidget):
                 # surface so the still-running process and launch integration
                 # continue to describe the Env Proxy that is actually active.
                 self._config.proxy_mode = previous_mode
-                previous_index = self._proxy_mode_combo.findData(previous_mode)
-                if previous_index >= 0:
-                    _set_signals_blocked(self._proxy_mode_combo, blocked=True)
-                    self._proxy_mode_combo.setCurrentIndex(previous_index)
-                    _set_signals_blocked(self._proxy_mode_combo, blocked=False)
                 if self._config.run_on_boot:
                     _, sync_error = _refresh_autostart_proxy_mode(previous_mode)
                     if sync_error is not None:
@@ -1065,11 +972,8 @@ class SettingsTab(QWidget):
                     tr('ui.gui.settings_tab.fleasion_could_not_verify_that_the_hosts'),
                 )
                 return
-        if self._tray and hasattr(self._tray, 'notify_proxy_mode_changed'):
+        if self._tray is not None:
             self._tray.notify_proxy_mode_changed()
-
-    def _on_wire_preserving_toggled(self, checked: bool) -> None:
-        self._config.wire_preserving_passthrough = checked
 
     def _on_http_proxy_changed(self, *_args: object) -> None:
         self._config.upstream_http_connect_host = self._http_proxy_host.text()
@@ -1089,6 +993,24 @@ class SettingsTab(QWidget):
         self._config.upstream_socks5_password = self._socks5_pass.text()
         self._sync_manual_proxy_credentials_timer()
 
+    def _show_http_proxy(self) -> None:
+        _show_upstream(
+            self._settings.http_connect,
+            self._http_proxy_host,
+            self._http_proxy_port,
+            self._http_proxy_user,
+            self._http_proxy_pass,
+        )
+
+    def _show_socks5_proxy(self) -> None:
+        _show_upstream(
+            self._settings.socks5,
+            self._socks5_host,
+            self._socks5_port,
+            self._socks5_user,
+            self._socks5_pass,
+        )
+
     def _selected_manual_proxy_has_credentials(self) -> bool:
         mode = self._upstream_mode_combo.currentData()
         if mode == UpstreamMode.HTTP_CONNECT:
@@ -1106,12 +1028,8 @@ class SettingsTab(QWidget):
     def _revert_manual_proxy_without_credentials(self) -> None:
         if self._selected_manual_proxy_has_credentials():
             return
-        auto_index = self._upstream_mode_combo.findData(UpstreamMode.AUTO)
-        _set_signals_blocked(self._upstream_mode_combo, blocked=True)
-        self._upstream_mode_combo.setCurrentIndex(auto_index)
-        _set_signals_blocked(self._upstream_mode_combo, blocked=False)
         self._config.upstream_transport_mode = UpstreamMode.AUTO
-        proxy_master = getattr(self._tray, 'proxy_master', None)
+        proxy_master = self._tray.proxy_master if self._tray else None
         if proxy_master is not None and proxy_master.is_running:
 
             def _restart_proxy() -> None:
@@ -1119,10 +1037,6 @@ class SettingsTab(QWidget):
                 proxy_master.start()
 
             run_in_thread(_restart_proxy)()
-
-    def _on_connection_limits_changed(self, *_args: object) -> None:
-        self._config.vpn_compat_max_assetdelivery_connections = self._asset_limit_spin.value()
-        self._config.vpn_compat_max_cdn_connections = self._cdn_limit_spin.value()
 
     def _on_run_on_boot_toggled(self, checked: bool) -> None:
         ok = sync_autostart(
@@ -1132,39 +1046,30 @@ class SettingsTab(QWidget):
         )
         if ok:
             self._config.run_on_boot = checked
-            if self._tray and hasattr(self._tray, 'run_on_boot_action'):
-                self._tray.run_on_boot_action.setChecked(checked)
         else:
             if sys.platform == 'win32':
                 if show_run_on_boot_failure(self, self._config.proxy_mode, enabled=checked):
                     self._config.run_on_boot = checked
-                    if self._tray and hasattr(self._tray, 'run_on_boot_action'):
-                        self._tray.run_on_boot_action.setChecked(checked)
                     return
-            _set_signals_blocked(self._run_on_boot_chk, blocked=True)
-            self._run_on_boot_chk.setChecked(not checked)
-            _set_signals_blocked(self._run_on_boot_chk, blocked=False)
+            self._show_run_on_boot()
             QMessageBox.warning(
                 self,
                 tr('ui.gui.settings_tab.run_on_boot_failed'),
                 tr('ui.gui.settings_tab.failed_to_register_the_autostart_task_check'),
             )
 
-    def _on_lock_roblox_files_toggled(self, checked: bool) -> None:
-        self._config.lock_roblox_files_read_only = checked
-        mod_manager = getattr(self._tray, 'mod_manager', None)
-        if mod_manager is not None and hasattr(mod_manager, 'set_read_only_lock_enabled'):
-            mod_manager.set_read_only_lock_enabled(checked)
+    def _show_run_on_boot(self) -> None:
+        with QSignalBlocker(self._run_on_boot_chk):
+            self._run_on_boot_chk.setChecked(self._config.run_on_boot)
 
-    def _on_close_env_roblox_toggled(self, checked: bool) -> None:
-        self._config.close_env_proxy_roblox_on_exit = checked
+    def _show_desktop_integration(self) -> None:
+        with QSignalBlocker(self._desktop_integration_chk):
+            self._desktop_integration_chk.setChecked(self._config.desktop_integration)
 
     def _on_desktop_integration_toggled(self, checked: bool) -> None:
         ok = sync_desktop_integration(checked)
         if ok:
             self._config.desktop_integration = checked
-            if self._tray and hasattr(self._tray, 'desktop_integration_action'):
-                self._tray.desktop_integration_action.setChecked(checked)
             if sys.platform.startswith('linux') and self._config.run_on_boot:
                 enable_autostart = True
                 if not sync_autostart(
@@ -1176,44 +1081,12 @@ class SettingsTab(QWidget):
                         tr('ui.gui.settings_tab.failed_to_refresh_the_autostart_task_after'),
                     )
         else:
-            _set_signals_blocked(self._desktop_integration_chk, blocked=True)
-            self._desktop_integration_chk.setChecked(not checked)
-            _set_signals_blocked(self._desktop_integration_chk, blocked=False)
+            self._show_desktop_integration()
             QMessageBox.warning(
                 self,
                 tr('ui.gui.settings_tab.desktop_integration_failed'),
                 tr('ui.gui.settings_tab.failed_to_create_desktop_start_menu_integration'),
             )
-
-    def _on_always_on_top_toggled(self, checked: bool) -> None:
-        self._config.always_on_top = checked
-        if self._tray and hasattr(self._tray, 'always_on_top_action'):
-            self._tray.always_on_top_action.setChecked(checked)
-        if self._tray and hasattr(self._tray, 'open_windows'):
-            for window in self._tray.open_windows:
-                if window.isVisible():
-                    flags = window.windowFlags()
-                    if checked:
-                        flags |= Qt.WindowType.WindowStaysOnTopHint
-                    else:
-                        flags &= ~Qt.WindowType.WindowStaysOnTopHint
-                    window.setWindowFlags(flags)
-                    window.show()
-
-    def _on_close_to_tray_toggled(self, checked: bool) -> None:
-        self._config.close_to_tray = checked
-        if self._tray and hasattr(self._tray, 'close_to_tray_action'):
-            self._tray.close_to_tray_action.setChecked(checked)
-
-    def _on_auto_clear_cache_toggled(self, checked: bool) -> None:
-        self._config.auto_delete_cache_on_exit = checked
-        if self._tray and hasattr(self._tray, 'auto_delete_cache_action'):
-            self._tray.auto_delete_cache_action.setChecked(checked)
-
-    def _on_clear_cache_launch_toggled(self, checked: bool) -> None:
-        self._config.clear_cache_on_launch = checked
-        if self._tray and hasattr(self._tray, 'clear_cache_action'):
-            self._tray.clear_cache_action.setChecked(checked)
 
     def _on_macos_auth_source_changed(self, *_args: object) -> None:
         if sys.platform != 'darwin':
@@ -1253,10 +1126,6 @@ class SettingsTab(QWidget):
             return
         self._config.macos_auth_source = 'manual'
         notify_auth_source_changed()
-        idx = self._macos_auth_source_combo.findData('manual')
-        _set_signals_blocked(self._macos_auth_source_combo, blocked=True)
-        self._macos_auth_source_combo.setCurrentIndex(max(0, idx))
-        _set_signals_blocked(self._macos_auth_source_combo, blocked=False)
         username = dlg.result_username or tr('settings.roblox_login.roblox_account_fallback')
         QMessageBox.information(
             self,
@@ -1264,75 +1133,18 @@ class SettingsTab(QWidget):
             tr('ui.gui.settings_tab.value_was_stored_encrypted', value0=username),
         )
 
-    def _on_close_scraped_games_toggled(self, checked: bool) -> None:
-        self._config.close_scraped_games_on_open = checked
-        if self._tray and hasattr(self._tray, 'close_scraped_games_action'):
-            self._tray.close_scraped_games_action.setChecked(checked)
-
-    def _on_close_viewer_on_replace_toggled(self, checked: bool) -> None:
-        self._config.close_viewer_on_replace = checked
-        if self._tray and hasattr(self._tray, 'close_viewer_on_replace_action'):
-            self._tray.close_viewer_on_replace_action.setChecked(checked)
-
-    def _on_close_scraped_games_menu_on_open_toggled(self, checked: bool) -> None:
-        self._config.close_scraped_games_menu_on_open = checked
-        if self._tray and hasattr(self._tray, 'close_scraped_games_menu_on_open_action'):
-            self._tray.close_scraped_games_menu_on_open_action.setChecked(checked)
-
-    def _on_show_replacer_notifications_toggled(self, checked: bool) -> None:
-        self._config.show_replacer_notifications = checked
-        if self._tray and hasattr(self._tray, 'show_replacer_notifications_action'):
-            self._tray.show_replacer_notifications_action.setChecked(checked)
-
-    def _on_show_names_toggled(self, checked: bool) -> None:
-        self._config.show_names = checked
-        if self._tray and hasattr(self._tray, 'show_names_action'):
-            self._tray.show_names_action.setChecked(checked)
-        self._apply_to_cache_viewer('show_names', checked)
-
-    def _on_show_creator_id_toggled(self, checked: bool) -> None:
-        self._config.show_creator_id = checked
-        if self._tray and hasattr(self._tray, 'show_creator_id_action'):
-            self._tray.show_creator_id_action.setChecked(checked)
-        self._apply_to_cache_viewer('show_creator_id', checked)
-
-    def _apply_to_cache_viewer(
-        self,
-        setting: Literal['show_names', 'show_creator_id'],
-        value: bool,
-    ) -> None:
-        if self._tray and self._tray.dashboard_window:
-            self._tray.dashboard_window.apply_cache_viewer_display_setting(
-                setting,
-                enabled=value,
-            )
-
     def _is_cache_scraper_enabled(self) -> bool:
         return bool(self._tray and self._tray.proxy_master.cache_scraper.enabled)
 
     def set_cache_scraper_enabled(self, enabled: bool) -> None:
-        _set_signals_blocked(self._cache_scraper_chk, blocked=True)
-        self._cache_scraper_chk.setChecked(enabled)
-        _set_signals_blocked(self._cache_scraper_chk, blocked=False)
+        with QSignalBlocker(self._cache_scraper_chk):
+            self._cache_scraper_chk.setChecked(enabled)
 
     def _on_cache_scraper_toggled(self, checked: bool) -> None:
         if not self._tray:
             return
         self._tray.proxy_master.cache_scraper.set_enabled(checked)
-        if hasattr(self._tray, 'cache_scraper_action'):
-            with QSignalBlocker(self._tray.cache_scraper_action):
-                self._tray.cache_scraper_action.setChecked(checked)
+        with QSignalBlocker(self._tray.cache_scraper_action):
+            self._tray.cache_scraper_action.setChecked(checked)
         if self._tray.dashboard_window:
             self._tray.dashboard_window.set_cache_scraper_enabled(enabled=checked)
-
-    def _on_export_naming_toggled(self, checked: bool, option: str) -> None:
-        current = self._config.is_export_naming_enabled(option)
-        if current != checked:
-            new_state = self._config.toggle_export_naming(option)
-            _set_signals_blocked(self._export_chks[option], blocked=True)
-            self._export_chks[option].setChecked(new_state)
-            _set_signals_blocked(self._export_chks[option], blocked=False)
-        if self._tray and hasattr(self._tray, 'export_naming_actions'):
-            self._tray.export_naming_actions[option].setChecked(
-                self._config.is_export_naming_enabled(option)
-            )

@@ -1,0 +1,195 @@
+from __future__ import annotations
+
+import os
+import sys
+import threading
+from functools import partial
+from typing import TYPE_CHECKING
+
+import psygnal
+import pytest
+
+os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+
+from PySide6.QtCore import QCoreApplication, QEvent
+from PySide6.QtWidgets import QApplication, QCheckBox, QComboBox, QLineEdit, QSpinBox, QWidget
+
+from fleasion.config.settings import Settings
+from fleasion.config.types import ProxyMode
+from fleasion.gui.bindings import bind_check, bind_member, bind_value, follow, show_choice
+
+if TYPE_CHECKING:
+    from types import TracebackType
+
+
+@pytest.fixture
+def app() -> QApplication:
+    instance = QApplication.instance()
+    if not isinstance(instance, QApplication):
+        instance = QApplication([])
+    return instance
+
+
+def _destroy(app: QApplication, widget: QCheckBox) -> None:
+    widget.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    app.processEvents()
+
+
+def test_check_box_records_and_shows_its_setting(app: QApplication) -> None:
+    del app
+    settings = Settings(always_on_top=False)
+    first = QCheckBox()
+    second = QCheckBox()
+    bind_check(first, settings, 'always_on_top')
+    bind_check(second, settings, 'always_on_top')
+
+    first.setChecked(True)
+    assert settings.always_on_top
+    assert second.isChecked()
+
+    settings.always_on_top = False
+    assert not first.isChecked()
+    assert not second.isChecked()
+
+
+def test_redrawing_a_control_does_not_record_it_again(app: QApplication) -> None:
+    del app
+    settings = Settings(close_to_tray=True)
+    changes: list[bool] = []
+    settings.events.close_to_tray.connect(lambda: changes.append(settings.close_to_tray))
+    control = QCheckBox()
+    bind_check(control, settings, 'close_to_tray')
+
+    settings.close_to_tray = False
+    assert changes == [False]
+
+
+def test_a_control_only_follows_its_own_setting(app: QApplication) -> None:
+    del app
+    settings = Settings()
+    redraws: list[str] = []
+    control = QCheckBox()
+    follow(control, settings, 'show_names', lambda: redraws.append('show_names'))
+
+    settings.show_creator_id = not settings.show_creator_id
+    settings.always_on_top = not settings.always_on_top
+    assert redraws == []
+
+    settings.show_names = not settings.show_names
+    assert redraws == ['show_names']
+
+
+def test_member_control_adds_and_removes_one_item(app: QApplication) -> None:
+    del app
+    settings = Settings(export_naming=['name'])
+    control = QCheckBox()
+    bind_member(control, settings, 'export_naming', 'hash')
+    assert not control.isChecked()
+
+    control.setChecked(True)
+    assert settings.export_naming == ['name', 'hash']
+
+    control.setChecked(False)
+    assert settings.export_naming == ['name']
+
+    settings.export_naming = ['hash', 'id']
+    assert control.isChecked()
+
+
+def test_spin_box_shows_the_validated_value(app: QApplication) -> None:
+    del app
+    settings = Settings(vpn_compat_max_cdn_connections=8)
+    control = QSpinBox()
+    control.setRange(1, 256)
+    bind_value(control, settings, 'vpn_compat_max_cdn_connections')
+    assert control.value() == 8
+
+    control.setValue(12)
+    assert settings.vpn_compat_max_cdn_connections == 12
+
+
+def test_combo_selects_the_stored_choice(app: QApplication) -> None:
+    del app
+    settings = Settings(proxy_mode=ProxyMode.HOSTS)
+    control = QComboBox()
+    control.addItem('Hosts', ProxyMode.HOSTS)
+    control.addItem('Env', ProxyMode.ENV)
+    picked: list[int] = []
+    control.currentIndexChanged.connect(picked.append)
+    show_choice(control, settings, 'proxy_mode')
+    assert control.currentData() == ProxyMode.HOSTS
+
+    settings.proxy_mode = ProxyMode.ENV
+    assert control.currentData() == ProxyMode.ENV
+    assert picked == []
+
+
+def test_changes_from_worker_threads_reach_the_gui_thread(app: QApplication) -> None:
+    del app
+    settings = Settings(always_on_top=False)
+    control = QCheckBox()
+    redraw_threads: list[str] = []
+    bind_check(control, settings, 'always_on_top')
+    follow(
+        control,
+        settings,
+        'always_on_top',
+        lambda: redraw_threads.append(threading.current_thread().name),
+    )
+
+    worker = threading.Thread(target=lambda: setattr(settings, 'always_on_top', True))
+    worker.start()
+    worker.join()
+    assert not control.isChecked()
+
+    psygnal.emit_queued()
+    assert control.isChecked()
+    assert redraw_threads == [threading.main_thread().name]
+
+
+def test_destroyed_controls_stop_following(app: QApplication) -> None:
+    settings = Settings(always_on_top=False)
+    redraws: list[bool] = []
+    control = QCheckBox()
+    follow(control, settings, 'always_on_top', lambda: redraws.append(settings.always_on_top))
+    _destroy(app, control)
+
+    settings.always_on_top = True
+    assert redraws == []
+
+
+class _PathRow(QWidget):
+    """A widget that redraws a child editor from a method taking that editor."""
+
+    def show_path(self, edit: QLineEdit) -> None:
+        edit.setText('unused')
+
+
+def test_destroying_a_widget_named_in_its_slot_is_quiet(
+    app: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    errors: list[BaseException] = []
+
+    def record(
+        _kind: type[BaseException], error: BaseException, _trace: TracebackType | None
+    ) -> None:
+        errors.append(error)
+
+    monkeypatch.setattr(sys, 'excepthook', record)
+    settings = Settings()
+    row = _PathRow()
+    edit = QLineEdit(row)
+    follow(edit, settings, 'rosemary_app_path', partial(row.show_path, edit))
+    row.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    app.processEvents()
+
+    settings.rosemary_app_path = '/opt/rosemary'
+    assert errors == []
+
+
+def test_unknown_setting_is_refused(app: QApplication) -> None:
+    del app
+    with pytest.raises(KeyError, match='no_such_setting'):
+        follow(QCheckBox(), Settings(), 'no_such_setting', lambda: None)

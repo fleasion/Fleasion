@@ -99,8 +99,6 @@ def test_macos_proxy_settings_are_not_interactive(
         assert mode.isEnabled() is False
         assert upstream.isEnabled() is False
         assert message.text() == tr('settings.proxy.macos_unavailable')
-        settings.refresh_from_config()
-        assert toggle.isEnabled() is False
         settings.close()
 
 
@@ -124,7 +122,6 @@ def test_macos_tray_cannot_bypass_disabled_proxy(
         tray.proxy_master = StubProxy()  # type: ignore[assignment]
         tray.dashboard_window = None
         monkeypatch.setattr(tray, 'update_status', lambda: None)
-        monkeypatch.setattr(tray, 'refresh_settings_tab', lambda: None)
         def run_synchronously[T](action: Callable[[], T]) -> Callable[[], T]:
             return action
 

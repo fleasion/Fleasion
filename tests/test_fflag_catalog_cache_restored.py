@@ -15,6 +15,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 from PySide6.QtWidgets import QApplication, QLabel, QSizePolicy
 
+from fleasion.config.settings import Settings
 from fleasion.gui import modifications_tab
 from fleasion.gui.modifications_tab import (
     CustomFFlagEditor,
@@ -96,7 +97,7 @@ def test_prefetch_runs_only_when_enabled_and_respects_failure_backoff(
 ) -> None:
     config = cast(
         'ConfigManager',
-        SimpleNamespace(
+        Settings(
             custom_fflags={},
             custom_fflags_enabled=False,
             custom_fflag_keybinds={},
@@ -243,7 +244,7 @@ def test_unprefixed_warning_updates_only_after_real_cached_types_exist(
     monkeypatch.setattr(modifications_tab, 'known_typed_names', known)
     config = cast(
         'ConfigManager',
-        SimpleNamespace(
+        Settings(
             custom_fflags={'Network': '8'},
             custom_fflags_enabled=False,
             custom_fflag_disabled=[],

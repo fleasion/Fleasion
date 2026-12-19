@@ -146,6 +146,7 @@ def test_all_combinations_have_readable_palettes(
 def test_switching_style_preserves_mode_and_accent(
     app: QApplication, config: manager.ConfigManager
 ) -> None:
+    ThemeManager.follow(config)
     config.color_mode = 'Light'
     config.accent_color = 'Amber'
     config.appearance_style = 'Fusion'
@@ -219,7 +220,7 @@ def test_external_native_palette_update_refreshes_system_glass(
 def test_swatches_apply_live_and_settings_refresh_without_writes(
     app: QApplication, config: manager.ConfigManager, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    ThemeManager.apply_from_config(config)
+    ThemeManager.follow(config)
     tab = SettingsTab(config)
     try:
         button = tab.findChild(AccentSwatch, 'AccentTeal')
@@ -236,7 +237,8 @@ def test_swatches_apply_live_and_settings_refresh_without_writes(
         saved = json.loads((manager.CONFIG_FILE).read_text())
         changes: list[bool] = []
         config.settings.events.all.connect(lambda: changes.append(True))
-        tab.refresh_from_config()
+        shown_again = SettingsTab(config)
+        shown_again.deleteLater()
         assert changes == []
         assert not config.file.has_pending_save
         assert json.loads(manager.CONFIG_FILE.read_text()) == saved
@@ -248,6 +250,7 @@ def test_swatches_apply_live_and_settings_refresh_without_writes(
 def test_tray_actions_and_settings_stay_in_sync(
     app: QApplication, config: manager.ConfigManager, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    ThemeManager.follow(config)
     tray = SystemTray.__new__(SystemTray)
     tray.config_manager = config
     tray.menu = QMenu()
@@ -284,6 +287,7 @@ def test_tray_actions_and_settings_stay_in_sync(
 def test_command_palette_changes_each_preference_independently(
     app: QApplication, config: manager.ConfigManager
 ) -> None:
+    ThemeManager.follow(config)
     window = ReplacerConfigWindow(config, system_tray=None)
     try:
         def run_choice(kind: str, title: str) -> None:
@@ -344,7 +348,7 @@ def test_glass_surfaces_follow_the_theme_except_dark_and_light(
 def test_theme_cards_and_swatches_follow_preferences(
     app: QApplication, config: manager.ConfigManager
 ) -> None:
-    ThemeManager.apply_from_config(config)
+    ThemeManager.follow(config)
     tab = SettingsTab(config)
     try:
         selector = tab._theme_selector  # pyright: ignore[reportPrivateUsage]

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import sys
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 from unittest.mock import Mock
 
 import pytest
@@ -37,8 +37,6 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
 
-    from fleasion.app.tray import SystemTray
-
 
 @pytest.fixture
 def app() -> Iterator[QApplication]:
@@ -66,7 +64,7 @@ def config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> manager.ConfigMan
 def test_glass_from_first_paint_and_keyboard_navigation(
     app: QApplication, config: manager.ConfigManager
 ) -> None:
-    ThemeManager.apply_from_config(config)
+    ThemeManager.follow(config)
     dialog = FirstTimeSetupDialog(config)
     try:
         assert dialog.property('glassChrome')
@@ -192,7 +190,7 @@ def test_language_preview_mirrors_and_cancel_keeps_settings(
     app: QApplication, config: manager.ConfigManager, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     config.appearance_style = 'Fusion'
-    ThemeManager.apply_from_config(config)
+    ThemeManager.follow(config)
 
     def cancel(dialog: FirstTimeSetupDialog) -> int:
         assert not dialog.property('glassChrome')
@@ -264,7 +262,7 @@ def test_linux_first_client_choice_preselects_saved_preference(
     sync_desktop = Mock(return_value=True)
     monkeypatch.setattr(autostart, 'sync_autostart', sync_boot)
     monkeypatch.setattr(shortcuts, 'sync_desktop_integration', sync_desktop)
-    startup.complete_first_time_setup(config, cast('SystemTray', Mock()), choices)
+    startup.complete_first_time_setup(config, choices)
     sync_boot.assert_called_once_with(
         enabled=False, config_dir=startup.CONFIG_DIR, proxy_mode=config.proxy_mode
     )

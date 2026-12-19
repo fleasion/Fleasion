@@ -80,6 +80,7 @@ from fleasion.config.replacement_filters import ReplacementFilter, describe as d
 from fleasion.config.rules import is_group_rule, is_profile_rule, is_rule_entry as _is_rule_entry
 from fleasion.config.types import ProxyMode
 from fleasion.gui.appearance_controls import choice_label
+from fleasion.gui.bindings import follow
 from fleasion.gui.cache_viewer.tab import CacheViewerTab
 from fleasion.gui.page_margins import PageMargins
 from fleasion.localization import tr, tr_count
@@ -1221,24 +1222,6 @@ class ReplacerConfigWindow(QDialog):
         for gate in self._env_proxy_gates:
             gate.set_proxy_enabled(enabled)
 
-    def refresh_settings_tab(self) -> None:
-        if self._settings_tab is not None:
-            self._settings_tab.refresh_from_config()
-
-    def apply_cache_viewer_display_setting(
-        self,
-        setting: Literal['show_names', 'show_creator_id'],
-        *,
-        enabled: bool,
-    ) -> None:
-        tab = self._cache_viewer_tab
-        if tab is None:
-            return
-        if setting == 'show_names':
-            tab.set_show_names(enabled)
-        else:
-            tab.set_show_creator_id(enabled)
-
     def set_cache_scraper_enabled(self, *, enabled: bool) -> None:
         if self._settings_tab is not None:
             self._settings_tab.set_cache_scraper_enabled(enabled)
@@ -1315,6 +1298,15 @@ class ReplacerConfigWindow(QDialog):
         # Store direct reference so Send-to-Replacer can find the entry fields
         # regardless of how Qt re-parents the widget when added to QTabWidget.
         tab.replacer_window = self
+
+        settings = self.config_manager.settings
+        follow(tab, settings, 'show_names', lambda: tab.set_show_names(settings.show_names))
+        follow(
+            tab,
+            settings,
+            'show_creator_id',
+            lambda: tab.set_show_creator_id(settings.show_creator_id),
+        )
         return tab
 
     def _create_config_section(self, parent_layout: QVBoxLayout) -> None:

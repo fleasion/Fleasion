@@ -184,9 +184,6 @@ class ManagedRobloxLaunch(QObject):
         refresh_gate = getattr(self._window, 'set_proxy_features_enabled', None)
         if callable(refresh_gate):
             refresh_gate(self._config_manager.proxy_features_enabled)
-        refresh_settings = getattr(self._window, 'refresh_settings_tab', None)
-        if callable(refresh_settings):
-            refresh_settings()
         if success:
             log_buffer.log('Launcher', message)
         else:

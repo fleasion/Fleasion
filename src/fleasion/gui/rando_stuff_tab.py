@@ -847,11 +847,11 @@ class RandoStuffTab(QWidget):
         self._doing_rejoin = False
         self._awaiting_rejoin_response = False
         self._active_rejoin_attempt_id: object | None = None  # gameJoinAttemptId being redirected
-        loaded_subplace_blacklist = []
+        loaded_subplace_blacklist: list[str] = []
         loaded_subplace_mode = 'block'
         if self._config is not None:
-            loaded_subplace_blacklist = getattr(self._config, 'subplace_blacklist', [])
-            loaded_subplace_mode = getattr(self._config, 'subplace_blacklist_mode', 'block')
+            loaded_subplace_blacklist = self._config.subplace_blacklist
+            loaded_subplace_mode = self._config.subplace_blacklist_mode
         self._subplace_blacklisted_ids: set[str] = set(
             self._parse_numeric_id_list(','.join(str(x) for x in loaded_subplace_blacklist))
         )
@@ -1066,9 +1066,7 @@ class RandoStuffTab(QWidget):
         state = self._default_username_spoofer_state()
         if self._config is None:
             return state
-        saved = getattr(self._config, 'username_spoofer', {})
-        if isinstance(saved, dict):
-            state.update(cast('dict[str, object]', saved))
+        state.update(self._config.username_spoofer)
         if not state.get('save_settings', False):
             return self._default_username_spoofer_state()
         return state

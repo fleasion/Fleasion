@@ -271,7 +271,6 @@ def test_managed_launch_completion_refreshes_proxy_gates(
     parent = QWidget()
     refreshed: list[str] = []
     parent.set_proxy_features_enabled = lambda enabled: refreshed.append(f'proxy:{enabled}')  # type: ignore[attr-defined]
-    parent.refresh_settings_tab = lambda: refreshed.append('settings')  # type: ignore[attr-defined]
     config = SimpleNamespace(proxy_features_enabled=True)
     controller = macos_rosemary_launch.ManagedRobloxLaunch(parent, cast('ConfigManager', config), None)
     monkeypatch.setattr(
@@ -279,7 +278,7 @@ def test_managed_launch_completion_refreshes_proxy_gates(
         lambda *_args: pytest.fail('successful launch must not block with a modal'),
     )
     controller._on_finished(True, 'Ready')
-    assert refreshed == ['proxy:True', 'settings']
+    assert refreshed == ['proxy:True']
     parent.close()
 
 

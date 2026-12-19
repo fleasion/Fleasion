@@ -18,6 +18,7 @@ from PySide6.QtCore import QEvent
 from PySide6.QtGui import QHelpEvent
 from PySide6.QtWidgets import QApplication, QStyleOptionViewItem
 
+from fleasion.config.settings import Settings
 from fleasion.gui import modifications_tab
 from fleasion.gui.modifications_tab import CustomFFlagEditor, CustomFFlagNameDelegate
 from fleasion.modifications import fflag_static
@@ -112,7 +113,6 @@ def test_selected_sober_exact_name_is_accepted_and_sent_to_correct_type(
     assert installed_name_evidence(catalog_sources) is not None
     assert 'UntypedInBinary' in known_untyped_names()
     assert expand_unprefixed_fflags({key: '1000000'}) == {'DFInt' + key: '1000000'}
-    from fleasion.config.settings import Settings
     from fleasion.proxy.addons.custom_fflags import CustomFFlagModifier
 
     config = Settings(
@@ -141,7 +141,7 @@ def test_warning_white_for_ambiguous_or_untyped_orange_only_for_missing(
         app = QApplication([])
     config = cast(
         'ConfigManager',
-        SimpleNamespace(
+        Settings(
             custom_fflags={
                 'ExtraFloorRaycastDistanceHipHeightPercent': '1000000',
                 'Shared': '9',
@@ -217,7 +217,7 @@ def test_missing_warning_is_hidden_only_on_windows(
         app = QApplication([])
     config = cast(
         'ConfigManager',
-        SimpleNamespace(
+        Settings(
             custom_fflags={
                 'DoesNotExistAnywhere': '7',
                 'Shared': '9',

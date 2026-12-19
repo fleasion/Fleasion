@@ -227,25 +227,6 @@ def _is_object_dict(value: object) -> TypeIs[dict[object, object]]:
     return isinstance(value, dict)
 
 
-def _is_object_collection(
-    value: object,
-) -> TypeIs[list[object] | tuple[object, ...] | set[object]]:
-    return isinstance(value, list | tuple | set)
-
-
-def _is_hotkey_bindings(value: object) -> TypeIs[_HotkeyBindings]:
-    if not _is_object_dict(value):
-        return False
-    return all(
-        isinstance(name, str)
-        and _is_object_dict(binding)
-        and all(
-            isinstance(key, str) and isinstance(item, int | str) for key, item in binding.items()
-        )
-        for name, binding in value.items()
-    )
-
-
 def _fastflag_actions(value: object) -> _FastFlagActions:
     if not _is_object_dict(value):
         return {}
@@ -1881,7 +1862,10 @@ class FFlagBrowserDialog(QDialog):
         )
         self._source_mode.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
         self._source_mode.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-        if getattr(self._config_manager, 'fflag_browser_source', 'public') == 'client':
+        if (
+            self._config_manager is not None
+            and self._config_manager.fflag_browser_source == 'client'
+        ):
             self._source_mode.setCurrentIndex(1)
         self._fit_source_width()
         self._source_mode.currentIndexChanged.connect(self._on_source_changed)
@@ -3459,7 +3443,7 @@ class CustomFFlagEditor(QWidget):
 
     def _maybe_scan_missing_client_cache(self) -> None:
         """Scan only when an orange custom name needs an uncached client inventory."""
-        flags = getattr(self._config, 'custom_fflags', {}) if self._config else {}
+        flags = self._config.custom_fflags if self._config else {}
         if (
             not flags
             or self._known_flag_names is None
@@ -3508,7 +3492,7 @@ class CustomFFlagEditor(QWidget):
         """Fetch current browser data only with custom FastFlags active and cache stale."""
         self._reload_known_flag_names()
         self._maybe_scan_missing_client_cache()
-        if not (self._config and getattr(self._config, 'custom_fflags_enabled', False)):
+        if not (self._config and self._config.custom_fflags_enabled):
             return
         if FFlagBrowserDialog.cache_is_current():
             return
@@ -3561,9 +3545,7 @@ class CustomFFlagEditor(QWidget):
         layout.addWidget(warning)
 
         self._enable_toggle = QCheckBox(tr('ui.gui.modifications_tab.enable_custom_fastflags'))
-        self._enable_toggle.setChecked(
-            bool(self._config and getattr(self._config, 'custom_fflags_enabled', False))
-        )
+        self._enable_toggle.setChecked(bool(self._config and self._config.custom_fflags_enabled))
         self._enable_toggle.toggled.connect(self._on_enabled_toggled)
         self._enable_toggle.setEnabled(self._config is not None and self._proxy_master is not None)
         layout.addWidget(self._enable_toggle)
@@ -3790,7 +3772,7 @@ class CustomFFlagEditor(QWidget):
             log_buffer.log(
                 'FastFlags', f'Loaded {len(self._known_flag_names):,} cached names for warnings'
             )
-        flags = dict(getattr(self._config, 'custom_fflags', {}) or {}) if self._config else {}
+        flags = dict(self._config.custom_fflags) if self._config else {}
         if len(flags) > self._VIRTUAL_THRESHOLD:
             self._virtual_active = True
             self._virtual_flags = flags
@@ -3972,39 +3954,24 @@ class CustomFFlagEditor(QWidget):
             self._loading = was_loading
 
     def _disabled_flag_names(self) -> set[str]:
-        return set(getattr(self._config, 'custom_fflag_disabled', []) or [])
+        return set(self._config.custom_fflag_disabled) if self._config else set()
 
     def _folders(self) -> dict[str, list[str]]:
-        raw: object = getattr(self._config, 'custom_fflag_folders', {})
-        if not _is_object_dict(raw):
+        if self._config is None:
             return {}
-        folders: dict[str, list[str]] = {}
-        for raw_folder, raw_names in raw.items():
-            if not isinstance(raw_folder, str) or not _is_object_collection(raw_names):
-                continue
-            folders[raw_folder] = [str(name) for name in raw_names]
-        return folders
+        return {folder: list(names) for folder, names in self._config.custom_fflag_folders.items()}
 
     def _disabled_folder_names(self) -> set[str]:
-        raw: object = getattr(self._config, 'custom_fflag_disabled_folders', [])
-        if not _is_object_collection(raw):
-            return set()
-        return {str(name) for name in raw}
+        return set(self._config.custom_fflag_disabled_folders) if self._config else set()
 
     def _folder_keybinds(self) -> _HotkeyBindings:
-        raw: object = getattr(self._config, 'custom_fflag_folder_keybinds', {})
-        return raw if _is_hotkey_bindings(raw) else {}
+        return dict(self._config.custom_fflag_folder_keybinds) if self._config else {}
 
     def _keybinds(self) -> _HotkeyBindings:
-        empty_bindings: _HotkeyBindings = {}
-        bindings: object = (
-            getattr(self._config, 'custom_fflag_keybinds', empty_bindings) or empty_bindings
-        )
-        return bindings if _is_hotkey_bindings(bindings) else empty_bindings
+        return dict(self._config.custom_fflag_keybinds) if self._config else {}
 
     def _custom_actions(self) -> _FastFlagActions:
-        raw: object = getattr(self._config, 'custom_fflag_actions', {})
-        return _fastflag_actions(raw)
+        return _fastflag_actions(self._config.custom_fflag_actions) if self._config else {}
 
     @staticmethod
     def _keybind_text(binding: _HotkeyBinding | None) -> str:
@@ -4090,9 +4057,7 @@ class CustomFFlagEditor(QWidget):
         if self._hotkey_controller is not None:
             self._hotkey_controller.sync()
         elif self._hotkey_service is not None:
-            feature_enabled = bool(
-                self._config and getattr(self._config, 'custom_fflags_enabled', False)
-            )
+            feature_enabled = bool(self._config and self._config.custom_fflags_enabled)
             bindings = dict(self._keybinds())
             bindings.update(
                 {f'folder:{name}': spec for name, spec in self._folder_keybinds().items()}
@@ -4113,8 +4078,7 @@ class CustomFFlagEditor(QWidget):
             return service
 
         first_attempt = bool(
-            self._config is not None
-            and not getattr(self._config, 'linux_fflag_keybind_setup_prompted', False)
+            self._config is not None and not self._config.linux_fflag_keybind_setup_prompted
         )
         if self._config is not None and first_attempt:
             self._config.linux_fflag_keybind_setup_prompted = True
@@ -4343,7 +4307,7 @@ class CustomFFlagEditor(QWidget):
         for folder in self._disabled_folder_names():
             disabled.update(self._folders().get(folder, []))
         active_count = count - sum(name in flags for name in disabled)
-        enabled = bool(self._config and getattr(self._config, 'custom_fflags_enabled', False))
+        enabled = bool(self._config and self._config.custom_fflags_enabled)
         if enabled:
             self._status.setText(
                 tr(

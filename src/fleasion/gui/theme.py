@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sys
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, ClassVar
+from typing import TYPE_CHECKING, ClassVar, Final
 
 lazy from . import glass
 lazy from .glass.state import state
@@ -31,10 +31,12 @@ from fleasion.widgets.style import ButtonOrderStyle, LayoutStyle
 from .appearance_events import AppearanceEvents
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from typing import Literal
 
     from fleasion.appearance import AppearanceStyle, ColorMode
     from fleasion.config.manager import ConfigManager
+    from fleasion.config.settings import Settings
 
 
 @dataclass(frozen=True)
@@ -71,6 +73,10 @@ def _windows_apps_use_light_theme() -> bool | None:
         return None
 
 
+APPEARANCE_FIELDS: Final = ('appearance_style', 'color_mode', 'accent_color')
+"""The settings the applied appearance is made from."""
+
+
 class ThemeManager:
     """Manages application theme."""
 
@@ -87,6 +93,7 @@ class ThemeManager:
     _theme_accent: ClassVar[QColor | None] = None
     _applying: ClassVar[bool] = False
     _events: ClassVar[AppearanceEvents | None] = None
+    _followed: ClassVar[tuple[Settings, Callable[[], None]] | None] = None
 
     @staticmethod
     def _widget_style_name(app: QApplication) -> str:
@@ -119,11 +126,26 @@ class ThemeManager:
         return ThemeManager._events
 
     @staticmethod
-    def apply_from_config(config: ConfigManager) -> None:
+    def follow(config: ConfigManager) -> None:
+        """Apply the saved appearance now, and again whenever one of its settings changes."""
         glass.theme.configure(config)
-        ThemeManager.apply_appearance(
-            config.appearance_style, config.color_mode, config.accent_color
-        )
+        settings = config.settings
+
+        def apply() -> None:
+            ThemeManager.apply_appearance(
+                settings.appearance_style, settings.color_mode, settings.accent_color
+            )
+
+        # Only one settings object drives the appearance at a time
+        if ThemeManager._followed is not None:
+            previous, previous_apply = ThemeManager._followed
+            for field in APPEARANCE_FIELDS:
+                previous.events[field].disconnect(previous_apply)  # pyright: ignore[reportUnknownMemberType]
+
+        for field in APPEARANCE_FIELDS:
+            settings.events[field].connect(apply, thread='main')
+        ThemeManager._followed = (settings, apply)
+        apply()
 
     @staticmethod
     def set_preference(
@@ -155,7 +177,6 @@ class ThemeManager:
             if config.accent_color == resolved:
                 return
             config.accent_color = resolved
-        ThemeManager.apply_from_config(config)
 
     @staticmethod
     def apply_theme(theme: str) -> None:

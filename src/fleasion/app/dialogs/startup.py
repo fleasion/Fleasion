@@ -19,7 +19,6 @@ lazy from fleasion.utils.integration import autostart, shortcuts as desktop_inte
 
 if TYPE_CHECKING:
     from fleasion.app.dialogs.onboarding import StartupOptions
-    from fleasion.app.tray import SystemTray
     from fleasion.config import ConfigManager
 
 
@@ -70,20 +69,6 @@ def should_sync_autostart_on_launch(run_on_boot: bool) -> bool:
     if sys.platform == 'win32':
         return True
     return False
-
-
-def refresh_run_on_boot_ui(tray: SystemTray | None, enabled: bool) -> None:
-    if tray is not None and hasattr(tray, 'run_on_boot_action'):
-        tray.run_on_boot_action.setChecked(enabled)
-    if tray is not None:
-        tray.refresh_settings_tab()
-
-
-def refresh_desktop_integration_ui(tray: SystemTray | None, enabled: bool) -> None:
-    if tray is not None and hasattr(tray, 'desktop_integration_action'):
-        tray.desktop_integration_action.setChecked(enabled)
-    if tray is not None:
-        tray.refresh_settings_tab()
 
 
 def show_run_on_boot_failure(
@@ -171,9 +156,7 @@ def show_desktop_integration_failure(parent: QWidget | None) -> None:
     msg.exec()
 
 
-def complete_first_time_setup(
-    config_manager: ConfigManager, tray: SystemTray, options: StartupOptions
-) -> None:
+def complete_first_time_setup(config_manager: ConfigManager, options: StartupOptions) -> None:
     """Apply the confirmed integrations once the tray is ready."""
     try:
         desktop_ok = desktop_integration.sync_desktop_integration(
@@ -196,8 +179,6 @@ def complete_first_time_setup(
     # Only record what was actually created
     config_manager.run_on_boot = options.run_on_boot and boot_ok
     config_manager.desktop_integration = options.desktop_integration and desktop_ok
-    refresh_run_on_boot_ui(tray, config_manager.run_on_boot)
-    refresh_desktop_integration_ui(tray, config_manager.desktop_integration)
 
     if options.run_on_boot and not boot_ok:
         show_run_on_boot_failure(visible_parent_widget(), config_manager.proxy_mode)

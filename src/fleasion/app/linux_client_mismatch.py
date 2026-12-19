@@ -43,7 +43,7 @@ class LinuxClientMismatchWatcher(QObject):
 
     def check(self) -> None:
         """Start at most one background process scan; never block the GUI."""
-        selected = str(getattr(self._config, 'linux_client', 'auto'))
+        selected = self._config.linux_client
         if (
             self._stopped
             or self._scanning
@@ -76,7 +76,7 @@ class LinuxClientMismatchWatcher(QObject):
             return
         if (
             self._stopped
-            or str(getattr(self._config, 'linux_client', 'auto')) != selected
+            or self._config.linux_client != selected
             or not self._proxy.is_running
             or not self._config.proxy_features_enabled
             or QApplication.activeModalWidget() is not None
