@@ -77,7 +77,9 @@ def test_a_flush_writes_once_and_cancels_the_pending_save(
     real_write = settings_file_module.write_json
 
     def counting_write(target: Path, data: JsonValue) -> None:
-        writes.append(data)
+        # Files other tests left behind may still save meanwhile
+        if target == path:
+            writes.append(data)
         real_write(target, data)
 
     monkeypatch.setattr(settings_file_module, 'write_json', counting_write)
