@@ -630,9 +630,6 @@ class CacheViewerTab(QWidget):
 
         filter_layout.addStretch()
 
-        sep1 = QLabel(tr('ui.cache.cache_viewer.text'))
-        filter_layout.addWidget(sep1)
-
         # Cache scraper toggle - reflect actual scraper state
         self.scraper_toggle = QCheckBox(tr('ui.cache.cache_viewer.enable_cache_scraper'))
         scraper_enabled = self.cache_scraper.enabled if self.cache_scraper else False
