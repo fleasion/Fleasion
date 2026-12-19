@@ -24,7 +24,7 @@ def _new_sober_owner() -> proxy_master.ProxyMaster:
         key=LinuxClientKey.SOBER, client=SOBER_CLIENT
     ))
     owner.linux_client.native_keylog_armed = False
-    setattr(owner, 'config_manager', SimpleNamespace(proxy_debug=False))
+    setattr(owner, 'config_manager', SimpleNamespace())
     setattr(owner, 'custom_fflag_modifier', SimpleNamespace(is_enabled=lambda: True))
     setattr(owner, '_loop_fallback', WindowsLoopFallback())
     return owner

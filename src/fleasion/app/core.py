@@ -95,6 +95,7 @@ from fleasion.localization import apply_language_direction, set_language, tr
 from fleasion.modifications import ModificationManager
 from fleasion.prejsons import download_prejsons
 from fleasion.proxy.master import ProxyMaster
+from fleasion.proxy.options import RuntimeOptions
 from fleasion.proxy.types import ProxyStartError
 from fleasion.utils import (
     APP_NAME,
@@ -422,8 +423,10 @@ def run_application() -> None:
 
         run_in_thread(_clear_legacy_macos_proxy_hosts)()
 
-    config_manager.proxy_debug = bool(args.proxy_debug)
-    config_manager.proxy_debug_mode = args.proxy_debug_mode or ProxyDebugMode.FULL
+    # Diagnostics for this run only, never saved
+    runtime = RuntimeOptions(
+        proxy_debug=(args.proxy_debug_mode or ProxyDebugMode.FULL) if args.proxy_debug else None
+    )
 
     # Gate non-admin launches before opening the usable GUI. Some Windows setups
     # show UAC as a taskbar item instead of foregrounding it, so startup must
@@ -544,7 +547,9 @@ def run_application() -> None:
         proxy_error_invoker.show_proxy_error.emit(code, dict(details))
 
     # Initialize proxy master
-    proxy_master = ProxyMaster(config_manager, on_proxy_start_error=_on_proxy_start_error)
+    proxy_master = ProxyMaster(
+        config_manager, on_proxy_start_error=_on_proxy_start_error, runtime=runtime
+    )
     # The spoofer survives proxy stop/start; only release identity and
     # advertised local-image URLs when the application actually exits
     app.aboutToQuit.connect(proxy_master.profile_picture_spoofer.shutdown)

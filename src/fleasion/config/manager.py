@@ -24,7 +24,7 @@ from .profiles import DEFAULT_CONFIG, ConfigProfiles, is_valid_config_name
 from .replacements import portable_local_path, resolve_local_path
 from .settings import MACOS_AUTH_SOURCES, ProfilePicture, SpooferChoices, one_of, replaced
 from .settings_file import SettingsFile, read_settings
-from .types import ProxyDebugMode, ProxyMode, UpstreamMode
+from .types import ProxyMode, UpstreamMode
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator, Mapping
@@ -80,10 +80,6 @@ class ConfigManager:
         # globals that another test or application changes later
         self._profiles = ConfigProfiles(CONFIGS_FOLDER, threading.RLock())
         self._profiles.folder.mkdir(parents=True, exist_ok=True)
-
-        # Runtime-only diagnostics from the command line, never saved
-        self.proxy_debug = False
-        self.proxy_debug_mode = ProxyDebugMode.FULL
 
         # Very old builds kept the configs inside the settings file
         stored = read_settings(CONFIG_FILE)

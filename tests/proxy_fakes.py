@@ -5,7 +5,8 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
-from fleasion.config.types import ProxyDebugMode, ProxyMode, UpstreamMode
+from fleasion.config.types import ProxyMode, UpstreamMode
+from fleasion.proxy.options import RuntimeOptions
 from fleasion.proxy.runtime.linux_client import LinuxClientSession
 from fleasion.utils.linux.client_keys import LinuxClientKey
 
@@ -64,6 +65,7 @@ def attach_runtime(proxy: ProxyMaster) -> ProxyMaster:
     empty so the host's configured client never leaks into a test.
     """
     proxy._init_runtime_state(LinuxClientSession(None))  # pyright: ignore[reportPrivateUsage]
+    vars(proxy).setdefault('runtime', RuntimeOptions())
     for name in _ADDONS:
         vars(proxy).setdefault(name, DisabledFeature())
     return proxy
@@ -89,8 +91,6 @@ def fake_config(**overrides: object) -> SimpleNamespace:
         'upstream_socks5_password': '',
         'vpn_compat_max_assetdelivery_connections': 0,
         'vpn_compat_max_cdn_connections': 0,
-        'proxy_debug': False,
-        'proxy_debug_mode': ProxyDebugMode.FULL,
         'auto_replace_rules': [],
     }
     settings.update(overrides)

@@ -48,6 +48,7 @@ if TYPE_CHECKING:
 
 from fleasion.cache.cache_manager import CacheManager
 from fleasion.config.types import ProxyDebugMode, ProxyMode
+from fleasion.proxy.options import RuntimeOptions
 from fleasion.proxy.types import ProxyStartError
 from fleasion.utils import (
     MACOS_PROXY_BACKEND_PORT,
@@ -166,8 +167,11 @@ class ProxyMaster:
         self,
         config_manager: ConfigManager,
         on_proxy_start_error: Callable[[ProxyStartError, host_os.ErrorDetails], None] | None = None,
+        *,
+        runtime: RuntimeOptions | None = None,
     ) -> None:
         self.config_manager = config_manager
+        self.runtime = runtime or RuntimeOptions()
         self._on_proxy_start_error = on_proxy_start_error
         if host_os.IS_LINUX and not platform_linux.recover_stale_linux_client_env_proxy_override():
             log_buffer.log(
@@ -303,10 +307,10 @@ class ProxyMaster:
             )
 
     def _proxy_debug_enabled(self) -> bool:
-        return self.config_manager.proxy_debug
+        return self.runtime.proxy_debug is not None
 
     def _proxy_debug_mode(self) -> ProxyDebugMode:
-        return self.config_manager.proxy_debug_mode
+        return self.runtime.proxy_debug or ProxyDebugMode.FULL
 
     def _effective_upstream_mode(self) -> UpstreamMode:
         if self._proxy_debug_enabled() and self._proxy_debug_mode() is ProxyDebugMode.SYSTEM_PROXY:

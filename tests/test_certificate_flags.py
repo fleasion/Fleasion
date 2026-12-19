@@ -209,7 +209,7 @@ def test_windows_does_not_route_clientsettings_with_user_flags_off(
     monkeypatch.setattr(proxy_master, 'log_buffer', SimpleNamespace(log=record_log))
     proxy = proxy_master.ProxyMaster.__new__(proxy_master.ProxyMaster)
     attach_runtime(proxy)
-    setattr(proxy, 'config_manager', SimpleNamespace(proxy_debug=False))
+    setattr(proxy, 'config_manager', SimpleNamespace())
     proxy.custom_fflag_modifier = CustomFFlagModifier(
         SimpleNamespace(custom_fflags_enabled=False, custom_fflags={}),
     )

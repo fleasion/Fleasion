@@ -16,6 +16,7 @@ import pytest
 
 from tests.proxy_fakes import attach_runtime
 from fleasion.config.types import ProxyDebugMode
+from fleasion.proxy.options import RuntimeOptions
 from fleasion.proxy.addons.texture_stripper import removals, routes, textures
 from fleasion.proxy.addons.texture_stripper import (
     REMOVED_ASSET_ERROR,
@@ -564,19 +565,19 @@ def test_removal_logs_list_ids_once_then_summarize(
 @pytest.mark.parametrize(
     ('debug', 'expected'),
     [
-        ({'proxy_debug': False, 'proxy_debug_mode': ProxyDebugMode.FULL}, True),
-        ({'proxy_debug': True, 'proxy_debug_mode': ProxyDebugMode.CDN}, True),
-        ({'proxy_debug': True, 'proxy_debug_mode': ProxyDebugMode.ASSET_DELIVERY}, False),
+        (None, True),
+        (ProxyDebugMode.CDN, True),
+        (ProxyDebugMode.ASSET_DELIVERY, False),
     ],
 )
 def test_durable_routes_follow_cdn_interception(
-    monkeypatch: pytest.MonkeyPatch, debug: dict[str, object], expected: bool
+    monkeypatch: pytest.MonkeyPatch, debug: ProxyDebugMode | None, expected: bool
 ) -> None:
     from fleasion.proxy.master import ProxyMaster
 
     monkeypatch.delenv('FLEASION_ASSET_SYNTHETIC_CDN', raising=False)
     master = attach_runtime(object.__new__(ProxyMaster))
-    master.__dict__['config_manager'] = SimpleNamespace(**debug)
+    master.__dict__['runtime'] = RuntimeOptions(proxy_debug=debug)
     stripper = _stripper(_Config())
     master.__dict__['_texture_stripper'] = stripper
     master._apply_synthetic_cdn_default()  # pyright: ignore[reportPrivateUsage]
