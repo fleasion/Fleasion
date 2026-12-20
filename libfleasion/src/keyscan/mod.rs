@@ -103,6 +103,29 @@ impl Region {
             .max(self.start);
         return Self::new(start, length);
     }
+
+    /// The parts of this region the flagged pages cover, merged into runs
+    /// in address order, from one flag per page of `page_size` bytes,
+    /// starting with the page holding `self.start`
+    pub fn page_runs(self, page_size: u64, flags: impl IntoIterator<Item = bool>) -> Vec<Self> {
+        let mut runs: Vec<Self> = Vec::new();
+        let mut page = self.start / page_size * page_size;
+        for flagged in flags {
+            if page >= self.end() {
+                break;
+            }
+            if flagged {
+                let start = page.max(self.start);
+                let end = (page + page_size).min(self.end());
+                match runs.last_mut() {
+                    Some(run) if run.end() == start => run.size += end - start,
+                    _ => runs.push(Self::new(start, end - start)),
+                }
+            }
+            page += page_size;
+        }
+        return runs;
+    }
 }
 
 /// The executable that owns a connection's `SSL_METHOD`, which a candidate's
@@ -199,14 +222,18 @@ impl Target {
     }
 }
 
-/// One scan: what it looks for, the token that stops it, and how many
-/// threads may read for it
+/// One scan: what it looks for, the token that stops it, how many threads
+/// may read for it, and whether it reads only memory held in RAM
 #[derive(Clone, Debug)]
 pub struct Lookup {
     pub target: Target,
     pub stop: StopToken,
     /// The most threads reading memory once the likeliest places missed
     pub threads: NonZeroUsize,
+    /// Skip pages the process does not hold in RAM, where the reader can
+    /// tell, so the scan pages nothing in. A live connection's memory is
+    /// in RAM, since the process touches it for every record
+    pub resident_only: bool,
 }
 
 impl Lookup {
@@ -216,6 +243,7 @@ impl Lookup {
             target,
             stop: stop.clone(),
             threads: NonZeroUsize::MIN,
+            resident_only: false,
         }
     }
 
@@ -223,6 +251,15 @@ impl Lookup {
     #[must_use]
     pub fn with_threads(self, threads: NonZeroUsize) -> Self {
         Self { threads, ..self }
+    }
+
+    /// The same scan, reading only memory held in RAM when `resident_only`
+    #[must_use]
+    pub fn with_resident_only(self, resident_only: bool) -> Self {
+        Self {
+            resident_only,
+            ..self
+        }
     }
 }
 

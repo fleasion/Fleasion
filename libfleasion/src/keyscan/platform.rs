@@ -191,7 +191,8 @@ mod win32 {
     };
     use windows_sys::Win32::System::ProcessStatus::{
         EnumProcessModulesEx, GetModuleInformation, GetProcessMemoryInfo, LIST_MODULES_ALL,
-        MODULEINFO, PROCESS_MEMORY_COUNTERS,
+        MODULEINFO, PROCESS_MEMORY_COUNTERS, PSAPI_WORKING_SET_EX_BLOCK,
+        PSAPI_WORKING_SET_EX_INFORMATION, QueryWorkingSetEx,
     };
     use windows_sys::Win32::System::Threading::{
         OpenProcess, PROCESS_QUERY_INFORMATION, PROCESS_VM_READ,
@@ -212,6 +213,17 @@ mod win32 {
     const READABLE: [u32; 5] = [0x02, 0x04, 0x20, 0x40, 0x80];
 
     const PLAYER_EXECUTABLE: &str = "robloxplayerbeta.exe";
+
+    /// The status of a read that stopped at an unreadable page after
+    /// copying some bytes
+    const STATUS_PARTIAL_COPY: i32 = 0x8000_000D_u32 as i32;
+
+    /// The page size `QueryWorkingSetEx` reports in
+    const PAGE_SIZE: u64 = 4096;
+
+    /// A working set entry's valid bit: the page is in the process's
+    /// working set
+    const PAGE_VALID: usize = 1;
 
     /// A process opened to query and read memory, closed on drop
     pub struct Process {
@@ -334,11 +346,35 @@ mod win32 {
                     &raw mut read,
                 )
             };
-            return if status == 0 {
+            return if status == 0 || status == STATUS_PARTIAL_COPY {
                 read.min(buffer.len())
             } else {
                 0
             };
+        }
+
+        fn resident(&self, window: Region) -> Option<Vec<Region>> {
+            let first = window.start / PAGE_SIZE;
+            let pages = usize::try_from(window.end().div_ceil(PAGE_SIZE) - first).ok()?;
+            let mut entries: Vec<PSAPI_WORKING_SET_EX_INFORMATION> = (0..pages as u64)
+                .map(|page| PSAPI_WORKING_SET_EX_INFORMATION {
+                    VirtualAddress: ((first + page) * PAGE_SIZE) as usize as *mut c_void,
+                    VirtualAttributes: PSAPI_WORKING_SET_EX_BLOCK::default(),
+                })
+                .collect();
+            let size = u32::try_from(size_of::<PSAPI_WORKING_SET_EX_INFORMATION>() * pages).ok()?;
+            // SAFETY: `entries` is valid for `size` bytes, and each entry
+            // names the page to report on
+            let ok = unsafe { QueryWorkingSetEx(self.handle, entries.as_mut_ptr().cast(), size) };
+            if ok == 0 {
+                return None;
+            }
+            let valid = entries.iter().map(|entry| {
+                // SAFETY: every variant of the union is a plain usize
+                let flags = unsafe { entry.VirtualAttributes.Flags };
+                return flags & PAGE_VALID != 0;
+            });
+            return Some(window.page_runs(PAGE_SIZE, valid));
         }
     }
 

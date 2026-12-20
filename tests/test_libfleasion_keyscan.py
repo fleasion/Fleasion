@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ctypes
 import mmap
 import os
 import struct
@@ -135,6 +136,32 @@ def test_one_scan_finds_several_client_randoms(scan: _Scan, threads: int) -> Non
             assert found[random]['CLIENT_TRAFFIC_SECRET_0'] == client_traffic
     finally:
         memory.close()
+
+
+def _present_pages(start: int, size: int) -> int:
+    """How many pages of this process's memory from `start` are present."""
+    page = mmap.PAGESIZE
+    with open('/proc/self/pagemap', 'rb') as pagemap:
+        pagemap.seek(start // page * 8)
+        entries = pagemap.read(size // page * 8)
+    return sum(
+        struct.unpack_from('<Q', entries, offset)[0] >> 63 for offset in range(0, len(entries), 8)
+    )
+
+
+@linux_only
+@pytest.mark.parametrize('scan', [keyscan.scan_rosemary, keyscan.scan_android])
+def test_resident_only_scans_page_nothing_in(scan: _Scan, planted: tuple[bytes, bytes]) -> None:
+    client_random, client_traffic = planted
+    untouched = mmap.mmap(-1, 64 << 20, flags=mmap.MAP_PRIVATE | mmap.MAP_ANONYMOUS)
+    try:
+        address = ctypes.addressof(ctypes.c_char.from_buffer(untouched))
+        assert _present_pages(address, 64 << 20) == 0
+        found = scan(os.getpid(), client_random=client_random, resident_only=True, threads=4)
+        assert found[client_random]['CLIENT_TRAFFIC_SECRET_0'] == client_traffic
+        assert _present_pages(address, 64 << 20) == 0
+    finally:
+        untouched.close()
 
 
 @pytest.mark.parametrize('scan', [*_SCANNERS, keyscan.scan_windows])

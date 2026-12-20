@@ -9,7 +9,11 @@ so the next lookup starts nearby.
 
 Every scan walks memory the same way: first, one at a time, the small places
 earlier connections were found, then every other piece of memory, which up
-to `threads` threads share, likeliest first.
+to `threads` threads share, likeliest first. With `resident_only`, a scan
+skips pages the player does not hold in RAM, since reading them would page
+them in: from disk, or as fresh pages the player never touched. Windows and
+Linux readers can tell which pages those are; elsewhere a scan reads
+everything.
 
 A scan returns a dict from each connection's client random to its `Secrets`:
 the five TLS 1.3 secrets, such as ``CLIENT_TRAFFIC_SECRET_0``, or a TLS 1.2
@@ -169,6 +173,7 @@ def scan_windows(
     client_random: _ClientRandoms | None = None,
     stop: StopToken | None = None,
     threads: int = 1,
+    resident_only: bool = False,
 ) -> _SecretMap:
     """Scan the Windows player.
 
@@ -183,6 +188,9 @@ def scan_windows(
         Stops the scan when set.
     threads
         The most threads to read with, at least 1.
+    resident_only
+        Skip memory the player does not hold in RAM, where that can be
+        told, so the scan pages nothing in.
 
     Returns
     -------
@@ -205,6 +213,7 @@ def scan_rosemary(
     client_random: _ClientRandoms | None = None,
     stop: StopToken | None = None,
     threads: int = 1,
+    resident_only: bool = False,
 ) -> _SecretMap:
     """Scan the macOS player under Rosemary on Linux or macOS.
 
@@ -219,6 +228,9 @@ def scan_rosemary(
         Stops the scan when set.
     threads
         The most threads to read with, at least 1.
+    resident_only
+        Skip memory the player does not hold in RAM, where that can be
+        told, so the scan pages nothing in.
 
     Returns
     -------
@@ -261,6 +273,7 @@ def scan_android(
     client_random: _ClientRandoms | None = None,
     stop: StopToken | None = None,
     threads: int = 1,
+    resident_only: bool = False,
 ) -> _SecretMap:
     """Scan a community Android player: Cordial, Nightcap or Mocktail.
 
@@ -275,6 +288,9 @@ def scan_android(
         Stops the scan when set.
     threads
         The most threads to read with, at least 1.
+    resident_only
+        Skip memory the player does not hold in RAM, where that can be
+        told, so the scan pages nothing in.
 
     Returns
     -------
@@ -296,6 +312,7 @@ def scan_sober(
     client_random: _ClientRandoms | None = None,
     stop: StopToken | None = None,
     threads: int = 1,
+    resident_only: bool = False,
 ) -> SoberScan:
     """Scan the Android player under Sober.
 
@@ -310,6 +327,9 @@ def scan_sober(
         Stops the scan when set.
     threads
         The most threads to read with, at least 1.
+    resident_only
+        Skip memory the player does not hold in RAM, where that can be
+        told, so the scan pages nothing in.
 
     Returns
     -------

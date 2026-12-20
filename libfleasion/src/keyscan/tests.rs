@@ -103,11 +103,13 @@ fn tls12_connection(
     return (raw, session, master);
 }
 
-/// Fake process memory made of separate regions, recording each read
+/// Fake process memory made of separate regions, recording each read.
+/// Every page is resident unless paged out
 #[derive(Default)]
 struct FakeMemory {
     regions: Mutex<Vec<(u64, Vec<u8>)>>,
     reads: Mutex<Vec<(u64, usize)>>,
+    paged_out: Mutex<Vec<Region>>,
 }
 
 impl FakeMemory {
@@ -165,6 +167,23 @@ impl FakeMemory {
     fn take_reads(&self) -> Vec<(u64, usize)> {
         std::mem::take(&mut *self.reads.lock().expect("fake memory lock"))
     }
+
+    /// Mark `region`, in whole pages, as not held in RAM
+    fn page_out(&self, region: Region) {
+        self.paged_out
+            .lock()
+            .expect("fake memory lock")
+            .push(region);
+    }
+
+    /// Whether any read touched `region`
+    fn read_inside(&self, region: Region) -> bool {
+        self.reads
+            .lock()
+            .expect("fake memory lock")
+            .iter()
+            .any(|&(address, size)| address < region.end() && region.start < address + size as u64)
+    }
 }
 
 impl Memory for FakeMemory {
@@ -182,6 +201,17 @@ impl Memory for FakeMemory {
             }
         }
         return 0;
+    }
+
+    fn resident(&self, window: Region) -> Option<Vec<Region>> {
+        let paged_out = self.paged_out.lock().expect("fake memory lock");
+        let first = window.start / 4096 * 4096;
+        let pages = (first..window.end()).step_by(4096).map(|page| {
+            !paged_out
+                .iter()
+                .any(|region| region.start <= page && page < region.end())
+        });
+        return Some(window.page_runs(4096, pages));
     }
 }
 
@@ -226,6 +256,20 @@ fn several_client_randoms_are_each_kept_once_in_order() {
         Target::client_randoms([random(3), random(1), random(3)]),
         Target::ClientRandoms(vec![random(3), random(1)])
     );
+}
+
+#[test]
+fn page_runs_merge_flagged_pages_and_stay_inside_the_region() {
+    let window = Region::new(0x1064, 0x5000);
+    let runs = window.page_runs(0x1000, [true, true, false, true, true, true, true]);
+    assert_eq!(
+        runs,
+        [
+            Region::new(0x1064, 0x3000 - 0x1064),
+            Region::new(0x4000, 0x6064 - 0x4000)
+        ]
+    );
+    assert!(window.page_runs(0x1000, [false; 6]).is_empty());
 }
 
 #[test]
@@ -626,6 +670,35 @@ fn windows_nearby_window_finds_a_neighbour_with_one_small_read() {
         } else {
             assert!(reads.iter().any(|&(_, size)| size >= 4 * 1024 * 1024));
         }
+    }
+}
+
+#[test]
+fn windows_resident_only_scans_never_read_paged_out_memory() {
+    for count in [1, 4] {
+        let (scanner, memory, regions) = windows_fixture();
+        install_windows(&memory, WINDOWS_REGIONS[0] + 4096, 1);
+        install_windows(&memory, WINDOWS_REGIONS[2] + 2 * 4096, 65);
+        let out = Region::new(WINDOWS_REGIONS[2], WINDOWS_REGION_SIZE);
+        memory.page_out(out);
+        let target = Target::client_randoms([random(1), random(65)]);
+        let scan = |pid: u32, resident_only: bool| {
+            let lookup = lookup(target.clone())
+                .with_threads(threads(count))
+                .with_resident_only(resident_only);
+            return scanner.scan(&memory, pid, &regions, WINDOWS_MODULE, &lookup);
+        };
+
+        let found = scan(110, true);
+        assert!(has(&found, 1) && !has(&found, 65), "{count} threads");
+        assert!(
+            !memory.read_inside(out),
+            "{count} threads read paged-out memory"
+        );
+
+        // Reading everything pages it in, and finds what it held
+        assert!(has(&scan(111, false), 65), "{count} threads");
+        assert!(memory.read_inside(out));
     }
 }
 
@@ -1447,6 +1520,52 @@ fn proc_memory_reads_this_process_through_both_backends() {
     }
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn proc_memory_tells_which_pages_are_resident() {
+    use super::ProcMemory;
+
+    // SAFETY: sysconf takes a plain value
+    let page = usize::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) }).expect("page size");
+    let size = 16 * page;
+    // SAFETY: a fresh private anonymous mapping, unmapped below. Too small
+    // for a transparent huge page, so untouched pages stay absent
+    let base = unsafe {
+        libc::mmap(
+            std::ptr::null_mut(),
+            size,
+            libc::PROT_READ | libc::PROT_WRITE,
+            libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+            -1,
+            0,
+        )
+    };
+    assert_ne!(base, libc::MAP_FAILED);
+    // SAFETY: both pages lie inside the mapping
+    unsafe {
+        base.cast::<u8>().write(1);
+        base.cast::<u8>().add(5 * page).write(1);
+    }
+    let start = base as u64;
+    let page = page as u64;
+    let memory = ProcMemory::open(std::process::id(), false).expect("own memory");
+    let runs = memory.resident(Region::new(start, 16 * page));
+    // SAFETY: the mapping made above, unmapped once
+    unsafe { libc::munmap(base, size) };
+    assert_eq!(
+        runs.expect("own page map"),
+        [
+            Region::new(start, page),
+            Region::new(start + 5 * page, page)
+        ]
+    );
+    assert!(
+        ProcMemory::vm_readv_only(std::process::id())
+            .resident(Region::new(start, page))
+            .is_none()
+    );
+}
+
 // Process discovery
 
 /// A directory removed when dropped
@@ -1880,4 +1999,21 @@ fn every_scanner_finds_the_same_connections_with_any_thread_count() {
             assert_eq!(found.len(), 2, "{count} threads");
         }
     }
+
+    // Resident-only scans skip what is not in RAM, and never read it
+    memory.page_out(regions[1]);
+    memory.take_reads();
+    let lookup = lookup(Target::client_randoms([random(1), random(2)]))
+        .with_threads(threads(4))
+        .with_resident_only(true);
+    for found in [
+        RosemaryScanner::default().scan(&memory, 2, &regions, None, &lookup),
+        AndroidScanner::default().scan(&memory, &regions, None, &lookup),
+        SoberScanner::default()
+            .scan(&memory, &process, 2, &lookup)
+            .secrets,
+    ] {
+        assert!(has(&found, 1) && !has(&found, 2));
+    }
+    assert!(!memory.read_inside(regions[1]));
 }

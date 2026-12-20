@@ -186,10 +186,34 @@ impl<'a> Search<'a> {
     }
 
     /// Read `length` bytes from `address` into `buffer`, returning how many
-    /// were read
+    /// were read. For a lookup of resident memory only, pages the process
+    /// does not hold in RAM read as zeros, which no client random matches
     pub fn read(&self, buffer: &mut Vec<u8>, address: u64, length: u64) -> usize {
         buffer.resize(usize::try_from(length).unwrap_or(usize::MAX), 0);
-        return self.memory.read(address, buffer);
+        if !self.lookup.resident_only {
+            return self.memory.read(address, buffer);
+        }
+        let Some(runs) = self.memory.resident(Region::new(address, length)) else {
+            return self.memory.read(address, buffer);
+        };
+        let mut cursor = 0;
+        for run in runs {
+            let start = usize::try_from(run.start - address).unwrap_or(usize::MAX);
+            let end = start.saturating_add(usize::try_from(run.size).unwrap_or(usize::MAX));
+            if cursor > start || end > buffer.len() {
+                break;
+            }
+            buffer[cursor..start].fill(0);
+            let read = self.memory.read(run.start, &mut buffer[start..end]);
+            if read < end - start {
+                return start + read;
+            }
+            cursor = end;
+        }
+        if let Some(rest) = buffer.get_mut(cursor..) {
+            rest.fill(0);
+        }
+        return buffer.len();
     }
 
     /// Search `pieces` one at a time, in order. True once the scan is done

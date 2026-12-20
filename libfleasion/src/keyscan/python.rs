@@ -233,9 +233,12 @@ fn lookup(
     client_random: Option<&Bound<'_, PyAny>>,
     stop: Option<&StopToken>,
     threads: NonZeroUsize,
+    resident_only: bool,
 ) -> PyResult<Lookup> {
     let stop = stop.cloned().unwrap_or_default();
-    return Ok(Lookup::new(target(client_random)?, &stop).with_threads(threads));
+    return Ok(Lookup::new(target(client_random)?, &stop)
+        .with_threads(threads)
+        .with_resident_only(resident_only));
 }
 
 /// A client random from Python, which must be 32 bytes
@@ -272,33 +275,41 @@ fn target(client_random: Option<&Bound<'_, PyAny>>) -> PyResult<Target> {
 }
 
 /// Scan the Windows player with this PID, without the GIL, reading with up
-/// to `threads` threads once the likeliest places missed
+/// to `threads` threads once the likeliest places missed, and with
+/// `resident_only` only memory it holds in RAM
 #[pyfunction]
-#[pyo3(signature = (pid, *, client_random = None, stop = None, threads = NonZeroUsize::MIN))]
+#[pyo3(signature = (
+    pid, *, client_random = None, stop = None, threads = NonZeroUsize::MIN, resident_only = false
+))]
 fn scan_windows(
     py: Python<'_>,
     pid: u32,
     client_random: Option<&Bound<'_, PyAny>>,
     stop: Option<&StopToken>,
     threads: NonZeroUsize,
+    resident_only: bool,
 ) -> PyResult<SecretMap> {
-    let lookup = lookup(client_random, stop, threads)?;
+    let lookup = lookup(client_random, stop, threads, resident_only)?;
     return Ok(py.detach(|| super::scan_windows(pid, &lookup)));
 }
 
 /// Scan the macOS player under Rosemary with this PID, without the GIL,
-/// reading with up to `threads` threads once the likeliest places missed.
-/// Raises `PermissionError` when its memory may not be read
+/// reading with up to `threads` threads once the likeliest places missed,
+/// and with `resident_only` only memory it holds in RAM, where that can be
+/// told. Raises `PermissionError` when its memory may not be read
 #[pyfunction]
-#[pyo3(signature = (pid, *, client_random = None, stop = None, threads = NonZeroUsize::MIN))]
+#[pyo3(signature = (
+    pid, *, client_random = None, stop = None, threads = NonZeroUsize::MIN, resident_only = false
+))]
 fn scan_rosemary(
     py: Python<'_>,
     pid: u32,
     client_random: Option<&Bound<'_, PyAny>>,
     stop: Option<&StopToken>,
     threads: NonZeroUsize,
+    resident_only: bool,
 ) -> PyResult<SecretMap> {
-    let lookup = lookup(client_random, stop, threads)?;
+    let lookup = lookup(client_random, stop, threads, resident_only)?;
     return Ok(py.detach(|| super::scan_rosemary(pid, &lookup))?);
 }
 
@@ -309,33 +320,41 @@ fn rosemary_memory_ready(py: Python<'_>, pid: u32) -> PyResult<bool> {
 }
 
 /// Scan a community Android player with this PID, without the GIL,
-/// reading with up to `threads` threads
+/// reading with up to `threads` threads, and with `resident_only` only
+/// memory it holds in RAM
 #[pyfunction]
-#[pyo3(signature = (pid, *, client_random = None, stop = None, threads = NonZeroUsize::MIN))]
+#[pyo3(signature = (
+    pid, *, client_random = None, stop = None, threads = NonZeroUsize::MIN, resident_only = false
+))]
 fn scan_android(
     py: Python<'_>,
     pid: u32,
     client_random: Option<&Bound<'_, PyAny>>,
     stop: Option<&StopToken>,
     threads: NonZeroUsize,
+    resident_only: bool,
 ) -> PyResult<SecretMap> {
-    let lookup = lookup(client_random, stop, threads)?;
+    let lookup = lookup(client_random, stop, threads, resident_only)?;
     return Ok(py.detach(|| super::scan_android(pid, &lookup)));
 }
 
 /// Scan the Sober player with this PID, without the GIL, reading with up
-/// to `threads` threads once the likeliest places missed, giving the
-/// secrets and any skipped memory to report
+/// to `threads` threads once the likeliest places missed, and with
+/// `resident_only` only memory it holds in RAM, giving the secrets and any
+/// skipped memory to report
 #[pyfunction]
-#[pyo3(signature = (pid, *, client_random = None, stop = None, threads = NonZeroUsize::MIN))]
+#[pyo3(signature = (
+    pid, *, client_random = None, stop = None, threads = NonZeroUsize::MIN, resident_only = false
+))]
 fn scan_sober(
     py: Python<'_>,
     pid: u32,
     client_random: Option<&Bound<'_, PyAny>>,
     stop: Option<&StopToken>,
     threads: NonZeroUsize,
+    resident_only: bool,
 ) -> PyResult<SoberScan> {
-    let lookup = lookup(client_random, stop, threads)?;
+    let lookup = lookup(client_random, stop, threads, resident_only)?;
     return Ok(py.detach(|| super::scan_sober(pid, &lookup)));
 }
 
