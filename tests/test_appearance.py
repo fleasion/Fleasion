@@ -235,7 +235,7 @@ def test_swatches_apply_live_and_settings_refresh_without_writes(
         config.file.flush()
         saved = json.loads((app_config_module.CONFIG_FILE).read_text())
         changes: list[bool] = []
-        config.settings.changed.connect(lambda _name: changes.append(True))
+        _subscription = config.settings.on_change(None, lambda _name: changes.append(True))
         shown_again = SettingsTab(config)
         shown_again.deleteLater()
         assert changes == []

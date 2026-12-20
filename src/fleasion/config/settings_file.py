@@ -70,10 +70,16 @@ class _SaveTimer(threading.Thread):
 
 
 class _SaveRequests(QObject):
-    """Lives on the thread that owns the settings, which Qt queues its requests to."""
+    merge = Signal(object)
+    """Save this file now, merging edits another program made to it."""
 
-    merge = Signal()
-    """Save now, merging edits another program made to the file."""
+
+_SAVE_REQUESTS: Final = _SaveRequests()
+"""Carries merge requests from save threads to the thread that owns the settings.
+
+One object for every file, never deleted: a Qt object freed by the garbage
+collector on another thread can deadlock or crash.
+"""
 
 
 class SettingsFile:
@@ -120,12 +126,9 @@ class SettingsFile:
         self._revision = 0
         self._last_written = file_signature(path)
 
-        for section in self._sections():
-            section.changed.connect(self._schedule_save)
-
-        # Merging assigns settings, which happens only on the thread that owns them
-        self._requests = _SaveRequests()
-        self._requests.merge.connect(self._save_now)
+        self._subscriptions = [
+            section.on_change(None, self._schedule_save) for section in self._sections()
+        ]
 
         # Keep upgraded settings, so migrations never run twice. If this write
         # fails, the next saved change writes them instead
@@ -277,7 +280,12 @@ class SettingsFile:
         self.version = max(self.version, int_value(raw.get(VERSION_KEY)))
         log_buffer.log('Settings', 'Kept settings another program changed in the settings file')
 
-    def _save_now(self) -> None:
+    def save(self) -> None:
+        """Write the settings now, or try again shortly if the file can't be written.
+
+        Call it on the thread that owns the settings, which merging edits made
+        elsewhere assigns.
+        """
         try:
             self.flush()
         except OSError as exc:
@@ -299,7 +307,7 @@ class SettingsFile:
             if self._edited_elsewhere():
                 # Merging assigns settings, so the owning thread saves instead
                 self._timer = None
-                self._requests.merge.emit()
+                _SAVE_REQUESTS.merge.emit(self)
                 return
             try:
                 self.flush()
@@ -313,3 +321,7 @@ class SettingsFile:
         if self._timer is not None:
             self._timer.cancel()
             self._timer = None
+
+
+# Merging assigns settings, which happens only on the thread that owns them
+_SAVE_REQUESTS.merge.connect(SettingsFile.save)

@@ -7,6 +7,7 @@ import sys
 import threading
 import time
 import weakref
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -19,6 +20,7 @@ from PySide6.QtCore import QObject
 from PySide6.QtWidgets import QApplication
 
 from fleasion.config.settings import Layout, Settings, SpooferChoices
+from fleasion.config.settings_file import SettingsFile
 
 
 @pytest.fixture
@@ -30,7 +32,7 @@ def app() -> QApplication:
 def test_changed_fires_only_when_the_stored_value_changes() -> None:
     settings = Settings(close_to_tray=True)
     fired: list[str] = []
-    settings.changed.connect(fired.append)
+    _subscription = settings.on_change(None, fired.append)
 
     settings.close_to_tray = True
     assert fired == []
@@ -42,7 +44,7 @@ def test_changed_fires_only_when_the_stored_value_changes() -> None:
 def test_changed_compares_the_validated_value_not_the_assigned_one() -> None:
     layout = Layout(replacer_column_widths={'name': 100})
     changed: list[str] = []
-    layout.changed.connect(changed.append)
+    _subscription = layout.on_change(None, changed.append)
 
     # Validation drops the flag-like width, which really changes what's stored
     layout.replacer_column_widths = {'name': True}
@@ -237,3 +239,15 @@ def test_upstream_passwords_stay_out_of_the_repr() -> None:
     settings = Settings(upstream_http_connect_password='secret', upstream_socks5_password='hush')
     assert 'secret' not in repr(settings)
     assert 'hush' not in repr(settings)
+
+
+def test_sections_and_settings_files_own_no_qt_objects(tmp_path: Path) -> None:
+    """The collector frees these on whatever thread runs it, which a Qt object can't survive."""
+    file = SettingsFile(tmp_path / 'settings.json')
+    _subscription = file.settings.follow(None, 'always_on_top', slot=lambda: None)
+    owned = [
+        *vars(file).values(),
+        *(value for section in (file.settings, file.layout, file.state)
+          for value in (section.__pydantic_private__ or {}).values()),
+    ]
+    assert not [value for value in owned if isinstance(value, QObject)]
