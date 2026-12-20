@@ -1,0 +1,43 @@
+name: Check Formatting
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    name: Python (Ruff)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout ref
+        uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+
+      # Only the dev group, so the project and libfleasion are never built
+      - name: Check Python formatting
+        run: uv run --locked --only-group dev ruff format --check --diff
+
+  rust:
+    name: Rust (rustfmt)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout ref
+        uses: actions/checkout@v7
+
+      - name: Install rustfmt
+        run: rustup component add rustfmt
+
+      - name: Check Rust formatting
+        run: cargo fmt --manifest-path libfleasion/Cargo.toml --check

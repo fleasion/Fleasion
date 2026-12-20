@@ -17,7 +17,12 @@ import urllib.request
 from functools import cached_property
 from pathlib import Path
 
-from fleasion.scripts.macos_sdl3 import prepare_vendored_sdl3
+from fleasion.scripts.macos_sdl3 import (
+    SDL3_LIBRARY_NAME,
+    SDL3_LICENSE_NAME,
+    SDL3_METALLIB_NAME,
+    prepare_vendored_sdl3,
+)
 from fleasion.version import build_artifact_version, read_project_version
 
 log = logging.getLogger(__name__)
@@ -232,12 +237,16 @@ class MacOSBuilder:
         self._require_payload(
             app_path, '_sounddevice_data/portaudio-binaries/libportaudio.dylib', build_label
         )
-        for payload in (
-            'rosemary-libs/libSDL3.dylib',
-            'rosemary-libs/default.metallib',
-            'rosemary-libs/LICENSE-SDL3.txt',
-        ):
-            self._require_payload(app_path, payload, build_label)
+        # Rosemary loads SDL3 and its Metal shaders together from _MEIPASS,
+        # which is Contents/Frameworks in an app bundle
+        sdl3_directory = contents_path / 'Frameworks/rosemary-libs'
+        for filename in (SDL3_LIBRARY_NAME, SDL3_METALLIB_NAME, SDL3_LICENSE_NAME):
+            if not (sdl3_directory / filename).is_file():
+                msg = (
+                    f'{build_label} completed, but bundled payload was not found: '
+                    f'{sdl3_directory.relative_to(app_path) / filename}'
+                )
+                raise RuntimeError(msg)
         soundfile_payloads = (
             '_soundfile_data/libsndfile_arm64.dylib',
             '_soundfile_data/libsndfile_x86_64.dylib',
@@ -579,6 +588,7 @@ class MacOSBuilder:
         self._verify_app_bundle(app_path, 'Final app')
         self._lower_pyside_minimum_versions(app_path)
         subprocess_run(['codesign', '--force', '--deep', '--sign', '-', str(app_path)])
+        subprocess_run(['codesign', '--verify', '--strict', '--deep', str(app_path)])
 
         if architecture == 'universal2':
             self._verify_app_architectures(app_path)
