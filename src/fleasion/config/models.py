@@ -12,7 +12,8 @@ A ``Section`` holds settings the app changes one at a time. Assigning one:
 Every section emits through the one ``_CHANGES`` object, which is never
 deleted. Sections stay plain Python objects: the garbage collector frees them
 on whatever thread it runs, and a Qt object freed that way can deadlock or
-crash.
+crash. ``_CHANGES`` belongs to the app's thread, so import this module on that
+thread, or after the ``QApplication`` exists.
 
 Code follows settings with ``section.follow(owner, *names, slot=...)``, or
 ``section.on_change(owner, slot)`` for every setting. Either connects
@@ -39,7 +40,7 @@ from pydantic import (
     field_validator,
 )
 from pydantic_core import PydanticUseDefault
-from PySide6.QtCore import SIGNAL, QObject, Signal
+from PySide6.QtCore import SIGNAL, QCoreApplication, QObject, Signal
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -81,6 +82,11 @@ class _Changes(QObject):
 _CHANGES: Final = _Changes()
 """Where every section announces its changes; it lives as long as the process."""
 
+# Owner-less subscriptions run on its thread, which must outlive any worker
+# thread that happens to import this module first
+if (_app := QCoreApplication.instance()) is not None:
+    _CHANGES.moveToThread(_app.thread())
+
 _CHANGED: Final = SIGNAL('changed(PyObject,QString)')
 """``_Changes.changed``, spelled the way ``QObject.connect`` takes it with a context."""
 
@@ -119,6 +125,8 @@ class Subscription:
                 subscription(section, field)
 
         self._connection = QObject.connect(_CHANGES, _CHANGED, _CHANGES, forward_while_alive)
+        # Disconnecting by handle is safe on whatever thread the collector runs
+        weakref.finalize(self, QObject.disconnect, self._connection)
 
     def cancel(self) -> None:
         """Stop running the slot, before the subscription would end on its own."""

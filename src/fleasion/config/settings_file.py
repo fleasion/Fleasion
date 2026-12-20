@@ -9,7 +9,7 @@ from copy import deepcopy
 from functools import partial
 from typing import TYPE_CHECKING, Final, override
 
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QCoreApplication, QObject, Signal
 
 from fleasion.utils import log_buffer
 from fleasion.utils.formats.json_types import as_json_object
@@ -80,6 +80,11 @@ _SAVE_REQUESTS: Final = _SaveRequests()
 One object for every file, never deleted: a Qt object freed by the garbage
 collector on another thread can deadlock or crash.
 """
+
+# Requests run on its thread, which must outlive any worker thread that
+# happens to import this module first
+if (_app := QCoreApplication.instance()) is not None:
+    _SAVE_REQUESTS.moveToThread(_app.thread())
 
 
 class SettingsFile:
@@ -223,11 +228,14 @@ class SettingsFile:
         with self._lock:
             self._cancel_pending_save()
             self._merge_edits_made_elsewhere()
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            write_json(self.path, self.stored())
-            self._last_written = file_signature(self.path)
-            self._changed.clear()
-            self._unsaved = False
+            self._write()
+
+    def _write(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        write_json(self.path, self.stored())
+        self._last_written = file_signature(self.path)
+        self._changed.clear()
+        self._unsaved = False
 
     def _sections(self) -> tuple[Settings, Layout, AppState]:
         return self.settings, self.layout, self.state
@@ -304,13 +312,15 @@ class SettingsFile:
             # A later change restarted the delay, or flush already wrote it
             if revision != self._revision or self._timer is None:
                 return
+            # Merging assigns settings, so the owning thread saves instead. The
+            # write follows this one check, so this thread never merges
             if self._edited_elsewhere():
-                # Merging assigns settings, so the owning thread saves instead
                 self._timer = None
                 _SAVE_REQUESTS.merge.emit(self)
                 return
             try:
-                self.flush()
+                self._cancel_pending_save()
+                self._write()
             except OSError as exc:
                 # Another program may hold the file for a moment, so try again later
                 log_buffer.log('Settings', f'Could not save settings, retrying: {exc}')

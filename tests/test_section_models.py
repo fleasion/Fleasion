@@ -19,6 +19,7 @@ from pydantic import field_validator
 from PySide6.QtCore import QObject
 from PySide6.QtWidgets import QApplication
 
+from fleasion.config import models
 from fleasion.config.settings import Layout, Settings, SpooferChoices
 from fleasion.config.settings_file import SettingsFile
 
@@ -213,7 +214,7 @@ def test_restyling_after_dropping_controls_that_follow_a_setting_never_crashes()
     assert result.returncode == 0, result.stderr[-2000:]
 
 
-def test_upstream_proxy_keys_round_trip_unchanged() -> None:
+def test_upstream_proxy_keys_load_and_save_with_the_same_values() -> None:
     stored = {
         'upstream_http_connect_host': ' proxy.local ',
         'upstream_http_connect_port': 8080,
@@ -251,3 +252,66 @@ def test_sections_and_settings_files_own_no_qt_objects(tmp_path: Path) -> None:
           for value in (section.__pydantic_private__ or {}).values()),
     ]
     assert not [value for value in owned if isinstance(value, QObject)]
+
+
+def _connections() -> int:
+    return models._CHANGES.receivers(models._CHANGED)  # pyright: ignore[reportPrivateUsage]
+
+
+def test_a_dropped_ownerless_subscription_leaves_no_connection(app: QApplication) -> None:
+    settings = Settings()
+    # Count from a baseline with earlier tests' dropped subscriptions already gone
+    gc.collect()
+    before = _connections()
+    subscription = settings.follow(None, 'always_on_top', slot=lambda: None)
+    assert _connections() == before + 1
+
+    del subscription
+    gc.collect()
+    assert _connections() == before
+
+
+_IMPORT_ON_A_WORKER_THREAD = """
+import threading
+
+from PySide6.QtWidgets import QApplication
+
+app = QApplication([])
+
+
+def load() -> None:
+    import fleasion.config.settings_file  # noqa: F401
+
+
+worker = threading.Thread(target=load)
+worker.start()
+worker.join()
+
+from fleasion.config import models, settings_file
+from fleasion.config.settings import Settings
+
+assert models._CHANGES.thread() is app.thread()
+assert settings_file._SAVE_REQUESTS.thread() is app.thread()
+settings = Settings(always_on_top=False)
+ran = []
+subscription = settings.follow(None, 'always_on_top', slot=lambda: ran.append(True))
+settings.always_on_top = True
+app.processEvents()
+assert ran == [True], ran
+"""
+
+
+def test_importing_on_a_worker_thread_still_runs_ownerless_slots_on_the_app_thread() -> None:
+    """A thread that ends takes its event loop with it, so nothing may be left on it.
+
+    The import has to come first in the process, so this runs in a fresh one.
+    """
+    result = subprocess.run(
+        [sys.executable, '-c', _IMPORT_ON_A_WORKER_THREAD],
+        env={**os.environ, 'QT_QPA_PLATFORM': 'offscreen'},
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr[-2000:]

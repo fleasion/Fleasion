@@ -59,6 +59,33 @@ def test_a_setting_changed_on_a_worker_thread_is_saved(tmp_path: Path) -> None:
 
 
 @pytest.mark.usefixtures('quick_saves')
+def test_the_save_thread_never_merges_edits_itself(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = _saved(tmp_path / 'settings.json')
+    file = SettingsFile(path)
+    merged_on: list[str] = []
+    real_merge = SettingsFile._merge_edits_made_elsewhere  # pyright: ignore[reportPrivateUsage]
+
+    def recording_merge(self: SettingsFile) -> None:
+        merged_on.append(threading.current_thread().name)
+        real_merge(self)
+
+    # Another program writes the file just after the save thread first looks
+    answers = iter([False])
+
+    def edited_elsewhere(_self: SettingsFile) -> bool:
+        return next(answers, True)
+
+    monkeypatch.setattr(SettingsFile, '_edited_elsewhere', edited_elsewhere)
+    monkeypatch.setattr(SettingsFile, '_merge_edits_made_elsewhere', recording_merge)
+    file.settings.close_to_tray = False
+
+    _wait_for(lambda: not file.has_pending_save)
+    assert [name for name in merged_on if name != threading.main_thread().name] == []
+
+
+@pytest.mark.usefixtures('quick_saves')
 def test_a_failed_background_save_stays_pending_and_retries(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
