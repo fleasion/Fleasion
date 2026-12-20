@@ -103,16 +103,25 @@ jobs:
 
       # NumPy 2.4+ wheels require x86-64-v2, which drops CPUs that the old
       # NumPy 2.3 Windows pin still supported. Rebuild the locked version with
-      # no compiled baseline; runtime dispatch keeps SIMD kernels on newer CPUs.
-      # A wheel for an older locked version is restored by prefix, then rebuilt
+      # no compiled baseline; runtime dispatch keeps SIMD kernels on newer CPUs
       - name: Restore NumPy wheel
         id: numpy-cache
         if: runner.os == 'Windows'
         uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/numpy-wheel
-          key: numpy-no-baseline-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.python-version', 'src/fleasion/scripts/ci/numpy_wheel.py') }}-${{ hashFiles('uv.lock') }}
-          restore-keys: numpy-no-baseline-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.python-version', 'src/fleasion/scripts/ci/numpy_wheel.py') }}-
+          # Old wheels restored by prefix are rebuilt when the locked NumPy changes
+          key: >-
+            ${{ format('numpy-no-baseline-v3-{0}-{1}-{2}-{3}',
+              runner.os,
+              runner.arch,
+              hashFiles('.python-version', 'src/fleasion/scripts/ci/numpy_wheel.py'),
+              hashFiles('uv.lock')) }}
+          restore-keys: >-
+            ${{ format('numpy-no-baseline-v3-{0}-{1}-{2}-',
+              runner.os,
+              runner.arch,
+              hashFiles('.python-version', 'src/fleasion/scripts/ci/numpy_wheel.py')) }}
 
       - name: Install NumPy without a CPU baseline
         if: runner.os == 'Windows'
@@ -124,7 +133,7 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/numpy-wheel
-          key: numpy-no-baseline-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.python-version', 'src/fleasion/scripts/ci/numpy_wheel.py') }}-${{ hashFiles('uv.lock') }}
+          key: ${{ steps.numpy-cache.outputs.cache-primary-key }}
 
       - name: Install Linux system dependencies
         if: runner.os == 'Linux'
@@ -172,18 +181,6 @@ jobs:
       - name: Verify Windows runtime payload
         if: runner.os == 'Windows'
         run: uv run python -m fleasion.scripts.ci.payload.windows
-
-      - name: Prepare Linux executable
-        if: runner.os == 'Linux'
-        run: |
-          linux_binary="$(find dist -maxdepth 1 -type f -name 'Fleasion-v*-Linux' -print -quit)"
-          if [ -z "$linux_binary" ]; then
-            echo "Could not find Linux executable in dist/." >&2
-            exit 1
-          fi
-          grep -q 'ELF' <<< "$(file "$linux_binary")"
-          chmod 755 "$linux_binary"
-          test -x "$linux_binary"
 
       - name: Verify Linux runtime payload
         if: runner.os == 'Linux'
