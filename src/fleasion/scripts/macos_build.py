@@ -579,6 +579,7 @@ class MacOSBuilder:
         self._verify_app_bundle(app_path, 'Final app')
         self._lower_pyside_minimum_versions(app_path)
         subprocess_run(['codesign', '--force', '--deep', '--sign', '-', str(app_path)])
+        subprocess_run(['codesign', '--verify', '--strict', '--deep', str(app_path)])
 
         if architecture == 'universal2':
             self._verify_app_architectures(app_path)
