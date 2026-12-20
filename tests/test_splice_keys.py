@@ -11,7 +11,7 @@ import pytest
 
 from libfleasion.keyscan import AndroidProcess, Client, Secrets, StopToken
 
-from fleasion.proxy.transport.splice_keys import KeyProvider
+from fleasion.proxy.transport.splice_keys import KeyProvider, WalkPolicy
 from fleasion.utils.linux.client_keys import LinuxClientKey
 
 if TYPE_CHECKING:
@@ -110,22 +110,21 @@ def test_linux_splice_key_provider_scans_only_the_configured_client(
     assert calls == []
 
 
-def test_slow_missing_key_does_not_starve_other_connections(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_slow_missing_key_does_not_starve_other_connections() -> None:
     missing, available = b'\xaa' * 32, b'\xbb' * 32
     label = 'CLIENT_TRAFFIC_SECRET_0'
     started, release = threading.Event(), threading.Event()
-    provider = KeyProvider(linux_client_key=LinuxClientKey.ROSEMARY)
 
-    def fake_scan(client_randoms: Sequence[bytes], _stop: StopToken) -> dict[bytes, Secrets]:
+    def fake_scan(
+        client_randoms: Sequence[bytes], _stop: StopToken, /, *, resident_only: bool
+    ) -> dict[bytes, Secrets]:
         if missing in client_randoms:
             started.set()
             release.wait(timeout=2)
             return {}
         return {available: Secrets({label: b'c' * 32})}
 
-    monkeypatch.setattr(provider, '_read', fake_scan)
+    provider = KeyProvider(policy=WalkPolicy(slots=2), reader=fake_scan)
 
     async def run() -> None:
         blocked = asyncio.create_task(provider.get(missing, label, wait_seconds=0.4))

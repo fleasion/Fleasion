@@ -60,9 +60,10 @@ def test_managed_pid_is_only_externally_scanned_for_its_client_random(
     monkeypatch.setattr(memory, 'active_session', lambda: session)
 
     def scan(
-        scanned_pid: int, *, client_random: bytes, stop: object, threads: int
+        scanned_pid: int, *, client_random: bytes, stop: object, threads: int, resident_only: bool
     ) -> dict[bytes, Secrets]:
         assert threads == 1
+        assert not resident_only
         seen.append((scanned_pid, client_random, stop))
         return expected
 

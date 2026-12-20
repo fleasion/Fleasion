@@ -11,7 +11,7 @@ import pytest
 from libfleasion.keyscan import Secrets
 
 from fleasion.proxy.transport import splice_keys as keys
-from fleasion.proxy.transport.splice_keys import KeyProvider
+from fleasion.proxy.transport.splice_keys import KeyProvider, WalkPolicy
 from fleasion.utils.linux.client_keys import LinuxClientKey
 
 if TYPE_CHECKING:
@@ -28,16 +28,18 @@ def test_slow_tls_key_diagnostics_separate_queue_and_scan_time(
         messages.append(message)
 
     monkeypatch.setattr(keys.log_buffer, 'log', capture)
-    monkeypatch.setattr(keys, 'SCAN_SLOTS', 1)
-    provider = KeyProvider(linux_client_key=LinuxClientKey.ROSEMARY)
     label = 'CLIENT_TRAFFIC_SECRET_0'
     first, second = b'\xaa' * 32, b'\xbb' * 32
 
-    def scan_one(client_randoms: Sequence[bytes], _stop: StopToken) -> dict[bytes, Secrets]:
+    def scan_one(
+        client_randoms: Sequence[bytes], _stop: StopToken, /, *, resident_only: bool
+    ) -> dict[bytes, Secrets]:
         time.sleep(0.65)
         return {random: Secrets({label: bytes(32)}) for random in client_randoms}
 
-    monkeypatch.setattr(provider, '_read', scan_one)
+    provider = KeyProvider(
+        linux_client_key=LinuxClientKey.ROSEMARY, policy=WalkPolicy(slots=1), reader=scan_one
+    )
 
     async def run() -> None:
         values = await asyncio.gather(

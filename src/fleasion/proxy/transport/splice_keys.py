@@ -8,7 +8,8 @@ import os
 import sys
 import time
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from functools import partial
+from typing import TYPE_CHECKING, Protocol
 
 from libfleasion.keyscan import (
     Client,
@@ -40,24 +41,48 @@ log = logging.getLogger(__name__)
 
 type SecretMap = dict[bytes, Secrets]
 
-SCAN_SLOTS = 2
-"""Walks of process memory that run at once."""
 
-MAX_WALKS = 2
-"""Walks of process memory a client random takes part in before its lookups fail."""
+@dataclass(frozen=True, slots=True)
+class WalkPolicy:
+    """How lookups walk a player's memory for their secrets."""
 
-RETRY_DELAY = 0.5
-"""Seconds after a walk missed a client random before its next walk.
+    slots: int = 2
+    """Walks that run at once."""
 
-Memory mapped after a walk listed the process's regions can still hold the
-connection.
-"""
+    max_walks: int | None = 3
+    """Walks a client random takes part in before its lookups fail, or `None` for no limit."""
 
-KEYLOG_RETRY_DELAY = 0.1
-"""Seconds between reads of a key log the client is still writing."""
+    resident_walks: int = 2
+    """A client random's first walks, which read only memory the player holds in RAM.
 
-MAX_WALK_TARGETS = 32
-"""Client randoms one walk looks for. The next walk takes any others."""
+    A live connection's memory is in RAM, and reading the rest would page it
+    in: from disk, or as fresh pages the player never touched, which grows its
+    working set. A second resident walk also covers memory mapped after the
+    first listed the player's regions. Later walks read everything, in case
+    the connection was idle long enough to be paged out.
+    """
+
+    retry_delay: float = 0.5
+    """Seconds after a walk missed a client random before its next walk."""
+
+    max_targets: int = 32
+    """Client randoms one walk looks for. The next walk takes any others."""
+
+
+MEMORY_WALKS = WalkPolicy()
+"""How lookups walk a player's memory."""
+
+KEYLOG_WALKS = WalkPolicy(max_walks=None, resident_walks=0, retry_delay=0.1)
+"""How lookups reread a key log, which costs almost nothing and the client may still be writing."""
+
+
+class Reader(Protocol):
+    """Reads the secrets of every connection found for some client randoms."""
+
+    def __call__(
+        self, client_randoms: Sequence[bytes], stop: StopToken, /, *, resident_only: bool
+    ) -> SecretMap: ...
+
 
 MAX_CACHED_CONNECTIONS = 4096
 """Connections whose secrets and walk counts are kept before they are cleared."""
@@ -81,11 +106,22 @@ def scan_threads() -> int:
 
 
 def _scan_rosemary_reporting_denial(
-    pid: int, *, stop: StopToken, client_random: bytes | Sequence[bytes], threads: int = 1
+    pid: int,
+    *,
+    stop: StopToken,
+    client_random: bytes | Sequence[bytes],
+    threads: int = 1,
+    resident_only: bool = False,
 ) -> SecretMap:
     """Scan Rosemary, reporting a Yama ptrace denial once per player."""
     try:
-        return scan_rosemary(pid, client_random=client_random, stop=stop, threads=threads)
+        return scan_rosemary(
+            pid,
+            client_random=client_random,
+            stop=stop,
+            threads=threads,
+            resident_only=resident_only,
+        )
     except PermissionError:
         # A denied /proc/<pid>/mem read is the actionable Yama signal;
         # ordinary key misses and network timeouts must not trigger this notice
@@ -95,10 +131,21 @@ def _scan_rosemary_reporting_denial(
 
 
 def _scan_sober_logging_skips(
-    pid: int, *, stop: StopToken, client_random: bytes | Sequence[bytes], threads: int = 1
+    pid: int,
+    *,
+    stop: StopToken,
+    client_random: bytes | Sequence[bytes],
+    threads: int = 1,
+    resident_only: bool = False,
 ) -> SecretMap:
     """Scan Sober, logging large allocator arenas a missed lookup skipped."""
-    scan = scan_sober(pid, client_random=client_random, stop=stop, threads=threads)
+    scan = scan_sober(
+        pid,
+        client_random=client_random,
+        stop=stop,
+        threads=threads,
+        resident_only=resident_only,
+    )
     if (skipped := scan.skipped) is not None:
         names = ', '.join(
             f'{arena.name} {arena.size // (1024 * 1024)} MiB' for arena in skipped.arenas
@@ -118,6 +165,7 @@ class _Walk:
 
     client_randoms: tuple[bytes, ...]
     stop: StopToken
+    resident_only: bool
 
 
 class KeyProvider:
@@ -125,9 +173,24 @@ class KeyProvider:
 
     Lookups waiting at the same time share walks of the player's memory. Each
     walk looks for every client random still missing when it starts, and ends
-    once it has found them all. A client random takes part in at most
-    `MAX_WALKS` walks of memory, after which its lookups fail at once instead
+    once it has found them all. A client random takes part in at most the
+    policy's `max_walks` walks, after which its lookups fail at once instead
     of waiting out their timeout.
+
+    Parameters
+    ----------
+    keylog : Path | None, optional
+        An NSS key log to read instead of the player's memory.
+    linux_client_key : LinuxClientKey | None, optional
+        The Linux client whose player to scan.
+    sober_native_keylog : Path | None, optional
+        A key log Sober's own bootstrap writes, read before its memory.
+    policy : WalkPolicy | None, optional
+        How lookups walk, by default `KEYLOG_WALKS` with a key log and
+        `MEMORY_WALKS` without.
+    reader : Reader | None, optional
+        What reads the secrets, by default this platform's key log or memory
+        scan.
     """
 
     def __init__(
@@ -136,10 +199,14 @@ class KeyProvider:
         *,
         linux_client_key: LinuxClientKey | None = None,
         sober_native_keylog: Path | None = None,
+        policy: WalkPolicy | None = None,
+        reader: Reader | None = None,
     ) -> None:
         self.keylog = keylog
         self.linux_client_key = linux_client_key
         self.sober_native_keylog = sober_native_keylog
+        self.policy = policy or (KEYLOG_WALKS if keylog is not None else MEMORY_WALKS)
+        self._reader: Reader = reader or self._read
         self._keys: SecretMap = {}
         self._threads = scan_threads()
 
@@ -159,18 +226,8 @@ class KeyProvider:
         self._retry: asyncio.TimerHandle | None = None
         self._stop = StopToken()
 
-    @property
-    def _max_walks(self) -> int | None:
-        """Walks a client random may take part in, unlimited for a key log."""
-        return None if self.keylog is not None else MAX_WALKS
-
-    @property
-    def _retry_delay(self) -> float:
-        """Seconds before a client random's next walk."""
-        return KEYLOG_RETRY_DELAY if self.keylog is not None else RETRY_DELAY
-
     def _read(  # ruff: ignore[too-many-return-statements]
-        self, client_randoms: Sequence[bytes], stop: StopToken
+        self, client_randoms: Sequence[bytes], stop: StopToken, *, resident_only: bool = False
     ) -> SecretMap:
         if self.keylog is not None:
             return read_keylog(self.keylog)
@@ -185,13 +242,22 @@ class KeyProvider:
             if not macos_rosemary_gate.MACOS_ROSEMARY_AVAILABLE:
                 return {}
             return macos_rosemary_memory.scan_active(
-                client_random=client_randoms, stop=stop, threads=threads
+                client_random=client_randoms,
+                stop=stop,
+                threads=threads,
+                resident_only=resident_only,
             )
         if host_os.IS_WINDOWS:
             pid = find_windows_player_pid()
             if not pid:
                 return {}
-            return scan_windows(pid, client_random=client_randoms, stop=stop, threads=threads)
+            return scan_windows(
+                pid,
+                client_random=client_randoms,
+                stop=stop,
+                threads=threads,
+                resident_only=resident_only,
+            )
         if host_os.IS_LINUX:
             # Never read another client's secrets merely because its process
             # is running. The active Fleasion selection owns this proxy.
@@ -200,7 +266,11 @@ class KeyProvider:
                 player = find_android_community_process(client)
                 return (
                     scan_android(
-                        player.pid, client_random=client_randoms, stop=stop, threads=threads
+                        player.pid,
+                        client_random=client_randoms,
+                        stop=stop,
+                        threads=threads,
+                        resident_only=resident_only,
                     )
                     if player
                     else {}
@@ -209,7 +279,11 @@ class KeyProvider:
                 pid = find_sober_pid()
                 found = (
                     _scan_sober_logging_skips(
-                        pid, stop=stop, client_random=client_randoms, threads=threads
+                        pid,
+                        stop=stop,
+                        client_random=client_randoms,
+                        threads=threads,
+                        resident_only=resident_only,
                     )
                     if pid
                     else {}
@@ -219,22 +293,38 @@ class KeyProvider:
                 pid = find_rosemary_pid()
                 return (
                     _scan_rosemary_reporting_denial(
-                        pid, stop=stop, client_random=client_randoms, threads=threads
+                        pid,
+                        stop=stop,
+                        client_random=client_randoms,
+                        threads=threads,
+                        resident_only=resident_only,
                     )
                     if pid
                     else {}
                 )
             if pid := find_rosemary_pid():
                 return _scan_rosemary_reporting_denial(
-                    pid, stop=stop, client_random=client_randoms, threads=threads
+                    pid,
+                    stop=stop,
+                    client_random=client_randoms,
+                    threads=threads,
+                    resident_only=resident_only,
                 )
             if player := find_android_community_process():
                 return scan_android(
-                    player.pid, client_random=client_randoms, stop=stop, threads=threads
+                    player.pid,
+                    client_random=client_randoms,
+                    stop=stop,
+                    threads=threads,
+                    resident_only=resident_only,
                 )
             if pid := find_sober_pid():
                 return _scan_sober_logging_skips(
-                    pid, stop=stop, client_random=client_randoms, threads=threads
+                    pid,
+                    stop=stop,
+                    client_random=client_randoms,
+                    threads=threads,
+                    resident_only=resident_only,
                 )
             return {}
         msg = f'Live splice key recovery is not supported on {sys.platform}'
@@ -304,7 +394,7 @@ class KeyProvider:
 
     def _exhausted(self, client_random: bytes) -> bool:
         """Whether a client random has taken part in every walk it may."""
-        limit = self._max_walks
+        limit = self.policy.max_walks
         return limit is not None and self._walked.get(client_random, 0) >= limit
 
     def _missing(self) -> Iterator[bytes]:
@@ -317,10 +407,12 @@ class KeyProvider:
 
     def _dispatch(self) -> None:
         """Start walks for the client randoms due one, while a slot is free."""
-        while not self._stop.is_set() and len(self._walks) < SCAN_SLOTS:
+        policy = self.policy
+        while not self._stop.is_set() and len(self._walks) < policy.slots:
             now = time.monotonic()
             due: list[bytes] = []
             next_due: float | None = None
+            resident_only: bool | None = None
             for client_random in self._missing():
                 # A failed walk's lookups raise its error before any retry
                 if (
@@ -330,12 +422,20 @@ class KeyProvider:
                 ):
                     continue
                 ended = self._walk_ended.get(client_random)
-                ready_at = now if ended is None else ended + self._retry_delay
+                ready_at = now if ended is None else ended + policy.retry_delay
                 if ready_at > now:
                     next_due = ready_at if next_due is None else min(next_due, ready_at)
                     continue
+                # Walks reading only memory in RAM and walks reading
+                # everything never mix, so a retry pages in no more than
+                # its own lookups need
+                first_walks = self._walked.get(client_random, 0) < policy.resident_walks
+                if resident_only is None:
+                    resident_only = first_walks
+                elif first_walks != resident_only:
+                    continue
                 due.append(client_random)
-                if len(due) == MAX_WALK_TARGETS:
+                if len(due) == policy.max_targets:
                     break
             if not due:
                 if next_due is not None and self._retry is None:
@@ -343,7 +443,7 @@ class KeyProvider:
                         next_due - now, self._retry_due
                     )
                 return
-            walk = _Walk(tuple(due), StopToken())
+            walk = _Walk(tuple(due), StopToken(), resident_only=bool(resident_only))
             self._scanning.update(walk.client_randoms)
             self._walks[asyncio.create_task(self._walk(walk))] = walk
 
@@ -358,7 +458,11 @@ class KeyProvider:
         found: SecretMap = {}
         failed = False
         try:
-            found = await asyncio.to_thread(self._read, walk.client_randoms, walk.stop)
+            found = await asyncio.to_thread(
+                partial(self._reader, resident_only=walk.resident_only),
+                walk.client_randoms,
+                walk.stop,
+            )
         except (OSError, RuntimeError, ValueError) as exc:
             # Nothing awaits a walk: its lookups raise what it raised
             failed = True
@@ -396,7 +500,8 @@ class KeyProvider:
             f'elapsed_ms={int((ended - first) * 1000)} '
             f'queue_ms={int((started - first) * 1000)} '
             f'scan_ms={int((ended - started) * 1000)} '
-            f'threads={self._threads} targets={len(walk.client_randoms)} '
+            f'threads={self._threads} memory={"resident" if walk.resident_only else "all"} '
+            f'targets={len(walk.client_randoms)} '
             f'found={found_count}{outcome}',
         )
 

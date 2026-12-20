@@ -146,8 +146,9 @@ def test_rosemary_scanner_warns_only_on_permission_denial(
         client_random: bytes | None,
         stop: keyscan.StopToken | None,
         threads: int,
+        resident_only: bool,
     ) -> dict[bytes, Secrets]:
-        del client_random, stop, threads
+        del client_random, stop, threads, resident_only
         if denied:
             raise PermissionError('unreadable')
         return {}
