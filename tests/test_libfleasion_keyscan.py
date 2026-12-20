@@ -119,6 +119,41 @@ def test_stopped_scan_finds_nothing(scan: _Scan, planted: tuple[bytes, bytes]) -
     assert scan(os.getpid(), client_random=client_random, stop=stop) == {}
 
 
+@linux_only
+@pytest.mark.parametrize('threads', [1, 4])
+@pytest.mark.parametrize('scan', _SCANNERS)
+def test_one_scan_finds_several_client_randoms(scan: _Scan, threads: int) -> None:
+    connections = [_connection(os.urandom(32)) for _ in range(3)]
+    memory = mmap.mmap(-1, 4 << 20, flags=mmap.MAP_PRIVATE | mmap.MAP_ANONYMOUS)
+    try:
+        for index, (raw, _) in enumerate(connections):
+            offset = 0x1234 + index * (1 << 20)
+            memory[offset : offset + len(raw)] = raw
+        randoms = [raw[0x188 : 0x188 + 32] for raw, _ in connections]
+        found = scan(os.getpid(), client_random=randoms, threads=threads)
+        for random, (_, client_traffic) in zip(randoms, connections, strict=True):
+            assert found[random]['CLIENT_TRAFFIC_SECRET_0'] == client_traffic
+    finally:
+        memory.close()
+
+
+@pytest.mark.parametrize('scan', [*_SCANNERS, keyscan.scan_windows])
+def test_client_random_sequences_hold_bytes_and_are_never_empty(scan: _Scan) -> None:
+    with pytest.raises(ValueError, match='no client randoms'):
+        scan(os.getpid(), client_random=[])
+    with pytest.raises(ValueError, match='32 bytes'):
+        scan(os.getpid(), client_random=[b'\xab' * 32, b'\xab' * 31])
+    with pytest.raises(TypeError):
+        scan(os.getpid(), client_random=[b'\xab' * 32, 'ab' * 32])
+
+
+@pytest.mark.parametrize('scan', [*_SCANNERS, keyscan.scan_windows])
+def test_scans_take_at_least_one_thread(scan: _Scan) -> None:
+    with pytest.raises(ValueError):
+        scan(2**31 - 1, client_random=b'\xab' * 32, threads=0)
+    assert scan(2**31 - 1, client_random=b'\xab' * 32, threads=4) == {}
+
+
 @pytest.mark.parametrize('scan', [*_SCANNERS, keyscan.scan_windows])
 @pytest.mark.parametrize('client_random', [b'\xab' * 31, b'\xab' * 33])
 def test_client_randoms_must_be_32_bytes(scan: _Scan, client_random: bytes) -> None:

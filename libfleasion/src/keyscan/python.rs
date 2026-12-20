@@ -2,16 +2,17 @@
 //! and the `libfleasion.keyscan` module
 
 use std::collections::BTreeMap;
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
-use pyo3::exceptions::{PyKeyError, PyValueError};
+use pyo3::exceptions::{PyKeyError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
 use pyo3::types::{PyBytes, PyDict};
 
 use super::{
-    AndroidProcess, CLIENT_RANDOM_SIZE, Client, KeyLog, SecretMap, SkippedArena, SkippedMemory,
-    SoberScan, StopToken, Target, discovery,
+    AndroidProcess, CLIENT_RANDOM_SIZE, Client, KeyLog, Lookup, SecretMap, SkippedArena,
+    SkippedMemory, SoberScan, StopToken, Target, discovery,
 };
 use crate::python::enums::{EnumClass, PyEnum, py_enum};
 
@@ -227,51 +228,78 @@ impl AndroidProcess {
     }
 }
 
-/// The stop token a scan watches: the one given, or one never set
-fn token(stop: Option<&StopToken>) -> StopToken {
-    stop.cloned().unwrap_or_default()
+/// One scan from Python's arguments, stopped by the token given or by none
+fn lookup(
+    client_random: Option<&Bound<'_, PyAny>>,
+    stop: Option<&StopToken>,
+    threads: NonZeroUsize,
+) -> PyResult<Lookup> {
+    let stop = stop.cloned().unwrap_or_default();
+    return Ok(Lookup::new(target(client_random)?, &stop).with_threads(threads));
 }
 
-/// What a scan looks for: the connection with a client random, which must
-/// be 32 bytes, or every TLS 1.3 connection without one
-fn target(client_random: Option<&[u8]>) -> PyResult<Target> {
-    let Some(client_random) = client_random else {
-        return Ok(Target::AnyTls13);
-    };
-    let random: [u8; CLIENT_RANDOM_SIZE] = client_random.try_into().map_err(|_| {
+/// A client random from Python, which must be 32 bytes
+fn client_random(value: &Bound<'_, PyAny>) -> PyResult<[u8; CLIENT_RANDOM_SIZE]> {
+    let bytes = value
+        .cast::<PyBytes>()
+        .map_err(|_| PyTypeError::new_err("a client random is bytes"))?
+        .as_bytes();
+    return bytes.try_into().map_err(|_| {
         PyValueError::new_err(format!(
             "a client random is {CLIENT_RANDOM_SIZE} bytes, not {}",
-            client_random.len()
+            bytes.len()
         ))
-    })?;
-    return Ok(Target::ClientRandom(random));
+    });
 }
 
-/// Scan the Windows player with this PID, without the GIL
+/// What a scan looks for: the connection with a client random, those with
+/// each client random in a sequence, or every TLS 1.3 connection without one
+fn target(client_random: Option<&Bound<'_, PyAny>>) -> PyResult<Target> {
+    let Some(value) = client_random else {
+        return Ok(Target::AnyTls13);
+    };
+    if value.is_instance_of::<PyBytes>() {
+        return Ok(Target::client_random(self::client_random(value)?));
+    }
+    let mut randoms = Vec::new();
+    for item in value.try_iter()? {
+        randoms.push(self::client_random(&item?)?);
+    }
+    if randoms.is_empty() {
+        return Err(PyValueError::new_err("no client randoms to look for"));
+    }
+    return Ok(Target::client_randoms(randoms));
+}
+
+/// Scan the Windows player with this PID, without the GIL, reading with up
+/// to `threads` threads once the likeliest places missed
 #[pyfunction]
-#[pyo3(signature = (pid, *, client_random = None, stop = None))]
+#[pyo3(signature = (pid, *, client_random = None, stop = None, threads = NonZeroUsize::MIN))]
 fn scan_windows(
     py: Python<'_>,
     pid: u32,
-    client_random: Option<&[u8]>,
+    client_random: Option<&Bound<'_, PyAny>>,
     stop: Option<&StopToken>,
+    threads: NonZeroUsize,
 ) -> PyResult<SecretMap> {
-    let (target, stop) = (target(client_random)?, token(stop));
-    return Ok(py.detach(|| super::scan_windows(pid, &target, &stop)));
+    let lookup = lookup(client_random, stop, threads)?;
+    return Ok(py.detach(|| super::scan_windows(pid, &lookup)));
 }
 
-/// Scan the macOS player under Rosemary with this PID, without the GIL.
+/// Scan the macOS player under Rosemary with this PID, without the GIL,
+/// reading with up to `threads` threads once the likeliest places missed.
 /// Raises `PermissionError` when its memory may not be read
 #[pyfunction]
-#[pyo3(signature = (pid, *, client_random = None, stop = None))]
+#[pyo3(signature = (pid, *, client_random = None, stop = None, threads = NonZeroUsize::MIN))]
 fn scan_rosemary(
     py: Python<'_>,
     pid: u32,
-    client_random: Option<&[u8]>,
+    client_random: Option<&Bound<'_, PyAny>>,
     stop: Option<&StopToken>,
+    threads: NonZeroUsize,
 ) -> PyResult<SecretMap> {
-    let (target, stop) = (target(client_random)?, token(stop));
-    return Ok(py.detach(|| super::scan_rosemary(pid, &target, &stop))?);
+    let lookup = lookup(client_random, stop, threads)?;
+    return Ok(py.detach(|| super::scan_rosemary(pid, &lookup))?);
 }
 
 /// Check that the managed macOS Rosemary process allows external memory inspection
@@ -280,31 +308,35 @@ fn rosemary_memory_ready(py: Python<'_>, pid: u32) -> PyResult<bool> {
     return Ok(py.detach(|| super::rosemary_memory_ready(pid))?);
 }
 
-/// Scan a community Android player with this PID, without the GIL
+/// Scan a community Android player with this PID, without the GIL,
+/// reading with up to `threads` threads
 #[pyfunction]
-#[pyo3(signature = (pid, *, client_random = None, stop = None))]
+#[pyo3(signature = (pid, *, client_random = None, stop = None, threads = NonZeroUsize::MIN))]
 fn scan_android(
     py: Python<'_>,
     pid: u32,
-    client_random: Option<&[u8]>,
+    client_random: Option<&Bound<'_, PyAny>>,
     stop: Option<&StopToken>,
+    threads: NonZeroUsize,
 ) -> PyResult<SecretMap> {
-    let (target, stop) = (target(client_random)?, token(stop));
-    return Ok(py.detach(|| super::scan_android(pid, &target, &stop)));
+    let lookup = lookup(client_random, stop, threads)?;
+    return Ok(py.detach(|| super::scan_android(pid, &lookup)));
 }
 
-/// Scan the Sober player with this PID, without the GIL, giving the
+/// Scan the Sober player with this PID, without the GIL, reading with up
+/// to `threads` threads once the likeliest places missed, giving the
 /// secrets and any skipped memory to report
 #[pyfunction]
-#[pyo3(signature = (pid, *, client_random = None, stop = None))]
+#[pyo3(signature = (pid, *, client_random = None, stop = None, threads = NonZeroUsize::MIN))]
 fn scan_sober(
     py: Python<'_>,
     pid: u32,
-    client_random: Option<&[u8]>,
+    client_random: Option<&Bound<'_, PyAny>>,
     stop: Option<&StopToken>,
+    threads: NonZeroUsize,
 ) -> PyResult<SoberScan> {
-    let (target, stop) = (target(client_random)?, token(stop));
-    return Ok(py.detach(|| super::scan_sober(pid, &target, &stop)));
+    let lookup = lookup(client_random, stop, threads)?;
+    return Ok(py.detach(|| super::scan_sober(pid, &lookup)));
 }
 
 /// The PID of the macOS player under Rosemary, or `None`

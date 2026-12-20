@@ -1,9 +1,15 @@
 """Read-only recovery of TLS secrets from the memory of a running Roblox client, for the splice proxy.
 
-Each scan looks for the connection with `client_random`, its 32 bytes, or
-for every TLS 1.3 connection when it is `None`. Scans release the GIL, and
-remember where they last validated a connection in each process so the next
-lookup starts nearby.
+Each scan looks for the connection with `client_random`, its 32 bytes, for
+the connections with each client random in a sequence of them, or for every
+TLS 1.3 connection when it is `None`. A scan for several ends once it has
+found them all, so one walk of memory serves several lookups. Scans release
+the GIL, and remember where they last validated a connection in each process
+so the next lookup starts nearby.
+
+Every scan walks memory the same way: first, one at a time, the small places
+earlier connections were found, then every other piece of memory, which up
+to `threads` threads share, likeliest first.
 
 A scan returns a dict from each connection's client random to its `Secrets`:
 the five TLS 1.3 secrets, such as ``CLIENT_TRAFFIC_SECRET_0``, or a TLS 1.2
@@ -41,6 +47,7 @@ __all__ = [
 ]
 
 type _SecretMap = dict[bytes, Secrets]
+type _ClientRandoms = bytes | Sequence[bytes]
 
 class Client(Enum):
     """A community Android player for Linux.
@@ -157,7 +164,11 @@ class AndroidProcess:
     def __eq__(self, other: object, /) -> bool: ...
 
 def scan_windows(
-    pid: int, *, client_random: bytes | None = None, stop: StopToken | None = None
+    pid: int,
+    *,
+    client_random: _ClientRandoms | None = None,
+    stop: StopToken | None = None,
+    threads: int = 1,
 ) -> _SecretMap:
     """Scan the Windows player.
 
@@ -166,9 +177,12 @@ def scan_windows(
     pid
         The player's process ID.
     client_random
-        The connection to look for, or `None` for every TLS 1.3 connection.
+        The connection to look for, a sequence of them, or `None` for every
+        TLS 1.3 connection.
     stop
         Stops the scan when set.
+    threads
+        The most threads to read with, at least 1.
 
     Returns
     -------
@@ -178,12 +192,19 @@ def scan_windows(
 
     Raises
     ------
+    TypeError
+        If a client random is not bytes.
     ValueError
-        If `client_random` is not 32 bytes.
+        If a client random is not 32 bytes, the sequence is empty, or
+        `threads` is 0.
     """
 
 def scan_rosemary(
-    pid: int, *, client_random: bytes | None = None, stop: StopToken | None = None
+    pid: int,
+    *,
+    client_random: _ClientRandoms | None = None,
+    stop: StopToken | None = None,
+    threads: int = 1,
 ) -> _SecretMap:
     """Scan the macOS player under Rosemary on Linux or macOS.
 
@@ -192,9 +213,12 @@ def scan_rosemary(
     pid
         The player's process ID.
     client_random
-        The connection to look for, or `None` for every TLS 1.3 connection.
+        The connection to look for, a sequence of them, or `None` for every
+        TLS 1.3 connection.
     stop
         Stops the scan when set.
+    threads
+        The most threads to read with, at least 1.
 
     Returns
     -------
@@ -205,8 +229,11 @@ def scan_rosemary(
     ------
     PermissionError
         If the process's memory cannot be inspected under Yama or macOS Mach permissions.
+    TypeError
+        If a client random is not bytes.
     ValueError
-        If `client_random` is not 32 bytes.
+        If a client random is not 32 bytes, the sequence is empty, or
+        `threads` is 0.
     """
 
 def rosemary_memory_ready(pid: int) -> bool:
@@ -229,7 +256,11 @@ def rosemary_memory_ready(pid: int) -> bool:
     """
 
 def scan_android(
-    pid: int, *, client_random: bytes | None = None, stop: StopToken | None = None
+    pid: int,
+    *,
+    client_random: _ClientRandoms | None = None,
+    stop: StopToken | None = None,
+    threads: int = 1,
 ) -> _SecretMap:
     """Scan a community Android player: Cordial, Nightcap or Mocktail.
 
@@ -238,9 +269,12 @@ def scan_android(
     pid
         The player's process ID.
     client_random
-        The connection to look for, or `None` for every TLS 1.3 connection.
+        The connection to look for, a sequence of them, or `None` for every
+        TLS 1.3 connection.
     stop
         Stops the scan when set.
+    threads
+        The most threads to read with, at least 1.
 
     Returns
     -------
@@ -249,12 +283,19 @@ def scan_android(
 
     Raises
     ------
+    TypeError
+        If a client random is not bytes.
     ValueError
-        If `client_random` is not 32 bytes.
+        If a client random is not 32 bytes, the sequence is empty, or
+        `threads` is 0.
     """
 
 def scan_sober(
-    pid: int, *, client_random: bytes | None = None, stop: StopToken | None = None
+    pid: int,
+    *,
+    client_random: _ClientRandoms | None = None,
+    stop: StopToken | None = None,
+    threads: int = 1,
 ) -> SoberScan:
     """Scan the Android player under Sober.
 
@@ -263,9 +304,12 @@ def scan_sober(
     pid
         The player's process ID.
     client_random
-        The connection to look for, or `None` for every TLS 1.3 connection.
+        The connection to look for, a sequence of them, or `None` for every
+        TLS 1.3 connection.
     stop
         Stops the scan when set.
+    threads
+        The most threads to read with, at least 1.
 
     Returns
     -------
@@ -275,8 +319,11 @@ def scan_sober(
 
     Raises
     ------
+    TypeError
+        If a client random is not bytes.
     ValueError
-        If `client_random` is not 32 bytes.
+        If a client random is not 32 bytes, the sequence is empty, or
+        `threads` is 0.
     """
 
 def find_windows_player_pid() -> int | None:

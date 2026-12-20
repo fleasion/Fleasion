@@ -4,8 +4,14 @@
 //! Roblox links OpenSSL 3.5. Each client's `SSL_CONNECTION` holds the TLS 1.3
 //! secrets in a known layout, which [`openssl`] validates by rederiving them
 //! from the handshake secret, or a pointer to the TLS 1.2 session and its
-//! master secret. A scan looks for the connection's client random, or for
-//! any TLS 1.3 connection, through a [`Memory`] reader, and only ever reads.
+//! master secret. A scan looks for connections by their client randoms, or
+//! for any TLS 1.3 connection, through a [`Memory`] reader, and only ever
+//! reads. A scan for several client randoms ends once it has found them all,
+//! so one walk of memory serves several lookups.
+//!
+//! Every scanner walks memory the same way: first, one at a time, the small
+//! places earlier connections were found, then every other piece of memory,
+//! which the [`Lookup`]'s threads share in order of likelihood.
 //!
 //! Each client has its own scanner, as their processes lay out memory
 //! differently:
@@ -40,6 +46,7 @@ mod scanners;
 mod tests;
 
 use std::collections::BTreeMap;
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -113,32 +120,61 @@ impl ModuleBounds {
 }
 
 /// What a scan looks for
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
     /// Every TLS 1.3 connection, found by its version field
     AnyTls13,
-    /// The connection with this client random, of either TLS version
-    ClientRandom([u8; CLIENT_RANDOM_SIZE]),
+    /// The connections with these client randoms, of either TLS version.
+    /// A scan ends once it has found every one, so one walk of memory can
+    /// serve several lookups
+    ClientRandoms(Vec<[u8; CLIENT_RANDOM_SIZE]>),
 }
 
 impl From<Option<[u8; CLIENT_RANDOM_SIZE]>> for Target {
     /// The connection with a client random, or every TLS 1.3 connection
     /// without one
     fn from(client_random: Option<[u8; CLIENT_RANDOM_SIZE]>) -> Self {
-        return client_random.map_or(Self::AnyTls13, Self::ClientRandom);
+        return client_random.map_or(Self::AnyTls13, Self::client_random);
     }
 }
 
 impl Target {
-    pub const fn is_targeted(&self) -> bool {
-        matches!(self, Self::ClientRandom(_))
+    /// The connection with this client random
+    pub fn client_random(client_random: [u8; CLIENT_RANDOM_SIZE]) -> Self {
+        Self::ClientRandoms(vec![client_random])
     }
 
-    /// The bytes a scan searches for
-    fn needle(&self) -> &[u8] {
+    /// The connections with these client randoms, each kept once, in the
+    /// order given
+    pub fn client_randoms(
+        client_randoms: impl IntoIterator<Item = [u8; CLIENT_RANDOM_SIZE]>,
+    ) -> Self {
+        let mut unique: Vec<[u8; CLIENT_RANDOM_SIZE]> = Vec::new();
+        for client_random in client_randoms {
+            if !unique.contains(&client_random) {
+                unique.push(client_random);
+            }
+        }
+        return Self::ClientRandoms(unique);
+    }
+
+    pub const fn is_targeted(&self) -> bool {
+        matches!(self, Self::ClientRandoms(_))
+    }
+
+    /// The byte strings a scan searches for, all of [`Self::needle_len`]
+    fn needles(&self) -> Vec<&[u8]> {
         match self {
-            Self::AnyTls13 => &TLS13_VERSION_NEEDLE,
-            Self::ClientRandom(random) => random,
+            Self::AnyTls13 => vec![&TLS13_VERSION_NEEDLE],
+            Self::ClientRandoms(randoms) => randoms.iter().map(<[u8; 32]>::as_slice).collect(),
+        }
+    }
+
+    /// The length of every needle
+    const fn needle_len(&self) -> usize {
+        match self {
+            Self::AnyTls13 => TLS13_VERSION_NEEDLE.len(),
+            Self::ClientRandoms(_) => CLIENT_RANDOM_SIZE,
         }
     }
 
@@ -146,13 +182,47 @@ impl Target {
     fn field_offset(&self, layout: &openssl::ConnectionLayout) -> u64 {
         let offset = match self {
             Self::AnyTls13 => openssl::VERSION_OFFSET,
-            Self::ClientRandom(_) => layout.client_random,
+            Self::ClientRandoms(_) => layout.client_random,
         };
         return offset as u64;
     }
 
-    fn is_match(&self, client_random: &[u8; CLIENT_RANDOM_SIZE]) -> bool {
-        matches!(self, Self::ClientRandom(random) if random == client_random)
+    /// Whether `found` holds every connection the scan looks for. Never so
+    /// for a scan of every TLS 1.3 connection
+    fn is_complete(&self, found: &SecretMap) -> bool {
+        match self {
+            Self::AnyTls13 => false,
+            Self::ClientRandoms(randoms) => {
+                randoms.iter().all(|random| found.get(random).is_some())
+            }
+        }
+    }
+}
+
+/// One scan: what it looks for, the token that stops it, and how many
+/// threads may read for it
+#[derive(Clone, Debug)]
+pub struct Lookup {
+    pub target: Target,
+    pub stop: StopToken,
+    /// The most threads reading memory once the likeliest places missed
+    pub threads: NonZeroUsize,
+}
+
+impl Lookup {
+    /// A scan for `target` on one thread, stopped by `stop`
+    pub fn new(target: Target, stop: &StopToken) -> Self {
+        Self {
+            target,
+            stop: stop.clone(),
+            threads: NonZeroUsize::MIN,
+        }
+    }
+
+    /// The same scan, read by up to `threads` threads
+    #[must_use]
+    pub fn with_threads(self, threads: NonZeroUsize) -> Self {
+        Self { threads, ..self }
     }
 }
 
@@ -248,34 +318,4 @@ impl SecretMap {
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
-}
-
-/// How a scan of one region ended
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Outcome {
-    /// Searched to the end without finding the target
-    Exhausted,
-    /// Found the target connection
-    Matched,
-    /// Stopped by its [`StopToken`]
-    Stopped,
-}
-
-impl Outcome {
-    const fn is_done(self) -> bool {
-        !matches!(self, Self::Exhausted)
-    }
-}
-
-/// Every position of `needle` in `haystack`, including overlapping ones
-fn positions<'a>(
-    finder: &'a memchr::memmem::Finder<'a>,
-    haystack: &'a [u8],
-) -> impl Iterator<Item = usize> + 'a {
-    let mut from = 0;
-    return std::iter::from_fn(move || {
-        let position = from + finder.find(haystack.get(from..)?)?;
-        from = position + 1;
-        return Some(position);
-    });
 }

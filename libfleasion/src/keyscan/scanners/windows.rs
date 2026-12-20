@@ -1,10 +1,10 @@
 //! The Windows player: private committed memory, read in chunks, starting
 //! where earlier connections were validated
 
-use super::Scan;
+use super::{Piece, Search};
 use crate::keyscan::hints::HintStore;
 use crate::keyscan::openssl::{WINDOWS_LAYOUT, validate_windows_candidate};
-use crate::keyscan::{Memory, ModuleBounds, Region, SecretMap, StopToken, Target, positions};
+use crate::keyscan::{Lookup, Memory, ModuleBounds, Region, SecretMap};
 
 const CHUNK_SIZE: u64 = 4 * 1024 * 1024;
 const NEARBY_SIZE: u64 = 256 * 1024;
@@ -13,9 +13,10 @@ const MAX_HINTS: usize = 8;
 
 /// Scans the Windows player for OpenSSL connections
 ///
-/// It remembers which chunks held validated connections and scans those
-/// first, and for a targeted lookup first searches a small window around
-/// each earlier connection. A miss always falls back to every region.
+/// A targeted lookup first searches a small window around each earlier
+/// connection, then the chunks that held connections, one at a time. Then
+/// the lookup's threads share every other chunk, regions that held
+/// connections first. A miss always reads every region.
 #[derive(Debug)]
 pub struct WindowsScanner {
     chunk_size: u64,
@@ -48,77 +49,95 @@ impl WindowsScanner {
     /// player executable at `module`
     pub fn scan(
         &self,
-        memory: &dyn Memory,
+        memory: &(dyn Memory + Sync),
         pid: u32,
         regions: &[Region],
         module: ModuleBounds,
-        target: &Target,
-        stop: &StopToken,
+        lookup: &Lookup,
     ) -> SecretMap {
-        let mut scan = Scan::new(memory, target, target.field_offset(&WINDOWS_LAYOUT), stop);
-        let chunk_length = self.chunk_size + scan.overlap();
-
-        // Check every needle in a chunk read from `start`, for connections
-        // that begin at or after `floor`. True once the target is found or
-        // the scan is stopped
-        let visit = |scan: &mut Scan<'_>, start: u64, floor: u64, region: Region, length: u64| {
-            if scan.stop.is_set() {
-                return true;
-            }
-            let read = scan.read_chunk(start, length);
-            let Scan {
-                memory,
-                target,
-                finder,
-                field_offset,
-                found,
-                buffer,
-                ..
-            } = scan;
-            for position in positions(finder, &buffer[..read]) {
-                let Some(address) = (start + position as u64).checked_sub(*field_offset) else {
-                    continue;
-                };
-                if address < floor {
-                    continue;
-                }
-                let Some(connection) = validate_windows_candidate(*memory, address, module) else {
-                    continue;
-                };
-                let chunk = (address - region.start) / self.chunk_size * self.chunk_size;
-                self.connections.remember(pid, (region, address));
-                self.chunks.remember(pid, (region, chunk));
-                let matched = target.is_match(&connection.client_random);
-                found.insert(connection);
-                if matched {
-                    return true;
-                }
-            }
-            return false;
+        let search = Search::new(memory, lookup, &WINDOWS_LAYOUT);
+        let visit = |search: &Search<'_>, buffer: &mut Vec<u8>, piece: Piece| {
+            self.visit(search, buffer, piece, pid, module);
         };
 
-        if target.is_targeted() {
-            for (window, region) in self.nearby_windows(pid, regions) {
-                if visit(&mut scan, window.start, window.start, region, window.size) {
-                    return scan.found;
-                }
+        // Small windows around earlier connections, then the chunks that
+        // held them, since one usually holds the target
+        if lookup.target.is_targeted() {
+            let windows = self.nearby_windows(pid, regions);
+            if search.in_order(
+                windows
+                    .into_iter()
+                    .map(|(window, region)| Piece::whole(window, region)),
+                &visit,
+            ) {
+                return search.into_found();
             }
         }
-        for region in self.prioritize_regions(pid, regions) {
-            for offset in self.prioritize_chunks(pid, region) {
-                let length = chunk_length.min(region.size - offset);
-                if visit(
-                    &mut scan,
-                    region.start + offset,
-                    region.start,
-                    region,
-                    length,
-                ) {
-                    return scan.found;
-                }
+        let (hinted, rest) = self.pieces(pid, regions);
+        if !search.in_order(hinted, &visit) {
+            search.shared(&rest, &visit);
+        }
+        return search.into_found();
+    }
+
+    /// Read one piece and check every candidate in it, remembering where
+    /// each valid connection was
+    fn visit(
+        &self,
+        search: &Search<'_>,
+        buffer: &mut Vec<u8>,
+        piece: Piece,
+        pid: u32,
+        module: ModuleBounds,
+    ) {
+        let start = piece.window.start;
+        let read = search.read(
+            buffer,
+            start,
+            piece.read_length(start, piece.window.size, search.overlap()),
+        );
+        for position in search.needles.positions(&buffer[..read]) {
+            let Some(address) = (start + position as u64).checked_sub(search.field_offset) else {
+                continue;
+            };
+            if address < piece.span.start {
+                continue;
+            }
+            let Some(connection) = validate_windows_candidate(search.memory, address, module)
+            else {
+                continue;
+            };
+            let region = piece.region;
+            let chunk = (address - region.start) / self.chunk_size * self.chunk_size;
+            self.connections.remember(pid, (region, address));
+            self.chunks.remember(pid, (region, chunk));
+            if search.keep(connection) {
+                return;
             }
         }
-        return scan.found;
+    }
+
+    /// The chunks that held connections, newest first, then every other
+    /// chunk, starting with the regions that held connections
+    fn pieces(&self, pid: u32, regions: &[Region]) -> (Vec<Piece>, Vec<Piece>) {
+        let mut hinted: Vec<Piece> = Vec::new();
+        for (region, offset) in self.chunks.get(pid) {
+            let piece = Piece::at(region, region, offset, self.chunk_size);
+            if regions.contains(&region)
+                && offset < region.size
+                && offset % self.chunk_size == 0
+                && !hinted.contains(&piece)
+            {
+                hinted.push(piece);
+            }
+        }
+        let rest = self
+            .prioritize_regions(pid, regions)
+            .into_iter()
+            .flat_map(|region| Piece::split(region, region, self.chunk_size))
+            .filter(|piece| !hinted.contains(piece))
+            .collect();
+        return (hinted, rest);
     }
 
     /// Regions that held connections first, then the rest in order
@@ -131,28 +150,6 @@ impl WindowsScanner {
         }
         let hinted = ordered.clone();
         ordered.extend(regions.iter().filter(|region| !hinted.contains(region)));
-        return ordered;
-    }
-
-    /// Chunk offsets in `region` that held connections first, then the rest
-    fn prioritize_chunks(&self, pid: u32, region: Region) -> Vec<u64> {
-        let mut ordered = Vec::new();
-        for (hinted, offset) in self.chunks.get(pid) {
-            if hinted == region
-                && offset < region.size
-                && offset % self.chunk_size == 0
-                && !ordered.contains(&offset)
-            {
-                ordered.push(offset);
-            }
-        }
-        let hinted = ordered.clone();
-        let chunk_size = usize::try_from(self.chunk_size).unwrap_or(usize::MAX);
-        ordered.extend(
-            (0..region.size)
-                .step_by(chunk_size)
-                .filter(|offset| !hinted.contains(offset)),
-        );
         return ordered;
     }
 

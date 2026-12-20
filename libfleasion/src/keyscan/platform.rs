@@ -5,8 +5,7 @@ use std::io;
 
 use super::discovery::{AndroidProcess, Client};
 use super::{
-    AndroidScanner, RosemaryScanner, SecretMap, SoberScan, SoberScanner, StopToken, Target,
-    WindowsScanner,
+    AndroidScanner, Lookup, RosemaryScanner, SecretMap, SoberScan, SoberScanner, WindowsScanner,
 };
 
 static WINDOWS: WindowsScanner = WindowsScanner::new(4 * 1024 * 1024, 256 * 1024);
@@ -16,7 +15,7 @@ static SOBER: SoberScanner = SoberScanner::new(1024 * 1024, 512 * 1024, 4096);
 
 /// Scan the Windows player with this PID. Empty off Windows, or when the
 /// process cannot be opened
-pub fn scan_windows(pid: u32, target: &Target, stop: &StopToken) -> SecretMap {
+pub fn scan_windows(pid: u32, lookup: &Lookup) -> SecretMap {
     #[cfg(windows)]
     {
         let Some(process) = win32::Process::open(pid) else {
@@ -25,18 +24,11 @@ pub fn scan_windows(pid: u32, target: &Target, stop: &StopToken) -> SecretMap {
         let Some(module) = process.main_module() else {
             return SecretMap::default();
         };
-        return WINDOWS.scan(
-            &process,
-            pid,
-            &process.private_regions(),
-            module,
-            target,
-            stop,
-        );
+        return WINDOWS.scan(&process, pid, &process.private_regions(), module, lookup);
     }
     #[cfg(not(windows))]
     {
-        let _ = (&WINDOWS, pid, target, stop);
+        let _ = (&WINDOWS, pid, lookup);
         return SecretMap::default();
     }
 }
@@ -97,7 +89,7 @@ pub fn find_android_community_process(client: Option<Client>) -> Option<AndroidP
 /// Scan the macOS player under Rosemary with this PID. Fails only when its
 /// memory may not be read, as under Yama's ptrace restrictions; other
 /// failures give an empty map
-pub fn scan_rosemary(pid: u32, target: &Target, stop: &StopToken) -> io::Result<SecretMap> {
+pub fn scan_rosemary(pid: u32, lookup: &Lookup) -> io::Result<SecretMap> {
     #[cfg(target_os = "linux")]
     {
         use super::{ProcMemory, procfs};
@@ -110,7 +102,7 @@ pub fn scan_rosemary(pid: u32, target: &Target, stop: &StopToken) -> io::Result<
         };
         let regions = procfs::rosemary_regions(&maps);
         let module = procfs::rosemary_module(&maps);
-        return Ok(ROSEMARY.scan(&memory, pid, &regions, module, target, stop));
+        return Ok(ROSEMARY.scan(&memory, pid, &regions, module, lookup));
     }
     #[cfg(target_os = "macos")]
     {
@@ -118,11 +110,11 @@ pub fn scan_rosemary(pid: u32, target: &Target, stop: &StopToken) -> io::Result<
 
         let process = DarwinProcess::open(pid)?;
         let regions = process.private_regions()?;
-        return Ok(ROSEMARY.scan(&process, pid, &regions, None, target, stop));
+        return Ok(ROSEMARY.scan(&process, pid, &regions, None, lookup));
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
-        let _ = (&ROSEMARY, pid, target, stop);
+        let _ = (&ROSEMARY, pid, lookup);
         return Ok(SecretMap::default());
     }
 }
@@ -143,7 +135,7 @@ pub fn rosemary_memory_ready(pid: u32) -> io::Result<bool> {
 
 /// Scan a community Android player with this PID. Empty off Linux, or
 /// when its memory cannot be read
-pub fn scan_android(pid: u32, target: &Target, stop: &StopToken) -> SecretMap {
+pub fn scan_android(pid: u32, lookup: &Lookup) -> SecretMap {
     #[cfg(target_os = "linux")]
     {
         use super::{ProcMemory, procfs};
@@ -153,17 +145,11 @@ pub fn scan_android(pid: u32, target: &Target, stop: &StopToken) -> SecretMap {
             return SecretMap::default();
         };
         let regions = procfs::android_regions(&maps);
-        return ANDROID.scan(
-            &memory,
-            &regions,
-            procfs::android_module(&maps),
-            target,
-            stop,
-        );
+        return ANDROID.scan(&memory, &regions, procfs::android_module(&maps), lookup);
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (&ANDROID, pid, target, stop);
+        let _ = (&ANDROID, pid, lookup);
         return SecretMap::default();
     }
 }
@@ -171,7 +157,7 @@ pub fn scan_android(pid: u32, target: &Target, stop: &StopToken) -> SecretMap {
 /// Scan the Sober player with this PID, falling back to
 /// `process_vm_readv` where `/proc/<pid>/mem` cannot be read. Empty off
 /// Linux
-pub fn scan_sober(pid: u32, target: &Target, stop: &StopToken) -> SoberScan {
+pub fn scan_sober(pid: u32, lookup: &Lookup) -> SoberScan {
     #[cfg(target_os = "linux")]
     {
         use super::{ProcMemory, procfs};
@@ -179,11 +165,11 @@ pub fn scan_sober(pid: u32, target: &Target, stop: &StopToken) -> SoberScan {
         let Ok(memory) = ProcMemory::open(pid, true) else {
             return SoberScan::default();
         };
-        return SOBER.scan(&memory, &procfs::ProcDir::for_pid(pid), pid, target, stop);
+        return SOBER.scan(&memory, &procfs::ProcDir::for_pid(pid), pid, lookup);
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (&SOBER, pid, target, stop);
+        let _ = (&SOBER, pid, lookup);
         return SoberScan::default();
     }
 }
@@ -231,6 +217,12 @@ mod win32 {
     pub struct Process {
         handle: HANDLE,
     }
+
+    // SAFETY: a process handle is a kernel object any thread may use, and
+    // Process only reads through it, so threads can share one
+    unsafe impl Send for Process {}
+    // SAFETY: as above
+    unsafe impl Sync for Process {}
 
     impl Process {
         pub fn open(pid: u32) -> Option<Self> {

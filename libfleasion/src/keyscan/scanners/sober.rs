@@ -7,12 +7,16 @@ use std::sync::{Mutex, PoisonError};
 #[cfg(feature = "python")]
 use pyo3::prelude::*;
 
-use super::Scan;
+use super::{Piece, Search};
 use crate::keyscan::hints::HintStore;
 use crate::keyscan::openssl::LP64_LAYOUT;
-use crate::keyscan::{Memory, ModuleBounds, Outcome, Region, SecretMap, StopToken, Target};
+use crate::keyscan::{Lookup, Memory, ModuleBounds, Region, SecretMap};
 
 const CHUNK_SIZE: u64 = 1024 * 1024;
+
+/// Chunks in each piece the lookup's threads share, so the page probes
+/// that skip a hole stay within one thread
+const PIECE_CHUNKS: u64 = 8;
 const NEARBY_SIZE: u64 = 512 * 1024;
 const PAGE_SIZE: u64 = 4096;
 const MAX_HINTED_PROCESSES: usize = 8;
@@ -109,9 +113,9 @@ type Generation = (u32, u64);
 /// Scans the Sober Android player for OpenSSL connections
 ///
 /// A targeted lookup first searches windows around connections validated
-/// earlier in the same process generation, which needs no `/proc` reads.
-/// Then it scans each heap's resident-sized prefix, and finally whole heaps
-/// within a budget.
+/// earlier in the same process generation, one at a time, which needs no
+/// `/proc` reads. Then the lookup's threads share each heap's resident-sized
+/// prefix, and finally the rest of every heap.
 #[derive(Debug)]
 pub struct SoberScanner {
     chunk_size: u64,
@@ -140,59 +144,64 @@ impl SoberScanner {
 
     pub fn scan(
         &self,
-        memory: &dyn Memory,
+        memory: &(dyn Memory + Sync),
         process: &dyn SoberProcess,
         pid: u32,
-        target: &Target,
-        stop: &StopToken,
+        lookup: &Lookup,
     ) -> SoberScan {
-        let mut scan = Scan::new(memory, target, target.field_offset(&LP64_LAYOUT), stop);
+        let search = Search::new(memory, lookup, &LP64_LAYOUT);
         let generation = process.start_ticks().map(|ticks| (pid, ticks));
+        let targeted = lookup.target.is_targeted();
 
-        // Search a window of `region`, remembering each valid connection
-        let search =
-            |scan: &mut Scan<'_>, window: Region, region: Region, module: Option<ModuleBounds>| {
-                self.scan_region(scan, window, module, |address| {
+        // Search a piece with the module bounds it was found with,
+        // remembering each valid connection
+        let search_with = |module: Option<ModuleBounds>| {
+            move |search: &Search<'_>, buffer: &mut Vec<u8>, piece: Piece| {
+                self.scan_piece(search, buffer, piece, module, &|address| {
                     if let Some(generation) = generation
-                        && region.contains(address)
+                        && piece.region.contains(address)
                     {
                         self.validated.remember(
                             generation,
                             ValidatedLocation {
-                                region,
+                                region: piece.region,
                                 address,
                                 module,
                             },
                         );
                     }
-                })
-            };
+                });
+            }
+        };
 
-        if target.is_targeted()
-            && let Some(generation) = generation
-        {
+        if targeted && let Some(generation) = generation {
             for (window, hint) in self.nearby_windows(generation) {
-                if search(&mut scan, window, hint.region, hint.module).is_done() {
-                    return SoberScan::found(scan.found);
+                if search.in_order(
+                    [Piece::whole(window, hint.region)],
+                    &search_with(hint.module),
+                ) {
+                    return SoberScan::found(search.into_found());
                 }
             }
         }
 
         let module = process.module_bounds();
+        let visit = search_with(module);
+        let piece_size = self.chunk_size * PIECE_CHUNKS;
         let regions = process.regions();
         let mut scanned_regions = regions.len();
         let mut scanned_bytes: u64 = regions.iter().map(|region| region.size).sum();
-        for &region in &regions {
-            if search(&mut scan, region, region, module).is_done() {
-                return SoberScan::found(scan.found);
-            }
-        }
-        if !target.is_targeted() || stop.is_set() {
-            return SoberScan::found(scan.found);
+        let pieces: Vec<Piece> = regions
+            .iter()
+            .flat_map(|&region| Piece::split(region, region, piece_size))
+            .collect();
+        if search.shared(&pieces, &visit) || !targeted {
+            return SoberScan::found(search.into_found());
         }
 
         // Resume each heap where its fast prefix ended, overlapping enough
         // to catch a client random across the boundary
+        let mut tails: Vec<Piece> = Vec::new();
         for region in process.fallback_regions() {
             let fast = regions.iter().find(|fast| fast.start == region.start);
             let scanned = fast.map_or(0, |fast| fast.size.min(region.size));
@@ -205,12 +214,13 @@ impl SoberScanner {
             }
             scanned_bytes += region.size - resume;
             let tail = Region::new(region.start + resume, region.size - resume);
-            if search(&mut scan, tail, region, module).is_done() {
-                return SoberScan::found(scan.found);
-            }
+            tails.extend(Piece::split(tail, region, piece_size));
+        }
+        if search.shared(&tails, &visit) {
+            return SoberScan::found(search.into_found());
         }
 
-        let skipped = if stop.is_set() {
+        let skipped = if search.is_stopped() {
             None
         } else {
             generation.and_then(|generation| {
@@ -218,34 +228,37 @@ impl SoberScanner {
             })
         };
         return SoberScan {
-            secrets: scan.found,
+            secrets: search.into_found(),
             skipped,
         };
     }
 
-    /// Search one window, probing past unreadable pages and revisiting the
+    /// Search one piece, probing past unreadable pages and revisiting the
     /// overlap after a short read
-    fn scan_region(
+    fn scan_piece(
         &self,
-        scan: &mut Scan<'_>,
-        window: Region,
+        search: &Search<'_>,
+        buffer: &mut Vec<u8>,
+        piece: Piece,
         module: Option<ModuleBounds>,
-        mut on_valid: impl FnMut(u64),
-    ) -> Outcome {
+        on_valid: &impl Fn(u64),
+    ) {
+        let window = piece.window;
         let mut offset = 0;
         let mut page_probes = 0;
-        while offset < window.size {
-            if scan.stop.is_set() {
-                return Outcome::Stopped;
-            }
+        while offset < window.size && !search.is_done() {
             let address = window.start + offset;
-            let length = (self.chunk_size + scan.overlap()).min(window.size - offset);
-            let read = scan.read_chunk(address, length);
+            let length = piece.read_length(
+                address,
+                self.chunk_size.min(window.size - offset),
+                search.overlap(),
+            );
+            let read = search.read(buffer, address, length);
 
             if read == 0 {
                 // A small mapping may start with an unreadable page right
                 // before live allocations, so step one page at a time
-                if window.size <= SMALL_MAPPING_MAX || page_probes < LARGE_MAPPING_PAGE_PROBES {
+                if piece.span.size <= SMALL_MAPPING_MAX || page_probes < LARGE_MAPPING_PAGE_PROBES {
                     page_probes += 1;
                     offset = (address / self.page_size + 1) * self.page_size - window.start;
                 } else {
@@ -256,9 +269,7 @@ impl SoberScanner {
             }
             page_probes = 0;
 
-            if scan.check_lp64_chunk(address, read, module, &mut on_valid) == Outcome::Matched {
-                return Outcome::Matched;
-            }
+            search.check_lp64(&buffer[..read], address, module, on_valid);
 
             // A short read reached a hole before the chunk's end
             offset += if (read as u64) < length {
@@ -267,7 +278,6 @@ impl SoberScanner {
                 (read as u64).min(self.chunk_size)
             };
         }
-        return Outcome::Exhausted;
     }
 
     /// Windows around connections validated in this generation

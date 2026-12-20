@@ -2,7 +2,10 @@
 //! process memory
 
 use std::cell::RefCell;
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use super::discovery;
 use super::openssl::{
@@ -11,9 +14,9 @@ use super::openssl::{
 };
 use super::procfs::{self, MapsEntry};
 use super::{
-    AndroidProcess, AndroidScanner, Client, KeyLog, Memory, ModuleBounds, Region, RosemaryScanner,
-    SecretMap, Secrets, SkippedArena, SoberProcess, SoberScanner, StopToken, Target,
-    WindowsScanner,
+    AndroidProcess, AndroidScanner, Client, KeyLog, Lookup, Memory, ModuleBounds, Region,
+    RosemaryScanner, SecretMap, Secrets, SkippedArena, SoberProcess, SoberScanner, StopToken,
+    Target, WindowsScanner,
 };
 use crate::tls::{HashAlgorithm, expand_label};
 
@@ -103,8 +106,8 @@ fn tls12_connection(
 /// Fake process memory made of separate regions, recording each read
 #[derive(Default)]
 struct FakeMemory {
-    regions: RefCell<Vec<(u64, Vec<u8>)>>,
-    reads: RefCell<Vec<(u64, usize)>>,
+    regions: Mutex<Vec<(u64, Vec<u8>)>>,
+    reads: Mutex<Vec<(u64, usize)>>,
 }
 
 impl FakeMemory {
@@ -118,18 +121,20 @@ impl FakeMemory {
 
     fn add_region(&self, start: u64, size: u64) {
         self.regions
-            .borrow_mut()
+            .lock()
+            .expect("fake memory lock")
             .push((start, vec![0; size as usize]));
     }
 
     fn remove_region(&self, start: u64) {
         self.regions
-            .borrow_mut()
+            .lock()
+            .expect("fake memory lock")
             .retain(|(region, _)| *region != start);
     }
 
     fn clear_region(&self, start: u64) {
-        for (region, data) in self.regions.borrow_mut().iter_mut() {
+        for (region, data) in self.regions.lock().expect("fake memory lock").iter_mut() {
             if *region == start {
                 data.fill(0);
             }
@@ -137,7 +142,7 @@ impl FakeMemory {
     }
 
     fn write(&self, address: u64, bytes: &[u8]) {
-        for (start, data) in self.regions.borrow_mut().iter_mut() {
+        for (start, data) in self.regions.lock().expect("fake memory lock").iter_mut() {
             let end = *start + data.len() as u64;
             if *start <= address && address + bytes.len() as u64 <= end {
                 let offset = (address - *start) as usize;
@@ -150,21 +155,25 @@ impl FakeMemory {
 
     fn read_addresses(&self) -> Vec<u64> {
         self.reads
-            .borrow()
+            .lock()
+            .expect("fake memory lock")
             .iter()
             .map(|(address, _)| *address)
             .collect()
     }
 
     fn take_reads(&self) -> Vec<(u64, usize)> {
-        std::mem::take(&mut *self.reads.borrow_mut())
+        std::mem::take(&mut *self.reads.lock().expect("fake memory lock"))
     }
 }
 
 impl Memory for FakeMemory {
     fn read(&self, address: u64, buffer: &mut [u8]) -> usize {
-        self.reads.borrow_mut().push((address, buffer.len()));
-        for (start, data) in self.regions.borrow().iter() {
+        self.reads
+            .lock()
+            .expect("fake memory lock")
+            .push((address, buffer.len()));
+        for (start, data) in self.regions.lock().expect("fake memory lock").iter() {
             if *start <= address && address < *start + data.len() as u64 {
                 let offset = (address - *start) as usize;
                 let length = buffer.len().min(data.len() - offset);
@@ -188,7 +197,12 @@ impl<F: Fn(u64, &mut [u8]) -> usize> Memory for FnMemory<F> {
 }
 
 fn targeted(seed: u8) -> Target {
-    Target::ClientRandom(random(seed))
+    Target::client_random(random(seed))
+}
+
+/// A scan for `target` on one thread that is never stopped
+fn lookup(target: Target) -> Lookup {
+    Lookup::new(target, &StopToken::new())
 }
 
 fn has(found: &SecretMap, seed: u8) -> bool {
@@ -202,7 +216,15 @@ fn targets_come_from_an_optional_client_random() {
     assert_eq!(Target::from(None), Target::AnyTls13);
     assert_eq!(
         Target::from(Some([0xAB; 32])),
-        Target::ClientRandom([0xAB; 32])
+        Target::ClientRandoms(vec![[0xAB; 32]])
+    );
+}
+
+#[test]
+fn several_client_randoms_are_each_kept_once_in_order() {
+    assert_eq!(
+        Target::client_randoms([random(3), random(1), random(3)]),
+        Target::ClientRandoms(vec![random(3), random(1)])
     );
 }
 
@@ -393,9 +415,12 @@ fn scan_windows(
         pid,
         regions,
         WINDOWS_MODULE,
-        &targeted(seed),
-        &StopToken::new(),
+        &lookup(targeted(seed)),
     )
+}
+
+fn threads(count: usize) -> NonZeroUsize {
+    NonZeroUsize::new(count).expect("a positive thread count")
 }
 
 #[test]
@@ -488,10 +513,90 @@ fn windows_stopped_scans_read_nothing() {
     stop.set();
     assert!(
         scanner
-            .scan(&memory, 107, &regions, WINDOWS_MODULE, &targeted(1), &stop)
+            .scan(
+                &memory,
+                107,
+                &regions,
+                WINDOWS_MODULE,
+                &Lookup::new(targeted(1), &stop).with_threads(threads(4)),
+            )
             .is_empty()
     );
     assert!(memory.read_addresses().is_empty());
+}
+
+#[test]
+fn windows_finds_several_client_randoms_in_one_walk() {
+    for count in [1, 2, 4] {
+        let (scanner, memory, regions) = windows_fixture();
+        install_windows(&memory, WINDOWS_REGIONS[0] + 4096, 1);
+        install_windows(&memory, WINDOWS_REGIONS[1] + 2 * 4096, 65);
+        install_windows(&memory, WINDOWS_REGIONS[2] + 3 * 4096, 97);
+        let scan = |seeds: &[u8]| {
+            let target = Target::client_randoms(seeds.iter().map(|&seed| random(seed)));
+            scanner.scan(
+                &memory,
+                108,
+                &regions,
+                WINDOWS_MODULE,
+                &lookup(target).with_threads(threads(count)),
+            )
+        };
+
+        let found = scan(&[1, 65, 97]);
+        assert_eq!(found.len(), 3, "{count} threads");
+        assert!([1, 65, 97].iter().all(|&seed| has(&found, seed)));
+
+        // A random nowhere in memory reads every chunk and keeps the rest
+        memory.take_reads();
+        let found = scan(&[65, 200]);
+        assert_eq!(found.len(), 1, "{count} threads");
+        assert!(has(&found, 65));
+        for region in &regions {
+            for offset in (0..WINDOWS_REGION_SIZE).step_by(4096) {
+                assert!(
+                    memory.read_addresses().contains(&(region.start + offset)),
+                    "{count} threads skipped {:#x}",
+                    region.start + offset
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn windows_threads_learn_hints_for_the_next_lookup() {
+    let (scanner, memory, regions) = windows_fixture();
+    let hot = WINDOWS_REGIONS[2] + 3 * 4096;
+    install_windows(&memory, hot, 1);
+    let found = scanner.scan(
+        &memory,
+        109,
+        &regions,
+        WINDOWS_MODULE,
+        &lookup(targeted(1)).with_threads(threads(4)),
+    );
+    assert!(has(&found, 1));
+    assert_eq!(scanner.hinted_chunks(109), [(regions[2], 3 * 4096)]);
+
+    // The hinted chunk is read alone, before any thread starts
+    memory.clear_region(WINDOWS_REGIONS[2]);
+    install_windows(&memory, hot, 65);
+    memory.take_reads();
+    let found = scanner.scan(
+        &memory,
+        109,
+        &regions,
+        WINDOWS_MODULE,
+        &lookup(targeted(65)).with_threads(threads(4)),
+    );
+    assert!(has(&found, 65));
+    assert!(
+        memory
+            .read_addresses()
+            .iter()
+            .all(|&address| address == hot)
+    );
 }
 
 #[test]
@@ -537,14 +642,8 @@ fn windows_scan_reads_tls12_sessions() {
         start: 0x10_0000,
         end: 0x10_8000,
     };
-    let found = WindowsScanner::default().scan(
-        &memory,
-        7,
-        &[region],
-        module,
-        &targeted(10),
-        &StopToken::new(),
-    );
+    let found =
+        WindowsScanner::default().scan(&memory, 7, &[region], module, &lookup(targeted(10)));
     assert_eq!(found.get(&random(10)), Some(&Secrets::Tls12 { master }));
 }
 
@@ -561,7 +660,7 @@ fn scan_rosemary(
     regions: &[Region],
     target: &Target,
 ) -> SecretMap {
-    scanner.scan(memory, pid, regions, None, target, &StopToken::new())
+    scanner.scan(memory, pid, regions, None, &lookup(target.clone()))
 }
 
 /// Region starts in the order the scanner first read them
@@ -781,9 +880,8 @@ fn rosemary_cold_heuristic_falls_back_to_a_small_mapping() {
         },
     };
     let scanner = RosemaryScanner::default();
-    let stop = StopToken::new();
     assert!(has(
-        &scanner.scan(&memory, pid, &regions, None, &targeted(1), &stop),
+        &scanner.scan(&memory, pid, &regions, None, &lookup(targeted(1))),
         1
     ));
     assert_eq!(scanner.hinted_regions(pid), [small]);
@@ -791,7 +889,7 @@ fn rosemary_cold_heuristic_falls_back_to_a_small_mapping() {
     // Once a connection was validated there, its window comes first
     inner.take_reads();
     assert!(has(
-        &scanner.scan(&memory, pid, &regions, None, &targeted(1), &stop),
+        &scanner.scan(&memory, pid, &regions, None, &lookup(targeted(1))),
         1
     ));
     assert_eq!(inner.take_reads()[0], (small.start, 256 * 1024));
@@ -810,8 +908,7 @@ fn rosemary_unreadable_later_region_keeps_earlier_results() {
         999_111,
         &regions,
         None,
-        &Target::AnyTls13,
-        &StopToken::new(),
+        &lookup(Target::AnyTls13),
     );
     assert!(has(&found, 1));
 }
@@ -855,20 +952,45 @@ fn android_finds_connections_untargeted_and_targeted_inside_libroblox() {
         end: 0x80_0000,
     });
     let scanner = AndroidScanner::default();
-    let stop = StopToken::new();
-    let all = scanner.scan(&memory, &[region], module, &Target::AnyTls13, &stop);
+    let all = scanner.scan(&memory, &[region], module, &lookup(Target::AnyTls13));
     assert_eq!(all.len(), 1);
     assert!(has(&all, 1));
     assert!(has(
-        &scanner.scan(&memory, &[region], module, &targeted(1), &stop),
+        &scanner.scan(&memory, &[region], module, &lookup(targeted(1))),
         1
     ));
     // Without known bounds the method pointer is not checked
     assert_eq!(
         scanner
-            .scan(&memory, &[region], None, &Target::AnyTls13, &stop)
+            .scan(&memory, &[region], None, &lookup(Target::AnyTls13))
             .len(),
         2
+    );
+}
+
+#[test]
+fn android_finds_several_client_randoms_in_one_scan() {
+    let regions = [
+        Region::new(0x10_0000, 4 * MIB),
+        Region::new(0x80_0000, 4 * MIB),
+    ];
+    let memory = FakeMemory::with_regions(&regions);
+    install_lp64(&memory, regions[0].start + MIB, 1);
+    install_lp64(&memory, regions[1].start + 3 * MIB, 2);
+    let scanner = AndroidScanner::default();
+    let both = Target::client_randoms([random(2), random(1)]);
+    let found = scanner.scan(&memory, &regions, None, &lookup(both));
+    assert!(has(&found, 1) && has(&found, 2));
+
+    // Once every target is found the scan ends, leaving later regions unread
+    memory.take_reads();
+    let found = scanner.scan(&memory, &regions, None, &lookup(targeted(1)));
+    assert!(has(&found, 1));
+    assert!(
+        memory
+            .read_addresses()
+            .iter()
+            .all(|&address| regions[0].contains(address))
     );
 }
 
@@ -912,11 +1034,11 @@ impl SoberProcess for FakeSober {
 
 fn scan_sober(
     scanner: &SoberScanner,
-    memory: &dyn Memory,
+    memory: &(dyn Memory + Sync),
     process: &FakeSober,
     seed: u8,
 ) -> super::SoberScan {
-    scanner.scan(memory, process, 123, &targeted(seed), &StopToken::new())
+    scanner.scan(memory, process, 123, &lookup(targeted(seed)))
 }
 
 #[test]
@@ -1037,10 +1159,10 @@ fn sober_steps_past_an_unreadable_first_page() {
         let region = Region::new(start, 384 * KIB);
         let inner = FakeMemory::with_regions(&[region]);
         install_lp64(&inner, start + 16 * KIB, 1);
-        let probed = RefCell::new(Vec::new());
+        let probed = Mutex::new(Vec::new());
         let memory = FnMemory {
             read: |address: u64, buffer: &mut [u8]| {
-                probed.borrow_mut().push(address);
+                probed.lock().expect("probe log").push(address);
                 if address < start + 4096 {
                     return 0;
                 }
@@ -1051,9 +1173,12 @@ fn sober_steps_past_an_unreadable_first_page() {
             regions: vec![region],
             ..FakeSober::default()
         };
-        let found = SoberScanner::default().scan(&memory, &process, 1, &target, &StopToken::new());
+        let found = SoberScanner::default().scan(&memory, &process, 1, &lookup(target));
         assert!(has(&found.secrets, 1));
-        assert_eq!(probed.borrow()[..2], [start, start + 4096]);
+        assert_eq!(
+            probed.lock().expect("probe log")[..2],
+            [start, start + 4096]
+        );
     }
 }
 
@@ -1063,10 +1188,10 @@ fn sober_short_read_does_not_skip_later_pages() {
     let region = Region::new(start, 2 * MIB);
     let inner = FakeMemory::with_regions(&[region]);
     install_lp64(&inner, start + 16 * KIB, 32);
-    let first = std::cell::Cell::new(true);
+    let first = AtomicBool::new(true);
     let memory = FnMemory {
         read: |address: u64, buffer: &mut [u8]| {
-            if first.replace(false) {
+            if first.swap(false, Ordering::Relaxed) {
                 let length = buffer.len().min(8 * 1024);
                 return inner.read(address, &mut buffer[..length]);
             }
@@ -1085,10 +1210,10 @@ fn sober_short_read_does_not_skip_later_pages() {
 
 #[test]
 fn sober_large_sparse_mappings_keep_page_probes_bounded() {
-    let calls = std::cell::Cell::new(0);
+    let calls = AtomicUsize::new(0);
     let memory = FnMemory {
         read: |_: u64, _: &mut [u8]| {
-            calls.set(calls.get() + 1);
+            calls.fetch_add(1, Ordering::Relaxed);
             return 0;
         },
     };
@@ -1096,10 +1221,10 @@ fn sober_large_sparse_mappings_keep_page_probes_bounded() {
         regions: vec![Region::new(0x10_0000, 32 * MIB)],
         ..FakeSober::default()
     };
-    let found =
-        SoberScanner::default().scan(&memory, &process, 1, &Target::AnyTls13, &StopToken::new());
+    let found = SoberScanner::default().scan(&memory, &process, 1, &lookup(Target::AnyTls13));
     assert!(found.secrets.is_empty());
-    assert!(32 < calls.get() && calls.get() <= 32 * 18);
+    let calls = calls.load(Ordering::Relaxed);
+    assert!(32 < calls && calls <= 32 * 18);
 }
 
 #[test]
@@ -1709,4 +1834,50 @@ fn keylog_files_skip_symlinks_large_files_and_stop_at_non_ascii() {
     let file = std::fs::File::create(&large).expect("large file");
     file.set_len(8 * 1024 * 1024 + 1).expect("length");
     assert!(KeyLog::read(&large).is_empty());
+}
+
+// Every scanner
+
+#[test]
+fn every_scanner_finds_the_same_connections_with_any_thread_count() {
+    let regions = [
+        Region::new(0x100_0000, 8 * MIB),
+        Region::new(0x200_0000, 12 * MIB),
+    ];
+    let memory = FakeMemory::with_regions(&regions);
+
+    // One client random straddles a chunk boundary, so only the overlap
+    // read past that chunk finds it whole
+    let client_random = LP64_LAYOUT.client_random as u64;
+    install_lp64(&memory, regions[0].start + 4 * MIB - client_random - 16, 1);
+    install_lp64(&memory, regions[1].start + 9 * MIB, 2);
+    let process = FakeSober {
+        regions: regions.to_vec(),
+        ..FakeSober::default()
+    };
+
+    for count in [1, 2, 4] {
+        let scan = |target: Target| -> [SecretMap; 3] {
+            let lookup = lookup(target).with_threads(threads(count));
+            return [
+                RosemaryScanner::default().scan(&memory, 1, &regions, None, &lookup),
+                AndroidScanner::default().scan(&memory, &regions, None, &lookup),
+                SoberScanner::default()
+                    .scan(&memory, &process, 1, &lookup)
+                    .secrets,
+            ];
+        };
+        for found in scan(Target::client_randoms([random(1), random(2)])) {
+            assert!(has(&found, 1) && has(&found, 2), "{count} threads");
+        }
+
+        // A random nowhere in memory keeps what the walk passed
+        for found in scan(Target::client_randoms([random(2), random(200)])) {
+            assert_eq!(found.len(), 1, "{count} threads");
+            assert!(has(&found, 2), "{count} threads");
+        }
+        for found in scan(Target::AnyTls13) {
+            assert_eq!(found.len(), 2, "{count} threads");
+        }
+    }
 }

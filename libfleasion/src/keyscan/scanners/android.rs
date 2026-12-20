@@ -1,13 +1,13 @@
 //! Community Android players on Linux: Cordial, Nightcap and Mocktail
 
-use super::Scan;
+use super::{Piece, Search};
 use crate::keyscan::openssl::LP64_LAYOUT;
-use crate::keyscan::{Memory, ModuleBounds, Region, SecretMap, StopToken, Target};
+use crate::keyscan::{Lookup, Memory, ModuleBounds, Region, SecretMap};
 
 const CHUNK_SIZE: u64 = 4 * 1024 * 1024;
 
-/// Scans a community Android player for OpenSSL connections, region by
-/// region in address order
+/// Scans a community Android player for OpenSSL connections. It keeps no
+/// hints, so the lookup's threads share every chunk, in address order
 #[derive(Clone, Copy, Debug)]
 pub struct AndroidScanner {
     chunk_size: u64,
@@ -28,21 +28,21 @@ impl AndroidScanner {
     /// to libroblox
     pub fn scan(
         &self,
-        memory: &dyn Memory,
+        memory: &(dyn Memory + Sync),
         regions: &[Region],
         module: Option<ModuleBounds>,
-        target: &Target,
-        stop: &StopToken,
+        lookup: &Lookup,
     ) -> SecretMap {
-        let mut scan = Scan::new(memory, target, target.field_offset(&LP64_LAYOUT), stop);
-        for &region in regions {
-            if scan
-                .lp64_chunks(region, self.chunk_size, module, |_| {})
-                .is_done()
-            {
-                break;
-            }
-        }
-        return scan.found;
+        let search = Search::new(memory, lookup, &LP64_LAYOUT);
+        let pieces: Vec<Piece> = regions
+            .iter()
+            .flat_map(|&region| Piece::split(region, region, self.chunk_size))
+            .collect();
+        search.shared(&pieces, &|search: &Search<'_>,
+                                 buffer: &mut Vec<u8>,
+                                 piece: Piece| {
+            search.lp64_piece(buffer, piece, self.chunk_size, module, &|_| {});
+        });
+        return search.into_found();
     }
 }

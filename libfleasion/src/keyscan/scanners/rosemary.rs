@@ -1,10 +1,10 @@
 //! The macOS player under Rosemary on Linux, whose guest allocator keeps SSL
 //! objects in large private arenas
 
-use super::Scan;
+use super::{Piece, Search};
 use crate::keyscan::hints::HintStore;
 use crate::keyscan::openssl::LP64_LAYOUT;
-use crate::keyscan::{Memory, ModuleBounds, Outcome, Region, SecretMap, StopToken, Target};
+use crate::keyscan::{Lookup, Memory, ModuleBounds, Region, SecretMap};
 
 const CHUNK_SIZE: u64 = 4 * 1024 * 1024;
 const NEARBY_SIZE: u64 = 256 * 1024;
@@ -18,10 +18,11 @@ const COLD_ARENA_MAX: u64 = 768 * 1024 * 1024;
 
 /// Scans the macOS player under Rosemary for OpenSSL connections
 ///
-/// Regions that held connections come first, then for a targeted lookup
-/// the arena sizes the guest allocator favours. A targeted lookup first
-/// searches small windows around earlier connections. A miss always falls
-/// back to every region.
+/// A targeted lookup first searches small windows around earlier
+/// connections, one at a time. Then the lookup's threads share every chunk,
+/// regions that held connections first, then for a targeted lookup the
+/// arena sizes the guest allocator favours. A miss always reads every
+/// region.
 #[derive(Debug)]
 pub struct RosemaryScanner {
     chunk_size: u64,
@@ -51,44 +52,41 @@ impl RosemaryScanner {
     /// connections must belong to the player
     pub fn scan(
         &self,
-        memory: &dyn Memory,
+        memory: &(dyn Memory + Sync),
         pid: u32,
         regions: &[Region],
         module: Option<ModuleBounds>,
-        target: &Target,
-        stop: &StopToken,
+        lookup: &Lookup,
     ) -> SecretMap {
-        let mut scan = Scan::new(memory, target, target.field_offset(&LP64_LAYOUT), stop);
-        let regions = self.prioritize(pid, regions, target.is_targeted());
-
-        if target.is_targeted() {
-            for (window, region) in self.nearby_windows(pid, &regions) {
-                let outcome = scan.lp64_chunks(window, self.chunk_size, module, |address| {
-                    self.remember_connection(pid, region, address);
-                });
-                match outcome {
-                    Outcome::Matched => {
-                        self.regions.remember(pid, region);
-                        return scan.found;
-                    }
-                    Outcome::Stopped => return scan.found,
-                    Outcome::Exhausted => {}
+        let search = Search::new(memory, lookup, &LP64_LAYOUT);
+        let targeted = lookup.target.is_targeted();
+        let regions = self.prioritize(pid, regions, targeted);
+        let visit = |search: &Search<'_>, buffer: &mut Vec<u8>, piece: Piece| {
+            search.lp64_piece(buffer, piece, self.chunk_size, module, &|address| {
+                if piece.region.contains(address) {
+                    self.regions.remember(pid, piece.region);
                 }
-            }
-        }
-        for region in regions {
-            let before = scan.found.len();
-            let outcome = scan.lp64_chunks(region, self.chunk_size, module, |address| {
-                self.remember_connection(pid, region, address);
+                self.remember_connection(pid, piece.region, address);
             });
-            if scan.found.len() > before {
-                self.regions.remember(pid, region);
-            }
-            if outcome.is_done() {
-                break;
+        };
+
+        if targeted {
+            let windows = self.nearby_windows(pid, &regions);
+            if search.in_order(
+                windows
+                    .into_iter()
+                    .map(|(window, region)| Piece::whole(window, region)),
+                &visit,
+            ) {
+                return search.into_found();
             }
         }
-        return scan.found;
+        let pieces: Vec<Piece> = regions
+            .iter()
+            .flat_map(|&region| Piece::split(region, region, self.chunk_size))
+            .collect();
+        search.shared(&pieces, &visit);
+        return search.into_found();
     }
 
     /// Regions that held connections, then for a targeted lookup the likely

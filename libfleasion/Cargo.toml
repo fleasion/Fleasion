@@ -30,8 +30,10 @@ sha2 = "0.11.3"
 subtle = "2.6.1"
 getrandom = "0.4.3"
 
-# Fast substring search over process memory
+# Fast substring search over process memory, for one needle and for several
+# client randoms at once
 memchr = "2.8.3"
+aho-corasick = "1.1.5"
 
 # Asset compression, all pure Rust: LZ4 blocks in RBXM chunks and Firefox
 # session files, Zstandard frames, and gzip-wrapped assets
