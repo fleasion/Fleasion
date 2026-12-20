@@ -358,9 +358,7 @@ def test_profile_api_has_upstream_connection_limit(
             pass
 
     monkeypatch.setattr('fleasion.proxy.transport.tls.ssl.SSLContext', FakeSSLContext)
-    monkeypatch.setattr(
-        'fleasion.proxy.transport.tls.ssl.create_default_context', lambda: FakeSSLContext()
-    )
+    monkeypatch.setattr('fleasion.proxy.transport.tls.create_ssl_context', lambda: FakeSSLContext())
 
     proxy = FleasionProxy(
         texture_stripper=_texture_stub(),
@@ -396,7 +394,7 @@ def test_upstream_tls_context_preserves_default_certificate_verification(
 
     upstream_ctx = FakeSSLContext()
     monkeypatch.setattr('fleasion.proxy.transport.tls.ssl.SSLContext', FakeSSLContext)
-    monkeypatch.setattr('fleasion.proxy.transport.tls.ssl.create_default_context', lambda: upstream_ctx)
+    monkeypatch.setattr('fleasion.proxy.transport.tls.create_ssl_context', lambda: upstream_ctx)
 
     proxy = FleasionProxy(
         texture_stripper=_texture_stub(),
@@ -431,9 +429,7 @@ def test_profile_api_preserves_unmodified_browser_wire(
             pass
 
     monkeypatch.setattr('fleasion.proxy.transport.tls.ssl.SSLContext', FakeSSLContext)
-    monkeypatch.setattr(
-        'fleasion.proxy.transport.tls.ssl.create_default_context', lambda: FakeSSLContext()
-    )
+    monkeypatch.setattr('fleasion.proxy.transport.tls.create_ssl_context', lambda: FakeSSLContext())
 
     proxy = FleasionProxy(
         texture_stripper=_texture_stub(),
@@ -468,9 +464,7 @@ def test_upstream_failure_notification_is_emitted_only_once(
             pass
 
     monkeypatch.setattr('fleasion.proxy.transport.tls.ssl.SSLContext', FakeSSLContext)
-    monkeypatch.setattr(
-        'fleasion.proxy.transport.tls.ssl.create_default_context', lambda: FakeSSLContext()
-    )
+    monkeypatch.setattr('fleasion.proxy.transport.tls.create_ssl_context', lambda: FakeSSLContext())
     notifications: list[tuple[str, str]] = []
     proxy = FleasionProxy(
         texture_stripper=_texture_stub(),
@@ -508,9 +502,7 @@ def test_direct_upstream_refresh_retries_a_fresh_endpoint(
             pass
 
     monkeypatch.setattr('fleasion.proxy.transport.tls.ssl.SSLContext', FakeSSLContext)
-    monkeypatch.setattr(
-        'fleasion.proxy.transport.tls.ssl.create_default_context', lambda: FakeSSLContext()
-    )
+    monkeypatch.setattr('fleasion.proxy.transport.tls.create_ssl_context', lambda: FakeSSLContext())
 
     host = 'gamejoin.roblox.com'
     refreshed_ip = '93.184.216.35'

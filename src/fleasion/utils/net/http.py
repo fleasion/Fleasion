@@ -34,54 +34,49 @@ def _log_http(message: str) -> None:
     log_buffer.log('HTTP', message)
 
 
-@lru_cache(maxsize=1)
-def _certifi_context() -> ssl.SSLContext | None:
+def create_ssl_context() -> ssl.SSLContext:
+    """Build a client context that trusts the system's roots and certifi's bundle.
+
+    Windows fills its root store lazily: a root arrives the first time Windows
+    itself builds a chain through it, and Python's `ssl` reads only the roots
+    already there. On a fresh or LTSC install, Roblox's Sectigo chain can end
+    at a root, USERTrust RSA, that the store does not hold yet, so every
+    verified connection to Roblox fails. certifi's bundle covers those roots.
+    The system's roots stay, for corporate and antivirus roots certifi lacks.
+
+    Returns
+    -------
+    ssl.SSLContext
+        A new context, which verifies certificates and hostnames, for the
+        caller to configure.
+    """
+    context = ssl.create_default_context()
     try:
-        return ssl.create_default_context(cafile=certifi.where())
-    except OSError, ssl.SSLError:
-        return None
+        context.load_verify_locations(cafile=certifi.where())
+    except (OSError, ssl.SSLError) as exc:
+        _log_http(f'Could not load the certifi root bundle: {exc}')
+    return context
 
 
 @lru_cache(maxsize=1)
-def _tls12_context() -> ssl.SSLContext:
-    ctx = ssl.create_default_context()
-    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
-    ctx.maximum_version = ssl.TLSVersion.TLSv1_2
-    return ctx
+def shared_ssl_context() -> ssl.SSLContext:
+    """Return the verified context shared by callers that never change it.
+
+    Building one parses certifi's bundle, which takes several milliseconds, so
+    callers that only wrap sockets with it share this one. Callers that set
+    ALPN, or hand it to urllib3, which may turn off its hostname check, build
+    their own with `create_ssl_context`.
+    """
+    return create_ssl_context()
 
 
 @lru_cache(maxsize=1)
-def _certifi_tls12_context() -> ssl.SSLContext | None:
-    try:
-        ctx = ssl.create_default_context(cafile=certifi.where())
-    except OSError, ssl.SSLError:
-        return None
-    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
-    ctx.maximum_version = ssl.TLSVersion.TLSv1_2
-    return ctx
-
-
-def _is_certificate_verify_error(exc: BaseException) -> bool:
-    seen: set[int] = set()
-    pending: list[BaseException] = [exc]
-
-    while pending:
-        current = pending.pop()
-        ident = id(current)
-        if ident in seen:
-            continue
-        seen.add(ident)
-
-        if isinstance(current, ssl.SSLCertVerificationError):
-            return True
-        if isinstance(current, urllib.error.URLError) and isinstance(current.reason, BaseException):
-            pending.append(current.reason)
-        if current.__cause__ is not None:
-            pending.append(current.__cause__)
-        if current.__context__ is not None:
-            pending.append(current.__context__)
-
-    return 'CERTIFICATE_VERIFY_FAILED' in str(exc)
+def _shared_tls12_context() -> ssl.SSLContext:
+    """The context for retrying a download whose TLS 1.3 records failed."""
+    context = create_ssl_context()
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    context.maximum_version = ssl.TLSVersion.TLSv1_2
+    return context
 
 
 def _is_tls_record_layer_error(exc: BaseException) -> bool:
@@ -184,59 +179,18 @@ def _urlopen(
     return opener.open(req, timeout=timeout)
 
 
-def _open_with_contexts(
-    req: urllib.request.Request,
-    timeout: int,
-    contexts: list[ssl.SSLContext | None],
-):
-    last_exc: urllib.error.URLError | None = None
-    seen: set[int] = set()
-
-    for ctx in contexts:
-        if ctx is None:
-            continue
-        ident = id(ctx)
-        if ident in seen:
-            continue
-        seen.add(ident)
-        try:
-            return _urlopen(req, timeout=timeout, context=ctx)
-        except urllib.error.URLError as exc:
-            last_exc = exc
-
-    if last_exc is not None:
-        raise last_exc
-    msg = 'No HTTPS fallback context available'
-    raise RuntimeError(msg)
-
-
 def _open_verified(
     req: urllib.request.Request,
     url: str,
     timeout: int,
 ):
     try:
-        return _urlopen(req, timeout=timeout)
+        return _urlopen(req, timeout=timeout, context=shared_ssl_context())
     except urllib.error.URLError as exc:
-        if not url.lower().startswith('https://'):
+        if not url.lower().startswith('https://') or not _is_tls_record_layer_error(exc):
             raise
-
-        if _is_certificate_verify_error(exc):
-            _log_http(f'Certificate verification failed for {url}; retrying with certifi')
-            ctx = _certifi_context()
-            if ctx is None:
-                raise
-            return _open_with_contexts(req, timeout, [ctx])
-
-        if _is_tls_record_layer_error(exc):
-            _log_http(f'TLS record layer failure for {url}; retrying with TLS 1.2')
-            return _open_with_contexts(
-                req,
-                timeout,
-                [_tls12_context(), _certifi_tls12_context()],
-            )
-
-        raise
+        _log_http(f'TLS record layer failure for {url}; retrying with TLS 1.2')
+        return _urlopen(req, timeout=timeout, context=_shared_tls12_context())
 
 
 def http_get(url: str, timeout: int = 15, headers: dict[str, str] | None = None) -> bytes:

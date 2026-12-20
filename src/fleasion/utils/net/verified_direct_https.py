@@ -11,7 +11,9 @@ from typing import TYPE_CHECKING, Any, override
 from urllib.parse import urlsplit
 
 import requests
-from requests.adapters import HTTPAdapter
+from requests.adapters import DEFAULT_POOLBLOCK, HTTPAdapter
+
+from fleasion.utils.net.http import create_ssl_context
 
 if TYPE_CHECKING:
     from urllib3.connectionpool import HTTPConnectionPool
@@ -34,6 +36,14 @@ class VerifiedDirectHTTPSAdapter(HTTPAdapter):
             raise ValueError(message)
         self._port = port
         super().__init__()
+
+    @override
+    def init_poolmanager(
+        self, connections: int, maxsize: int, block: bool = DEFAULT_POOLBLOCK, **pool_kwargs: Any
+    ) -> None:
+        # Trust the system's roots as well as the certifi bundle requests loads
+        pool_kwargs.setdefault('ssl_context', create_ssl_context())
+        super().init_poolmanager(connections, maxsize, block, **pool_kwargs)
 
     @override
     def get_connection_with_tls_context(

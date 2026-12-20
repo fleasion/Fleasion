@@ -15,10 +15,10 @@ from http import HTTPMethod
 from typing import TYPE_CHECKING
 from urllib.parse import urlencode, urlsplit
 
-import certifi
 import urllib3
 
 from fleasion.utils.formats.json_types import as_json_object, as_object_list
+from fleasion.utils.net.http import create_ssl_context
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -48,7 +48,7 @@ def _read_direct_upstream(endpoint: UpstreamEndpoint, path: str) -> bytes | None
                     server_hostname=THUMBNAIL_ORIGIN,
                     assert_hostname=THUMBNAIL_ORIGIN,
                     cert_reqs=ssl.CERT_REQUIRED,
-                    ca_certs=certifi.where(),
+                    ssl_context=create_ssl_context(),
                 )
             ) as pool,
             closing(

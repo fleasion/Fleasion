@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from fleasion.proxy.errors import best_effort_log
+from fleasion.utils.net.http import create_ssl_context
 lazy from fleasion.utils.security import certs
 
 if TYPE_CHECKING:
@@ -37,7 +38,7 @@ def server_context(
 
 def upstream_context() -> ssl.SSLContext:
     """Verify Roblox certificates while forcing HTTP/1.1, the only version relayed."""
-    context = ssl.create_default_context()
+    context = create_ssl_context()
     context.set_alpn_protocols(['http/1.1'])
     return context
 

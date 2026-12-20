@@ -341,7 +341,7 @@ def test_https_get_tries_the_next_cached_endpoint_after_a_connect_failure(
         return SimpleNamespace(status=404, read=read, headers={})
 
     monkeypatch.setattr(socket, 'create_connection', fake_connect)
-    monkeypatch.setattr('ssl.create_default_context', create_context)
+    monkeypatch.setattr('fleasion.proxy.addons.cache_scraper.shared_ssl_context', create_context)
     monkeypatch.setattr(http.client.HTTPConnection, '__init__', connection_init)
     monkeypatch.setattr(http.client.HTTPConnection, 'request', request)
     monkeypatch.setattr(http.client.HTTPConnection, 'getresponse', getresponse)
@@ -410,7 +410,7 @@ def test_https_get_falls_back_to_http_connect_after_direct_tls_verification_fail
         return SimpleNamespace(status=404, read=read, headers={})
 
     monkeypatch.setattr(socket, 'create_connection', fake_connect)
-    monkeypatch.setattr('ssl.create_default_context', create_context)
+    monkeypatch.setattr('fleasion.proxy.addons.cache_scraper.shared_ssl_context', create_context)
     _set_http_proxy_connector(scraper, fake_proxy_connect)
     monkeypatch.setattr(http.client.HTTPConnection, '__init__', connection_init)
     monkeypatch.setattr(http.client.HTTPConnection, 'request', request)

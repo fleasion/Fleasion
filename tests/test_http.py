@@ -18,9 +18,8 @@ class _CachedContext(Protocol):
 
 
 class _HttpModule(Protocol):
-    _tls12_context: _CachedContext
-    _certifi_tls12_context: _CachedContext
-    _certifi_context: _CachedContext
+    shared_ssl_context: _CachedContext
+    _shared_tls12_context: _CachedContext
     shutil: ModuleType
     socket: ModuleType
     subprocess: ModuleType
@@ -170,10 +169,25 @@ def test_create_connection_stops_after_working_ipv4(monkeypatch: pytest.MonkeyPa
     assert connected.family == socket.AF_INET
 
 
+def test_verified_contexts_trust_roots_a_fresh_windows_store_lacks() -> None:
+    http = _load_http_module()
+    context = cast('Callable[[], ssl.SSLContext]', vars(http)['create_ssl_context'])()
+    roots = {
+        value
+        for cert in context.get_ca_certs()
+        for rdn in cert['subject']
+        for key, value in rdn
+        if key == 'commonName'
+    }
+
+    # The root Roblox's Sectigo chain ends at, which Windows fetches only on demand
+    assert 'USERTrust RSA Certification Authority' in roots
+    assert context.verify_mode == ssl.CERT_REQUIRED
+    assert context.check_hostname
+
+
 def test_https_record_layer_failure_retries_with_tls12(monkeypatch: pytest.MonkeyPatch) -> None:
     http = _load_http_module()
-    _cached_context(http, '_tls12_context').cache_clear()
-    _cached_context(http, '_certifi_tls12_context').cache_clear()
     calls: list[ssl.SSLContext | None] = []
     response = object()
 
@@ -185,34 +199,27 @@ def test_https_record_layer_failure_retries_with_tls12(monkeypatch: pytest.Monke
     ) -> object:
         del req, timeout
         calls.append(context)
-        if context is None:
+        if len(calls) == 1:
             raise urllib.error.URLError(
                 ssl.SSLError('[SSL: RECORD_LAYER_FAILURE] record layer failure')
             )
         return response
 
     monkeypatch.setattr(http, '_urlopen', fake_urlopen)
-
-    def no_certifi_tls12() -> None:
-        return None
-
-    monkeypatch.setattr(http, '_certifi_tls12_context', no_certifi_tls12)
-
     req = urllib.request.Request('https://file.garden/example.obj')
 
     assert _open_verified(http, req, 'https://file.garden/example.obj', 30) is response
-    assert calls[0] is None
+    assert calls == [_cached_context(http, 'shared_ssl_context')(), _cached_context(http, '_shared_tls12_context')()]
     retry_context = calls[1]
     assert retry_context is not None
     assert retry_context.minimum_version is ssl.TLSVersion.TLSv1_2
     assert retry_context.maximum_version is ssl.TLSVersion.TLSv1_2
 
 
-def test_certificate_failure_without_certifi_reraises_original(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_certificate_failures_are_not_retried(monkeypatch: pytest.MonkeyPatch) -> None:
     http = _load_http_module()
     original = urllib.error.URLError(ssl.SSLCertVerificationError('CERTIFICATE_VERIFY_FAILED'))
+    calls = 0
 
     def fake_urlopen(
         req: urllib.request.Request,
@@ -220,22 +227,20 @@ def test_certificate_failure_without_certifi_reraises_original(
         timeout: int,
         context: ssl.SSLContext | None = None,
     ) -> Never:
+        nonlocal calls
         del req, timeout, context
+        calls += 1
         raise original
 
     monkeypatch.setattr(http, '_urlopen', fake_urlopen)
-
-    def no_certifi_context() -> None:
-        return None
-
-    monkeypatch.setattr(http, '_certifi_context', no_certifi_context)
-
     req = urllib.request.Request('https://example.test/file')
 
     with pytest.raises(urllib.error.URLError) as exc_info:
         _open_verified(http, req, 'https://example.test/file', 30)
 
+    # The one context already trusts every root a retry could add
     assert exc_info.value is original
+    assert calls == 1
 
 
 def test_http_download_to_uses_curl_fallback_after_urllib_failure(

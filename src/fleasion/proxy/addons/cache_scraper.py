@@ -46,6 +46,7 @@ from fleasion.utils.formats.json_types import (
     require_object_dict,
     require_object_list,
 )
+from fleasion.utils.net.http import shared_ssl_context
 from fleasion.utils.roblox.creator_types import CreatorType
 lazy from fleasion.utils.roblox import auth as roblox_auth
 lazy from libfleasion import compression, texture
@@ -739,7 +740,7 @@ class CacheScraper:
         because Python's requests library sends gzip/deflate Accept-Encoding by
         default, never zstd.
         """
-        ctx = ssl.create_default_context()
+        ctx = shared_ssl_context()
 
         cur_hostname = hostname
         cur_path = path
