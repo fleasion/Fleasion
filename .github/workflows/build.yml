@@ -104,20 +104,27 @@ jobs:
       # NumPy 2.4+ wheels require x86-64-v2, which drops CPUs that the old
       # NumPy 2.3 Windows pin still supported. Rebuild the locked version with
       # no compiled baseline; runtime dispatch keeps SIMD kernels on newer CPUs.
-      # The cache key includes uv.lock, and a cached wheel for an older NumPy
-      # version is restored by prefix, then rebuilt and replaced by the script
-      - name: Cache NumPy without a CPU baseline
+      # A wheel for an older locked version is restored by prefix, then rebuilt
+      - name: Restore NumPy wheel
+        id: numpy-cache
         if: runner.os == 'Windows'
-        uses: actions/cache@v6
+        uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/numpy-wheel
-          key: numpy-no-baseline-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.python-version', 'scripts/ci/windows/*numpy*') }}-${{ hashFiles('uv.lock') }}
-          restore-keys: numpy-no-baseline-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.python-version', 'scripts/ci/windows/*numpy*') }}-
+          key: numpy-no-baseline-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.python-version', 'src/fleasion/scripts/ci/numpy_wheel.py') }}-${{ hashFiles('uv.lock') }}
+          restore-keys: numpy-no-baseline-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.python-version', 'src/fleasion/scripts/ci/numpy_wheel.py') }}-
 
       - name: Install NumPy without a CPU baseline
         if: runner.os == 'Windows'
-        shell: pwsh
-        run: ./scripts/ci/windows/install_numpy_no_baseline.ps1 -WheelDir '${{ runner.temp }}/numpy-wheel'
+        run: uv run --no-sync python -m fleasion.scripts.ci.numpy_wheel --wheel-dir '${{ runner.temp }}/numpy-wheel'
+
+      # Save right away so a later failure doesn't throw away the compiled wheel
+      - name: Save NumPy wheel
+        if: runner.os == 'Windows' && steps.numpy-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/numpy-wheel
+          key: numpy-no-baseline-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.python-version', 'src/fleasion/scripts/ci/numpy_wheel.py') }}-${{ hashFiles('uv.lock') }}
 
       - name: Install Linux system dependencies
         if: runner.os == 'Linux'
