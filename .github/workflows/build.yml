@@ -164,8 +164,7 @@ jobs:
 
       - name: Verify Windows runtime payload
         if: runner.os == 'Windows'
-        shell: pwsh
-        run: ./scripts/ci/windows/verify_runtime_payload.ps1
+        run: uv run python -m fleasion.scripts.ci.payload.windows
 
       - name: Prepare Linux executable
         if: runner.os == 'Linux'
@@ -181,7 +180,7 @@ jobs:
 
       - name: Verify Linux runtime payload
         if: runner.os == 'Linux'
-        run: bash scripts/ci/linux/verify_runtime_payload.sh
+        run: uv run python -m fleasion.scripts.ci.payload.linux
 
       - name: Upload package
         uses: actions/upload-artifact@v7
