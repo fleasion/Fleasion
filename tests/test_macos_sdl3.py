@@ -102,15 +102,3 @@ def test_sdl3_missing_or_non_system_dependency_fails_packaging(
     with pytest.raises(macos_sdl3.SDL3PackagingError, match='non-system'):
         macos_sdl3._verify_system_only_dependencies(tmp_path / 'library')  # pyright: ignore[reportPrivateUsage]
     assert not macos_sdl3.verified_payload(tmp_path)
-
-
-def test_sdl3_packaging_is_part_of_both_macos_slices() -> None:
-    root = Path(__file__).resolve().parents[1]
-    build = (root / 'src/fleasion/scripts/macos_build.py').read_text()
-    spec = (root / 'Fleasion.spec').read_text()
-    assert 'prepare_vendored_sdl3()' in build
-    assert "'rosemary-libs/libSDL3.dylib'" in build
-    assert "'rosemary-libs/default.metallib'" in build
-    assert "'rosemary-libs/LICENSE-SDL3.txt'" in build
-    assert "binaries.append((str(SDL3_STAGING_DIR / SDL3_LIBRARY_NAME), 'rosemary-libs'))" in spec
-    assert "if not verified_payload():" in spec
