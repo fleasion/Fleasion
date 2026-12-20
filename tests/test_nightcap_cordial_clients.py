@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Literal, cast
 
 import pytest
 
-from libfleasion.keyscan import AndroidProcess, Client, Secrets
+from libfleasion.keyscan import AndroidProcess, Client, Secrets, StopToken
 
 from fleasion.utils.linux.launch import mocktail_interceptor as mocktail_launch_interceptor
 from fleasion.utils.linux import desktop as platform_linux
@@ -157,7 +157,8 @@ def test_tls_key_lookup_follows_the_selected_community_client(
     monkeypatch.setattr(splice_keys, 'scan_android',
                         lambda _pid, **_kwargs: {b'synthetic': Secrets({})})
     for client in (LinuxClientKey.NIGHTCAP, LinuxClientKey.CORDIAL, LinuxClientKey.MOCKTAIL):
-        assert splice_keys.KeyProvider(linux_client_key=client)._read(b'\xaa' * 32)
+        provider = splice_keys.KeyProvider(linux_client_key=client)
+        assert provider._read((b'\xaa' * 32,), StopToken())  # pyright: ignore[reportPrivateUsage]
     assert received == [Client.NIGHTCAP, Client.CORDIAL, Client.MOCKTAIL]
 
 

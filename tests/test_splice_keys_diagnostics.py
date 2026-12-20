@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from typing import TYPE_CHECKING
 
 import pytest
 
@@ -12,6 +13,11 @@ from libfleasion.keyscan import Secrets
 from fleasion.proxy.transport import splice_keys as keys
 from fleasion.proxy.transport.splice_keys import KeyProvider
 from fleasion.utils.linux.client_keys import LinuxClientKey
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from libfleasion.keyscan import StopToken
 
 
 def test_slow_tls_key_diagnostics_separate_queue_and_scan_time(
@@ -22,14 +28,14 @@ def test_slow_tls_key_diagnostics_separate_queue_and_scan_time(
         messages.append(message)
 
     monkeypatch.setattr(keys.log_buffer, 'log', capture)
+    monkeypatch.setattr(keys, 'SCAN_SLOTS', 1)
     provider = KeyProvider(linux_client_key=LinuxClientKey.ROSEMARY)
-    provider._scan_slots = asyncio.Semaphore(1)  # pyright: ignore[reportPrivateUsage]
     label = 'CLIENT_TRAFFIC_SECRET_0'
     first, second = b'\xaa' * 32, b'\xbb' * 32
 
-    def scan_one(random: bytes) -> dict[bytes, Secrets]:
+    def scan_one(client_randoms: Sequence[bytes], _stop: StopToken) -> dict[bytes, Secrets]:
         time.sleep(0.65)
-        return {random: Secrets({label: bytes(32)})}
+        return {random: Secrets({label: bytes(32)}) for random in client_randoms}
 
     monkeypatch.setattr(provider, '_read', scan_one)
 
@@ -47,9 +53,10 @@ def test_slow_tls_key_diagnostics_separate_queue_and_scan_time(
         if 'queue_ms=' in message and int(message.split('queue_ms=', 1)[1].split()[0]) >= 400
     ]
     assert queued
-    assert queued[0].startswith('Slow TLS key lookup: client=rosemary ')
+    assert queued[0].startswith('TLS key lookup: client=rosemary ')
     fields = dict(field.split('=', 1) for field in queued[0].split() if '=' in field)
     assert int(fields['queue_ms']) >= 400
     assert int(fields['scan_ms']) >= 500
     assert int(fields['elapsed_ms']) >= int(fields['scan_ms'])
-    assert fields['found'] == 'True'
+    assert fields['targets'] == '1'
+    assert fields['found'] == '1'

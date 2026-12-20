@@ -143,7 +143,9 @@ def verify_access(session: RosemarySession) -> None:
         raise OSError(msg)
 
 
-def scan_active(*, client_random: bytes, stop: StopToken | None = None) -> dict[bytes, Secrets]:
+def scan_active(
+    *, client_random: bytes | Sequence[bytes], stop: StopToken | None = None, threads: int = 1
+) -> dict[bytes, Secrets]:
     """Recover cryptographically validated TLS secrets from the owned process."""
     session = active_session()
     if session is None:
@@ -151,7 +153,9 @@ def scan_active(*, client_random: bytes, stop: StopToken | None = None) -> dict[
     try:
         if stop is not None and stop.is_set():
             return {}
-        return scan_rosemary(session.process.pid, client_random=client_random, stop=stop)
+        return scan_rosemary(
+            session.process.pid, client_random=client_random, stop=stop, threads=threads
+        )
     except (OSError, ValueError) as exc:
         log_buffer.log('Error', f'Managed Rosemary TLS memory scan failed: {exc}')
         raise

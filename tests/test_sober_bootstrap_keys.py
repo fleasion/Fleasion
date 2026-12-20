@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from libfleasion.keyscan import Secrets
+from libfleasion.keyscan import Secrets, StopToken
 
 from fleasion.proxy.transport.splice_keys import KeyProvider
 from fleasion.utils.linux import desktop as platform_linux
@@ -224,14 +224,14 @@ def test_native_keylog_splice_provider_reads_bootstrap_and_android_sources(
 
     def read_android(pid: int, **kwargs: object) -> SimpleNamespace:
         calls.append(('scan', pid))
-        assert kwargs['client_random'] == android
+        assert kwargs['client_random'] == (android,)
         return SimpleNamespace(secrets={android: Secrets({label: bytes.fromhex('d4' * 32)})}, skipped=None)
 
     monkeypatch.setattr(splice_keys, 'scan_sober', read_android)
     provider = KeyProvider(linux_client_key=LinuxClientKey.SOBER, sober_native_keylog=path)
-    assert provider._read(native)[native][label] == bytes.fromhex('c3' * 32)  # pyright: ignore[reportPrivateUsage]
+    assert provider._read((native,), StopToken())[native][label] == bytes.fromhex('c3' * 32)  # pyright: ignore[reportPrivateUsage]
     assert calls == []
-    assert provider._read(android)[android][label] == bytes.fromhex('d4' * 32)  # pyright: ignore[reportPrivateUsage]
+    assert provider._read((android,), StopToken())[android][label] == bytes.fromhex('d4' * 32)  # pyright: ignore[reportPrivateUsage]
     assert calls == [('find', None), ('scan', 23)]
     provider.clear()
 

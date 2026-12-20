@@ -59,7 +59,10 @@ def test_managed_pid_is_only_externally_scanned_for_its_client_random(
     session = SimpleNamespace(running=True, process=SimpleNamespace(pid=pid, poll=lambda: None))
     monkeypatch.setattr(memory, 'active_session', lambda: session)
 
-    def scan(scanned_pid: int, *, client_random: bytes, stop: object) -> dict[bytes, Secrets]:
+    def scan(
+        scanned_pid: int, *, client_random: bytes, stop: object, threads: int
+    ) -> dict[bytes, Secrets]:
+        assert threads == 1
         seen.append((scanned_pid, client_random, stop))
         return expected
 

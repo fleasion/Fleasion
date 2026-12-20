@@ -9,12 +9,13 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING
 import pytest
 
-from libfleasion.keyscan import AndroidProcess, Client, Secrets
+from libfleasion.keyscan import AndroidProcess, Client, Secrets, StopToken
 
 from fleasion.proxy.transport.splice_keys import KeyProvider
 from fleasion.utils.linux.client_keys import LinuxClientKey
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
     from pathlib import Path
 
 
@@ -97,14 +98,15 @@ def test_linux_splice_key_provider_scans_only_the_configured_client(
     ]:
         calls.clear()
         provider = KeyProvider(linux_client_key=selected)
-        result = provider._read(b'\xaa' * 32)
+        result = provider._read((b'\xaa' * 32,), StopToken())  # pyright: ignore[reportPrivateUsage]
         assert selected.encode() in result
         assert calls == expected
         provider.clear()
 
     calls.clear()
     monkeypatch.setattr(keys, 'find_android_community_process', lambda _client: None)
-    assert KeyProvider(linux_client_key=LinuxClientKey.MOCKTAIL)._read(b'\xaa' * 32) == {}
+    provider = KeyProvider(linux_client_key=LinuxClientKey.MOCKTAIL)
+    assert provider._read((b'\xaa' * 32,), StopToken()) == {}  # pyright: ignore[reportPrivateUsage]
     assert calls == []
 
 
@@ -116,8 +118,8 @@ def test_slow_missing_key_does_not_starve_other_connections(
     started, release = threading.Event(), threading.Event()
     provider = KeyProvider(linux_client_key=LinuxClientKey.ROSEMARY)
 
-    def fake_scan(client_random: bytes) -> dict[bytes, Secrets]:
-        if client_random == missing:
+    def fake_scan(client_randoms: Sequence[bytes], _stop: StopToken) -> dict[bytes, Secrets]:
+        if missing in client_randoms:
             started.set()
             release.wait(timeout=2)
             return {}
