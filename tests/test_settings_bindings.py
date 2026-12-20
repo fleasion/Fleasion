@@ -131,6 +131,22 @@ def test_line_edit_records_when_editing_finishes_and_shows_its_setting(
     assert control.text() == 'other.host'
 
 
+def test_finishing_an_edit_keeps_the_line_edit_undo_history(app: QApplication) -> None:
+    del app
+    settings = Settings(upstream_socks5_host='old.host')
+    control = QLineEdit()
+    bind_text(control, settings, 'upstream_socks5_host')
+
+    control.selectAll()
+    control.insert('new.host')
+    control.setCursorPosition(2)
+    control.editingFinished.emit()
+
+    assert settings.upstream_socks5_host == 'new.host'
+    assert control.isUndoAvailable()
+    assert control.cursorPosition() == 2
+
+
 def test_line_edit_refuses_a_setting_that_is_not_text(app: QApplication) -> None:
     del app
     with pytest.raises(TypeError, match='upstream_socks5_port'):

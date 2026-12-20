@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import time
 from typing import TYPE_CHECKING
 
@@ -42,6 +43,19 @@ def _wait_for(condition: object, timeout: float = 3.0) -> None:
 def quick_saves(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings_file_module, 'SAVE_DELAY_SECONDS', 0.05)
     monkeypatch.setattr(settings_file_module, 'RETRY_DELAY_SECONDS', 0.05)
+
+
+@pytest.mark.usefixtures('quick_saves')
+def test_a_setting_changed_on_a_worker_thread_is_saved(tmp_path: Path) -> None:
+    path = _saved(tmp_path / 'settings.json', always_on_top=False)
+    file = SettingsFile(path)
+
+    worker = threading.Thread(target=lambda: setattr(file.settings, 'always_on_top', True))
+    worker.start()
+    worker.join()
+
+    _wait_for(lambda: json.loads(path.read_text()).get('always_on_top') is True)
+    assert not file.has_pending_save
 
 
 @pytest.mark.usefixtures('quick_saves')

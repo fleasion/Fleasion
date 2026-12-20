@@ -89,8 +89,11 @@ def bind_text(control: QLineEdit, section: Section, field: str) -> None:
     _require(section, field, str)
 
     def show() -> None:
-        with QSignalBlocker(control):
-            control.setText(getattr(section, field))
+        # Redraw only a different value, which keeps the cursor and undo history
+        stored: str = getattr(section, field)
+        if control.text() != stored:
+            with QSignalBlocker(control):
+                control.setText(stored)
 
     def record() -> None:
         setattr(section, field, control.text())
