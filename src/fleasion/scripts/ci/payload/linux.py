@@ -12,32 +12,16 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 REQUIRED_MODULES = (
-    'fleasion.utils.qt.diagnostics',
     'libfleasion',
-    'libfleasion.animation',
-    'libfleasion.asset',
-    'libfleasion.compression',
-    'libfleasion.csg',
-    'libfleasion.keyscan',
-    'libfleasion.mesh',
-    'libfleasion.rbx',
-    'libfleasion.spring',
-    'libfleasion.texture',
-    'libfleasion.tls',
     'soundfile',
     'sounddevice',
     'cryptography.fernet',
     'h2',
-    'h2.connection',
-    'h2.config',
-    'h2.events',
-    'h2.settings',
-    'h2.exceptions',
     'hpack',
     'hyperframe',
     'browser_cookie3',
 )
-HELPER_MODULES = ('cryptography.x509', 'cryptography.x509.oid')
+HELPER_MODULES = ('cryptography.x509',)
 
 # The audio backends and Fontconfig must come from the host, not the GitHub runner
 _HOST_AUDIO_LIBRARY = re.compile(r'lib(portaudio|asound|jack|pulse|pulsecommon-|pipewire-)')
