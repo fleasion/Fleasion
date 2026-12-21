@@ -16,7 +16,7 @@ import pytest
 from fleasion.utils.linux import desktop as platform_linux
 from fleasion.utils.linux.launch import rosemary_interceptor as rosemary_launch_interceptor
 from fleasion.utils.linux.client_registry import (
-    ROSEMARY_CLIENT,
+    QUADRA_CLIENT,
     LinuxClientInstallation,
     RosemarySession,
     running_rosemary_players,
@@ -66,8 +66,7 @@ def test_implicit_quadra_relaunch_replaces_real_process_and_preserves_environmen
     cert.write_text('test fixture')
     (bundle / '__main__.py').write_text('import time\ntime.sleep(60)\n')
     installation = LinuxClientInstallation(
-        ROSEMARY_CLIENT, ROSEMARY_CLIENT.paths(home=tmp_path), binary, bundle,
-        quadra_launcher=True,
+        QUADRA_CLIENT, QUADRA_CLIENT.paths(home=tmp_path), binary, bundle,
     )
     prefix = tmp_path / 'prefix'
     env = {

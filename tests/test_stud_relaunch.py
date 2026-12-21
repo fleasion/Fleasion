@@ -8,9 +8,9 @@ import threading
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from fleasion.utils.linux import desktop as platform_linux
+from fleasion.utils.linux import client_registry, desktop as platform_linux
 from fleasion.utils.linux.clients import stud_relaunch
-from fleasion.utils.linux.client_registry import ROSEMARY_CLIENT, LinuxClientInstallation, RosemarySession
+from fleasion.utils.linux.client_registry import STUD_CLIENT, LinuxClientInstallation, RosemarySession
 
 if TYPE_CHECKING:
     import pytest
@@ -31,10 +31,15 @@ def _installed(home: Path) -> LinuxClientInstallation:
     command.write_bytes(b'stud')
     command.chmod(0o755)
     return LinuxClientInstallation(
-        ROSEMARY_CLIENT, ROSEMARY_CLIENT.paths(home=home),
-        executable=None, app_bundle=bundle, stud_managed=True,
+        STUD_CLIENT, STUD_CLIENT.paths(home=home),
+        executable=None, app_bundle=bundle,
         stud_command=(str(command),),
     )
+
+def _patch_players(monkeypatch: pytest.MonkeyPatch, find: object) -> None:
+    """Replace the process scan wherever it was imported."""
+    monkeypatch.setattr(client_registry, 'running_rosemary_players', find)
+    monkeypatch.setattr(platform_linux, 'running_rosemary_players', find)
 
 
 def _stub_running(monkeypatch: pytest.MonkeyPatch, *, session: RosemarySession | None) -> None:
@@ -42,7 +47,7 @@ def _stub_running(monkeypatch: pytest.MonkeyPatch, *, session: RosemarySession |
         del proc_root
         return (session,) if session is not None else ()
 
-    monkeypatch.setattr(platform_linux, 'running_rosemary_players', running)
+    _patch_players(monkeypatch, running)
 
 
 def test_stud_lifecycle_relaunch_stops_and_opens_the_launcher(
@@ -320,7 +325,7 @@ def test_external_stud_relaunch_preserves_one_use_join_uri(
         del proc_root
         return (session,)
 
-    monkeypatch.setattr(platform_linux, 'running_rosemary_players', running_sessions)
+    _patch_players(monkeypatch, running_sessions)
     monkeypatch.setattr(platform_linux, 'PROC_ROOT', proc)
     monkeypatch.setattr(platform_linux, '_active_rosemary_proxy_url', PROXY)
     monkeypatch.setattr(platform_linux, '_rosemary_prefix_path', None)

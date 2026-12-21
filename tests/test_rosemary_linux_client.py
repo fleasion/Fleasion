@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 from fleasion.utils.linux import desktop as platform_linux
 from fleasion.utils.linux.client_registry import (
+    NUTMEG_CLIENT,
     ROSEMARY_CLIENT,
     SOBER_CLIENT,
     LinuxClientInstallation,
@@ -161,8 +162,8 @@ def test_native_proxy_environment_and_launch_are_scoped(monkeypatch: pytest.Monk
     binary.write_text('bin', encoding='utf-8')
     bundle = _make_bundle(tmp_path)
     installation = LinuxClientInstallation(
-        ROSEMARY_CLIENT,
-        replace(ROSEMARY_CLIENT.paths(home=tmp_path), resource_roots=(bundle / 'Contents/Resources',)),
+        NUTMEG_CLIENT,
+        replace(NUTMEG_CLIENT.paths(home=tmp_path), resource_roots=(bundle / 'Contents/Resources',)),
         binary,
         bundle,
         desktop_launcher=False,
@@ -174,7 +175,7 @@ def test_native_proxy_environment_and_launch_are_scoped(monkeypatch: pytest.Monk
     monkeypatch.setattr(platform_linux, '_active_linux_proxy_client_key', None)
     monkeypatch.setattr(platform_linux, '_active_rosemary_proxy_url', None)
     assert platform_linux.set_linux_client_env_proxy_override('http://127.0.0.1:9999')
-    assert platform_linux.launch_as_standard_user('rosemary')
+    assert platform_linux.launch_as_standard_user(NUTMEG_CLIENT.app_id)
     assert launches[0][0] == [str(binary), 'run', str(bundle)]
     assert launches[0][1] is not None
     assert launches[0][1]['HTTPS_PROXY'] == 'http://127.0.0.1:9999'
@@ -185,12 +186,12 @@ def test_native_proxy_environment_and_launch_are_scoped(monkeypatch: pytest.Monk
     assert 'HTTPS_PROXY' in applied['extra_env']['ROSEMARY_ENVIRON'].splitlines()
     assert platform_linux.launch_as_standard_user(str(bundle / 'Contents/MacOS/RobloxPlayer'))
     assert launches[1][0] == [str(binary), 'run', str(bundle)]
-    assert platform_linux.clear_linux_client_env_proxy_override(client_key=LinuxClientKey.ROSEMARY)
+    assert platform_linux.clear_linux_client_env_proxy_override(client_key=LinuxClientKey.NUTMEG)
     assert json.loads(config_path.read_text(encoding='utf-8'))['extra_env'] == {}
     assert not (tmp_path / 'proxy-state.json').exists()
-    assert platform_linux.launch_as_standard_user('rosemary')
+    assert platform_linux.launch_as_standard_user(NUTMEG_CLIENT.app_id)
     assert launches[2][1] == {
-        'ROSEMARY_PREFIX': str(tmp_path / '.local/share/rosemary/prefixes/default')
+        'ROSEMARY_PREFIX': str(tmp_path / '.local/share/nutmeg/prefix')
     }
 
 
@@ -221,8 +222,8 @@ def test_nutmeg_desktop_launch_routes_uri_and_bypasses_bootstrap(
 ) -> None:
     bundle = _make_bundle(tmp_path)
     installation = LinuxClientInstallation(
-        ROSEMARY_CLIENT,
-        replace(ROSEMARY_CLIENT.paths(home=tmp_path), resource_roots=(bundle / 'Contents/Resources',)),
+        NUTMEG_CLIENT,
+        replace(NUTMEG_CLIENT.paths(home=tmp_path), resource_roots=(bundle / 'Contents/Resources',)),
         None,
         bundle,
         desktop_launcher=True,
@@ -246,14 +247,14 @@ def test_rosemary_custom_prefix_uses_direct_launcher_and_sets_guest_prefix(
     binary.write_text('binary')
     bundle = _make_bundle(tmp_path)
     installation = LinuxClientInstallation(
-        ROSEMARY_CLIENT, ROSEMARY_CLIENT.paths(home=tmp_path),
+        NUTMEG_CLIENT, NUTMEG_CLIENT.paths(home=tmp_path),
         binary, bundle, desktop_launcher=True,
     )
     prefix = tmp_path / 'custom-prefix'
     monkeypatch.setattr(platform_linux, 'detect_installed_clients', lambda **_kw: (installation,))
     monkeypatch.setattr(platform_linux, '_rosemary_prefix_path', str(prefix))
     monkeypatch.setattr(platform_linux, '_active_rosemary_proxy_url', None)
-    monkeypatch.setattr(platform_linux, '_linux_client_preference', 'rosemary')
+    monkeypatch.setattr(platform_linux, '_linux_client_preference', 'nutmeg')
     installed = platform_linux.linux_client_installations()
     assert len(installed) == 1
     assert installed[0].desktop_launcher is False
@@ -279,9 +280,9 @@ def test_rosemary_relative_prefix_refuses_to_launch(
     installation = LinuxClientInstallation(
         ROSEMARY_CLIENT, ROSEMARY_CLIENT.paths(home=tmp_path),
         binary, bundle, desktop_launcher=False,
+        prefix_override=Path('relative/unsafe-prefix'),
     )
     monkeypatch.setattr(platform_linux, 'get_selected_linux_client_installation', lambda: installation)
-    monkeypatch.setattr(platform_linux, '_rosemary_prefix_path', 'relative/unsafe-prefix')
     monkeypatch.setattr(platform_linux, '_active_rosemary_proxy_url', None)
     launched: list[object] = []
     monkeypatch.setattr(
@@ -309,7 +310,6 @@ def test_rosemary_env_proxy_launch_avoids_gtk_dbus_and_keeps_clientsettings_rout
     monkeypatch.setattr(
         platform_linux, 'get_selected_linux_client_installation', lambda: installation
     )
-    monkeypatch.setattr(platform_linux, '_rosemary_prefix_path', None)
     monkeypatch.setattr(
         platform_linux, '_active_rosemary_proxy_url', 'http://127.0.0.1:58443'
     )
@@ -404,10 +404,9 @@ def test_direct_nutmeg_launch_uses_configured_prefix_and_home(
     prefix = tmp_path / 'custom'
     config.write_text(json.dumps({'prefix_path': str(prefix), 'prefix_home': 'host'}))
     installation = LinuxClientInstallation(
-        ROSEMARY_CLIENT, ROSEMARY_CLIENT.paths(home=tmp_path), binary, bundle,
+        NUTMEG_CLIENT, NUTMEG_CLIENT.paths(home=tmp_path), binary, bundle,
         desktop_launcher=True,
     )
-    monkeypatch.setattr(platform_linux, '_rosemary_prefix_path', None)
     monkeypatch.setattr(platform_linux, '_active_rosemary_proxy_url', 'http://127.0.0.1:58443')
     monkeypatch.setattr(platform_linux, 'get_selected_linux_client_installation', lambda: installation)
     launched: list[dict[str, str]] = []
@@ -418,7 +417,6 @@ def test_direct_nutmeg_launch_uses_configured_prefix_and_home(
     assert platform_linux.launch_as_standard_user('roblox-player:test')
     assert launched[0]['ROSEMARY_PREFIX'] == str(prefix)
     assert launched[0]['ROSEMARY_PREFIX_HOME'] == 'host'
-    monkeypatch.setattr(platform_linux, '_rosemary_prefix_path', 'invalid-relative')
     replay = platform_linux.rosemary_proxy_environment()
     assert 'ROSEMARY_PREFIX' not in replay
     assert 'ROSEMARY_PREFIX_HOME' not in replay

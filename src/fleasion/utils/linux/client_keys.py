@@ -26,7 +26,27 @@ class LinuxClientKey(StrEnum):
     """Cordial, installed as a Flatpak or natively."""
 
     ROSEMARY = 'rosemary'
-    """Rosemary, running macOS Roblox from Nutmeg's app bundle."""
+    """Rosemary running a Roblox.app that no launcher below manages."""
+
+    QUADRA = 'quadra'
+    """Quadra, which runs macOS Roblox through Rosemary."""
+
+    NUTMEG = 'nutmeg'
+    """Nutmeg, which runs macOS Roblox through Rosemary."""
+
+    STUD = 'stud'
+    """Stud, which runs macOS Roblox through Rosemary."""
+
+
+ROSEMARY_CLIENT_KEYS: Final = frozenset(
+    {
+        LinuxClientKey.ROSEMARY,
+        LinuxClientKey.QUADRA,
+        LinuxClientKey.NUTMEG,
+        LinuxClientKey.STUD,
+    }
+)
+"""Every client that runs macOS Roblox through Rosemary."""
 
 
 class LinuxClientRuntime(StrEnum):

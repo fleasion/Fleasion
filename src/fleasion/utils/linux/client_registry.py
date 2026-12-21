@@ -1,28 +1,37 @@
 """Registry and discovery for supported Linux Roblox clients.
 
 Sober, Nightcap and Cordial support Flatpak metadata and app-scoped proxy
-settings. Mocktail and native community clients use isolated XDG roots. Rosemary uses a
-native executable and the macOS Roblox.app bundle supplied by Nutmeg, process
-arguments, or user-configured paths.
+settings. Mocktail and native community clients use isolated XDG roots.
+
+Quadra, Nutmeg and Stud each start their own copy of macOS Roblox through
+Rosemary, so each one is a client with its own bundle and prefix. A bundle none
+of them manages, found running or set by the user, belongs to the plain
+Rosemary client.
 """
 
 from __future__ import annotations
 
-import json
 import os
-import shlex
 import shutil
 import subprocess
 import sys
-import tomllib
 from dataclasses import dataclass, replace
 from pathlib import Path
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Literal, Protocol, TypedDict, Unpack, cast
+from typing import TYPE_CHECKING, Literal, Protocol, TypedDict, Unpack
 
 from libfleasion import keyscan
 
-from .client_keys import LinuxClientKey, LinuxClientRuntime
+from .client_keys import ROSEMARY_CLIENT_KEYS, LinuxClientKey, LinuxClientRuntime
+from .clients import nutmeg, quadra
+from .clients.rosemary import (
+    RosemaryLauncher,
+    RosemaryPrefix,
+    executable_file,
+    player_bundle,
+    prefix_from_environment,
+    process_prefix,
+)
 from .clients.stud import (
     STUD_APP_ID,
     StudSource,
@@ -118,7 +127,7 @@ class LinuxClientDescriptor:
 
     @property
     def desktop_id(self) -> str:
-        return self.desktop_ids[0]
+        return self.desktop_ids[0] if self.desktop_ids else ''
 
     def paths(
         self,
@@ -200,9 +209,16 @@ class LinuxClientInstallation:
     executable: Path | None
     app_bundle: Path | None = None
     desktop_launcher: bool = False
-    quadra_launcher: bool = False
-    stud_managed: bool = False
     stud_command: tuple[str, ...] = ()
+
+    running_prefix: RosemaryPrefix | None = None
+    """Prefix the running Player was started with, whatever the settings say now."""
+
+    prefix_override: Path | None = None
+    """Prefix the user chose in Fleasion, which outranks the launcher's own."""
+
+    flatpak_config: Path | None = None
+    """The launcher's settings file, only when it runs from a Flatpak."""
 
     @property
     def key(self) -> LinuxClientKey:
@@ -211,6 +227,14 @@ class LinuxClientInstallation:
     @property
     def display_name(self) -> str:
         return self.client.display_name
+
+    @property
+    def quadra_launcher(self) -> bool:
+        return self.key is LinuxClientKey.QUADRA
+
+    @property
+    def stud_managed(self) -> bool:
+        return self.key is LinuxClientKey.STUD
 
     @property
     def app_id(self) -> str:
@@ -236,12 +260,7 @@ class LinuxClientInstallation:
             ):
                 launcher = shutil.which('gtk-launch')
                 if launcher is not None and self.desktop_launcher:
-                    desktop_id = (
-                        'org.quadrahq.Quadra.RobloxLinks'
-                        if self.quadra_launcher
-                        else self.desktop_id.removesuffix('.desktop')
-                    )
-                    command = [launcher, desktop_id]
+                    command = [launcher, self.desktop_id.removesuffix('.desktop')]
                     if uri:
                         command.append(uri)
                     return command
@@ -358,21 +377,56 @@ CORDIAL_CLIENT = LinuxClientDescriptor(
 )
 
 
-ROSEMARY_CLIENT = LinuxClientDescriptor(
-    key=LinuxClientKey.ROSEMARY,
-    display_name='Rosemary (macOS Roblox)',
-    app_id='rosemary',
-    desktop_ids=('io.github.frolleks.Nutmeg.desktop',),
-    xdg_namespace='rosemary',
-    process_names=('rosemary',),
-    engine_process_names=('rosemary',),
-    cgroup_marker='',
-    config_filename='',
-    resource_relative_paths=(),
-    runtime=LinuxClientRuntime.ROSEMARY,
-)
+def _rosemary_client(
+    key: LinuxClientKey, display_name: str, app_id: str, desktop_ids: tuple[str, ...]
+) -> LinuxClientDescriptor:
+    return LinuxClientDescriptor(
+        key=key,
+        display_name=display_name,
+        app_id=app_id,
+        desktop_ids=desktop_ids,
+        xdg_namespace=key.value,
+        process_names=('rosemary',),
+        engine_process_names=('rosemary',),
+        cgroup_marker='',
+        config_filename='',
+        resource_relative_paths=(),
+        runtime=LinuxClientRuntime.ROSEMARY,
+    )
 
-LINUX_CLIENTS = (SOBER_CLIENT, MOCKTAIL_CLIENT, NIGHTCAP_CLIENT, CORDIAL_CLIENT, ROSEMARY_CLIENT)
+
+QUADRA_CLIENT = _rosemary_client(
+    LinuxClientKey.QUADRA,
+    'Quadra',
+    quadra.QUADRA_APP_ID,
+    # Only the link handler launches Roblox, but older versions registered others
+    (
+        quadra.QUADRA_LINKS_DESKTOP_ID,
+        f'{quadra.QUADRA_APP_ID}.Roblox.desktop',
+        f'{quadra.QUADRA_APP_ID}.desktop',
+    ),
+)
+NUTMEG_CLIENT = _rosemary_client(
+    LinuxClientKey.NUTMEG, 'Nutmeg', nutmeg.NUTMEG_APP_ID, (nutmeg.NUTMEG_DESKTOP_ID,)
+)
+STUD_CLIENT = _rosemary_client(
+    LinuxClientKey.STUD,
+    'Stud',
+    STUD_APP_ID,
+    (f'{STUD_APP_ID}.desktop', f'{STUD_APP_ID}.player.desktop'),
+)
+ROSEMARY_CLIENT = _rosemary_client(LinuxClientKey.ROSEMARY, 'Rosemary', 'rosemary', ())
+
+LINUX_CLIENTS = (
+    SOBER_CLIENT,
+    QUADRA_CLIENT,
+    NUTMEG_CLIENT,
+    STUD_CLIENT,
+    ROSEMARY_CLIENT,
+    MOCKTAIL_CLIENT,
+    NIGHTCAP_CLIENT,
+    CORDIAL_CLIENT,
+)
 LINUX_CLIENTS_BY_KEY: Mapping[str, LinuxClientDescriptor] = MappingProxyType(
     {client.key: client for client in LINUX_CLIENTS}
 )
@@ -460,26 +514,6 @@ class RosemarySession:
     start_ticks: int
 
 
-def _rosemary_bundle(value: str) -> Path | None:
-    path_text = value.removeprefix('/Volumes/Host') if value.startswith('/Volumes/Host/') else value
-    path = Path(path_text).expanduser()
-    if not path.is_absolute():
-        return None
-    for part in (path, *path.parents):
-        if part.name not in {'Roblox.app', 'RobloxPlayer.app'}:
-            continue
-        resources = part / 'Contents' / 'Resources'
-        executable = part / 'Contents' / 'MacOS' / 'RobloxPlayer'
-        if (
-            path in {part, executable}
-            and executable.is_file()
-            and (resources / 'ssl' / 'cacert.pem').is_file()
-        ):
-            return part.resolve()
-        return None
-    return None
-
-
 def _read_rosemary_candidate_cmdline(process: Path) -> bytes | None:
     """Reject unrelated argv prefixes without reading all of their metadata."""
     with (process / 'cmdline').open('rb') as stream:
@@ -508,7 +542,7 @@ def _rosemary_launch_target(argv: list[str]) -> str | None:
 def rosemary_player_bundle_from_argv(argv: list[str]) -> Path | None:
     """Resolve only a verified Player launch target, never a helper command."""
     target = _rosemary_launch_target(argv)
-    return _rosemary_bundle(target) if target is not None else None
+    return player_bundle(target) if target is not None else None
 
 
 def _read_rosemary_session(process: Path) -> RosemarySession | None:
@@ -784,6 +818,9 @@ def sober_flatpak_session_identity(*, proc_root: Path = Path('/proc')) -> str | 
     return next(iter(scopes)) if len(scopes) == 1 else None
 
 
+_PREFIX_HOMES = frozenset({None, '', 'host', 'prefix'})
+
+
 def running_rosemary_studios(*, proc_root: Path = Path('/proc')) -> tuple[int, ...]:
     """Find Rosemary Studio guests, which may share a Player cache prefix."""
     studio_pids: list[int] = []
@@ -807,253 +844,102 @@ def running_rosemary_studios(*, proc_root: Path = Path('/proc')) -> tuple[int, .
     return tuple(sorted(studio_pids))
 
 
-def rosemary_prefix_configuration(  # ruff: ignore[too-many-return-statements]
+def rosemary_prefix_configuration(
     installation: LinuxClientInstallation,
     *,
-    prefix_path: str | Path | None = None,
     environ: Mapping[str, str] | None = None,
 ) -> tuple[Path, bool] | None:
     """Resolve the selected Rosemary prefix and whether it uses the host home.
 
-    Invalid persisted configuration fails closed rather than guessing a
-    different prefix for destructive cache operations.
+    The prefix chosen in Fleasion comes first, then the one a running Player was
+    started with, then the launcher's own settings. Settings that can't be
+    trusted give None rather than a guess, since caches are deleted there.
     """
     home = installation.paths.home
     environment = os.environ if environ is None else environ
-    if installation.stud_managed:
+
+    if installation.key is LinuxClientKey.STUD:
         root = (
             stud_data_root_for_bundle(installation.app_bundle) if installation.app_bundle else None
         )
-        if root is None:
-            return None
-        if prefix_path is not None and _resolved(prefix_path) != _resolved(root / 'prefix'):
-            return None
-        # Stud sets ROSEMARY_PREFIX explicitly, overriding the launcher environment
+        # Stud always names its own prefix, so no other choice can apply to it
         mode = environment.get('ROSEMARY_PREFIX_HOME')
-        if mode not in {None, '', 'host', 'prefix'}:
+        if root is None or mode not in _PREFIX_HOMES:
             return None
         return root / 'prefix', mode == 'host'
-    xdg_config = environment.get('XDG_CONFIG_HOME', '')
-    config_dir = (
-        Path(xdg_config) if xdg_config and Path(xdg_config).is_absolute() else home / '.config'
-    )
-    xdg_data = environment.get('XDG_DATA_HOME', '')
-    data_home = (
-        Path(xdg_data) if xdg_data and Path(xdg_data).is_absolute() else home / '.local/share'
-    )
-    settings: dict[str, object] = {}
-    if _quadra_is_bundle(installation.app_bundle, home):
-        settings = _quadra_settings(home, environment)
-        if settings.get('prefix') == 'Rosemary default' and not prefix_path:
-            return None
-        prefix = data_home / 'quadra/prefix'
-    elif (
-        installation.app_bundle is None
-        or installation.desktop_launcher
-        or installation.app_bundle.is_relative_to(home / '.local/share/nutmeg/versions')
-    ):
-        prefix = data_home / 'nutmeg' / 'prefix'
-        config_path = config_dir / 'nutmeg' / 'config.json'
-        try:
-            raw_settings: object = json.loads(config_path.read_text(encoding='utf-8'))
-            if not isinstance(raw_settings, dict):
-                return None
-            settings = cast('dict[str, object]', raw_settings)
-        except FileNotFoundError:
-            pass
-        except OSError, UnicodeDecodeError, ValueError:
-            return None
+
+    if installation.key is LinuxClientKey.QUADRA:
+        configured = quadra.configured_prefix(home, environment, installation.app_bundle)
+    elif installation.key is LinuxClientKey.NUTMEG:
+        configured = nutmeg.configured_prefix(home, environment, installation.app_bundle)
     else:
-        prefix = data_home / 'rosemary/prefixes/default'
-    configured_prefix = (
-        prefix_path or environment.get('ROSEMARY_PREFIX') or settings.get('prefix_path')
-    )
-    if configured_prefix:
-        candidate = (
-            Path(configured_prefix).expanduser()
-            if isinstance(configured_prefix, (str, Path))
-            else None
-        )
-        if candidate is None or not candidate.is_absolute():
-            return None
-        prefix = candidate
-    guest_home_mode = environment.get('ROSEMARY_PREFIX_HOME') or settings.get('prefix_home')
-    if guest_home_mode not in {None, '', 'host', 'prefix'}:
-        return None
-    return prefix, guest_home_mode == 'host'
+        configured = prefix_from_environment(home, environment)
+
+    if (chosen := installation.prefix_override) is not None:
+        host_home = configured is not None and configured.host_home
+        return (chosen, host_home) if chosen.is_absolute() else None
+    prefix = installation.running_prefix or configured
+    return (prefix.path, prefix.host_home) if prefix is not None else None
 
 
 def rosemary_guest_home(
     installation: LinuxClientInstallation,
     *,
-    prefix_path: str | Path | None = None,
     environ: Mapping[str, str] | None = None,
 ) -> Path | None:
     """Resolve the selected macOS guest home without executing guest code."""
-    configuration = rosemary_prefix_configuration(
-        installation, prefix_path=prefix_path, environ=environ
-    )
+    configuration = rosemary_prefix_configuration(installation, environ=environ)
     if configuration is None:
         return None
-    prefix, host_home = configuration
-    home = installation.paths.home
-    return home if host_home else prefix / 'root' / 'Users' / home.name
+    return RosemaryPrefix(*configuration).guest_home(installation.paths.home)
 
 
-def _nutmeg_desktop_exists(home: Path, environ: Mapping[str, str]) -> bool:
-    paths = [home / '.local/share/applications/io.github.frolleks.Nutmeg.desktop']
-    paths.extend(
-        Path(root) / 'applications/io.github.frolleks.Nutmeg.desktop'
-        for root in environ.get('XDG_DATA_DIRS', '/usr/local/share:/usr/share').split(':')
-        if root
-    )
-    for path in paths:
-        try:
-            content = path.read_text(encoding='utf-8')
-        except OSError:
-            continue
-        exec_line = next(
-            (line[5:].strip() for line in content.splitlines() if line.startswith('Exec=')), ''
-        )
-        if not exec_line:
-            continue
-        try:
-            tokens = shlex.split(exec_line)
-        except ValueError:
-            continue
-        if tokens and (not tokens[0].startswith('/') or Path(tokens[0]).is_file()):
-            return True
-    return False
+def linux_client_cookie_store(installation: LinuxClientInstallation) -> Path | None:
+    """Return the file a client keeps its Roblox login in, or None when it has none we can read."""
+    paths = installation.paths
+    if installation.client.runtime is LinuxClientRuntime.ROSEMARY:
+        configuration = rosemary_prefix_configuration(installation)
+        if configuration is None:
+            return None
+        return RosemaryPrefix(*configuration).cookie_store(paths.home)
+    match installation.key:
+        case LinuxClientKey.SOBER:
+            return paths.data_root / 'cookies'
+        case LinuxClientKey.MOCKTAIL:
+            return paths.flatpak_root / 'auth' / 'roblox.cookie'
+        case LinuxClientKey.NIGHTCAP:
+            return paths.data_root.parent.parent / 'auth' / 'roblox.cookie'
+        case _:
+            return None
 
 
-def _nutmeg_app_bundle(home: Path) -> Path | None:
-    root = home / '.local' / 'share' / 'nutmeg' / 'versions'
-    try:
-        bundles = list(root.glob('*/Roblox.app'))
-    except OSError:
-        return None
-    for path in sorted(bundles, reverse=True):
-        if (bundle := _rosemary_bundle(str(path))) is not None:
-            return bundle
-    return None
-
-
-_QUADRA_BUNDLE_NAMES = ('RobloxPlayer.app', 'Roblox.app')
-
-
-def _quadra_app_bundle(home: Path) -> Path | None:
-    root = home / '.local/share/quadra/roblox'
-    for name in _QUADRA_BUNDLE_NAMES:
-        if (bundle := _rosemary_bundle(str(root / name))) is not None:
-            return bundle
-    return None
-
-
-def _quadra_is_bundle(bundle: Path | None, home: Path) -> bool:
-    root = home / '.local/share/quadra/roblox'
-    return bundle is not None and any(
-        _resolved(bundle) == _resolved(root / name) for name in _QUADRA_BUNDLE_NAMES
+def rosemary_player_sessions(
+    installation: LinuxClientInstallation, *, proc_root: Path = Path('/proc')
+) -> tuple[RosemarySession, ...]:
+    """Return the running Players of one Rosemary client, never another launcher's."""
+    if installation.app_bundle is None:
+        return ()
+    return tuple(
+        session
+        for session in running_rosemary_players(proc_root=proc_root)
+        if session.bundle == installation.app_bundle
     )
 
 
-def _quadra_config_path(home: Path, environ: Mapping[str, str]) -> Path:
-    config_home = environ.get('XDG_CONFIG_HOME', '')
-    base = (
-        Path(config_home) if config_home and Path(config_home).is_absolute() else home / '.config'
-    )
-    return base / 'quadra/config.toml'
-
-
-def _quadra_settings(home: Path, environ: Mapping[str, str]) -> dict[str, object]:
-    try:
-        data: object = tomllib.loads(_quadra_config_path(home, environ).read_text(encoding='utf-8'))
-    except OSError, UnicodeError, ValueError:
-        return {}
-    return cast('dict[str, object]', data)
-
-
-def _quadra_runner_binary(  # ruff: ignore[too-many-return-statements]
-    home: Path, environ: Mapping[str, str]
-) -> Path | None:
-    settings = _quadra_settings(home, environ)
-    runner = settings.get('runner')
-    if isinstance(runner, str) and runner.startswith('Custom ('):
-        custom = settings.get('custom_runner_path')
-        if isinstance(custom, str) and custom:
-            candidate = Path(custom).expanduser()
-            if candidate.is_file() and os.access(candidate, os.X_OK):
-                return candidate
-        return None
-    if isinstance(runner, str) and runner.startswith('Butter: '):
-        for root in (
-            home / '.local/share/butter/runners',
-            home / '.var/app/io.github.microlift.butter/data/butter/runners',
-        ):
-            for manifest in sorted(root.glob('*/runner.toml')):
-                try:  # ruff: ignore[too-many-statements-in-try-clause]
-                    fields = tomllib.loads(manifest.read_text(encoding='utf-8'))
-                    if runner != f'Butter: {fields.get("name")}':
-                        continue
-                    relative = fields.get('executable')
-                    if not isinstance(relative, str):
-                        continue
-                    candidate = manifest.parent / relative
-                    if candidate.is_file() and os.access(candidate, os.X_OK):
-                        return candidate
-                except OSError, UnicodeError, ValueError:
-                    continue
-        return None
-    if runner not in {'Quadra', None}:
-        return None
-    installed = home / '.local/share/quadra/rosemary'
-    for candidate in sorted(installed.glob('*/Rosemary/bin/rosemary'), reverse=True):
-        if candidate.is_file() and os.access(candidate, os.X_OK):
-            return candidate
-    return None
-
-
-def _quadra_desktop_exists(home: Path, environ: Mapping[str, str]) -> bool:
-    filename = 'org.quadrahq.Quadra.RobloxLinks.desktop'
-    roots = [home / '.local/share/applications']
-    roots.extend(
-        Path(root) / 'applications'
-        for root in environ.get('XDG_DATA_DIRS', '/usr/local/share:/usr/share').split(':')
-        if root
-    )
-    for root in roots:
-        try:
-            lines = (root / filename).read_text(encoding='utf-8').splitlines()
-        except OSError:
-            continue
-        if any(line.startswith('Exec=') and '--roblox' in line for line in lines):
-            return True
-    return False
-
-
-def _matching_stud_source(
-    bundle: Path | None,
+def _stud_sources(
+    sessions: Sequence[RosemarySession],
     sources: tuple[StudSource, ...],
-) -> StudSource | None:
-    if bundle is None:
-        return None
-    root = stud_data_root_for_bundle(bundle)
-    return next((source for source in sources if source.data_root == root), None)
-
-
-def _rosemary_installation(
     *,
     home: Path,
     environ: Mapping[str, str],
     which: Callable[[str], str | None],
     proc_root: Path,
-    app_path: str | Path | None = None,
-    binary_path: str | Path | None = None,
-    stud_sources: tuple[StudSource, ...] = (),
-) -> LinuxClientInstallation | None:
-    sessions = running_rosemary_players(proc_root=proc_root)
-    sources = list(stud_sources)
+) -> tuple[StudSource, ...]:
+    """Add the copies of Stud that only a running Player gives away."""
+    found = list(sources)
     for session in sessions:
-        if any(source.data_root == stud_data_root_for_bundle(session.bundle) for source in sources):
+        root = stud_data_root_for_bundle(session.bundle)
+        if root is None or any(source.data_root == root for source in found):
             continue
         source = discover_running_stud_source(
             session.bundle,
@@ -1062,69 +948,125 @@ def _rosemary_installation(
             environ=environ,
             proc_root=proc_root,
             flatpak_executable=which('flatpak'),
-            flatpak_installed=any(item.flatpak for item in stud_sources),
+            flatpak_installed=any(item.flatpak for item in sources),
         )
         if source is not None:
-            sources.append(source)
-    stud_sources = tuple(sources)
-    desktop = _nutmeg_desktop_exists(home, environ)
-    quadra_desktop = _quadra_desktop_exists(home, environ)
-    configured_binary = Path(binary_path).expanduser() if binary_path else None
-    binary = (
-        str(configured_binary)
-        if configured_binary is not None
-        and configured_binary.is_file()
-        and os.access(configured_binary, os.X_OK)
-        else None
+            found.append(source)
+    return tuple(found)
+
+
+def _rosemary_installations(
+    *,
+    home: Path,
+    environ: Mapping[str, str],
+    which: Callable[[str], str | None],
+    proc_root: Path,
+    app_path: str | Path | None = None,
+    binary_path: str | Path | None = None,
+    stud_sources: tuple[StudSource, ...] = (),
+) -> tuple[LinuxClientInstallation, ...]:
+    """Detect every Rosemary launcher, then a Player none of them manages.
+
+    Each launcher uses the build its newest running Player was started from,
+    since an update can replace the current build while an older one is open.
+    """
+    sessions = sorted(
+        running_rosemary_players(proc_root=proc_root),
+        key=lambda session: session.start_ticks,
+        reverse=True,
     )
-    running_binary = next(
+    configured_binary = executable_file(binary_path)
+    configured_bundle = player_bundle(app_path) if app_path else None
+    candidates = [session.bundle for session in sessions]
+    if configured_bundle is not None:
+        candidates.insert(0, configured_bundle)
+
+    def install(
+        client: LinuxClientDescriptor,
+        bundle: Path | None,
+        executable: Path | None,
+        *,
+        desktop_launcher: bool = False,
+        stud_command: tuple[str, ...] = (),
+        flatpak_config: Path | None = None,
+    ) -> LinuxClientInstallation:
+        session = next((session for session in sessions if session.bundle == bundle), None)
+        running = session.launcher if session is not None and session.launcher.is_file() else None
+        return LinuxClientInstallation(
+            client,
+            replace(
+                client.paths(home=home, environ=environ),
+                resource_roots=(bundle / 'Contents' / 'Resources',) if bundle else (),
+            ),
+            configured_binary or running or executable,
+            bundle,
+            desktop_launcher=desktop_launcher,
+            stud_command=stud_command,
+            running_prefix=(
+                process_prefix(proc_root / str(session.pid), home) if session is not None else None
+            ),
+            flatpak_config=flatpak_config,
+        )
+
+    installed: list[LinuxClientInstallation] = []
+    launchers: list[RosemaryLauncher] = []
+    for client, discover in ((QUADRA_CLIENT, quadra.discover), (NUTMEG_CLIENT, nutmeg.discover)):
+        launcher = discover(home, environ, which)
+        if launcher is None:
+            continue
+        launchers.append(launcher)
+        in_use = next((item for item in candidates if launcher.owns(item)), None)
+        startable = launcher.executable is not None or launcher.has_desktop_entry
+        if in_use is None and not startable:
+            continue
+        installed.append(
+            install(
+                client,
+                in_use or launcher.bundle,
+                launcher.executable,
+                desktop_launcher=launcher.has_desktop_entry,
+                flatpak_config=launcher.flatpak_config,
+            )
+        )
+
+    studs = _stud_sources(
+        sessions, stud_sources, home=home, environ=environ, which=which, proc_root=proc_root
+    )
+    stud_bundles = [
+        (source, bundle)
+        for source in studs
+        for bundle in (
+            *(item for item in candidates if stud_data_root_for_bundle(item) == source.data_root),
+            source.bundle,
+        )
+        if bundle is not None
+    ]
+    if stud_bundles:
+        # A running or configured build comes before one that is only installed
+        source, bundle = min(stud_bundles, key=lambda pair: pair[1] not in candidates)
+        installed.append(
+            install(
+                STUD_CLIENT, bundle, executable_file(which('rosemary')), stud_command=source.command
+            )
+        )
+
+    unmanaged = next(
         (
-            str(session.launcher)
-            for session in sorted(sessions, key=lambda s: s.start_ticks, reverse=True)
-            if session.launcher.is_file()
+            bundle
+            for bundle in candidates
+            if not any(launcher.owns(bundle) for launcher in launchers)
+            and not any(stud_data_root_for_bundle(bundle) == source.data_root for source in studs)
         ),
         None,
     )
-    executable_path = (
-        binary or running_binary or _quadra_runner_binary(home, environ) or which('rosemary')
-    )
-    executable = Path(executable_path) if executable_path is not None else None
-    configured_bundle = _rosemary_bundle(str(app_path)) if app_path else None
-    bundle = (
-        configured_bundle
-        or next(
-            (
-                session.bundle
-                for session in sorted(sessions, key=lambda s: s.start_ticks, reverse=True)
-            ),
-            None,
+    if unmanaged is not None:
+        fallback = executable_file(which('rosemary')) or next(
+            (launcher.executable for launcher in launchers if launcher.executable), None
         )
-        or _quadra_app_bundle(home)
-        or _nutmeg_app_bundle(home)
-        or next((source.bundle for source in stud_sources if source.bundle is not None), None)
-    )
-    stud = _matching_stud_source(bundle, stud_sources)
-    quadra = _quadra_is_bundle(bundle, home)
-    if not (
-        desktop
-        or stud is not None
-        or (quadra and quadra_desktop)
-        or sessions
-        or (executable is not None and bundle is not None)
-    ):
-        return None
-    paths = ROSEMARY_CLIENT.paths(home=home, environ=environ)
-    paths = replace(paths, resource_roots=(bundle / 'Contents' / 'Resources',) if bundle else ())
-    return LinuxClientInstallation(
-        ROSEMARY_CLIENT,
-        paths,
-        executable,
-        bundle,
-        (quadra_desktop if quadra else desktop and configured_bundle is None),
-        quadra,
-        stud is not None,
-        stud.command if stud is not None else (),
-    )
+        plain = install(ROSEMARY_CLIENT, unmanaged, fallback)
+        if plain.executable is not None or unmanaged in {session.bundle for session in sessions}:
+            installed.append(plain)
+    return tuple(installed)
 
 
 def native_nightcap_desktop(home: Path, environ: Mapping[str, str]) -> bool:
@@ -1219,7 +1161,7 @@ def detect_installed_clients(
             env=_flatpak_probe_env(environment, home=resolved_home),
         ),
     )
-    rosemary = _rosemary_installation(
+    rosemary = _rosemary_installations(
         home=resolved_home,
         environ=environment,
         which=find_executable,
@@ -1228,8 +1170,7 @@ def detect_installed_clients(
         binary_path=rosemary_binary_path,
         stud_sources=stud_sources,
     )
-    if rosemary is not None:
-        detected.append(rosemary)
+    detected.extend(rosemary)
     return tuple(detected)
 
 
@@ -1271,6 +1212,68 @@ def query_default_roblox_handler(**kwargs: Unpack[_QueryHandlerKwargs]) -> str |
     return handlers[0] if handlers else None
 
 
+def _running_client_sessions(
+    installation: LinuxClientInstallation, proc_root: Path
+) -> tuple[RosemarySession | MocktailSession | SoberSession, ...]:
+    """Return the Players and launchers one client has open."""
+    if installation.client.runtime is LinuxClientRuntime.ROSEMARY:
+        return rosemary_player_sessions(installation, proc_root=proc_root)
+    if installation.key is LinuxClientKey.SOBER:
+        # The native Sober window runs before its Android Main process starts
+        # It still represents the most recently opened Roblox client
+        return _running_sober_sessions(proc_root=proc_root, launcher=None)
+
+    # Native clients are told apart by their program and sandboxed ones by their Flatpak
+    native = installation.client.runtime is LinuxClientRuntime.NATIVE
+    executable = installation.executable if native else None
+    flatpak_id = None if native else installation.app_id
+    launcher: Literal['mocktail', 'cordial-shell']
+    if installation.key is LinuxClientKey.CORDIAL:
+        players = running_installed_cordial_players(installation, proc_root=proc_root)
+        launcher = 'cordial-shell'
+    else:
+        players = running_mocktail_players(
+            proc_root=proc_root, executable=executable, flatpak_id=flatpak_id
+        )
+        launcher = 'mocktail'
+    return players + running_community_launchers(
+        launcher, proc_root=proc_root, executable=executable, flatpak_id=flatpak_id
+    )
+
+
+def find_running_client_starts(
+    installations: Iterable[LinuxClientInstallation], *, proc_root: Path = Path('/proc')
+) -> dict[str, int]:
+    """Return when each running client's newest process started, by client key."""
+    return {
+        installation.key: max(session.start_ticks for session in sessions)
+        for installation in installations
+        if (sessions := _running_client_sessions(installation, proc_root))
+    }
+
+
+def _has_saved_login(installation: LinuxClientInstallation) -> bool:
+    store = linux_client_cookie_store(installation)
+    try:
+        return store is not None and store.stat().st_size > 0
+    except OSError:
+        return False
+
+
+def _eligible_installations(
+    selection: str, installations: tuple[LinuxClientInstallation, ...]
+) -> tuple[LinuxClientInstallation, ...]:
+    """Return the installations a selection allows, from which one is then chosen."""
+    if selection == 'auto':
+        return installations
+    exact = tuple(item for item in installations if item.key == selection)
+    if exact or selection != LinuxClientKey.ROSEMARY:
+        return exact
+    # Rosemary covered every launcher before each became its own client, and
+    # saved settings still say so
+    return tuple(item for item in installations if item.key in ROSEMARY_CLIENT_KEYS)
+
+
 def select_linux_client(
     selection: str = 'auto',
     *,
@@ -1283,16 +1286,19 @@ def select_linux_client(
     running_client_starts: Mapping[str, int] | None = None,
     observed_running_starts: dict[str, int] | None = None,
     recent_client_key: str | None = None,
-    rosemary_running: bool | None = None,
-    mocktail_running: bool | None = None,
 ) -> LinuxClientInstallation | None:
-    """Prefer the newest verified Player in auto mode, then the desktop handler."""
+    """Choose the client a selection means right now.
+
+    Auto prefers the client opened last, then the one that was running most
+    recently, the one that opens Roblox links, and one that is signed in.
+    """
     normalized = str(selection).strip().casefold()
     if normalized != 'auto' and normalized not in LINUX_CLIENTS_BY_KEY:
         choices = ', '.join(('auto', *LINUX_CLIENTS_BY_KEY))
         msg = f'Linux client selection must be one of: {choices}'
         raise ValueError(msg)
-    installations = (
+    installations = _eligible_installations(
+        normalized,
         tuple(installed)
         if installed is not None
         else detect_installed_clients(
@@ -1301,107 +1307,41 @@ def select_linux_client(
             which=which,
             run=run,
             proc_root=proc_root,
-        )
+        ),
     )
+    if len(installations) <= 1:
+        return installations[0] if installations else None
+
+    # Another user's home says nothing about the processes running here
+    current_home = home is None or _home_path(
+        home, os.environ if environ is None else environ
+    ) == _home_path(None, os.environ)
+    if running_client_starts is None:
+        inspect = current_home or proc_root != Path('/proc')
+        running_client_starts = (
+            find_running_client_starts(installations, proc_root=proc_root) if inspect else {}
+        )
+
     # Keyed by plain strings since selections and start ticks arrive as text
     by_key: dict[str, LinuxClientInstallation] = {
         installation.key: installation for installation in installations
     }
-    if normalized != 'auto':
-        return by_key.get(normalized)
-    if len(installations) <= 1:
-        return installations[0] if installations else None
-
-    starts = dict(running_client_starts) if running_client_starts is not None else {}
-    current_home = home is None or _home_path(
-        home, os.environ if environ is None else environ
-    ) == _home_path(None, os.environ)
-    if running_client_starts is None and (current_home or proc_root != Path('/proc')):
-        if LinuxClientKey.ROSEMARY in by_key:
-            rosemary_bundle = by_key[LinuxClientKey.ROSEMARY].app_bundle
-            rosemary_sessions = tuple(
-                session
-                for session in running_rosemary_players(proc_root=proc_root)
-                if rosemary_bundle is None or session.bundle == rosemary_bundle
-            )
-            if rosemary_sessions:
-                starts[LinuxClientKey.ROSEMARY] = max(
-                    session.start_ticks for session in rosemary_sessions
-                )
-        for key in (LinuxClientKey.MOCKTAIL, LinuxClientKey.NIGHTCAP):
-            if key not in by_key:
-                continue
-            installation = by_key[key]
-            sessions = running_mocktail_players(
-                proc_root=proc_root,
-                executable=installation.executable
-                if installation.client.runtime is LinuxClientRuntime.NATIVE
-                else None,
-                flatpak_id=installation.app_id
-                if installation.client.runtime is LinuxClientRuntime.FLATPAK
-                else None,
-            )
-            launchers = running_community_launchers(
-                'mocktail',
-                proc_root=proc_root,
-                executable=installation.executable
-                if installation.client.runtime is LinuxClientRuntime.NATIVE
-                else None,
-                flatpak_id=installation.app_id
-                if installation.client.runtime is LinuxClientRuntime.FLATPAK
-                else None,
-            )
-            if sessions or launchers:
-                starts[key] = max(session.start_ticks for session in (*sessions, *launchers))
-        if LinuxClientKey.CORDIAL in by_key:
-            installation = by_key[LinuxClientKey.CORDIAL]
-            sessions = running_installed_cordial_players(installation, proc_root=proc_root)
-            launchers = running_community_launchers(
-                'cordial-shell',
-                proc_root=proc_root,
-                executable=installation.executable
-                if installation.client.runtime is LinuxClientRuntime.NATIVE
-                else None,
-                flatpak_id=installation.app_id
-                if installation.client.runtime is LinuxClientRuntime.FLATPAK
-                else None,
-            )
-            if sessions or launchers:
-                starts[LinuxClientKey.CORDIAL] = max(
-                    session.start_ticks for session in (*sessions, *launchers)
-                )
-        if LinuxClientKey.SOBER in by_key:
-            # The native Sober window runs before its Android Main process starts
-            # It still represents the most recently opened Roblox client
-            sober_sessions = _running_sober_sessions(proc_root=proc_root, launcher=None)
-            if sober_sessions:
-                starts[LinuxClientKey.SOBER] = max(
-                    session.start_ticks for session in sober_sessions
-                )
-    # Preserve the existing explicit process-presence overrides for callers
-    # which cannot supply start ticks
-    for key, override in (
-        (LinuxClientKey.ROSEMARY, rosemary_running),
-        (LinuxClientKey.MOCKTAIL, mocktail_running),
-    ):
-        if override is True:
-            starts.setdefault(key, 0)
-        elif override is False:
-            starts.pop(key, None)
-    active = {key: ticks for key, ticks in starts.items() if key in by_key}
+    active = {key: ticks for key, ticks in running_client_starts.items() if key in by_key}
     if observed_running_starts is not None:
         # Reuse verified process presence instead of enumerating /proc twice
         observed_running_starts.update(active)
+
     if active:
         newest = max(active.values())
-        newest_keys = {key for key, ticks in active.items() if ticks == newest}
-        if len(newest_keys) == 1:
-            return by_key[next(iter(newest_keys))]
+        candidates = {key for key, ticks in active.items() if ticks == newest}
     else:
         # Keep the last detected client after it exits; otherwise Auto would
         # clear the desktop handler's cache instead of the just-closed Player
-        newest_keys = {recent_client_key} if recent_client_key in by_key else set[str]()
+        candidates = {recent_client_key} if recent_client_key in by_key else set[str]()
+    if len(candidates) == 1:
+        return by_key[next(iter(candidates))]
 
+    remaining = [item for item in installations if not candidates or item.key in candidates]
     handlers = query_default_roblox_handlers(
         home=home,
         environ=environ,
@@ -1409,15 +1349,15 @@ def select_linux_client(
         run=run,
     )
     for handler in handlers:
-        for installation in installations:
-            if (not newest_keys or installation.key in newest_keys) and (
-                handler in installation.client.desktop_ids
-            ):
+        for installation in remaining:
+            if handler in installation.client.desktop_ids:
                 return installation
-    for descriptor in LINUX_CLIENTS:
-        if descriptor.key in by_key and (not newest_keys or descriptor.key in newest_keys):
-            return by_key[descriptor.key]
-    return None
+
+    order = {key: index for index, key in enumerate(LINUX_CLIENTS_BY_KEY)}
+    return min(
+        remaining,
+        key=lambda item: (not _has_saved_login(item), order.get(item.key, len(order))),
+    )
 
 
 def identify_resource_owner(

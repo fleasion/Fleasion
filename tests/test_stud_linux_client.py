@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from fleasion.utils.linux import desktop as platform_linux
+from fleasion.utils.linux import client_registry, desktop as platform_linux
 from fleasion.utils.linux.client_registry import (
-    ROSEMARY_CLIENT,
+    STUD_CLIENT,
     LinuxClientInstallation,
     RosemarySession,
     detect_installed_clients,
@@ -25,6 +26,11 @@ if TYPE_CHECKING:
     import pytest
 
 PROXY = 'http://127.0.0.1:58443'
+
+def _patch_players(monkeypatch: pytest.MonkeyPatch, find: object) -> None:
+    """Replace the process scan wherever it was imported."""
+    monkeypatch.setattr(client_registry, 'running_rosemary_players', find)
+    monkeypatch.setattr(platform_linux, 'running_rosemary_players', find)
 
 
 def _make_stud(home: Path, *, flatpak: bool = False, build: str = 'version-abc123') -> tuple[StudSource, Path]:
@@ -63,8 +69,8 @@ def _proc_process(proc_root: Path, pid: int, command: list[str], environment: di
 
 def _installation(home: Path, source: StudSource, app: Path) -> LinuxClientInstallation:
     return LinuxClientInstallation(
-        ROSEMARY_CLIENT, ROSEMARY_CLIENT.paths(home=home),
-        None, app, stud_managed=True, stud_command=source.command,
+        STUD_CLIENT, STUD_CLIENT.paths(home=home),
+        None, app, stud_command=source.command,
     )
 
 
@@ -78,7 +84,7 @@ def test_native_stud_discovery_launch_and_guest_home(tmp_path: Path) -> None:
     )
     assert len(found) == 1
     installation = found[0]
-    assert installation.key == 'rosemary'
+    assert installation.key == 'stud'
     assert installation.stud_managed
     assert installation.stud_command == source.command
     assert installation.app_bundle == app
@@ -88,10 +94,9 @@ def test_native_stud_discovery_launch_and_guest_home(tmp_path: Path) -> None:
     ]
     assert installation.launch_command() == [str(tmp_path / 'bin/stud'), '--roblox']
     assert rosemary_guest_home(installation, environ={}) == source.prefix / 'root/Users' / tmp_path.name
-    assert rosemary_guest_home(installation, environ={}, prefix_path=source.prefix) == (
-        source.prefix / 'root/Users' / tmp_path.name
-    )
-    assert rosemary_guest_home(installation, environ={}, prefix_path=tmp_path / 'other') is None
+    # Stud always names its own prefix, so one chosen for another launcher can't apply
+    elsewhere = replace(installation, prefix_override=tmp_path / 'other')
+    assert rosemary_guest_home(elsewhere, environ={}) == source.prefix / 'root/Users' / tmp_path.name
 
 
 def test_stud_reader_rejects_stale_and_traversal_builds(tmp_path: Path) -> None:
@@ -150,7 +155,6 @@ def test_stud_guest_only_proxy_environment_and_launch(
     source, app = _make_stud(tmp_path)
     installed = _installation(tmp_path, source, app)
     monkeypatch.setattr(platform_linux, 'get_selected_linux_client_installation', lambda: installed)
-    monkeypatch.setattr(platform_linux, '_rosemary_prefix_path', None)
     monkeypatch.setattr(platform_linux, '_active_rosemary_proxy_url', PROXY)
     monkeypatch.delenv('ROSEMARY_ENVIRON', raising=False)
     launched: list[tuple[list[str], dict[str, str]]] = []
@@ -168,24 +172,9 @@ def test_stud_guest_only_proxy_environment_and_launch(
     assert f'https_proxy={PROXY}' in guest
     assert f'NO_PROXY=localhost,127.0.0.1,::1' in guest
     assert not any('setup.rbxcdn.com' in line for line in guest)
-    assert platform_linux.launch_as_standard_user(ROSEMARY_CLIENT.app_id)
+    assert platform_linux.launch_as_standard_user(STUD_CLIENT.app_id)
     # The normal client request also uses Stud, never a raw Rosemary executable
     assert all(command[0] == source.command[0] for command, _env in launched)
-
-
-def test_stud_prefix_mismatch_blocks_launch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    source, app = _make_stud(tmp_path)
-    monkeypatch.setattr(platform_linux, 'get_selected_linux_client_installation',
-                        lambda: _installation(tmp_path, source, app))
-    monkeypatch.setattr(platform_linux, '_rosemary_prefix_path', str(tmp_path / 'wrong'))
-    monkeypatch.setattr(platform_linux, '_active_rosemary_proxy_url', PROXY)
-    calls: list[object] = []
-    def record_failed_launch(_command: list[str], *, extra_env: dict[str, str]) -> None:
-        calls.append(extra_env)
-
-    monkeypatch.setattr(platform_linux, '_standard_user_popen', record_failed_launch)
-    assert not platform_linux.launch_as_standard_user('roblox-player:test')
-    assert not calls
 
 
 def test_flatpak_stud_uses_env_argument_not_host_proxy(
@@ -194,7 +183,6 @@ def test_flatpak_stud_uses_env_argument_not_host_proxy(
     source, app = _make_stud(tmp_path, flatpak=True)
     installed = _installation(tmp_path, source, app)
     monkeypatch.setattr(platform_linux, 'get_selected_linux_client_installation', lambda: installed)
-    monkeypatch.setattr(platform_linux, '_rosemary_prefix_path', None)
     monkeypatch.setattr(platform_linux, '_active_rosemary_proxy_url', PROXY)
     launched: list[tuple[list[str], dict[str, str]]] = []
 
@@ -226,7 +214,7 @@ def test_stud_running_proxy_status_checks_guest_and_selected_bundle(
         del proc_root
         return (session,)
 
-    monkeypatch.setattr(platform_linux, 'running_rosemary_players', one_session)
+    _patch_players(monkeypatch, one_session)
     monkeypatch.setattr(platform_linux, 'get_selected_linux_client_installation', lambda: selected)
     assert platform_linux.running_rosemary_proxy_status(PROXY) == 'configured'
     (proc / '501/environ').write_bytes(b'ROSEMARY_ENVIRON=HTTPS_PROXY=http://127.0.0.1:9999\0')
@@ -315,9 +303,10 @@ def test_stud_unproxied_launch_ignores_other_providers_prefix_selection(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     source, app = _make_stud(tmp_path)
-    installed = _installation(tmp_path, source, app)
+    installed = replace(
+        _installation(tmp_path, source, app), prefix_override=tmp_path / 'nutmeg-prefix'
+    )
     monkeypatch.setattr(platform_linux, 'get_selected_linux_client_installation', lambda: installed)
-    monkeypatch.setattr(platform_linux, '_rosemary_prefix_path', str(tmp_path / 'nutmeg-prefix'))
     monkeypatch.setattr(platform_linux, '_active_rosemary_proxy_url', None)
     launched: list[tuple[list[str], dict[str, str]]] = []
 

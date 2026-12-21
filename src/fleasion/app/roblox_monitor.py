@@ -24,7 +24,12 @@ from fleasion.utils import (
     log_buffer,
     run_in_thread,
 )
-from fleasion.utils.linux.client_keys import LinuxClientKey, LinuxClientRuntime, RosemaryProxyStatus
+from fleasion.utils.linux.client_keys import (
+    ROSEMARY_CLIENT_KEYS,
+    LinuxClientKey,
+    LinuxClientRuntime,
+    RosemaryProxyStatus,
+)
 from fleasion.utils.linux.client_registry import (
     CORDIAL_CLIENT,
     NIGHTCAP_CLIENT,
@@ -257,7 +262,7 @@ class RobloxExitMonitor(QObject):
             master is None
             or self.app_config.settings.proxy_mode is not ProxyMode.ENV
             or not self.app_config.settings.proxy_features_enabled
-            or master.linux_client.key is not LinuxClientKey.ROSEMARY
+            or master.linux_client.key not in ROSEMARY_CLIENT_KEYS
         ):
             return False
         return master.wait_for_env_proxy_ready(timeout=0.0)
@@ -749,7 +754,7 @@ class RobloxExitMonitor(QObject):
             proxy.set_roblox_player_running(player_running)
         if self._mod_manager is not None:
             self._mod_manager.refresh_roblox_dirs(reapply_if_changed=True)
-        if selected.key is LinuxClientKey.ROSEMARY and lifecycle is not None:
+        if selected.key in ROSEMARY_CLIENT_KEYS and lifecycle is not None:
             run_in_thread(lifecycle.handle_adopted_player_launch)(get_roblox_player_exe_path())
             return True
         log_buffer.log(

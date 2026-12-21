@@ -11,13 +11,15 @@ from pathlib import Path
 import pytest
 
 from fleasion.utils.roblox import auth as roblox_auth
-from fleasion.utils.linux.client_registry import ROSEMARY_CLIENT, LinuxClientInstallation
+from fleasion.utils.linux.client_registry import NUTMEG_CLIENT, LinuxClientInstallation
+
+_PROVIDER = roblox_auth.LINUX_LOCAL_AUTH_PROVIDERS_BY_KEY['nutmeg']
 
 
 def _installation(home: Path) -> LinuxClientInstallation:
     return LinuxClientInstallation(
-        ROSEMARY_CLIENT,
-        replace(ROSEMARY_CLIENT.paths(home=home), resource_roots=()),
+        NUTMEG_CLIENT,
+        replace(NUTMEG_CLIENT.paths(home=home), resource_roots=()),
         executable=None,
     )
 
@@ -73,7 +75,7 @@ def test_rosemary_provider_reads_current_cookie_store_without_modification(tmp_p
         + b'rbx-ip2\tvalue\troblox.com\t/\t1\t0\t0\n'
     )
     path.write_bytes(payload)
-    assert roblox_auth.ROSEMARY_LOCAL_AUTH_PROVIDER.read_roblosecurity(path) == 'local-synthetic-token'
+    assert _PROVIDER.read_roblosecurity(path) == 'local-synthetic-token'
     assert path.read_bytes() == payload
 
 
@@ -83,7 +85,7 @@ def test_rosemary_cookie_source_uses_nutmeg_prefix_settings(tmp_path: Path, monk
     monkeypatch.delenv('XDG_CONFIG_HOME', raising=False)
     monkeypatch.delenv('XDG_DATA_HOME', raising=False)
     installation = _installation(tmp_path)
-    provider = roblox_auth.ROSEMARY_LOCAL_AUTH_PROVIDER
+    provider = _PROVIDER
     default_path = provider.cookie_path(installation)
     assert default_path == tmp_path / '.local/share/nutmeg/prefix/root/Users' / tmp_path.name / 'Library/Cookies/com.roblox.RobloxPlayer.cookies.tsv'
     config = tmp_path / '.config/nutmeg/config.json'
@@ -100,7 +102,7 @@ def test_rosemary_reads_plaintext_tsv_without_writing(tmp_path: Path) -> None:
     data = _row('synthetic-local-token')
     path.write_bytes(data)
     path.chmod(0o644)
-    provider = roblox_auth.ROSEMARY_LOCAL_AUTH_PROVIDER
+    provider = _PROVIDER
     assert provider.read_roblosecurity(path) == 'synthetic-local-token'
     assert path.read_bytes() == data
     assert path.stat().st_mode & 0o777 == 0o644
@@ -117,7 +119,7 @@ def test_rosemary_rejects_linked_and_wrong_owner_cookie_files(
     real_path.write_bytes(_row('synthetic-local-token'))
     link = tmp_path / 'linked.tsv'
     link.symlink_to(real_path)
-    provider = roblox_auth.ROSEMARY_LOCAL_AUTH_PROVIDER
+    provider = _PROVIDER
     assert provider.read_roblosecurity(link) is None
     hardlink = tmp_path / 'hardlink.tsv'
     os.link(real_path, hardlink)
@@ -131,7 +133,7 @@ def test_rosemary_selected_linux_auth_source_is_player_only(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     installation = _installation(tmp_path)
-    provider = roblox_auth.ROSEMARY_LOCAL_AUTH_PROVIDER
+    provider = _PROVIDER
     path = provider.cookie_path(installation)
     path.parent.mkdir(parents=True)
     path.write_bytes(_row('player-only-test-token'))

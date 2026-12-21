@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from fleasion.utils.linux import desktop as platform_linux
 from fleasion.utils.linux.client_registry import (
+    NUTMEG_CLIENT,
     ROSEMARY_CLIENT,
     LinuxClientInstallation,
     rosemary_guest_home,
@@ -19,7 +21,13 @@ if TYPE_CHECKING:
 
 
 def _installation(home: Path) -> LinuxClientInstallation:
-    return LinuxClientInstallation(ROSEMARY_CLIENT, ROSEMARY_CLIENT.paths(home=home), None)
+    return LinuxClientInstallation(NUTMEG_CLIENT, NUTMEG_CLIENT.paths(home=home), None)
+
+
+def _select(monkeypatch: pytest.MonkeyPatch, installation: LinuxClientInstallation) -> None:
+    monkeypatch.setattr(
+        platform_linux, 'get_selected_linux_client_installation', lambda: installation
+    )
 
 
 def _prepare(home: Path, monkeypatch: pytest.MonkeyPatch) -> LinuxClientInstallation:
@@ -37,7 +45,6 @@ def _prepare(home: Path, monkeypatch: pytest.MonkeyPatch) -> LinuxClientInstalla
 
     monkeypatch.setattr(platform_linux, 'is_roblox_running', not_running)
     monkeypatch.setattr(platform_linux, 'APP_CACHE_DIR', home / 'fleasion-cache')
-    monkeypatch.setattr(platform_linux, '_rosemary_prefix_path', None)
     return installation
 
 
@@ -171,20 +178,20 @@ def test_rosemary_studio_pid_detection_excludes_other_rosemary_apps(tmp_path: Pa
 def test_rosemary_configured_prefix_is_shared_by_cache_and_cookie_discovery(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from fleasion.utils.roblox.auth import ROSEMARY_LOCAL_AUTH_PROVIDER
+    from fleasion.utils.roblox.auth import LINUX_LOCAL_AUTH_PROVIDERS_BY_KEY
 
-    installation = _prepare(tmp_path, monkeypatch)
     prefix = tmp_path / 'manually-installed-rosemary-prefix'
-    monkeypatch.setattr(platform_linux, '_rosemary_prefix_path', str(prefix))
+    installation = replace(_prepare(tmp_path, monkeypatch), prefix_override=prefix)
+    _select(monkeypatch, installation)
     guest_home = prefix / 'root/Users' / tmp_path.name
     storage, _, _ = _make_cache(guest_home)
     targets = platform_linux._rosemary_cache_targets(installation)
     assert targets is not None
     assert any(path == storage / 'rbx-storage.db' for path, _ in targets)
-    assert ROSEMARY_LOCAL_AUTH_PROVIDER.cookie_path(installation) == (
+    assert LINUX_LOCAL_AUTH_PROVIDERS_BY_KEY['nutmeg'].cookie_path(installation) == (
         guest_home / 'Library/Cookies/com.roblox.RobloxPlayer.cookies.tsv'
     )
-    assert rosemary_guest_home(installation, prefix_path=str(prefix)) == guest_home
+    assert rosemary_guest_home(installation) == guest_home
 
     messages = platform_linux.delete_cache()
     assert 'Storage database deleted successfully' in messages
@@ -197,7 +204,7 @@ def test_rosemary_global_settings_follow_selected_prefix(
 ) -> None:
     from fleasion.modifications.global_settings_manager import GlobalSettingsManager
 
-    _prepare(tmp_path, monkeypatch)
+    installation = _prepare(tmp_path, monkeypatch)
     first = tmp_path / 'first'
     second = tmp_path / 'second'
     for prefix in (first, second):
@@ -207,7 +214,7 @@ def test_rosemary_global_settings_follow_selected_prefix(
             '<roblox><Item class="UserGameSettings"><Properties>'
             '<int name="FramerateCap">60</int></Properties></Item></roblox>'
         )
-    monkeypatch.setattr(platform_linux, '_rosemary_prefix_path', str(first))
+    _select(monkeypatch, replace(installation, prefix_override=first))
     manager = GlobalSettingsManager(tmp_path / 'stash')
     assert manager.read_framerate_cap() == 60
     manager.write(9999)
@@ -215,12 +222,12 @@ def test_rosemary_global_settings_follow_selected_prefix(
     assert not manager.refresh_roblox_dirs()
     manager.restore()
     assert manager.read_framerate_cap() == 60
-    monkeypatch.setattr(platform_linux, '_rosemary_prefix_path', str(second))
+    _select(monkeypatch, replace(installation, prefix_override=second))
     assert manager.refresh_roblox_dirs()
     assert manager.read_framerate_cap() == 60
     manager.write(144)
     assert manager.read_framerate_cap() == 144
-    monkeypatch.setattr(platform_linux, '_rosemary_prefix_path', str(first))
+    _select(monkeypatch, replace(installation, prefix_override=first))
     assert manager.refresh_roblox_dirs()
     assert manager.read_framerate_cap() == 60
 
@@ -228,12 +235,11 @@ def test_rosemary_global_settings_follow_selected_prefix(
 def test_standalone_rosemary_default_and_path_override(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from dataclasses import replace
-
-    installation = replace(_prepare(tmp_path, monkeypatch), app_bundle=tmp_path / 'RobloxPlayer.app')
-    monkeypatch.setattr(
-        platform_linux, 'get_selected_linux_client_installation', lambda: installation
+    installation = replace(
+        _prepare(tmp_path, monkeypatch), client=ROSEMARY_CLIENT,
+        app_bundle=tmp_path / 'RobloxPlayer.app',
     )
+    _select(monkeypatch, installation)
     config = tmp_path / '.config/nutmeg/config.json'
     config.parent.mkdir(parents=True)
     config.write_text('{unrelated-invalid-config')
@@ -244,14 +250,13 @@ def test_standalone_rosemary_default_and_path_override(
     root.mkdir(parents=True)
     assert platform_linux.find_linux_global_settings_dirs() == [root]
     custom = tmp_path / 'custom'
-    assert rosemary_guest_home(installation, prefix_path=custom) == (
-        custom / 'root/Users' / tmp_path.name
-    )
-    monkeypatch.setattr(platform_linux, '_rosemary_prefix_path', str(custom))
+    overridden = replace(installation, prefix_override=custom)
+    assert rosemary_guest_home(overridden) == custom / 'root/Users' / tmp_path.name
+    _select(monkeypatch, overridden)
     assert platform_linux.find_linux_global_settings_dirs() == []
     monkeypatch.setenv('ROSEMARY_PREFIX_HOME', 'host')
     host_root = tmp_path / 'Library/Roblox'
     host_root.mkdir(parents=True)
     assert platform_linux.find_linux_global_settings_dirs() == [host_root]
-    monkeypatch.setattr(platform_linux, '_rosemary_prefix_path', 'relative')
+    _select(monkeypatch, replace(installation, prefix_override=Path('relative')))
     assert platform_linux.find_linux_global_settings_dirs() == []

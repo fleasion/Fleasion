@@ -13,7 +13,7 @@ import pytest
 from fleasion.utils.linux import desktop as platform_linux
 from fleasion.utils.linux.clients import quadra_proxy_override
 from fleasion.utils.linux.client_registry import (
-    ROSEMARY_CLIENT,
+    QUADRA_CLIENT,
     LinuxClientInstallation,
     detect_installed_clients,
     rosemary_guest_home,
@@ -85,7 +85,10 @@ executable = 'bin/rosemary'
     _write_settings(config)
     desktop = home / '.local/share/applications/org.quadrahq.Quadra.RobloxLinks.desktop'
     desktop.parent.mkdir(parents=True)
-    desktop.write_text('[Desktop Entry]\nType=Application\nExec=/usr/bin/quadra --roblox %u\n')
+    program = home / 'bin/Quadra.AppImage'
+    program.parent.mkdir()
+    program.write_bytes(b'AppImage')
+    desktop.write_text(f'[Desktop Entry]\nType=Application\nExec={program} --roblox %u\n')
     return bundle, rosemary
 
 
@@ -200,7 +203,7 @@ def test_quadra_auto_detection_and_handler(
     )
     assert len(installed) == 1
     installation = installed[0]
-    assert installation.key == 'rosemary'
+    assert installation.key == 'quadra'
     assert installation.executable == rosemary
     assert installation.app_bundle == bundle
     assert installation.quadra_launcher
@@ -222,8 +225,8 @@ def test_quadra_env_proxy_arms_quadra_without_writing_nutmeg(
     nutmeg_config = tmp_path / '.config/nutmeg/config.json'
     nutmeg_state = tmp_path / 'fleasion/nutmeg-state.json'
     installation = LinuxClientInstallation(
-        ROSEMARY_CLIENT, ROSEMARY_CLIENT.paths(home=tmp_path),
-        rosemary, bundle, desktop_launcher=True, quadra_launcher=True,
+        QUADRA_CLIENT, QUADRA_CLIENT.paths(home=tmp_path),
+        rosemary, bundle, desktop_launcher=True,
     )
     def installation_for_key(_key: str) -> LinuxClientInstallation:
         return installation
@@ -237,11 +240,11 @@ def test_quadra_env_proxy_arms_quadra_without_writing_nutmeg(
     monkeypatch.setattr(platform_linux, '_active_linux_proxy_client_key', None)
     monkeypatch.setattr(platform_linux, '_active_rosemary_proxy_url', None)
     original = _settings(config)
-    assert platform_linux.set_linux_client_env_proxy_override(PROXY_A, client_key=LinuxClientKey.ROSEMARY)
+    assert platform_linux.set_linux_client_env_proxy_override(PROXY_A, client_key=LinuxClientKey.QUADRA)
     assert _variables(config)[-1]['name'] == 'ROSEMARY_ENVIRON'
     assert platform_linux._active_rosemary_proxy_url == PROXY_A  # pyright: ignore[reportPrivateUsage]
     assert not nutmeg_config.exists()
-    assert platform_linux.clear_linux_client_env_proxy_override(client_key=LinuxClientKey.ROSEMARY)
+    assert platform_linux.clear_linux_client_env_proxy_override(client_key=LinuxClientKey.QUADRA)
     assert _settings(config) == original
     assert not state.exists()
 
@@ -276,8 +279,8 @@ def test_quadra_launch_uses_launcher_not_raw_rosemary(
 ) -> None:
     bundle, rosemary = _make_quadra_home(tmp_path)
     installation = LinuxClientInstallation(
-        ROSEMARY_CLIENT, ROSEMARY_CLIENT.paths(home=tmp_path),
-        rosemary, bundle, desktop_launcher=True, quadra_launcher=True,
+        QUADRA_CLIENT, QUADRA_CLIENT.paths(home=tmp_path),
+        rosemary, bundle, desktop_launcher=True,
     )
 
     def find_launcher(name: str) -> str | None:
@@ -294,7 +297,6 @@ def test_quadra_launch_uses_launcher_not_raw_rosemary(
     monkeypatch.setattr(platform_linux, 'get_selected_linux_client_installation', lambda: installation)
     monkeypatch.setattr(platform_linux, '_standard_user_popen', record_launch)
     monkeypatch.setattr(platform_linux, '_active_rosemary_proxy_url', PROXY_A)
-    monkeypatch.setattr(platform_linux, '_rosemary_prefix_path', str(tmp_path / '.local/share/quadra/prefix'))
     assert platform_linux.launch_as_standard_user('roblox-player:test')
     assert launches[0][0] == [
         '/usr/bin/gtk-launch', 'org.quadrahq.Quadra.RobloxLinks', 'roblox-player:test',
@@ -305,12 +307,14 @@ def test_quadra_launch_uses_launcher_not_raw_rosemary(
     assert 'clientsettings.roblox.com' not in env['NO_PROXY']
 
 
-def test_quadra_rosemary_default_prefix_is_not_guessed(tmp_path: Path) -> None:
+def test_quadra_rosemary_default_prefix_is_rosemarys_own(tmp_path: Path) -> None:
     bundle, rosemary = _make_quadra_home(tmp_path)
     config = tmp_path / '.config/quadra/config.toml'
     config.write_text(config.read_text().replace("prefix = 'Quadra'", "prefix = 'Rosemary default'"))
     installation = LinuxClientInstallation(
-        ROSEMARY_CLIENT, ROSEMARY_CLIENT.paths(home=tmp_path),
-        rosemary, bundle, desktop_launcher=True, quadra_launcher=True,
+        QUADRA_CLIENT, QUADRA_CLIENT.paths(home=tmp_path),
+        rosemary, bundle, desktop_launcher=True,
     )
-    assert rosemary_guest_home(installation, environ={}) is None
+    assert rosemary_guest_home(installation, environ={}) == (
+        tmp_path / '.local/share/rosemary/prefixes/default/root/Users' / tmp_path.name
+    )

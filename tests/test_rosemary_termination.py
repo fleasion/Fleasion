@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from fleasion.utils.linux import desktop as platform_linux
+from fleasion.utils.linux import client_registry, desktop as platform_linux
 from fleasion.utils.linux.client_registry import (
     ROSEMARY_CLIENT,
     LinuxClientInstallation,
@@ -94,6 +94,11 @@ def test_changed_player_identity_refuses_to_signal(
         if child.stdout is not None:
             child.stdout.close()
 
+def _patch_players(monkeypatch: pytest.MonkeyPatch, find: object) -> None:
+    """Replace the process scan wherever it was imported."""
+    monkeypatch.setattr(client_registry, 'running_rosemary_players', find)
+    monkeypatch.setattr(platform_linux, 'running_rosemary_players', find)
+
 
 def test_termination_stops_only_selected_player_and_rechecks_replacements(
     monkeypatch: pytest.MonkeyPatch,
@@ -120,7 +125,7 @@ def test_termination_stops_only_selected_player_and_rechecks_replacements(
         return True
 
     monkeypatch.setattr(platform_linux, 'get_selected_linux_client_installation', lambda: installation)
-    monkeypatch.setattr(platform_linux, 'running_rosemary_players', live)
+    _patch_players(monkeypatch, live)
     monkeypatch.setattr(platform_linux, '_terminate_verified_rosemary_player', terminate_one)
     assert platform_linux.terminate_roblox()
     assert killed == [original, replacement]
@@ -144,7 +149,7 @@ def test_termination_reports_failure_instead_of_deleting_live_cache(
     def refuse(_session: RosemarySession) -> bool:
         return False
 
-    monkeypatch.setattr(platform_linux, 'running_rosemary_players', live)
+    _patch_players(monkeypatch, live)
     monkeypatch.setattr(platform_linux, '_terminate_verified_rosemary_player', refuse)
     assert not platform_linux.terminate_roblox()
 
@@ -209,6 +214,6 @@ def test_cache_deletion_refuses_unterminated_rosemary_player(
     monkeypatch.setattr(platform_linux, 'terminate_roblox', cannot_terminate)
     monkeypatch.setattr(platform_linux, 'wait_for_roblox_exit', cannot_wait)
     messages = platform_linux.delete_cache()
-    assert 'Rosemary (macOS Roblox) termination timed out' in messages
+    assert 'Rosemary termination timed out' in messages
     assert 'Cache deletion aborted' in messages
     assert database.read_bytes() == b'cache-that-must-remain'

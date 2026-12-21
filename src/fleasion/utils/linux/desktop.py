@@ -32,7 +32,6 @@ from .client_registry import (
     LINUX_CLIENTS_BY_KEY,
     MOCKTAIL_CLIENT,
     NIGHTCAP_CLIENT,
-    ROSEMARY_CLIENT,
     SOBER_CLIENT,
     LinuxClientDescriptor,
     LinuxClientInstallation,
@@ -41,6 +40,7 @@ from .client_registry import (
     get_linux_client,
     read_rosemary_session,
     rosemary_guest_home,
+    rosemary_player_sessions,
     rosemary_prefix_configuration,
     running_community_launchers,
     running_installed_cordial_players,
@@ -60,6 +60,7 @@ import contextlib
 
 from fleasion.utils.formats.json_types import as_json_object
 from fleasion.utils.linux.client_keys import (
+    ROSEMARY_CLIENT_KEYS,
     SOBER_SESSION_IDENTITY,
     LinuxClientKey,
     LinuxClientRuntime,
@@ -77,6 +78,8 @@ from fleasion.utils.paths import (
 )
 
 from .clients import nutmeg_proxy_override, quadra_proxy_override, sober_bootstrap_keys
+from .clients.nutmeg import NUTMEG_APP_ID
+from .clients.quadra import QUADRA_APP_ID
 from .flatpak_cli import is_flatpak_command
 from .proc_table import process_pids_by_name
 
@@ -367,16 +370,15 @@ def running_rosemary_proxy_status(proxy_url: str) -> RosemaryProxyStatus:
     sessions = running_rosemary_players(proc_root=PROC_ROOT)
     if not sessions:
         return RosemaryProxyStatus.NOT_RUNNING
-    readable = False
     installation = get_selected_linux_client_installation()
+    if (
+        installation is not None
+        and installation.client.runtime is LinuxClientRuntime.ROSEMARY
+        and installation.app_bundle is not None
+    ):
+        sessions = rosemary_player_sessions(installation, proc_root=PROC_ROOT)
+    readable = False
     for session in sessions:
-        if (
-            installation is not None
-            and installation.client.runtime is LinuxClientRuntime.ROSEMARY
-            and installation.app_bundle is not None
-            and session.bundle != installation.app_bundle
-        ):
-            continue
         try:
             entries = (PROC_ROOT / str(session.pid) / 'environ').read_bytes().split(b'\0')
         except OSError:
@@ -412,11 +414,6 @@ def running_rosemary_proxy_status(proxy_url: str) -> RosemaryProxyStatus:
     return RosemaryProxyStatus.MISSING if readable else RosemaryProxyStatus.UNREADABLE
 
 
-def get_rosemary_prefix_path() -> str | None:
-    """Return the configured guest prefix override, if any."""
-    return _rosemary_prefix_path
-
-
 def linux_client_installations() -> tuple[LinuxClientInstallation, ...]:
     """Find clients by Flatpak metadata, process, desktop entry, and path."""
     installations = detect_installed_clients(
@@ -426,20 +423,29 @@ def linux_client_installations() -> tuple[LinuxClientInstallation, ...]:
     )
     if not _rosemary_prefix_path:
         return installations
-    # A custom prefix must not silently launch a desktop client with another
-    # prefix. Quadra is safe when its configured prefix is selected.
-    selected_prefix = Path(_rosemary_prefix_path).expanduser().resolve(strict=False)
+    override = Path(_rosemary_prefix_path).expanduser()
     return tuple(
-        replace(installation, desktop_launcher=False)
-        if installation.key is LinuxClientKey.ROSEMARY
-        and not (
-            installation.quadra_launcher
-            and installation.app_bundle is not None
-            and selected_prefix
-            == (installation.app_bundle.parent.parent / 'prefix').resolve(strict=False)
-        )
+        _with_prefix_override(installation, override)
+        if installation.client.runtime is LinuxClientRuntime.ROSEMARY
         else installation
         for installation in installations
+    )
+
+
+def _with_prefix_override(
+    installation: LinuxClientInstallation, override: Path
+) -> LinuxClientInstallation:
+    """Apply the prefix chosen in Settings.
+
+    A launcher starts Roblox in its own prefix, so it may only do the launching
+    when that is the prefix the user chose.
+    """
+    own = rosemary_prefix_configuration(installation)
+    same_prefix = own is not None and own[0].resolve() == override.resolve()
+    return replace(
+        installation,
+        prefix_override=override,
+        desktop_launcher=installation.desktop_launcher and same_prefix,
     )
 
 
@@ -540,13 +546,13 @@ def detect_running_linux_client_mismatch(selected_key: str) -> tuple[str, str] |
     if selected_key == 'auto' or selected_key not in LINUX_CLIENTS_BY_KEY:
         return None
     installed = linux_client_installations()
-    selected = next((client for client in installed if client.key == selected_key), None)
+    selected = select_linux_client(selected_key, installed=installed, proc_root=PROC_ROOT)
     if selected is not None and is_roblox_running(selected):
         return None
     other_running = [
         client.key
         for client in installed
-        if client.key != selected_key and is_roblox_running(client)
+        if (selected is None or client.key != selected.key) and is_roblox_running(client)
     ]
     return (selected_key, other_running[0]) if len(other_running) == 1 else None
 
@@ -632,12 +638,8 @@ def linux_client_main_process(
     installation = installation or get_selected_linux_client_installation()
     if installation is None:
         return None
-    if installation.key == ROSEMARY_CLIENT.key:
-        sessions = tuple(
-            session
-            for session in running_rosemary_players(proc_root=PROC_ROOT)
-            if installation.app_bundle is None or session.bundle == installation.app_bundle
-        )
+    if installation.client.runtime is LinuxClientRuntime.ROSEMARY:
+        sessions = rosemary_player_sessions(installation, proc_root=PROC_ROOT)
         try:
             ticks_per_second = float(os.sysconf('SC_CLK_TCK'))
         except AttributeError, OSError, ValueError:
@@ -673,9 +675,7 @@ def _client_pids(installation: LinuxClientInstallation) -> list[int]:
     """Return only selected-client PIDs, never unrelated players or Studio."""
     if installation.client.runtime is LinuxClientRuntime.ROSEMARY:
         return [
-            session.pid
-            for session in running_rosemary_players(proc_root=PROC_ROOT)
-            if installation.app_bundle is None or session.bundle == installation.app_bundle
+            session.pid for session in rosemary_player_sessions(installation, proc_root=PROC_ROOT)
         ]
     if installation.key == CORDIAL_CLIENT.key:
         flatpak_id = (
@@ -844,11 +844,7 @@ def _terminate_verified_rosemary_player(  # ruff: ignore[too-many-return-stateme
 def _terminate_rosemary_players(installation: LinuxClientInstallation) -> bool:
     """Terminate only Player sessions for the selected Nutmeg app bundle."""
     for _attempt in range(3):
-        sessions = tuple(
-            session
-            for session in running_rosemary_players(proc_root=PROC_ROOT)
-            if installation.app_bundle is None or session.bundle == installation.app_bundle
-        )
+        sessions = rosemary_player_sessions(installation, proc_root=PROC_ROOT)
         if not sessions:
             return True
         if not all(_terminate_verified_rosemary_player(session) for session in sessions):
@@ -865,11 +861,7 @@ def terminate_roblox(  # ruff: ignore[too-many-return-statements]
         return False
     if installation.client.runtime is LinuxClientRuntime.ROSEMARY:
         if installation.stud_managed and installation.app_bundle is not None:
-            sessions = tuple(
-                session
-                for session in running_rosemary_players(proc_root=PROC_ROOT)
-                if session.bundle == installation.app_bundle
-            )
+            sessions = rosemary_player_sessions(installation, proc_root=PROC_ROOT)
             if not sessions:
                 return True
             if len(sessions) != 1:
@@ -972,7 +964,7 @@ def _rosemary_cache_targets(
     installation: LinuxClientInstallation,
 ) -> tuple[tuple[Path, str], ...] | None:
     """Resolve only the known macOS Player cache family, never the guest Library."""
-    guest_home = rosemary_guest_home(installation, prefix_path=_rosemary_prefix_path)
+    guest_home = rosemary_guest_home(installation)
     if guest_home is None:
         return None
     library = guest_home / 'Library'
@@ -1096,7 +1088,7 @@ def delete_cache(*, terminate_running: bool = True) -> list[str]:
         if _rosemary_cache_targets(installation) is None:
             return [
                 'Rosemary guest cache path could not be verified',
-                'Cache deletion aborted; configure the correct Nutmeg/Rosemary prefix',
+                'Cache deletion aborted; configure the correct Rosemary prefix',
             ]
 
     if is_roblox_running(installation):
@@ -1205,7 +1197,7 @@ def find_linux_global_settings_dirs() -> list[Path]:
     if installation is None:
         return []
     if installation.client.runtime is LinuxClientRuntime.ROSEMARY:
-        guest_home = rosemary_guest_home(installation, prefix_path=_rosemary_prefix_path)
+        guest_home = rosemary_guest_home(installation)
         if guest_home is None:
             return []
         root = guest_home / 'Library' / 'Roblox'
@@ -1477,9 +1469,7 @@ def relaunch_rosemary_with_proxy_env(  # ruff: ignore[too-many-return-statements
     expected = bundle / 'Contents/MacOS/RobloxPlayer'
     if source_exe_path is not None and source_exe_path.resolve() != expected.resolve():
         return False
-    sessions = [
-        item for item in running_rosemary_players(proc_root=PROC_ROOT) if item.bundle == bundle
-    ]
+    sessions = rosemary_player_sessions(installation, proc_root=PROC_ROOT)
     if len(sessions) != 1:
         log_buffer.log('Launcher', 'Rosemary replay requires exactly one verified Player')
         return False
@@ -1503,9 +1493,7 @@ def relaunch_rosemary_with_proxy_env(  # ruff: ignore[too-many-return-statements
     # Do not assign ownership to the outgoing generation or an unproxied replacement
     deadline = time.monotonic() + 10.0
     while not cancel_event.is_set() and time.monotonic() < deadline:
-        current = [
-            item for item in running_rosemary_players(proc_root=PROC_ROOT) if item.bundle == bundle
-        ]
+        current = rosemary_player_sessions(installation, proc_root=PROC_ROOT)
         if (
             len(current) == 1
             and current[0] != session
@@ -1538,16 +1526,12 @@ def relaunch_stud_with_proxy_env(  # ruff: ignore[too-many-return-statements]
     if source_exe_path is not None and source_exe_path.resolve() != expected.resolve():
         return False
     try:
-        # Fail before stopping anything if Stud's fixed prefix is mismatched
+        # Fail before stopping anything if Stud has no Player build to start
         _rosemary_proxy_environment(stud_launcher=True, installation=installation)
     except ValueError as exc:
         log_buffer.log('Launcher', f'Stud relaunch refused: {exc}')
         return False
-    sessions = [
-        item
-        for item in running_rosemary_players(proc_root=PROC_ROOT)
-        if item.bundle == installation.app_bundle
-    ]
+    sessions = rosemary_player_sessions(installation, proc_root=PROC_ROOT)
     if not player_already_stopped:
         if len(sessions) != 1:
             log_buffer.log('Launcher', 'Stud relaunch refused: exactly one Player is required')
@@ -1695,13 +1679,6 @@ def _rosemary_proxy_environment(
         url = _active_rosemary_proxy_url
         if not url:
             return {}
-        stud_prefix = selected.app_bundle.parent.parent.parent / 'prefix'
-        if (
-            _rosemary_prefix_path
-            and Path(_rosemary_prefix_path).expanduser().resolve() != stud_prefix.resolve()
-        ):
-            msg = 'Stud manages its own Rosemary prefix; select Stud’s prefix in Fleasion'
-            raise ValueError(msg)
         bypass = 'localhost,127.0.0.1,::1'
         existing = os.environ.get('ROSEMARY_ENVIRON', '')
         guest_lines = (
@@ -1721,16 +1698,11 @@ def _rosemary_proxy_environment(
         )
         return {'ROSEMARY_ENVIRON': '\n'.join((existing, *guest_lines)).lstrip('\n')}
     launch_environment: dict[str, str] = {}
-    if _rosemary_prefix_path and not nutmeg_launcher and not proxy_only:
-        prefix = Path(_rosemary_prefix_path).expanduser()
-        if not prefix.is_absolute():
+    if installation is not None and not nutmeg_launcher:
+        configuration = rosemary_prefix_configuration(installation)
+        if configuration is None and installation.prefix_override is not None:
             msg = 'Rosemary prefix override must be an absolute path'
             raise ValueError(msg)
-        launch_environment['ROSEMARY_PREFIX'] = str(prefix)
-    if installation is not None and not nutmeg_launcher:
-        configuration = rosemary_prefix_configuration(
-            installation, prefix_path=_rosemary_prefix_path
-        )
         if configuration is not None:
             prefix, host_home = configuration
             # The direct launch must use the same prefix as the settings and cache resolvers
@@ -1870,6 +1842,32 @@ def _set_active_linux_proxy_client_key(value: str | None) -> None:
     globals()['_active_linux_proxy_client_key'] = value
 
 
+def _overridden_settings(state_path: Path, native: Path, app_id: str) -> Path:
+    """Return the settings file an override was written to, native or in the launcher's Flatpak.
+
+    The recovery record names the file, but only the two real locations are
+    accepted, so a damaged record can't point the cleanup somewhere else.
+    """
+    sandboxed = USER_HOME / '.var/app' / app_id / 'config' / native.parent.name / native.name
+    try:
+        record = as_json_object(json.loads(state_path.read_text(encoding='utf-8'))) or {}
+    except OSError, UnicodeError, ValueError:
+        return native
+    recorded = record.get('settings_path') or record.get('config_path')
+    return sandboxed if recorded == str(sandboxed) else native
+
+
+def _clear_rosemary_launcher_overrides() -> bool:
+    """Remove Fleasion's proxy variables from every launcher's settings."""
+    return nutmeg_proxy_override.clear(
+        _overridden_settings(NUTMEG_PROXY_OVERRIDE_STATE, NUTMEG_CONFIG_PATH, NUTMEG_APP_ID),
+        NUTMEG_PROXY_OVERRIDE_STATE,
+    ) and quadra_proxy_override.clear(
+        _overridden_settings(QUADRA_PROXY_OVERRIDE_STATE, QUADRA_CONFIG_PATH, QUADRA_APP_ID),
+        QUADRA_PROXY_OVERRIDE_STATE,
+    )
+
+
 def set_linux_client_env_proxy_override(  # ruff: ignore[too-many-return-statements]
     proxy_url: str,
     *,
@@ -1902,9 +1900,7 @@ def set_linux_client_env_proxy_override(  # ruff: ignore[too-many-return-stateme
 
     if installation.client.runtime in {LinuxClientRuntime.ROSEMARY, LinuxClientRuntime.NATIVE}:
         if installation.client.runtime is LinuxClientRuntime.ROSEMARY:
-            if not nutmeg_proxy_override.clear(NUTMEG_CONFIG_PATH, NUTMEG_PROXY_OVERRIDE_STATE):
-                return False
-            if not quadra_proxy_override.clear(QUADRA_CONFIG_PATH, QUADRA_PROXY_OVERRIDE_STATE):
+            if not _clear_rosemary_launcher_overrides():
                 return False
             if installation.stud_managed:
                 if not installation.stud_command:
@@ -1918,7 +1914,9 @@ def set_linux_client_env_proxy_override(  # ruff: ignore[too-many-return-stateme
                 )
             elif installation.quadra_launcher:
                 if not quadra_proxy_override.arm(
-                    proxy_url, QUADRA_CONFIG_PATH, QUADRA_PROXY_OVERRIDE_STATE
+                    proxy_url,
+                    installation.flatpak_config or QUADRA_CONFIG_PATH,
+                    QUADRA_PROXY_OVERRIDE_STATE,
                 ):
                     return False
                 log_buffer.log(
@@ -1926,12 +1924,16 @@ def set_linux_client_env_proxy_override(  # ruff: ignore[too-many-return-stateme
                     'Rosemary Env Proxy armed for Quadra launches; restart Quadra '
                     'if it was already open so it reloads its environment settings',
                 )
-            elif not nutmeg_proxy_override.arm(
-                proxy_url, NUTMEG_CONFIG_PATH, NUTMEG_PROXY_OVERRIDE_STATE
-            ):
-                return False
-            else:
+            elif installation.key is LinuxClientKey.NUTMEG:
+                if not nutmeg_proxy_override.arm(
+                    proxy_url,
+                    installation.flatpak_config or NUTMEG_CONFIG_PATH,
+                    NUTMEG_PROXY_OVERRIDE_STATE,
+                ):
+                    return False
                 log_buffer.log('Launcher', 'Rosemary Env Proxy armed for Nutmeg launches')
+            else:
+                log_buffer.log('Launcher', 'Rosemary Env Proxy armed for new Player launches')
             globals()['_active_rosemary_proxy_url'] = proxy_url
         else:
             globals()['_active_native_proxy_url'] = proxy_url
@@ -2034,13 +2036,11 @@ def clear_linux_client_env_proxy_override(  # ruff: ignore[too-many-return-state
     installation = _installation_for_client_key(key) if key is not None else None
     if (
         key is None
-        or key == LinuxClientKey.ROSEMARY
+        or key in ROSEMARY_CLIENT_KEYS
         or (installation is not None and installation.client.runtime is LinuxClientRuntime.NATIVE)
     ):
-        if key == LinuxClientKey.ROSEMARY:
-            if not nutmeg_proxy_override.clear(NUTMEG_CONFIG_PATH, NUTMEG_PROXY_OVERRIDE_STATE):
-                return False
-            if not quadra_proxy_override.clear(QUADRA_CONFIG_PATH, QUADRA_PROXY_OVERRIDE_STATE):
+        if key in ROSEMARY_CLIENT_KEYS:
+            if not _clear_rosemary_launcher_overrides():
                 return False
             globals()['_active_rosemary_proxy_url'] = None
         elif installation is not None and installation.client.runtime is LinuxClientRuntime.NATIVE:
@@ -2211,9 +2211,7 @@ def recover_stale_linux_client_env_proxy_override() -> bool:
     """Clear a persisted Env Proxy override left by an earlier Fleasion process."""
     if _active_linux_proxy_client_key is not None:
         return True
-    if not nutmeg_proxy_override.clear(NUTMEG_CONFIG_PATH, NUTMEG_PROXY_OVERRIDE_STATE):
-        return False
-    if not quadra_proxy_override.clear(QUADRA_CONFIG_PATH, QUADRA_PROXY_OVERRIDE_STATE):
+    if not _clear_rosemary_launcher_overrides():
         return False
     key = _read_linux_proxy_override_state()
     if key is None:

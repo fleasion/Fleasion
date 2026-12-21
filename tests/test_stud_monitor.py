@@ -14,7 +14,11 @@ from fleasion.app import roblox_launch, roblox_monitor
 from fleasion.proxy.runtime.env_lifecycle import EnvProxyLifecycleController
 from fleasion.proxy.master import ProxyMaster
 from fleasion.utils.linux import desktop as platform_linux
-from fleasion.utils.linux.client_registry import ROSEMARY_CLIENT, LinuxClientInstallation
+from fleasion.utils.linux.client_registry import (
+    QUADRA_CLIENT,
+    STUD_CLIENT,
+    LinuxClientInstallation,
+)
 from fleasion.config.types import ProxyMode
 from fleasion.utils.linux.client_keys import LinuxClientKey, RosemaryProxyStatus
 from tests.config_fakes import config_with
@@ -24,9 +28,9 @@ PROXY = 'http://127.0.0.1:58443'
 
 def _stud(home: Path) -> LinuxClientInstallation:
     return LinuxClientInstallation(
-        ROSEMARY_CLIENT, ROSEMARY_CLIENT.paths(home=home),
+        STUD_CLIENT, STUD_CLIENT.paths(home=home),
         None, home / '.local/share/stud/client/version-abc123/RobloxPlayer.app',
-        stud_managed=True, stud_command=(str(home / 'bin/stud'),),
+        stud_command=(str(home / 'bin/stud'),),
     )
 
 
@@ -123,7 +127,7 @@ def test_auto_switch_to_externally_launched_rosemary_relaunches_with_proxy(
     installation = _stud(tmp_path)
     if not stud_managed:
         installation = replace(
-            installation, stud_managed=False, stud_command=(), quadra_launcher=True,
+            installation, client=QUADRA_CLIENT, stud_command=(),
             app_bundle=tmp_path / '.local/share/quadra/roblox/RobloxPlayer.app',
         )
     events: list[str] = []
@@ -144,7 +148,7 @@ def test_auto_switch_to_externally_launched_rosemary_relaunches_with_proxy(
         def start(self) -> None:
             events.append('start')
             self.is_running = True
-            self.linux_client.key = LinuxClientKey.ROSEMARY
+            self.linux_client.key = installation.key
 
         def roblox_env_proxy_url(self) -> str:
             return PROXY

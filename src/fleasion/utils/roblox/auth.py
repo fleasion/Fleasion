@@ -25,13 +25,14 @@ from libfleasion.compression import lz4_decompress_size_prepended
 lazy import requests
 
 from fleasion.utils.formats.json_types import JsonObject, as_json_object
-from fleasion.utils.linux.client_keys import LinuxClientKey
+from fleasion.utils.linux.client_keys import ROSEMARY_CLIENT_KEYS, LinuxClientKey
 from fleasion.utils.linux.client_registry import (
     MOCKTAIL_CLIENT,
     NIGHTCAP_CLIENT,
     SOBER_CLIENT,
     LinuxClientInstallation,
-    rosemary_guest_home,
+    get_linux_client,
+    linux_client_cookie_store,
     running_mocktail_players,
 )
 from fleasion.utils.logging import log_buffer
@@ -782,7 +783,6 @@ class LinuxLocalAuthProvider:
         return True
 
 
-_ROSEMARY_COOKIE_FILENAME = 'com.roblox.RobloxPlayer.cookies.tsv'
 _ROSEMARY_COOKIE_MAX_BYTES = 256 * 1024
 
 
@@ -830,17 +830,16 @@ def _parse_rosemary_cookie_tsv(payload: bytes) -> str | None:
 
 
 class RosemaryLocalAuthProvider:
-    """Read-only access to Nutmeg's isolated macOS Player cookie store."""
+    """Read-only access to the cookie store of a macOS Player inside a prefix."""
 
-    client_key = LinuxClientKey.ROSEMARY
-    source_name = 'Rosemary'
+    def __init__(self, client_key: LinuxClientKey = LinuxClientKey.ROSEMARY) -> None:
+        self.client_key = client_key
+        self.source_name = get_linux_client(client_key).display_name
 
     def cookie_path(self, installation: LinuxClientInstallation) -> Path:
-        prefix = _platform_linux.get_rosemary_prefix_path() if _platform_linux else None
-        guest_home = rosemary_guest_home(installation, prefix_path=prefix)
-        if guest_home is None:
-            return Path('/nonexistent-fleasion-rosemary-cookie-store')
-        return guest_home / 'Library' / 'Cookies' / _ROSEMARY_COOKIE_FILENAME
+        return linux_client_cookie_store(installation) or Path(
+            '/nonexistent-fleasion-rosemary-cookie-store'
+        )
 
     def read_roblosecurity(self, path: Path) -> str | None:
         try:
@@ -1164,9 +1163,6 @@ MOCKTAIL_LOCAL_AUTH_PROVIDER = MocktailLocalAuthProvider()
 NIGHTCAP_LOCAL_AUTH_PROVIDER = NightcapLocalAuthProvider()
 
 
-ROSEMARY_LOCAL_AUTH_PROVIDER = RosemaryLocalAuthProvider()
-
-
 SOBER_LOCAL_AUTH_PROVIDER = LinuxLocalAuthProvider(
     client_key=SOBER_CLIENT.key,
     source_name=SOBER_CLIENT.display_name,
@@ -1179,7 +1175,7 @@ LINUX_LOCAL_AUTH_PROVIDERS_BY_KEY: Mapping[
 ] = MappingProxyType(
     {
         SOBER_LOCAL_AUTH_PROVIDER.client_key: SOBER_LOCAL_AUTH_PROVIDER,
-        ROSEMARY_LOCAL_AUTH_PROVIDER.client_key: ROSEMARY_LOCAL_AUTH_PROVIDER,
+        **{key: RosemaryLocalAuthProvider(key) for key in ROSEMARY_CLIENT_KEYS},
         MOCKTAIL_LOCAL_AUTH_PROVIDER.client_key: MOCKTAIL_LOCAL_AUTH_PROVIDER,
         NIGHTCAP_LOCAL_AUTH_PROVIDER.client_key: NIGHTCAP_LOCAL_AUTH_PROVIDER,
     }

@@ -10,8 +10,8 @@ from typing import TYPE_CHECKING
 from fleasion.config.types import ProxyMode
 from fleasion.proxy.system import host_os
 from fleasion.utils.linux.client_keys import (
+    ROSEMARY_CLIENT_KEYS,
     SOBER_SESSION_IDENTITY,
-    LinuxClientKey,
     RosemaryProxyStatus,
 )
 from fleasion.utils.logging import log_buffer
@@ -343,7 +343,7 @@ class EnvProxyLifecycleController:
         if not self._enabled():
             return False
 
-        if host_os.IS_LINUX and self._proxy_master.linux_client.key is LinuxClientKey.ROSEMARY:
+        if host_os.IS_LINUX and self._proxy_master.linux_client.key in ROSEMARY_CLIENT_KEYS:
             status = platform_linux.running_rosemary_proxy_status(
                 self._proxy_master.roblox_env_proxy_url()
             )

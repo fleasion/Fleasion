@@ -1,28 +1,50 @@
 # Linux Roblox client support
 
-Fleasion's Linux client registry distinguishes **Sober** (Flatpak) from
-**Rosemary** (native macOS Roblox Player via Rosemary/Nutmeg). The settings
-selector offers Auto, Sober, and Rosemary; explicitly selecting an unavailable
-client does not silently fall back to another.
+Fleasion treats every Roblox client as its own choice: **Sober**, **Quadra**,
+**Nutmeg**, **Stud**, **Mocktail**, **Nightcap** and **Cordial**. Quadra, Nutmeg
+and Stud each start their own copy of macOS Roblox through Rosemary, so they
+share the code described here but have separate bundles, prefixes and accounts.
+**Rosemary** stands for a Roblox.app that none of them manages, which is found
+while it runs or through the paths in Settings.
+
+Explicitly selecting an unavailable client does not fall back to another. The
+one exception is Rosemary, which used to cover all launchers: a saved Rosemary
+choice still accepts any of them.
 
 ## Discovery
 
 - **Sober:** Fleasion runs `flatpak info org.vinegarhq.Sober` to confirm the
   installation. Leftover Flatpak data directories do not count as installed.
   Running processes are checked against Sober's Flatpak cgroup.
-- **Rosemary:** Fleasion inspects native Rosemary launch arguments in `/proc`,
-  identifying a **Roblox.app** bundle that contains
-  `Contents/MacOS/RobloxPlayer` and `Contents/Resources/ssl/cacert.pem`.
-  Studio, crash handlers, and other Rosemary guests are excluded. Nutmeg's
-  desktop entry and version storage are also detected. The executable and
-  bundle may be anywhere: enter their full paths in Settings if automatic
-  discovery cannot find a stopped custom installation.
+- **Quadra, Nutmeg, Stud:** found through their Player builds and desktop
+  entries, natively and in their Flatpaks. A desktop entry whose program was
+  deleted, such as a moved AppImage, does not count.
+- **Running Players:** Fleasion inspects native Rosemary launch arguments in
+  `/proc`, identifying a **Roblox.app** bundle that contains
+  `Contents/MacOS/RobloxPlayer` and `Contents/Resources/ssl/cacert.pem`. Its
+  folder tells which launcher it belongs to. Studio, crash handlers, and other
+  Rosemary guests are excluded.
 
-Auto prefers a running Rosemary Player, then registered URI handlers, then the
-registry's deterministic fallback. Once Env Proxy is armed, that session's
-chosen client remains selected until the proxy is stopped or the setting is
-changed. This avoids routing requests from one client while an override is
-armed for a different client.
+Auto prefers the client opened last, then the one that was running most
+recently, then the one that opens Roblox links, then one that is signed in. Once
+Env Proxy is armed, that session's chosen client remains selected until the
+proxy is stopped, the setting is changed or another client starts.
+
+## Prefixes
+
+The prefix is taken from the first of these that applies:
+
+1. The prefix set in Fleasion's Settings. Stud ignores it, since it always uses
+   its own.
+2. `ROSEMARY_PREFIX` of the running Player.
+3. The launcher's own settings:
+   - **Quadra** stores a name in `prefix` in `quadra/config.toml`. `Quadra` is
+     `quadra/prefix`, `Rosemary default` is Rosemary's default, and other names
+     are folders in `quadra/prefixes`. Variables set in Quadra win over it.
+   - **Nutmeg** stores a path in `prefix_path` in `nutmeg/config.json`, and may
+     point at a Butter bottle, whose settings then apply.
+   - **Stud** always uses `stud/prefix`.
+4. Rosemary's default, `rosemary/prefixes/default` in the user's data folder.
 
 ## Launch and proxy behavior
 
@@ -55,18 +77,11 @@ Linux hosts-file interception and system trust installation have separate
 privilege requirements. Network interception over Rosemary must be verified
 with a live launch before treating Env Proxy/TLS behavior as confirmed.
 
-Cordial, Mocktail and Nightcap are **not currently registered Linux launcher
-backends**. Their existing TLS backend identifiers are separate from the
-application-installation, process, resource and launcher APIs described here.
-The live TLS key backend and splice transport are implemented separately.
-
 
 ## Native macOS Player cookies
 
-With Rosemary selected, Fleasion can read Nutmeg's Player cookie file under
-the configured prefix's root/Users/<user>/Library/Cookies directory. It
-resolves Nutmeg's configured prefix and home mode, including custom prefix
-paths and ROSEMARY_PREFIX. The reader accepts only a non-expired secure
+Fleasion can read the Player cookie file under a prefix's
+root/Users/<user>/Library/Cookies directory. The reader accepts only a non-expired secure
 .ROBLOSECURITY cookie scoped to roblox.com and refuses symbolic links,
 hard links, foreign-owned files, and oversized files. It never writes to
 the macOS cookie store or opens Roblox Studio's separate cookie file.
@@ -95,11 +110,9 @@ closed first, but deletion aborts if Rosemary Studio is detected because both
 may share the same storage database. Symlink targets are refused. No real
 user cache is deleted by the regression tests.
 
-In addition to the app bundle and Rosemary executable, Settings now accepts
-an optional Rosemary prefix path. This overrides Nutmeg's saved prefix and
-ROSEMARY_PREFIX for cookie discovery, cache deletion, and global settings
-(`Library/Roblox/GlobalBasicSettings_13.xml`). Standalone installations use
-Rosemary's standard prefix by default, not Nutmeg's. A missing or
+Cookie discovery, cache deletion, and global settings
+(`Library/Roblox/GlobalBasicSettings_13.xml`) all use the prefix described
+above. A missing or
 unverifiable guest cache root causes a clear-cache abort, not a guessed
 deletion. Direct launches use the resolved prefix and guest home; proxy
 replays preserve the original launch's prefix.

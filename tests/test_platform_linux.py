@@ -154,25 +154,25 @@ def test_auto_remembers_last_verified_player_across_fleasion_restarts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from fleasion.utils.linux import client_registry as linux_clients
-    from fleasion.utils.linux.client_registry import ROSEMARY_CLIENT
+    from fleasion.utils.linux.client_registry import NUTMEG_CLIENT
 
     proc = tmp_path / 'proc'
     proc.mkdir()
     sober = _flatpak_installation(SOBER_CLIENT, tmp_path)
-    rosemary = _flatpak_installation(ROSEMARY_CLIENT, tmp_path)
+    nutmeg = _flatpak_installation(NUTMEG_CLIENT, tmp_path)
     monkeypatch.setattr(platform_linux, 'USER_HOME', tmp_path)
     monkeypatch.setattr(platform_linux, 'PROC_ROOT', proc)
     monkeypatch.setattr(platform_linux, '_linux_client_preference', 'auto')
     monkeypatch.setattr(
-        platform_linux, 'linux_client_installations', lambda: (sober, rosemary)
+        platform_linux, 'linux_client_installations', lambda: (sober, nutmeg)
     )
 
-    def rosemary_handler(**_kwargs: object) -> tuple[str, ...]:
+    def nutmeg_handler(**_kwargs: object) -> tuple[str, ...]:
         return ('io.github.frolleks.Nutmeg.desktop',)
 
-    monkeypatch.setattr(linux_clients, 'query_default_roblox_handlers', rosemary_handler)
+    monkeypatch.setattr(linux_clients, 'query_default_roblox_handlers', nutmeg_handler)
     # No running Player: desktop fallback must not overwrite recent history
-    assert platform_linux.get_selected_linux_client_installation() is rosemary
+    assert platform_linux.get_selected_linux_client_installation() is nutmeg
     assert not platform_linux.LAST_AUTO_LINUX_CLIENT_STATE.exists()
 
     engine = proc / '1234'

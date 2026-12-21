@@ -13,7 +13,10 @@ from fleasion.utils.linux.client_registry import (
     MOCKTAIL_CLIENT,
     NIGHTCAP_CLIENT,
     CORDIAL_CLIENT,
+    NUTMEG_CLIENT,
+    QUADRA_CLIENT,
     ROSEMARY_CLIENT,
+    STUD_CLIENT,
     CommandRunner,
     LinuxClientDescriptor,
     LinuxClientInstallation,
@@ -49,12 +52,14 @@ def _no_which(_name: str) -> None:
 
 def test_registry_contains_supported_linux_clients() -> None:
     assert LINUX_CLIENTS == (
-        SOBER_CLIENT, MOCKTAIL_CLIENT, NIGHTCAP_CLIENT, CORDIAL_CLIENT, ROSEMARY_CLIENT
+        SOBER_CLIENT, QUADRA_CLIENT, NUTMEG_CLIENT, STUD_CLIENT, ROSEMARY_CLIENT,
+        MOCKTAIL_CLIENT, NIGHTCAP_CLIENT, CORDIAL_CLIENT,
     )
     assert dict(LINUX_CLIENTS_BY_KEY) == {
         'sober': SOBER_CLIENT, 'mocktail': MOCKTAIL_CLIENT,
         'nightcap': NIGHTCAP_CLIENT, 'cordial': CORDIAL_CLIENT,
-        'rosemary': ROSEMARY_CLIENT
+        'rosemary': ROSEMARY_CLIENT, 'quadra': QUADRA_CLIENT,
+        'nutmeg': NUTMEG_CLIENT, 'stud': STUD_CLIENT,
     }
     assert get_linux_client('SOBER') is SOBER_CLIENT
     assert SOBER_CLIENT.app_id == 'org.vinegarhq.Sober'
@@ -565,7 +570,7 @@ def test_auto_selection_keeps_last_detected_client_after_exit(tmp_path: Path) ->
 
 def test_auto_selection_tie_prefers_default_handler(tmp_path: Path) -> None:
     sober = _installation(SOBER_CLIENT, tmp_path)
-    rosemary = _installation(ROSEMARY_CLIENT, tmp_path)
+    nutmeg = _installation(NUTMEG_CLIENT, tmp_path)
 
     def nutmeg_handler(
         command: Sequence[str], *, env: Mapping[str, str],
@@ -577,10 +582,10 @@ def test_auto_selection_tie_prefers_default_handler(tmp_path: Path) -> None:
         )
 
     assert select_linux_client(
-        installed=(sober, rosemary), home=tmp_path,
-        running_client_starts={'sober': 500, 'rosemary': 500},
+        installed=(sober, nutmeg), home=tmp_path,
+        running_client_starts={'sober': 500, 'nutmeg': 500},
         which=_xdg_which, run=cast('CommandRunner', nutmeg_handler),
-    ) is rosemary
+    ) is nutmeg
 
 
 def test_auto_selection_reads_verified_process_generations(tmp_path: Path) -> None:

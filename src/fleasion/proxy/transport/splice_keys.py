@@ -27,7 +27,7 @@ from libfleasion.keyscan import (
 )
 
 from fleasion.proxy.system import host_os
-from fleasion.utils.linux.client_keys import LinuxClientKey
+from fleasion.utils.linux.client_keys import ROSEMARY_CLIENT_KEYS, LinuxClientKey
 from fleasion.utils.linux.yama_ptrace import report_memory_access_denied
 from fleasion.utils.logging import log_buffer
 from fleasion.utils.macos.rosemary import gate as macos_rosemary_gate
@@ -289,7 +289,7 @@ class KeyProvider:
                     else {}
                 )
                 return {**found, **native_keys}
-            if key is LinuxClientKey.ROSEMARY:
+            if key in ROSEMARY_CLIENT_KEYS:
                 pid = find_rosemary_pid()
                 return (
                     _scan_rosemary_reporting_denial(
