@@ -132,6 +132,8 @@ class SceneViewport(OffscreenOpenGLWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setFormat(legacy_gl_format())
+        # Glass rounds the frame's corners like its tables'
+        self.setProperty('glassRoundCorners', True)  # ruff: ignore[boolean-positional-value-in-call] - Qt API
         self.camera = Camera()
         self.show_grid = True
         self.show_wireframe = False

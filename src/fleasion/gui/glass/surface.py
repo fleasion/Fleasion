@@ -28,7 +28,7 @@ from PySide6.QtWidgets import (
 from shiboken6 import isValid
 
 from .chrome import sync_window_margins, window_framed, window_rim_width
-from .itemview import ComboPopupEffect, ItemViewChrome
+from .itemview import ComboPopupEffect, ItemViewChrome, WidgetCorners
 from .layered import LayeredResizeGuard
 from .menus import PANEL_RADIUS, TOOLTIP_RADIUS
 from .style import RADIUS, glass_colors
@@ -352,6 +352,8 @@ class GlassWindows(QObject):
                 self.polish_scroll_area(watched)
             elif watched.isWindow():
                 self.polish_window(watched)
+            else:
+                WidgetCorners.attach(watched)
 
         elif kind in {QEvent.Type.Show, QEvent.Type.Resize, QEvent.Type.WindowStateChange}:
             if not watched.isWindow():

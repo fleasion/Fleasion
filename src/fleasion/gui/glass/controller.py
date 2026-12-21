@@ -13,6 +13,7 @@ lazy from fleasion.appearance import accent_name
 lazy from fleasion.gui.theme import ThemeManager
 
 from .chrome import apply_chrome, prepare_frameless, register, registered_windows
+from .itemview import WidgetCorners
 from .primitives import GlassPresentation
 from .state import state
 from .style import palette, stylesheet
@@ -126,6 +127,7 @@ class GlassTheme:
             for widget in app.allWidgets():
                 self._filter.polish_window(widget)
                 self._filter.polish_scroll_area(widget)
+                WidgetCorners.attach(widget)
 
             for window in chromed:
                 self._filter.update_window_shape(window)

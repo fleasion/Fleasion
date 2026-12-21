@@ -222,6 +222,56 @@ class _ViewCorners(QObject):
         return False
 
 
+class WidgetCorners(QObject):
+    """Round an opaque widget's own corners, for widgets that ask with the ``glassRoundCorners`` property.
+
+    A mask cuts the corners away, so the widget keeps painting opaque frames
+    without its parent being repainted beneath each one.
+    """
+
+    PROPERTY = 'glassRoundCorners'
+    """The dynamic property a widget sets to True to have its corners rounded."""
+
+    def __init__(self, widget: QWidget, radius: int) -> None:
+        super().__init__(widget)
+        self._widget = widget
+        self._radius = radius
+        self._original = QRegion(widget.mask())
+        self._sync()
+        widget.installEventFilter(self)
+        keep_alive(self)
+
+    @staticmethod
+    def attach(widget: QWidget) -> None:
+        """Round a widget's corners once, if it asks for them."""
+        if widget.property(WidgetCorners.PROPERTY) and not widget.findChild(
+            WidgetCorners, options=Qt.FindChildOption.FindDirectChildrenOnly
+        ):
+            WidgetCorners(widget, RADIUS)
+
+    def detach(self) -> None:
+        if isValid(self._widget):
+            self._widget.removeEventFilter(self)
+            if self._original.isEmpty():
+                self._widget.clearMask()
+            else:
+                self._widget.setMask(self._original)
+        # Glass may be re-enabled before Qt processes the deferred deletion
+        self.setParent(None)  # pyright: ignore[reportArgumentType]
+        self.deleteLater()
+
+    def _sync(self) -> None:
+        widget = self._widget
+        area = QRegion(widget.rect()) if self._original.isEmpty() else self._original
+        widget.setMask(area.subtracted(_cutouts(widget.width(), widget.height(), self._radius)))
+
+    @override
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if watched is self._widget and event.type() == QEvent.Type.Resize:
+            self._sync()
+        return False
+
+
 class ItemViewChrome(QObject):
     """
     Header-aware extras for one table or tree while Glass is active.
@@ -283,6 +333,8 @@ class ItemViewChrome(QObject):
                 chrome.detach()
             # Lists and wells carry the corners alone
             for corners in view.findChildren(_ViewCorners, options=direct):
+                corners.detach()
+            for corners in view.findChildren(WidgetCorners, options=direct):
                 corners.detach()
 
     def detach(self) -> None:
