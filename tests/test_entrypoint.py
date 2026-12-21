@@ -45,28 +45,22 @@ def test_main_routes_linux_proxy_helper_without_importing_application(
     assert 'fleasion.app' not in sys.modules
 
 
-def test_main_preloads_numpy_before_windows_application(
+def test_main_starts_windows_application_without_numpy(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     calls: list[str] = []
     app_module = ModuleType('fleasion.app.core')
     app_module.__dict__['run_application'] = lambda: calls.append('application')
-    original_import_module = entrypoint.importlib.import_module
-
-    def import_module(name: str) -> ModuleType:
-        calls.append(name)
-        if name == 'numpy':
-            return ModuleType('numpy')
-        return original_import_module(name)
 
     monkeypatch.setattr(entrypoint.sys, 'argv', ['fleasion'])
     monkeypatch.setattr(entrypoint.sys, 'platform', 'win32')
-    monkeypatch.setattr(entrypoint.importlib, 'import_module', import_module)
     monkeypatch.setitem(sys.modules, 'fleasion.app.core', app_module)
+    monkeypatch.delitem(sys.modules, 'numpy', raising=False)
 
     entrypoint.main()
 
-    assert calls == ['numpy', 'application']
+    assert calls == ['application']
+    assert 'numpy' not in sys.modules
 
 
 def test_application_arguments_ignore_qt_arguments() -> None:
