@@ -27,8 +27,8 @@ class _Job(QThread):
     succeeded = Signal(object)
     failed = Signal(str)
 
-    def __init__(self, work: Callable[[], object], parent: QObject | None = None) -> None:
-        super().__init__(parent)
+    def __init__(self, work: Callable[[], object]) -> None:
+        super().__init__()
         self._work = work
 
     @override
@@ -70,7 +70,10 @@ class Jobs(QObject):
         Neither is called once a newer generation has started.
         """
         generation = self._generation
-        job = _Job(work, self)
+
+        # Without a parent: its deletion can come after these jobs are gone, and
+        # would then reach into a freed parent
+        job = _Job(work)
 
         def on_success(result: object) -> None:
             if generation == self._generation:

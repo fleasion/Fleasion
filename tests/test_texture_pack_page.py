@@ -61,3 +61,18 @@ def test_map_width_never_depends_on_the_page_height(
         sizes.add((label.width(), label.height()))
     assert len(sizes) == 1
     page.close()
+
+
+def test_jobs_can_go_right_after_waiting_for_them(app: QApplication) -> None:
+    results: list[int] = []
+
+    def ignore(_error: str) -> None:
+        return
+
+    for _ in range(20):
+        jobs = Jobs()
+        jobs.run(lambda: 1, results.append, ignore)
+        jobs.wait()
+        del jobs
+        app.processEvents()
+    assert results == []
