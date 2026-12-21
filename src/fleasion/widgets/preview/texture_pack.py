@@ -60,6 +60,11 @@ class TexturePackPage(QScrollArea):
     def __init__(self, jobs: Jobs, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWidgetResizable(True)
+
+        # The maps scale with the width, so a scroll bar that comes and goes can
+        # make them just short enough to need none, then too tall again, forever
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
+
         self._jobs = jobs
         self._slots: list[_MapSlot] = []
         self._xml = ''
