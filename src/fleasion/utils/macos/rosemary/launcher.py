@@ -533,6 +533,32 @@ def _check_managed_session(
     return _managed_updater_requested(session, executable, app, probe)
 
 
+def _handle_exited_after_update_check(session: macos_rosemary_memory.RosemarySession) -> None:
+    """Distinguish crashes and error exits from normal or forced stops."""
+    code = getattr(getattr(session, 'process', None), 'returncode', None)
+    status = macos_rosemary_diagnostics.exit_status(code)
+    if macos_rosemary_diagnostics.is_unexpected_exit(code):
+        reporter = getattr(session, 'report_exit', None)
+        if callable(reporter):
+            reporter()
+        reason = (
+            'crashed' if macos_rosemary_diagnostics.is_crash_signal(code) else 'exited unexpectedly'
+        )
+        msg = (
+            f'Rosemary {reason} after Roblox completed its update check '
+            f'({status}); see the Fleasion log for Rosemary stderr'
+        )
+        raise ManagedLaunchError(msg)
+    if code is not None and code < 0:
+        log_buffer.log(
+            'Launcher',
+            f'Managed macOS Roblox stopped after a completed update check ({status})',
+        )
+    else:
+        # A player that closes normally after passing its update check did launch
+        log_buffer.log('Launcher', 'Managed macOS Roblox closed after a completed update check')
+
+
 def _validate_launch_uri(uri: str | None) -> None:
     """Reject external URLs and control characters before guest or host activity."""
     if uri is not None and (
@@ -715,10 +741,7 @@ def launch_managed(
                         f'Managed macOS Rosemary Roblox launched (PID {session.process.pid})',
                     )
                 else:
-                    # A player that closes after passing its update check did launch
-                    log_buffer.log(
-                        'Launcher', 'Managed macOS Roblox closed after a completed update check'
-                    )
+                    _handle_exited_after_update_check(session)
                 return session
             # Capture the official version GUID before terminating the old guest
             # The Player's own update log supplies this, not an extra version API request

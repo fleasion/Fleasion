@@ -137,6 +137,23 @@ class ProcessDiagnostics:
                         log_buffer.log('Rosemary', f'{name}: {line}')
 
 
+_CRASH_SIGNALS = frozenset(
+    sig.value
+    for name in ('SIGABRT', 'SIGBUS', 'SIGFPE', 'SIGILL', 'SIGSEGV', 'SIGSYS', 'SIGTRAP')
+    if (sig := getattr(signal, name, None)) is not None
+)
+
+
+def is_crash_signal(code: int | None) -> bool:
+    """Return whether a return code represents termination by a fatal crash signal."""
+    return code is not None and code < 0 and (-code) in _CRASH_SIGNALS
+
+
+def is_unexpected_exit(code: int | None) -> bool:
+    """Return whether a return code indicates a crash or error rather than a normal or forced stop."""
+    return code is not None and (code > 0 or is_crash_signal(code))
+
+
 def exit_status(code: int | None) -> str:
     """Explain a native exit code or termination signal."""
     if code is None:

@@ -126,3 +126,24 @@ def test_clean_gameplay_exit_does_not_dump_noisy_output(monkeypatch: pytest.Monk
     session.report_exit()
     assert any('phase=gameplay' in line and 'exit code 0' in line for line in logs)
     assert not any('gameplay output' in line for line in logs)
+
+
+@pytest.mark.parametrize(
+    ('code', 'crash_signal', 'unexpected'),
+    [
+        (None, False, False),
+        (0, False, False),
+        (-signal.SIGTERM, False, False),
+        (-signal.SIGKILL, False, False),
+        (-signal.SIGINT, False, False),
+        (-signal.SIGABRT, True, True),
+        (-signal.SIGSEGV, True, True),
+        (1, False, True),
+        (127, False, True),
+    ],
+)
+def test_exit_classification_separates_normal_and_forced_stops_from_crashes(
+    code: int | None, crash_signal: bool, unexpected: bool
+) -> None:
+    assert diagnostics.is_crash_signal(code) is crash_signal
+    assert diagnostics.is_unexpected_exit(code) is unexpected

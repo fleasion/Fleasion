@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import plistlib
+import signal
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 
@@ -1106,3 +1107,60 @@ def test_managed_launch_applies_latest_framerate_to_each_spawn(
         config, cast('ProxyMaster', proxy), framerate_cap=lambda: next(caps)
     ).running
     assert captured == [('240', 'immediate'), ('144', 'immediate')]
+
+
+@pytest.mark.parametrize(
+    ('returncode', 'expected_match'),
+    [
+        (-signal.SIGABRT, r'crashed after Roblox completed its update check \(signal 6 \(SIGABRT\)\)'),
+        (1, r'exited unexpectedly after Roblox completed its update check \(exit code 1\)'),
+    ],
+)
+def test_launch_managed_reports_crash_or_error_after_update_check(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, returncode: int, expected_match: str
+) -> None:
+    _app, _events, proxy, config = _managed_fixture(monkeypatch, tmp_path)
+    reports: list[str] = []
+    session = SimpleNamespace(
+        running=False,
+        process=SimpleNamespace(pid=4321, returncode=returncode),
+        set_phase=lambda _phase: None,
+        report_exit=lambda: reports.append('reported'),
+    )
+    monkeypatch.setattr(
+        launcher.macos_rosemary_memory, 'launch_managed_process', lambda *_a, **_kw: session
+    )
+    monkeypatch.setattr(launcher, '_check_managed_session', lambda *_a: False)
+    with pytest.raises(launcher.ManagedLaunchError, match=expected_match):
+        launcher.launch_managed(config, cast('object', proxy))
+    assert reports == ['reported']
+
+
+@pytest.mark.parametrize(
+    ('returncode', 'expected_log'),
+    [
+        (0, 'closed after a completed update check'),
+        (-signal.SIGTERM, 'stopped after a completed update check (signal 15 (SIGTERM))'),
+        (-signal.SIGKILL, 'stopped after a completed update check (signal 9 (SIGKILL))'),
+    ],
+)
+def test_launch_managed_allows_normal_and_forced_exit_after_update_check(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, returncode: int, expected_log: str
+) -> None:
+    _app, _events, proxy, config = _managed_fixture(monkeypatch, tmp_path)
+    logs: list[str] = []
+    reports: list[str] = []
+    session = SimpleNamespace(
+        running=False,
+        process=SimpleNamespace(pid=4321, returncode=returncode),
+        set_phase=lambda _phase: None,
+        report_exit=lambda: reports.append('reported'),
+    )
+    monkeypatch.setattr(
+        launcher.macos_rosemary_memory, 'launch_managed_process', lambda *_a, **_kw: session
+    )
+    monkeypatch.setattr(launcher, '_check_managed_session', lambda *_a: False)
+    monkeypatch.setattr(launcher.log_buffer, 'log', lambda _cat, msg: logs.append(msg))
+    assert launcher.launch_managed(config, cast('object', proxy)) is session
+    assert reports == []
+    assert any(expected_log in line for line in logs)
