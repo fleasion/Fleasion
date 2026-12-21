@@ -5,15 +5,16 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Final
 
 from libfleasion.animation import Rig
-from PySide6.QtCore import QSignalBlocker
+from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtWidgets import QLabel, QPushButton, QVBoxLayout, QWidget, QWidgetAction
 
 from fleasion.localization import tr
 from fleasion.widgets.jump_slider import JumpSlider
+from fleasion.widgets.preview.scrubber import Scrubber
 from fleasion.widgets.scene.camera import Framing
 from fleasion.widgets.scene.view import SceneView
 from fleasion.widgets.scene.viewport import Draw, SceneMesh
-from fleasion.widgets.text import fit_label_to, style_text
+from fleasion.widgets.text import style_text
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
@@ -124,22 +125,22 @@ class ScenePreview(SceneView):
 
         # A mesh shows its counts
         self.stats_label = QLabel('')
-        self.controls.addStretch(1)
-        self.controls.addWidget(self.stats_label)
+        self.controls.addWidget(self.stats_label, 1, Qt.AlignmentFlag.AlignRight)
 
         # An animation shows play, a time slider and its time
         self.play_button = QPushButton(tr('ui.cache.scene.play'))
         self.play_button.setFixedWidth(80)
         self.play_button.clicked.connect(self.toggle_playing)
-        self.time_slider = JumpSlider()
+        self.scrubber = Scrubber()
+        self.time_slider = self.scrubber.slider
+        self.time_label = self.scrubber.time_label
         self.time_slider.setRange(0, _SLIDER_STEPS)
         self.time_slider.sliderPressed.connect(self._start_scrubbing)
         self.time_slider.sliderReleased.connect(self._stop_scrubbing)
         self.time_slider.valueChanged.connect(self._on_slider_moved)
-        self.time_label = QLabel(tr('ui.cache.scene.0_00s_0_00s'))
+        self.time_label.setText(tr('ui.cache.scene.0_00s_0_00s'))
         self.controls.insertWidget(0, self.play_button)
-        self.controls.insertWidget(1, self.time_slider, stretch=1)
-        self.controls.insertWidget(2, self.time_label)
+        self.controls.insertWidget(1, self.scrubber, stretch=1)
 
         # The timescale is an option of animations only
         self._timescale_separator = self.options_menu.addSeparator()
@@ -182,11 +183,8 @@ class ScenePreview(SceneView):
         self._rig = RigScene(playback)
         self.stats_label.setText('')
         self._show_animation_controls(visible=True)
-        fit_label_to(
-            self.time_label,
-            tr(
-                'ui.cache.scene.value_s_value_s', value0=playback.duration, value1=playback.duration
-            ),
+        self.scrubber.fit_time_to(
+            tr('ui.cache.scene.value_s_value_s', value0=playback.duration, value1=playback.duration)
         )
         self._set_time(0.0)
         self.viewport.set_scene(self._rig)
@@ -221,8 +219,8 @@ class ScenePreview(SceneView):
         )
 
     def _show_animation_controls(self, *, visible: bool) -> None:
-        for widget in (self.play_button, self.time_slider, self.time_label):
-            widget.setVisible(visible)
+        self.play_button.setVisible(visible)
+        self.scrubber.setVisible(visible)
         self.stats_label.setVisible(not visible)
         self._timescale_separator.setVisible(visible)
         self._timescale_action.setVisible(visible)
