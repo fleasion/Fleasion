@@ -18,8 +18,8 @@ if TYPE_CHECKING:
 
 ROOT = Path(__file__).resolve().parent.parent
 VERIFIER = ROOT / '.github/scripts/verify_rosemary_candidate.py'
-SOURCE = '4d6cd0e7bcdd2f3a43b0f97c399845f59d325b5b'
-PREVIOUS_SOURCE = '844e35720c769129268b63b0708476c7fa641d0e'
+SOURCE = 'ceba90a91a010e42c392bf724cbc0b8742a074f9'
+PREVIOUS_SOURCE = '4d6cd0e7bcdd2f3a43b0f97c399845f59d325b5b'
 
 
 FILES = {

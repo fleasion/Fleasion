@@ -30,7 +30,7 @@ permissions:
 # Fleasion-specific Rosemary code. The output is an unreleased verification
 # artifact until it is tested, published, and pinned in Fleasion.
 env:
-  ROSEMARY_SOURCE_COMMIT: 4d6cd0e7bcdd2f3a43b0f97c399845f59d325b5b
+  ROSEMARY_SOURCE_COMMIT: ceba90a91a010e42c392bf724cbc0b8742a074f9
   RUST_TOOLCHAIN: '1.99.0'
 
 jobs:
