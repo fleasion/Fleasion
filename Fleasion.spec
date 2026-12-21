@@ -90,16 +90,6 @@ _NUMPY_EXCLUDES = [
     'numpy.f2py',
 ]
 
-# NumPy's native extensions are sensitive to binary rewriting.  Keep them
-# uncompressed so endpoint security products and older Windows loaders see the
-# original wheel binaries after PyInstaller extracts the one-file bundle.
-_NUMPY_UPX_EXCLUDES = [
-    'numpy/*.pyd',
-    'numpy/*/*.pyd',
-    'numpy/*/*/*.pyd',
-    'numpy.libs/*.dll',
-]
-
 _QT_EXCLUDES = [
     'PySide6.QtAxContainer',
     'PySide6.Qt3DAnimation',
@@ -158,11 +148,10 @@ _UNUSED_QT_RUNTIME_NAMES = {
     'QtPdf.framework',
 }
 
+# Linux and macOS wheels keep translations under Qt/, Windows wheels do not
 _UNUSED_QT_RUNTIME_PATH_PARTS = (
-    '/PySide6/Qt/translations/',
-    '\\PySide6\\Qt\\translations\\',
     'PySide6/Qt/translations/',
-    'PySide6\\Qt\\translations\\',
+    'PySide6/translations/',
 )
 
 _HOST_AUDIO_LIB_PREFIXES = (
@@ -188,6 +177,31 @@ _UNUSED_LINUX_QT_VIRTUAL_KEYBOARD_NAMES = {
     'libQt6VirtualKeyboardQml.so.6',
     'libqtvirtualkeyboardplugin.so',
 }
+
+# The one-file build extracts everything again on every launch, and Defender
+# scans each new file, so data nothing reads slows down every Windows startup
+_UNUSED_WINDOWS_PATH_PREFIXES = (
+    'tzdata/',  # dateutil only parses ISO timestamps with explicit offsets here
+    'OpenGL/DLLS/',  # freeglut and GLE, while Qt creates every GL context
+    'pythonwin/',  # The MFC GUI bindings of pywin32
+    'mfc140u.dll',
+)
+
+# Pulled in only by the virtual-keyboard input plugin, as on Linux
+_UNUSED_WINDOWS_QT_VIRTUAL_KEYBOARD_NAMES = {
+    'Qt6Qml.dll',
+    'Qt6QmlMeta.dll',
+    'Qt6QmlModels.dll',
+    'Qt6QmlWorkerScript.dll',
+    'Qt6Quick.dll',
+    'Qt6VirtualKeyboard.dll',
+    'qtvirtualkeyboardplugin.dll',
+}
+
+# sounddevice ships every architecture and an ASIO build beside each, but the
+# x64 executable only loads this one
+_WINDOWS_PORTAUDIO_DIR = '_sounddevice_data/portaudio-binaries/'
+_WINDOWS_PORTAUDIO_NAME = 'libportaudio64bit.dll'
 
 
 def _run_pyinstaller_spec(spec_path: str, *, env: dict[str, str] | None = None) -> None:
@@ -249,14 +263,9 @@ def _entry_name_matches(entry: TocEntry, names: set[str]) -> bool:
 
 
 def _entry_path_contains(entry: TocEntry, path_parts: tuple[str, ...]) -> bool:
-    for part in entry[:2]:
-        text = str(part)
-        normalised = text.replace('\\', '/')
-        if any(path_part in text for path_part in path_parts):
-            return True
-        if 'PySide6/Qt/translations/' in normalised:
-            return True
-    return False
+    return any(
+        path_part in str(part).replace('\\', '/') for part in entry[:2] for path_part in path_parts
+    )
 
 
 def _is_unused_qt_runtime_entry(entry: TocEntry) -> bool:
@@ -268,6 +277,16 @@ def _is_unused_qt_runtime_entry(entry: TocEntry) -> bool:
 
 def _entry_name_startswith(entry: TocEntry, prefixes: tuple[str, ...]) -> bool:
     return any(Path(str(part)).name.startswith(prefixes) for part in entry[:2])
+
+
+def _is_unused_windows_entry(entry: TocEntry) -> bool:
+    # Only the bundled name, since source paths depend on the build machine
+    name = str(entry[0]).replace('\\', '/')
+    if name.startswith(_WINDOWS_PORTAUDIO_DIR):
+        return not name.endswith(f'/{_WINDOWS_PORTAUDIO_NAME}')
+    return name.startswith(_UNUSED_WINDOWS_PATH_PREFIXES) or _entry_name_matches(
+        entry, _UNUSED_WINDOWS_QT_VIRTUAL_KEYBOARD_NAMES
+    )
 
 
 def _drop_entries[TocItem: tuple[object, ...]](
@@ -314,11 +333,6 @@ elif sys.platform.startswith('linux'):
 _macos_target_arch = (
     os.environ.get('MACOS_TARGET_ARCH', 'universal2') if sys.platform == 'darwin' else None
 )
-# Keep UPX's size savings for the Windows one-file build, but leave the native
-# Qt/PyQt graphics stack byte-for-byte as shipped by its wheels. The dashboard
-# no longer depends on OpenGL at startup, so there is no reason to disable UPX
-# for unrelated binaries while we diagnose driver-specific preview failures.
-_use_upx = sys.platform == 'win32'
 _bundled_macos_helpers = {
     'arm64': Path('dist/fleasion-proxy-helper-arm64'),
     'x86_64': Path('dist/fleasion-proxy-helper-x86_64'),
@@ -444,6 +458,9 @@ a = Analysis(
 
 a.binaries = _drop_entries(a.binaries, _is_unused_qt_runtime_entry)
 a.datas = _drop_entries(a.datas, _is_unused_qt_runtime_entry)
+if sys.platform == 'win32':
+    a.binaries = _drop_entries(a.binaries, _is_unused_windows_entry)
+    a.datas = _drop_entries(a.datas, _is_unused_windows_entry)
 if sys.platform.startswith('linux'):
     # The Qt virtual-keyboard plugin pulls in otherwise unused QML/Qt Quick
     # libraries; retain desktop input-method plugins such as IBus and Compose
@@ -483,21 +500,9 @@ exe = EXE(
     debug=False,
     bootloader_ignore_signals=False,
     strip=sys.platform.startswith('linux'),
-    upx=_use_upx,
-    upx_exclude=[
-        *_NUMPY_UPX_EXCLUDES,
-        'Qt6Core.dll',
-        'Qt6Gui.dll',
-        'Qt6Widgets.dll',
-        'Qt6Network.dll',
-        'Qt6OpenGL.dll',
-        'Qt6Svg.dll',
-        'PySide6/*.pyd',
-        'qwindows.dll',
-        'opengl32sw.dll',
-        'libEGL.dll',
-        'libGLESv2.dll',
-    ],
+    # UPX packs DLLs smaller, but they load and scan slower, which cost over a
+    # second on every Windows launch
+    upx=False,
     runtime_tmpdir=None,
     console=False,  # no console window for end users
     exclude_binaries=sys.platform == 'darwin',
@@ -524,7 +529,7 @@ if sys.platform == 'darwin':
         a.binaries,
         a.datas,
         strip=False,
-        upx=_use_upx,
+        upx=False,
         name='Fleasion',
     )
     app = BUNDLE(
