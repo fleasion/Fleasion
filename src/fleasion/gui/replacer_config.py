@@ -1579,13 +1579,6 @@ class ReplacerConfigWindow(QDialog):
         self._conflict_badge = ConflictBadge(self.app_config.profiles)
         footer_layout.addWidget(self._conflict_badge)
 
-        help_btn = QPushButton(tr('ui.gui.replacer_config.text_2'))
-        help_btn.setFlat(True)
-        help_btn.setFixedWidth(24)
-        help_btn.setToolTip(tr('ui.gui.replacer_config.view_keybinds'))
-        help_btn.clicked.connect(self._show_keybinds_help)
-        footer_layout.addWidget(help_btn)
-
         footer_layout.addWidget(delete_cache.ClearCacheButton())
 
         configs_btn = QPushButton(tr('ui.gui.replacer_config.open_configs'))
@@ -1595,6 +1588,12 @@ class ReplacerConfigWindow(QDialog):
         undo_btn = QPushButton(tr('ui.gui.replacer_config.undo_ctrl_z'))
         undo_btn.clicked.connect(self._do_undo)
         footer_layout.addWidget(undo_btn)
+
+        help_btn = QPushButton(tr('ui.gui.replacer_config.text_2'))
+        help_btn.setFixedWidth(28)
+        help_btn.setToolTip(tr('ui.gui.replacer_config.view_keybinds'))
+        help_btn.clicked.connect(self._show_keybinds_help)
+        footer_layout.addWidget(help_btn)
 
         parent_layout.addWidget(footer_widget)
 
