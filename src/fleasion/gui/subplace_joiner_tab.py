@@ -1876,7 +1876,8 @@ class SubplaceJoinerTab(QWidget):
                 except ValueError as exc:
                     log_buffer.log('subplace', f'Cannot use selected account for join: {exc}')
                     return
-        cookie = selected_cookie or _get_roblosecurity()
+        # A join ticket signs the client in as this account, so only its own will do
+        cookie = selected_cookie or _get_roblosecurity(selected_client_only=True)
         if root_place_id and int(place_id) != int(root_place_id):
             ok = self._join_root(root_place_id, cookie)
             log_buffer.log(

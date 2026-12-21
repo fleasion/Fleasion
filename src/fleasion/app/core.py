@@ -124,6 +124,7 @@ lazy from fleasion.utils.linux import desktop as platform_linux, proxy_helper as
 lazy from fleasion.utils.linux.legacy_blur import restore_legacy_blur
 lazy from fleasion.utils.macos import desktop as platform_macos, proxy_helper as macos_proxy_helper
 lazy from fleasion.utils.macos.rosemary.memory import shutdown_active_session
+lazy from fleasion.utils.roblox import accounts
 lazy from fleasion.utils.windows import desktop as platform_windows
 
 if TYPE_CHECKING:
@@ -421,6 +422,8 @@ def run_application() -> None:
     # Setup may have just chosen the Linux client, so apply it only now
     if sys.platform.startswith('linux'):
         platform_linux.set_linux_client_preference(app_config.settings.linux_client)
+        accounts.pool.start()
+        app.aboutToQuit.connect(accounts.pool.stop)
 
     env_proxy_migration_pending = prepare_env_proxy_migration(app_config)
     if sys.platform == 'darwin':

@@ -302,7 +302,7 @@ def test_subplace_button_preserves_requested_place_uri(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(subplace_joiner_tab.sys, 'platform', 'darwin')
-    monkeypatch.setattr(subplace_joiner_tab, '_get_roblosecurity', lambda: None)
+    monkeypatch.setattr(subplace_joiner_tab, '_get_roblosecurity', lambda **_kw: None)
     launched: list[str] = []
     owner = SimpleNamespace(
         _current_job_id='',

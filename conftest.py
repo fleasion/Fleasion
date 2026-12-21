@@ -156,3 +156,15 @@ def _finish_qt_deletions() -> Iterator[None]:  # pyright: ignore[reportUnusedFun
 
     if isinstance(QApplication.instance(), QApplication):
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+@pytest.fixture(autouse=True)  # ruff: ignore[pytest-fixture-autouse]
+def _no_real_accounts(  # pyright: ignore[reportUnusedFunction]
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Keep the Roblox logins of the computer running the tests out of them."""
+    from fleasion.utils.roblox import accounts  # ruff: ignore[import-outside-top-level]
+
+    unchecked = accounts.LoginCheck(accounts.LoginStatus.UNCHECKED)
+    empty = accounts.AccountPool(lambda: (), lambda _cookie: unchecked)
+    monkeypatch.setattr(accounts, 'pool', empty)

@@ -120,7 +120,7 @@ def test_delayed_startup_discovery_cannot_overwrite_selected_account(
         def _set_selected_account(self, username: str) -> None:
             self.labels.append(username)
 
-    monkeypatch.setattr(account_ui, 'get_roblosecurity', lambda: 'startup-cookie-A')
+    monkeypatch.setattr(account_ui, 'get_roblosecurity', lambda **_kw: 'startup-cookie-A')
     def authenticated(_cookie: str) -> object:
         return SimpleNamespace(status_code=200)
 

@@ -39,6 +39,8 @@ from fleasion.utils.logging import log_buffer
 from fleasion.utils.paths import CONFIG_DIR, CONFIG_FILE, LOCAL_APPDATA, USER_HOME
 from fleasion.utils.security.secure_tokens import decrypt_token, encrypt_token
 
+lazy from . import accounts
+
 if sys.platform.startswith('linux'):
     from fleasion.utils.linux import desktop as _platform_linux
 else:
@@ -2127,7 +2129,7 @@ def _discover_local_roblosecurity(attempted: list[str], existing: list[str]) -> 
             if _path_exists(cookie_path):
                 existing.append(str(cookie_path))
             cookie = provider.read_roblosecurity(cookie_path)
-            if cookie:
+            if cookie and not accounts.pool.is_rejected(cookie):
                 _set_module_state('_SUCCESSFUL_COOKIE_PATH', value=cookie_path)
                 _set_module_state('_LAST_AUTH_FAILURE_DETAILS', value={})
                 _mark_auth_cookie_available(cookie)
@@ -2199,8 +2201,27 @@ def _discover_platform_roblosecurity(*, include_keychain_browsers: bool) -> tupl
     return cookie, browser_source
 
 
+def _discover_pooled_roblosecurity() -> str | None:
+    """Return a login from another Linux client or a saved account."""
+    if not sys.platform.startswith('linux'):
+        return None
+    login = accounts.pool.best()
+    if login is None:
+        return None
+    _log_auth_failure(
+        f'pooled-login:{login.source}',
+        f'The selected Roblox client has no working login; using the one from {login.source}',
+    )
+    _set_module_state('_LAST_AUTH_FAILURE_DETAILS', value={})
+    _mark_auth_cookie_available(login.cookie)
+    return login.cookie
+
+
 def get_roblosecurity(
-    path: Path | None = None, *, include_keychain_browsers: bool = False
+    path: Path | None = None,
+    *,
+    include_keychain_browsers: bool = False,
+    selected_client_only: bool = False,
 ) -> str | None:
     """Return the .ROBLOSECURITY cookie value from a Roblox cookie store.
 
@@ -2209,6 +2230,9 @@ def get_roblosecurity(
     normal macOS install may only expose app-local account metadata, not the
     browser-style .ROBLOSECURITY cookie. Set ``include_keychain_browsers`` for
     an explicit user-facing macOS browser permission request.
+
+    On Linux any client's login will do when the selected one has none. Set
+    ``selected_client_only`` when the account has to be the one playing.
     """
 
     if path is not None:
@@ -2216,15 +2240,16 @@ def get_roblosecurity(
 
     attempted: list[str] = []
     existing: list[str] = []
+    browser_source = ''
     cookie = _discover_local_roblosecurity(attempted, existing)
+    if not cookie and not selected_client_only:
+        cookie = _discover_pooled_roblosecurity()
+    if not cookie:
+        cookie, browser_source = _discover_platform_roblosecurity(
+            include_keychain_browsers=include_keychain_browsers
+        )
     if cookie:
         return cookie
-
-    browser_cookie, browser_source = _discover_platform_roblosecurity(
-        include_keychain_browsers=include_keychain_browsers
-    )
-    if browser_cookie:
-        return browser_cookie
 
     selected_candidate = (
         _selected_linux_local_auth_candidate() if sys.platform.startswith('linux') else None
@@ -2292,7 +2317,9 @@ def set_roblosecurity(cookie: str, path: Path | None = None) -> bool:
             raise error
         provider, selected_path = candidate
         cookie_path = Path(path) if path is not None else selected_path
-        return provider.write_roblosecurity(cookie_path, cookie)
+        written = provider.write_roblosecurity(cookie_path, cookie)
+        accounts.pool.forget_stores()
+        return written
 
     cookie_path = Path(path) if path is not None else ROBLOX_COOKIES_PATH
     if sys.platform != 'win32' or win32crypt is None:

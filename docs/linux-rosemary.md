@@ -46,6 +46,15 @@ The prefix is taken from the first of these that applies:
    - **Stud** always uses `stud/prefix`.
 4. Rosemary's default, `rosemary/prefixes/default` in the user's data folder.
 
+## Accounts
+
+Fleasion collects the logins of every installed client, of Rosemary prefixes
+that no client has selected, and of its own Account Manager, and asks Roblox
+which still work. Web requests such as asset downloads use the selected client's
+login, or another working one when it has none. Joins by Job ID and the username
+spoofer only use the selected client's, because they concern the account that is
+playing. Logins are never copied from one client to another.
+
 ## Launch and proxy behavior
 
 Sober launches through `flatpak run`; its Env Proxy is configured using an

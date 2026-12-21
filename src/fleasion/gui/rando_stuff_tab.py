@@ -1989,7 +1989,7 @@ class RandoStuffTab(QWidget):
 
     def _resolve_current_user(self) -> None:
         """Background thread: read the active Roblox cookie and update the selected label."""
-        cookie = get_roblosecurity()
+        cookie = get_roblosecurity(selected_client_only=True)
         if not cookie:
             return
         try:

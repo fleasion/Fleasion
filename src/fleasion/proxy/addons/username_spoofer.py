@@ -173,7 +173,7 @@ class UsernameSpoofer:
 
     @staticmethod
     def _fetch_authenticated_user_id() -> int | None:
-        cookie = roblox_auth.get_roblosecurity()
+        cookie = roblox_auth.get_roblosecurity(selected_client_only=True)
         if not cookie:
             return None
         try:

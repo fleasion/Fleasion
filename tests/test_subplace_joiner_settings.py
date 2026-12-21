@@ -375,7 +375,7 @@ def test_subplace_joiner_uses_selected_rosemary_account_and_specific_job(
     requests: list[str] = []
     uris: list[str] = []
     done = threading.Event()
-    monkeypatch.setattr(subplace_joiner_tab, '_get_roblosecurity', lambda: 'default-cookie')
+    monkeypatch.setattr(subplace_joiner_tab, '_get_roblosecurity', lambda **_kw: 'default-cookie')
 
     def ticket(cookie: str) -> str:
         requests.append(cookie)
@@ -408,7 +408,7 @@ def test_subplace_joiner_selected_account_without_job_uses_ticket(
     owner.__dict__['_rando_tab'] = _SelectedAccountStub('selected-cookie')
     done = threading.Event()
     uris: list[str] = []
-    monkeypatch.setattr(subplace_joiner_tab, '_get_roblosecurity', lambda: 'default-cookie')
+    monkeypatch.setattr(subplace_joiner_tab, '_get_roblosecurity', lambda **_kw: 'default-cookie')
     def ticket(token: str) -> str | None:
         return 'ticket' if token == 'selected-cookie' else None
 
@@ -437,7 +437,7 @@ def test_subplace_joiner_specific_job_fails_closed_without_ticket(
     owner.__dict__['_rando_tab'] = None
     attempted = threading.Event()
     launches: list[str] = []
-    monkeypatch.setattr(subplace_joiner_tab, '_get_roblosecurity', lambda: 'signed-in-cookie')
+    monkeypatch.setattr(subplace_joiner_tab, '_get_roblosecurity', lambda **_kw: 'signed-in-cookie')
 
     def missing_ticket(_cookie: str) -> None:
         attempted.set()
@@ -459,7 +459,7 @@ def test_subplace_joiner_default_join_remains_simple_deeplink(
     owner = _settings_owner()
     owner.__dict__['_rando_tab'] = None
     urls: list[str] = []
-    monkeypatch.setattr(subplace_joiner_tab, '_get_roblosecurity', lambda: None)
+    monkeypatch.setattr(subplace_joiner_tab, '_get_roblosecurity', lambda **_kw: None)
     def record_launch(uri: str) -> None:
         urls.append(uri)
 
