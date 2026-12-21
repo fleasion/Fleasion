@@ -41,7 +41,7 @@ from fleasion.localization import available_languages, get_language, tr
 from fleasion.utils import CONFIG_DIR, get_roblox_player_exe_path, log_buffer, run_in_thread
 from fleasion.utils.integration.autostart import sync_autostart
 from fleasion.utils.integration.shortcuts import sync_desktop_integration
-from fleasion.utils.linux.client_keys import LinuxClientKey
+from fleasion.utils.linux.client_keys import ROSEMARY_CLIENT_KEYS, LinuxClientKey
 from fleasion.utils.macos.proxy_helper import helper_is_ready, install_helper
 from fleasion.utils.macos.rosemary import gate as macos_rosemary_gate
 from fleasion.utils.roblox.auth import (
@@ -53,8 +53,10 @@ from fleasion.widgets.spacing import PANEL_PADDING, panel_page_margins
 from fleasion.widgets.tab_footer import TabFooter
 from fleasion.widgets.text import style_text
 lazy from fleasion.utils.linux import client_registry as linux_clients, desktop as platform_linux
+lazy from fleasion.utils.roblox import accounts
 
 from .collapsible_section import CollapsibleSection
+from .roblox_status import LinuxClients, LinuxClientStatus, display_path
 lazy from . import delete_cache, rando_stuff_tab
 
 if TYPE_CHECKING:
@@ -316,6 +318,8 @@ class SettingsTab(QWidget):
         row.setContentsMargins(0, 0, 0, 0)
         row.addWidget(QLabel(tr('ui.gui.settings_tab.client')))
         self._linux_client_combo = DropdownComboBox()
+        # Its labels grow once the clients were looked up
+        self._linux_client_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
         self._linux_client_combo.addItem(tr('ui.gui.settings_tab.auto'), 'auto')
         for client in linux_clients.LINUX_CLIENTS:
             self._linux_client_combo.addItem(client.display_name, client.key)
@@ -329,6 +333,10 @@ class SettingsTab(QWidget):
         row_widget = QWidget()
         row_widget.setLayout(row)
         section.add_widget(row_widget)
+
+        self._linux_client_status = LinuxClientStatus(self._linux_client_combo)
+        self._linux_client_status.changed.connect(self._show_detected_rosemary_paths)
+        section.add_widget(self._linux_client_status)
 
         self._rosemary_path_edits: dict[str, QLineEdit] = {}
         self._rosemary_path_rows: list[QWidget] = []
@@ -362,8 +370,26 @@ class SettingsTab(QWidget):
         with QSignalBlocker(edit):
             edit.setText(str(getattr(self._settings, setting_name)))
 
+    def _show_detected_rosemary_paths(self, found: LinuxClients) -> None:
+        """Show what an empty field currently stands for."""
+        selected = found.selected
+        if selected is None or selected.key not in ROSEMARY_CLIENT_KEYS:
+            selected = None
+        detected = {
+            'rosemary_app_path': selected.app_bundle if selected is not None else None,
+            'rosemary_binary_path': selected.executable if selected is not None else None,
+            'rosemary_prefix_path': found.prefix,
+        }
+        for name, edit in self._rosemary_path_edits.items():
+            path = detected[name]
+            edit.setPlaceholderText(
+                display_path(path) if path is not None else tr('settings.linux_client.auto_detect')
+            )
+
     def _update_rosemary_path_visibility(self) -> None:
-        show = self._linux_client_combo.currentData() in {'auto', LinuxClientKey.ROSEMARY}
+        # Stud decides all three itself
+        choices = {'auto', *ROSEMARY_CLIENT_KEYS} - {LinuxClientKey.STUD}
+        show = self._linux_client_combo.currentData() in choices
         for row in self._rosemary_path_rows:
             row.setVisible(show)
 
@@ -811,6 +837,8 @@ class SettingsTab(QWidget):
             self._config.settings.rosemary_binary_path,
             self._config.settings.rosemary_prefix_path,
         )
+        accounts.pool.forget_stores()
+        self._linux_client_status.refresh()
         if mod_manager is not None:
             mod_manager.refresh_roblox_dirs()
             mod_manager.reapply_all()
@@ -837,6 +865,7 @@ class SettingsTab(QWidget):
 
         self._config.settings.linux_client = new_client
         platform_linux.set_linux_client_preference(new_client)
+        self._linux_client_status.refresh()
 
         if mod_manager is not None:
             mod_manager.refresh_roblox_dirs()

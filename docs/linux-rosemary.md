@@ -5,7 +5,8 @@ Fleasion treats every Roblox client as its own choice: **Sober**, **Quadra**,
 and Stud each start their own copy of macOS Roblox through Rosemary, so they
 share the code described here but have separate bundles, prefixes and accounts.
 **Rosemary** stands for a Roblox.app that none of them manages, which is found
-while it runs or through the paths in Settings.
+while it runs or through the paths in Settings. Settings marks the clients that
+are running or not installed, and names the one Auto currently stands for.
 
 Explicitly selecting an unavailable client does not fall back to another. The
 one exception is Rosemary, which used to cover all launchers: a saved Rosemary
