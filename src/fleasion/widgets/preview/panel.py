@@ -155,7 +155,7 @@ class PreviewPanel(QWidget):
         self._font_page.setFrameShape(QFrame.Shape.NoFrame)
         self._font_page.setWidgetResizable(True)
 
-        self.texture_pack = TexturePackPage(self._jobs)
+        self.texture_pack = TexturePackPage()
         self.texture_pack.can_export_slots = export_slots
         self.texture_pack.export_slots_requested.connect(self.export_slots_requested)
 
@@ -271,6 +271,7 @@ class PreviewPanel(QWidget):
         """Stop playback and wait for running jobs, before the panel goes away."""
         self._begin()
         self._jobs.wait()
+        self.texture_pack.wait()
         if self._scene is not None:
             self._scene.viewport.release_display_lists()
 
@@ -305,6 +306,7 @@ class PreviewPanel(QWidget):
     def _begin(self) -> None:
         """Drop the jobs and playback of whatever was on show before."""
         self._jobs.advance()
+        self.texture_pack.cancel()
         self._finish_loading()
         if self._scene is not None:
             self._scene.stop()

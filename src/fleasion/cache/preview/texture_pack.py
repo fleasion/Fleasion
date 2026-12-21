@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from collections import OrderedDict
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from threading import Lock
+from typing import TYPE_CHECKING, Final
 
 from fleasion.localization import tr
 lazy from libfleasion import compression, texture
@@ -25,6 +27,41 @@ class FetchedTexture:
 
 type TextureSource = Callable[[str], FetchedTexture]
 """Fetches a texture map by its asset ID. Runs on a job's thread, and raises when the map can't be had."""
+
+
+class RecentDownloads:
+    """The maps downloaded for previews most recently, so going back to a pack is instant.
+
+    They stay in memory only: stored in the cache, they would be listed as
+    assets the scraper saw. Safe to use from several jobs at once.
+    """
+
+    def __init__(self, max_bytes: int) -> None:
+        self._max_bytes = max_bytes
+        self._size = 0
+        self._maps: OrderedDict[str, bytes] = OrderedDict()
+        self._lock = Lock()
+
+    def get(self, map_id: str, download: Callable[[], bytes]) -> bytes:
+        """A map's image as last downloaded, or else downloaded now and remembered."""
+        with self._lock:
+            data = self._maps.get(map_id)
+            if data is not None:
+                self._maps.move_to_end(map_id)
+                return data
+
+        data = download()
+        with self._lock:
+            self._size += len(data) - len(self._maps.pop(map_id, b''))
+            self._maps[map_id] = data
+            while self._size > self._max_bytes:
+                _, dropped = self._maps.popitem(last=False)
+                self._size -= len(dropped)
+        return data
+
+
+recent_downloads: Final = RecentDownloads(64 * 1024 * 1024)
+"""The maps every preview downloaded lately, whichever window it is in."""
 
 
 @dataclass(frozen=True, slots=True)

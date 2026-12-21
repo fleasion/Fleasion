@@ -24,7 +24,7 @@ lazy import requests
 lazy from PySide6.QtGui import QCloseEvent
 
 from fleasion.cache.preview.content import PreviewAsset
-from fleasion.cache.preview.texture_pack import FetchedTexture
+from fleasion.cache.preview.texture_pack import FetchedTexture, recent_downloads
 from fleasion.localization import tr, tr_count
 from fleasion.widgets.preview.panel import PreviewPanel
 from fleasion.widgets.spacing import GAP, PANEL_MARGINS
@@ -180,8 +180,8 @@ class AssetFetcher:
 
 
 def _fetched_texture(map_id: str) -> FetchedTexture:
-    """A texture pack's map, downloaded."""
-    return FetchedTexture(AssetFetcher.fetch(map_id))
+    """A texture pack's map, downloaded lately or now."""
+    return FetchedTexture(recent_downloads.get(map_id, lambda: AssetFetcher.fetch(map_id)))
 
 
 class JsonTreeViewer(QDialog):

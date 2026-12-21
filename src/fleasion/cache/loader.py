@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, cast, override
 from PySide6.QtCore import QThread, Signal
 lazy import requests
 
-from fleasion.cache.preview.texture_pack import FetchedTexture
+from fleasion.cache.preview.texture_pack import FetchedTexture, recent_downloads
 from fleasion.localization import tr
 from fleasion.utils import format_count, log_buffer
 from fleasion.utils.roblox import web
@@ -34,10 +34,17 @@ def cached_texture(
         log_buffer.log('Preview', f'Loaded texture map {map_id} from cache')
         return FetchedTexture(data, info.get('hash', '') if info else '')
 
+    return FetchedTexture(
+        recent_downloads.get(map_id, lambda: _download_texture(cache_scraper, map_id))
+    )
+
+
+def _download_texture(cache_scraper: CacheScraperSource | None, map_id: str) -> bytes:
+    """A texture pack's map, from Roblox. Raises OSError without one."""
     log_buffer.log('Preview', f'Fetching texture map {map_id} from API')
     data, status = web.download_asset(map_id, cookie=get_roblosecurity(), scraper=cache_scraper)
     if data:
-        return FetchedTexture(data)
+        return data
     if status is None or status == 200:
         raise OSError(tr('cache.texturepack.api_no_data'))
     raise OSError(tr('cache.texturepack.api_error', status_code=status))

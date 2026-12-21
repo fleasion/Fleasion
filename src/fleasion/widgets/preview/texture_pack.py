@@ -13,16 +13,20 @@ from PySide6.QtWidgets import QApplication, QLabel, QMenu, QScrollArea, QVBoxLay
 from fleasion.cache.preview.texture_pack import read_pack
 from fleasion.localization import tr
 from fleasion.utils.qt.clipboard import copy_pixmap_to_clipboard
+from fleasion.utils.qt.jobs import Jobs
 from fleasion.widgets.preview.image_preview import ImagePreviewLabel
 from fleasion.widgets.text import style_text
 lazy from libfleasion import texture
 
 if TYPE_CHECKING:
-    from fleasion.cache.preview.texture_pack import FetchedTexture, PackMap, TextureSource
-    from fleasion.utils.qt.jobs import Jobs
+    from fleasion.cache.preview.texture_pack import PackMap, TextureSource
 
 # Small maps are scaled up, unfiltered, to at least this on their shorter side
 _MIN_MAP_SIZE = 512
+
+# Enough for a whole pack to load at once beside one just left, while clicking
+# through many packs never piles up threads
+_MAX_DOWNLOADS = 12
 
 
 @dataclass(slots=True)
@@ -35,20 +39,26 @@ class _MapSlot:
     hash: str = ''
 
 
-def _scaled_pixmap(data: bytes) -> QPixmap:
+def _load_map(source: TextureSource, map_id: str) -> tuple[QImage, str]:
+    """Fetch and decode a map, off the GUI thread: its image, and the cache's hash of it."""
+    fetched = source(map_id)
+    return _scaled_image(fetched.data), fetched.hash
+
+
+def _scaled_image(data: bytes) -> QImage:
     """A map's image, scaled up without filtering when it is small."""
-    # QImage reads the pixels in place, so they stay bound while it lives
+    # QImage reads the pixels in place, so what is returned is always a copy
     image = texture.decode_image(data)
     qimage = QImage(image.pixels, image.width, image.height, QImage.Format.Format_RGBA8888)
     if image.width < _MIN_MAP_SIZE or image.height < _MIN_MAP_SIZE:
         scale = max(_MIN_MAP_SIZE / image.width, _MIN_MAP_SIZE / image.height)
-        qimage = qimage.scaled(
+        return qimage.scaled(
             int(image.width * scale),
             int(image.height * scale),
             Qt.AspectRatioMode.IgnoreAspectRatio,
             Qt.TransformationMode.FastTransformation,
         )
-    return QPixmap.fromImage(qimage)
+    return qimage.copy()
 
 
 class TexturePackPage(QScrollArea):
@@ -57,7 +67,7 @@ class TexturePackPage(QScrollArea):
     export_slots_requested = Signal(str)
     """Asks to export the pack's captured per-slot KTX2 files, with the pack's asset ID."""
 
-    def __init__(self, jobs: Jobs, parent: QWidget | None = None) -> None:
+    def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWidgetResizable(True)
 
@@ -65,13 +75,14 @@ class TexturePackPage(QScrollArea):
         # make them just short enough to need none, then too tall again, forever
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
 
-        self._jobs = jobs
+        self._jobs = Jobs(self, limit=_MAX_DOWNLOADS)
         self._slots: list[_MapSlot] = []
         self._xml = ''
         self.can_export_slots = False
 
     def show_pack(self, data: bytes, asset_id: str, source: TextureSource) -> bool:
         """Show a pack's maps and start fetching them; False if it names no maps."""
+        self.cancel()
         contents = read_pack(data, asset_id)
         self._xml = contents.xml
 
@@ -115,28 +126,34 @@ class TexturePackPage(QScrollArea):
         for map_slot in self._slots:
             map_id = map_slot.map.map_id
             self._jobs.run(
-                lambda map_id=map_id: source(map_id),
-                lambda fetched, map_slot=map_slot: self._on_fetched(map_slot, fetched),
+                lambda map_id=map_id: _load_map(source, map_id),
+                lambda loaded, map_slot=map_slot: self._on_loaded(map_slot, *loaded),
                 lambda error, map_slot=map_slot: self._on_failed(map_slot, error),
             )
         return True
 
+    def cancel(self) -> None:
+        """Stop loading the pack on show, keeping what has loaded."""
+        self._jobs.advance()
+
+    def wait(self) -> None:
+        """Stop loading, and wait for the downloads under way, as on shutdown."""
+        self._jobs.wait()
+
     def clear(self) -> None:
         """Forget the pack on show."""
+        self.cancel()
         self._slots = []
         self._xml = ''
         old = cast('QWidget | None', self.takeWidget())
         if old is not None:
             old.deleteLater()
 
-    def _on_fetched(self, map_slot: _MapSlot, fetched: FetchedTexture) -> None:
-        try:
-            pixmap = _scaled_pixmap(fetched.data)
-        except (texture.TextureError, ValueError) as exc:
-            self._on_failed(map_slot, str(exc))
-            return
+    @staticmethod
+    def _on_loaded(map_slot: _MapSlot, image: QImage, image_hash: str) -> None:
+        pixmap = QPixmap.fromImage(image)
         map_slot.pixmap = pixmap
-        map_slot.hash = fetched.hash
+        map_slot.hash = image_hash
         map_slot.label.setStyleSheet('')
         map_slot.label.set_image(pixmap)
 
