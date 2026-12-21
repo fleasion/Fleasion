@@ -40,7 +40,7 @@ from fleasion.utils import (
 )
 from fleasion.widgets.text import style_text
 lazy from fleasion.gui.rando_stuff_tab import AddAccountDialog
-lazy from fleasion.utils.roblox import auth as roblox_auth
+lazy from fleasion.utils.roblox import accounts, auth as roblox_auth
 
 if TYPE_CHECKING:
     from fleasion.app.tray import SystemTray
@@ -61,16 +61,23 @@ def set_macos_auth_source(app_config: AppConfig, source: str) -> None:
     roblox_auth.notify_auth_source_changed()
 
 
-def choose_macos_auth_source_on_launch(
+def choose_macos_auth_source_on_launch(  # ruff: ignore[too-many-return-statements]
     app_config: AppConfig, tray: SystemTray | None = None, *, force: bool = False
 ) -> str:
     """Ask macOS users which browser should be queried for Roblox auth."""
     if sys.platform != 'darwin':
         return 'unavailable'
+    if not app_config.settings.macos_auth_source and not force:
+        login = accounts.managed_player_login()
+        if login and accounts.pool.check_login(login) is not accounts.LoginStatus.REJECTED:
+            log_buffer.log('Auth', 'Roblox Player is signed in; no browser login is needed')
+            return 'already-configured'
     if app_config.settings.macos_auth_source and not force:
 
         def _configured_auth_source_is_valid() -> bool:
-            if roblox_auth.get_roblosecurity(include_keychain_browsers=True):
+            if roblox_auth.get_roblosecurity(
+                include_keychain_browsers=True, selected_client_only=True
+            ):
                 return True
             log_buffer.log(
                 'Auth',
@@ -486,7 +493,9 @@ def schedule_startup_auth_check(app_config: AppConfig, tray: SystemTray, parent:
         set_macos_auth_source(app_config, '')
         choice_result = choose_macos_auth_source_on_launch(app_config, tray, force=True)
         if choice_result in {'selected', 'already-configured'}:
-            if roblox_auth.get_roblosecurity(include_keychain_browsers=True):
+            if roblox_auth.get_roblosecurity(
+                include_keychain_browsers=True, selected_client_only=True
+            ):
                 return details, True
             return roblox_auth.get_auth_failure_details(), False
         if choice_result == 'skipped':

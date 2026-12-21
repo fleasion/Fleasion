@@ -5,7 +5,7 @@ and get signed out without the file they are stored in changing, so a stored
 login says little until Roblox was asked about it.
 
 Web requests only need some account that works, so they fall back to the pool
-when the selected Linux client is signed out. Anything that acts as the player in the
+when Roblox itself is signed out. Anything that acts as the player in the
 running client must not, because that is a different account.
 """
 
@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import threading
 import time
 from dataclasses import dataclass, field
@@ -23,11 +24,13 @@ from typing import TYPE_CHECKING, Final, cast
 lazy import requests
 
 from fleasion.utils.linux.client_keys import LinuxClientKey
+from fleasion.utils.linux.clients.rosemary import PLAYER_COOKIE_FILENAME
 from fleasion.utils.logging import log_buffer
 from fleasion.utils.paths import CONFIG_DIR, USER_HOME
 from fleasion.utils.security.secure_tokens import decrypt_token
 lazy from fleasion.utils.linux import desktop as platform_linux
 lazy from fleasion.utils.linux.clients import butter, quadra
+lazy from fleasion.utils.macos.rosemary import home as macos_rosemary_home
 
 from . import auth
 
@@ -257,6 +260,17 @@ def _linux_stores() -> Iterator[LoginStore]:
     yield from (store for path, store in stores.items() if path.is_file())
 
 
+def managed_player_login() -> str | None:
+    """Return the login of the macOS Player that Fleasion runs through Rosemary."""
+    home = macos_rosemary_home.managed_home_directory()
+    path = home / 'Library' / 'Cookies' / PLAYER_COOKIE_FILENAME
+    # Fleasion creates the file empty, before anyone has signed in
+    if not path.is_file() or path.stat().st_size == 0:
+        return None
+    rosemary = auth.LINUX_LOCAL_AUTH_PROVIDERS_BY_KEY[LinuxClientKey.ROSEMARY]
+    return rosemary.read_roblosecurity(path)
+
+
 def _saved_stores() -> Iterator[LoginStore]:
     """Yield the accounts saved in the Account Manager."""
     try:
@@ -273,8 +287,18 @@ def _saved_stores() -> Iterator[LoginStore]:
 
 
 def _stores() -> Iterator[LoginStore]:
-    yield from _linux_stores()
+    if sys.platform.startswith('linux'):
+        yield from _linux_stores()
+    elif sys.platform == 'darwin':
+        yield LoginStore('Roblox', managed_player_login)
+    else:
+        for path in auth.roblox_cookie_files():
+            yield LoginStore('Roblox', partial(auth.get_roblosecurity, path))
+
     yield from _saved_stores()
+    if (browser := auth.known_browser_login()) is not None:
+        source, cookie = browser
+        yield LoginStore(source, lambda: cookie)
 
 
 def _ask_roblox(cookie: str) -> LoginCheck:

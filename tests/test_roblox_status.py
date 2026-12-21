@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
+from types import SimpleNamespace
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
@@ -13,6 +14,7 @@ from PySide6.QtWidgets import QApplication, QComboBox
 from fleasion.gui.roblox_status import (
     LinuxClients,
     LinuxClientStatus,
+    RobloxStatus,
     accounts_text,
 )
 from fleasion.utils.linux.client_registry import (
@@ -21,7 +23,9 @@ from fleasion.utils.linux.client_registry import (
     LinuxClientInstallation,
 )
 from fleasion.utils.paths import USER_HOME
+from fleasion.utils.roblox import installs
 from fleasion.utils.roblox.accounts import Login, LoginStatus
+from fleasion.utils.roblox.installs import InstalledRoblox
 
 
 @pytest.fixture(autouse=True)
@@ -94,3 +98,53 @@ def test_accounts_are_grouped_by_user() -> None:
         'signed out (Nutmeg), not checked yet (Stud)'
     )
     assert accounts_text(()).startswith('No Roblox account')
+
+
+def test_copies_are_named_after_their_launcher() -> None:
+    names = {
+        r'C:\Users\a\AppData\Local\Roblox\Versions\version-1': 'Roblox',
+        r'C:\Users\a\AppData\Local\Bloxstrap\Versions\version-1': 'Bloxstrap',
+        r'C:\Users\a\AppData\Local\Fishstrap\Versions\WindowsPlayer': 'Fishstrap',
+        r'C:\XboxGames\Roblox\Content': 'Microsoft Store',
+        r'D:\Games\Portable': 'Roblox',
+    }
+    assert {path: InstalledRoblox.at(PureWindowsPath(path)).name for path in names} == names
+    froststrap = '/Users/a/Library/Application Support/Froststrap/Versions/version-1/RobloxPlayer.app'
+    assert InstalledRoblox.at(PurePosixPath(froststrap)).name == 'Froststrap'
+    assert InstalledRoblox.at(PurePosixPath('/Applications/Roblox.app')).name == 'Roblox'
+
+
+def test_old_builds_of_a_launcher_are_not_listed_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    started = Path('/local/Roblox/Versions/version-new')
+    known = [
+        Path('/local/Roblox/Versions/version-old'),
+        Path('/local/Bloxstrap/Versions/version-1'),
+        Path('/local/Bloxstrap/Versions/version-2'),
+        Path('/games/Portable'),
+    ]
+
+    def player(*, quiet: bool) -> Path:
+        assert quiet
+        return started / 'RobloxPlayerBeta.exe'
+
+    monkeypatch.setattr(installs.sys, 'platform', 'win32')
+    monkeypatch.setattr(installs.install_dirs, 'load_saved_roblox_dirs', lambda: known)
+    # The real module only imports on Windows
+    windows = SimpleNamespace(resolve_roblox_player_exe_for_launch=player)
+    monkeypatch.setitem(installs.__dict__, 'platform_windows', windows)
+    found = installs.find_installed_roblox()
+    monkeypatch.undo()
+
+    status = RobloxStatus()
+    status.show_found(found)
+    assert status.roblox.text() == (
+        f'Fleasion starts Roblox from {started}\nAlso installed: Bloxstrap, {known[3]}'
+    )
+
+
+def test_missing_roblox_still_lists_copies_fleasion_cannot_start() -> None:
+    status = RobloxStatus()
+    status.show_found((None, (InstalledRoblox('Froststrap', Path('/x'), Path('/x')),)))
+    assert status.roblox.text() == (
+        'No Roblox was found that Fleasion can start.\nAlso installed: Froststrap'
+    )

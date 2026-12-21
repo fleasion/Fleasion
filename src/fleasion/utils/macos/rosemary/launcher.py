@@ -682,7 +682,10 @@ def launch_managed(
                 # Do not place a web browser cookie into the Player's cookie jar
                 if announce:
                     announce('Authenticating Roblox Player with the selected browser session...')
-                cookie = roblox_auth.get_roblosecurity(include_keychain_browsers=False)
+                # Any other account would sign the Player in as someone else
+                cookie = roblox_auth.get_roblosecurity(
+                    include_keychain_browsers=False, selected_client_only=True
+                )
                 if not cookie:
                     msg = 'Could not retrieve the selected Roblox browser session for launch'
                     raise ManagedLaunchError(msg)

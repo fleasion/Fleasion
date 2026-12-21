@@ -274,8 +274,8 @@ def test_macos_launch_exchanges_browser_session_for_player_ticket(
     config.settings.macos_auth_source = 'Firefox'
     monkeypatch.setattr(
         launcher.roblox_auth, 'get_roblosecurity',
-        lambda *, include_keychain_browsers: (
-            'test-only-synthetic-cookie' if include_keychain_browsers is False else None
+        lambda *, include_keychain_browsers, selected_client_only: (
+            'test-only-synthetic-cookie' if include_keychain_browsers is False and selected_client_only else None
         ),
     )
     ticket_calls: list[str] = []

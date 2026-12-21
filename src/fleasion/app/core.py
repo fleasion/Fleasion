@@ -422,8 +422,8 @@ def run_application() -> None:
     # Setup may have just chosen the Linux client, so apply it only now
     if sys.platform.startswith('linux'):
         platform_linux.set_linux_client_preference(app_config.settings.linux_client)
-        accounts.pool.start()
-        app.aboutToQuit.connect(accounts.pool.stop)
+    accounts.pool.start()
+    app.aboutToQuit.connect(accounts.pool.stop)
 
     env_proxy_migration_pending = prepare_env_proxy_migration(app_config)
     if sys.platform == 'darwin':

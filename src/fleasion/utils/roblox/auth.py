@@ -2135,10 +2135,18 @@ def _discover_local_roblosecurity(attempted: list[str], existing: list[str]) -> 
                 _mark_auth_cookie_available(cookie)
                 return cookie
 
+    # A browser chosen by the user decides which account plays on macOS
+    if sys.platform == 'darwin' and not _get_configured_macos_auth_source():
+        cookie = accounts.managed_player_login()
+        if cookie and not accounts.pool.is_rejected(cookie):
+            _set_module_state('_LAST_AUTH_FAILURE_DETAILS', value={})
+            _mark_auth_cookie_available(cookie)
+            return cookie
+
     if _SUCCESSFUL_COOKIE_PATH is not None and not sys.platform.startswith('linux'):
         attempted.append(str(_SUCCESSFUL_COOKIE_PATH))
         cookie = _get_roblosecurity_from_path(_SUCCESSFUL_COOKIE_PATH)
-        if cookie:
+        if cookie and not accounts.pool.is_rejected(cookie):
             _mark_auth_cookie_available(cookie)
             return cookie
         _set_module_state('_SUCCESSFUL_COOKIE_PATH', value=None)
@@ -2151,7 +2159,7 @@ def _discover_local_roblosecurity(attempted: list[str], existing: list[str]) -> 
             existing.append(str(cookie_path))
 
         cookie = _get_roblosecurity_from_path(cookie_path)
-        if not cookie:
+        if not cookie or accounts.pool.is_rejected(cookie):
             continue
         _set_module_state('_SUCCESSFUL_COOKIE_PATH', value=cookie_path)
         if cookie_path != ROBLOX_COOKIES_PATH:
@@ -2201,16 +2209,30 @@ def _discover_platform_roblosecurity(*, include_keychain_browsers: bool) -> tupl
     return cookie, browser_source
 
 
+def roblox_cookie_files() -> tuple[Path, ...]:
+    """Return the cookie files Roblox keeps on Windows, this user's own first."""
+    return tuple(
+        path for _source, path in _iter_user_profile_cookie_candidates() if _path_exists(path)
+    )
+
+
+def known_browser_login() -> tuple[str, str] | None:
+    """Return the browser and login already read from it, never prompting for one."""
+    if sys.platform == 'darwin' and _get_configured_macos_auth_source() == 'manual':
+        token = get_manual_roblosecurity()
+        return ('Fleasion', token) if token else None
+    cookie = _BROWSER_COOKIE_CACHE
+    return (_BROWSER_COOKIE_SOURCE, cookie) if cookie else None
+
+
 def _discover_pooled_roblosecurity() -> str | None:
-    """Return a login from another Linux client or a saved account."""
-    if not sys.platform.startswith('linux'):
-        return None
+    """Return a login from another client, a saved account or a browser."""
     login = accounts.pool.best()
     if login is None:
         return None
     _log_auth_failure(
         f'pooled-login:{login.source}',
-        f'The selected Roblox client has no working login; using the one from {login.source}',
+        f'Roblox itself has no working login; using the one from {login.source}',
     )
     _set_module_state('_LAST_AUTH_FAILURE_DETAILS', value={})
     _mark_auth_cookie_available(login.cookie)
@@ -2231,8 +2253,9 @@ def get_roblosecurity(
     browser-style .ROBLOSECURITY cookie. Set ``include_keychain_browsers`` for
     an explicit user-facing macOS browser permission request.
 
-    On Linux any client's login will do when the selected one has none. Set
-    ``selected_client_only`` when the account has to be the one playing.
+    Any other working login will do when Roblox itself is signed out. Set
+    ``selected_client_only`` when the account has to be the one playing: that of
+    the selected client on Linux, or of the chosen browser on macOS.
     """
 
     if path is not None:
@@ -2242,9 +2265,17 @@ def get_roblosecurity(
     existing: list[str] = []
     browser_source = ''
     cookie = _discover_local_roblosecurity(attempted, existing)
+
+    # A browser the user chose comes before other accounts, and one that merely
+    # might be signed in comes after them
+    chose_browser = sys.platform == 'darwin' and bool(_get_configured_macos_auth_source())
+    if not cookie and chose_browser:
+        cookie, browser_source = _discover_platform_roblosecurity(
+            include_keychain_browsers=include_keychain_browsers
+        )
     if not cookie and not selected_client_only:
         cookie = _discover_pooled_roblosecurity()
-    if not cookie:
+    if not cookie and not chose_browser:
         cookie, browser_source = _discover_platform_roblosecurity(
             include_keychain_browsers=include_keychain_browsers
         )
@@ -2337,4 +2368,5 @@ def set_roblosecurity(cookie: str, path: Path | None = None) -> bool:
             f'{type(write_error).__name__}: {write_error}',
         )
         return False
+    accounts.pool.forget_stores()
     return result

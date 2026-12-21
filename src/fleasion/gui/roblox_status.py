@@ -13,7 +13,7 @@ from fleasion.localization import tr
 from fleasion.utils import log_buffer, run_in_thread
 from fleasion.utils.linux.client_keys import ROSEMARY_CLIENT_KEYS
 from fleasion.utils.paths import USER_HOME
-from fleasion.utils.roblox import accounts
+from fleasion.utils.roblox import accounts, installs
 from fleasion.widgets.text import style_text
 lazy from fleasion.utils.linux import client_registry as linux_clients, desktop as platform_linux
 
@@ -136,6 +136,43 @@ class _Status[T](QWidget):
         if logins is not None:
             self.show_found(found)
             self.accounts.setText(accounts_text(logins))
+
+
+#
+# Windows and macOS
+#
+
+type _Installs = tuple[installs.InstalledRoblox | None, tuple[installs.InstalledRoblox, ...]]
+
+
+class RobloxStatus(_Status[_Installs]):
+    """Says which Roblox Fleasion starts, and what else is installed."""
+
+    @override
+    def look_up(self) -> _Installs:
+        return installs.find_installed_roblox()
+
+    @override
+    def show_found(self, found: _Installs) -> None:
+        started, others = found
+        text = (
+            tr('settings.roblox.starts', client=started.name, folder=display_path(started.build))
+            if started is not None
+            else tr('settings.roblox.not_found')
+        )
+        if others:
+            # A second official copy is only told apart by where it is
+            names = ', '.join(
+                copy.name if copy.name != installs.OFFICIAL_NAME else display_path(copy.build)
+                for copy in others
+            )
+            text += '\n' + tr('settings.roblox.others', clients=names)
+        self.roblox.setText(text)
+
+
+#
+# Linux
+#
 
 
 @dataclass(frozen=True, slots=True)

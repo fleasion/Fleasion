@@ -56,7 +56,7 @@ lazy from fleasion.utils.linux import client_registry as linux_clients, desktop 
 lazy from fleasion.utils.roblox import accounts
 
 from .collapsible_section import CollapsibleSection
-from .roblox_status import LinuxClients, LinuxClientStatus, display_path
+from .roblox_status import LinuxClients, LinuxClientStatus, RobloxStatus, display_path
 lazy from . import delete_cache, rando_stuff_tab
 
 if TYPE_CHECKING:
@@ -205,6 +205,11 @@ class SettingsTab(QWidget):
         yield
         if sys.platform.startswith('linux'):
             self._container_layout.addWidget(self._build_linux_client_section())
+            yield
+        elif sys.platform == 'win32':
+            section = CollapsibleSection(tr('settings.roblox.section'), expanded=True)
+            section.add_widget(RobloxStatus())
+            self._container_layout.addWidget(section)
             yield
         self._container_layout.addWidget(self._build_proxy_section())
         yield
@@ -413,6 +418,8 @@ class SettingsTab(QWidget):
         row_widget = QWidget()
         row_widget.setLayout(row)
         section.add_widget(row_widget)
+        self._roblox_status = RobloxStatus()
+        section.add_widget(self._roblox_status)
         return section
 
     # Proxy
@@ -1072,6 +1079,8 @@ class SettingsTab(QWidget):
         if sys.platform != 'darwin':
             return
         set_macos_auth_source(self._config, str(self._macos_auth_source_combo.currentData() or ''))
+        accounts.pool.forget_stores()
+        self._roblox_status.refresh()
 
     def _on_import_manual_token(self) -> None:
         if sys.platform != 'darwin':

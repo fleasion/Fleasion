@@ -2353,7 +2353,7 @@ def _safe_mtime(path: Path) -> float:
         return 0.0
 
 
-def _resolve_roblox_player_exe_for_launch() -> Path | None:
+def _resolve_roblox_player_exe_for_launch(*, quiet: bool = False) -> Path | None:
     """Resolve best Roblox executable path for URI launches with fallbacks."""
     candidates_by_path: dict[str, tuple[int, float, Path, str]] = {}
     diagnostics: list[str] = []
@@ -2452,20 +2452,22 @@ def _resolve_roblox_player_exe_for_launch() -> Path | None:
     diagnostics.append(f'saved Roblox directories: loaded {len(saved_dirs)} valid path(s)')
 
     if not candidates_by_path:
-        log_buffer.log('Launcher', 'Roblox executable resolution failed; resolver diagnostics:')
-        for detail in diagnostics:
-            log_buffer.log('Launcher', f'  {detail}')
+        if not quiet:
+            log_buffer.log('Launcher', 'Roblox executable resolution failed; resolver diagnostics:')
+            for detail in diagnostics:
+                log_buffer.log('Launcher', f'  {detail}')
         return None
     candidates = list(candidates_by_path.values())
     candidates.sort(key=operator.itemgetter(0, 1), reverse=True)
     selected = candidates[0]
-    log_buffer.log('Launcher', f'Roblox executable resolved via {selected[3]}: {selected[2]}')
+    if not quiet:
+        log_buffer.log('Launcher', f'Roblox executable resolved via {selected[3]}: {selected[2]}')
     return selected[2]
 
 
-def resolve_roblox_player_exe_for_launch() -> Path | None:
-    """Public wrapper for Roblox executable resolution used by launch callers."""
-    return _resolve_roblox_player_exe_for_launch()
+def resolve_roblox_player_exe_for_launch(*, quiet: bool = False) -> Path | None:
+    """Return the Player executable launches use, without logging the search when quiet."""
+    return _resolve_roblox_player_exe_for_launch(quiet=quiet)
 
 
 def _merge_launch_query_metadata(
