@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import importlib
 import sys
 
 lazy from fleasion.linux_proxy_helper_daemon import main as run_linux_proxy_helper
@@ -26,10 +25,6 @@ def main() -> None:
         return
 
     try:
-        # Load NumPy before PySide6 on Windows so its native DLLs initialize first
-        if sys.platform == 'win32':
-            importlib.import_module('numpy')  # ruff: ignore[banned-api] - Eager, before Qt
-
         from fleasion.app.core import run_application
     except (ImportError, OSError) as exc:
         if not report_blocked_startup(exc):
