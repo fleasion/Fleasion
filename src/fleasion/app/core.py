@@ -48,6 +48,7 @@ from fleasion.app.dialogs.startup import (
 from fleasion.app.dialogs.yama import YamaWarningInvoker
 from fleasion.app.elevation import is_admin, relaunch_as_admin
 from fleasion.app.macos_reopen import REOPEN_ARM_DELAY_MS, install_macos_reopen_handler
+from fleasion.app.native_dialogs import application_arguments, use_portal_when_available
 from fleasion.app.process_control import (
     SINGLE_INSTANCE_CONTROL_SERVER as _SINGLE_INSTANCE_CONTROL_SERVER,
     kill_other_fleasion_instances,
@@ -231,8 +232,14 @@ def run_application() -> None:
 
     configure_opengl_for_legacy_viewers()
 
+    # Qt introduces the app to the desktop portal by this name, which only works
+    # before the portal's platform theme makes the first call
+    if sys.platform.startswith('linux'):
+        QApplication.setDesktopFileName('fleasion')
+
     # Create Qt application
-    app = QApplication(sys.argv)
+    app = QApplication(application_arguments(sys.argv))
+    use_portal_when_available(app)
     _sigint_timer = install_gui_sigint_handler(app)
     single_instance_state.app = app
     roblox_url_event_filter = RobloxUrlEventFilter(app)

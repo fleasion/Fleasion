@@ -136,6 +136,10 @@ _QT_EXCLUDES = [
     'PySide6.QtUiTools',
 ]
 
+# Only the Linux file dialogs talk to D-Bus
+if not sys.platform.startswith('linux'):
+    _QT_EXCLUDES.append('PySide6.QtDBus')
+
 _UNUSED_QT_RUNTIME_NAMES = {
     'libqpdf.so',
     'libqtiff.so',
