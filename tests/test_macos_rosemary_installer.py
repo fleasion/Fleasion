@@ -76,8 +76,8 @@ def test_bundled_rosemary_pin_matches_published_signed_main_pointer(tmp_path: Pa
                               'rosemary-updates/latest.json').read_bytes())
     assert installer.PINNED_BUILD.available
     assert installer.PINNED_BUILD.source_commit == installer.PINNED_BUILD.upstream_base
-    assert installer.PINNED_BUILD.source_commit == '4d6cd0e7bcdd2f3a43b0f97c399845f59d325b5b'
-    assert installer.PINNED_BUILD.release_tag == 'fleasion-rosemary-4d6cd0e7bcdd'
+    assert installer.PINNED_BUILD.source_commit == 'ceba90a91a010e42c392bf724cbc0b8742a074f9'
+    assert installer.PINNED_BUILD.release_tag == 'fleasion-rosemary-ceba90a91a01'
     assert installer.PINNED_RELEASE_GENERATION == signed.generation
     assert installer.PINNED_BUILD == signed.pin
     assert installer.installed_binary(config_dir=tmp_path) is None

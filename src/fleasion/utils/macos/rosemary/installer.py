@@ -23,19 +23,19 @@ if TYPE_CHECKING:
 
 # Known-good default Rosemary revision bundled with this Fleasion build
 # Signed opt-in runtime updates can override this fallback at startup
-PINNED_UPSTREAM_BASE = '4d6cd0e7bcdd2f3a43b0f97c399845f59d325b5b'
+PINNED_UPSTREAM_BASE = 'ceba90a91a010e42c392bf724cbc0b8742a074f9'
 PINNED_SOURCE_COMMIT = PINNED_UPSTREAM_BASE
 # Private release identifier; the human-facing release name is 'fleasion-rosemary'
 PINNED_RELEASE_TAG = f'fleasion-rosemary-{PINNED_SOURCE_COMMIT[:12]}'
 # GitHub Actions source candidate run ID; prevents signed-update downgrades
-PINNED_RELEASE_GENERATION = 47958966647
+PINNED_RELEASE_GENERATION = 50922390859
 PINNED_ARCHIVE_SHA256: dict[str, str] = {
-    'arm64': '328429ec7e599d889a0d540fdf7e07c6f3e2b4ec5d821f10434836c5e3f259f1',
-    'x86_64': '5285d9bca132eec2888d272cffcaba1dd9c0d4f7925d730a533bef8b51e41210',
+    'arm64': 'b80325b753e09c44cb172f87599e56a867683880159b09e66a3e95b3f74af691',
+    'x86_64': '7864764c4207528647ea8c15d38be45afb8c35326dcae58e1b733366227a3a05',
 }
 PINNED_MANIFEST_SHA256: dict[str, str] = {
-    'arm64': '6b0148f6a2662f989c5bde6b05deaaacb39505dba7a4b6149a882590d8cbe6a6',
-    'x86_64': '11d02072d8a0a79a5043f06b0fa9934702695ef55267144ffb8127c9f06a3ed4',
+    'arm64': 'c6c61d040b656c28229a9c74e51b3b1347dec2ec1768a8cc923cde75b4257bde',
+    'x86_64': '74d76a36948e438ed3cead63d5174ed31b09b49506c74e5026abb0938afd5151',
 }
 
 _REPO_RELEASES = 'https://github.com/fleasion/Fleasion/releases/download'
