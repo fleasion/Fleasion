@@ -50,6 +50,7 @@ class _SectionArrowButton(QPushButton):
             'min-width: 14px; max-width: 14px; min-height: 18px; max-height: 18px;'
         )
         self.setFixedSize(14, 18)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
 
     def set_expanded(self, expanded: bool) -> None:
         self._expanded = expanded
