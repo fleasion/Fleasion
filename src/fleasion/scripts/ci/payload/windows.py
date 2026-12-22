@@ -19,9 +19,10 @@ REQUIRED_MODULES = (
     'h2',
     'hpack',
     'hyperframe',
-    'win11toast',
     'win32com.client',
     'win32con',
+    'winrt.windows.data.xml.dom',
+    'winrt.windows.ui.notifications',
 )
 PYWIN32_EXTENSIONS = (
     'win32api',

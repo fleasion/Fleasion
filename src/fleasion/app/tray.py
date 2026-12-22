@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import contextlib
 import ctypes
-import importlib
 import os
 import sys
 from functools import partial
@@ -15,6 +13,7 @@ lazy from fleasion.gui import linux_hotkeys, windows_hotkeys
 lazy from fleasion.utils.integration import autostart, shortcuts as desktop_integration
 lazy from fleasion.utils.linux import desktop as platform_linux
 lazy from fleasion.utils.macos import desktop as platform_macos, proxy_helper as macos_proxy_helper
+lazy from fleasion.utils.windows.toast import show_toast
 
 if sys.platform == 'win32':
     import winreg
@@ -109,7 +108,6 @@ def _register_notification_app_id(app_id: str, icon_path: Path | None) -> bool:
 
 APP_KOFI = 'ko-fi.com/fleasion'
 _NOTIFICATION_APP_ID = f'{APP_NAME}.Notifications'
-_TOAST_TEMPLATE = '<toast><visual><binding template="ToastGeneric"></binding></visual></toast>'
 
 
 def _is_xfce_desktop() -> bool:
@@ -1081,31 +1079,12 @@ class SystemTray:
         if not app_id:
             return False
 
-        sent = False
-        with contextlib.suppress(Exception):
-            self._send_windows_notification(title, message, icon_path, app_id)
-            sent = True
-        return sent
-
-    @staticmethod
-    def _send_windows_notification(
-        title: str,
-        message: str,
-        icon_path: Path | None,
-        app_id: str,
-    ) -> None:
-        # The win11toast package is only installed on Windows and, unlike winreg, has no stub,
-        # so a static import would fail type checking on other platforms
-        notify = importlib.import_module('win11toast').notify  # ruff: ignore[banned-api]
-        notify(
-            title=title,
-            body=message,
-            icon=str(icon_path) if icon_path is not None else None,
-            audio={'silent': 'true'},
-            duration='short',
-            app_id=app_id,
-            xml=_TOAST_TEMPLATE,
-        )
+        try:
+            show_toast(app_id, title, message, icon_path)
+        except (ImportError, OSError) as exc:
+            log_buffer.log('Tray', f'Could not show a Windows notification: {exc}')
+            return False
+        return True
 
     def _ensure_notification_app_id(self) -> str | None:
         """Register and cache the AUMID used for Fleasion notifications."""

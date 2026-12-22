@@ -65,7 +65,6 @@ _LAZY_RUNTIME_HIDDEN_IMPORTS = [
 _WINDOWS_HIDDEN_IMPORTS = [
     'pythoncom',
     'pywintypes',
-    'win11toast',
     'win32api',
     'win32clipboard',
     'win32com.client',

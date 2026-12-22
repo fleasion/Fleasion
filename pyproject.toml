@@ -10,7 +10,8 @@ readme = 'README.md'
 requires-python = '>=3.15'
 dependencies = [
     'browser-cookie3>=0.20.1; sys_platform == "darwin" or sys_platform == "linux"',
-    'win11toast>=0.36.3; sys_platform == "win32"',
+    'winrt-windows-ui-notifications>=4!10.0.28000.2957; sys_platform == "win32"',
+    'winrt-windows-data-xml-dom>=4!10.0.28000.2957; sys_platform == "win32"',
     'pywin32>=312; sys_platform == "win32"',
     # cryptography 49+ ships no x86_64 macOS wheels, and the universal build needs one
     'cryptography>=48.0.1,<49; sys_platform == "darwin"',
