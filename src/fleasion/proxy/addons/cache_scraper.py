@@ -191,7 +191,14 @@ class CacheScraper:
         self.cache_manager = cache_manager
         self.enabled: bool = False
 
+        # Guards the tracking state below. The proxy takes it on its event loop for
+        # every download, so nothing slow may happen while it is held
         self._lock = Lock()
+
+        # Held while a file is saved, so a reset can wait for it and no write from
+        # before the reset lands afterwards. Taken before _lock, never after it
+        self._store_lock = Lock()
+
         # asset_id -> {'location': str, 'assetTypeId': int, 'cached'?: True}
         self.cache_logs: dict[AssetId, CacheLogEntry] = {}
         # base CDN URL (no query) -> list[asset_id]  (1:many - same replacement ID -> same CDN URL)
@@ -262,7 +269,7 @@ class CacheScraper:
 
     def reset_for_cache_clear(self) -> None:
         """Cancel stale cache work and reset scraper state after Delete DB."""
-        with self._lock:
+        with self._store_lock, self._lock:
             self._work_generation += 1
             old_executor = self._executor
             self._executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix='cache_api')
@@ -1314,8 +1321,8 @@ class CacheScraper:
         archived_pack = False
         canonical_action: tuple[_CanonicalWrite, int, int] | None = None
         new_rank = (new_w * new_h, max(new_w, new_h), new_w, new_h)
-        with self._lock:
-            if generation is not None and generation != self._work_generation:
+        with self._store_lock:
+            if not self._generation_is_current(generation):
                 return
 
             if not pack_path.exists():
@@ -1522,9 +1529,9 @@ class CacheScraper:
         url: str = '',
         metadata: dict[str, object] | None = None,
     ) -> bool:
-        """Store an asset while holding the reset lock for this generation."""
-        with self._lock:
-            if generation is not None and generation != self._work_generation:
+        """Store an asset, unless the cache was reset since this work was queued."""
+        with self._store_lock:
+            if not self._generation_is_current(generation):
                 return False
             return self.cache_manager.store_asset(
                 asset_id, asset_type, data, url=url, metadata=metadata
@@ -1534,8 +1541,8 @@ class CacheScraper:
         self, generation: int | None, asset_id: str, asset_type: int, data: bytes
     ) -> bool:
         """Store a raw sidecar only while the background job is current."""
-        with self._lock:
-            if generation is not None and generation != self._work_generation:
+        with self._store_lock:
+            if not self._generation_is_current(generation):
                 return False
             self.cache_manager.store_raw_asset(asset_id, asset_type, data)
             return True

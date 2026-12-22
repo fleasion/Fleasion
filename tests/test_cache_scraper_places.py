@@ -3,6 +3,7 @@ import json
 import socket
 import ssl
 import struct
+import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -277,6 +278,83 @@ def test_reset_for_cache_clear_invalidates_old_background_work() -> None:
         assert _executor(scraper) is not old_executor
     finally:
         _executor(scraper).shutdown(wait=False, cancel_futures=True)
+
+
+class _SlowDisk:
+    """A cache whose writes take as long as the test wants."""
+
+    def __init__(self) -> None:
+        self.writing = threading.Event()
+        self.finish = threading.Event()
+        self.stored: list[str] = []
+
+    def store_asset(self, asset_id: str, *_args: object, **_kwargs: object) -> bool:
+        self.writing.set()
+        assert self.finish.wait(10)
+        self.stored.append(asset_id)
+        return True
+
+    @staticmethod
+    def get_asset_type_name(_type_id: int) -> str:
+        return 'Mesh'
+
+    def clear_memory_cache(self) -> int:
+        return 0
+
+
+def _download(scraper: CacheScraper, asset_id: int) -> None:
+    url = f'https://fts.rbxcdn.com/{asset_id}'
+    scraper.process_batch_response(
+        json.dumps([{'assetId': asset_id, 'requestId': '0'}]).encode(),
+        json.dumps([{'locations': [{'location': url}], 'assetTypeId': 4}]).encode(),
+    )
+    scraper.process_cdn_response(url, f'/{asset_id}', b'version 2.00', 'binary/octet-stream')
+
+
+def test_downloads_do_not_wait_for_an_asset_being_saved() -> None:
+    disk = _SlowDisk()
+    scraper = CacheScraper(cast('CacheManager', disk))
+    scraper.enabled = True
+    try:
+        _download(scraper, 1)
+        assert disk.writing.wait(10)
+
+        # The proxy makes these calls on its event loop, which serves all of Roblox's traffic
+        downloads = threading.Thread(target=_download, args=(scraper, 2), daemon=True)
+        downloads.start()
+        downloads.join(5)
+        assert not downloads.is_alive()
+        assert disk.stored == []
+    finally:
+        disk.finish.set()
+        _executor(scraper).shutdown(wait=True)
+    assert sorted(disk.stored) == ['1', '2']
+
+
+def test_reset_waits_for_the_asset_being_saved_and_drops_the_rest() -> None:
+    disk = _SlowDisk()
+    scraper = CacheScraper(cast('CacheManager', disk))
+    scraper.enabled = True
+    old_executor = _executor(scraper)
+    try:
+        _download(scraper, 1)
+        assert disk.writing.wait(10)
+        _download(scraper, 2)
+
+        reset = threading.Thread(target=scraper.reset_for_cache_clear, daemon=True)
+        reset.start()
+        reset.join(0.2)
+        assert reset.is_alive()
+        disk.finish.set()
+        reset.join(10)
+        assert not reset.is_alive()
+        old_executor.shutdown(wait=True)
+    finally:
+        disk.finish.set()
+        _executor(scraper).shutdown(wait=False, cancel_futures=True)
+    # The second one either got in before the reset or was dropped, but never follows it
+    assert disk.stored[0] == '1'
+    assert scraper.cache_logs == {}
 
 
 def test_https_get_status_failure_always_returns_unpackable_tuple(
