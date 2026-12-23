@@ -1,8 +1,10 @@
+import dataclasses
 import plistlib
 from pathlib import Path
 
 import pytest
 
+from fleasion.metadata import APP_METADATA
 from fleasion.utils.integration import shortcuts as desktop_integration
 
 
@@ -78,7 +80,8 @@ def test_macos_launcher_app_contains_metadata_icon_and_current_launch(
     project = tmp_path / 'Project'
 
     monkeypatch.setattr(desktop_integration.sys, 'platform', 'darwin')
-    monkeypatch.setattr(desktop_integration, 'APP_VERSION', '2.4.0b1')
+    metadata = dataclasses.replace(APP_METADATA, version='2.4.0b1')
+    monkeypatch.setattr(desktop_integration, 'APP_METADATA', metadata)
     monkeypatch.setattr(desktop_integration, 'MACOS_APPLICATION_PATH', app_path)
 
     def icon_path() -> Path:

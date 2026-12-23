@@ -7,7 +7,7 @@ import requests
 from packaging.version import Version
 
 from fleasion.utils.updates import resolver as update_resolver
-from fleasion.utils.metadata import APP_REPO
+from fleasion.metadata import APP_METADATA
 from fleasion.utils.updates.resolver import ReleaseCandidate, UpdateResolver
 from fleasion.utils.updates.checker import QtUpdateChecker
 
@@ -223,4 +223,4 @@ def test_qt_checker_owns_resolver_and_emits_its_result(monkeypatch: pytest.Monke
 def test_qt_checker_injects_repository_metadata_into_default_resolver() -> None:
     checker = QtUpdateChecker()
 
-    assert checker.resolver.repository_url == APP_REPO
+    assert checker.resolver.repository_url == APP_METADATA.repository

@@ -17,15 +17,6 @@ from .desktop import (
     wait_for_roblox_window,
 )
 from .logging import LogBuffer, log_buffer
-from .metadata import (
-    APP_AUTHOR,
-    APP_CONCEPT,
-    APP_DISCORD,
-    APP_LOGIC,
-    APP_NAME,
-    APP_REPO,
-    APP_VERSION,
-)
 from .paths import (
     APP_CACHE_DIR,
     CLOG_URL,
@@ -61,13 +52,6 @@ from .time_tracker import TimeTracker, time_tracker
 from .updates.startup import start_update_check
 
 __all__ = [
-    'APP_AUTHOR',
-    'APP_LOGIC',
-    'APP_CONCEPT',
-    'APP_DISCORD',
-    'APP_REPO',
-    'APP_NAME',
-    'APP_VERSION',
     'APP_CACHE_DIR',
     'CLOG_URL',
     'CONFIG_DIR',

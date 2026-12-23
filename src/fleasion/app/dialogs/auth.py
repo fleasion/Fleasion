@@ -32,8 +32,8 @@ from fleasion.app.error_details import (
 )
 from fleasion.config.settings import MACOS_AUTH_SOURCES, one_of
 from fleasion.localization import tr
+from fleasion.metadata import APP_METADATA
 from fleasion.utils import (
-    APP_DISCORD,
     launch_as_standard_user,
     log_buffer,
     run_in_thread,
@@ -313,7 +313,7 @@ def show_auth_cookie_unavailable_dialog(
         w.isVisible() and bool(w.windowFlags() & Qt.WindowType.WindowStaysOnTopHint) for w in top
     )
 
-    discord_url = APP_DISCORD
+    discord_url = APP_METADATA.discord
     if not discord_url.startswith(('http://', 'https://')):
         discord_url = f'https://{discord_url}'
 
@@ -409,7 +409,7 @@ def show_auth_cookie_unavailable_dialog(
             existing_html=existing_html,
             diagnostics_html=diagnostics_html,
             discord_url=html.escape(discord_url),
-            discord_label=html.escape(APP_DISCORD),
+            discord_label=html.escape(APP_METADATA.discord),
         )
     )
     if sys.platform == 'darwin' or sys.platform.startswith('linux'):

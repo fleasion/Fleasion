@@ -34,9 +34,9 @@ from fleasion.app.error_details import (
 )
 from fleasion.config.types import UpstreamMode
 from fleasion.localization import tr
+from fleasion.metadata import APP_METADATA
 from fleasion.proxy.types import ProxyStartError
 from fleasion.utils import (
-    APP_DISCORD,
     log_buffer,
     open_folder,
 )
@@ -95,7 +95,7 @@ def show_proxy_bind_error_dialog(details: ErrorDetails) -> None:
             else tr('app.proxy_bind.other_owner', port=port)
         )
 
-    discord_url = APP_DISCORD
+    discord_url = APP_METADATA.discord
     if not discord_url.startswith(('http://', 'https://')):
         discord_url = f'https://{discord_url}'
 
@@ -105,7 +105,7 @@ def show_proxy_bind_error_dialog(details: ErrorDetails) -> None:
             'app.value_close_the_conflicting_process_then_relaunch',
             value0=owners_html,
             value1=html.escape(discord_url),
-            value2=html.escape(APP_DISCORD),
+            value2=html.escape(APP_METADATA.discord),
         )
     )
     msg.setStandardButtons(QMessageBox.StandardButton.Ok)

@@ -4,14 +4,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog, QFrame, QLabel, QPushButton, QVBoxLayout
 
 from fleasion.localization import tr
-from fleasion.utils import (
-    APP_AUTHOR,
-    APP_CONCEPT,
-    APP_LOGIC,
-    APP_NAME,
-    APP_REPO,
-    APP_VERSION,
-)
+from fleasion.metadata import APP_METADATA
 from fleasion.widgets.text import style_text
 
 
@@ -35,13 +28,13 @@ class AboutWindow(QDialog):
         layout.setContentsMargins(24, 20, 24, 20)
 
         # App name
-        name_label = QLabel(APP_NAME)
+        name_label = QLabel(APP_METADATA.name)
         style_text(name_label, point_size=16, bold=True)
         name_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(name_label)
 
         # Version
-        version_label = QLabel(tr('ui.gui.about.version_value', value0=APP_VERSION))
+        version_label = QLabel(tr('ui.gui.about.version_value', value0=APP_METADATA.version))
         style_text(version_label, tone='muted', point_size=9)
         version_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(version_label)
@@ -57,15 +50,15 @@ class AboutWindow(QDialog):
         layout.addSpacing(10)
 
         # Credits
-        by_label = QLabel(tr('ui.gui.about.b_by_b_value', value0=APP_AUTHOR))
+        by_label = QLabel(tr('ui.gui.about.b_by_b_value', value0=APP_METADATA.author))
         by_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(by_label)
 
-        logic_label = QLabel(tr('ui.gui.about.b_logic_b_value', value0=APP_LOGIC))
+        logic_label = QLabel(tr('ui.gui.about.b_logic_b_value', value0=APP_METADATA.logic))
         logic_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(logic_label)
 
-        concept_label = QLabel(tr('ui.gui.about.b_concept_b_value', value0=APP_CONCEPT))
+        concept_label = QLabel(tr('ui.gui.about.b_concept_b_value', value0=APP_METADATA.concept))
         concept_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(concept_label)
 
@@ -78,7 +71,11 @@ class AboutWindow(QDialog):
 
         # Repo link
         repo_label = QLabel(
-            tr('ui.gui.about.b_distributed_at_b_a_href_value', value0=APP_REPO, value1=APP_REPO)
+            tr(
+                'ui.gui.about.b_distributed_at_b_a_href_value',
+                value0=APP_METADATA.repository,
+                value1=APP_METADATA.repository,
+            )
         )
         repo_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         repo_label.setOpenExternalLinks(True)

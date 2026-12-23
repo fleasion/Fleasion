@@ -22,10 +22,10 @@ from fleasion.app.error_details import (
 )
 from fleasion.app.repairs import run_privileged_hosts_cleanup
 from fleasion.localization import tr
+from fleasion.metadata import APP_METADATA
 from fleasion.proxy.roblox_hosts import INTERCEPT_HOSTS
 from fleasion.proxy.types import ProxyStartError
 from fleasion.utils import (
-    APP_DISCORD,
     log_buffer,
     open_folder,
 )
@@ -245,7 +245,7 @@ def show_hosts_write_exhausted_dialog(details: ErrorDetails) -> None:
         w.isVisible() and bool(w.windowFlags() & Qt.WindowType.WindowStaysOnTopHint) for w in top
     )
 
-    discord_url = APP_DISCORD
+    discord_url = APP_METADATA.discord
     if not discord_url.startswith(('http://', 'https://')):
         discord_url = f'https://{discord_url}'
 
@@ -268,7 +268,7 @@ def show_hosts_write_exhausted_dialog(details: ErrorDetails) -> None:
                 value0=html.escape(hosts_path),
                 value1=diagnostics_html,
                 value2=html.escape(discord_url),
-                value3=html.escape(APP_DISCORD),
+                value3=html.escape(APP_METADATA.discord),
             )
         )
 

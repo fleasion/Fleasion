@@ -61,10 +61,8 @@ from fleasion.gui import (
 from fleasion.gui.appearance_controls import choice_label, swatch_icon
 from fleasion.gui.bindings import bind_check, bind_member
 from fleasion.localization import tr
+from fleasion.metadata import APP_METADATA
 from fleasion.utils import (
-    APP_DISCORD,
-    APP_NAME,
-    APP_VERSION,
     CONFIG_DIR,
     LOGS_DIR,
     get_icon_path,
@@ -91,7 +89,7 @@ def _register_notification_app_id(app_id: str, icon_path: Path | None) -> bool:
         return False
 
     key = winreg.CreateKey(winreg.HKEY_CURRENT_USER, rf'SOFTWARE\Classes\AppUserModelId\{app_id}')
-    winreg.SetValueEx(key, 'DisplayName', 0, winreg.REG_EXPAND_SZ, APP_NAME)
+    winreg.SetValueEx(key, 'DisplayName', 0, winreg.REG_EXPAND_SZ, APP_METADATA.name)
     winreg.SetValueEx(key, 'IconBackgroundColor', 0, winreg.REG_SZ, '00000000')
     if icon_path is not None:
         winreg.SetValueEx(key, 'IconUri', 0, winreg.REG_SZ, str(icon_path))
@@ -107,7 +105,7 @@ def _register_notification_app_id(app_id: str, icon_path: Path | None) -> bool:
 
 
 APP_KOFI = 'ko-fi.com/fleasion'
-_NOTIFICATION_APP_ID = f'{APP_NAME}.Notifications'
+_NOTIFICATION_APP_ID = f'{APP_METADATA.name}.Notifications'
 
 
 def _is_xfce_desktop() -> bool:
@@ -371,13 +369,14 @@ class SystemTray:
         status = (
             tr('tray.status.running') if self.proxy_master.is_running else tr('tray.status.stopped')
         )
-        self.tray.setToolTip(tr('ui.tray.value_value', value0=APP_NAME, value1=status))
+        self.tray.setToolTip(tr('ui.tray.value_value', value0=APP_METADATA.name, value1=status))
 
     def _create_menu(self) -> None:
         """Create the tray menu."""
         # Title (disabled)
         title_action = QAction(
-            tr('ui.tray.value_v_value', value0=APP_NAME, value1=APP_VERSION), self.menu
+            tr('ui.tray.value_v_value', value0=APP_METADATA.name, value1=APP_METADATA.version),
+            self.menu,
         )
         title_action.setEnabled(False)
         self.menu.addAction(title_action)
@@ -1021,7 +1020,7 @@ class SystemTray:
             return
 
         self._dashboard_close_notice_shown = True
-        title = APP_NAME
+        title = APP_METADATA.name
         message = tr('tray.dashboard_closed_notice')
         if sys.platform == 'darwin' and self._macos_menu_bridge is not None:
             self._macos_menu_bridge.queue_notification(title, message)
@@ -1135,16 +1134,16 @@ class SystemTray:
     def _open_discord_server(self) -> None:
         """Open the Discord server invite in the default browser."""
         discord_url = (
-            APP_DISCORD
-            if APP_DISCORD.startswith(('http://', 'https://'))
-            else f'https://{APP_DISCORD}'
+            APP_METADATA.discord
+            if APP_METADATA.discord.startswith(('http://', 'https://'))
+            else f'https://{APP_METADATA.discord}'
         )
         QDesktopServices.openUrl(QUrl(discord_url))
 
     def _copy_discord(self) -> None:
         """Copy Discord invite to clipboard."""
 
-        QApplication.clipboard().setText(tr('ui.tray.https_value', value0=APP_DISCORD))
+        QApplication.clipboard().setText(tr('ui.tray.https_value', value0=APP_METADATA.discord))
 
         top = QApplication.topLevelWidgets()
         parent = next((w for w in top if w.isVisible()), None)
@@ -1157,7 +1156,7 @@ class SystemTray:
             msg_box.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint)
         msg_box.setWindowTitle(tr('ui.tray.discord_invite_copied'))
         msg_box.setText(tr('ui.tray.discord_invite_copied_2'))
-        msg_box.setInformativeText(tr('ui.tray.https_value', value0=APP_DISCORD))
+        msg_box.setInformativeText(tr('ui.tray.https_value', value0=APP_METADATA.discord))
         msg_box.setIcon(QMessageBox.Icon.Information)
         msg_box.exec()
 

@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal, TypedDict, Unpack, overload
 
 from fleasion.localization import tr
+from fleasion.metadata import APP_METADATA
 
 from .client_registry import (
     CORDIAL_CLIENT,
@@ -67,7 +68,6 @@ from fleasion.utils.linux.client_keys import (
     RosemaryProxyStatus,
 )
 from fleasion.utils.logging import log_buffer
-from fleasion.utils.metadata import APP_NAME
 from fleasion.utils.paths import (
     APP_CACHE_DIR,
     CONFIG_DIR,
@@ -231,11 +231,11 @@ DESKTOP_OPENERS = (
 _DESKTOP_OPENER_STARTUP_TIMEOUT_SEC = 0.35
 
 LINUX_APPLICATIONS_DIR = USER_HOME / '.local' / 'share' / 'applications'
-LINUX_INSTALL_DIR = USER_HOME / '.local' / 'share' / APP_NAME
+LINUX_INSTALL_DIR = USER_HOME / '.local' / 'share' / APP_METADATA.name
 LINUX_BIN_DIR = USER_HOME / '.local' / 'bin'
 LINUX_DESKTOP_ENTRY_PATH = LINUX_APPLICATIONS_DIR / 'fleasion.desktop'
 LINUX_LAUNCHER_PATH = LINUX_BIN_DIR / 'fleasion-launch'
-LINUX_INSTALLED_APP_PATH = LINUX_INSTALL_DIR / APP_NAME
+LINUX_INSTALLED_APP_PATH = LINUX_INSTALL_DIR / APP_METADATA.name
 LINUX_INSTALLED_ICON_PATH = LINUX_INSTALL_DIR / 'fleasionlogoHR.ico'
 LINUX_DEPRECATED_DESKTOP_ENTRY_PATHS = (
     LINUX_APPLICATIONS_DIR / 'fleasion-non-admin.desktop',
@@ -2421,7 +2421,7 @@ exec {command_literal} "$@"
     desktop_entry = (
         '[Desktop Entry]\n'
         'Type=Application\n'
-        f'Name={APP_NAME}\n'
+        f'Name={APP_METADATA.name}\n'
         'Comment=Roblox asset interceptor and replacer for Sober\n'
         f'Exec={shlex.quote(str(LINUX_LAUNCHER_PATH))}\n'
         f'{icon_line}'

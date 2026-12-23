@@ -21,7 +21,6 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from fleasion import __version__
 from fleasion.app.cli import parse_application_args
 from fleasion.app.compatibility import CompatibilityBoundaryError, call_compatibility_boundary
 from fleasion.app.dialogs.auth import schedule_startup_auth_check
@@ -94,6 +93,7 @@ from fleasion.config.settings_file import SettingsFile, SettingsLoadError
 from fleasion.config.types import ProxyDebugMode, ProxyMode, UpstreamMode
 from fleasion.gui.theme import ThemeManager
 from fleasion.localization import apply_language_direction, set_language, tr
+from fleasion.metadata import APP_METADATA
 from fleasion.modifications import ModificationManager
 from fleasion.prejsons import download_prejsons
 from fleasion.proxy.master import ProxyMaster
@@ -101,7 +101,6 @@ from fleasion.proxy.options import RuntimeOptions
 from fleasion.proxy.replacement_index import ReplacementIndex
 from fleasion.proxy.types import ProxyStartError
 from fleasion.utils import (
-    APP_NAME,
     LOG_FILE,
     get_icon_path,
     log_buffer,
@@ -195,7 +194,7 @@ def run_application() -> None:
         sys.exit(0)
 
     suppress_dashboard = args.no_dashboard
-    log_buffer.log('App', f'Version {__version__}')
+    log_buffer.log('App', f'Version {APP_METADATA.version}')
 
     # Frozen GUI builds do not have a useful console for Qt's native warnings
     # Capture warnings/errors in the normal rotating log before Qt/OpenGL setup
@@ -251,8 +250,8 @@ def run_application() -> None:
     # Dialogs shown before the theme is applied keep the Windows button order too
     app.setStyle(ButtonOrderStyle(app.style().objectName()))
     app.setQuitOnLastWindowClosed(False)
-    app.setApplicationName(APP_NAME)
-    app.setApplicationDisplayName(APP_NAME)
+    app.setApplicationName(APP_METADATA.name)
+    app.setApplicationDisplayName(APP_METADATA.name)
     if icon_path := get_icon_path():
         app.setWindowIcon(QIcon(str(icon_path)))
         if sys.platform == 'darwin':

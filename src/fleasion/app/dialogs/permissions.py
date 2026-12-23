@@ -25,8 +25,8 @@ from fleasion.app.process_control import (
 )
 from fleasion.app.restart import spawn_trusted_command
 from fleasion.localization import tr
+from fleasion.metadata import APP_METADATA
 from fleasion.utils import (
-    APP_DISCORD,
     CONFIG_DIR,
     log_buffer,
     run_in_thread,
@@ -278,7 +278,7 @@ def show_windows_upstream_firewall_dialog(details: ErrorDetails) -> None:
     msg.exec()
 
     if help_button is not None and msg.clickedButton() == help_button:
-        discord_url = APP_DISCORD
+        discord_url = APP_METADATA.discord
         if not discord_url.startswith(('http://', 'https://')):
             discord_url = f'https://{discord_url}'
         webbrowser.open(discord_url)

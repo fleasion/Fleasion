@@ -13,8 +13,8 @@ from PySide6.QtWidgets import (
 )
 
 from fleasion.localization import tr, verbatim
+from fleasion.metadata import APP_METADATA
 from fleasion.utils import (
-    APP_NAME,
     log_buffer,
 )
 
@@ -58,7 +58,7 @@ def report_linux_gui_dependencies(missing: list[str]) -> bool:
     )
     QMessageBox.critical(
         None,
-        tr('app.value_system_package_required', value0=APP_NAME),
+        tr('app.value_system_package_required', value0=APP_METADATA.name),
         tr(
             'app.fleasion_needs_a_system_package_before_its',
             value0=package_list,

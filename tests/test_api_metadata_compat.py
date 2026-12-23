@@ -11,13 +11,6 @@ if TYPE_CHECKING:
     import pytest
 
 _EXPECTED_UTILS_ALL = (
-    'APP_AUTHOR',
-    'APP_LOGIC',
-    'APP_CONCEPT',
-    'APP_DISCORD',
-    'APP_REPO',
-    'APP_NAME',
-    'APP_VERSION',
     'APP_CACHE_DIR',
     'CLOG_URL',
     'CONFIG_DIR',

@@ -9,7 +9,7 @@ from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtWidgets import QApplication, QDialog, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
 
 from fleasion.localization import tr
-from fleasion.utils.metadata import APP_REPO, APP_VERSION
+from fleasion.metadata import APP_METADATA
 
 from .resolver import UpdateResolver
 
@@ -22,7 +22,11 @@ class QtUpdateChecker(QObject):
 
     def __init__(self, resolver: UpdateResolver | None = None) -> None:
         super().__init__()
-        self.resolver = resolver if resolver is not None else UpdateResolver(APP_VERSION, APP_REPO)
+        self.resolver = (
+            resolver
+            if resolver is not None
+            else UpdateResolver(APP_METADATA.version, APP_METADATA.repository)
+        )
         self._thread: threading.Thread | None = None
 
     def _worker(self) -> None:
@@ -47,7 +51,7 @@ _active_checkers: set[QtUpdateChecker] = set()
 def _show_update_dialog(tag: str, html_url: str) -> None:
     """Display an available update on the Qt main thread."""
     latest_display = UpdateResolver.display_version(tag)
-    current = APP_VERSION.strip()
+    current = APP_METADATA.version.strip()
 
     top_level_widgets = QApplication.topLevelWidgets()
     parent = next((widget for widget in top_level_widgets if widget.isVisible()), None)

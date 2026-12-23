@@ -4,7 +4,7 @@ import os
 import sys
 from pathlib import Path
 
-from fleasion.utils.metadata import APP_NAME
+from fleasion.metadata import APP_METADATA
 
 # Process and proxy configuration
 if sys.platform == 'darwin':
@@ -64,8 +64,8 @@ def _get_config_dir() -> Path:
     if sys.platform.startswith('linux'):
         xdg_config_home = os.environ.get('XDG_CONFIG_HOME')
         if xdg_config_home:
-            return Path(os.path.expandvars(xdg_config_home)).expanduser() / APP_NAME
-        return USER_HOME / '.config' / APP_NAME
+            return Path(os.path.expandvars(xdg_config_home)).expanduser() / APP_METADATA.name
+        return USER_HOME / '.config' / APP_METADATA.name
     return LOCAL_APPDATA / 'FleasionNT'
 
 

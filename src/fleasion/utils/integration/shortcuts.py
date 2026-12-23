@@ -16,8 +16,8 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, cast
 
+from fleasion.metadata import APP_METADATA
 from fleasion.utils.logging import log_buffer
-from fleasion.utils.metadata import APP_NAME, APP_VERSION
 from fleasion.utils.paths import USER_HOME, get_icon_path
 from fleasion.version import macos_bundle_version
 
@@ -32,9 +32,9 @@ WINDOWS_START_MENU_SHORTCUT_PATH = (
     / 'Windows'
     / 'Start Menu'
     / 'Programs'
-    / f'{APP_NAME}.lnk'
+    / f'{APP_METADATA.name}.lnk'
 )
-MACOS_APPLICATION_PATH = USER_HOME / 'Applications' / f'{APP_NAME}.app'
+MACOS_APPLICATION_PATH = USER_HOME / 'Applications' / f'{APP_METADATA.name}.app'
 _MACOS_MARKER_NAME = '.fleasion-managed-launcher'
 _DESCRIPTION = 'Roblox asset interceptor and replacer'
 
@@ -225,7 +225,7 @@ def _write_macos_app_bundle(
     macos_dir.mkdir(parents=True, exist_ok=True)
     resources.mkdir(parents=True, exist_ok=True)
 
-    executable = macos_dir / APP_NAME
+    executable = macos_dir / APP_METADATA.name
     executable.write_text(_macos_launcher_script(command, working_dir, env), encoding='utf-8')
     executable.chmod(0o755)
 
@@ -235,14 +235,14 @@ def _write_macos_app_bundle(
         icon_name = icon_path.stem
         shutil.copy2(icon_path, resources / icon_path.name)
 
-    bundle_version = macos_bundle_version(APP_VERSION)
+    bundle_version = macos_bundle_version(APP_METADATA.version)
     info = {
         'CFBundleDevelopmentRegion': 'en',
-        'CFBundleDisplayName': APP_NAME,
-        'CFBundleExecutable': APP_NAME,
+        'CFBundleDisplayName': APP_METADATA.name,
+        'CFBundleExecutable': APP_METADATA.name,
         'CFBundleIdentifier': 'com.fleasion.launcher',
         'CFBundleInfoDictionaryVersion': '6.0',
-        'CFBundleName': APP_NAME,
+        'CFBundleName': APP_METADATA.name,
         'CFBundlePackageType': 'APPL',
         'CFBundleShortVersionString': bundle_version,
         'CFBundleVersion': bundle_version,

@@ -15,7 +15,7 @@ from fleasion.localization import (
     set_language,
     tr,
 )
-from fleasion.utils import APP_NAME
+from fleasion.metadata import APP_METADATA
 
 from .guide import GuidePage
 from .language import LanguagePage
@@ -80,7 +80,7 @@ class FirstTimeSetupDialog(QDialog):
     def __init__(self, config: AppConfig) -> None:
         super().__init__()
         glass.theme.prepare(self)
-        self.setWindowTitle(APP_NAME)
+        self.setWindowTitle(APP_METADATA.name)
 
         # Pages, in the order the user sees them
         self.languages = LanguagePage(config.settings.language)

@@ -3,11 +3,6 @@ from pathlib import Path
 import pytest
 
 from fleasion import version
-from fleasion.utils.metadata import APP_REPO
-
-
-def test_repository_url_comes_from_distribution_metadata() -> None:
-    assert APP_REPO == 'https://github.com/fleasion/Fleasion'
 
 
 @pytest.mark.parametrize('app_version', ['2.4.0', '2.4.0.post1'])
