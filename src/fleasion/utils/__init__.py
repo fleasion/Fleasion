@@ -19,7 +19,6 @@ from .desktop import (
 from .logging import LogBuffer, log_buffer
 from .paths import (
     APP_CACHE_DIR,
-    CLOG_URL,
     CONFIG_DIR,
     CONFIG_FILE,
     CONFIGS_FOLDER,
@@ -53,7 +52,6 @@ from .updates.startup import start_update_check
 
 __all__ = [
     'APP_CACHE_DIR',
-    'CLOG_URL',
     'CONFIG_DIR',
     'CONFIG_FILE',
     'CONFIGS_FOLDER',

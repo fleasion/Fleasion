@@ -9,6 +9,9 @@ import re
 import threading
 import urllib.error
 import uuid
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from http.client import HTTPException
+from itertools import starmap
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, TypedDict, cast, override
 
@@ -43,13 +46,14 @@ from PySide6.QtWidgets import (
 )
 
 from fleasion.localization import tr
-from fleasion.utils import CLOG_URL, ORIGINALS_DIR, PREJSONS_DIR, REPLACEMENTS_DIR
+from fleasion.prejsons import roblox
+from fleasion.prejsons.catalog import Catalog, CatalogGame, load_catalog
+from fleasion.prejsons.scrapes import forget_old_scrapes, load_scrape
+from fleasion.utils import ORIGINALS_DIR, PREJSONS_DIR, REPLACEMENTS_DIR
 from fleasion.utils.formats.json_types import (
     JsonValue,
     as_object_dict,
     as_object_list,
-    require_object_dict,
-    require_object_list,
 )
 from fleasion.utils.net.http import http_get
 from fleasion.widgets.card import Card
@@ -60,7 +64,7 @@ from .file_drop import FileDropLineEdit
 lazy from . import json_viewer
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterable
 
     from fleasion.config.settings import Settings
 
@@ -113,7 +117,6 @@ def _set_entry_url(entry: GameEntry, key: Literal['github', 'replacement'], valu
 _LANCZOS = Image.Resampling.LANCZOS
 
 CUSTOM_DUMPS_DIR = PREJSONS_DIR / 'custom_dumps'
-CLOG_CACHE_FILE = PREJSONS_DIR / 'CLOG.json'
 
 _DEFAULT_THUMB_URL = (
     'https://static.wikia.nocookie.net/roblox/images/5/54/Default_Thumbnail_1_updated.png'
@@ -123,8 +126,10 @@ _default_thumb_bytes_cache: list[bytes] = []  # single-element list so it's muta
 
 # Module-level caches (persist across dialog instances)
 
-# place_id -> (name, created, updated)
-_meta_cache: dict[int, tuple[str, str, str]] = {}
+# place_id -> universe_id
+_universe_ids: dict[int, int] = {}
+# place_id -> name and dates
+_details_cache: dict[int, roblox.GameDetails] = {}
 # place_id -> raw PNG bytes (QPixmap reconstructed in main thread from these)
 _thumb_bytes_cache: dict[int, bytes] = {}
 
@@ -264,7 +269,7 @@ def _normalize_entry(e: object) -> GameEntry | None:
 
 
 def _normalize_games(data: object) -> list[GameEntry]:
-    """Convert CLOG.json into a flat list of normalized game dicts."""
+    """Convert a custom dump into a flat list of normalized game dicts."""
     root = as_object_dict(data)
     if root is None:
         return []
@@ -287,6 +292,18 @@ def _normalize_games(data: object) -> list[GameEntry]:
                 entries.append(entry)
 
     return [g for entry in entries if (g := _normalize_entry(entry)) is not None]
+
+
+def _catalog_entry(game: CatalogGame) -> GameEntry:
+    return {
+        'name': game.name,
+        'created': '',
+        'updated': '',
+        'credit': ', '.join(maintainer.name for maintainer in game.maintainers),
+        'placeId': game.place_id,
+        'github': game.originals,
+        'replacement': game.replacements or '',
+    }
 
 
 def _custom_dump_paths() -> list[Path]:
@@ -328,89 +345,64 @@ def _load_custom_dumps() -> list[tuple[GameEntry, Path]]:
 
 # Worker threads
 
+_REQUESTS_AT_ONCE = 8
 
-class _ClogWorker(QThread):
-    """Fetches CLOG.json and builds the normalised game list."""
 
-    done = Signal(list)
+class _CatalogWorker(QThread):
+    """Loads the catalogue and deletes saved scrapes it no longer links to."""
+
+    done = Signal(object)
     failed = Signal(str)
 
     def run(self) -> None:
         try:
-            raw = _http_get(CLOG_URL, timeout=15)
-            CLOG_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
-            CLOG_CACHE_FILE.write_bytes(raw)
-        except (OSError, RuntimeError, ValueError) as fetch_error:
-            try:
-                raw = CLOG_CACHE_FILE.read_bytes()
-            except OSError:
-                self.failed.emit(str(fetch_error))
-                return
-
-        try:
-            data: object = json.loads(raw.decode('utf-8'))
-            games = _normalize_games(data)
-            self.done.emit(games)
-        except (RuntimeError, TypeError, UnicodeError, ValueError) as e:
+            catalog = load_catalog()
+        except (OSError, ValueError, HTTPException) as e:
             self.failed.emit(str(e))
+            return
+        self.done.emit(catalog)
+        forget_old_scrapes(catalog)
 
 
-def _fetch_card_metadata(
-    place_id: int, fallback_cr: str, fallback_up: str
-) -> tuple[str, str, str] | None:
-    r1_payload: object = json.loads(
-        _http_get(
-            f'https://apis.roblox.com/universes/v1/places/{place_id}/universe',
-            timeout=10,
-        )
-    )
-    r1 = require_object_dict(r1_payload)
-    universe_id = r1.get('universeId')
-    if not universe_id:
-        return None
-    r2_payload: object = json.loads(
-        _http_get(
-            f'https://games.roblox.com/v1/games?universeIds={universe_id}',
-            timeout=10,
-        )
-    )
-    r2 = require_object_dict(r2_payload)
-    entries = require_object_list(r2.get('data', []))
-    if not entries:
-        return None
-    entry = require_object_dict(entries[0])
-    name = str(entry.get('name') or '')
-    if not name:
-        return None
-    created = str(entry.get('created') or fallback_cr)
-    updated = str(entry.get('updated') or fallback_up)
-    return name, created, updated
+def _find_universe_id(place_id: int) -> int | None:
+    """Return a place's universe ID, asking Roblox only if the catalogue didn't have it."""
+    if place_id not in _universe_ids:
+        try:
+            universe_id = roblox.fetch_universe_id(place_id)
+        except OSError, ValueError, HTTPException:
+            return None
+        if universe_id is None:
+            return None
+        _universe_ids[place_id] = universe_id
+    return _universe_ids[place_id]
 
 
-class _CardMetaWorker(QThread):
-    """Fetches real game name + dates for one card via Roblox API."""
+class _DetailsWorker(QThread):
+    """Fetches the real names and dates of several games."""
 
-    name_ready = Signal(str, str, str)  # name, created, updated
+    # Place IDs don't fit in Qt's 32-bit int
+    details_ready = Signal(object, object)  # place ID, GameDetails
 
-    def __init__(self, place_id: int, fallback_cr: str, fallback_up: str) -> None:
+    def __init__(self, place_ids: Iterable[int]) -> None:
         super().__init__()
-        self._pid = place_id
-        self._cr = fallback_cr
-        self._up = fallback_up
+        self._place_ids = tuple(place_ids)
 
     def run(self) -> None:
+        with ThreadPoolExecutor(max_workers=_REQUESTS_AT_ONCE) as pool:
+            universe_ids = dict(
+                zip(self._place_ids, pool.map(_find_universe_id, self._place_ids), strict=True)
+            )
+
         try:
-            metadata = _fetch_card_metadata(self._pid, self._cr, self._up)
-        except AttributeError, KeyError, OSError, RuntimeError, TypeError, ValueError:
-            return
-        if metadata is None:
+            found = roblox.fetch_details({uid for uid in universe_ids.values() if uid is not None})
+        except OSError, ValueError, HTTPException:
             return
 
-        _meta_cache[self._pid] = metadata
-        try:
-            self.name_ready.emit(*metadata)
-        except RuntimeError:
-            pass
+        for place_id, universe_id in universe_ids.items():
+            details = found.get(universe_id) if universe_id is not None else None
+            if details is not None:
+                _details_cache[place_id] = details
+                self.details_ready.emit(place_id, details)
 
 
 def _get_default_thumb_bytes() -> bytes | None:
@@ -429,65 +421,56 @@ def _get_default_thumb_bytes() -> bytes | None:
 threading.Thread(target=_get_default_thumb_bytes, daemon=True).start()
 
 
-def _fetch_card_thumb_bytes(place_id: int) -> bytes | None:
-    meta_payload: object = json.loads(
-        _http_get(
-            f'https://thumbnails.roblox.com/v1/places/gameicons'
-            f'?placeIds={place_id}&size=512x512&format=Png',
-            timeout=10,
-        )
-    )
-    meta = require_object_dict(meta_payload)
-    thumb_data = meta.get('data')
-    thumb_entries: list[object] = require_object_list(thumb_data) if thumb_data else [{}]
-    first_thumb = require_object_dict(thumb_entries[0])
-    img_url = str(first_thumb.get('imageUrl') or '')
-    if not img_url:
-        return None
-    return _http_get(img_url, timeout=10)
+class _ThumbWorker(QThread):
+    """Fetch the thumbnail bytes of several games without creating GUI resources off-thread."""
 
+    thumb_ready = Signal(object, bytes)  # place ID, image
 
-class _CardThumbWorker(QThread):
-    """Fetch thumbnail bytes without creating GUI resources off-thread."""
-
-    thumb_ready = Signal(bytes)
-
-    def __init__(self, place_id: int) -> None:
+    def __init__(self, place_ids: Iterable[int]) -> None:
         super().__init__()
-        self._pid = place_id
+        self._place_ids = tuple(place_ids)
 
     def run(self) -> None:
         try:
-            img_bytes = _fetch_card_thumb_bytes(self._pid)
-        except AttributeError, IndexError, KeyError, OSError, RuntimeError, TypeError, ValueError:
-            img_bytes = None
+            urls = roblox.fetch_icon_urls(self._place_ids)
+        except OSError, ValueError, HTTPException:
+            urls = {}
 
-        if img_bytes:
-            _thumb_bytes_cache[self._pid] = img_bytes
-        else:
-            img_bytes = _get_default_thumb_bytes()
+        with ThreadPoolExecutor(max_workers=_REQUESTS_AT_ONCE) as pool:
+            downloads = {
+                pool.submit(self._thumb_bytes, place_id, urls.get(place_id)): place_id
+                for place_id in self._place_ids
+            }
+            for download in as_completed(downloads):
+                if img_bytes := download.result():
+                    self.thumb_ready.emit(downloads[download], img_bytes)
 
-        if img_bytes:
-            self.thumb_ready.emit(img_bytes)
+    def _thumb_bytes(self, place_id: int, url: str | None) -> bytes | None:
+        if self.isInterruptionRequested():
+            return None
+        if url is not None:
+            with contextlib.suppress(OSError, ValueError, HTTPException):
+                img_bytes = _http_get(url, timeout=10)
+                _thumb_bytes_cache[place_id] = img_bytes
+                return img_bytes
+        return _get_default_thumb_bytes()
 
 
-class _JsonFetchWorker(QThread):
-    """Downloads a JSON file from a URL."""
+class _ScrapeWorker(QThread):
+    """Loads a scrape from a URL."""
 
     done = Signal(object, str)
     failed = Signal(str)
 
-    def __init__(self, url: str) -> None:
+    def __init__(self, url: str, title: str) -> None:
         super().__init__()
         self._url = url
+        self._title = title
 
     def run(self) -> None:
         try:
-            raw = _http_get(self._url, timeout=15)
-            data = cast('JsonValue', json.loads(raw.decode('utf-8')))
-            filename = self._url.rsplit('/', 1)[-1] or 'data.json'
-            self.done.emit(data, filename)
-        except (OSError, RuntimeError, TypeError, UnicodeError, ValueError) as e:
+            self.done.emit(load_scrape(self._url), self._title)
+        except (OSError, ValueError, HTTPException) as e:
             self.failed.emit(str(e))
 
 
@@ -511,6 +494,7 @@ class GameCard(Card):
         self.setFixedHeight(CARD_HEIGHT)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self._game_name = ''
+        self.place_id: int | None = None
         self._dump_file: Path | None = None
         self._on_delete: Callable[[GameCard], object] | None = None
         self._setup_ui()
@@ -691,9 +675,7 @@ class PreJsonsDialog(QDialog):
         self._cards: list[GameCard] = []
         self._workers: list[QThread] = []
         self._viewers: list[QDialog] = []
-        self._load_generation = 0
-        self._thumbs_pending = 0
-        self._thumbs_finished = 0
+        self._thumb_workers = 0
 
         self._search_timer = QTimer(self)
         self._search_timer.setSingleShot(True)
@@ -766,55 +748,45 @@ class PreJsonsDialog(QDialog):
             self._workers.remove(worker)
 
     def _start_load(self) -> None:
-        self._load_generation += 1
-        self._thumbs_pending = 0
-        self._thumbs_finished = 0
         self.refresh_btn.setEnabled(False)
         self.status_label.setText(tr('ui.gui.prejsons_dialog.fetching_game_list'))
-        worker = _ClogWorker()
-        worker.done.connect(self._on_clog_done)
-        worker.failed.connect(self._on_clog_failed)
+        worker = _CatalogWorker()
+        worker.done.connect(self._on_catalog_done)
+        worker.failed.connect(self._on_catalog_failed)
         self._track_worker(worker)
         worker.start()
 
-    def _on_clog_done(self, games: list[GameEntry]) -> None:
-        count = len(games)
-        self.status_label.setText(
-            tr(
-                'prejsons.games_fetching_thumbnails.one'
-                if count == 1
-                else 'prejsons.games_fetching_thumbnails.other',
-                count=count,
-            )
-        )
+    def _on_catalog_done(self, catalog: Catalog) -> None:
+        for game in catalog.games:
+            if game.place_id is not None and game.universe_id is not None:
+                _universe_ids[game.place_id] = game.universe_id
+
         self.refresh_btn.setEnabled(True)
-        self._populate(games)
+        self._add_cards((_catalog_entry(game), None) for game in catalog.games)
+        self._add_cards(_load_custom_dumps())
+        self._place_all()
         self._update_thumbnail_status()
 
-    def _on_clog_failed(self, err: str) -> None:
+    def _on_catalog_failed(self, err: str) -> None:
         self.status_label.setText(tr('ui.gui.prejsons_dialog.failed_to_load_value', value0=err))
         self.refresh_btn.setEnabled(True)
-        # Still show custom dumps and the add card even if CLOG fails
-        self._load_custom_cards()
+        # Still show custom dumps and the add card without the catalogue
+        self._add_cards(_load_custom_dumps())
         self._place_all()
 
     # Card population
 
-    def _populate(self, games: list[GameEntry]) -> None:
-        for g in games:
-            card = self._make_card(g)
-            self._cards.append(card)
-            place_id = g['placeId']
-            if place_id:
-                self._start_card_meta(card, place_id, g['created'], g['updated'])
-
-        self._load_custom_cards()
-        self._place_all()
+    def _add_cards(self, games: Iterable[tuple[GameEntry, Path | None]]) -> None:
+        """Create a card per game, with its dump file if it's a custom one."""
+        cards = list(starmap(self._make_card, games))
+        self._cards.extend(cards)
+        self._load_details(cards)
 
     def _make_card(self, g: GameEntry, dump_file: Path | None = None) -> GameCard:
         """Build a GameCard from a normalised game dict."""
         card = GameCard(self.container)
         card.set_data(g['name'], g['created'], g['updated'], g['credit'])
+        card.place_id = g['placeId']
 
         gh_url = g['github'].strip()
         rep_url = g['replacement'].strip()
@@ -823,14 +795,15 @@ class PreJsonsDialog(QDialog):
             card.assets_btn.setVisible(True)
 
             def open_assets(_checked: bool = False, url: str = gh_url) -> None:
-                self._fetch_and_open(url)
+                self._fetch_and_open(url, f'{g["name"]} ({tr("ui.gui.prejsons_dialog.assets")})')
 
             card.assets_btn.clicked.connect(open_assets)
         if rep_url:
             card.replacements_btn.setVisible(True)
 
             def open_replacements(_checked: bool = False, url: str = rep_url) -> None:
-                self._fetch_and_open(url)
+                title = f'{g["name"]} ({tr("ui.gui.prejsons_dialog.replacements")})'
+                self._fetch_and_open(url, title)
 
             card.replacements_btn.clicked.connect(open_replacements)
 
@@ -839,74 +812,60 @@ class PreJsonsDialog(QDialog):
 
         return card
 
-    def _load_custom_cards(self) -> None:
-        """Append cards for all saved custom dump files."""
-        for g, fp in _load_custom_dumps():
-            card = self._make_card(g, dump_file=fp)
-            self._cards.append(card)
-            place_id = g['placeId']
-            if place_id:
-                self._start_card_meta(card, place_id, g['created'], g['updated'])
+    def _load_details(self, cards: list[GameCard]) -> None:
+        """Fill in names, dates and thumbnails, fetching only what isn't cached."""
+        place_ids = {card.place_id for card in cards if card.place_id}
 
-    def _start_card_meta(self, card: GameCard, place_id: int, cr: str, up: str) -> None:
-        # Serve from cache if available — no network round-trip needed
-        if place_id in _meta_cache:
-            card.set_data(*_meta_cache[place_id])
-        else:
-            meta_w = _CardMetaWorker(place_id, cr, up)
-            meta_w.name_ready.connect(card.set_data)
-            self._track_worker(meta_w)
-            meta_w.start()
+        for place_id in place_ids & _details_cache.keys():
+            self._on_details_ready(place_id, _details_cache[place_id])
+        for place_id in place_ids & _thumb_bytes_cache.keys():
+            self._on_thumb_ready(place_id, _thumb_bytes_cache[place_id])
 
-        if place_id in _thumb_bytes_cache:
-            pix = QPixmap()
-            if pix.loadFromData(_thumb_bytes_cache[place_id]):
-                card.set_thumbnail(pix)
-        else:
-            self._thumbs_pending += 1
-            generation = self._load_generation
-            thumb_w = _CardThumbWorker(place_id)
-            thumb_w.thumb_ready.connect(card.set_thumbnail_bytes)
-            thumb_w.finished.connect(lambda g=generation: self._on_thumb_worker_finished(g))
-            self._track_worker(thumb_w)
-            thumb_w.start()
+        if missing := place_ids - _details_cache.keys():
+            details_worker = _DetailsWorker(missing)
+            details_worker.details_ready.connect(self._on_details_ready)
+            self._track_worker(details_worker)
+            details_worker.start()
 
-    def _on_thumb_worker_finished(self, generation: int) -> None:
-        if generation != self._load_generation:
-            return
-        self._thumbs_finished += 1
-        self._update_thumbnail_status()
+        if missing := place_ids - _thumb_bytes_cache.keys():
+            thumb_worker = _ThumbWorker(missing)
+            thumb_worker.thumb_ready.connect(self._on_thumb_ready)
+            thumb_worker.finished.connect(self._on_thumb_worker_finished)
+            self._thumb_workers += 1
+            self._track_worker(thumb_worker)
+            thumb_worker.start()
+
+    def _on_details_ready(self, place_id: int, details: roblox.GameDetails) -> None:
+        for card in self._cards:
+            if card.place_id == place_id:
+                card.set_data(*details)
+
+    def _on_thumb_ready(self, place_id: int, data: bytes) -> None:
+        for card in self._cards:
+            if card.place_id == place_id:
+                card.set_thumbnail_bytes(data)
+
+    def _on_thumb_worker_finished(self) -> None:
+        self._thumb_workers -= 1
+        # A refresh removes the cards until the new list arrives
+        if self._cards:
+            self._update_thumbnail_status()
 
     def _update_thumbnail_status(self) -> None:
-        total_games = len(self._cards)
-        if self._thumbs_pending <= 0:
-            self.status_label.setText(
-                tr(
-                    'prejsons.games_count.one'
-                    if total_games == 1
-                    else 'prejsons.games_count.other',
-                    count=total_games,
-                )
-            )
-            return
-        if self._thumbs_finished >= self._thumbs_pending:
-            self.status_label.setText(
-                tr(
-                    'prejsons.games_count.one'
-                    if total_games == 1
-                    else 'prejsons.games_count.other',
-                    count=total_games,
-                )
-            )
-            return
-        self.status_label.setText(
-            tr(
+        count = len(self._cards)
+        if self._thumb_workers:
+            text = tr(
                 'prejsons.games_fetching_thumbnails.one'
-                if total_games == 1
+                if count == 1
                 else 'prejsons.games_fetching_thumbnails.other',
-                count=total_games,
+                count=count,
             )
-        )
+        else:
+            text = tr(
+                'prejsons.games_count.one' if count == 1 else 'prejsons.games_count.other',
+                count=count,
+            )
+        self.status_label.setText(text)
 
     # Grid layout helpers
 
@@ -1257,13 +1216,7 @@ class PreJsonsDialog(QDialog):
             except OSError, TypeError, ValueError:
                 pass
 
-            for g in games:
-                card = self._make_card(g, dump_file=dump_path)
-                self._cards.append(card)
-                place_id = g['placeId']
-                if place_id:
-                    self._start_card_meta(card, place_id, g['created'], g['updated'])
-
+            self._add_cards((g, dump_path) for g in games)
             self._place_all()
             dlg.accept()
 
@@ -1289,7 +1242,7 @@ class PreJsonsDialog(QDialog):
 
     # Open JSON in tree viewer
 
-    def _fetch_and_open(self, url: str) -> None:
+    def _fetch_and_open(self, url: str, title: str) -> None:
         if self._settings is None or self._settings.close_scraped_games_menu_on_open:
             self.close()
 
@@ -1298,7 +1251,7 @@ class PreJsonsDialog(QDialog):
         if p.is_file():
             try:
                 data = cast('JsonValue', json.loads(p.read_text(encoding='utf-8', errors='ignore')))
-                self._open_viewer(data, p.name)
+                self._open_viewer(data, title)
             except (OSError, json.JSONDecodeError, TypeError, ValueError) as e:
                 QMessageBox.warning(
                     self,
@@ -1307,7 +1260,7 @@ class PreJsonsDialog(QDialog):
                 )
             return
 
-        fetch_w = _JsonFetchWorker(url)
+        fetch_w = _ScrapeWorker(url, title)
         fetch_w.done.connect(self._open_viewer)
         fetch_w.failed.connect(self._on_json_fetch_failed)
         self._track_worker(fetch_w)
@@ -1320,7 +1273,7 @@ class PreJsonsDialog(QDialog):
             tr('ui.gui.prejsons_dialog.failed_to_load_json_value', value0=err),
         )
 
-    def _open_viewer(self, data: JsonValue, filename: str) -> None:
+    def _open_viewer(self, data: JsonValue, title: str) -> None:
         parent = self.parent()
 
         def on_ids(ids: list[ImportValue]) -> None:
@@ -1332,7 +1285,7 @@ class PreJsonsDialog(QDialog):
         viewer = json_viewer.JsonTreeViewer(
             None,
             data,
-            filename,
+            title,
             on_import_ids=on_ids,
             on_import_replacement=on_repl,
             settings=self._settings,
@@ -1352,6 +1305,8 @@ class PreJsonsDialog(QDialog):
         """Wait for active QThreads before application teardown drops their wrappers."""
         self._search_timer.stop()
         self._resize_timer.stop()
+        for worker in self._workers:
+            worker.requestInterruption()
         for worker in self._workers[:]:
             worker.wait()
         self._workers.clear()

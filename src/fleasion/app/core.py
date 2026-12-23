@@ -95,7 +95,6 @@ from fleasion.gui.theme import ThemeManager
 from fleasion.localization import apply_language_direction, set_language, tr
 from fleasion.metadata import APP_METADATA
 from fleasion.modifications import ModificationManager
-from fleasion.prejsons import download_prejsons
 from fleasion.proxy.master import ProxyMaster
 from fleasion.proxy.options import RuntimeOptions
 from fleasion.proxy.replacement_index import ReplacementIndex
@@ -636,9 +635,6 @@ def run_application() -> None:
     atexit.register(proxy_master.stop)
     atexit.register(mod_manager.clear_managed_file_read_only)
     atexit.register(mod_manager.restore_all)
-
-    # Start PreJsons download in background
-    run_in_thread(download_prejsons)()
 
     # Check for updates in the background
     start_update_check()

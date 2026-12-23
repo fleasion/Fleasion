@@ -5,7 +5,6 @@ import json
 import pytest
 
 from fleasion.cache.preview.content import parse_json
-from fleasion.gui import prejsons_dialog
 
 
 @pytest.mark.parametrize('encoding', ['utf-8', 'utf-16', 'utf-16-le', 'utf-16-be'])
@@ -21,24 +20,3 @@ def test_cache_json_preview_retains_supported_encodings(encoding: str, compresse
 
 def test_cache_json_preview_rejects_invalid_data() -> None:
     assert parse_json(b'{broken') is None
-
-
-def test_json_fetch_worker_emits_decoded_values(monkeypatch: pytest.MonkeyPatch) -> None:
-    body = b'{"nested": [true, null, {"id": 7}]}'
-
-    def fetch(_url: str, *, timeout: float) -> bytes:
-        del timeout
-        return body
-
-    monkeypatch.setattr(prejsons_dialog, '_http_get', fetch)
-    worker = prejsons_dialog._JsonFetchWorker(  # pyright: ignore[reportPrivateUsage]
-        'https://example.test/file.json'
-    )
-    results: list[tuple[object, str]] = []
-
-    def receive(data: object, filename: str) -> None:
-        results.append((data, filename))
-
-    worker.done.connect(receive)
-    worker.run()
-    assert results == [({'nested': [True, None, {'id': 7}]}, 'file.json')]

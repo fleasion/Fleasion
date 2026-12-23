@@ -1,5 +1,1 @@
-"""PreJsons package."""
-
-from .downloader import download_prejsons
-
-__all__ = ['download_prejsons']
+"""The prescraped games: their catalogue, their scrapes and what Roblox says about them."""
