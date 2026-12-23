@@ -399,9 +399,9 @@ if sys.platform == 'win32':
 elif sys.platform == 'darwin':
     # Rosemary loads SDL3 with dlopen instead of a link-time dependency
     # Bundle an independently verified universal dylib in Fleasion.app
-    from fleasion.scripts.macos_sdl3 import (  # noqa: PLC0415
-        SDL3_LICENSE_NAME,
+    from fleasion.scripts.macos_sdl3 import (
         SDL3_LIBRARY_NAME,
+        SDL3_LICENSE_NAME,
         SDL3_METALLIB_NAME,
         SDL3_STAGING_DIR,
         verified_payload,
