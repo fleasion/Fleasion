@@ -19,6 +19,8 @@ from PyInstaller.utils.hooks import (
     copy_metadata,
 )
 
+from fleasion.dist_info import DIST_INFO_FILENAME
+from fleasion.scripts.git_info import read_git_info, write_dist_info
 from fleasion.version import build_artifact_version, macos_bundle_version, read_project_version
 
 if TYPE_CHECKING:
@@ -353,6 +355,14 @@ datas: list[CollectionEntry] = [
     ('src/fleasion/modifications/bundled/empty.tex', 'fleasion/modifications/bundled'),
 ]
 datas.extend(copy_metadata('fleasion'))
+
+# The app logs its commit at startup and shows it in the About window
+_dist_info = read_git_info(Path.cwd())
+if _dist_info is not None:
+    _dist_info_path = Path('build', DIST_INFO_FILENAME)
+    write_dist_info(_dist_info, _dist_info_path)
+    datas.append((str(_dist_info_path), 'fleasion'))
+
 binaries: list[CollectionEntry] = []
 if sys.platform == 'win32':
     # libfleasion loads libktx from the directory of its own compiled module

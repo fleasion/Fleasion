@@ -34,7 +34,7 @@ class AboutWindow(QDialog):
         layout.addWidget(name_label)
 
         # Version
-        version_label = QLabel(tr('ui.gui.about.version_value', value0=APP_METADATA.version))
+        version_label = QLabel(tr('ui.gui.about.version_value', value0=APP_METADATA.version_label))
         style_text(version_label, tone='muted', point_size=9)
         version_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(version_label)

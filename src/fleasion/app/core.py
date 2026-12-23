@@ -194,7 +194,7 @@ def run_application() -> None:
         sys.exit(0)
 
     suppress_dashboard = args.no_dashboard
-    log_buffer.log('App', f'Version {APP_METADATA.version}')
+    log_buffer.log('App', f'Version {APP_METADATA.version_label}')
 
     # Frozen GUI builds do not have a useful console for Qt's native warnings
     # Capture warnings/errors in the normal rotating log before Qt/OpenGL setup

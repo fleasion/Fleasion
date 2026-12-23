@@ -53,6 +53,8 @@ def verify(dist: Path) -> list[str]:
     )
     if not any(fnmatch(name, 'libfleasion/_native*.so') for name in archive.files):
         errors.append('Linux package is missing the compiled libfleasion module.')
+    if 'fleasion/dist_info.json' not in archive.files:
+        errors.append('Linux package is missing its Git commit information.')
     errors.extend(
         f"Linux package must use the target system's Fontconfig, but bundles {name}."
         for name in sorted(basenames)
@@ -73,7 +75,7 @@ def verify(dist: Path) -> list[str]:
 
 def main() -> None:
     """Check ``dist/`` and exit non-zero if the Linux payload is incomplete."""
-    run(verify, 'Linux')
+    run(verify, label='Linux')
 
 
 if __name__ == '__main__':

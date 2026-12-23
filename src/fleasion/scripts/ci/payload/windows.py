@@ -59,6 +59,8 @@ def verify(dist: Path) -> list[str]:
     )
     if not any(fnmatch(name, 'libfleasion/_native*.pyd') for name in files):
         errors.append('Windows package is missing the compiled libfleasion module.')
+    if 'fleasion/dist_info.json' not in files:
+        errors.append('Windows package is missing its Git commit information.')
     if 'libfleasion/ktx.dll' not in files:
         errors.append('Windows package is missing libktx beside the compiled libfleasion module.')
     errors.extend(
@@ -78,7 +80,7 @@ def verify(dist: Path) -> list[str]:
 
 def main() -> None:
     """Check ``dist/`` and exit non-zero if the Windows payload is incomplete."""
-    run(verify, 'Windows')
+    run(verify, label='Windows')
 
 
 if __name__ == '__main__':
