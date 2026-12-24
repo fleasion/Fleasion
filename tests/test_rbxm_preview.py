@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from typing import TYPE_CHECKING
 
 from PySide6.QtWidgets import (
@@ -112,7 +113,8 @@ def test_editing_keeps_whole_values_and_existing_properties(
 
         # Searching bolds matches without editing anything
         preview.search_input.setText('Part')
-        app.processEvents()
+        while getattr(preview, '_search').running:
+            app.processEvents()
         assert not preview.is_modified()
     finally:
         preview.close()
@@ -120,7 +122,7 @@ def test_editing_keeps_whole_values_and_existing_properties(
 
 def test_searching_bolds_and_steps_through_matches(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv('QT_QPA_PLATFORM', 'offscreen')
-    _app = QApplication.instance() or QApplication([])
+    app = QApplication.instance() or QApplication([])
     document = rbx.Document()
     model = document.create('Model')
     model.set_property('Name', 'Outer')
@@ -136,6 +138,16 @@ def test_searching_bolds_and_steps_through_matches(monkeypatch: pytest.MonkeyPat
         items = [root, *(root.child(index) for index in range(root.childCount()))]
         return [item.text(0) for item in items if item is not None and item.font(0).bold()]
 
+    def search(text: str) -> None:
+        preview.search_input.setText(text)
+        settle()
+
+    def settle() -> None:
+        deadline = time.monotonic() + 5
+        while getattr(preview, '_search').running:
+            assert time.monotonic() < deadline
+            app.processEvents()
+
     def current() -> str:
         item = preview.tree.currentItem()
         assert item is not None
@@ -148,12 +160,12 @@ def test_searching_bolds_and_steps_through_matches(monkeypatch: pytest.MonkeyPat
         assert bold() == []
 
         # Property values match as well as names, whatever their case
-        preview.search_input.setText('red')
+        search('red')
         assert bold() == ['First', 'Third']
         assert current() == 'First'
-        preview.search_input.setText('second')
+        search('second')
         assert bold() == ['Second']
-        preview.search_input.setText('nothing here')
+        search('nothing here')
         assert bold() == []
         assert current() == 'Second'
         preview.search_input.clear()
@@ -162,6 +174,7 @@ def test_searching_bolds_and_steps_through_matches(monkeypatch: pytest.MonkeyPat
         # A search left in the box applies to the next document
         preview.search_input.setText('third')
         preview.load_bytes(document.to_rbxm())
+        settle()
         assert bold() == ['Third']
         assert not preview.is_modified()
     finally:

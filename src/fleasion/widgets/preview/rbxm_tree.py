@@ -5,7 +5,7 @@ from __future__ import annotations
 import base64
 import re
 from dataclasses import dataclass
-from typing import Final, override
+from typing import TYPE_CHECKING, Final, override
 
 from PySide6.QtCore import QEvent, QModelIndex, QObject, QPersistentModelIndex, QPoint, Qt, QTimer
 from PySide6.QtGui import QKeySequence, QMouseEvent, QResizeEvent, QShortcut
@@ -36,8 +36,12 @@ from PySide6.QtWidgets import (
 
 from fleasion.cache.rbxm.class_names import CLASS_NAMES
 from fleasion.localization import tr, verbatim
+from fleasion.utils.qt.gui_work import GuiWork
 from fleasion.widgets.text import style_text
 from libfleasion import rbx
+
+if TYPE_CHECKING:
+    from collections.abc import Generator
 
 
 def _tree_item(value: QTreeWidgetItem | None) -> QTreeWidgetItem:
@@ -211,6 +215,7 @@ class RbxmPreviewWidget(QWidget):
         """The document on show, edited in place."""
         self._item_to_instance: dict[int, rbx.Instance] = {}
         self._instance_to_item: dict[rbx.Instance, QTreeWidgetItem] = {}
+        self._search = GuiWork(self)
         self._matches: list[QTreeWidgetItem] = []
         self._match_index = -1
         self._dirty = False
@@ -374,6 +379,7 @@ class RbxmPreviewWidget(QWidget):
         self.set_dirty(dirty=dirty)
 
     def clear(self) -> None:
+        self._search.cancel()
         self.document = None
         self._item_to_instance.clear()
         self._instance_to_item.clear()
@@ -409,6 +415,7 @@ class RbxmPreviewWidget(QWidget):
     # The instance tree
 
     def _populate_tree(self, asset_label: str) -> None:
+        self._search.cancel()
         self.tree.clear()
         self.properties_table.setRowCount(0)
         self._item_to_instance.clear()
@@ -722,6 +729,10 @@ class RbxmPreviewWidget(QWidget):
         ):
             return
 
+        # A search still running would come to items that are gone
+        searching = self._search.running
+        self._search.cancel()
+
         # The tree forgets the instance and its descendants before they go
         self._forget_item(item)
         instance.destroy()
@@ -733,6 +744,8 @@ class RbxmPreviewWidget(QWidget):
         self.properties_table.setRowCount(0)
         self.set_dirty(dirty=True)
         self._update_summary()
+        if searching:
+            self._on_search_changed(self.search_input.text())
 
     def _forget_item(self, item: QTreeWidgetItem) -> None:
         instance = self._item_to_instance.pop(id(item), None)
@@ -860,35 +873,43 @@ class RbxmPreviewWidget(QWidget):
     # Searching
 
     def _on_search_changed(self, text: str) -> None:
-        """Bold the instances with the text in their name or properties, and select the first."""
+        """Look for the instances with the text in their name or properties, to bold them."""
+        self._search.cancel()
         query = text.strip().lower()
-        outdated = self._matches
-        self._matches = []
-        self._match_index = -1
         if query:
-            for index in range(self.tree.topLevelItemCount()):
-                self._find_matches(_tree_item(self.tree.topLevelItem(index)), query)
+            self._search.start(self._search_steps(query))
+        else:
+            self._show_matches([])
 
+    def _search_steps(self, query: str) -> Generator[None]:
+        """Find the matches from top to bottom, a few instances at a time to keep the GUI alive."""
+        matches: list[QTreeWidgetItem] = []
+        left = [self.tree.topLevelItem(index) for index in range(self.tree.topLevelItemCount())]
+        left.reverse()
+        while left:
+            item = _tree_item(left.pop())
+            if self._is_match(item, query):
+                matches.append(item)
+            left.extend(item.child(index) for index in reversed(range(item.childCount())))
+            yield
+        self._show_matches(matches)
+
+    def _show_matches(self, matches: list[QTreeWidgetItem]) -> None:
+        """Bold these matches in place of any earlier ones, and select the first."""
         # Bolding a match changes its item, which is no edit
         self._updating = True
-        for matched, items in ((False, outdated), (True, self._matches)):
+        for matched, items in ((False, self._matches), (True, matches)):
             for item in items:
                 font = item.font(0)
                 font.setBold(matched)
                 item.setFont(0, font)
         self._updating = False
 
-        if self._matches:
-            self._match_index = 0
+        self._matches = matches
+        self._match_index = 0 if matches else -1
+        if matches:
             self._select_match()
         self._update_match_label()
-
-    def _find_matches(self, item: QTreeWidgetItem, query: str) -> None:
-        """Add an item and its descendants to the matches, top to bottom, where they match."""
-        if self._is_match(item, query):
-            self._matches.append(item)
-        for index in range(item.childCount()):
-            self._find_matches(_tree_item(item.child(index)), query)
 
     def _is_match(self, item: QTreeWidgetItem, query: str) -> bool:
         """Whether an instance's name, or a property as the table shows it, has the query in it."""
