@@ -8,7 +8,6 @@ from weakref import WeakKeyDictionary
 from PySide6.QtCore import QEvent, QObject, QRectF, Qt
 from PySide6.QtGui import (
     QColor,
-    QLinearGradient,
     QPainter,
     QPainterPath,
     QPen,
@@ -55,6 +54,9 @@ _ADDED_HOVER: Final = 'glassAddedViewportHover'
 _TRANSLUCENT: Final = 1
 _NO_SYSTEM_BACKGROUND: Final = 2
 
+_RIM: Final = QColor(255, 255, 255, 28)
+"""Outline of a frameless window."""
+
 
 def paint_glass(
     painter: QPainter,
@@ -81,12 +83,7 @@ def paint_glass(
     if not rim_width:
         return
 
-    # Rim: a bright top edge fading down the sides
-    edge = QLinearGradient(rect.topLeft(), rect.bottomLeft())
-    edge.setColorAt(0.0, QColor(255, 255, 255, 60))
-    edge.setColorAt(0.3, QColor(255, 255, 255, 22))
-    edge.setColorAt(1.0, QColor(255, 255, 255, 14))
-    painter.setPen(QPen(edge, rim_width))
+    painter.setPen(QPen(_RIM, rim_width))
     painter.drawPath(path)
 
 
