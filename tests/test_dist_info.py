@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import subprocess
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import pytest
 
+from fleasion import git_info
 from fleasion.dist_info import DistInfo
-from fleasion.scripts.git_info import read_git_info, write_dist_info
+from fleasion.git_info import read_git_info, write_dist_info
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -88,3 +89,12 @@ def test_missing_git_has_no_commit(
 
     assert read_git_info(checkout) is None
     assert 'Could not read the Git commit' in caplog.text
+
+
+def test_stuck_git_has_no_commit(checkout: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def hang(*_args: object, **kwargs: object) -> None:
+        raise subprocess.TimeoutExpired('git', cast('float', kwargs['timeout']))
+
+    monkeypatch.setattr(git_info.subprocess, 'run', hang)
+
+    assert read_git_info(checkout) is None

@@ -1,4 +1,4 @@
-"""Record the current Git commit for a packaged build."""
+"""Read the checked out Git commit, to record it in a build or show it when running from source."""
 
 from __future__ import annotations
 
@@ -15,6 +15,9 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
+_TIMEOUT_SECONDS = 5
+"""How long Git may take, since the app waits for it when it starts from source."""
+
 
 def _git(project_root: Path, *arguments: str) -> str:
     result = subprocess.run(
@@ -23,6 +26,8 @@ def _git(project_root: Path, *arguments: str) -> str:
         check=True,
         capture_output=True,
         encoding='utf-8',
+        timeout=_TIMEOUT_SECONDS,
+        creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
     )
     return result.stdout.strip()
 
@@ -31,15 +36,14 @@ def read_git_info(project_root: Path) -> DistInfo | None:
     """Describe the checked out commit, or return None if Git cannot tell."""
     # A source archive unpacked inside another repository must not report that one's commit
     if not (project_root / '.git').exists():
-        log.warning('No Git checkout found, the build will not include its commit')
         return None
 
     # Untracked files count as dirty too, since the spec bundles every module it finds
     try:
         commit_sha, commit_date = _git(project_root, 'log', '-1', '--format=%H%n%cI').splitlines()
         dirty = bool(_git(project_root, 'status', '--porcelain', '--untracked-files=normal'))
-    except (OSError, subprocess.CalledProcessError) as exc:
-        log.warning(f'Could not read the Git commit, the build will not include it: {exc}')
+    except (OSError, subprocess.SubprocessError) as exc:
+        log.warning(f'Could not read the Git commit: {exc}')
         return None
 
     return DistInfo(commit_sha=commit_sha, commit_date=commit_date, dirty=dirty)

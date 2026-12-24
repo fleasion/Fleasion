@@ -20,7 +20,7 @@ from PyInstaller.utils.hooks import (
 )
 
 from fleasion.dist_info import DIST_INFO_FILENAME
-from fleasion.scripts.git_info import read_git_info, write_dist_info
+from fleasion.git_info import read_git_info, write_dist_info
 from fleasion.version import build_artifact_version, macos_bundle_version, read_project_version
 
 if TYPE_CHECKING:
@@ -362,6 +362,8 @@ if _dist_info is not None:
     _dist_info_path = Path('build', DIST_INFO_FILENAME)
     write_dist_info(_dist_info, _dist_info_path)
     datas.append((str(_dist_info_path), 'fleasion'))
+else:
+    print('WARNING: No Git commit found, the build will not include one', file=sys.stderr)
 
 binaries: list[CollectionEntry] = []
 if sys.platform == 'win32':
