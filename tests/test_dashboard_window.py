@@ -152,6 +152,52 @@ def test_undo_and_redo_shortcuts_reach_the_replacer(
     assert tree.topLevelItemCount() == 1
 
 
+def test_replacer_shortcuts_do_nothing_on_other_tabs(
+    app: QApplication, window: DashboardWindow
+) -> None:
+    tree = window.replacer_tab.tree
+    settings = window._tab_indices['settings']  # pyright: ignore[reportPrivateUsage]
+    window.show()
+    window.activateWindow()
+    app.processEvents()
+
+    tree.selectAll()
+    window.tab_widget.setTabEnabled(settings, True)  # ruff: ignore[boolean-positional-value-in-call]
+    window.tab_widget.setCurrentIndex(settings)
+    app.processEvents()
+    QTest.keyClick(window.tab_widget, Qt.Key.Key_Delete)
+    assert tree.topLevelItemCount() == 2
+
+    window.tab_widget.setCurrentIndex(0)
+    app.processEvents()
+    QTest.keyClick(window.tab_widget, Qt.Key.Key_Delete)
+    assert tree.topLevelItemCount() == 0
+
+
+def test_undo_and_redo_reach_an_empty_config(app: QApplication, window: DashboardWindow) -> None:
+    replacer = window.replacer_tab
+    window.show()
+    window.activateWindow()
+    replacer.tree.setFocus()
+    app.processEvents()
+
+    replacer.tree.selectAll()
+    QTest.keyClick(replacer.tree, Qt.Key.Key_Delete)
+    replacer.undo()
+    assert replacer.tree.topLevelItemCount() == 2
+    replacer.redo()
+    assert replacer.tree.topLevelItemCount() == 0
+
+    # Adding the first rule can be undone too
+    replacer.undo_manager.clear()
+    replacer.undo_manager.save_state([])
+    replacer.replace_entry.setText('5')
+    replacer._add_rule()  # pyright: ignore[reportPrivateUsage]
+    assert replacer.tree.topLevelItemCount() == 1
+    replacer.undo()
+    assert replacer.tree.topLevelItemCount() == 0
+
+
 def test_scraper_sends_assets_to_the_replacer_tab(
     window: DashboardWindow, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

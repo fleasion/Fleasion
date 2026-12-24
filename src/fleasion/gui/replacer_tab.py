@@ -30,6 +30,7 @@ from PySide6.QtGui import (
     QEnterEvent,
     QFontMetrics,
     QIcon,
+    QKeySequence,
     QMouseEvent,
     QPainter,
     QPaintEvent,
@@ -38,6 +39,7 @@ from PySide6.QtGui import (
     QPixmap,
     QResizeEvent,
     QScreen,
+    QShortcut,
 )
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -867,6 +869,14 @@ class ReplacerTab(QWidget):
 
         # Footer
         self._create_footer(replacer_layout)
+
+        # Owned by the tab, so they do nothing while another tab is open
+        for keys, callback in (
+            ('Ctrl+Z', self.undo),
+            ('Ctrl+Y', self.redo),
+            ('Delete', self._delete_selected),
+        ):
+            QShortcut(QKeySequence(keys), self).activated.connect(callback)
 
     def _create_config_section(self, parent_layout: QVBoxLayout) -> None:
         """Create the configuration selector section."""
@@ -1820,14 +1830,15 @@ class ReplacerTab(QWidget):
 
     def undo(self) -> None:
         """Perform undo."""
-        if prev := self.undo_manager.undo():
+        # An empty list is a state like any other
+        if (prev := self.undo_manager.undo()) is not None:
             self._replacement_rules = prev
             self._refresh_tree()
             log_buffer.log('Config', 'Undo performed')
 
     def redo(self) -> None:
         """Perform redo."""
-        if next_state := self.undo_manager.redo():
+        if (next_state := self.undo_manager.redo()) is not None:
             self._replacement_rules = next_state
             self._refresh_tree()
             log_buffer.log('Config', 'Redo performed')
@@ -1861,7 +1872,7 @@ class ReplacerTab(QWidget):
                         tr('ui.gui.replacer_config.create_group'), self._create_group_from_selected
                     )
             menu.addSeparator()
-            menu.addAction(tr('ui.gui.replacer_config.delete_selected'), self.delete_selected)
+            menu.addAction(tr('ui.gui.replacer_config.delete_selected'), self._delete_selected)
         else:
             # Single item operations
             path = _item_path(item.data(0, _ROLE_PATH))
@@ -1884,7 +1895,7 @@ class ReplacerTab(QWidget):
                 menu.addSeparator()
                 menu.addAction(
                     tr('ui.gui.replacer_config.delete_group'),
-                    self.delete_selected,
+                    self._delete_selected,
                 )
             elif self._is_profile(entry):
                 enabled = entry.get('enabled', True)
@@ -1912,7 +1923,7 @@ class ReplacerTab(QWidget):
                 menu.addSeparator()
                 menu.addAction(
                     tr('ui.gui.replacer_config.delete_profile'),
-                    self.delete_selected,
+                    self._delete_selected,
                 )
 
         if menu.actions():
@@ -2726,7 +2737,7 @@ class ReplacerTab(QWidget):
             self._refresh_tree()
             self._clear_entries()
 
-    def delete_selected(self) -> None:
+    def _delete_selected(self) -> None:
         """Delete selected profiles or groups."""
         paths = self._prune_descendant_paths(self._selected_entry_paths())
         if not paths:

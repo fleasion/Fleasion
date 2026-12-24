@@ -229,16 +229,6 @@ class DashboardWindow(QDialog):
         self.setLayout(main_layout)
         self.set_proxy_features_enabled(self.app_config.settings.proxy_features_enabled)
 
-        # Setup keyboard shortcuts
-        undo_shortcut = QShortcut(QKeySequence('Ctrl+Z'), self)
-        undo_shortcut.activated.connect(self.replacer_tab.undo)
-
-        delete_shortcut = QShortcut(QKeySequence('Delete'), self)
-        delete_shortcut.activated.connect(self.replacer_tab.delete_selected)
-
-        redo_shortcut = QShortcut(QKeySequence('Ctrl+Y'), self)
-        redo_shortcut.activated.connect(self.replacer_tab.redo)
-
         escape_shortcut = QShortcut(QKeySequence('Escape'), self)
         escape_shortcut.activated.connect(self.close)
 
