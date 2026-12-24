@@ -288,6 +288,10 @@ _CONFIG_MENU_ROW_HEIGHT_PX = 28
 _CONFIG_MENU_OPEN_RELEASE_GRACE_SEC = 0.25
 _CONFIG_MENU_BUTTON_POPUP_EXTRA_WIDTH_PX = 24
 _ID_SPLIT_RE = re.compile(r'[,\s;]+')
+_DEFAULT_WINDOW_SIZE = QSize(1280, 800)
+_MIN_WINDOW_SIZE = QSize(920, 600)
+_MAX_SCREEN_FRACTION = 0.9
+"""How much of the available screen the default window size may take up."""
 
 
 def _ensure_text_width(widget: QWidget, minimum_width: int = 0) -> None:
@@ -844,8 +848,8 @@ class ReplacerConfigWindow(QDialog):
         self._env_proxy_gates: list[ProxyGate] = []
 
         self.setWindowTitle(tr('ui.gui.replacer_config.dashboard'))
-        self.resize(980, 750)
-        self.setMinimumSize(920, 650)
+        self.setMinimumSize(_MIN_WINDOW_SIZE)
+        self._resize_to_default()
         if sys.platform == 'darwin':
             _set_widget_attribute(
                 self,
@@ -873,6 +877,10 @@ class ReplacerConfigWindow(QDialog):
         geometry_hex = self.app_config.layout.window_geometry
         if geometry_hex:
             self.restoreGeometry(QByteArray.fromHex(geometry_hex.encode('utf-8')))
+
+    def _resize_to_default(self) -> None:
+        available = self.screen().availableGeometry().size()
+        self.resize(_DEFAULT_WINDOW_SIZE.boundedTo(available * _MAX_SCREEN_FRACTION))
 
     @override
     def paintEvent(self, event: QPaintEvent) -> None:
