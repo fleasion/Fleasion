@@ -135,6 +135,16 @@ class AssetTable(QTableWidget):
 
         # The sort, which every change of the rows applies again
         header.setSortIndicator(self._sort_column, self._sort_order)
+
+        # A third click on a header clears its sort, which goes back to the newest
+        # first. Cached At starts with that order, so each click on it does something
+        header.setSortIndicatorClearable(True)
+        self.model().setHeaderData(
+            Column.CACHED_AT,
+            Qt.Orientation.Horizontal,
+            Qt.SortOrder.DescendingOrder,
+            Qt.ItemDataRole.InitialSortOrderRole,
+        )
         header.sortIndicatorChanged.connect(self._on_sort_changed)
         self.model().layoutChanged.connect(self._on_sorted)
 
@@ -418,9 +428,12 @@ class AssetTable(QTableWidget):
     # Sorting
 
     def _on_sort_changed(self, section: int, order: Qt.SortOrder) -> None:
-        """Remember the sort, and undo one by the counter, whose header opens the column menu."""
+        """Remember the sort, or replace one that has no column to sort by."""
         if section == Column.COUNTER:
+            # Its header opens the column menu
             self.sortByColumn(self._sort_column, self._sort_order)
+        elif section < 0:
+            self.sortByColumn(Column.CACHED_AT, Qt.SortOrder.DescendingOrder)
         else:
             self._sort_column = Column(section)
             self._sort_order = order

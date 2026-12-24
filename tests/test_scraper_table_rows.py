@@ -13,7 +13,7 @@ import pytest
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
-from PySide6.QtCore import QItemSelectionModel, Qt
+from PySide6.QtCore import QItemSelectionModel, QPoint, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox, QStyleOptionViewItem, QWidget
 
@@ -373,6 +373,47 @@ def test_a_click_on_the_counter_header_keeps_the_sort(make: Callable[[int], Scra
     header.setSortIndicator(Column.COUNTER, Qt.SortOrder.AscendingOrder)
     assert scraper.ids() == [str(number) for number in range(29, -1, -1)]
     assert header.sortIndicatorSection() == Column.CACHED_AT
+
+
+@pytest.mark.parametrize('cached_at_shown', [True, False])
+def test_a_third_click_on_a_header_goes_back_to_the_newest_first(
+    make: Callable[[int], Scraper], cached_at_shown: bool
+) -> None:
+    scraper = make(30)
+    newest = [str(number) for number in range(29, -1, -1)]
+    header = scraper.table.horizontalHeader()
+    header.setSectionHidden(Column.CACHED_AT, not cached_at_shown)
+
+    def click(column: Column) -> None:
+        middle = header.sectionViewportPosition(column) + header.sectionSize(column) // 2
+        position = QPoint(middle, header.height() // 2)
+        QTest.mouseClick(header.viewport(), Qt.MouseButton.LeftButton, pos=position)
+        QApplication.processEvents()
+
+    # The hash follows the number, so names sort the other way round
+    for _ in range(2):
+        click(Column.HASH_NAME)
+        assert scraper.ids() == newest[::-1]
+        click(Column.HASH_NAME)
+        assert header.sortIndicatorSection() == Column.HASH_NAME
+        assert header.sortIndicatorOrder() == Qt.SortOrder.DescendingOrder
+        click(Column.HASH_NAME)
+        assert header.sortIndicatorSection() == Column.CACHED_AT
+        assert scraper.ids() == newest
+
+    # It holds for assets stored from then on, and every row is still found
+    scraper.store(_entry(30))
+    scraper.check()
+    assert scraper.ids() == ['30', *newest]
+    row_of = getattr(scraper.table, '_row_of')
+    assert row_of(('0', AssetType.Audio)) == 30
+
+    # Cached At itself goes between the newest and the oldest first
+    if cached_at_shown:
+        click(Column.CACHED_AT)
+        assert scraper.ids() == ['30', *newest][::-1]
+        click(Column.CACHED_AT)
+        assert scraper.ids() == ['30', *newest]
 
 
 def test_records_that_change_in_place_are_drawn_again(make: Callable[[int], Scraper]) -> None:
