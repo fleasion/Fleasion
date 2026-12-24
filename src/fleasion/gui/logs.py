@@ -5,7 +5,7 @@ from __future__ import annotations
 import sys
 from typing import override
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtGui import (
     QCloseEvent,
     QColor,
@@ -33,6 +33,10 @@ from fleasion.utils import LOGS_DIR, log_buffer, open_folder, time_tracker
 from fleasion.utils.macos.proxy_helper import HELPER_LOG_DIR
 from fleasion.widgets.spacing import GAP, PANEL_MARGINS
 from fleasion.widgets.text import style_text
+from fleasion.widgets.window_size import largest_opening_size
+
+_DEFAULT_SIZE = QSize(1000, 650)
+"""Wide enough that most log lines do not wrap."""
 
 
 class LogsWindow(QDialog):
@@ -42,7 +46,7 @@ class LogsWindow(QDialog):
         super().__init__()
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setWindowTitle(tr('ui.gui.logs.logs'))
-        self.resize(600, 400)
+        self.resize(_DEFAULT_SIZE.boundedTo(largest_opening_size(self)))
         self.setWindowFlags(
             Qt.WindowType.Window
             | Qt.WindowType.WindowMinimizeButtonHint

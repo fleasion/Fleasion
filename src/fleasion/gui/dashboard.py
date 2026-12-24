@@ -8,7 +8,7 @@ from functools import partial
 from typing import TYPE_CHECKING, Literal, cast, override
 
 from PySide6.QtCore import QByteArray, QSize, Qt, Signal
-from PySide6.QtGui import QCloseEvent, QCursor, QKeyEvent, QKeySequence, QPaintEvent, QShortcut
+from PySide6.QtGui import QCloseEvent, QKeyEvent, QKeySequence, QPaintEvent, QShortcut
 from PySide6.QtWidgets import QApplication, QDialog, QTabWidget, QVBoxLayout, QWidget
 
 from fleasion.appearance import ACCENT_KEYS, COLOR_MODES, STYLES
@@ -20,6 +20,7 @@ from fleasion.utils import log_buffer
 from fleasion.utils.macos.rosemary import gate as macos_rosemary_gate
 from fleasion.utils.qt.gui_work import GuiWork
 from fleasion.widgets.dialog_defaults import mark_main_window
+from fleasion.widgets.window_size import largest_opening_size
 
 from . import command_palette, glass
 from .command_palette import Command
@@ -46,8 +47,6 @@ if TYPE_CHECKING:
 
 _DEFAULT_WINDOW_SIZE = QSize(1280, 800)
 _MIN_WINDOW_SIZE = QSize(920, 600)
-_MAX_SCREEN_FRACTION = 0.9
-"""How much of the available screen the default and minimum window sizes may take up."""
 
 
 class DashboardWindow(QDialog):
@@ -119,10 +118,7 @@ class DashboardWindow(QDialog):
             self.restoreGeometry(QByteArray.fromHex(geometry_hex.encode('utf-8')))
 
     def _apply_default_size(self) -> None:
-        # Qt opens a new dialog on the screen with the cursor, not on self.screen()
-        screen = QApplication.screenAt(QCursor.pos()) or self.screen()
-        largest = screen.availableGeometry().size() * _MAX_SCREEN_FRACTION
-
+        largest = largest_opening_size(self)
         self.setMinimumSize(_MIN_WINDOW_SIZE.boundedTo(largest))
         self.resize(_DEFAULT_WINDOW_SIZE.boundedTo(largest))
 
