@@ -166,7 +166,7 @@ def _source_helper_path() -> Path:
         bundled = frozen_root / 'linux_proxy_helper_daemon.py'
         if bundled.exists():
             return bundled
-    return Path(__file__).resolve().parents[1] / 'linux_proxy_helper_daemon.py'
+    return Path(__file__).resolve().parents[2] / 'linux_proxy_helper_daemon.py'
 
 
 def _installable_helper_source() -> tuple[Path, bool]:

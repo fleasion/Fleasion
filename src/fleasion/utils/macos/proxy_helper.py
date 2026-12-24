@@ -272,7 +272,7 @@ def _source_helper_path() -> Path:
         # Return a useful missing path so install_helper can show a clear
         # packaged-build error instead of silently installing Python source.
         return frozen_root.parent / 'Frameworks' / HELPER_BUNDLED_EXECUTABLE_NAME
-    return Path(__file__).resolve().parents[1] / 'macos_proxy_helper_daemon.py'
+    return Path(__file__).resolve().parents[2] / 'macos_proxy_helper_daemon.py'
 
 
 def _build_plist() -> bytes:

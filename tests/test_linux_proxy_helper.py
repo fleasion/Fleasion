@@ -831,3 +831,12 @@ def test_linux_system_ca_needs_install_false_when_store_unsupported(
     monkeypatch.setattr(linux_proxy_helper.shutil, 'which', _which_none)
 
     assert linux_proxy_helper.linux_system_ca_needs_install(ca) is False
+
+
+def test_source_run_finds_the_helper_script(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delattr(linux_proxy_helper.sys, '_MEIPASS', raising=False)
+
+    helper = linux_proxy_helper._source_helper_path()  # pyright: ignore[reportPrivateUsage]
+
+    assert helper.name == 'linux_proxy_helper_daemon.py'
+    assert helper.is_file()

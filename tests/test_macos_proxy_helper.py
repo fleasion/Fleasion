@@ -332,9 +332,10 @@ def test_frozen_app_without_native_helper_does_not_use_python_source(
 def test_source_run_uses_python_helper_when_not_frozen(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delattr(macos_proxy_helper.sys, '_MEIPASS', raising=False)
 
-    assert _source_helper_path() == (
-        Path(macos_proxy_helper.__file__).resolve().parents[1] / 'macos_proxy_helper_daemon.py'
-    )
+    helper = _source_helper_path()
+
+    assert helper.name == 'macos_proxy_helper_daemon.py'
+    assert helper.is_file()
 
 
 def test_helper_installer_stages_helper_before_privileged_install(
