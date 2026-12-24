@@ -106,6 +106,9 @@ def test_macos_proxy_settings_are_not_interactive(
         assert mode.isEnabled() is False
         assert upstream.isEnabled() is False
         assert message.text() == tr('settings.proxy.macos_unavailable')
+        section = message.parentWidget()
+        assert section is not None
+        assert section.maximumHeight() > 0
         settings.close()
 
 

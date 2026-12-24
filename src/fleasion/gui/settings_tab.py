@@ -461,17 +461,22 @@ class SettingsTab(QWidget):
     # Proxy
 
     def _build_proxy_section(self) -> CollapsibleSection:
-        section = CollapsibleSection(tr('settings.proxy.section'), expanded=True)
-
         self._proxy_features_chk = QCheckBox(tr('ui.gui.settings_tab.enable_proxy_features'))
         self._show_proxy_features()
         self._settings.follow(
             self._proxy_features_chk, 'proxy_features_enabled', slot=self._show_proxy_features
         )
         self._proxy_features_chk.toggled.connect(self._on_proxy_features_toggled)
-        section.add_widget(self._proxy_features_chk)
 
-        # Warning shown under the proxy features checkbox
+        # Open where the proxy can't be enabled, since the reason is inside
+        unavailable = sys.platform == 'darwin' and not macos_rosemary_gate.MACOS_ROSEMARY_AVAILABLE
+        section = CollapsibleSection(
+            tr('settings.proxy.section'),
+            expanded=unavailable,
+            header_widgets=[self._proxy_features_chk],
+        )
+
+        # Warning about the settings below
         self._proxy_warning_label = QLabel(
             tr('ui.gui.settings_tab.do_not_touch_unless_you_know_what')
         )
@@ -613,11 +618,11 @@ class SettingsTab(QWidget):
         limits_widget.setLayout(limits_row)
         section.add_widget(limits_widget)
 
-        if sys.platform == 'darwin' and macos_rosemary_gate.MACOS_ROSEMARY_AVAILABLE:
+        if sys.platform == 'darwin' and not unavailable:
             # Both Env and privileged Hosts routing are available through Rosemary
             # The Hosts option provisions its helper on selection when needed
             self._proxy_warning_label.hide()
-        elif sys.platform == 'darwin':
+        elif unavailable:
             self._proxy_warning_label.setText(tr('settings.proxy.macos_unavailable'))
             for control in (
                 self._proxy_features_chk,

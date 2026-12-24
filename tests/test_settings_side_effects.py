@@ -11,6 +11,7 @@ import pytest
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox, QPushButton
 
 from fleasion.app.cli import parse_application_args
@@ -18,6 +19,7 @@ from fleasion.app.dialogs import auth as auth_dialogs, startup
 from fleasion.app.tray import SystemTray
 from fleasion.config.types import ProxyMode
 from fleasion.gui import settings_tab as settings_tab_module
+from fleasion.gui.collapsible_section import CollapsibleSection
 from fleasion.gui.settings_tab import SettingsTab
 from fleasion.localization import tr
 from fleasion.proxy.addons.texture_stripper.routes import RouteAction
@@ -124,6 +126,35 @@ def test_top_buttons_open_what_the_tray_menu_does(app: QApplication) -> None:
             buttons[tr(f'ui.tray.{key}')].click()
         assert calls == ['logs', 'about', 'discord', 'donate']
     finally:
+        tab.deleteLater()
+
+
+def test_proxy_section_starts_collapsed_with_its_toggle_in_the_header(app: QApplication) -> None:
+    config = config_with(proxy_features_enabled=False)
+    tab = SettingsTab(config)
+    # Tall enough that no section is scrolled out of view
+    tab.resize(1000, 3000)
+    tab.show()
+    app.processEvents()
+    try:
+        toggle = tab._proxy_features_chk  # pyright: ignore[reportPrivateUsage]
+        combo = tab._proxy_mode_combo  # pyright: ignore[reportPrivateUsage]
+        assert not toggle.visibleRegion().isEmpty()
+        assert combo.visibleRegion().isEmpty()
+
+        section = next(
+            section
+            for section in tab.findChildren(CollapsibleSection)
+            if section.isAncestorOf(toggle)
+        )
+        section.toggle()
+        QTest.qWait(1000)
+        assert not combo.visibleRegion().isEmpty()
+
+        toggle.click()
+        assert config.settings.proxy_features_enabled
+    finally:
+        tab.close()
         tab.deleteLater()
 
 
