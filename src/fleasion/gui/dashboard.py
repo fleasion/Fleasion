@@ -8,7 +8,7 @@ from functools import partial
 from typing import TYPE_CHECKING, Literal, cast, override
 
 from PySide6.QtCore import QByteArray, QSize, Qt, Signal
-from PySide6.QtGui import QCloseEvent, QKeyEvent, QKeySequence, QPaintEvent, QShortcut
+from PySide6.QtGui import QCloseEvent, QCursor, QKeyEvent, QKeySequence, QPaintEvent, QShortcut
 from PySide6.QtWidgets import QApplication, QDialog, QTabWidget, QVBoxLayout, QWidget
 
 from fleasion.appearance import ACCENT_KEYS, COLOR_MODES, STYLES
@@ -47,7 +47,7 @@ if TYPE_CHECKING:
 _DEFAULT_WINDOW_SIZE = QSize(1280, 800)
 _MIN_WINDOW_SIZE = QSize(920, 600)
 _MAX_SCREEN_FRACTION = 0.9
-"""How much of the available screen the default window size may take up."""
+"""How much of the available screen the default and minimum window sizes may take up."""
 
 
 class DashboardWindow(QDialog):
@@ -94,8 +94,7 @@ class DashboardWindow(QDialog):
         self._env_proxy_gates: list[ProxyGate] = []
 
         self.setWindowTitle(tr('ui.gui.replacer_config.dashboard'))
-        self.setMinimumSize(_MIN_WINDOW_SIZE)
-        self._resize_to_default()
+        self._apply_default_size()
         if sys.platform == 'darwin':
             self.setAttribute(Qt.WidgetAttribute.WA_MacAlwaysShowToolWindow)
 
@@ -119,9 +118,13 @@ class DashboardWindow(QDialog):
         if geometry_hex:
             self.restoreGeometry(QByteArray.fromHex(geometry_hex.encode('utf-8')))
 
-    def _resize_to_default(self) -> None:
-        available = self.screen().availableGeometry().size()
-        self.resize(_DEFAULT_WINDOW_SIZE.boundedTo(available * _MAX_SCREEN_FRACTION))
+    def _apply_default_size(self) -> None:
+        # Qt opens a new dialog on the screen with the cursor, not on self.screen()
+        screen = QApplication.screenAt(QCursor.pos()) or self.screen()
+        largest = screen.availableGeometry().size() * _MAX_SCREEN_FRACTION
+
+        self.setMinimumSize(_MIN_WINDOW_SIZE.boundedTo(largest))
+        self.resize(_DEFAULT_WINDOW_SIZE.boundedTo(largest))
 
     @override
     def paintEvent(self, event: QPaintEvent) -> None:

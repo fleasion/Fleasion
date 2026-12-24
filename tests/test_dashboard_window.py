@@ -1,4 +1,4 @@
-"""The dashboard's links to the replacer tab."""
+"""The dashboard's window size and its links to the replacer tab."""
 
 from __future__ import annotations
 
@@ -10,12 +10,13 @@ import pytest
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QRect, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from fleasion.cache import cache_manager as cache_module
 from fleasion.config import app_config as config_module
+from fleasion.gui import dashboard as dashboard_module
 from fleasion.gui.dashboard import DashboardWindow
 from fleasion.utils.qt.gui_work import GuiWork
 
@@ -57,6 +58,65 @@ def window(
     dashboard.close()
     dashboard.deleteLater()
     app.processEvents()
+
+
+def _put_cursor_on_screen(monkeypatch: pytest.MonkeyPatch, width: int, height: int) -> None:
+    screen = SimpleNamespace(availableGeometry=lambda: QRect(0, 0, width, height))
+
+    def screen_at(_position: object) -> SimpleNamespace:
+        return screen
+
+    monkeypatch.setattr(dashboard_module.QApplication, 'screenAt', screen_at)
+
+
+@pytest.mark.parametrize(
+    ('available', 'size', 'minimum'),
+    [
+        ((1920, 1032), (1280, 800), (920, 600)),
+        ((1280, 672), (1152, 605), (920, 600)),
+        ((960, 540), (864, 486), (864, 486)),
+    ],
+)
+def test_default_size_fits_the_screen_it_opens_on(
+    app: QApplication,
+    config: AppConfig,
+    monkeypatch: pytest.MonkeyPatch,
+    available: tuple[int, int],
+    size: tuple[int, int],
+    minimum: tuple[int, int],
+) -> None:
+    del app
+    _put_cursor_on_screen(monkeypatch, *available)
+    window = DashboardWindow(config)
+    try:
+        assert window.size().toTuple() == size
+        assert window.minimumSize().toTuple() == minimum
+    finally:
+        window.close()
+        window.deleteLater()
+
+
+def test_saved_geometry_wins_over_the_default_size(
+    app: QApplication, config: AppConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _put_cursor_on_screen(monkeypatch, 1920, 1032)
+    first = DashboardWindow(config)
+    first.setMinimumSize(1, 1)
+    first.resize(700, 610)
+    first.close()
+    first.deleteLater()
+    app.processEvents()
+    saved = config.layout.window_geometry
+    assert saved
+
+    # The smaller screen lowers the minimum below the saved size
+    _put_cursor_on_screen(monkeypatch, 700, 600)
+    second = DashboardWindow(config)
+    try:
+        assert second.size().toTuple() == (700, 610)
+    finally:
+        second.close()
+        second.deleteLater()
 
 
 def test_proxy_gate_covers_the_replacer_rules(window: DashboardWindow) -> None:
