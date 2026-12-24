@@ -5,15 +5,12 @@ from __future__ import annotations
 import contextlib
 import io
 import json
-import re
 import threading
-import urllib.error
-import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from http.client import HTTPException
 from itertools import starmap
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, TypedDict, cast, override
+from typing import TYPE_CHECKING, cast, override
 
 from PIL import Image, ImageDraw
 from PySide6.QtCore import QObject, QPoint, Qt, QThread, QTimer, Signal
@@ -29,7 +26,6 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
-    QFileDialog,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -40,7 +36,6 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
-    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
@@ -48,45 +43,25 @@ from PySide6.QtWidgets import (
 from fleasion.localization import tr
 from fleasion.prejsons import roblox
 from fleasion.prejsons.catalog import Catalog, CatalogGame, load_catalog
+from fleasion.prejsons.custom_dumps import CustomGame, GameEntry, load_custom_dumps
 from fleasion.prejsons.scrapes import forget_old_scrapes, load_scrape
-from fleasion.utils import ORIGINALS_DIR, PREJSONS_DIR, REPLACEMENTS_DIR
-from fleasion.utils.formats.json_types import (
-    JsonValue,
-    as_object_dict,
-    as_object_list,
-)
+from fleasion.utils import log_buffer
 from fleasion.utils.net.http import http_get
 from fleasion.widgets.card import Card
 from fleasion.widgets.spacing import GAP, PANEL_MARGINS, PANEL_PADDING
 from fleasion.widgets.text import style_text
 
-from .file_drop import FileDropLineEdit
+from .add_dump_dialog import AddDumpDialog
 lazy from . import json_viewer
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
 
     from fleasion.config.settings import Settings
+    from fleasion.utils.formats.json_types import JsonValue
 
 
 type ImportValue = int | str
-
-
-class GameEntry(TypedDict):
-    name: str
-    created: str
-    updated: str
-    credit: str
-    placeId: int | None
-    github: str
-    replacement: str
-
-
-def _preserve_int_source(value: object) -> str | int | float:
-    if not isinstance(value, str | int | float):
-        msg = 'Expected a number or numeric string'
-        raise TypeError(msg)
-    return value
 
 
 def _append_replace_ids(parent: object, ids: list[ImportValue]) -> None:
@@ -106,17 +81,7 @@ def _preserve_dialog(value: QObject | None) -> QDialog | None:
     return value if isinstance(value, QDialog) else None
 
 
-def _entry_url(entry: GameEntry, key: Literal['github', 'replacement']) -> str:
-    return entry.get(key, '')
-
-
-def _set_entry_url(entry: GameEntry, key: Literal['github', 'replacement'], value: str) -> None:
-    entry[key] = value
-
-
 _LANCZOS = Image.Resampling.LANCZOS
-
-CUSTOM_DUMPS_DIR = PREJSONS_DIR / 'custom_dumps'
 
 _DEFAULT_THUMB_URL = (
     'https://static.wikia.nocookie.net/roblox/images/5/54/Default_Thumbnail_1_updated.png'
@@ -139,18 +104,6 @@ _thumb_bytes_cache: dict[int, bytes] = {}
 
 def _http_get(url: str, timeout: int = 12) -> bytes:
     return http_get(url, timeout=timeout)
-
-
-def _fetch_or_read(url_or_path: str, timeout: int = 15) -> bytes:
-    """Fetch a URL or read a local file, returning raw bytes."""
-    if url_or_path.startswith(('http://', 'https://')):
-        return _http_get(url_or_path, timeout=timeout)
-    return Path(url_or_path).read_bytes()
-
-
-def _safe_filename(name: str) -> str:
-    """Strip characters that are invalid in Windows filenames."""
-    return re.sub(r'[<>:"/\\|?*\x00-\x1f]', '_', name).strip(' .')[:128] or 'dump'
 
 
 # PIL-based rounded thumbnail helper
@@ -233,67 +186,6 @@ def preprocess_thumb_bytes(
 # Normalize game entry
 
 
-def _normalize_entry(e: object) -> GameEntry | None:
-    """Normalize a single game entry dict. Returns None if unusable."""
-    entry = as_object_dict(e)
-    if entry is None:
-        return None
-    name = entry.get('name') or entry.get('game') or ''
-    pid = entry.get('placeId') or entry.get('place_id') or entry.get('id')
-    try:
-        pid = int(_preserve_int_source(pid)) if pid is not None else None
-    except TypeError, ValueError:
-        pid = None
-    if not name and pid:
-        name = f'Place {pid}'
-    if not name:
-        return None
-    credit = (
-        entry.get('credit')
-        or entry.get('Credit')
-        or entry.get('Owner')
-        or entry.get('owner')
-        or entry.get('author')
-        or entry.get('Author')
-        or ''
-    )
-    return {
-        'name': str(name),
-        'created': str(entry.get('created') or ''),
-        'updated': str(entry.get('updated') or ''),
-        'credit': str(credit),
-        'placeId': pid,
-        'github': str(entry.get('github') or ''),
-        'replacement': str(entry.get('replacement') or entry.get('Replacement') or ''),
-    }
-
-
-def _normalize_games(data: object) -> list[GameEntry]:
-    """Convert a custom dump into a flat list of normalized game dicts."""
-    root = as_object_dict(data)
-    if root is None:
-        return []
-    raw_source: object = root.get('games', {})
-    entries: list[dict[str, object]] = []
-    raw_dict = as_object_dict(raw_source)
-    if raw_dict is not None:
-        for name, cfg in raw_dict.items():
-            entry = as_object_dict(cfg)
-            if entry is not None:
-                entry = entry.copy()
-                entry.setdefault('name', name)
-                entries.append(entry)
-            else:
-                entries.append({'name': str(name)})
-    elif (raw_list := as_object_list(raw_source)) is not None:
-        for raw_entry in raw_list:
-            entry = as_object_dict(raw_entry)
-            if entry is not None:
-                entries.append(entry)
-
-    return [g for entry in entries if (g := _normalize_entry(entry)) is not None]
-
-
 def _catalog_entry(game: CatalogGame) -> GameEntry:
     return {
         'name': game.name,
@@ -304,43 +196,6 @@ def _catalog_entry(game: CatalogGame) -> GameEntry:
         'github': game.originals,
         'replacement': game.replacements or '',
     }
-
-
-def _custom_dump_paths() -> list[Path]:
-    CUSTOM_DUMPS_DIR.mkdir(parents=True, exist_ok=True)
-    return sorted(CUSTOM_DUMPS_DIR.glob('*.json'))
-
-
-def _load_custom_dump_games(fp: Path) -> list[GameEntry]:
-    data: object = json.loads(fp.read_text(encoding='utf-8', errors='ignore'))
-    # Support both single-entry {"name":...} and {"games":{...}} wrappers
-    data_dict = as_object_dict(data)
-    if (
-        data_dict is not None
-        and 'games' not in data_dict
-        and (isinstance(data_dict.get('name'), str) or data_dict.get('placeId') is not None)
-    ):
-        data = {'games': {'_': data_dict}}
-    return _normalize_games(data)
-
-
-def _load_custom_dumps() -> list[tuple[GameEntry, Path]]:
-    """Load all valid custom dump JSON files. Returns (game_dict, file_path) tuples."""
-    results: list[tuple[GameEntry, Path]] = []
-    try:
-        dump_paths = _custom_dump_paths()
-    except OSError as e:
-        print(f'[CustomDump] Failed to scan dir: {e}')
-        return results
-
-    for fp in dump_paths:
-        try:
-            games = _load_custom_dump_games(fp)
-        except (OSError, TypeError, ValueError) as e:
-            print(f'[CustomDump] Failed to load {fp.name}: {e}')
-            continue
-        results.extend((g, fp) for g in games)
-    return results
 
 
 # Worker threads
@@ -763,7 +618,7 @@ class PreJsonsDialog(QDialog):
 
         self.refresh_btn.setEnabled(True)
         self._add_cards((_catalog_entry(game), None) for game in catalog.games)
-        self._add_cards(_load_custom_dumps())
+        self._add_cards(load_custom_dumps())
         self._place_all()
         self._update_thumbnail_status()
 
@@ -771,7 +626,7 @@ class PreJsonsDialog(QDialog):
         self.status_label.setText(tr('ui.gui.prejsons_dialog.failed_to_load_value', value0=err))
         self.refresh_btn.setEnabled(True)
         # Still show custom dumps and the add card without the catalogue
-        self._add_cards(_load_custom_dumps())
+        self._add_cards(load_custom_dumps())
         self._place_all()
 
     # Card population
@@ -943,285 +798,14 @@ class PreJsonsDialog(QDialog):
     # Custom dump — add dialog
 
     def _open_add_dump_dialog(self) -> None:
-        dlg = QDialog(self)
-        dlg.setWindowTitle(tr('ui.gui.prejsons_dialog.import_custom_game_dump'))
-        dlg.setMinimumWidth(520)
+        dialog = AddDumpDialog(self)
+        dialog.imported.connect(self._on_dump_imported)
+        dialog.exec()
+        dialog.deleteLater()
 
-        layout = QVBoxLayout(dlg)
-        layout.setSpacing(6)
-        layout.setContentsMargins(12, 12, 12, 12)
-
-        # Example format
-        layout.addWidget(QLabel(tr('ui.gui.prejsons_dialog.expected_json_format')))
-        example = QTextEdit()
-        example.setReadOnly(True)
-        example.setMaximumHeight(110)
-        example.setStyleSheet("font-family: 'Courier New', monospace; font-size: 9pt;")
-        example.setPlainText(
-            '{\n'
-            '  "name": "My Game",\n'
-            '  "placeId": 12345,\n'
-            '  "credit": "YourName",\n'
-            '  "github": "https://raw.githubusercontent.com/.../assets.json",\n'
-            '  "replacement": "https://raw.githubusercontent.com/.../replacements.json"\n'
-            '}'
-        )
-        layout.addWidget(example)
-
-        # Manual form
-        sep1 = QFrame()
-        sep1.setFrameShape(QFrame.Shape.HLine)
-        sep1.setFrameShadow(QFrame.Shadow.Sunken)
-        layout.addWidget(sep1)
-        layout.addWidget(QLabel(tr('ui.gui.prejsons_dialog.fill_in_manually')))
-
-        layout.addWidget(QLabel(tr('ui.gui.prejsons_dialog.name')))
-        name_edit = QLineEdit()
-        name_edit.setPlaceholderText(tr('ui.gui.prejsons_dialog.my_game'))
-        layout.addWidget(name_edit)
-
-        layout.addWidget(
-            QLabel(tr('ui.gui.prejsons_dialog.place_id_optional_fetches_real_name_thumbnail'))
-        )
-        placeid_edit = QLineEdit()
-        placeid_edit.setPlaceholderText(tr('ui.gui.prejsons_dialog.12345'))
-        layout.addWidget(placeid_edit)
-
-        layout.addWidget(QLabel(tr('ui.gui.prejsons_dialog.assets_url_github')))
-        assets_row = QHBoxLayout()
-        assets_edit = FileDropLineEdit()
-        assets_edit.setPlaceholderText(
-            tr('ui.gui.prejsons_dialog.https_raw_githubusercontent_com_assets_json')
-        )
-        assets_row.addWidget(assets_edit)
-        assets_browse = QPushButton(tr('ui.gui.prejsons_dialog.browse'))
-        assets_browse.setMinimumWidth(max(80, assets_browse.sizeHint().width()))
-        assets_row.addWidget(assets_browse)
-        layout.addLayout(assets_row)
-        assets_browse.clicked.connect(
-            lambda: (
-                path := QFileDialog.getOpenFileName(
-                    dlg,
-                    tr('ui.gui.prejsons_dialog.select_assets_json'),
-                    '',
-                    tr('ui.gui.prejsons_dialog.json_files_json_all_files'),
-                )[0],
-                assets_edit.setText(path) if path else None,
-            )
-        )
-
-        layout.addWidget(QLabel(tr('ui.gui.prejsons_dialog.replacements_url_replacement')))
-        rep_row = QHBoxLayout()
-        rep_edit = FileDropLineEdit()
-        rep_edit.setPlaceholderText(
-            tr('ui.gui.prejsons_dialog.https_raw_githubusercontent_com_replacements_json')
-        )
-        rep_row.addWidget(rep_edit)
-        rep_browse = QPushButton(tr('ui.gui.prejsons_dialog.browse'))
-        rep_browse.setMinimumWidth(max(80, rep_browse.sizeHint().width()))
-        rep_row.addWidget(rep_browse)
-        layout.addLayout(rep_row)
-        rep_browse.clicked.connect(
-            lambda: (
-                path := QFileDialog.getOpenFileName(
-                    dlg,
-                    tr('ui.gui.prejsons_dialog.select_replacements_json'),
-                    '',
-                    tr('ui.gui.prejsons_dialog.json_files_json_all_files'),
-                )[0],
-                rep_edit.setText(path) if path else None,
-            )
-        )
-
-        layout.addWidget(QLabel(tr('ui.gui.prejsons_dialog.credit_optional')))
-        credit_edit = QLineEdit()
-        credit_edit.setPlaceholderText(tr('ui.gui.prejsons_dialog.your_name'))
-        layout.addWidget(credit_edit)
-
-        # OR import from URL / file
-        sep2 = QFrame()
-        sep2.setFrameShape(QFrame.Shape.HLine)
-        sep2.setFrameShadow(QFrame.Shadow.Sunken)
-        layout.addWidget(sep2)
-        layout.addWidget(QLabel(tr('ui.gui.prejsons_dialog.or_import_from_url_file')))
-
-        url_edit = FileDropLineEdit()
-        url_edit.setPlaceholderText(
-            tr('ui.gui.prejsons_dialog.https_raw_githubusercontent_com_dump_json')
-        )
-        layout.addWidget(url_edit)
-
-        file_btn = QPushButton(tr('ui.gui.prejsons_dialog.import_from_file'))
-        layout.addWidget(file_btn)
-
-        def pick_file() -> None:
-            path, _ = QFileDialog.getOpenFileName(
-                dlg,
-                tr('ui.gui.prejsons_dialog.select_json_dump'),
-                '',
-                tr('ui.gui.prejsons_dialog.json_files_json_all_files'),
-            )
-            if path:
-                url_edit.setText(path)
-
-        file_btn.clicked.connect(pick_file)
-
-        btn_row = QHBoxLayout()
-        btn_row.addStretch()
-        ok_btn = QPushButton(tr('ui.gui.prejsons_dialog.import'))
-        cancel_btn = QPushButton(tr('ui.gui.prejsons_dialog.cancel'))
-        btn_row.addWidget(ok_btn)
-        btn_row.addWidget(cancel_btn)
-        layout.addLayout(btn_row)
-        cancel_btn.clicked.connect(dlg.reject)
-
-        def do_import() -> None:
-            name_text = name_edit.text().strip()
-            placeid_text = placeid_edit.text().strip()
-
-            if name_text or placeid_text:
-                # Build from form fields
-                form_data: dict[str, object] = {
-                    'name': name_text or (f'Place {placeid_text}' if placeid_text else 'Unknown')
-                }
-                if placeid_text:
-                    with contextlib.suppress(ValueError):
-                        form_data['placeId'] = int(placeid_text)
-                if assets_edit.text().strip():
-                    form_data['github'] = assets_edit.text().strip()
-                if rep_edit.text().strip():
-                    form_data['replacement'] = rep_edit.text().strip()
-                if credit_edit.text().strip():
-                    form_data['credit'] = credit_edit.text().strip()
-                data: object = form_data
-            else:
-                url_text = url_edit.text().strip()
-                if not url_text:
-                    QMessageBox.warning(
-                        dlg,
-                        tr('ui.gui.prejsons_dialog.import_failed'),
-                        tr('ui.gui.prejsons_dialog.fill_in_the_name_field_or_provide'),
-                    )
-                    return
-
-                if Path(url_text).is_file():
-                    try:
-                        data = json.loads(
-                            Path(url_text).read_text(encoding='utf-8', errors='ignore')
-                        )
-                    except (OSError, json.JSONDecodeError, TypeError, ValueError) as e:
-                        QMessageBox.warning(
-                            dlg,
-                            tr('ui.gui.prejsons_dialog.import_failed'),
-                            tr('ui.gui.prejsons_dialog.could_not_read_file_value', value0=e),
-                        )
-                        return
-                elif url_text.startswith(('http://', 'https://')):
-                    try:
-                        raw = _http_get(url_text, timeout=15)
-                        data = json.loads(raw.decode('utf-8'))
-                    except (
-                        OSError,
-                        TimeoutError,
-                        UnicodeDecodeError,
-                        ValueError,
-                        urllib.error.URLError,
-                    ) as e:
-                        QMessageBox.warning(
-                            dlg,
-                            tr('ui.gui.prejsons_dialog.import_failed'),
-                            tr('ui.gui.prejsons_dialog.could_not_fetch_json_value', value0=e),
-                        )
-                        return
-                else:
-                    QMessageBox.warning(
-                        dlg,
-                        tr('ui.gui.prejsons_dialog.import_failed'),
-                        tr('ui.gui.prejsons_dialog.enter_a_url_or_path_to_a'),
-                    )
-                    return
-
-            # Wrap bare single-entry dicts so _normalize_games handles them
-            data_dict = as_object_dict(data)
-            if data_dict is not None:
-                if 'games' not in data_dict and (
-                    isinstance(data_dict.get('name'), str) or data_dict.get('placeId') is not None
-                ):
-                    wrapped: object = {'games': {'_': data_dict}}
-                else:
-                    wrapped = data
-            else:
-                wrapped = data
-
-            games = _normalize_games(wrapped)
-            if not games:
-                QMessageBox.warning(
-                    dlg,
-                    tr('ui.gui.prejsons_dialog.import_failed'),
-                    tr('ui.gui.prejsons_dialog.no_valid_game_entries_found_check_the'),
-                )
-                return
-
-            CUSTOM_DUMPS_DIR.mkdir(parents=True, exist_ok=True)
-            dump_path = CUSTOM_DUMPS_DIR / f'{uuid.uuid4().hex}.json'
-            try:
-                dump_path.write_text(json.dumps(data, indent=2), encoding='utf-8')
-            except (OSError, TypeError, ValueError) as e:
-                QMessageBox.warning(
-                    dlg,
-                    tr('ui.gui.prejsons_dialog.import_failed'),
-                    tr('ui.gui.prejsons_dialog.could_not_save_value', value0=e),
-                )
-                return
-
-            # Save originals/replacements for each game entry so they appear
-            # in the PreJsons system just like official downloads.
-            # Also update the paths in each game entry to point to the copied
-            # files so the cards and the saved dump use the right location.
-            ORIGINALS_DIR.mkdir(parents=True, exist_ok=True)
-            REPLACEMENTS_DIR.mkdir(parents=True, exist_ok=True)
-            for g in games:
-                raw_name = g['name'] or (f'Place {g["placeId"]}' if g['placeId'] else None)
-                if not raw_name:
-                    continue
-                fname = _safe_filename(raw_name)
-                url_targets: tuple[tuple[Literal['github', 'replacement'], Path], ...] = (
-                    ('github', ORIGINALS_DIR),
-                    ('replacement', REPLACEMENTS_DIR),
-                )
-                for url_key, dest_dir in url_targets:
-                    url_or_path = _entry_url(g, url_key).strip()
-                    if not url_or_path:
-                        continue
-                    dest_path = dest_dir / f'{fname}.json'
-                    try:
-                        content = _fetch_or_read(url_or_path)
-                        dest_path.write_bytes(content)
-                        # Update the game entry to point to the copied file
-                        _set_entry_url(g, url_key, str(dest_path))
-                    except OSError, TimeoutError, ValueError, urllib.error.URLError:
-                        pass  # Non-fatal — keep original path if copy fails
-
-            # Re-save the dump with updated paths so they survive dialog restarts
-            try:
-                dump_path.write_text(
-                    json.dumps(
-                        {'games': {'_': games[0]}}
-                        if len(games) == 1
-                        else {'games': {g['name']: g for g in games}},
-                        indent=2,
-                    ),
-                    encoding='utf-8',
-                )
-            except OSError, TypeError, ValueError:
-                pass
-
-            self._add_cards((g, dump_path) for g in games)
-            self._place_all()
-            dlg.accept()
-
-        ok_btn.clicked.connect(do_import)
-        dlg.exec()
+    def _on_dump_imported(self, games: list[CustomGame]) -> None:
+        self._add_cards(games)
+        self._place_all()
 
     # Custom dump — delete
 
@@ -1231,7 +815,7 @@ class PreJsonsDialog(QDialog):
             try:
                 dump_file.unlink(missing_ok=True)
             except OSError as e:
-                print(f'[CustomDump] Delete failed: {e}')
+                log_buffer.log('PreJsons', f'Could not delete a custom dump: {e}')
 
         if card in self._cards:
             self._cards.remove(card)

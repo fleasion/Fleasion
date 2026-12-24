@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import threading
 import time
 from typing import TYPE_CHECKING
 from urllib.parse import parse_qs, urlsplit
@@ -10,8 +11,8 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 from PySide6.QtWidgets import QApplication
 
-from fleasion.gui import prejsons_dialog
-from fleasion.prejsons import catalog as catalog_module, roblox, scrapes
+from fleasion.gui import add_dump_dialog, prejsons_dialog
+from fleasion.prejsons import catalog as catalog_module, custom_dumps, roblox, scrapes
 from fleasion.prejsons.catalog import CATALOG_URL, Catalog, load_catalog
 
 if TYPE_CHECKING:
@@ -72,10 +73,13 @@ class Web:
 @pytest.fixture
 def web(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Web:
     web = Web()
-    for module in (catalog_module, roblox, scrapes, prejsons_dialog):
+    for module in (catalog_module, custom_dumps, roblox, scrapes, prejsons_dialog):
         monkeypatch.setattr(module, 'http_get', web.get)
     monkeypatch.setattr(catalog_module, 'CATALOG_FILE', tmp_path / 'catalog.json')
     monkeypatch.setattr(scrapes, 'SCRAPES_DIR', tmp_path / 'scrapes')
+    monkeypatch.setattr(custom_dumps, 'CUSTOM_DUMPS_DIR', tmp_path / 'custom')
+    monkeypatch.setattr(custom_dumps, 'ORIGINALS_DIR', tmp_path / 'originals')
+    monkeypatch.setattr(custom_dumps, 'REPLACEMENTS_DIR', tmp_path / 'replacements')
     return web
 
 
@@ -172,7 +176,6 @@ def test_window_shows_the_catalogue(
     web: Web, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     app = QApplication.instance() or QApplication([])
-    monkeypatch.setattr(prejsons_dialog, 'CUSTOM_DUMPS_DIR', tmp_path / 'custom')
     for cache in ('_universe_ids', '_details_cache', '_thumb_bytes_cache'):
         monkeypatch.setattr(prejsons_dialog, cache, {})
     monkeypatch.setattr(prejsons_dialog, '_default_thumb_bytes_cache', [b'default'])
@@ -214,5 +217,126 @@ def test_window_shows_the_catalogue(
     assert opened == [({'Guns': [1, 2]}, 'Arsenal (Assets)')]
 
     _wait_until(lambda: not workers)
+    dialog.deleteLater()
+    app.processEvents()
+
+
+# Custom dumps
+
+
+def test_games_of_a_dump_are_read_in_every_shape() -> None:
+    names = [
+        [game['name'] for game in custom_dumps.games_in(dump)]
+        for dump in (
+            {'name': 'Alone'},
+            {'placeId': '12'},
+            {'games': {'First': {'placeId': 1}, 'Second': None}},
+            {'games': [{'game': 'Listed'}, {'credit': 'nameless'}, 3]},
+            {'other': 1},
+            [1, 2],
+        )
+    ]
+    assert names == [['Alone'], ['Place 12'], ['First', 'Second'], ['Listed'], [], []]
+
+    [game] = custom_dumps.games_in({'name': 'A', 'id': 'x', 'Owner': 'Me', 'Replacement': 'r'})
+    assert (game['placeId'], game['credit'], game['replacement']) == (None, 'Me', 'r')
+
+
+def test_importing_a_dump_copies_the_files_it_links_to(web: Web, tmp_path: Path) -> None:
+    local = tmp_path / 'local.json'
+    local.write_text('{"local": 1}')
+    web.pages['https://dumps.test/dump.json'] = json.dumps(
+        {
+            'games': {
+                'A/B': {'github': 'https://dumps.test/a.json', 'replacement': str(local)},
+                'Gone': {'github': 'https://dumps.test/missing.json'},
+            }
+        }
+    ).encode()
+    web.pages['https://dumps.test/a.json'] = b'{"a": 1}'
+
+    dump = custom_dumps.read_dump('https://dumps.test/dump.json')
+    imported = custom_dumps.import_dump(dump, stopped=lambda: False)
+    first, gone = (game for game, _path in imported)
+    assert first['github'] == str(tmp_path / 'originals' / 'A_B.json')
+    assert (tmp_path / 'originals' / 'A_B.json').read_bytes() == b'{"a": 1}'
+    assert (tmp_path / 'replacements' / 'A_B.json').read_text() == '{"local": 1}'
+    assert gone['github'] == 'https://dumps.test/missing.json'
+    assert custom_dumps.load_custom_dumps() == imported
+
+
+def test_a_dump_that_cannot_be_imported_says_why(web: Web, tmp_path: Path) -> None:
+    broken = tmp_path / 'broken.json'
+    broken.write_text('{')
+    web.pages['https://dumps.test/text'] = b'\xffnot json'
+    for location in (str(broken), 'https://dumps.test/none', 'https://dumps.test/text', 'words'):
+        with pytest.raises(custom_dumps.DumpImportError):
+            custom_dumps.read_dump(location)
+    with pytest.raises(custom_dumps.DumpImportError):
+        custom_dumps.import_dump({'other': 1}, stopped=lambda: False)
+
+    # One given up on leaves nothing behind
+    assert custom_dumps.import_dump({'name': 'A'}, stopped=lambda: True) == []
+    assert custom_dumps.load_custom_dumps() == []
+
+
+def test_the_import_window_fetches_in_the_background(
+    web: Web, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = QApplication.instance() or QApplication([])
+    web.pages['https://dumps.test/dump.json'] = b'{"name": "Mine"}'
+    release = threading.Event()
+    threads: list[threading.Thread] = []
+
+    def slow_get(url: str, timeout: int = 15) -> bytes:
+        threads.append(threading.current_thread())
+        assert release.wait(5)
+        return web.get(url, timeout)
+
+    monkeypatch.setattr(custom_dumps, 'http_get', slow_get)
+    warnings: list[str] = []
+
+    def warn(_parent: object, _title: str, text: str) -> None:
+        warnings.append(text)
+
+    monkeypatch.setattr(add_dump_dialog.QMessageBox, 'warning', warn)
+    dialog = add_dump_dialog.AddDumpDialog()
+    imported: list[list[custom_dumps.CustomGame]] = []
+    dialog.imported.connect(imported.append)
+    dialog.show()
+
+    # Nothing filled in, then a dump that is missing
+    dialog.import_btn.click()
+    assert len(warnings) == 1
+    dialog.location_edit.setText('https://dumps.test/none.json')
+    dialog.import_btn.click()
+    assert not dialog.import_btn.isEnabled()
+    assert not dialog.location_edit.isEnabled()
+    release.set()
+    _wait_until(lambda: len(warnings) == 2)
+    assert '404' in warnings[1]
+    assert dialog.import_btn.isEnabled()
+
+    dialog.location_edit.setText('https://dumps.test/dump.json')
+    dialog.import_btn.click()
+    _wait_until(lambda: bool(imported))
+    assert [game['name'] for game, _path in imported[0]] == ['Mine']
+    assert not dialog.isVisible()
+    assert threading.current_thread() not in threads
+
+    # Closing the window gives up on an import still running
+    release.clear()
+    dialog = add_dump_dialog.AddDumpDialog()
+    dialog.imported.connect(imported.append)
+    dialog.location_edit.setText('https://dumps.test/dump.json')
+    dialog.show()
+    dialog.import_btn.click()
+    _wait_until(lambda: len(threads) == 3)
+    dialog.reject()
+    release.set()
+    jobs = vars(dialog)['_jobs']
+    _wait_until(lambda: not vars(jobs)['_running'])
+    assert len(imported) == 1
+    assert len(custom_dumps.load_custom_dumps()) == 1
     dialog.deleteLater()
     app.processEvents()
