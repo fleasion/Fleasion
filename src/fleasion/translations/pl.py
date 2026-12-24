@@ -1085,7 +1085,6 @@ POLISH: dict[str, str] = {
     'ui.app.windows_firewall_now_allows_fleasion_on_private': 'Zapora Windows zezwala teraz na działanie Fleasion w sieciach prywatnych i publicznych.\n\nSpróbuj ponownie wykonać operację Roblox.',
     'ui.app.your_system_hosts_file_is_abnormally_large': 'Plik hosts systemu jest nienormalnie duży ({value0:.1f} MiB).',
     'ui.cache.asset_type_filter.clear_filters': 'Wyczyść filtry',
-    'ui.cache.audio_player.00_00_000_value': '00:00.000 / {value0}',
     'ui.cache.audio_player.play_pause': 'Odtwórz/Wstrzymaj',
     'ui.cache.audio_player.replay': 'Odtwórz ponownie',
     'ui.cache.audio_player.text': '▶',

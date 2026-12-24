@@ -1085,7 +1085,6 @@ FILIPINO: dict[str, str] = {
     'ui.app.windows_firewall_now_allows_fleasion_on_private': 'Pinapayagan na ng Windows Firewall ang Fleasion sa mga Private at Public network.\n\nSubukan muli ang aksiyon sa Roblox.',
     'ui.app.your_system_hosts_file_is_abnormally_large': 'Hindi karaniwang malaki ang system hosts file mo ({value0:.1f} MiB).',
     'ui.cache.asset_type_filter.clear_filters': 'I-clear ang mga Filter',
-    'ui.cache.audio_player.00_00_000_value': '00:00.000 / {value0}',
     'ui.cache.audio_player.play_pause': 'I-play/I-pause',
     'ui.cache.audio_player.replay': 'Ulitin',
     'ui.cache.audio_player.text': '▶',

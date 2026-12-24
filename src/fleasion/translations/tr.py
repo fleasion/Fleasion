@@ -1085,7 +1085,6 @@ TURKISH: dict[str, str] = {
     'ui.app.windows_firewall_now_allows_fleasion_on_private': 'Windows Güvenlik Duvarı artık Özel ve Genel ağlarda Fleasion’a izin veriyor.\n\nRoblox işlemini yeniden deneyin.',
     'ui.app.your_system_hosts_file_is_abnormally_large': 'Sistem hosts dosyanız olağandışı büyük ({value0:.1f} MiB).',
     'ui.cache.asset_type_filter.clear_filters': 'Filtreleri Temizle',
-    'ui.cache.audio_player.00_00_000_value': '00:00.000 / {value0}',
     'ui.cache.audio_player.play_pause': 'Oynat/Duraklat',
     'ui.cache.audio_player.replay': 'Yeniden Oynat',
     'ui.cache.audio_player.text': '▶',

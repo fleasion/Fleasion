@@ -1085,7 +1085,6 @@ CHINESE: dict[str, str] = {
     'ui.app.windows_firewall_now_allows_fleasion_on_private': 'Windows 防火墙现在允许 Fleasion 在专用和公用网络上通信。\n\n请再次尝试 Roblox 操作。',
     'ui.app.your_system_hosts_file_is_abnormally_large': '您的系统 hosts 文件异常大（{value0:.1f} MiB）。',
     'ui.cache.asset_type_filter.clear_filters': '清除筛选器',
-    'ui.cache.audio_player.00_00_000_value': '00:00.000 / {value0}',
     'ui.cache.audio_player.play_pause': '播放/暂停',
     'ui.cache.audio_player.replay': '重新播放',
     'ui.cache.audio_player.text': '▶',

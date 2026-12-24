@@ -1085,7 +1085,6 @@ RUSSIAN: dict[str, str] = {
     'ui.app.windows_firewall_now_allows_fleasion_on_private': 'Теперь брандмауэр Windows разрешает Fleasion в частных и общедоступных сетях.\n\nПовторите действие Roblox.',
     'ui.app.your_system_hosts_file_is_abnormally_large': 'Системный файл hosts аномально велик ({value0:.1f} МиБ).',
     'ui.cache.asset_type_filter.clear_filters': 'Сбросить фильтры',
-    'ui.cache.audio_player.00_00_000_value': '00:00.000 / {value0}',
     'ui.cache.audio_player.play_pause': 'Воспроизвести/пауза',
     'ui.cache.audio_player.replay': 'Повторить',
     'ui.cache.audio_player.text': '▶',

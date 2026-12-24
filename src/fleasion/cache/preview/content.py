@@ -3,18 +3,15 @@
 from __future__ import annotations
 
 import json
-import tempfile
 from dataclasses import dataclass
-from pathlib import Path
 from typing import TYPE_CHECKING, Final, cast
-
-lazy from libfleasion.asset import AssetKind, classify
 
 from fleasion.cache.asset_content import AssetContent
 from fleasion.localization import tr
 lazy from libfleasion import compression
 
 if TYPE_CHECKING:
+    from libfleasion.asset import AssetKind
     from libfleasion.rbx import Document
 
     from fleasion.utils.formats.json_types import JsonValue
@@ -28,9 +25,6 @@ _PAYLOAD_CONTENTS: Final = {
     'json': AssetContent.JSON,
 }
 """The content of a payload of each other kind, by the kind's value."""
-
-_AUDIO_EXTENSIONS: Final = frozenset({'.ogg', '.mp3', '.wav', '.flac'})
-"""The audio files the player opens by extension; anything else is tried as MP3."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,8 +61,6 @@ def format_size(size: float) -> str:
 
 def content_error(content: AssetContent, error: Exception) -> str:
     """Why a preview of some content failed, for the user."""
-    if content is AssetContent.AUDIO:
-        return tr('cache.preview.audio_error', error=error)
     if content is AssetContent.FONT:
         return tr('cache.preview.font_error', error=error)
     if content is AssetContent.TEXTURE_PACK:
@@ -132,22 +124,3 @@ def parse_json(data: bytes) -> JsonValue | None:
         except UnicodeDecodeError, json.JSONDecodeError:
             continue
     return None
-
-
-# Files for players that only open files
-
-
-def audio_file(asset: PreviewAsset, owner: object) -> Path:
-    """Write an audio asset to a temporary file the player can open, named for its asset.
-
-    A fetched URL is no file name, so an asset without a numeric ID is named
-    for `owner`, the preview it plays in.
-    """
-    kind = classify(asset.data)
-    extension = kind.extension if kind.extension in _AUDIO_EXTENSIONS else '.mp3'
-    directory = Path(tempfile.gettempdir()) / 'fleasion_audio'
-    directory.mkdir(exist_ok=True)
-    name = asset.asset_id if asset.asset_id.isdecimal() else f'preview_{id(owner)}'
-    path = directory / f'{name}{extension}'
-    path.write_bytes(asset.data)
-    return path

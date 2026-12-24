@@ -1085,7 +1085,6 @@ FRENCH: dict[str, str] = {
     'ui.app.windows_firewall_now_allows_fleasion_on_private': 'Le pare-feu Windows autorise désormais Fleasion sur les réseaux privés et publics.\n\nRéessayez l’action Roblox.',
     'ui.app.your_system_hosts_file_is_abnormally_large': 'Votre fichier hosts système est anormalement volumineux ({value0:.1f} MiB).',
     'ui.cache.asset_type_filter.clear_filters': 'Effacer les filtres',
-    'ui.cache.audio_player.00_00_000_value': '00:00.000 / {value0}',
     'ui.cache.audio_player.play_pause': 'Lire/Pause',
     'ui.cache.audio_player.replay': 'Rejouer',
     'ui.cache.audio_player.text': '▶',

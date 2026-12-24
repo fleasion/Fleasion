@@ -1085,7 +1085,6 @@ SWEDISH: dict[str, str] = {
     'ui.app.windows_firewall_now_allows_fleasion_on_private': 'Windows-brandväggen tillåter nu Fleasion på privata och offentliga nätverk.\n\nProva Roblox-åtgärden igen.',
     'ui.app.your_system_hosts_file_is_abnormally_large': 'Din systemvärdfil är onormalt stor ({value0:.1f} MiB).',
     'ui.cache.asset_type_filter.clear_filters': 'Rensa filter',
-    'ui.cache.audio_player.00_00_000_value': '00:00.000 / {value0}',
     'ui.cache.audio_player.play_pause': 'Spela/pausa',
     'ui.cache.audio_player.replay': 'Replay',
     'ui.cache.audio_player.text': '▶',

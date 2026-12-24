@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 import os
-import subprocess
 import sys
-import textwrap
 import threading
+import time
 from collections.abc import Callable
+from pathlib import Path
 from typing import cast
 
 import pytest
@@ -16,10 +16,13 @@ import numpy as np
 from numpy.typing import NDArray
 from PySide6.QtWidgets import QApplication
 
-from fleasion.widgets.preview import audio_player
+from fleasion.utils.audio import backend
+from fleasion.utils.audio.clip import AudioClip
 from fleasion.widgets.preview.audio_player import AudioPlayerWidget
 
 _app: QApplication | None = None
+
+type _Callback = Callable[[NDArray[np.float32], int, object, object], None]
 
 
 def _qapp() -> QApplication:
@@ -40,23 +43,24 @@ def _thread(player: AudioPlayerWidget) -> threading.Thread:
     return thread
 
 
-def _stub_loaded_audio(player: AudioPlayerWidget) -> None:
-    player.audio_data = np.zeros((4096, 2), dtype=np.float32)
-    player.sample_rate = 44100
-    player.duration = len(player.audio_data) / player.sample_rate
+def _clip(frames: int = 4096, value: float = 0.0) -> AudioClip:
+    return AudioClip(np.full((frames, 2), value, dtype=np.float32), 44100)
 
 
-def _stub_nonzero_audio(player: AudioPlayerWidget) -> None:
-    player.audio_data = np.full((4096, 2), 0.5, dtype=np.float32)
-    player.sample_rate = 44100
-    player.duration = len(player.audio_data) / player.sample_rate
+def _process_until(condition: Callable[[], bool]) -> None:
+    deadline = time.monotonic() + 5
+    while not condition():
+        assert time.monotonic() < deadline
+        _qapp().processEvents()
+        time.sleep(0.001)
 
 
 class RecordingStream:
-    def __init__(self) -> None:
+    def __init__(self, **kwargs: object) -> None:
+        self.kwargs = kwargs
+        self.open_thread = threading.current_thread()
         self.stop_calls = 0
         self.close_calls = 0
-        self.stop_thread: threading.Thread | None = None
         self.close_thread: threading.Thread | None = None
 
     def start(self) -> None:
@@ -64,188 +68,331 @@ class RecordingStream:
 
     def stop(self) -> None:
         self.stop_calls += 1
-        self.stop_thread = threading.current_thread()
 
     def close(self) -> None:
         self.close_calls += 1
         self.close_thread = threading.current_thread()
 
+    def request(self, frames: int) -> NDArray[np.float32]:
+        """The next frames, as PortAudio would ask for them."""
+        outdata: NDArray[np.float32] = np.full((frames, 2), 9.0, dtype=np.float32)
+        cast('_Callback', self.kwargs['callback'])(outdata, frames, None, None)
+        return outdata
 
-def _recording_stream_factory(stream: RecordingStream) -> Callable[..., RecordingStream]:
-    def factory(**_kwargs: object) -> RecordingStream:
+
+class FakeSoundDevice:
+    PortAudioError = RuntimeError
+
+    def __init__(self) -> None:
+        self.streams: list[RecordingStream] = []
+
+    def OutputStream(self, **kwargs: object) -> RecordingStream:
+        stream = RecordingStream(**kwargs)
+        self.streams.append(stream)
         return stream
 
-    return factory
+
+@pytest.fixture
+def device(monkeypatch: pytest.MonkeyPatch) -> FakeSoundDevice:
+    fake = FakeSoundDevice()
+    monkeypatch.setattr(backend, 'sounddevice', lambda: fake)
+    return fake
 
 
-def test_stop_does_not_close_stream_on_ui_thread(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_stream_opens_and_closes_off_the_ui_thread(device: FakeSoundDevice) -> None:
     _qapp()
-    monkeypatch.setattr(AudioPlayerWidget, '_load_audio', _stub_loaded_audio)
-    player = AudioPlayerWidget('unused')
-    stream = RecordingStream()
-    stop_event = threading.Event()
-    player.stream = stream
-    player.stop_event = stop_event
-
-    player.stop()
-
-    assert stop_event.is_set()
-    assert stream.stop_calls == 0
-    assert stream.close_calls == 0
-    player.deleteLater()
-
-
-def test_playback_worker_closes_stream_after_stop(monkeypatch: pytest.MonkeyPatch) -> None:
-    _qapp()
-    monkeypatch.setattr(AudioPlayerWidget, '_load_audio', _stub_loaded_audio)
-    stream = RecordingStream()
-    audio_player._ensure_sounddevice()  # pyright: ignore[reportPrivateUsage]
-    monkeypatch.setattr(
-        'fleasion.widgets.preview.audio_player.sd.OutputStream',
-        _recording_stream_factory(stream),
-    )
-    player = AudioPlayerWidget('unused')
+    player = AudioPlayerWidget(_clip())
 
     _play(player)
+    _process_until(lambda: bool(device.streams))
+    assert player.is_playing
     player.stop()
-    thread = _thread(player)
-    thread.join(timeout=1)
+    assert not player.is_playing
+    _thread(player).join(timeout=1)
 
-    assert not thread.is_alive()
+    [stream] = device.streams
     assert stream.stop_calls == 1
     assert stream.close_calls == 1
+    assert stream.open_thread is not threading.current_thread()
     assert stream.close_thread is not threading.current_thread()
     player.deleteLater()
 
 
-def test_playback_callback_outputs_nonzero_float32_audio(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_playback_fills_the_stream_and_ends_with_the_clip(device: FakeSoundDevice) -> None:
     _qapp()
-    monkeypatch.setattr(AudioPlayerWidget, '_load_audio', _stub_nonzero_audio)
-    captured: dict[str, object] = {}
-
-    class CallbackStream(RecordingStream):
-        def __init__(self, **kwargs: object) -> None:
-            super().__init__()
-            self.kwargs: dict[str, object] = kwargs
-            captured['kwargs'] = kwargs
-
-        def start(self) -> None:
-            callback = cast(
-                'Callable[[NDArray[np.float32], int, object, object], None]',
-                self.kwargs['callback'],
-            )
-            channels = cast('int', self.kwargs['channels'])
-            outdata: NDArray[np.float32] = np.zeros((128, channels), dtype=np.float32)
-            callback(outdata, len(outdata), None, None)
-            captured['outdata'] = outdata
-
-    def callback_stream_factory(**kwargs: object) -> CallbackStream:
-        return CallbackStream(**kwargs)
-
-    audio_player._ensure_sounddevice()  # pyright: ignore[reportPrivateUsage]
-    monkeypatch.setattr(
-        'fleasion.widgets.preview.audio_player.sd.OutputStream',
-        callback_stream_factory,
-    )
-    player = AudioPlayerWidget('unused')
-
+    player = AudioPlayerWidget(_clip(frames=192, value=0.5))
+    player.show()
+    player.volume_slider.setValue(100)
     _play(player)
-    player.stop()
-    thread = _thread(player)
-    thread.join(timeout=1)
+    _process_until(lambda: bool(device.streams))
+    [stream] = device.streams
+    assert stream.kwargs['dtype'] == 'float32'
 
-    kwargs = cast('dict[str, object]', captured['kwargs'])
-    outdata = cast('NDArray[np.float32]', captured['outdata'])
-    assert kwargs['dtype'] == 'float32'
-    assert outdata.dtype == np.float32
-    assert np.any(outdata != 0)
+    # The last chunk is padded with silence, and the one after it ends playback
+    assert np.allclose(stream.request(128), 0.5)
+    last = stream.request(128)
+    assert np.allclose(last[:64], 0.5)
+    assert not last[64:].any()
+    assert player.is_playing
+    assert not stream.request(128).any()
+    assert not player.is_playing
+    _process_until(lambda: player.play_pause_btn.text() == '▶')
+    assert not player.timer.isActive()
+    assert player.progress_slider.value() == player.progress_slider.maximum()
+
+    # Playing again starts over
+    _play(player)
+    assert player.playback_position == 0
+    player.stop()
     player.deleteLater()
 
 
-def test_play_is_noop_when_portaudio_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_an_ended_stream_does_not_stop_the_next_one(device: FakeSoundDevice) -> None:
     _qapp()
-    monkeypatch.setattr(AudioPlayerWidget, '_load_audio', _stub_loaded_audio)
-    monkeypatch.setattr('fleasion.widgets.preview.audio_player._sounddevice_loaded', True)
-    monkeypatch.setattr('fleasion.widgets.preview.audio_player.sd', None)
-    monkeypatch.setattr(
-        'fleasion.widgets.preview.audio_player._sounddevice_import_error',
-        "OSError: cannot load library 'libportaudioarm64.dll': error 0x7e",
-    )
-    player = AudioPlayerWidget('unused')
+    player = AudioPlayerWidget(_clip())
+    _play(player)
+    first = _thread(player)
+    player.stop()
+    _play(player)
+    first.join(timeout=1)
+    _qapp().processEvents()
+
+    assert player.is_playing
+    player.stop()
+    player.deleteLater()
+
+
+def test_play_gives_up_when_portaudio_is_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
+    _qapp()
+    monkeypatch.setattr(backend, 'sounddevice', lambda: None)
+    player = AudioPlayerWidget(_clip())
+    player.show()
 
     _play(player)
+    _process_until(lambda: player.play_pause_btn.text() == '▶')
 
     assert not player.is_playing
-    assert player.playback_thread is None
     player.deleteLater()
 
 
-def test_player_starts_when_portaudio_import_fails() -> None:
-    script = textwrap.dedent('''\
-        import builtins
-        from unittest.mock import patch
+def test_a_missing_portaudio_is_only_looked_for_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    attempts: list[int] = []
 
-        import numpy as np
-        from PySide6.QtWidgets import QApplication
+    def fail() -> object:
+        attempts.append(1)
+        raise OSError('PortAudio unavailable for test')
 
-        original_import = builtins.__import__
-
-        def import_without_portaudio(name, *args, **kwargs):
-            if name == 'sounddevice':
-                raise OSError('PortAudio unavailable for test')
-            return original_import(name, *args, **kwargs)
-
-        import sys
-
-        from fleasion.widgets.preview import audio_player
-
-        # PortAudio is only initialized on first playback
-        assert 'sounddevice' not in sys.modules
-
-        app = QApplication([])
-        with (
-            patch('builtins.__import__', side_effect=import_without_portaudio),
-            patch.object(audio_player.AudioPlayerWidget, '_load_audio'),
-        ):
-            player = audio_player.AudioPlayerWidget('unused')
-            player.audio_data = np.zeros((4096, 2), dtype=np.float32)
-            player.sample_rate = 44100
-            player._play()
-
-        assert audio_player.sd is None
-        assert 'PortAudio unavailable for test' in audio_player._sounddevice_import_error
-        assert not player.is_playing
-        assert player.playback_thread is None
-        player.close()
-    ''')
-    result = subprocess.run(
-        [sys.executable, '-c', script],
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=30,
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
+    load = getattr(backend, '_load')
+    monkeypatch.setattr(backend, '_import_sounddevice', fail)
+    load.cache_clear()
+    try:
+        assert backend.sounddevice() is None
+        assert backend.sounddevice() is None
+    finally:
+        load.cache_clear()
+    assert len(attempts) == 1
 
 
-def _stub_ten_seconds(player: AudioPlayerWidget) -> None:
-    player.audio_data = np.zeros((441_000, 2), dtype=np.float32)
-    player.sample_rate = 44100
-    player.duration = 10.0
+def test_making_a_player_does_not_start_portaudio(monkeypatch: pytest.MonkeyPatch) -> None:
+    _qapp()
+    monkeypatch.delitem(sys.modules, 'sounddevice', raising=False)
+    AudioPlayerWidget(_clip()).deleteLater()
+    assert 'sounddevice' not in sys.modules
 
 
-def test_seeking_jumps_to_clicks_and_resumes_after_a_drag(monkeypatch: pytest.MonkeyPatch) -> None:
+# Decoding
+
+
+def _encoded(tmp_path: Path, name: str, channels: int = 2, rate: int = 44100) -> bytes:
+    import soundfile  # pyright: ignore[reportMissingTypeStubs]
+
+    tone = 0.5 * np.sin(np.arange(rate) * 0.06).astype(np.float32)
+    path = tmp_path / name
+    write = cast('Callable[..., None]', soundfile.write)
+    write(path, np.column_stack([tone] * channels), rate)
+    return path.read_bytes()
+
+
+@pytest.mark.parametrize('name', ['a.mp3', 'a.ogg', 'a.wav', 'a.flac'])
+@pytest.mark.parametrize('channels', [1, 2])
+def test_decoding_gives_stereo(tmp_path: Path, name: str, channels: int) -> None:
+    clip = AudioClip.decode(_encoded(tmp_path, name, channels))
+
+    assert clip.samples.dtype == np.float32
+    assert clip.samples.shape[1] == 2
+    assert clip.samples.flags.c_contiguous
+    assert clip.sample_rate == 44100
+    assert clip.duration == pytest.approx(1.0, abs=0.06)
+    assert 0.4 < np.abs(clip.samples).max() <= 1.0
+
+
+def test_surround_is_mixed_down(tmp_path: Path) -> None:
+    clip = AudioClip.decode(_encoded(tmp_path, 'a.wav', channels=6))
+    assert clip.samples.shape == (44100, 2)
+    assert np.array_equal(clip.samples[:, 0], clip.samples[:, 1])
+
+
+def test_an_mp3_without_a_clean_header_decodes(tmp_path: Path) -> None:
+    data = _encoded(tmp_path, 'a.mp3')
+    assert AudioClip.decode(b'\0' * 400 + data).duration > 0.9
+    assert AudioClip.decode(data[137:]).duration > 0.1
+
+
+def test_decoding_leaves_no_file_behind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data = _encoded(tmp_path, 'a.ogg')
+    temporary = tmp_path / 'temporary'
+    temporary.mkdir()
+    monkeypatch.setattr('tempfile.tempdir', str(temporary))
+
+    AudioClip.decode(data)
+    with pytest.raises(RuntimeError):
+        AudioClip.decode(b'not audio')
+    assert not list(temporary.iterdir())
+
+
+# Previews
+
+
+def _held_decode(monkeypatch: pytest.MonkeyPatch) -> tuple[threading.Event, list[threading.Thread]]:
+    """Hold every decode until the event is set, and list the threads decoding."""
+    release = threading.Event()
+    threads: list[threading.Thread] = []
+
+    def decode(data: bytes) -> AudioClip:
+        threads.append(threading.current_thread())
+        assert release.wait(5)
+        if data == b'bad':
+            raise RuntimeError('broken')
+        return _clip(frames=len(data) * 44100)
+
+    monkeypatch.setattr(AudioClip, 'decode', decode)
+    return release, threads
+
+
+def test_the_panel_decodes_on_a_job_and_keeps_the_last_player(
+    monkeypatch: pytest.MonkeyPatch, device: FakeSoundDevice
+) -> None:
+    from fleasion.cache.asset_content import AssetContent
+    from fleasion.cache.preview.content import PreviewAsset
+    from fleasion.widgets.preview.panel import PreviewPanel
+
+    _qapp()
+    release, threads = _held_decode(monkeypatch)
+    panel = PreviewPanel(placeholder='')
+    panel.show()
+
+    def player() -> AudioPlayerWidget | None:
+        return cast('AudioPlayerWidget | None', getattr(panel, '_audio_player'))
+
+    def show(data: bytes) -> None:
+        panel.show_asset(PreviewAsset(data, AssetContent.AUDIO))
+
+    # Nothing is decoded on the GUI thread, and a slow decode says it is loading
+    show(b'1')
+    assert player() is None
+    _process_until(panel.loading_label.isVisible)
+    assert threading.current_thread() not in threads
+    release.set()
+    _process_until(lambda: player() is not None)
+    first = player()
+    assert first is not None
+    assert first.isVisible()
+    assert not panel.loading_label.isVisible()
+
+    # The next asset stops the player, which stays on show until it is ready.
+    # An asset passed over on the way is never shown
+    _play(first)
+    release.clear()
+    show(b'22')
+    show(b'333')
+    assert player() is first
+    assert first.isVisible()
+    assert not first.is_playing
+    release.set()
+    _process_until(lambda: player() is not first)
+    second = player()
+    assert second is not None
+    assert second.clip.duration == 3
+    assert not first.isVisible()
+
+    # A sound that can't be decoded shows why
+    show(b'bad')
+    _process_until(lambda: panel.stack.currentWidget() is panel.text_view)
+    assert 'broken' in panel.text_view.toPlainText()
+    assert player() is None
+    panel.shutdown()
+    panel.deleteLater()
+
+
+def test_the_modification_dialog_decodes_on_jobs(
+    monkeypatch: pytest.MonkeyPatch, device: FakeSoundDevice
+) -> None:
+    from PySide6.QtWidgets import QLabel
+
+    from fleasion.gui.modifications_tab import ModPreviewDialog
+    from fleasion.modifications.manager import ModificationManager
+
+    _qapp()
+    release, threads = _held_decode(monkeypatch)
+
+    def load_data(_dialog: ModPreviewDialog, mode: str) -> bytes:
+        return b'1' if mode == 'mod' else b'bad'
+
+    monkeypatch.setattr(ModPreviewDialog, '_load_data', load_data)
+    dialog = ModPreviewDialog(cast('ModificationManager', None), 'sounds/a.ogg', 'A')
+    dialog.show()
+    assert not dialog.findChildren(AudioPlayerWidget)
+
+    def labels() -> list[str]:
+        return [label.text() for label in dialog.findChildren(QLabel)]
+
+    release.set()
+    _process_until(lambda: any('broken' in text for text in labels()))
+    _process_until(lambda: bool(dialog.findChildren(AudioPlayerWidget)))
+    assert len(threads) == 2
+    assert threading.current_thread() not in threads
+    [player] = dialog.findChildren(AudioPlayerWidget)
+    _process_until(player.isVisible)
+
+    # Closing the dialog stops the sound
+    _play(player)
+    dialog.close()
+    assert not player.is_playing
+    dialog.deleteLater()
+
+
+def test_a_dialog_closed_early_drops_its_decodes(monkeypatch: pytest.MonkeyPatch) -> None:
+    from fleasion.gui.modifications_tab import ModPreviewDialog
+    from fleasion.modifications.manager import ModificationManager
+
+    _qapp()
+    release, _threads = _held_decode(monkeypatch)
+
+    def load_data(_dialog: ModPreviewDialog, _mode: str) -> bytes:
+        return b'1'
+
+    monkeypatch.setattr(ModPreviewDialog, '_load_data', load_data)
+    dialog = ModPreviewDialog(cast('ModificationManager', None), 'sounds/a.ogg', 'A')
+    dialog.show()
+    dialog.reject()
+    release.set()
+    jobs = getattr(dialog, '_audio_jobs')
+    _process_until(lambda: not getattr(jobs, '_running'))
+    assert not dialog.findChildren(AudioPlayerWidget)
+    dialog.deleteLater()
+
+
+# Seeking
+
+
+def test_seeking_jumps_to_clicks_and_resumes_after_a_drag(device: FakeSoundDevice) -> None:
     from PySide6.QtCore import QPoint, Qt
     from PySide6.QtTest import QTest
 
     _qapp()
-    monkeypatch.setattr(AudioPlayerWidget, '_load_audio', _stub_ten_seconds)
-    audio_player._ensure_sounddevice()  # pyright: ignore[reportPrivateUsage]
-    monkeypatch.setattr(
-        'fleasion.widgets.preview.audio_player.sd.OutputStream',
-        _recording_stream_factory(RecordingStream()),
-    )
-    player = AudioPlayerWidget('unused')
+    player = AudioPlayerWidget(_clip(frames=441_000))
     player.show()
     slider = player.progress_slider
     try:

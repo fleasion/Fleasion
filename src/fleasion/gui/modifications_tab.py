@@ -9,7 +9,6 @@ import re
 import struct
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import zipfile
@@ -132,6 +131,7 @@ from fleasion.utils import APP_CACHE_DIR, log_buffer, open_folder
 from fleasion.utils.formats.json_types import as_json_object
 from fleasion.utils.net.http import http_get
 from fleasion.utils.paths import FFLAG_CATALOG_CACHE_FILENAME
+from fleasion.utils.qt.jobs import Jobs
 from fleasion.utils.roblox.fflag_resolution import (
     FFLAG_CATALOG_CACHE_TTL_SECONDS,
     full_prefix,
@@ -165,6 +165,7 @@ lazy from fleasion.modifications.dds_to_png import tex_to_png_bytes
 lazy from fleasion.proxy.addons.custom_fflags import normalize_custom_fflags
 lazy from fleasion.proxy.addons.original_thumbnail import fetch_original_avatar_url
 lazy from fleasion.proxy.addons.profile_picture_spoofer import clean_local_path, is_remote_image_url
+lazy from fleasion.utils.audio.clip import AudioClip
 lazy from fleasion.widgets.preview.audio_player import AudioPlayerWidget
 lazy from fleasion.widgets.preview.font_viewer import FontViewerWidget
 lazy from fleasion.widgets.preview.scene import ScenePreview
@@ -1220,6 +1221,8 @@ class ModPreviewDialog(QDialog):
         self._mod_converted_bytes: bytes | None = None
         self._mod_converted_ext: str = ''
         self._orig_unavailable: bool = False
+        self._audio_jobs = Jobs(self)
+        self._audio_players: list[AudioPlayerWidget] = []
         self.setWindowTitle(tr('ui.gui.modifications_tab.preview_value', value0=display_name))
         self.resize(500, 400)
 
@@ -1265,13 +1268,36 @@ class ModPreviewDialog(QDialog):
         viewer.show_geometry(geometry)
         return viewer
 
-    def _build_audio_preview(self, data: bytes) -> QWidget:
-        suffix = Path(self._target_path).suffix
-        with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
-            tmp.write(data)
-            tmp_path = tmp.name
+    def _load_audio_preview(self, layout: QVBoxLayout, data: bytes) -> None:
+        """Decode a sound on a job, with a loading message in the layout until it is ready."""
+        loading = QLabel(tr('ui.cache.cache_viewer.loading'))
+        loading.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(loading)
 
-        return AudioPlayerWidget(tmp_path)
+        def show(widget: QWidget) -> None:
+            layout.replaceWidget(loading, widget)
+            loading.hide()
+            loading.deleteLater()
+
+        def show_player(clip: AudioClip) -> None:
+            player = AudioPlayerWidget(clip)
+            self._audio_players.append(player)
+            show(player)
+
+        def show_error(error: str) -> None:
+            show(QLabel(tr('ui.gui.modifications_tab.audio_preview_error_value', value0=error)))
+
+        self._audio_jobs.run(lambda: AudioClip.decode(data), show_player, show_error)
+
+    @override
+    def done(self, arg__1: int) -> None:
+        """Stop any sound, loading or playing, and let go of its samples as the dialog closes."""
+        self._audio_jobs.advance()
+        for player in self._audio_players:
+            player.stop()
+            player.deleteLater()
+        self._audio_players.clear()
+        super().done(arg__1)
 
     def _build_font_preview(self, data: bytes) -> QWidget:
         decoded = data.decode('utf-8', errors='replace')
@@ -1376,12 +1402,7 @@ class ModPreviewDialog(QDialog):
 
         # Audio
         elif lower.endswith(('.mp3', '.ogg', '.wav')):
-            try:
-                layout.addWidget(self._build_audio_preview(data))
-            except (ImportError, OSError, RuntimeError, TypeError, ValueError) as exc:
-                layout.addWidget(
-                    QLabel(tr('ui.gui.modifications_tab.audio_preview_error_value', value0=exc))
-                )
+            self._load_audio_preview(layout, data)
 
         # Fonts
         elif lower.endswith(('.ttf', '.otf', '.ttc')):

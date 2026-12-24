@@ -1085,7 +1085,6 @@ VIETNAMESE: dict[str, str] = {
     'ui.app.windows_firewall_now_allows_fleasion_on_private': 'Tường lửa Windows hiện cho phép Fleasion trên mạng Riêng tư và Công cộng.\n\nHãy thử thao tác lại trên Roblox.',
     'ui.app.your_system_hosts_file_is_abnormally_large': 'Tệp hosts hệ thống của bạn lớn bất thường ({value0:.1f} MiB).',
     'ui.cache.asset_type_filter.clear_filters': 'Xóa bộ lọc',
-    'ui.cache.audio_player.00_00_000_value': '00:00.000 / {value0}',
     'ui.cache.audio_player.play_pause': 'Phát/Tạm dừng',
     'ui.cache.audio_player.replay': 'Phát lại',
     'ui.cache.audio_player.text': '▶',

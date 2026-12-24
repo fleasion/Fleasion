@@ -32,7 +32,6 @@ lazy from libfleasion.asset import AssetKind, classify
 from fleasion.cache.asset_content import AssetContent
 from fleasion.cache.preview.content import (
     PreviewAsset,
-    audio_file,
     content_error,
     hex_dump,
     parse_json,
@@ -46,6 +45,7 @@ from fleasion.widgets.preview.texture_pack import TexturePackPage
 from fleasion.widgets.scene.settings import SceneSettings
 from fleasion.widgets.spacing import GAP
 from fleasion.widgets.text import style_text
+lazy from fleasion.utils.audio.clip import AudioClip
 lazy from fleasion.widgets.preview.audio_player import AudioPlayerWidget
 lazy from fleasion.widgets.preview.font_viewer import FontViewerWidget
 lazy from fleasion.widgets.preview.json_tree import JsonTreeWidget
@@ -270,6 +270,7 @@ class PreviewPanel(QWidget):
     def shutdown(self) -> None:
         """Stop playback and wait for running jobs, before the panel goes away."""
         self._begin()
+        self._remove_audio()
         self._jobs.wait()
         self.texture_pack.wait()
         if self._scene is not None:
@@ -304,13 +305,14 @@ class PreviewPanel(QWidget):
     # Pages
 
     def _begin(self) -> None:
-        """Drop the jobs and playback of whatever was on show before."""
+        """Drop the jobs and stop the playback of whatever was on show before."""
         self._jobs.advance()
         self.texture_pack.cancel()
         self._finish_loading()
         if self._scene is not None:
             self._scene.stop()
-        self._remove_audio()
+        if self._audio_player is not None:
+            self._audio_player.stop()
 
     def _finish_loading(self) -> None:
         self._loading_timer.stop()
@@ -370,6 +372,7 @@ class PreviewPanel(QWidget):
             return
         messages: dict[AssetContent | None, Callable[[], str]] = {
             AssetContent.IMAGE: lambda: tr('cache.preview.image_error', error=error),
+            AssetContent.AUDIO: lambda: tr('cache.preview.audio_error', error=error),
             AssetContent.MESH: lambda: tr('cache.preview.mesh_error', error=error),
             AssetContent.SOLID_MODEL: lambda: tr('cache.preview.solidmodel_error', error=error),
         }
@@ -386,7 +389,7 @@ class PreviewPanel(QWidget):
         elif content is AssetContent.ANIMATION:
             self._load(lambda: animation.Playback.read(asset.data), self._show_playback, scene=True)
         elif content is AssetContent.AUDIO:
-            self._show_audio(asset)
+            self._load(lambda: AudioClip.decode(asset.data), self._show_audio)
         elif content is AssetContent.FONT:
             self._show_font(asset)
         elif content is AssetContent.TEXTURE_PACK:
@@ -440,12 +443,13 @@ class PreviewPanel(QWidget):
         else:
             self._show_geometry(result)
 
-    def _show_audio(self, asset: PreviewAsset) -> None:
-        path = audio_file(asset, self)
-        self._show_page(self._audio_page)
-        player = AudioPlayerWidget(str(path), self, self._settings)
+    def _show_audio(self, clip: AudioClip) -> None:
+        # The player of the last asset stays until this one takes its place
+        self._remove_audio()
+        player = AudioPlayerWidget(clip, self, self._settings)
         self._audio_holder.addWidget(player)
         self._audio_player = player
+        self._show_page(self._audio_page)
 
         # Space plays and pauses while the player is on show
         app = QApplication.instance()
@@ -463,6 +467,8 @@ class PreviewPanel(QWidget):
         self._audio_player = None
         if player is not None:
             player.stop()
+            self._audio_holder.removeWidget(player)
+            player.hide()
             player.deleteLater()
 
     def _show_font(self, asset: PreviewAsset) -> None:

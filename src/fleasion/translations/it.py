@@ -1085,7 +1085,6 @@ ITALIAN: dict[str, str] = {
     'ui.app.windows_firewall_now_allows_fleasion_on_private': 'Windows Firewall ora consente a Fleasion di comunicare sulle reti private e pubbliche.\n\nRiprova l’operazione Roblox.',
     'ui.app.your_system_hosts_file_is_abnormally_large': 'Il file hosts di sistema è insolitamente grande ({value0:.1f} MiB).',
     'ui.cache.asset_type_filter.clear_filters': 'Cancella filtri',
-    'ui.cache.audio_player.00_00_000_value': '00:00.000 / {value0}',
     'ui.cache.audio_player.play_pause': 'Riproduci/Pausa',
     'ui.cache.audio_player.replay': 'Ripeti',
     'ui.cache.audio_player.text': '▶',
