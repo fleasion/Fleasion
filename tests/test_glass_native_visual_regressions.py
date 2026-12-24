@@ -23,8 +23,9 @@ from PySide6.QtWidgets import (
 )
 
 from fleasion.config import app_config as app_config_module
-from fleasion.gui import glass, dashboard
+from fleasion.gui import dashboard, glass
 from fleasion.gui.theme import ThemeManager
+from fleasion.widgets.tab_footer import TabFooter
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -275,7 +276,7 @@ def test_x11_existing_combo_mask_survives_glass_roundtrip(app: QApplication) -> 
         app.processEvents()
 
 
-def test_footer_keybind_help_is_flat_in_all_themes(
+def test_footer_keybind_help_matches_the_other_buttons_in_all_themes(
     app: QApplication, config: app_config_module.AppConfig
 ) -> None:
     window = dashboard.DashboardWindow(config)
@@ -285,12 +286,16 @@ def test_footer_keybind_help_is_flat_in_all_themes(
             for button in window.findChildren(QPushButton)
             if button.toolTip() == dashboard.tr('ui.gui.replacer_config.view_keybinds')
         )
-        assert button.isFlat()
-        assert button.width() <= 24
-        ThemeManager.apply_theme('Glass')
-        assert button.isFlat()
-        ThemeManager.apply_theme('System')
-        assert button.isFlat()
+        footer = button.parentWidget()
+        assert isinstance(footer, TabFooter)
+        last = footer.content_layout.itemAt(footer.content_layout.count() - 1)
+        assert last is not None
+        assert last.widget() is button
+
+        for theme in ('Dark', 'Glass', 'System'):
+            ThemeManager.apply_theme(theme)
+            assert not button.isFlat()
+            assert button.width() == 28
     finally:
         ThemeManager.apply_theme('Light')
         window.close()
@@ -312,14 +317,13 @@ def test_misc_and_proxy_help_buttons_are_flat_and_small(
                 break
             QTest.qWait(10)
         tooltips = {
-            dashboard.tr('ui.gui.replacer_config.view_keybinds'),
             dashboard.tr('ui.gui.rando_stuff_tab.what_is_a_reserved_server'),
             dashboard.tr('ui.gui.proxy_tab.about_this_tab'),
         }
         buttons = [
             btn for btn in window.findChildren(QPushButton) if btn.toolTip() in tooltips
         ]
-        assert len(buttons) == 3
+        assert len(buttons) == 2
         for theme in ('Dark', 'Glass', 'System'):
             ThemeManager.apply_theme(theme)
             app.processEvents()
