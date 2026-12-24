@@ -176,6 +176,9 @@ class CacheManager:
         # Cache scraper for asset downloads (optional, set by ProxyMaster)
         self._cache_scraper: _CacheScraper | None = None
 
+        self.revision = 0
+        """Goes up each time an asset is stored, changed or deleted, to tell when to list them again."""
+
         # Debounced index writes: reduce disk I/O by batching writes
         # Instead of writing on every store_asset(), we schedule a write 500ms in the future
         # If another write comes in before 500ms, we cancel the pending one and reschedule
@@ -238,11 +241,12 @@ class CacheManager:
             log_buffer.log('Scraper', f'Failed to save cache index: {e}')
 
     def _schedule_index_commit(self) -> None:
-        """Schedule index write with debouncing (500ms delay).
+        """Count a change to the index, and schedule its write with debouncing (500ms delay).
 
         If _index_dirty is already True and a timer is pending, cancel it and reschedule.
         This reduces disk writes from 1000+ per scraping to ~20 when caching thousands of assets.
         """
+        self.revision += 1
         if self._index_commit_timer is not None:
             self._index_commit_timer.cancel()
 
@@ -505,6 +509,7 @@ class CacheManager:
             shutil.rmtree(self.cache_dir)
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self.index = {'assets': {}, 'version': '1.0'}
+        self.revision += 1
         self.save_index()
 
     def clear_memory_cache(self) -> int:
@@ -1025,6 +1030,7 @@ class CacheManager:
             asset_key = f'{asset_type}_{asset_id}'
             if asset_key in self.index['assets']:
                 del self.index['assets'][asset_key]
+                self.revision += 1
                 self._save_index()
 
     def delete_asset(self, asset_id: str, asset_type: int) -> bool:
@@ -1059,6 +1065,7 @@ class CacheManager:
         with self._lock:
             for asset_id, asset_type in assets:
                 self.index['assets'].pop(f'{asset_type}_{asset_id}', None)
+                self.revision += 1
             if deleted_count > 0:
                 self._save_index()
 

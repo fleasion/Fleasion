@@ -147,7 +147,7 @@ class CacheViewerTab(QWidget):
         self._page_content_layout: QVBoxLayout | None = None
 
         # The first listing fills the table a little at a time
-        self._listed_count: int | None = None
+        self._listed_revision: int | None = None
         self.initial_population_ready = False
         self._table_population = GuiWork(self)
         self._table_population.finished.connect(self._finish_initial_population)
@@ -500,37 +500,35 @@ class CacheViewerTab(QWidget):
     # Listing assets
 
     def _check_for_updates(self) -> None:
-        """Update the stats, and list the assets again if the cache holds more or fewer of them.
+        """Update the stats, and list the assets again if any were stored, changed or deleted.
 
         Rows wait while the tab is hidden, as nobody sees them, but new assets
         still get their names resolved.
         """
-        total_assets = self._update_stats()
+        self._update_stats()
 
         # The first listing is queued or under way
-        if self._listed_count is None or self._table_population.running:
+        if self._listed_revision is None or self._table_population.running:
             return
 
         # One that failed is tried again, as the tab stays disabled until it succeeds
         if self.initial_population_ready:
-            if total_assets == self._listed_count:
+            if self.cache_manager.revision == self._listed_revision:
                 return
             if not self.isVisible():
                 self._listed_assets()
                 return
         self._refresh_assets()
 
-    def _update_stats(self) -> int:
-        """Show how much the cache holds, and return its asset count."""
+    def _update_stats(self) -> None:
+        """Show how much the cache holds."""
         stats = self.cache_manager.get_cache_stats()
-        total_assets = stats['total_assets']
         self.stats_total_label.setText(
-            tr('ui.cache.cache_viewer.total_value_assets', value0=total_assets)
+            tr('ui.cache.cache_viewer.total_value_assets', value0=stats['total_assets'])
         )
         self.stats_size_label.setText(
             tr('ui.cache.cache_viewer.size_value', value0=format_size(stats['total_size']))
         )
-        return total_assets
 
     def _listed_assets(self) -> list[AssetRecord]:
         """The assets the filters and blacklist leave, newest first.
@@ -550,9 +548,10 @@ class CacheViewerTab(QWidget):
         if self._shutting_down:
             return
 
-        # Counted first, so assets stored from here on are noticed at the next check
-        first = self._listed_count is None
-        self._listed_count = self._update_stats()
+        # Noted first, so assets stored from here on are noticed at the next check
+        first = self._listed_revision is None
+        self._listed_revision = self.cache_manager.revision
+        self._update_stats()
         assets = self._listed_assets()
 
         # A search still running is for an older listing

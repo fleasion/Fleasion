@@ -74,9 +74,11 @@ class Scraper:
 
     def store(self, entry: AssetEntry) -> None:
         self.cache.index['assets'][f'{entry["type"]}_{entry["id"]}'] = entry
+        self.cache.revision += 1
 
     def forget(self, number: int) -> None:
         del self.cache.index['assets'][f'{int(AssetType.Audio)}_{number}']
+        self.cache.revision += 1
 
     def check(self) -> None:
         """What the tab's timer does every few seconds."""
@@ -198,6 +200,32 @@ def test_removed_and_replaced_assets_change_their_rows(make: Callable[[int], Scr
     scraper.store(_entry(5))
     scraper.check()
     assert scraper.table.currentRow() == scraper.row('5')
+
+
+def test_an_asset_stored_again_moves_up_without_a_new_one(
+    make: Callable[[int], Scraper],
+) -> None:
+    scraper = make(0)
+    data = b'OggS' + bytes(20)
+    for number in range(4):
+        scraper.cache.store_asset(str(number), 3, data)
+    scraper.check()
+    assert scraper.ids() == ['3', '2', '1', '0']
+
+    # As when a game is rejoined after a restart, here with new content too
+    scraper.cache.store_asset('1', 3, data + bytes(1000))
+    scraper.check()
+    assert scraper.ids() == ['1', '3', '2', '0']
+    assert _texts(scraper, Column.SIZE)['1'] == '1.0 KB'
+
+    # Saving resolved names changes no asset, so nothing is listed again
+    revision = scraper.cache.revision
+    scraper.cache.save_index()
+    assert scraper.cache.revision == revision
+    scraper.cache.delete_assets_batch([('3', 3)])
+    scraper.cache.delete_asset('2', 3)
+    scraper.check()
+    assert scraper.ids() == ['1', '0']
 
 
 def test_a_change_of_most_rows_keeps_the_selection(
@@ -473,6 +501,7 @@ def test_a_tab_shown_at_once_still_fills_in_steps(
 
         # An asset stored meanwhile is noticed at the next check
         cache.index['assets']['3_2000'] = _entry(2000)
+        cache.revision += 1
         check()
         assert population.running
         while not tab.initial_population_ready:
