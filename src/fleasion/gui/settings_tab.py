@@ -262,7 +262,7 @@ class SettingsTab(QWidget):
         PageMargins(row, _app_row_margins)
 
         version = QLabel(
-            tr('ui.tray.value_v_value', value0=APP_METADATA.name, value1=APP_METADATA.version)
+            tr('ui.tray.value_v_value', value0=APP_METADATA.name, value1=APP_METADATA.version_label)
         )
         style_text(version, bold=True)
         row.addWidget(version)
