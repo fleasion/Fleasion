@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
+import textwrap
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import cast
 
@@ -14,10 +16,13 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 import numpy as np
 from numpy.typing import NDArray
+from PySide6.QtCore import QEvent, Qt
+from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QApplication
 
 from fleasion.utils.audio import backend
 from fleasion.utils.audio.clip import AudioClip
+from fleasion.widgets.preview import audio_player
 from fleasion.widgets.preview.audio_player import AudioPlayerWidget
 
 _app: QApplication | None = None
@@ -86,10 +91,22 @@ class FakeSoundDevice:
     def __init__(self) -> None:
         self.streams: list[RecordingStream] = []
 
+    def open_count(self) -> int:
+        return sum(not stream.close_calls for stream in self.streams)
+
     def OutputStream(self, **kwargs: object) -> RecordingStream:
         stream = RecordingStream(**kwargs)
         self.streams.append(stream)
         return stream
+
+
+@pytest.fixture(autouse=True)
+def _stop_players() -> Iterator[None]:
+    """Stop what a failed test left playing, as Python waits for playback before it exits."""
+    yield
+    for widget in _qapp().allWidgets():
+        if isinstance(widget, AudioPlayerWidget):
+            widget.stop()
 
 
 @pytest.fixture
@@ -158,7 +175,106 @@ def test_an_ended_stream_does_not_stop_the_next_one(device: FakeSoundDevice) -> 
     _qapp().processEvents()
 
     assert player.is_playing
+    _process_until(lambda: device.open_count() == 1)
     player.stop()
+    _process_until(lambda: not device.open_count())
+    player.deleteLater()
+
+
+def test_playing_again_during_a_drag_opens_no_second_stream(device: FakeSoundDevice) -> None:
+    _qapp()
+    player = AudioPlayerWidget(_clip(frames=441_000))
+    _play(player)
+    _process_until(lambda: device.open_count() == 1)
+
+    # During a drag, Space decides whether letting go plays on
+    for presses, plays in ((1, False), (1, True), (2, True)):
+        player.progress_slider.sliderPressed.emit()
+        for _ in range(presses):
+            player.toggle_play_pause()
+            assert not player.is_playing
+        player.progress_slider.sliderReleased.emit()
+        assert player.is_playing is plays
+        _process_until(lambda: device.open_count() == int(player.is_playing))
+    player.stop()
+    _process_until(lambda: not device.open_count())
+    player.deleteLater()
+
+
+def test_a_stream_that_does_not_start_is_closed(
+    device: FakeSoundDevice, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(_stream: RecordingStream) -> None:
+        raise RuntimeError('no device')
+
+    _qapp()
+    monkeypatch.setattr(RecordingStream, 'start', fail)
+    player = AudioPlayerWidget(_clip())
+    _play(player)
+    _thread(player).join(timeout=5)
+    assert not player.is_playing
+    assert device.open_count() == 0
+    player.deleteLater()
+
+
+def test_stopping_while_portaudio_starts_opens_no_stream(
+    device: FakeSoundDevice, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _qapp()
+    started = threading.Event()
+
+    def slow_start() -> FakeSoundDevice:
+        assert started.wait(5)
+        return device
+
+    monkeypatch.setattr(backend, 'sounddevice', slow_start)
+    player = AudioPlayerWidget(_clip())
+    _play(player)
+    player.stop()
+    started.set()
+    _thread(player).join(timeout=5)
+    assert not device.streams
+    player.deleteLater()
+
+
+def test_playbacks_take_turns_and_stopped_ones_never_open(
+    device: FakeSoundDevice, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _qapp()
+    busy: list[int] = []
+    overlaps: list[int] = []
+
+    def slow(_stream: RecordingStream) -> None:
+        busy.append(1)
+        overlaps.append(len(busy))
+        time.sleep(0.05)
+        busy.pop()
+
+    monkeypatch.setattr(RecordingStream, 'start', slow)
+    monkeypatch.setattr(RecordingStream, 'stop', slow)
+    player = AudioPlayerWidget(_clip())
+    for _ in range(10):
+        _play(player)
+        player.stop()
+    _play(player)
+    _process_until(lambda: device.open_count() == 1 and not busy)
+    assert set(overlaps) == {1}
+    assert len(device.streams) < 5
+    player.stop()
+    _process_until(lambda: not device.open_count())
+    player.deleteLater()
+
+
+def test_the_volume_is_remembered() -> None:
+    class Settings:
+        audio_volume = 40
+
+    _qapp()
+    settings = Settings()
+    player = AudioPlayerWidget(_clip(), settings=settings)
+    assert player.volume_slider.value() == 40
+    player.volume_slider.setValue(55)
+    assert settings.audio_volume == 55
     player.deleteLater()
 
 
@@ -168,19 +284,31 @@ def test_play_gives_up_when_portaudio_is_unavailable(monkeypatch: pytest.MonkeyP
     player = AudioPlayerWidget(_clip())
     player.show()
 
+    logged: list[str] = []
+
+    def log(_category: str, message: str) -> None:
+        logged.append(message)
+
+    monkeypatch.setattr(audio_player.log_buffer, 'log', log)
     _play(player)
-    _process_until(lambda: player.play_pause_btn.text() == '▶')
+    _process_until(lambda: not player.timer.isActive())
 
     assert not player.is_playing
+    assert player.play_pause_btn.text() == '▶'
+    assert len(logged) == 1
     player.deleteLater()
 
 
 def test_a_missing_portaudio_is_only_looked_for_once(monkeypatch: pytest.MonkeyPatch) -> None:
     attempts: list[int] = []
 
+    # A PortAudio that is found but fails to start raises a class of its own
+    class PortAudioError(Exception):
+        pass
+
     def fail() -> object:
         attempts.append(1)
-        raise OSError('PortAudio unavailable for test')
+        raise PortAudioError('No host API')
 
     load = getattr(backend, '_load')
     monkeypatch.setattr(backend, '_import_sounddevice', fail)
@@ -310,12 +438,20 @@ def test_the_panel_decodes_on_a_job_and_keeps_the_last_player(
     assert player() is first
     assert first.isVisible()
     assert not first.is_playing
+
+    # Nor does Space bring it back meanwhile
+    space = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Space, Qt.KeyboardModifier.NoModifier)
+    QApplication.sendEvent(panel, space)
+    assert not first.is_playing
     release.set()
     _process_until(lambda: player() is not first)
     second = player()
     assert second is not None
     assert second.clip.duration == 3
     assert not first.isVisible()
+    _process_until(second.isVisible)
+    QApplication.sendEvent(panel, space)
+    assert second.is_playing
 
     # A sound that can't be decoded shows why
     show(b'bad')
@@ -388,7 +524,7 @@ def test_a_dialog_closed_early_drops_its_decodes(monkeypatch: pytest.MonkeyPatch
 
 
 def test_seeking_jumps_to_clicks_and_resumes_after_a_drag(device: FakeSoundDevice) -> None:
-    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtCore import QPoint
     from PySide6.QtTest import QTest
 
     _qapp()
@@ -435,3 +571,53 @@ def test_seeking_jumps_to_clicks_and_resumes_after_a_drag(device: FakeSoundDevic
     finally:
         player.stop()
         player.deleteLater()
+
+
+def test_quitting_waits_for_playback_and_jobs(tmp_path: Path) -> None:
+    script = textwrap.dedent('''\
+        import sys, time
+        import numpy as np
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QApplication
+        from fleasion.utils.audio import backend
+        from fleasion.utils.audio.clip import AudioClip
+        from fleasion.utils.qt.jobs import Jobs
+        from fleasion.widgets.preview.audio_player import AudioPlayerWidget
+
+        class Stream:
+            def __init__(self, **kwargs): pass
+            def start(self): pass
+            def stop(self): time.sleep(0.2)
+            def close(self): print('stream closed', flush=True)
+
+        class SoundDevice:
+            PortAudioError = RuntimeError
+            OutputStream = Stream
+
+        def work():
+            time.sleep(0.4)
+            print('job done', flush=True)
+
+        app = QApplication([])
+        backend.sounddevice = lambda: SoundDevice
+        player = AudioPlayerWidget(AudioClip(np.zeros((44100, 2), dtype=np.float32), 44100))
+        player.toggle_play_pause()
+
+        # The widget that started this job is gone before it ends
+        jobs = Jobs()
+        jobs.run(work, lambda _result: None, lambda _error: None)
+        jobs.advance()
+        del jobs
+        QTimer.singleShot(100, app.quit)
+        sys.exit(app.exec())
+    ''')
+    result = subprocess.run(
+        [sys.executable, '-c', script],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+        env={**os.environ, 'XDG_CONFIG_HOME': str(tmp_path)},
+    )
+    assert result.returncode == 0, result.stderr
+    assert sorted(result.stdout.splitlines()) == ['job done', 'stream closed']

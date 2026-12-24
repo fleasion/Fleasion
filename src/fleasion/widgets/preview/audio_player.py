@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Final, Protocol, override
 
 from PySide6.QtCore import QSignalBlocker, Qt, QTimer
 from PySide6.QtWidgets import (
+    QApplication,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -28,6 +29,9 @@ if TYPE_CHECKING:
 
 _REFRESH_MS: Final = 33
 """How often the playing position is shown, in milliseconds."""
+
+_stream_lock = threading.Lock()
+"""Held while a stream opens or closes, as PortAudio can't do either on two threads at once."""
 
 _BLOCK_FRAMES: Final = 2048
 """How many frames PortAudio asks for at a time."""
@@ -62,6 +66,9 @@ class AudioPlayerWidget(QWidget):
     opens and closes the PortAudio stream, as both can block for a while, and
     PortAudio calls back on a thread of its own for the samples. Neither thread
     touches Qt: the timer notices when playback ends.
+
+    Python waits for playback threads before it exits, so PortAudio is never
+    shut down while one is still using it.
     """
 
     def __init__(
@@ -102,6 +109,10 @@ class AudioPlayerWidget(QWidget):
         self.timer = QTimer(self)
         self.timer.setInterval(_REFRESH_MS)
         self.timer.timeout.connect(self._show_playing)
+
+        app = QApplication.instance()
+        if app is not None:
+            app.aboutToQuit.connect(self.stop)
 
     def _setup_ui(self, volume: int) -> None:
         # Volume
@@ -177,8 +188,10 @@ class AudioPlayerWidget(QWidget):
         return self._stop_event is not None and not self._stop_event.is_set()
 
     def toggle_play_pause(self) -> None:
-        """Pause if playing, or else play."""
-        if self.is_playing:
+        """Pause if playing, or else play; during a drag, once the handle is let go."""
+        if self._is_scrubbing:
+            self._resume_after_scrub = not self._resume_after_scrub
+        elif self.is_playing:
             self.stop()
         else:
             self._play()
@@ -192,6 +205,7 @@ class AudioPlayerWidget(QWidget):
 
     def _play(self) -> None:
         """Play from the position, or from the start once at the end."""
+        self.stop()
         with self._position_lock:
             if self.playback_position >= len(self.clip.samples):
                 self.playback_position = 0
@@ -199,7 +213,7 @@ class AudioPlayerWidget(QWidget):
         stop_event = threading.Event()
         self._stop_event = stop_event
         self.playback_thread = threading.Thread(
-            target=self._run_playback, args=(stop_event,), daemon=True, name='fleasion-audio'
+            target=self._run_playback, args=(stop_event,), name='fleasion-audio'
         )
         self.playback_thread.start()
         self._show_playing()
@@ -237,27 +251,37 @@ class AudioPlayerWidget(QWidget):
                 log_buffer.log('Audio', f'Audio callback status: {status}')
             self._fill(outdata, frames, stop_event)
 
-        # Stopping the stream plays what it has buffered, so the end is not cut off
-        stream: backend.OutputStream | None = None
         try:
-            stream = sounddevice.OutputStream(
-                samplerate=self.clip.sample_rate,
-                channels=2,
-                dtype='float32',
-                callback=callback,
-                blocksize=_BLOCK_FRAMES,
-            )
-            stream.start()
+            with _stream_lock:
+                # Playback may have been stopped while PortAudio started or was busy
+                if stop_event.is_set():
+                    return
+                stream = sounddevice.OutputStream(
+                    samplerate=self.clip.sample_rate,
+                    channels=2,
+                    dtype='float32',
+                    callback=callback,
+                    blocksize=_BLOCK_FRAMES,
+                )
+        except stream_errors as exc:
+            log_buffer.log('Audio', f'Error opening audio stream: {exc}')
+            return
+
+        # Stopping the stream plays what it has buffered, so the end is not cut off
+        try:
+            with _stream_lock:
+                stream.start()
             stop_event.wait()
-            stream.stop()
+            with _stream_lock:
+                stream.stop()
         except stream_errors as exc:
             log_buffer.log('Audio', f'Playback error: {exc}')
 
-        if stream is not None:
-            try:
+        try:
+            with _stream_lock:
                 stream.close()
-            except stream_errors as exc:
-                log_buffer.log('Audio', f'Error closing audio stream: {exc}')
+        except stream_errors as exc:
+            log_buffer.log('Audio', f'Error closing audio stream: {exc}')
 
     def _fill(self, outdata: Samples, frames: int, stop_event: threading.Event) -> None:
         """Give PortAudio the next frames, then silence and a stop once there are none."""

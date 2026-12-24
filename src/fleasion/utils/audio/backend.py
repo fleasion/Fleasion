@@ -7,7 +7,7 @@ import sys
 import threading
 from functools import cache
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Final, Protocol
 
 from fleasion.utils import log_buffer
 
@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 
     from fleasion.utils.audio.clip import Samples
 
-_LINUX_LIBRARY_SEARCH_DIRS = (
+_LINUX_LIBRARY_SEARCH_DIRS: Final = (
     '/lib64',
     '/usr/lib64',
     '/lib/x86_64-linux-gnu',
@@ -85,9 +85,11 @@ def sounddevice() -> SoundDevice | None:
 @cache
 def _load() -> SoundDevice | None:
     """Import sounddevice, and log which PortAudio it found."""
+    # PortAudio starts as it is imported, and raises an error class of
+    # sounddevice's own, which can't be named when the import fails
     try:
         module = _import_sounddevice()
-    except OSError as exc:
+    except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception]
         log_buffer.log(
             'Audio', f'PortAudio unavailable, playback disabled: {type(exc).__name__}: {exc}'
         )

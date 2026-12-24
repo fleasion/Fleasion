@@ -1050,6 +1050,9 @@ class ModRowWidget(QWidget):
         )
         dlg.exec()
 
+        # It holds a decoded copy of any sound it showed
+        dlg.deleteLater()
+
     # External helpers
 
     @property
@@ -1291,12 +1294,10 @@ class ModPreviewDialog(QDialog):
 
     @override
     def done(self, arg__1: int) -> None:
-        """Stop any sound, loading or playing, and let go of its samples as the dialog closes."""
+        """Stop any sound, loading or playing, as the dialog closes."""
         self._audio_jobs.advance()
         for player in self._audio_players:
             player.stop()
-            player.deleteLater()
-        self._audio_players.clear()
         super().done(arg__1)
 
     def _build_font_preview(self, data: bytes) -> QWidget:

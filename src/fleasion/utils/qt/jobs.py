@@ -4,12 +4,16 @@ A widget never waits for a job it no longer needs. Each job belongs to a
 generation, and a result from an older generation is dropped, so a preview
 switches assets instantly even while a large decode finishes. Jobs over a
 limit wait for a free thread, and never start once they are outdated.
+
+Quitting waits for every job still running, even one whose widget is gone,
+as Qt aborts the process when a running thread is destroyed.
 """
 
 from __future__ import annotations
 
+import atexit
 from collections import deque
-from typing import TYPE_CHECKING, cast, override
+from typing import TYPE_CHECKING, Final, cast, override
 
 from PySide6.QtCore import QObject, QThread, Signal
 
@@ -18,9 +22,11 @@ from fleasion.utils import log_buffer
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-# Errors a decoder or fetch can raise for bad data or a failed download.
-# libfleasion's errors are ValueErrors, and requests' are OSErrors
-JOB_ERRORS = (EOFError, ImportError, OSError, RuntimeError, TypeError, ValueError)
+JOB_ERRORS: Final = (EOFError, ImportError, OSError, RuntimeError, TypeError, ValueError)
+"""What a decoder or fetch can raise for bad data or a failed download.
+
+libfleasion's errors are ValueErrors, and requests' are OSErrors.
+"""
 
 
 class _Job(QThread):
@@ -38,14 +44,24 @@ class _Job(QThread):
         try:
             result = self._work()
         except JOB_ERRORS as exc:
-            log_buffer.log('Preview', f'Preview job failed: {exc}')
+            log_buffer.log('Jobs', f'Background job failed: {exc}')
             self.failed.emit(str(exc))
             return
         self.succeeded.emit(result)
 
 
+_unfinished: set[_Job] = set()
+"""Every job running for any widget."""
+
+
+@atexit.register
+def _wait_for_unfinished() -> None:
+    for job in list(_unfinished):
+        job.wait()
+
+
 class Jobs(QObject):
-    """The jobs of one preview, each tied to the generation that started it."""
+    """The jobs of one widget, each tied to the generation that started it."""
 
     def __init__(self, parent: QObject | None = None, *, limit: int | None = None) -> None:
         super().__init__(parent)
@@ -91,6 +107,7 @@ class Jobs(QObject):
 
         def on_finished() -> None:
             self._running.discard(job)
+            _unfinished.discard(job)
             job.deleteLater()
             self._start_waiting()
 
@@ -105,6 +122,7 @@ class Jobs(QObject):
         while self._waiting and (self._limit is None or len(self._running) < self._limit):
             job = self._waiting.popleft()
             self._running.add(job)
+            _unfinished.add(job)
             job.start()
 
     def wait(self) -> None:

@@ -619,14 +619,18 @@ def run_application() -> None:
     run_in_thread(mod_manager.reapply_all)()
 
     # Shutdown guards
-    # Graceful Windows shutdown / log-off: Qt fires commitDataRequest before
-    # the session ends, giving us a chance to clean up the hosts file
-    def _on_commit_data(_session: QSessionManager) -> None:
+    def _restore_system() -> None:
+        """Undo what Fleasion changed outside its own files, which is safe to do again."""
         with contextlib.suppress(NameError, AttributeError):
             env_lifecycle.cancel()
         mod_manager.clear_managed_file_read_only()
         proxy_master.stop()
         mod_manager.restore_all()
+
+    # Graceful Windows shutdown / log-off: Qt fires commitDataRequest before
+    # the session ends, giving us a chance to clean up the hosts file
+    def _on_commit_data(_session: QSessionManager) -> None:
+        _restore_system()
 
     app.commitDataRequest.connect(_on_commit_data)
 
@@ -998,6 +1002,11 @@ def run_application() -> None:
     # Check optional Rosemary updates once on normal macOS startup, never at Roblox launch
     if sys.platform == 'darwin' and not suppress_dashboard:
         start_rosemary_update_check(app)
+
+    # Python waits for worker threads before it runs the atexit handlers, which a
+    # slow download or a blocked audio device would hold up. Connected last, so
+    # everything that uses the proxy or the modifications has stopped by then
+    app.aboutToQuit.connect(_restore_system)
 
     # Run application
     sys.exit(app.exec())

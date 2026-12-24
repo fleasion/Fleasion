@@ -26,7 +26,10 @@ class AudioClip:
 
     @classmethod
     def decode(cls, data: bytes) -> Self:
-        """Decode an MP3, OGG, WAV or FLAC file, raising RuntimeError when it can't be read.
+        """Decode an MP3, OGG, WAV or FLAC file.
+
+        Raises RuntimeError when it isn't one, or OSError when it can't be
+        written to a temporary file for libsndfile.
 
         This takes most of a second for a long song, so call it off the GUI thread.
         """

@@ -314,6 +314,11 @@ class PreviewPanel(QWidget):
         if self._audio_player is not None:
             self._audio_player.stop()
 
+    @property
+    def _is_loading(self) -> bool:
+        """Whether a job runs whose result will replace the page on show."""
+        return self._loading_timer.isActive() or self.loading_label.isVisible()
+
     def _finish_loading(self) -> None:
         self._loading_timer.stop()
         self.loading_label.hide()
@@ -530,7 +535,9 @@ class PreviewPanel(QWidget):
             and cast('QKeyEvent', event).key() == Qt.Key.Key_Space
             and not isinstance(QApplication.focusWidget(), QLineEdit | QTextEdit | QPlainTextEdit)
         ):
-            player.toggle_play_pause()
+            # The last sound's player is still on show while the next one loads
+            if not self._is_loading:
+                player.toggle_play_pause()
             return True
         return super().eventFilter(watched, event)
 
