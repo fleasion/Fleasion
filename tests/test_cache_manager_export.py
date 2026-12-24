@@ -86,7 +86,8 @@ class _Config:
 def test_copy_converted_uses_the_export_family(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(cache_manager_module, 'CONFIG_DIR', tmp_path)
+    monkeypatch.setattr(cache_manager_module, 'SCRAPER_CACHE_DIR', tmp_path / 'ScraperCache')
+    monkeypatch.setattr(cache_manager_module, 'EXPORTS_DIR', tmp_path / 'Exports')
     manager = CacheManager(app_config=_Config())
     for index, (data, type_id, suffix) in enumerate((
         (MODEL_XML, 9, '.rbxl'),
@@ -109,7 +110,8 @@ def test_copy_converted_uses_the_export_family(
 def test_declared_place_without_services_keeps_place_formats(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(cache_manager_module, 'CONFIG_DIR', tmp_path)
+    monkeypatch.setattr(cache_manager_module, 'SCRAPER_CACHE_DIR', tmp_path / 'ScraperCache')
+    monkeypatch.setattr(cache_manager_module, 'EXPORTS_DIR', tmp_path / 'Exports')
     manager = CacheManager(app_config=_Config())
     assert manager.store_asset('1', 9, MODEL_XML)
     assert manager.get_available_export_formats_for_asset('1', 9) == {
@@ -131,7 +133,8 @@ def test_declared_place_without_services_keeps_place_formats(
 def test_json_lists_as_json_unless_its_type_has_a_viewer(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(cache_manager_module, 'CONFIG_DIR', tmp_path)
+    monkeypatch.setattr(cache_manager_module, 'SCRAPER_CACHE_DIR', tmp_path / 'ScraperCache')
+    monkeypatch.setattr(cache_manager_module, 'EXPORTS_DIR', tmp_path / 'Exports')
     manager = CacheManager(app_config=_Config())
     for type_id in (7, 73):
         assert manager.store_asset(str(type_id), type_id, b'{"a":1}')
@@ -142,7 +145,8 @@ def test_json_lists_as_json_unless_its_type_has_a_viewer(
 
 
 def test_places_export_only_as_places(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(cache_manager_module, 'CONFIG_DIR', tmp_path)
+    monkeypatch.setattr(cache_manager_module, 'SCRAPER_CACHE_DIR', tmp_path / 'ScraperCache')
+    monkeypatch.setattr(cache_manager_module, 'EXPORTS_DIR', tmp_path / 'Exports')
     manager = cache_manager_module.CacheManager(app_config=_Config())
 
     assert manager.store_asset('123', 9, _place())
@@ -167,7 +171,8 @@ def test_places_export_only_as_places(tmp_path: Path, monkeypatch: pytest.Monkey
 def test_models_export_as_either_model_kind(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(cache_manager_module, 'CONFIG_DIR', tmp_path)
+    monkeypatch.setattr(cache_manager_module, 'SCRAPER_CACHE_DIR', tmp_path / 'ScraperCache')
+    monkeypatch.setattr(cache_manager_module, 'EXPORTS_DIR', tmp_path / 'Exports')
     manager = cache_manager_module.CacheManager(app_config=_Config())
 
     assert manager.store_asset('124', 10, MODEL_XML)
@@ -183,7 +188,8 @@ def test_models_export_as_either_model_kind(
 def test_image_typed_mesh_payload_is_displayed_as_mesh(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(cache_manager_module, 'CONFIG_DIR', tmp_path)
+    monkeypatch.setattr(cache_manager_module, 'SCRAPER_CACHE_DIR', tmp_path / 'ScraperCache')
+    monkeypatch.setattr(cache_manager_module, 'EXPORTS_DIR', tmp_path / 'Exports')
     manager = cache_manager_module.CacheManager(app_config=_Config())
 
     assert manager.store_asset('456', 1, MESH_PAYLOAD)
@@ -201,7 +207,8 @@ def test_image_typed_mesh_payload_is_displayed_as_mesh(
 def test_old_image_typed_mesh_payload_is_healed_lazily(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(cache_manager_module, 'CONFIG_DIR', tmp_path)
+    monkeypatch.setattr(cache_manager_module, 'SCRAPER_CACHE_DIR', tmp_path / 'ScraperCache')
+    monkeypatch.setattr(cache_manager_module, 'EXPORTS_DIR', tmp_path / 'Exports')
     manager = cache_manager_module.CacheManager(app_config=_Config())
     assert manager.store_asset('789', 1, MESH_PAYLOAD)
 
@@ -217,7 +224,8 @@ def test_old_image_typed_mesh_payload_is_healed_lazily(
 def test_old_image_typed_mesh_payload_uses_only_a_header_for_type_detection(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(cache_manager_module, 'CONFIG_DIR', tmp_path)
+    monkeypatch.setattr(cache_manager_module, 'SCRAPER_CACHE_DIR', tmp_path / 'ScraperCache')
+    monkeypatch.setattr(cache_manager_module, 'EXPORTS_DIR', tmp_path / 'Exports')
     manager = cache_manager_module.CacheManager(app_config=_Config())
     assert manager.store_asset('790', 1, MESH_PAYLOAD + (b'x' * 20_000))
 
@@ -238,7 +246,8 @@ def test_old_image_typed_mesh_payload_uses_only_a_header_for_type_detection(
 def test_image_typed_audio_payload_is_displayed_as_audio(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(cache_manager_module, 'CONFIG_DIR', tmp_path)
+    monkeypatch.setattr(cache_manager_module, 'SCRAPER_CACHE_DIR', tmp_path / 'ScraperCache')
+    monkeypatch.setattr(cache_manager_module, 'EXPORTS_DIR', tmp_path / 'Exports')
     manager = cache_manager_module.CacheManager(app_config=_Config())
 
     assert manager.store_asset('101', 1, AUDIO_PAYLOAD)
@@ -257,7 +266,8 @@ def test_mesh_typed_image_payload_is_displayed_and_exported_as_image(
     payload: bytes,
     expected_extension: str,
 ) -> None:
-    monkeypatch.setattr(cache_manager_module, 'CONFIG_DIR', tmp_path)
+    monkeypatch.setattr(cache_manager_module, 'SCRAPER_CACHE_DIR', tmp_path / 'ScraperCache')
+    monkeypatch.setattr(cache_manager_module, 'EXPORTS_DIR', tmp_path / 'Exports')
     manager = cache_manager_module.CacheManager(app_config=_Config())
 
     assert manager.store_asset('81504106', 4, payload)
@@ -276,7 +286,8 @@ def test_mesh_typed_image_payload_is_displayed_and_exported_as_image(
 def test_old_mesh_typed_image_payload_is_healed_lazily_from_header(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(cache_manager_module, 'CONFIG_DIR', tmp_path)
+    monkeypatch.setattr(cache_manager_module, 'SCRAPER_CACHE_DIR', tmp_path / 'ScraperCache')
+    monkeypatch.setattr(cache_manager_module, 'EXPORTS_DIR', tmp_path / 'Exports')
     manager = cache_manager_module.CacheManager(app_config=_Config())
     payload = b'\x89PNG\r\n\x1a\n' + (b'x' * 20_000)
     assert manager.store_asset('81504106', 4, payload)
@@ -299,7 +310,8 @@ def test_old_mesh_typed_image_payload_is_healed_lazily_from_header(
 def test_clear_memory_cache_evicts_loaded_asset_payloads(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(cache_manager_module, 'CONFIG_DIR', tmp_path)
+    monkeypatch.setattr(cache_manager_module, 'SCRAPER_CACHE_DIR', tmp_path / 'ScraperCache')
+    monkeypatch.setattr(cache_manager_module, 'EXPORTS_DIR', tmp_path / 'Exports')
     manager = cache_manager_module.CacheManager(app_config=_Config())
     assert manager.store_asset('102', 9, MODEL_XML)
     assert manager.get_asset('102', 9) == MODEL_XML
@@ -312,7 +324,8 @@ def test_clear_memory_cache_evicts_loaded_asset_payloads(
 def test_rigged_glb_is_only_offered_for_payloads_with_embedded_skinning(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(cache_manager_module, 'CONFIG_DIR', tmp_path)
+    monkeypatch.setattr(cache_manager_module, 'SCRAPER_CACHE_DIR', tmp_path / 'ScraperCache')
+    monkeypatch.setattr(cache_manager_module, 'EXPORTS_DIR', tmp_path / 'Exports')
     manager = cache_manager_module.CacheManager(app_config=_Config())
     assert manager.store_asset('rigged', 4, b'rigged mesh')
     assert manager.store_asset('static', 4, b'static mesh')
@@ -326,7 +339,8 @@ def test_rigged_glb_is_only_offered_for_payloads_with_embedded_skinning(
 def test_rigged_glb_exports_as_a_separate_converted_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(cache_manager_module, 'CONFIG_DIR', tmp_path)
+    monkeypatch.setattr(cache_manager_module, 'SCRAPER_CACHE_DIR', tmp_path / 'ScraperCache')
+    monkeypatch.setattr(cache_manager_module, 'EXPORTS_DIR', tmp_path / 'Exports')
     manager = cache_manager_module.CacheManager(app_config=_Config())
     assert manager.store_asset('123', 4, b'rigged mesh')
     monkeypatch.setattr(mesh, 'export_glb', _export_glb)
@@ -341,14 +355,15 @@ def test_rigged_glb_exports_as_a_separate_converted_file(
 def test_texturepack_slot_paths_live_in_persistent_cache(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(cache_manager_module, 'CONFIG_DIR', tmp_path)
+    monkeypatch.setattr(cache_manager_module, 'SCRAPER_CACHE_DIR', tmp_path / 'ScraperCache')
+    monkeypatch.setattr(cache_manager_module, 'EXPORTS_DIR', tmp_path / 'Exports')
     manager = cache_manager_module.CacheManager(app_config=_Config())
 
     slot_path = manager.get_texturepack_slot_path('9920600052', 1)
 
     assert (
         slot_path
-        == tmp_path / 'FleasionNT' / 'Cache' / 'TexturePack' / 'slots' / '9920600052_slot1.ktx2'
+        == tmp_path / 'ScraperCache' / 'TexturePack' / 'slots' / '9920600052_slot1.ktx2'
     )
     assert slot_path.parent.is_dir()
 
@@ -356,7 +371,8 @@ def test_texturepack_slot_paths_live_in_persistent_cache(
 def test_deleting_texturepack_removes_persistent_raw_and_slot_archives(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(cache_manager_module, 'CONFIG_DIR', tmp_path)
+    monkeypatch.setattr(cache_manager_module, 'SCRAPER_CACHE_DIR', tmp_path / 'ScraperCache')
+    monkeypatch.setattr(cache_manager_module, 'EXPORTS_DIR', tmp_path / 'Exports')
     manager = cache_manager_module.CacheManager(app_config=_Config())
     asset_id = '9920600052'
 
@@ -385,7 +401,8 @@ def test_deleting_texturepack_removes_persistent_raw_and_slot_archives(
 def test_old_indexes_keep_their_detected_types_as_contents(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(cache_manager_module, 'CONFIG_DIR', tmp_path)
+    monkeypatch.setattr(cache_manager_module, 'SCRAPER_CACHE_DIR', tmp_path / 'ScraperCache')
+    monkeypatch.setattr(cache_manager_module, 'EXPORTS_DIR', tmp_path / 'Exports')
     manager = cache_manager_module.CacheManager(app_config=_Config())
     assert manager.store_asset('555', 1, MESH_PAYLOAD)
     assert manager.store_asset('556', 777, b'{"a": 1}')
@@ -421,7 +438,8 @@ def test_conversions_read_the_payload_not_the_twice_wrapped_cache_file(
 ) -> None:
     import gzip
 
-    monkeypatch.setattr(cache_manager_module, 'CONFIG_DIR', tmp_path)
+    monkeypatch.setattr(cache_manager_module, 'SCRAPER_CACHE_DIR', tmp_path / 'ScraperCache')
+    monkeypatch.setattr(cache_manager_module, 'EXPORTS_DIR', tmp_path / 'Exports')
     manager = CacheManager(app_config=_Config())
 
     # Roblox delivered the PNG gzipped, and the cache gzips it again on disk
@@ -436,7 +454,8 @@ def test_conversions_read_the_payload_not_the_twice_wrapped_cache_file(
 def test_copies_keep_animations_and_refuse_broken_meshes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(cache_manager_module, 'CONFIG_DIR', tmp_path)
+    monkeypatch.setattr(cache_manager_module, 'SCRAPER_CACHE_DIR', tmp_path / 'ScraperCache')
+    monkeypatch.setattr(cache_manager_module, 'EXPORTS_DIR', tmp_path / 'Exports')
     manager = CacheManager(app_config=_Config())
 
     # A CurveAnimation copies as itself, not as keyframes
@@ -460,7 +479,8 @@ def test_copies_keep_animations_and_refuse_broken_meshes(
 def test_empty_solid_model_operations_export_as_an_empty_document(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(cache_manager_module, 'CONFIG_DIR', tmp_path)
+    monkeypatch.setattr(cache_manager_module, 'SCRAPER_CACHE_DIR', tmp_path / 'ScraperCache')
+    monkeypatch.setattr(cache_manager_module, 'EXPORTS_DIR', tmp_path / 'Exports')
     manager = CacheManager(app_config=_Config())
     document = rbx.Document()
     union = document.create('PartOperationAsset')

@@ -16,7 +16,8 @@ from typing import TYPE_CHECKING, Final, Protocol, cast
 lazy import requests
 lazy from libfleasion.asset import AssetKind, classify
 
-from fleasion.utils import CONFIG_DIR, log_buffer
+from fleasion.utils import log_buffer
+from fleasion.utils.paths import EXPORTS_DIR, SCRAPER_CACHE_DIR
 from fleasion.utils.roblox.asset_types import AssetType
 from fleasion.utils.roblox.auth import get_roblosecurity
 lazy from libfleasion import animation, compression, csg, mesh, rbx, texture
@@ -167,8 +168,8 @@ class CacheManager:
 
     def __init__(self, app_config: _ExportConfig | None = None) -> None:
         """Initialize cache manager."""
-        self.cache_dir = CONFIG_DIR / 'FleasionNT' / 'Cache'
-        self.export_dir = CONFIG_DIR / 'FleasionNT' / 'Exports'
+        self.cache_dir = SCRAPER_CACHE_DIR
+        self.export_dir = EXPORTS_DIR
         self.index_file = self.cache_dir / 'index.json'
         self.app_config = app_config
         self._lock = threading.Lock()

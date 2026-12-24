@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
 
@@ -84,3 +85,18 @@ def test_microprofiler_is_inert_outside_windows(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr('fleasion.utils.windows.microprofiler.sys.platform', 'linux')
 
     assert start_microprofiler(enabled=True) is None
+
+
+def test_output_falls_back_to_the_logs_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A file where the executable's folder should be can't hold the output
+    blocked = tmp_path / 'blocked'
+    blocked.touch()
+    monkeypatch.setattr(microprofiler.sys, 'executable', str(blocked / 'Fleasion.exe'))
+    monkeypatch.setattr(microprofiler, 'LOGS_DIR', tmp_path / 'logs')
+
+    path = microprofiler._output_path()  # pyright: ignore[reportPrivateUsage]
+
+    assert path.parent == tmp_path / 'logs'
+    assert path.parent.is_dir()

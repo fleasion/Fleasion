@@ -383,6 +383,10 @@ class AppState(Section):
     """What Fleasion has already done or shown on this machine."""
 
     first_time_setup_complete: bool = False
+
+    migrations_run: Count = 0
+    """How many of the migrations in :mod:`fleasion.app.migrations` have run."""
+
     env_proxy_migration_v1_complete: bool = False
     read_only_lock_migration_v1_complete: bool = False
     custom_fflags_warning_accepted: bool = False

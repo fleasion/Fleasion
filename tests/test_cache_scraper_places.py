@@ -540,7 +540,8 @@ def test_ktx2_pack_index_reads_roblox_kvd() -> None:
 def test_texturepack_slot_cache_preserves_every_mip_pack_and_highest_canonical(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(cache_manager_module, 'CONFIG_DIR', tmp_path)
+    monkeypatch.setattr(cache_manager_module, 'SCRAPER_CACHE_DIR', tmp_path / 'ScraperCache')
+    monkeypatch.setattr(cache_manager_module, 'EXPORTS_DIR', tmp_path / 'Exports')
     manager = cache_manager_module.CacheManager()
     scraper = CacheScraper(manager)
     packs = [
@@ -582,7 +583,8 @@ def test_texturepack_slot_cache_preserves_every_mip_pack_and_highest_canonical(
 def test_texturepack_slot_archive_never_overwrites_distinct_equal_metadata_payloads(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(cache_manager_module, 'CONFIG_DIR', tmp_path)
+    monkeypatch.setattr(cache_manager_module, 'SCRAPER_CACHE_DIR', tmp_path / 'ScraperCache')
+    monkeypatch.setattr(cache_manager_module, 'EXPORTS_DIR', tmp_path / 'Exports')
     manager = cache_manager_module.CacheManager()
     scraper = CacheScraper(manager)
 
@@ -603,7 +605,8 @@ def test_texturepack_slot_archive_never_overwrites_distinct_equal_metadata_paylo
 def test_texturepack_shared_cdn_response_is_archived_for_every_logical_slot(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(cache_manager_module, 'CONFIG_DIR', tmp_path)
+    monkeypatch.setattr(cache_manager_module, 'SCRAPER_CACHE_DIR', tmp_path / 'ScraperCache')
+    monkeypatch.setattr(cache_manager_module, 'EXPORTS_DIR', tmp_path / 'Exports')
     manager = cache_manager_module.CacheManager()
     scraper = CacheScraper(manager)
     scraper.enabled = True
@@ -639,7 +642,8 @@ def test_texturepack_shared_cdn_response_is_archived_for_every_logical_slot(
 def test_texturepack_canonical_never_downgrades_when_lower_pack_arrives_late(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(cache_manager_module, 'CONFIG_DIR', tmp_path)
+    monkeypatch.setattr(cache_manager_module, 'SCRAPER_CACHE_DIR', tmp_path / 'ScraperCache')
+    monkeypatch.setattr(cache_manager_module, 'EXPORTS_DIR', tmp_path / 'Exports')
     manager = cache_manager_module.CacheManager()
     scraper = CacheScraper(manager)
     high = _fake_roblox_ktx2(1024, 3, b'high')

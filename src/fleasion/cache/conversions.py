@@ -15,8 +15,9 @@ from typing import TYPE_CHECKING, Final
 
 lazy from libfleasion.asset import AssetKind, classify
 
-from fleasion.utils import APP_CACHE_DIR, LOCAL_APPDATA, log_buffer
+from fleasion.utils import APP_CACHE_DIR, log_buffer
 from fleasion.utils.derived import derived_path
+from fleasion.utils.paths import CONVERTED_MESHES_DIR
 lazy from libfleasion import csg, mesh, rbx, texture
 
 if TYPE_CHECKING:
@@ -24,9 +25,6 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from libfleasion.texture import MipmapMode, TextureMap
-
-CONVERTED_MESHES_DIR: Final = LOCAL_APPDATA / 'FleasionNT' / 'Temp' / 'ConvertedMeshes'
-"""Where FileMeshes converted from OBJ files are kept."""
 
 ORM_COMPOSITES_DIR: Final = APP_CACHE_DIR / 'orm_composites'
 """Where composited ORM textures are kept."""

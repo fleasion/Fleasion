@@ -27,7 +27,8 @@ def _fake_ktx2(width: int, marker: bytes) -> bytes:
 def test_canonical_reads_only_header_when_resolution_changes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(cache_manager_module, 'CONFIG_DIR', tmp_path)
+    monkeypatch.setattr(cache_manager_module, 'SCRAPER_CACHE_DIR', tmp_path / 'ScraperCache')
+    monkeypatch.setattr(cache_manager_module, 'EXPORTS_DIR', tmp_path / 'Exports')
     manager = cache_manager_module.CacheManager()
     scraper = CacheScraper(manager)
     target = manager.get_texturepack_slot_path(123456789, 0)

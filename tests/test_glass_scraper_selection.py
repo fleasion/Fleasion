@@ -61,7 +61,8 @@ def _row_colors(table: QTableWidget) -> list[QColor]:
 def test_glass_scraper_selected_row_is_subtle_and_unselected_rows_keep_colors(
     app: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, accent: str
 ) -> None:
-    monkeypatch.setattr(cache_module, 'CONFIG_DIR', tmp_path)
+    monkeypatch.setattr(cache_module, 'SCRAPER_CACHE_DIR', tmp_path / 'ScraperCache')
+    monkeypatch.setattr(cache_module, 'EXPORTS_DIR', tmp_path / 'Exports')
     ThemeManager.apply_theme('System')
     container = QWidget()
     container.resize(830, 470)

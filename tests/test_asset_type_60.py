@@ -2,8 +2,22 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
+import pytest
+
+from fleasion.cache import cache_manager
 from fleasion.cache.cache_manager import CacheManager
 from fleasion.utils.roblox.asset_types import AssetType
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+
+@pytest.fixture(autouse=True)
+def _own_folders(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cache_manager, 'SCRAPER_CACHE_DIR', tmp_path / 'ScraperCache')
+    monkeypatch.setattr(cache_manager, 'EXPORTS_DIR', tmp_path / 'Exports')
 
 
 def test_localization_translation_type_60_is_recognized_by_all_consumers() -> None:

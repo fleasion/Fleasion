@@ -279,13 +279,17 @@ def test_replacer_border_margins_match_historical_layout_and_glass_inset(
         window.deleteLater()
 
 
-def test_scraper_border_margins_match_replacer_and_follow_style(app: QApplication) -> None:
-    from fleasion.cache.cache_manager import CacheManager
+def test_scraper_border_margins_match_replacer_and_follow_style(
+    app: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from fleasion.cache import cache_manager
     from fleasion.gui.cache_viewer.tab import CacheViewerTab
     from fleasion.widgets.spacing import page_content_margins
 
     ThemeManager.apply_appearance('Fusion', 'Dark', 'Ice')
-    scraper = CacheViewerTab(CacheManager(), defer_setup=True)
+    monkeypatch.setattr(cache_manager, 'SCRAPER_CACHE_DIR', tmp_path / 'ScraperCache')
+    monkeypatch.setattr(cache_manager, 'EXPORTS_DIR', tmp_path / 'Exports')
+    scraper = CacheViewerTab(cache_manager.CacheManager(), defer_setup=True)
     builder = scraper._build_ui()  # pyright: ignore[reportPrivateUsage]
     try:
         next(builder)

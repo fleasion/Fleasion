@@ -249,7 +249,8 @@ def test_cache_ui_construction_can_yield_to_pending_qt_events(
     from fleasion.cache.names import NameResolver
     from fleasion.gui.cache_viewer.tab import CacheViewerTab
 
-    monkeypatch.setattr(cache_module, 'CONFIG_DIR', tmp_path)
+    monkeypatch.setattr(cache_module, 'SCRAPER_CACHE_DIR', tmp_path / 'ScraperCache')
+    monkeypatch.setattr(cache_module, 'EXPORTS_DIR', tmp_path / 'Exports')
     monkeypatch.setattr(NameResolver, '_run', _skip_resolver)
     errors: list[BaseException] = []
 
@@ -283,7 +284,8 @@ def test_cache_population_yields_and_restores_table_state_on_cancel(
     from fleasion.cache.names import NameResolver
     from fleasion.gui.cache_viewer.tab import CacheViewerTab
 
-    monkeypatch.setattr(cache_module, 'CONFIG_DIR', tmp_path)
+    monkeypatch.setattr(cache_module, 'SCRAPER_CACHE_DIR', tmp_path / 'ScraperCache')
+    monkeypatch.setattr(cache_module, 'EXPORTS_DIR', tmp_path / 'Exports')
     monkeypatch.setattr(NameResolver, '_run', _skip_resolver)
     tab = CacheViewerTab(cache_module.CacheManager())
     populate = cast(
@@ -417,7 +419,8 @@ def test_display_settings_changed_while_the_cache_tab_builds_apply_once_built(
     from fleasion.cache.names import NameResolver
     from fleasion.gui.cache_viewer.tab import CacheViewerTab
 
-    monkeypatch.setattr(cache_module, 'CONFIG_DIR', tmp_path)
+    monkeypatch.setattr(cache_module, 'SCRAPER_CACHE_DIR', tmp_path / 'ScraperCache')
+    monkeypatch.setattr(cache_module, 'EXPORTS_DIR', tmp_path / 'Exports')
     monkeypatch.setattr(NameResolver, '_run', _skip_resolver)
     tab = CacheViewerTab(cache_module.CacheManager(), defer_setup=True)
     try:

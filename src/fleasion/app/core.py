@@ -47,6 +47,7 @@ from fleasion.app.dialogs.startup import (
 from fleasion.app.dialogs.yama import YamaWarningInvoker
 from fleasion.app.elevation import is_admin, relaunch_as_admin
 from fleasion.app.macos_reopen import REOPEN_ARM_DELAY_MS, install_macos_reopen_handler
+from fleasion.app.migrations import run_migrations
 from fleasion.app.native_dialogs import application_arguments, use_portal_when_available
 from fleasion.app.process_control import (
     SINGLE_INSTANCE_CONTROL_SERVER as _SINGLE_INSTANCE_CONTROL_SERVER,
@@ -397,6 +398,7 @@ def run_application() -> None:
     # Load the settings before the elevation gate so the non-elevated
     # process can still build the prompt UI and show a fallback dialog
     app_config = _load_app_config_with_reset_prompt(suppress_dashboard=suppress_dashboard)
+    run_migrations(app_config.state)
 
     set_language(app_config.settings.language)
     apply_language_direction(app)

@@ -105,6 +105,16 @@ LOGS_DIR = CONFIG_DIR / 'logs'
 LOG_FILE = LOGS_DIR / 'fleasion.log'
 FFLAG_SCANS_DIR = CONFIG_DIR / 'fflag_scans'
 
+SCRAPER_CACHE_DIR = CONFIG_DIR / 'ScraperCache'
+"""The scraped assets and their index.
+
+Not named ``Cache``, which Windows and macOS take for :data:`APP_CACHE_DIR`, so
+that clearing either would clear both.
+"""
+
+EXPORTS_DIR = CONFIG_DIR / 'Exports'
+CONVERTED_MESHES_DIR = APP_CACHE_DIR / 'converted_meshes'
+
 # Account Manager
 ACCOUNTS_FILE = CONFIG_DIR / 'accounts.json'
 ACCOUNTS_KEY_FILE = CONFIG_DIR / 'accounts.key'

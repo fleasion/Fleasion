@@ -49,3 +49,22 @@ def test_linux_config_dir_defaults_to_home_dot_config(
     paths = _load_paths_module(monkeypatch, tmp_path, xdg_config_home=None)
 
     assert tmp_path / 'home' / '.config' / 'Fleasion' == paths.CONFIG_DIR
+
+
+def test_every_folder_is_in_the_settings_folder(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    paths = _load_paths_module(monkeypatch, tmp_path, xdg_config_home=None)
+
+    folders = {
+        name: value
+        for name, value in vars(paths).items()
+        if name.endswith(('_DIR', '_FOLDER')) and isinstance(value, Path)
+    }
+
+    assert paths.SCRAPER_CACHE_DIR in folders.values()
+    assert all(folder.is_relative_to(paths.CONFIG_DIR) for folder in folders.values()), folders
+
+    # Windows and macOS ignore case, so names must differ by more than that
+    locations = [str(folder).casefold() for folder in folders.values()]
+    assert len(set(locations)) == len(locations)

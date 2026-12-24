@@ -22,6 +22,8 @@ from ctypes import wintypes
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, TypedDict, cast
 
+from fleasion.utils.paths import LOGS_DIR
+
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
     from types import FrameType
@@ -448,9 +450,8 @@ def _output_path() -> Path:
         with path.open('a', encoding='utf-8'):
             pass
     except OSError:
-        fallback_dir = Path.home() / 'AppData' / 'Local' / 'FleasionNT' / 'logs'
-        fallback_dir.mkdir(parents=True, exist_ok=True)
-        return fallback_dir / filename
+        LOGS_DIR.mkdir(parents=True, exist_ok=True)
+        return LOGS_DIR / filename
     return path
 
 

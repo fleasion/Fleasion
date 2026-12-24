@@ -107,7 +107,8 @@ class Scraper:
 @pytest.fixture
 def make(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[int], Scraper]]:
     _app = QApplication.instance() or QApplication([])
-    monkeypatch.setattr(cache_module, 'CONFIG_DIR', tmp_path)
+    monkeypatch.setattr(cache_module, 'SCRAPER_CACHE_DIR', tmp_path / 'ScraperCache')
+    monkeypatch.setattr(cache_module, 'EXPORTS_DIR', tmp_path / 'Exports')
     monkeypatch.setattr(NameResolver, '_run', _skip_resolver)
 
     # Selecting a row would preview an asset that has no file
@@ -493,7 +494,8 @@ def test_names_resolved_during_the_first_listing_are_shown(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _app = QApplication.instance() or QApplication([])
-    monkeypatch.setattr(cache_module, 'CONFIG_DIR', tmp_path)
+    monkeypatch.setattr(cache_module, 'SCRAPER_CACHE_DIR', tmp_path / 'ScraperCache')
+    monkeypatch.setattr(cache_module, 'EXPORTS_DIR', tmp_path / 'Exports')
     cache = cache_module.CacheManager()
     names = NameResolver(cache, enabled=lambda: True)
     table = AssetTable(cache, names)
@@ -524,7 +526,8 @@ def test_a_tab_shown_at_once_still_fills_in_steps(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     app = QApplication.instance() or QApplication([])
-    monkeypatch.setattr(cache_module, 'CONFIG_DIR', tmp_path)
+    monkeypatch.setattr(cache_module, 'SCRAPER_CACHE_DIR', tmp_path / 'ScraperCache')
+    monkeypatch.setattr(cache_module, 'EXPORTS_DIR', tmp_path / 'Exports')
     monkeypatch.setattr(NameResolver, '_run', _skip_resolver)
     cache = cache_module.CacheManager()
     for number in range(2000):

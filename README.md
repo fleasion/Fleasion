@@ -250,12 +250,12 @@ Settings are stored in:
 | `settings.json` | Application settings |
 | `configs/` | Replacement configuration profiles (JSON) |
 | `FastFlagProfiles/` | Named custom FastFlag profiles (JSON) |
-| `Cache/` | Cached asset files and index |
+| `ScraperCache/` | Scraped asset files and index |
+| `cache/` | Downloaded and converted replacement files |
 | `Exports/` | Exported assets |
 | `PreJsons/` | Community preset data |
 | `proxy_ca/` | Generated CA certificate and per host certificates |
 | `logs/fleasion.log` | Application and proxy log |
-| `Temp/ConvertedMeshes/` | Temporary OBJ and mesh conversions |
 
 </details>
 

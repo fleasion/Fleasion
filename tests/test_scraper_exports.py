@@ -39,7 +39,8 @@ def _wait_until(condition: Callable[[], bool]) -> None:
 
 @pytest.fixture
 def cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> cache_module.CacheManager:
-    monkeypatch.setattr(cache_module, 'CONFIG_DIR', tmp_path)
+    monkeypatch.setattr(cache_module, 'SCRAPER_CACHE_DIR', tmp_path / 'ScraperCache')
+    monkeypatch.setattr(cache_module, 'EXPORTS_DIR', tmp_path / 'Exports')
     return cache_module.CacheManager()
 
 

@@ -97,7 +97,8 @@ def test_cache_manager_exports_binary_keyframes_as_curve_animation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     source_binary = rbx.convert(_sparse_weight_animation(), AssetKind.RBXM)
-    monkeypatch.setattr(cache_manager_module, 'CONFIG_DIR', tmp_path)
+    monkeypatch.setattr(cache_manager_module, 'SCRAPER_CACHE_DIR', tmp_path / 'ScraperCache')
+    monkeypatch.setattr(cache_manager_module, 'EXPORTS_DIR', tmp_path / 'Exports')
     manager = cache_manager_module.CacheManager()
     assert manager.store_asset('weighted', 24, source_binary)
 

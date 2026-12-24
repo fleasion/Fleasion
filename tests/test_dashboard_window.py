@@ -201,7 +201,8 @@ def test_undo_and_redo_reach_an_empty_config(app: QApplication, window: Dashboar
 def test_scraper_sends_assets_to_the_replacer_tab(
     window: DashboardWindow, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(cache_module, 'CONFIG_DIR', tmp_path)
+    monkeypatch.setattr(cache_module, 'SCRAPER_CACHE_DIR', tmp_path / 'ScraperCache')
+    monkeypatch.setattr(cache_module, 'EXPORTS_DIR', tmp_path / 'Exports')
     proxy = SimpleNamespace(cache_manager=cache_module.CacheManager(), cache_scraper=None)
     window.proxy_master = cast('ProxyMaster', proxy)
     pages = window._tab_pages  # pyright: ignore[reportPrivateUsage]
