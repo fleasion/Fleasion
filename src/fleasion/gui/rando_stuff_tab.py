@@ -45,7 +45,7 @@ from fleasion.utils import desktop as _platform_windows
 from fleasion.utils.formats.json_types import require_object_dict
 from fleasion.utils.linux.client_keys import ROSEMARY_CLIENT_KEYS
 from fleasion.utils.logging import log_buffer
-from fleasion.utils.paths import CONFIG_DIR
+from fleasion.utils.paths import ACCOUNTS_FILE, ACCOUNTS_KEY_FILE
 from fleasion.utils.plural import format_count
 from fleasion.utils.roblox.auth import (
     ROBLOX_COOKIES_PATH,
@@ -108,8 +108,6 @@ class _Ntdll(Protocol):
     NtQueryInformationProcess: _WinFunction
 
 
-ACCOUNTS_FILE = CONFIG_DIR / 'accounts.json'
-ACCOUNTS_KEY_FILE = CONFIG_DIR / 'accounts.key'
 IS_WINDOWS = sys.platform == 'win32'
 IS_MACOS = sys.platform == 'darwin'
 IS_LINUX = sys.platform.startswith('linux')
@@ -153,7 +151,7 @@ def _load_accounts() -> list[Account]:
 
 def _save_accounts(accounts: list[Account]) -> None:
     """Persist accounts list to disk."""
-    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    ACCOUNTS_FILE.parent.mkdir(parents=True, exist_ok=True)
     ACCOUNTS_FILE.write_text(json.dumps(accounts, indent=2), encoding='utf-8')
 
 

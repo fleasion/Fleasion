@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from fleasion.utils.formats.json_types import as_object_dict
-from fleasion.utils.paths import APP_CACHE_DIR, CONFIG_DIR, FFLAG_CATALOG_CACHE_FILENAME
+from fleasion.utils.paths import APP_CACHE_DIR, FFLAG_CATALOG_CACHE_FILENAME, FFLAG_SCANS_DIR
 lazy from fleasion.modifications import fflag_static
 
 if TYPE_CHECKING:
@@ -34,7 +34,6 @@ _BROWSER_CACHE_VERSION = 3
 FFLAG_CATALOG_CACHE_TTL_SECONDS = 24 * 60 * 60
 _BROWSER_CACHE_PATH = APP_CACHE_DIR / FFLAG_CATALOG_CACHE_FILENAME
 
-_SCAN_CACHE_DIR = CONFIG_DIR / 'fflag_scans'
 _SELECTION_LOCK = threading.Lock()
 _SELECTION_RECHECK_SECONDS = 2.0
 
@@ -113,7 +112,7 @@ def installed_name_evidence(source: ClientBinary | None = None) -> InstalledName
         return None
     try:
         binary_stat = selected.path.stat()
-        cache = _SCAN_CACHE_DIR / f'{selected.client}.json'
+        cache = FFLAG_SCANS_DIR / f'{selected.client}.json'
         scan_stat = cache.stat()
     except OSError:
         return None

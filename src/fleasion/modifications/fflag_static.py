@@ -36,7 +36,7 @@ from fleasion.modifications.fflag_pe import (
 from fleasion.modifications.fflag_x86_initializers import extract_x86_compiled_initializers
 from fleasion.utils.formats.json_types import as_object_dict, as_object_list
 from fleasion.utils.linux.client_keys import LinuxClientKey, LinuxClientRuntime
-from fleasion.utils.paths import CONFIG_DIR, LOCAL_APPDATA
+from fleasion.utils.paths import FFLAG_SCANS_DIR, LOCAL_APPDATA
 lazy from fleasion.utils.linux import desktop as platform_linux
 
 if TYPE_CHECKING:
@@ -73,7 +73,6 @@ _PREFIXES = (
     'FLog',
     'FFloat',
 )
-_SCAN_CACHE_DIR = CONFIG_DIR / 'fflag_scans'
 _VALID_KINDS = frozenset(
     {
         'bool',
@@ -1220,7 +1219,7 @@ def _cache_path(client: str) -> Path:
     if not re.fullmatch(r'[a-z0-9_-]{1,48}', client):
         msg = 'Invalid client key'
         raise ValueError(msg)
-    return _SCAN_CACHE_DIR / f'{client}.json'
+    return FFLAG_SCANS_DIR / f'{client}.json'
 
 
 def save_scan(catalog: StaticFlagCatalog) -> None:
@@ -1484,7 +1483,7 @@ def cached_cross_client_type_hints(selected_client: str) -> frozenset[str]:
     """
     hints: set[str] = set()
     try:
-        cached_paths = sorted(_SCAN_CACHE_DIR.glob('*.json'))[:24]
+        cached_paths = sorted(FFLAG_SCANS_DIR.glob('*.json'))[:24]
     except OSError:
         return frozenset()
     for path in cached_paths:

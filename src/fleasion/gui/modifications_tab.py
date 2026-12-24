@@ -118,7 +118,6 @@ from fleasion.modifications.fflag_windows_catalog import (
     selectable_qualified_name,
 )
 from fleasion.modifications.manager import (
-    MOD_ORIGINALS_DIR,
     normalise_target_path,
     target_path_for_roblox_dir,
 )
@@ -127,7 +126,7 @@ from fleasion.modifications.platform_targets import (
     target_path_for_current_platform,
 )
 from fleasion.modifications.stash_paths import resource_stash_dir
-from fleasion.utils import APP_CACHE_DIR, log_buffer, open_folder
+from fleasion.utils import APP_CACHE_DIR, MOD_ORIGINALS_DIR, log_buffer, open_folder
 from fleasion.utils.formats.json_types import as_json_object
 from fleasion.utils.net.http import http_get
 from fleasion.utils.paths import FFLAG_CATALOG_CACHE_FILENAME

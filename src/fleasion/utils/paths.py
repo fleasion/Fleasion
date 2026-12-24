@@ -103,6 +103,11 @@ CONFIGS_FOLDER = CONFIG_DIR / 'configs'
 FASTFLAG_PROFILES_FOLDER = CONFIG_DIR / 'FastFlagProfiles'
 LOGS_DIR = CONFIG_DIR / 'logs'
 LOG_FILE = LOGS_DIR / 'fleasion.log'
+FFLAG_SCANS_DIR = CONFIG_DIR / 'fflag_scans'
+
+# Account Manager
+ACCOUNTS_FILE = CONFIG_DIR / 'accounts.json'
+ACCOUNTS_KEY_FILE = CONFIG_DIR / 'accounts.key'
 
 # Proxy CA cert directory (replaces MITMPROXY_DIR)
 PROXY_CA_DIR = CONFIG_DIR / 'proxy_ca'

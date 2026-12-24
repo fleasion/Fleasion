@@ -26,7 +26,7 @@ lazy import requests
 from fleasion.utils.linux.client_keys import LinuxClientKey
 from fleasion.utils.linux.clients.rosemary import PLAYER_COOKIE_FILENAME
 from fleasion.utils.logging import log_buffer
-from fleasion.utils.paths import CONFIG_DIR, USER_HOME
+from fleasion.utils.paths import ACCOUNTS_FILE, ACCOUNTS_KEY_FILE, USER_HOME
 from fleasion.utils.security.secure_tokens import decrypt_token
 lazy from fleasion.utils.linux import desktop as platform_linux
 lazy from fleasion.utils.linux.clients import butter, quadra
@@ -37,11 +37,6 @@ from . import auth
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator
     from pathlib import Path
-
-ACCOUNTS_FILE: Final = CONFIG_DIR / 'accounts.json'
-"""The accounts saved in Fleasion's Account Manager."""
-
-ACCOUNTS_KEY_FILE: Final = CONFIG_DIR / 'accounts.key'
 
 _AUTHENTICATED_USER_URL: Final = 'https://users.roblox.com/v1/users/authenticated'
 

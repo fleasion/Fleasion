@@ -45,8 +45,8 @@ if TYPE_CHECKING:
 def catalog_sources(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> ClientBinary:
     """Two genuinely independent cached inventories and one source binary."""
     scan_dir = tmp_path / 'scans'
-    monkeypatch.setattr(fflag_static, '_SCAN_CACHE_DIR', scan_dir)
-    monkeypatch.setattr(fflag_resolution, '_SCAN_CACHE_DIR', scan_dir)
+    monkeypatch.setattr(fflag_static, 'FFLAG_SCANS_DIR', scan_dir)
+    monkeypatch.setattr(fflag_resolution, 'FFLAG_SCANS_DIR', scan_dir)
     binary = tmp_path / 'sober.apk'
     binary.write_bytes(b'original Sober binary')
     source = ClientBinary('sober', 'Sober', binary, member='lib/x86_64/libroblox.so')

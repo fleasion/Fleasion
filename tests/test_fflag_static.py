@@ -100,7 +100,7 @@ def test_static_flag_type_mapping_never_fabricates_unverified_names() -> None:
 def test_static_scan_snapshot_persists_until_explicit_recache(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 ) -> None:
-    monkeypatch.setattr(fflag_static, '_SCAN_CACHE_DIR', tmp_path / 'snapshots')
+    monkeypatch.setattr(fflag_static, 'FFLAG_SCANS_DIR', tmp_path / 'snapshots')
     binary = tmp_path / 'Player.exe'
     binary.write_bytes(_fake_pe('DebugDrawBroadPhaseAABBs'))
     source = ClientBinary('windows', 'Windows', binary)
@@ -123,7 +123,7 @@ def test_static_scan_snapshot_persists_until_explicit_recache(
 def test_companion_scan_fills_qualifier_only_when_selected_binary_has_name(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 ) -> None:
-    monkeypatch.setattr(fflag_static, '_SCAN_CACHE_DIR', tmp_path / 'scans')
+    monkeypatch.setattr(fflag_static, 'FFLAG_SCANS_DIR', tmp_path / 'scans')
     companion_binary = tmp_path / 'android.bin'
     companion_binary.write_bytes(b'example binary')
     stat = companion_binary.stat()
@@ -149,7 +149,7 @@ def test_companion_scan_fills_qualifier_only_when_selected_binary_has_name(
 def test_pre_v8_android_scans_are_rejected_before_cross_client_hinting(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, previous_version: int,
 ) -> None:
-    monkeypatch.setattr(fflag_static, '_SCAN_CACHE_DIR', tmp_path / 'scans')
+    monkeypatch.setattr(fflag_static, 'FFLAG_SCANS_DIR', tmp_path / 'scans')
     binary = tmp_path / 'libroblox.so'
     binary.write_bytes(b'test Android snapshot fixture')
     original = StaticFlagCatalog(
@@ -169,7 +169,7 @@ def test_pre_v8_android_scans_are_rejected_before_cross_client_hinting(
 def test_previous_v6_scan_cache_remains_compatible(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 ) -> None:
-    monkeypatch.setattr(fflag_static, '_SCAN_CACHE_DIR', tmp_path / 'scans')
+    monkeypatch.setattr(fflag_static, 'FFLAG_SCANS_DIR', tmp_path / 'scans')
     binary = tmp_path / 'RobloxPlayerBeta.exe'
     binary.write_bytes(_fake_pe('TaskSchedulerTargetFps'))
     original = scan_binary(ClientBinary('windows', 'Windows', binary), {
@@ -190,7 +190,7 @@ def test_previous_v6_scan_cache_remains_compatible(
 def test_outdated_static_scan_schema_requires_fresh_scan(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, legacy_version: int,
 ) -> None:
-    monkeypatch.setattr(fflag_static, '_SCAN_CACHE_DIR', tmp_path / 'scans')
+    monkeypatch.setattr(fflag_static, 'FFLAG_SCANS_DIR', tmp_path / 'scans')
     binary = tmp_path / 'RobloxPlayerBeta.exe'
     binary.write_bytes(_fake_pe('DebugDrawBroadPhaseAABBs'))
     source = ClientBinary('windows', 'Windows', binary)
@@ -231,7 +231,7 @@ def test_scan_refuses_racing_binary_updates(
 def test_source_hash_detects_same_size_same_mtime_replacement(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 ) -> None:
-    monkeypatch.setattr(fflag_static, '_SCAN_CACHE_DIR', tmp_path / 'scans')
+    monkeypatch.setattr(fflag_static, 'FFLAG_SCANS_DIR', tmp_path / 'scans')
     binary = tmp_path / 'Player.exe'
     binary.write_bytes(_fake_pe('DebugDrawBroadPhaseAABBs'))
     source = ClientBinary('windows', 'Windows', binary)
@@ -252,7 +252,7 @@ def test_source_hash_detects_same_size_same_mtime_replacement(
 def test_companion_hash_changes_invalidate_cached_windows_scan(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 ) -> None:
-    monkeypatch.setattr(fflag_static, '_SCAN_CACHE_DIR', tmp_path / 'scans')
+    monkeypatch.setattr(fflag_static, 'FFLAG_SCANS_DIR', tmp_path / 'scans')
     binary = tmp_path / 'RobloxPlayerBeta.exe'
     binary.write_bytes(_fake_pe('DebugDrawBroadPhaseAABBs'))
     dll = tmp_path / 'RobloxPlayerBeta.dll'
@@ -300,7 +300,7 @@ def test_unsupported_companion_layout_does_not_erase_static_flags(
 def test_raw_metadata_snapshot_can_gain_types_without_rescanning(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 ) -> None:
-    monkeypatch.setattr(fflag_static, '_SCAN_CACHE_DIR', tmp_path / 'scans')
+    monkeypatch.setattr(fflag_static, 'FFLAG_SCANS_DIR', tmp_path / 'scans')
     binary = tmp_path / 'RobloxPlayerBeta.exe'
     binary.write_bytes(_fake_pe('TaskSchedulerTargetFps'))
     catalog = scan_binary(
@@ -325,7 +325,7 @@ def test_raw_metadata_snapshot_can_gain_types_without_rescanning(
 def test_cached_inferred_log_labels_survive_without_public_type_hints(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 ) -> None:
-    monkeypatch.setattr(fflag_static, '_SCAN_CACHE_DIR', tmp_path / 'scans')
+    monkeypatch.setattr(fflag_static, 'FFLAG_SCANS_DIR', tmp_path / 'scans')
     binary = tmp_path / 'Windows.exe'
     binary.write_bytes(_fake_pe('TaskSchedulerTargetFps'))
     source = ClientBinary('windows', 'Windows', binary)
@@ -350,7 +350,7 @@ def test_cached_inferred_log_labels_survive_without_public_type_hints(
 def test_windows_raw_string_cache_resolves_new_log_hints_without_binary(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 ) -> None:
-    monkeypatch.setattr(fflag_static, '_SCAN_CACHE_DIR', tmp_path / 'scans')
+    monkeypatch.setattr(fflag_static, 'FFLAG_SCANS_DIR', tmp_path / 'scans')
     binary = tmp_path / 'RobloxPlayerBeta.exe'
     data = bytearray(_fake_pe('TaskSchedulerTargetFps'))
     embedded = b'FutureLogFlag\0'
@@ -387,7 +387,7 @@ def test_windows_raw_string_cache_resolves_new_log_hints_without_binary(
 def test_windows_raw_string_cache_rejects_corrupt_candidates(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 ) -> None:
-    monkeypatch.setattr(fflag_static, '_SCAN_CACHE_DIR', tmp_path / 'scans')
+    monkeypatch.setattr(fflag_static, 'FFLAG_SCANS_DIR', tmp_path / 'scans')
     binary = tmp_path / 'RobloxPlayerBeta.exe'
     binary.write_bytes(_fake_pe('TaskSchedulerTargetFps'))
     save_scan(scan_binary(ClientBinary('windows', 'Windows', binary), {
@@ -403,7 +403,7 @@ def test_windows_raw_string_cache_rejects_corrupt_candidates(
 def test_static_snapshot_rejects_malformed_raw_records(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 ) -> None:
-    monkeypatch.setattr(fflag_static, '_SCAN_CACHE_DIR', tmp_path / 'scans')
+    monkeypatch.setattr(fflag_static, 'FFLAG_SCANS_DIR', tmp_path / 'scans')
     binary = tmp_path / 'RobloxPlayerBeta.exe'
     binary.write_bytes(_fake_pe('TaskSchedulerTargetFps'))
     save_scan(scan_binary(
@@ -663,7 +663,7 @@ def test_real_macos_fps_prefix_recovers_from_sober_static_evidence_if_present() 
 def test_binary_values_survive_cache_re_resolving_without_public_defaults(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 ) -> None:
-    monkeypatch.setattr(fflag_static, '_SCAN_CACHE_DIR', tmp_path / 'scans')
+    monkeypatch.setattr(fflag_static, 'FFLAG_SCANS_DIR', tmp_path / 'scans')
     original = StaticFlagCatalog(
         'mocktail', 'Mocktail', '/fake/libroblox.so',
         {'DFIntTaskSchedulerTargetFps': '67', 'DFFlagDebugDrawBroadPhaseAABBs': None},
@@ -705,7 +705,7 @@ def test_raw_initializer_does_not_invent_string_or_invalid_scalar_values() -> No
 def test_compiled_arm64_values_round_trip_cache_and_override_disk_slots(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 ) -> None:
-    monkeypatch.setattr(fflag_static, '_SCAN_CACHE_DIR', tmp_path / 'scans')
+    monkeypatch.setattr(fflag_static, 'FFLAG_SCANS_DIR', tmp_path / 'scans')
     original = StaticFlagCatalog(
         'rosemary', 'Rosemary', '/fake/RobloxPlayer',
         {
@@ -759,7 +759,7 @@ def test_real_macos_x86_helper_types_if_fixture_present() -> None:
 def test_binary_string_cache_preserves_empty_and_long_compiled_defaults(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 ) -> None:
-    monkeypatch.setattr(fflag_static, '_SCAN_CACHE_DIR', tmp_path / 'scans')
+    monkeypatch.setattr(fflag_static, 'FFLAG_SCANS_DIR', tmp_path / 'scans')
     long_literal = 'x' * 1800
     original = StaticFlagCatalog(
         'mocktail', 'Mocktail', '/fake/libroblox.so',

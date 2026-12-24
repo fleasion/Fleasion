@@ -32,6 +32,9 @@ from PySide6.QtCore import QObject, Signal
 from fleasion.utils import (
     CONFIG_DIR,
     LOCAL_APPDATA,
+    MOD_CACHE_DIR,
+    MOD_ORIGINALS_DIR,
+    MODIFICATIONS_JSON,
     ROBLOX_PROCESS,
     format_count,
     get_roblox_player_exe_path,
@@ -106,9 +109,6 @@ class _ExceptionBoundary:
 
 # Paths
 
-MODIFICATIONS_JSON = CONFIG_DIR / 'modifications.json'
-MOD_ORIGINALS_DIR = CONFIG_DIR / 'ModOriginals'
-MOD_CACHE_DIR = CONFIG_DIR / 'ModCache'
 READ_ONLY_STATE_FILE = CONFIG_DIR / 'read_only_modes.json'
 
 
