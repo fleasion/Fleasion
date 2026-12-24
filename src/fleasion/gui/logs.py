@@ -5,7 +5,7 @@ from __future__ import annotations
 import sys
 from typing import override
 
-from PySide6.QtCore import QSize, Qt, QTimer
+from PySide6.QtCore import QPoint, QSize, Qt, QTimer
 from PySide6.QtGui import (
     QCloseEvent,
     QColor,
@@ -37,6 +37,14 @@ from fleasion.widgets.window_size import largest_opening_size
 
 _DEFAULT_SIZE = QSize(1000, 650)
 """Wide enough that most log lines do not wrap."""
+
+
+def _match_format() -> QTextCharFormat:
+    """How a match of the search is highlighted."""
+    match = QTextCharFormat()
+    match.setBackground(QColor('#f5c518'))
+    match.setForeground(QColor('#000000'))
+    return match
 
 
 class LogsWindow(QDialog):
@@ -105,6 +113,11 @@ class LogsWindow(QDialog):
         layout.addLayout(bottom)
         self.setLayout(layout)
 
+        # Scrolling, resizing and new lines each bring other matches into view
+        scrollbar = self.text_edit.verticalScrollBar()
+        scrollbar.valueChanged.connect(self._highlight_matches)
+        scrollbar.rangeChanged.connect(self._highlight_matches)
+
         # Ctrl+F focuses the search bar
         shortcut = QShortcut(QKeySequence('Ctrl+F'), self)
         shortcut.activated.connect(self._focus_search)
@@ -127,31 +140,32 @@ class LogsWindow(QDialog):
         self.text_edit.setFocus()
 
     def _on_search(self, text: str) -> None:
-        """Highlight all occurrences of the search text."""
-        extra_selections: list[QTextEdit.ExtraSelection] = []
-
+        """Show the first occurrence of the search text, and highlight those in view."""
         if text:
-            highlight_fmt = QTextCharFormat()
-            highlight_fmt.setBackground(QColor('#f5c518'))
-            highlight_fmt.setForeground(QColor('#000000'))
-
-            doc = self.text_edit.document()
-            cursor = doc.find(text)
-            first_cursor = None
-            while not cursor.isNull():
-                if first_cursor is None:
-                    first_cursor = cursor
-                sel = QTextEdit.ExtraSelection()
-                sel.format = highlight_fmt
-                sel.cursor = cursor
-                extra_selections.append(sel)
-                cursor = doc.find(text, cursor)
-
-            if first_cursor:
-                self.text_edit.setTextCursor(first_cursor)
+            first = self.text_edit.document().find(text)
+            if not first.isNull():
+                self.text_edit.setTextCursor(first)
                 self.text_edit.ensureCursorVisible()
+        self._highlight_matches()
 
-        self.text_edit.setExtraSelections(extra_selections)
+    def _highlight_matches(self) -> None:
+        """Highlight the search text where it is in view, as a long log can have it on every line."""
+        selections: list[QTextEdit.ExtraSelection] = []
+        text = self._search_input.text()
+        if text:
+            corner = self.text_edit.viewport().rect().bottomRight()
+            end = self.text_edit.cursorForPosition(corner).position()
+            top = self.text_edit.cursorForPosition(QPoint(0, 0))
+            top.movePosition(QTextCursor.MoveOperation.StartOfBlock)
+
+            match = self.text_edit.document().find(text, top)
+            while not match.isNull() and match.selectionStart() <= end:
+                selection = QTextEdit.ExtraSelection()
+                selection.format = _match_format()
+                selection.cursor = match
+                selections.append(selection)
+                match = self.text_edit.document().find(text, match)
+        self.text_edit.setExtraSelections(selections)
 
     def _start_updates(self) -> None:
         self.timer = QTimer(self)
@@ -192,9 +206,7 @@ class LogsWindow(QDialog):
             if was_at_bottom:
                 scrollbar.setValue(scrollbar.maximum())
 
-            # Re-apply search highlights if a search is active
-            if self._search_input.text():
-                self._on_search(self._search_input.text())
+            self._highlight_matches()
 
     def _copy_all(self) -> None:
         QApplication.clipboard().setText(self.text_edit.toPlainText())

@@ -29,6 +29,7 @@ def test_log_viewer_appends_new_entries_without_replacing_existing_text(
     monkeypatch.setattr(logs, 'log_buffer', buffer)
     buffer.log('Test', 'first')
     window = logs.LogsWindow()
+    window.show()
     try:
         before = window.text_edit.toPlainText()
         assert 'first' in before
@@ -40,6 +41,28 @@ def test_log_viewer_appends_new_entries_without_replacing_existing_text(
         window._update_logs()  # pyright: ignore[reportPrivateUsage]
         assert window.text_edit.toPlainText() == before + '\n' + buffer.get_all()[-1]
         assert len(window.text_edit.extraSelections()) == 2
+
+        # Only what is in view is highlighted, wherever that is
+        for number in range(500):
+            buffer.log('Test', f'line {number}')
+        window._update_logs()  # pyright: ignore[reportPrivateUsage]
+        window._search_input.setText('line 300')  # pyright: ignore[reportPrivateUsage]
+        assert window.text_edit.textCursor().selectedText() == 'line 300'
+        assert len(window.text_edit.extraSelections()) == 1
+        window._search_input.setText('line')  # pyright: ignore[reportPrivateUsage]
+        assert 1 < len(window.text_edit.extraSelections()) < 100
+        window.text_edit.verticalScrollBar().setValue(0)
+        highlighted = {
+            selection.cursor.blockNumber()  # pyright: ignore[reportAttributeAccessIssue]
+            for selection in window.text_edit.extraSelections()
+        }
+        assert min(highlighted) == 2
+
+        # New lines leave the view where it is
+        window.text_edit.verticalScrollBar().setValue(100)
+        buffer.log('Test', 'line again')
+        window._update_logs()  # pyright: ignore[reportPrivateUsage]
+        assert window.text_edit.verticalScrollBar().value() == 100
     finally:
         window.close()
         window.deleteLater()
