@@ -39,14 +39,6 @@ _DEFAULT_SIZE = QSize(1000, 650)
 """Wide enough that most log lines do not wrap."""
 
 
-def _match_format() -> QTextCharFormat:
-    """How a match of the search is highlighted."""
-    match = QTextCharFormat()
-    match.setBackground(QColor('#f5c518'))
-    match.setForeground(QColor('#000000'))
-    return match
-
-
 class LogsWindow(QDialog):
     """Logs viewer window."""
 
@@ -158,10 +150,13 @@ class LogsWindow(QDialog):
             top = self.text_edit.cursorForPosition(QPoint(0, 0))
             top.movePosition(QTextCursor.MoveOperation.StartOfBlock)
 
+            highlight = QTextCharFormat()
+            highlight.setBackground(QColor('#f5c518'))
+            highlight.setForeground(QColor('#000000'))
             match = self.text_edit.document().find(text, top)
             while not match.isNull() and match.selectionStart() <= end:
                 selection = QTextEdit.ExtraSelection()
-                selection.format = _match_format()
+                selection.format = highlight
                 selection.cursor = match
                 selections.append(selection)
                 match = self.text_edit.document().find(text, match)
