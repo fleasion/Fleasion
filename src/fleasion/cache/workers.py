@@ -26,7 +26,8 @@ type TypeProbeResult = tuple[str, int, str, AssetContent | None]
 class SearchWorkerThread(QThread):
     """Worker thread for filtering assets without blocking UI."""
 
-    results_ready = Signal(list)
+    results_ready = Signal(object)
+    """The matching records, as an object since a list signal would copy each one."""
 
     def __init__(
         self,

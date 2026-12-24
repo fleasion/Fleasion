@@ -56,8 +56,8 @@ class NameResolver(QObject):
     a restart. Assets in visible rows go first.
     """
 
-    resolved = Signal()
-    """Emitted from the resolver's thread after a batch resolves."""
+    resolved = Signal(object)
+    """Emitted from the resolver's thread after a batch resolves, with the asset IDs in it."""
 
     def __init__(
         self,
@@ -224,10 +224,11 @@ class NameResolver(QObject):
                 meta.creator_name = names.get(meta.creator_id)
         if self._stop.is_set():
             return
-        self.remember(
-            {asset_id: meta for asset_id, meta in metadata.items() if asset_id in self.asset_info}
-        )
-        self.resolved.emit()
+        known = {
+            asset_id: meta for asset_id, meta in metadata.items() if asset_id in self.asset_info
+        }
+        self.remember(known)
+        self.resolved.emit(list(known))
 
     def _defer(self, batch: Sequence[str]) -> None:
         """Back off the assets in a batch that still need metadata."""

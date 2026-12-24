@@ -276,14 +276,33 @@ def test_count_translation_uses_selected_language_without_english_noun_leak(
         localization.set_language('en')
 
 
-def _translation_keys_from_expression(node: ast.expr) -> list[str] | None:
+def _identifier_tables(tree: ast.Module) -> dict[str, list[str]]:
+    """The values of each module-level dict that maps something to string constants, by its name."""
+    tables: dict[str, list[str]] = {}
+    for node in tree.body:
+        if not isinstance(node, ast.AnnAssign) or not isinstance(node.target, ast.Name):
+            continue
+        if not isinstance(node.value, ast.Dict):
+            continue
+        values = [value.value for value in node.value.values if isinstance(value, ast.Constant)]
+        strings = [value for value in values if isinstance(value, str)]
+        if len(strings) == len(node.value.values):
+            tables[node.target.id] = strings
+    return tables
+
+
+def _translation_keys_from_expression(
+    node: ast.expr, tables: dict[str, list[str]]
+) -> list[str] | None:
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         return [node.value]
     if isinstance(node, ast.IfExp):
-        body = _translation_keys_from_expression(node.body)
-        orelse = _translation_keys_from_expression(node.orelse)
+        body = _translation_keys_from_expression(node.body, tables)
+        orelse = _translation_keys_from_expression(node.orelse, tables)
         if body is not None and orelse is not None:
             return body + orelse
+    if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name):
+        return tables.get(node.value.id)
     return None
 
 
@@ -296,6 +315,7 @@ def test_all_translation_identifiers_exist_in_english_table() -> None:
         if path.name == 'localization.py' or 'translations' in path.parts:
             continue
         tree = ast.parse(path.read_text(encoding='utf-8'), filename=str(path))
+        tables = _identifier_tables(tree)
         for node in ast.walk(tree):
             if not (
                 isinstance(node, ast.Call)
@@ -315,7 +335,7 @@ def test_all_translation_identifiers_exist_in_english_table() -> None:
                 continue
             location = f'{path.relative_to(source_root)}:{node.lineno}'
             for expression in identifier_expressions:
-                keys = _translation_keys_from_expression(expression)
+                keys = _translation_keys_from_expression(expression, tables)
                 if keys is None:
                     unsupported_dynamic.append(f'{location}: {ast.unparse(expression)}')
                     continue

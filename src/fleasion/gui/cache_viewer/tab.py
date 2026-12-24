@@ -11,6 +11,7 @@ from functools import partial
 from pathlib import Path
 from typing import (
     TYPE_CHECKING,
+    Final,
     cast,
     override,
 )
@@ -28,6 +29,7 @@ from PySide6.QtGui import (
     QCursor,
     QResizeEvent,
     QScreen,
+    QShowEvent,
 )
 from PySide6.QtWidgets import (
     QApplication,
@@ -60,7 +62,7 @@ from fleasion.cache.drafts import Drafts
 from fleasion.cache.export import MODIFIED_FORMATS, Exports, other_rig
 from fleasion.cache.export_formats import ExportFormat
 from fleasion.cache.loader import cached_texture
-from fleasion.cache.names import NameResolver
+from fleasion.cache.names import NameResolver, blank_info
 from fleasion.cache.preview.content import PreviewAsset, format_size
 from fleasion.cache.records import (
     ALL_SEARCH_COL_KEYS,
@@ -109,14 +111,23 @@ from .config import set_tray_cache_scraper_enabled
 from .context_menu import CreatorField, MenuHandlers, asset_menu
 from .dialogs import BlacklistDialog, LoadAssetsDialog
 from .export_prompts import Exporter
+from .rows import RecordItem, RowNumberDelegate, number_item, record_at
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Sequence
+    from collections.abc import Collection, Generator, Iterable, Sequence
 
     from libfleasion.rbx import Document
 
     from fleasion.config.settings import Layout, Settings
     from fleasion.gui.replacer_tab import ReplacerTab
+
+_RESOLVED_COLUMNS: Final = (
+    Column.HASH_NAME,
+    Column.CREATOR,
+    Column.UPDATED_AT,
+    Column.CREATED_AT,
+)
+"""The columns that show what the name resolver finds."""
 
 
 class CacheViewerTab(QWidget):
@@ -164,15 +175,10 @@ class CacheViewerTab(QWidget):
         self._table_population.finished.connect(self._finish_initial_population)
         self.destroyed.connect(self._names.request_stop)
 
-        # OPTIMIZATION: Cache asset_id -> row mapping for O(1) lookups instead of O(n) linear search
-        # Updated whenever table structure changes (populate, sort). Validates on read for thread-safety.
-        self._asset_row_cache: dict[str, int] = {}
         self._drafts = Drafts()
 
         # Search worker thread
         self._search_worker: SearchWorkerThread | None = None
-        self._pending_search_text: str = ''
-        self._is_searching: bool = False
 
         # Delete worker thread
         self._delete_worker: DeleteWorkerThread | None = None
@@ -230,7 +236,7 @@ class CacheViewerTab(QWidget):
         # Search debounce timer (longer delay to batch rapid keystrokes)
         self._search_debounce = QTimer(self)
         self._search_debounce.setSingleShot(True)
-        self._search_debounce.timeout.connect(self._do_search)
+        self._search_debounce.timeout.connect(self._refresh_assets)
 
         # Filter debounce timer
         self._filter_debounce = QTimer(self)
@@ -245,7 +251,7 @@ class CacheViewerTab(QWidget):
         self._names.load_persisted()
 
         # Connect background-thread signals to GUI-thread slots.
-        self._names.resolved.connect(self._sync_visible_rows_with_asset_info)
+        self._names.resolved.connect(self._on_names_resolved)
 
         # Refresh to show persisted names
         QTimer.singleShot(0, self._refresh_assets)
@@ -286,6 +292,13 @@ class CacheViewerTab(QWidget):
             worker.deleteLater()
             setattr(self, attr, None)
         self._names.stop()
+
+    @override
+    def showEvent(self, event: QShowEvent) -> None:
+        """List what the cache stored while the tab was hidden."""
+        super().showEvent(event)
+        if self._ui_ready and not self._shutting_down:
+            self._check_for_updates()
 
     @override
     def closeEvent(self, event: QCloseEvent) -> None:
@@ -349,28 +362,6 @@ class CacheViewerTab(QWidget):
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(Column.COUNTER, QHeaderView.ResizeMode.Fixed)
         self.table.setColumnWidth(Column.COUNTER, self._col_toggle_width)
-
-    def _renumber_counters(self) -> None:
-        """Renumber the left-most counter column so it shows 1..N in the
-        current visible order. This should be called after any sort or
-        when the visible ordering changes.
-        """
-        # Block signals to avoid spurious selection/changed events
-        signal_blocker = QSignalBlocker(self.table)
-        with contextlib.suppress(Exception):
-            row_count = self.table.rowCount()
-            for r in range(row_count):
-                old = self.table.item(r, Column.COUNTER)
-                flags = old.flags() if old is not None else Qt.ItemFlag.ItemIsEnabled
-                align = old.textAlignment() if old is not None else Qt.AlignmentFlag.AlignCenter
-                new = NumericSortItem(r, str(r + 1))
-                new.setFlags(flags)
-                new.setTextAlignment(align)
-                self.table.setItem(r, Column.COUNTER, new)
-        del signal_blocker
-
-        # OPTIMIZATION: Update row cache after sort completes so next sync uses fresh positions
-        self._update_asset_row_cache()
 
     def _save_col_settings(self) -> None:
         """Persist column visibility and widths to config."""
@@ -471,10 +462,8 @@ class CacheViewerTab(QWidget):
             return
         self._sort_col_idx = logical_index
         self._sort_order = order
-        # After the internal Qt sort completes (this signal fires before
-        # Qt performs the actual sort), renumber the left-most counter
-        # column so it always shows 1..N in the current visible order.
-        QTimer.singleShot(0, self._renumber_counters)
+        # Qt sorts after this signal, so the rows are only in place by the next event
+        QTimer.singleShot(0, self._index_rows)
         QTimer.singleShot(0, self._schedule_visible_type_probes)
 
     def _on_column_resized(self, logical_index: int, _old_size: int, new_size: int) -> None:
@@ -836,6 +825,7 @@ class CacheViewerTab(QWidget):
         self.table.setSelectionMode(QTableWidget.SelectionMode.ExtendedSelection)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.setAlternatingRowColors(True)
+        self.table.setItemDelegateForColumn(Column.COUNTER, RowNumberDelegate(self.table))
         self.table.currentItemChanged.connect(self._on_selection_changed)
         self.table.verticalScrollBar().valueChanged.connect(self._schedule_visible_type_probes)
         # Prevent the counter column from ever becoming the current item.
@@ -903,324 +893,282 @@ class CacheViewerTab(QWidget):
 
         parent_layout.addWidget(footer_widget)
 
-    def _check_for_updates(self) -> None:
-        """Check if cache has new assets and update stats only."""
-        with contextlib.suppress(Exception):
-            stats = cast('dict[str, int]', self.cache_manager.get_cache_stats())
-            total_assets = stats['total_assets']
-            total_size = format_size(stats['total_size'])
-            self.stats_total_label.setText(
-                tr('ui.cache.cache_viewer.total_value_assets', value0=total_assets)
-            )
-            self.stats_size_label.setText(tr('ui.cache.cache_viewer.size_value', value0=total_size))
+    # Listing assets
 
-            # Only refresh table if asset count changed
-            if total_assets != self._last_asset_count:
-                self._last_asset_count = total_assets
-                self._refresh_assets()
+    def _check_for_updates(self) -> None:
+        """Update the stats, and list the assets again if the cache holds more or fewer of them.
+
+        Rows wait while the tab is hidden, as nobody sees them, but new assets
+        still get their names resolved.
+        """
+        total_assets = self._update_stats()
+        if total_assets == self._last_asset_count or self._table_population.running:
+            return
+        if not self.isVisible():
+            self._listed_assets()
+            return
+        self._last_asset_count = total_assets
+        self._refresh_assets()
+
+    def _update_stats(self) -> int:
+        """Show how much the cache holds, and return its asset count."""
+        stats = self.cache_manager.get_cache_stats()
+        total_assets = stats['total_assets']
+        self.stats_total_label.setText(
+            tr('ui.cache.cache_viewer.total_value_assets', value0=total_assets)
+        )
+        self.stats_size_label.setText(
+            tr('ui.cache.cache_viewer.size_value', value0=format_size(stats['total_size']))
+        )
+        return total_assets
+
+    def _listed_assets(self) -> list[AssetRecord]:
+        """The assets the filters and blacklist leave, newest first.
+
+        The name resolver learns of each one, so assets a search hides or
+        that have no row yet are resolved too.
+        """
+        assets = cast('list[AssetRecord]', self.cache_manager.list_assets(self._active_filters))
+        if self._blacklisted_ids:
+            assets = [asset for asset in assets if asset['id'] not in self._blacklisted_ids]
+        for asset in assets:
+            self._info(asset)
+        return assets
+
+    def _info(self, asset: AssetRecord) -> ResolvedAssetInfo:
+        """What is known of an asset, with the hash and any dates from its record."""
+        info = self._asset_info.get(asset['id'])
+        if info is None:
+            info = self._asset_info[asset['id']] = blank_info()
+        info['hash'] = asset.get('hash', '')
+        if info.get('created_at') is None:
+            info['created_at'] = asset.get('resolved_created_at')
+        if info.get('updated_at') is None:
+            info['updated_at'] = asset.get('resolved_updated_at')
+        return info
 
     def _refresh_assets(self) -> None:
-        """Refresh the asset list using search worker for all searches."""
+        """List the assets that pass the filters, the blacklist and the search."""
         if self._shutting_down:
             return
-        # Stop any existing search
         if self._search_worker is not None:
             self._search_worker.stop()
             self._search_worker.quit()
             self._search_worker.wait()
             self._search_worker = None
 
-        # Get search text
+        assets = self._listed_assets()
         search_text = self.search_box.text().strip()
-
-        # Get filter type
-        filter_types = self._active_filters
-
-        # Get assets
-        assets = cast(
-            'list[AssetRecord]',
-            self.cache_manager.list_assets(filter_types),
-        )
-
-        # Apply blacklist filter
-        if self._blacklisted_ids:
-            assets = [a for a in assets if a['id'] not in self._blacklisted_ids]
-
-        # Ensure all assets have _asset_info entries so the background name
-        # resolver can discover and resolve them even when a search filter
-        # hides them from the table.
-        for a in assets:
-            aid = a['id']
-            if aid not in self._asset_info:
-                self._asset_info[aid] = {
-                    'hash': a.get('hash', ''),
-                    'resolved_name': None,
-                    'creator_id': None,
-                    'creator_name': None,
-                    'creator_type': None,
-                    'created_at': a.get('resolved_created_at'),
-                    'updated_at': a.get('resolved_updated_at'),
-                    'row': None,
-                }
-
-        # Spread the initial table population across GUI event-loop turns
-        if not search_text:
-            if self._initial_population:
-                self._initial_population = False
-                self._table_population.start(self._populate_table_steps(assets))
-            else:
-                self._populate_table(assets)
-            return
-
-        # Always use worker thread for searches to prevent UI freezing
-        self._is_searching = True
-        self._search_worker = SearchWorkerThread(
-            assets, search_text, self._asset_info, self._active_search_cols
-        )
-        self._search_worker.results_ready.connect(self._on_search_complete)
-        self._search_worker.finished.connect(self._on_search_finished)
-        self._search_worker.start()
+        if search_text:
+            self._search_worker = SearchWorkerThread(
+                assets, search_text, self._asset_info, self._active_search_cols
+            )
+            self._search_worker.results_ready.connect(self._show_assets)
+            self._search_worker.finished.connect(self._on_search_finished)
+            self._search_worker.start()
+        elif self._initial_population:
+            # Spread the first population across GUI event-loop turns
+            self._initial_population = False
+            self._table_population.start(self._populate_table_steps(assets))
+        else:
+            self._show_assets(assets)
 
     def _finish_initial_population(self) -> None:
         if not self.initial_population_ready:
             self.initial_population_ready = True
             self.initial_population_finished.emit()
 
-    def _populate_table(self, assets: list[AssetRecord]) -> None:
-        """Replace results, cancelling any unfinished startup population."""
+    def _show_assets(self, assets: list[AssetRecord]) -> None:
+        """Show these assets, cancelling any unfinished startup population."""
         if self._shutting_down:
             return
         self._table_population.cancel()
-        for _ in self._populate_table_steps(assets):
-            pass
+        if not self._update_rows(assets):
+            for _ in self._populate_table_steps(assets):
+                pass
         self._finish_initial_population()
 
-    def _populate_table_steps(self, assets: list[AssetRecord]) -> Generator[None]:
-        """Populate rows in small batches while other tabs and input advance."""
-        # Save scroll anchor
-        # Capture the asset_id of the row at the top of the visible viewport
-        # so we can scroll back to it after rebuilding the table.
-        # This prevents the "user teleportation" bug where inserting new rows
-        # resets or jumps the scroll position unexpectedly.
-        anchor_asset_id: str | None = None
-        vsb = self.table.verticalScrollBar()
-        saved_scroll = vsb.value()
-        top_index = self.table.indexAt(self.table.viewport().rect().topLeft())
-        if top_index.isValid():
-            top_row = top_index.row()
-            id_item_ = self.table.item(top_row, Column.HASH_NAME)
-            if id_item_ is not None:
-                raw_asset_data = id_item_.data(Qt.ItemDataRole.UserRole)
-                if isinstance(raw_asset_data, dict):
-                    asset_data = cast('AssetRecord', raw_asset_data)
-                    anchor_asset_id = asset_data.get('id')
+    # Rows
 
-        # Disable updates while populating (major performance boost)
+    @contextlib.contextmanager
+    def _editing_rows(self) -> Generator[None]:
+        """Change rows without signals, repaints or sorting, then sort and repaint them once."""
         signal_blocker = QSignalBlocker(self.table)
         self.table.setUpdatesEnabled(False)
         self.table.setSortingEnabled(False)
-
-        # Track row to restore selection
-        row_to_select: int | None = None
-
         try:
-            # Clear old item memory in C++ before allocating new rows
-            self.table.clearContents()
+            yield
+        finally:
+            self.table.setSortingEnabled(True)
+            self.table.setUpdatesEnabled(True)
+            signal_blocker.unblock()
+
+    def _update_rows(self, assets: list[AssetRecord]) -> bool:
+        """Add, replace and remove only the rows that differ from these assets.
+
+        Returns
+        -------
+        bool
+            False, with nothing changed, if the table was never filled.
+        """
+        shown: dict[tuple[str, int], tuple[int, AssetRecord]] = {}
+        for row in range(self.table.rowCount()):
+            record = record_at(self.table, row)
+            if record is None:
+                return False
+            shown[record['id'], record['type']] = (row, record)
+
+        # The cache makes a new record each time it stores an asset
+        added: list[AssetRecord] = []
+        replaced: list[tuple[int, AssetRecord]] = []
+        for asset in assets:
+            row, record = shown.pop((asset['id'], asset['type']), (-1, None))
+            if record is None:
+                added.append(asset)
+            elif record is not asset or self._pack_has_grown(row, asset):
+                replaced.append((row, asset))
+        removed = sorted((row for row, _record in shown.values()), reverse=True)
+
+        if not (added or replaced or removed):
+            return True
+
+        anchor = self._scroll_anchor()
+        with self._editing_rows():
+            for row, asset in replaced:
+                self._fill_row(row, asset)
+            for row in removed:
+                self.table.removeRow(row)
+            self.table.model().insertRows(0, len(added))
+            for row, asset in enumerate(added):
+                self._fill_row(row, asset)
+
+            # Qt moves on to a neighbour when the current row goes, which nobody picked
+            current = record_at(self.table, self.table.currentRow())
+            if current is not None and current['id'] != self._selected_asset_id:
+                self.table.selectionModel().clearCurrentIndex()
+        self._finish_rows(anchor)
+        return True
+
+    def _populate_table_steps(self, assets: list[AssetRecord]) -> Generator[None]:
+        """Fill the table from nothing, in small batches while other tabs and input advance."""
+        anchor = self._scroll_anchor()
+        with self._editing_rows():
+            # The old rows go before the new ones take memory
             self.table.setRowCount(0)
-
-            # Update table and publish a plain-Python row count for the background
-            # name resolver; it must never query QTableWidget from its worker thread.
             self.table.setRowCount(len(assets))
-            self._names.visible_rows = len(assets)
-
-            # Recalculate toggle column width to fit the largest row number
-            # without truncation.
-            self._recalc_toggle_width(len(assets))
-
             for row, asset in enumerate(assets):
-                asset_id = asset['id']
-                hash_val = asset.get('hash', '')
-
-                # Track if this is the previously selected asset
-                if self._selected_asset_id and asset_id == self._selected_asset_id:
-                    row_to_select = row
-
-                # Initialize or update asset info tracking
-                if asset_id not in self._asset_info:
-                    self._asset_info[asset_id] = {
-                        'hash': hash_val,
-                        'resolved_name': None,
-                        'creator_id': None,
-                        'creator_name': None,
-                        'creator_type': None,
-                        'created_at': asset.get('resolved_created_at'),
-                        'updated_at': asset.get('resolved_updated_at'),
-                        'row': row,
-                    }
-                else:
-                    self._asset_info[asset_id]['row'] = row
-                    if (
-                        self._asset_info[asset_id].get('created_at') is None
-                        and asset.get('resolved_created_at') is not None
-                    ):
-                        self._asset_info[asset_id]['created_at'] = asset.get('resolved_created_at')
-                    if (
-                        self._asset_info[asset_id].get('updated_at') is None
-                        and asset.get('resolved_updated_at') is not None
-                    ):
-                        self._asset_info[asset_id]['updated_at'] = asset.get('resolved_updated_at')
-
-                # Row counter (1-based), not selectable, centred
-                counter_item = NumericSortItem(row, str(row + 1))
-                counter_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-                # Enabled but NOT selectable and NOT focusable - prevents the counter
-                # column from acting as an independent selection anchor when using
-                # keyboard navigation, which caused the double-selection UI bug.
-                counter_item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemNeverHasChildren)
-                self.table.setItem(row, Column.COUNTER, counter_item)
-
-                # Hash/Name, which also carries the asset UserRole payload
-                info = self._asset_info[asset_id]
-                resolved_name = info.get('resolved_name')
-                display_val = resolved_name if self._show_names and resolved_name else hash_val
-                name_item = QTableWidgetItem(display_val)
-                name_item.setData(Qt.ItemDataRole.UserRole, asset)
-                self.table.setItem(row, Column.HASH_NAME, name_item)
-
-                # Creator
-                creator_item = QTableWidgetItem(self._creator_display(info))
-                self.table.setItem(row, Column.CREATOR, creator_item)
-
-                # Asset ID
-                id_item = QTableWidgetItem(asset_id)
-                self.table.setItem(row, Column.ASSET_ID, id_item)
-
-                # Type
-                # Use persisted metadata only while building the table. Payload
-                # correction is lazy and runs for rows near the viewport.
-                type_name = record_type_label(asset)
-                fm = self.table.fontMetrics()
-                max_w = max(100, int(self.width() * 0.15))
-                elided_type = fm.elidedText(type_name, Qt.TextElideMode.ElideRight, max_w)
-                type_item = QTableWidgetItem(elided_type)
-                if elided_type != type_name:
-                    type_item.setToolTip(type_name)
-                self.table.setItem(row, Column.TYPE, type_item)
-
-                # Size
-                # For TexturePack show the combined on-disk slot KTX2 sizes so the
-                # user sees the real texture data footprint, not the tiny XML size.
-                size = asset.get('raw_size', asset.get('size', 0))
-                if asset['type'] == AssetType.TexturePack:
-                    with contextlib.suppress(Exception):
-                        pack_files = self.cache_manager.get_texturepack_slot_pack_paths(asset_id)
-                        if pack_files:
-                            tp_slot_size = sum(f.stat().st_size for f in pack_files)
-                        else:
-                            tp_slot_size = sum(
-                                self.cache_manager.get_texturepack_slot_path(asset_id, slot)
-                                .stat()
-                                .st_size
-                                for slot in (0, 1, 2)
-                                if self.cache_manager.get_texturepack_slot_path(
-                                    asset_id, slot
-                                ).exists()
-                            )
-                        if tp_slot_size > 0:
-                            size = tp_slot_size
-                size_str = format_size(size)
-                size_item = NumericSortItem(size, size_str)
-                self.table.setItem(row, Column.SIZE, size_item)
-
-                # Cached At
-                cached_at = format_table_timestamp(asset.get('cached_at'))
-                cached_item = QTableWidgetItem(cached_at)
-                self.table.setItem(row, Column.CACHED_AT, cached_item)
-
-                # Updated At
-                updated_at = format_table_timestamp(
-                    info.get('updated_at') or asset.get('resolved_updated_at')
-                )
-                updated_item = QTableWidgetItem(updated_at)
-                self.table.setItem(row, Column.UPDATED_AT, updated_item)
-
-                # Created At
-                created_at = format_table_timestamp(
-                    info.get('created_at') or asset.get('resolved_created_at')
-                )
-                created_item = QTableWidgetItem(created_at)
-                self.table.setItem(row, Column.CREATED_AT, created_item)
-
-                # URL
-                url = asset.get('url', '')
-                url_item = QTableWidgetItem(url)
-                self.table.setItem(row, Column.URL, url_item)
+                self._fill_row(row, asset)
                 if row % 32 == 31:
                     yield
+        self._finish_rows(anchor)
 
-        finally:
-            # Re-enable updates
-            del signal_blocker
-            self.table.setUpdatesEnabled(True)
-            self.table.setSortingEnabled(True)
+    def _fill_row(self, row: int, asset: AssetRecord) -> None:
+        """Show an asset on a row."""
+        info = self._info(asset)
+        texts = {
+            Column.CREATOR: self._creator_display(info),
+            Column.ASSET_ID: asset['id'],
+            Column.CACHED_AT: format_table_timestamp(asset.get('cached_at')),
+            Column.UPDATED_AT: format_table_timestamp(info.get('updated_at')),
+            Column.CREATED_AT: format_table_timestamp(info.get('created_at')),
+            Column.URL: asset.get('url', ''),
+        }
+        self.table.setItem(row, Column.COUNTER, number_item())
+        self.table.setItem(row, Column.HASH_NAME, RecordItem(self._name_display(info), asset))
+        for column, text in texts.items():
+            self.table.setItem(row, column, QTableWidgetItem(text))
+        self._show_type(row, record_type_label(asset))
+        size = self._size(asset)
+        self.table.setItem(row, Column.SIZE, NumericSortItem(size, format_size(size)))
 
-        # Ensure counters reflect the visible ordering (in case a sort
-        # operation occurred while populating). Defer to the event loop
-        # so any pending sort completes first.
-        QTimer.singleShot(0, self._renumber_counters)
+    def _show_type(self, row: int, type_name: str) -> None:
+        """Show an asset's type on its row, cut short with a tooltip when it is long."""
+        width = max(100, int(self.width() * 0.15))
+        shown = self.table.fontMetrics().elidedText(type_name, Qt.TextElideMode.ElideRight, width)
+        item = QTableWidgetItem(shown)
+        if shown != type_name:
+            item.setToolTip(type_name)
+        self.table.setItem(row, Column.TYPE, item)
 
-        # Restore selection if the asset still exists
-        if row_to_select is not None:
-            with QSignalBlocker(self.table):
-                self.table.selectRow(row_to_select)
+    def _size(self, asset: AssetRecord) -> int:
+        """An asset's size as the table shows it, for a texture pack that of its captured slots."""
+        size = asset.get('raw_size', asset.get('size', 0))
+        if asset['type'] == AssetType.TexturePack:
+            return self._texture_pack_size(asset['id']) or size
+        return size
 
-        # Restore scroll anchor
-        # Rules:
-        #   1. If user was at the very top (scroll == 0), stay at the top.
-        #      New assets arriving should not push the user away from the top.
-        #   2. If user was scrolled down and anchor asset is still visible,
-        #      restore it to the top of the viewport.
-        #   3. If anchor asset is gone (filter changed), go to top — do NOT
-        #      use the saved pixel value which maps to a random row in the new set.
-        if saved_scroll == 0:
-            # Was at top — stay at top (don't chase anchor, just leave it)
-            vsb.setValue(0)
-        elif anchor_asset_id is not None:
-            new_anchor_row: int | None = None
-            for r in range(self.table.rowCount()):
-                it = self.table.item(r, Column.HASH_NAME)
-                if it is not None:
-                    raw_asset_data = it.data(Qt.ItemDataRole.UserRole)
-                    if isinstance(raw_asset_data, dict):
-                        d = cast('AssetRecord', raw_asset_data)
-                    else:
-                        d = None
-                    if d is not None and d.get('id') == anchor_asset_id:
-                        new_anchor_row = r
-                        break
-            if new_anchor_row is not None:
-                self.table.scrollTo(
-                    self.table.model().index(new_anchor_row, 0),
-                    self.table.ScrollHint.PositionAtTop,
-                )
-            # else: filter changed, anchor gone — leave at top (row 0)
+    def _pack_has_grown(self, row: int, asset: AssetRecord) -> bool:
+        """Whether slots of a texture pack were captured since its row was filled.
 
-        # Update stats
-        with contextlib.suppress(Exception):
-            stats = cast('dict[str, int]', self.cache_manager.get_cache_stats())
-            total_assets = stats['total_assets']
-            total_size = format_size(stats['total_size'])
+        Capturing one leaves the pack's record as it was.
+        """
+        if asset['type'] != AssetType.TexturePack:
+            return False
+        shown = self.table.item(row, Column.SIZE)
+        return isinstance(shown, NumericSortItem) and shown.numeric_val != self._size(asset)
 
-            self.stats_total_label.setText(
-                tr('ui.cache.cache_viewer.total_value_assets', value0=total_assets)
+    def _texture_pack_size(self, asset_id: str) -> int:
+        """The size of a texture pack's captured KTX2 files, as its own XML is tiny."""
+        files = self.cache_manager.get_texturepack_slot_pack_paths(asset_id) or [
+            self.cache_manager.get_texturepack_slot_path(asset_id, slot) for slot in (0, 1, 2)
+        ]
+        size = 0
+        for file in files:
+            # A slot may not be captured
+            with contextlib.suppress(OSError):
+                size += file.stat().st_size
+        return size
+
+    def _finish_rows(self, anchor: AssetRecord | None) -> None:
+        """Bring everything that follows the rows up to date, once they have changed."""
+        self._index_rows()
+        self._recalc_toggle_width()
+
+        # The selected asset, if it was not listed for a while
+        if self._selected_asset_id is not None and self.table.currentRow() < 0:
+            row = self._row_of(self._selected_asset_id)
+            if row is not None:
+                with QSignalBlocker(self.table):
+                    self.table.selectRow(row)
+
+        # New rows never push away the ones being looked at, except at the very top
+        if anchor is None:
+            self.table.verticalScrollBar().setValue(0)
+        elif (row := self._row_of(anchor['id'])) is not None:
+            self.table.scrollTo(
+                self.table.model().index(row, 0), QTableWidget.ScrollHint.PositionAtTop
             )
-            self.stats_size_label.setText(tr('ui.cache.cache_viewer.size_value', value0=total_size))
 
-            self._last_asset_count = total_assets
-
-        # OPTIMIZATION: Update row cache after table populate so background thread can use cached lookups
-        self._update_asset_row_cache()
+        self._last_asset_count = self._update_stats()
         self._schedule_visible_type_probes()
+
+    def _scroll_anchor(self) -> AssetRecord | None:
+        """The asset at the top of the view, or None when scrolled to the very top."""
+        if self.table.verticalScrollBar().value() == 0:
+            return None
+        return record_at(self.table, self.table.rowAt(0))
+
+    def _index_rows(self) -> None:
+        """Note which row each asset is on, after rows change or are sorted."""
+        for info in self._asset_info.values():
+            info['row'] = None
+        for row in range(self.table.rowCount()):
+            record = record_at(self.table, row)
+            if record is not None:
+                self._info(record)['row'] = row
+
+        # The resolver reads this from its thread, where it must not ask the table
+        self._names.visible_rows = self.table.rowCount()
+
+    def _row_of(self, asset_id: str) -> int | None:
+        """The row an asset is on, or None if it is not listed."""
+        row = self._asset_info.get(asset_id, {}).get('row')
+        if row is None:
+            return None
+        record = record_at(self.table, row)
+        return row if record is not None and record['id'] == asset_id else None
+
+    # Correcting types
 
     def _schedule_visible_type_probes(self, *_args: object) -> None:
         """Debounce type correction requests caused by scrolling or sorting."""
@@ -1246,14 +1194,9 @@ class CacheViewerTab(QWidget):
         end_row = min(row_count, bottom_row + prefetch_rows + 1)
 
         for row in range(start_row, end_row):
-            name_item = self.table.item(row, Column.HASH_NAME)
-            if name_item is None:
+            asset_record = record_at(self.table, row)
+            if asset_record is None:
                 continue
-
-            asset = name_item.data(Qt.ItemDataRole.UserRole)
-            if not isinstance(asset, dict):
-                continue
-            asset_record = cast('AssetRecord', asset)
             if asset_record.get('type') not in {AssetType.Image, AssetType.Decal}:
                 continue
             if 'content' in asset_record:
@@ -1308,15 +1251,10 @@ class CacheViewerTab(QWidget):
                 # so future sessions do not need to inspect this payload.
                 self.cache_manager.set_content(asset_id, asset_type, content)
 
-                row = self._asset_row_cache.get(asset_id)
-                if row is None or row >= self.table.rowCount():
+                row = self._row_of(asset_id)
+                asset_record = record_at(self.table, row) if row is not None else None
+                if row is None or asset_record is None:
                     continue
-
-                name_item = self.table.item(row, Column.HASH_NAME)
-                asset = name_item.data(Qt.ItemDataRole.UserRole) if name_item else None
-                if not isinstance(asset, dict):
-                    continue
-                asset_record = cast('AssetRecord', asset)
                 if (
                     str(asset_record.get('hash', '')) != cache_hash
                     or asset_record.get('type') != asset_type
@@ -1372,59 +1310,22 @@ class CacheViewerTab(QWidget):
             self._show_names = enabled
             # Before the table is built, its rows start out drawn this way
             if self._ui_ready:
-                self._redraw_names()
+                self._show_resolved((Column.HASH_NAME,), range(self.table.rowCount()))
 
     def set_show_creator_id(self, enabled: bool) -> None:
         """Show creator IDs in the creator column."""
         if enabled != self._show_creator_id:
             self._show_creator_id = enabled
             if self._ui_ready:
-                self._redraw_creators()
+                self._show_resolved((Column.CREATOR,), range(self.table.rowCount()))
 
     def _on_search_text_changed(self) -> None:
         """Handle search text change - debounce to avoid too many searches."""
         self._search_debounce.stop()
         self._search_debounce.start(300)  # 300ms debounce
 
-    def _do_search(self) -> None:
-        """Execute the actual search after debounce using worker thread."""
-        # Stop any existing search
-        if self._search_worker is not None:
-            self._search_worker.stop()
-            self._search_worker.quit()
-            self._search_worker.wait()
-            self._search_worker = None
-
-        search_text = self.search_box.text().strip()
-
-        # Get filter type and assets
-        filter_types = self._active_filters
-        assets = cast(
-            'list[AssetRecord]',
-            self.cache_manager.list_assets(filter_types),
-        )
-
-        # Spread the initial table population across GUI event-loop turns
-        if not search_text:
-            self._populate_table(assets)
-            return
-
-        # Always use worker thread to prevent UI freezing
-        self._is_searching = True
-        self._search_worker = SearchWorkerThread(
-            assets, search_text, self._asset_info, self._active_search_cols
-        )
-        self._search_worker.results_ready.connect(self._on_search_complete)
-        self._search_worker.finished.connect(self._on_search_finished)
-        self._search_worker.start()
-
-    def _on_search_complete(self, filtered_assets: list[AssetRecord]) -> None:
-        """Handle search results from worker thread."""
-        self._populate_table(filtered_assets)
-
     def _on_search_finished(self) -> None:
         """Handle search worker thread finished."""
-        self._is_searching = False
         worker = self._search_worker
         if worker is not None and not worker.isRunning():
             worker.deleteLater()
@@ -1483,202 +1384,42 @@ class CacheViewerTab(QWidget):
             return str(creator_id)
         return ''
 
-    def _redraw_creators(self) -> None:
-        """Refresh the creator column of every row."""
-        self.table.setUpdatesEnabled(False)
-        try:
-            for info in self._asset_info.values():
-                row = info.get('row')
-                if row is None or row >= self.table.rowCount():
-                    continue
-                creator_item = self.table.item(row, Column.CREATOR)
-                if creator_item:
-                    creator_item.setText(self._creator_display(info))
-        finally:
-            self.table.setUpdatesEnabled(True)
+    def _name_display(self, info: ResolvedAssetInfo) -> str:
+        """An asset's resolved name if those are shown and it has one, or else its hash."""
+        resolved_name = info.get('resolved_name')
+        return resolved_name if self._show_names and resolved_name else info.get('hash', '')
 
-    def _redraw_names(self) -> None:
-        """Show each row's resolved name or its hash, as the setting asks."""
-        # Disable updates for performance
-        self.table.setUpdatesEnabled(False)
-        try:
-            # Update all rows to show either resolved name or hash
-            for info in self._asset_info.values():
-                row = info.get('row')
-                if row is None:
-                    continue
-                if row >= self.table.rowCount():
-                    continue
-
-                resolved_name = info.get('resolved_name')
-                display_val = (
-                    resolved_name if self._show_names and resolved_name else info.get('hash', '')
-                )
-
-                item = self.table.item(row, Column.HASH_NAME)
-                if item:
-                    item.setText(display_val)
-        finally:
-            # Re-enable updates
-            self.table.setUpdatesEnabled(True)
-
-    def _update_asset_row_cache(self) -> None:
-        """Update the asset_id->row mapping cache after table structure changes.
-
-        Called after table populate or sort operations. This enables O(1) lookups
-        instead of O(n) linear searches in _find_row_for_asset.
-
-        OPTIMIZATION: Caches asset positions so the background name resolver thread
-        doesn't have to linearly search the table on every sync.
-        """
-        self._asset_row_cache.clear()
-        for row in range(self.table.rowCount()):
-            item = self.table.item(row, Column.HASH_NAME)
-            if item:
-                asset_data = item.data(Qt.ItemDataRole.UserRole)
-                if asset_data:
-                    asset_id = asset_data.get('id')
-                    if asset_id:
-                        self._asset_row_cache[asset_id] = row
-
-    def _find_row_for_asset(self, asset_id: str) -> int | None:
-        """Find the actual row index for an asset.
-
-        OPTIMIZATION: Uses cached asset_id->row mapping for O(1) lookup when valid.
-        Falls back to linear search (with validation) if cache miss/stale, which also
-        updates the cache automatically.
-
-        Args:
-            asset_id: The asset ID to find
-
-        Returns:
-            The current row index if found, None otherwise
-        """
-        # Try cache first (O(1) path - common case)
-        if asset_id in self._asset_row_cache:
-            row = self._asset_row_cache[asset_id]
-            # Validate cache is still correct (handles sort/filter invalidation)
-            if row < self.table.rowCount():
-                item = self.table.item(row, Column.HASH_NAME)
-                if item:
-                    asset_data = item.data(Qt.ItemDataRole.UserRole)
-                    if asset_data and asset_data.get('id') == asset_id:
-                        return row  # Cache hit!
-            # Cache is stale, fall through to linear search and update
-
-        # Linear search (O(n) path - fallback, also updates cache on hit)
-        for row in range(self.table.rowCount()):
-            item = self.table.item(row, Column.HASH_NAME)
-            if item:
-                asset_data = item.data(Qt.ItemDataRole.UserRole)
-                if asset_data and asset_data.get('id') == asset_id:
-                    self._asset_row_cache[asset_id] = row  # Update cache for next time
-                    return row
-        return None
-
-    def _sync_visible_rows_with_asset_info(self) -> None:
-        """Update visible table rows with resolved names/creators from _asset_info.
-
-        Called after the background name-resolver finishes a batch.
-
-        Performance contract: O(k) where k = number of assets with new data.
-        Never falls back to O(n) linear scan — if an asset isn't in
-        _asset_row_cache it's simply not in the current view (filtered/sorted
-        out) and we skip it.  The cache is always rebuilt by
-        _update_asset_row_cache() after every _populate_table call, so a
-        cache miss genuinely means "not visible", not "cache stale".
-        """
-        row_count = self.table.rowCount()
-        if row_count == 0:
+    def _show_resolved(self, columns: Collection[Column], rows: Iterable[int]) -> None:
+        """Show what is known of the assets on some rows by now, in some of the resolved columns."""
+        changes: list[tuple[QTableWidgetItem, str]] = []
+        for row in rows:
+            record = record_at(self.table, row)
+            if record is None:
+                continue
+            info = self._info(record)
+            texts = {
+                Column.HASH_NAME: self._name_display(info),
+                Column.CREATOR: self._creator_display(info),
+                Column.UPDATED_AT: format_table_timestamp(info.get('updated_at')),
+                Column.CREATED_AT: format_table_timestamp(info.get('created_at')),
+            }
+            for column in columns:
+                item = self.table.item(row, column)
+                if item is not None and item.text() != texts[column]:
+                    changes.append((item, texts[column]))
+        if not changes:
             return
+        with self._editing_rows():
+            for item, text in changes:
+                item.setText(text)
+        self._index_rows()
 
-        self.table.setUpdatesEnabled(False)
-        try:
-            for asset_id, info in self._asset_info.items():
-                # Fast O(1) cache lookup — no linear scan ever.
-                row = self._asset_row_cache.get(asset_id)
-                if row is None or row >= row_count:
-                    continue  # Not in current view; skip.
-
-                # Validate cache is still correct (sort/filter may shift rows).
-                # Validation is O(1) — just one item() call.
-                item = self.table.item(row, Column.HASH_NAME)
-                if not item:
-                    continue
-                asset_data = item.data(Qt.ItemDataRole.UserRole)
-                if not asset_data or asset_data.get('id') != asset_id:
-                    # Cache is stale for this asset — skip rather than scan.
-                    # It will be corrected on the next _populate_table call.
-                    continue
-
-                # Update name column if resolved
-                resolved_name = info.get('resolved_name')
-                if self._show_names and resolved_name and item.text() != resolved_name:
-                    item.setText(resolved_name)
-
-                # Update creator column if resolved
-                if info.get('creator_name') is not None or info.get('creator_id') is not None:
-                    creator_item = self.table.item(row, Column.CREATOR)
-                    if creator_item:
-                        desired = self._creator_display(info)
-                        if creator_item.text() != desired:
-                            creator_item.setText(desired)
-
-                # Update Roblox asset timestamps if resolved
-                updated_item = self.table.item(row, Column.UPDATED_AT)
-                updated_at = format_table_timestamp(info.get('updated_at'))
-                if updated_item and updated_item.text() != updated_at:
-                    updated_item.setText(updated_at)
-                created_item = self.table.item(row, Column.CREATED_AT)
-                created_at = format_table_timestamp(info.get('created_at'))
-                if created_item and created_item.text() != created_at:
-                    created_item.setText(created_at)
-        finally:
-            self.table.setUpdatesEnabled(True)
-            self.table.viewport().update()
-
-        # If a search is active, re-run it so that assets whose names were
-        # just resolved (and now match the query) appear in the results.
+    def _on_names_resolved(self, asset_ids: list[str]) -> None:
+        """Show what the name resolver found, and search again as more may match now."""
+        rows = [row for asset_id in asset_ids if (row := self._row_of(asset_id)) is not None]
+        self._show_resolved(_RESOLVED_COLUMNS, rows)
         if self.search_box.text().strip():
             self._search_debounce.start(400)
-
-    def _update_row_name(self, asset_id: str, name: str) -> None:
-        """Update a single row's name cell (thread-safe via QTimer)."""
-        info = self._asset_info.get(asset_id)
-        if not info:
-            return
-        row = info.get('row')
-        if row is None or row >= self.table.rowCount():
-            return
-        # Only update if Show Names is enabled
-        if self._show_names:
-            item = self.table.item(row, Column.HASH_NAME)
-            if item:
-                item.setText(name)
-                # Force immediate repaint of this row
-                self.table.viewport().update()
-
-    def _update_row_creator(
-        self, asset_id: str, _creator_id: int | None, _creator_name: str | None
-    ) -> None:
-        """Update a single row's creator cell (thread-safe via QTimer).
-
-        Args:
-            asset_id: The asset ID
-            creator_id: The numeric creator ID (for fallback display)
-            creator_name: The resolved creator name (preferred display)
-        """
-        info = self._asset_info.get(asset_id)
-        if not info:
-            return
-        row = info.get('row')
-        if row is None or row >= self.table.rowCount():
-            return
-        item = self.table.item(row, Column.CREATOR)
-        if item:
-            item.setText(self._creator_display(info))
-            # Force immediate repaint of this row
-            self.table.viewport().update()
 
     def _resolved_name(self, asset_id: str) -> str | None:
         """The name Roblox gives an asset, if it resolved."""
@@ -1686,22 +1427,15 @@ class CacheViewerTab(QWidget):
 
     def _get_selected_asset(self) -> AssetRecord | None:
         """The asset on the current row, or None."""
-        current_row = self.table.currentRow()
-        if current_row < 0:
-            return None
-        id_item = self.table.item(current_row, Column.HASH_NAME)
-        if not id_item:
-            return None
-        return cast('AssetRecord | None', id_item.data(Qt.ItemDataRole.UserRole))
+        return record_at(self.table, self.table.currentRow())
 
     def _selected_named_assets(self) -> list[tuple[str, AssetRecord]]:
         """The name shown for each selected asset, and its record, top to bottom."""
         selected: list[tuple[str, AssetRecord]] = []
         for index in sorted(self.table.selectionModel().selectedRows(), key=lambda i: i.row()):
             item = self.table.item(index.row(), Column.HASH_NAME)
-            asset = item.data(Qt.ItemDataRole.UserRole) if item is not None else None
-            if item is not None and isinstance(asset, dict):
-                selected.append((item.text() or 'Unknown', cast('AssetRecord', asset)))
+            if isinstance(item, RecordItem):
+                selected.append((item.text() or 'Unknown', item.record))
         return selected
 
     def _selected_assets(self) -> list[AssetRecord]:
@@ -1747,11 +1481,9 @@ class CacheViewerTab(QWidget):
         assets_to_delete: list[AssetRecord] = []
         for row_index in selected_rows:
             row = row_index.row()
-            item = self.table.item(row, Column.HASH_NAME)
-            if item:
-                asset = item.data(Qt.ItemDataRole.UserRole)
-                if asset:
-                    assets_to_delete.append(asset)
+            asset = record_at(self.table, row)
+            if asset is not None:
+                assets_to_delete.append(asset)
 
         if not assets_to_delete:
             return
@@ -1890,15 +1622,8 @@ class CacheViewerTab(QWidget):
         """Name a listed asset for what its payload holds, in its record and its row."""
         asset['content'] = content.value
         asset['type_name'] = content.type_name or asset['type_name']
-        type_item = self.table.item(row, Column.TYPE) if row >= 0 else None
-        if type_item is None:
-            return
-        type_name = asset_type_label(asset['type'], content)
-        fm = self.table.fontMetrics()
-        max_w = max(100, int(self.width() * 0.15))
-        elided_type = fm.elidedText(type_name, Qt.TextElideMode.ElideRight, max_w)
-        type_item.setText(elided_type)
-        type_item.setToolTip(type_name if elided_type != type_name else '')
+        if row >= 0:
+            self._show_type(row, asset_type_label(asset['type'], content))
 
     def _on_selection_changed(self) -> None:
         """Preview the selected asset, in place of the one on show."""
@@ -2223,10 +1948,8 @@ class CacheViewerTab(QWidget):
         if self._settings is not None:
             self._settings.scraper_blacklist = ids
         for row in range(self.table.rowCount()):
-            item = self.table.item(row, Column.HASH_NAME)
-            asset = item.data(Qt.ItemDataRole.UserRole) if item is not None else None
-            asset_id = cast('AssetRecord', asset).get('id') if isinstance(asset, dict) else None
-            self.table.setRowHidden(row, asset_id in self._blacklisted_ids)
+            asset = record_at(self.table, row)
+            self.table.setRowHidden(row, asset is not None and asset['id'] in self._blacklisted_ids)
 
     def _show_load_asset_dialog(self) -> None:
         """Download assets from Roblox by their IDs, without blocking the rest of the app."""

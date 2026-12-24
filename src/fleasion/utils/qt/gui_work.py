@@ -25,6 +25,11 @@ class GuiWork(QObject):
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self._advance)
 
+    @property
+    def running(self) -> bool:
+        """Whether there are steps left."""
+        return self._steps is not None
+
     def start(self, steps: Generator[None]) -> None:
         self.cancel()
         self._steps = steps
