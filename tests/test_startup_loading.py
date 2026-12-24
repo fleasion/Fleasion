@@ -288,7 +288,7 @@ def test_cache_population_yields_and_restores_table_state_on_cancel(
     tab = CacheViewerTab(cache_module.CacheManager())
     populate = cast(
         'Callable[[list[dict[str, object]]], Generator[None]]',
-        getattr(tab, '_populate_table_steps'),
+        getattr(tab.table, 'fill'),
     )
     rows: list[dict[str, object]] = [
         {'id': str(index), 'hash': f'hash{index}', 'type': 1, 'size': 10} for index in range(96)
@@ -430,7 +430,7 @@ def test_display_settings_changed_while_the_cache_tab_builds_apply_once_built(
             app.processEvents()
 
         assert tab._show_names is False  # pyright: ignore[reportPrivateUsage]
-        assert tab._show_creator_id is True  # pyright: ignore[reportPrivateUsage]
+        assert tab.table._show_creator_ids is True  # pyright: ignore[reportPrivateUsage]
     finally:
         tab.shutdown()
         tab.close()

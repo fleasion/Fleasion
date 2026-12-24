@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import shutil
-import sys
 import webbrowser
 from functools import partial
 from typing import (
@@ -18,41 +16,29 @@ from PySide6.QtCore import (
     QPoint,
     QSignalBlocker,
     Qt,
-    QThread,
     QTimer,
     Signal,
-)
-from PySide6.QtGui import (
-    QCloseEvent,
-    QCursor,
-    QResizeEvent,
-    QScreen,
-    QShowEvent,
 )
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
     QGroupBox,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
     QLineEdit,
     QMessageBox,
     QPushButton,
     QSplitter,
-    QTableWidget,
-    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 lazy from libfleasion.animation import Rig
 lazy from libfleasion.asset import classify
 
-from fleasion.cache.asset_content import AssetContent, content_of, payload_override
+from fleasion.cache.asset_content import content_of, payload_override
 from fleasion.cache.asset_types import (
     TypeFilter,
     asset_type_display_name,
-    asset_type_label,
     record_type_label,
 )
 from fleasion.cache.cache_manager import CacheManager, entry_content
@@ -60,78 +46,66 @@ from fleasion.cache.drafts import Drafts
 from fleasion.cache.export import MODIFIED_FORMATS, Exports, other_rig
 from fleasion.cache.export_formats import ExportFormat
 from fleasion.cache.loader import cached_texture
-from fleasion.cache.names import NameResolver, blank_info
+from fleasion.cache.names import NameResolver
 from fleasion.cache.preview.content import PreviewAsset, format_size
 from fleasion.cache.records import (
     ALL_SEARCH_COL_KEYS,
     DEFAULT_SEARCH_COL_KEYS,
     AssetRecord,
     CacheScraperSource,
-    ResolvedAssetInfo,
+    asset_key,
     creator_page_url,
-    format_table_timestamp,
     matches_search,
-)
-from fleasion.cache.workers import (
-    DeleteWorkerThread,
-    SearchWorkerThread,
-    TypeProbeKey,
-    TypeProbeResult,
-    TypeProbeWorker,
 )
 from fleasion.gui.page_margins import PageMargins
 from fleasion.localization import tr, tr_count
 from fleasion.utils import format_count, log_buffer, open_folder
 from fleasion.utils.qt.gui_work import GuiWork
+from fleasion.utils.qt.jobs import Jobs
 from fleasion.utils.roblox.asset_types import AssetType
 from fleasion.widgets.preview.panel import PreviewPanel
 from fleasion.widgets.spacing import GAP, page_content_margins
 from fleasion.widgets.tab_footer import TabFooter
-from fleasion.widgets.table_items import NumericSortItem
 from fleasion.widgets.type_filter_popup import CategoryFilterPopup
 lazy from fleasion.gui.delete_cache import ClearCacheButton
 lazy from fleasion.utils.roblox import web
 lazy from libfleasion import animation
 
 from .columns import (
-    COL_TOGGLE_WIDTH,
-    DATA_COLUMNS,
-    DEFAULT_WIDTHS,
-    HIDDEN_BY_DEFAULT,
     Column,
     ColumnFilterPopup,
-    ColumnVisibilityMenu,
-    scraper_columns,
     search_columns,
 )
 from .config import set_tray_cache_scraper_enabled
 from .context_menu import CreatorField, MenuHandlers, asset_menu
 from .dialogs import BlacklistDialog, LoadAssetsDialog
 from .export_prompts import Exporter
-from .rows import RecordItem, RowNumberDelegate, number_item, record_at
+from .export_queue import export_queue
+from .popups import open_beside
+from .table import AssetTable
+from .type_prober import TypeProber
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Generator, Iterable, Sequence
+    from collections.abc import Generator, Sequence
 
     from libfleasion.rbx import Document
+    from PySide6.QtGui import QCloseEvent, QResizeEvent, QShowEvent
 
     from fleasion.config.settings import Layout, Settings
     from fleasion.gui.replacer_tab import ReplacerTab
 
-_RESOLVED_COLUMNS: Final = (
-    Column.HASH_NAME,
-    Column.CREATOR,
-    Column.UPDATED_AT,
-    Column.CREATED_AT,
-)
-"""The columns that show what the name resolver finds."""
+_UPDATE_CHECK_MS: Final = 3000
+"""How often the cache is checked for new assets."""
+
+_REFRESH_DEBOUNCE_MS: Final = 300
+_TYPE_PROBE_DEBOUNCE_MS: Final = 60
 
 
 class CacheViewerTab(QWidget):
     """Tab for viewing and managing cached Roblox assets."""
 
-    # Signals used to marshal background work back onto the GUI thread.
     initial_population_finished = Signal()
+    """Emitted once the table lists the cache for the first time."""
 
     def __init__(
         self,
@@ -153,96 +127,78 @@ class CacheViewerTab(QWidget):
         self._layout = layout
         self._active_filters: set[TypeFilter] = set()
         self._active_search_cols: set[str] = self._load_search_cols()
-        self._last_asset_count = 0  # Track for change detection
-        self._selected_asset_id: str | None = None  # Track selected asset by ID
-        self._show_names = settings.show_names if settings is not None else True
-        self._show_creator_id = settings.show_creator_id if settings is not None else False
+        self._blacklisted_ids = self._load_blacklist()
 
-        # The resolver keeps what is known of each asset, with its table row
+        # What the resolver knows of each asset, and the table that shows it
+        show_names = settings.show_names if settings is not None else True
+        self._show_names = show_names
         self._names = NameResolver(cache_manager, enabled=lambda: self._show_names, parent=self)
         self._asset_info = self._names.asset_info
+        self.table = AssetTable(
+            cache_manager,
+            self._names,
+            layout=layout,
+            show_names=show_names,
+            show_creator_ids=settings.show_creator_id if settings is not None else False,
+        )
         self._exporter = Exporter(self, Exports(cache_manager, self._resolved_name))
         self._shutting_down = False
         self._ui_ready = False
         self._page_content_layout: QVBoxLayout | None = None
 
-        self._initial_population = True
+        # The first listing fills the table a little at a time
+        self._listed_count: int | None = None
         self.initial_population_ready = False
         self._table_population = GuiWork(self)
         self._table_population.finished.connect(self._finish_initial_population)
         self.destroyed.connect(self._names.request_stop)
 
         self._drafts = Drafts()
+        self._searches = Jobs(self)
+        self._deletions = Jobs(self)
+        self._type_prober = TypeProber(cache_manager, self)
 
-        # Search worker thread
-        self._search_worker: SearchWorkerThread | None = None
+        # Typing and picking filters list the assets again once they pause
+        self._refresh_debounce = QTimer(self)
+        self._refresh_debounce.setSingleShot(True)
+        self._refresh_debounce.setInterval(_REFRESH_DEBOUNCE_MS)
+        self._refresh_debounce.timeout.connect(self._refresh_assets)
 
-        # Delete worker thread
-        self._delete_worker: DeleteWorkerThread | None = None
-
-        self._is_deleting: bool = False
-
-        # Type correction is lazy: only rows near the viewport are probed.
-        # Include the cache hash in each key so a replaced payload is checked
-        # again even when its asset ID and type stay the same.
-        self._type_probe_pending: dict[TypeProbeKey, TypeProbeKey] = {}
-        self._type_probe_inflight: set[TypeProbeKey] = set()
-        self._type_probe_checked: set[TypeProbeKey] = set()
-        self._type_probe_worker: TypeProbeWorker | None = None
-
-        # Blacklisted asset IDs (excluded from table)
-        if settings is not None:
-            self._blacklisted_ids: set[str] = set(settings.scraper_blacklist)
-            if self._blacklisted_ids:
-                log_buffer.log(
-                    'Scraper',
-                    f'Loaded blacklist: {format_count(self._blacklisted_ids, "ID")} active — {", ".join(sorted(self._blacklisted_ids, key=lambda x: int(x) if x.isdigit() else 0))}',
-                )
-        else:
-            self._blacklisted_ids: set[str] = set()
-
-        # Column visibility - loaded from config, validated, then applied
-        self._col_visibility: dict[str, bool] = self._load_col_visibility()
-        # Column widths (pixels) - None means "use default"
-        self._col_widths: dict[str, int | None] = self._load_col_widths()
-        # The counter column starts at its narrowest width and widens to fit the rows
-        self._col_toggle_width: int = COL_TOGGLE_WIDTH
-        # Currently active sort column (logical index). Defaults to Cached At.
-        self._sort_col_idx: int = Column.CACHED_AT
-        self._sort_order: Qt.SortOrder = Qt.SortOrder.DescendingOrder
-        # Guard against re-entrant sort-indicator resets when blocking col-0 sort
-        self._in_sort_guard: bool = False
-        # Reference to the shared non-closing visibility menu (created lazily)
-        self._col_visibility_menu: ColumnVisibilityMenu | None = None
-        # Guard: prevent re-entrant column resize saves during programmatic resizes
-        self._resizing_cols: bool = False
+        self._type_probe_debounce = QTimer(self)
+        self._type_probe_debounce.setSingleShot(True)
+        self._type_probe_debounce.setInterval(_TYPE_PROBE_DEBOUNCE_MS)
+        self._type_probe_debounce.timeout.connect(self._probe_nearby_types)
 
         if not defer_setup:
             for _ in self.build_ui():
                 pass
 
+    def _load_blacklist(self) -> set[str]:
+        """The asset IDs the user left out of the table."""
+        blacklist = (
+            set(self._settings.scraper_blacklist) if self._settings is not None else set[str]()
+        )
+        if blacklist:
+            ids = sorted(blacklist, key=lambda asset_id: int(asset_id) if asset_id.isdigit() else 0)
+            log_buffer.log(
+                'Scraper',
+                f'Loaded blacklist: {format_count(ids, "ID")} active — {", ".join(ids)}',
+            )
+        return blacklist
+
     def build_ui(self) -> Generator[None]:
         yield from self._build_ui()
         self._ui_ready = True
-        self.table.horizontalHeader().sectionResized.connect(self._on_column_resized)
+        self.table.columns_changed.connect(self._auto_snap_splitter)
         self.set_proxy_features_enabled(self._proxy_features_enabled())
         self._refresh_timer = QTimer(self)
         self._refresh_timer.timeout.connect(self._check_for_updates)
-        self._refresh_timer.start(3000)  # Check every 3 seconds
+        self._refresh_timer.start(_UPDATE_CHECK_MS)
 
-        # Search debounce timer (longer delay to batch rapid keystrokes)
-        self._search_debounce = QTimer(self)
-        self._search_debounce.setSingleShot(True)
-        self._search_debounce.timeout.connect(self._refresh_assets)
-
-        # Filter debounce timer
-        self._filter_debounce = QTimer(self)
-        self._filter_debounce.setSingleShot(True)
-        self._filter_debounce.timeout.connect(self._refresh_assets)
-
-        self._type_probe_debounce = QTimer(self)
-        self._type_probe_debounce.setSingleShot(True)
-        self._type_probe_debounce.timeout.connect(self._queue_visible_type_probes)
+        self._type_prober.corrected.connect(self.table.redraw)
+        self._exporter.exported.connect(self.table.redraw)
+        self.table.rows_changed.connect(self._schedule_type_probes)
+        self.table.verticalScrollBar().valueChanged.connect(self._schedule_type_probes)
 
         # Load persisted resolved names from index
         self._names.load_persisted()
@@ -267,35 +223,23 @@ class CacheViewerTab(QWidget):
         self._names.request_stop()
         if not self._ui_ready:
             return
-        for timer in (
-            self._refresh_timer,
-            self._search_debounce,
-            self._filter_debounce,
-            self._type_probe_debounce,
-        ):
+        for timer in (self._refresh_timer, self._refresh_debounce, self._type_probe_debounce):
             timer.stop()
 
         self.preview.shutdown()
-        self._exporter.shutdown()
+        self._exporter.detach()
         for dialog in self.findChildren(LoadAssetsDialog):
             dialog.close()
-        for attr in ('_search_worker', '_delete_worker', '_type_probe_worker'):
-            worker = cast('QThread | None', getattr(self, attr, None))
-            if worker is None:
-                continue
-            stop = getattr(worker, 'stop', None)
-            if callable(stop):
-                stop()
-            worker.wait()
-            worker.deleteLater()
-            setattr(self, attr, None)
+        for jobs in (self._searches, self._deletions):
+            jobs.wait()
+        self._type_prober.reset()
         self._names.stop()
 
     @override
     def showEvent(self, event: QShowEvent) -> None:
         """List what the cache stored while the tab was hidden."""
         super().showEvent(event)
-        if self._ui_ready and not self._shutting_down:
+        if self._ui_ready:
             self._check_for_updates()
 
     @override
@@ -304,220 +248,12 @@ class CacheViewerTab(QWidget):
         self.shutdown()
         super().closeEvent(event)
 
-    # Column visibility / width helpers
-
-    def _default_col_visibility(self) -> dict[str, bool]:
-        return {column.key: column not in HIDDEN_BY_DEFAULT for column in DATA_COLUMNS}
-
-    def _load_col_visibility(self) -> dict[str, bool]:
-        """Load column visibility from config. Fall back to defaults, validate."""
-        defaults = self._default_col_visibility()
-        if self._layout is None:
-            return defaults
-        saved = self._layout.scraper_column_visibility
-        merged = {**defaults, **{key: shown for key, shown in saved.items() if key in defaults}}
-        # Validate: at least one visible
-        if not any(merged.values()):
-            # All off - fall back to Hash/Name only (per spec)
-            merged = {column.key: False for column in DATA_COLUMNS}
-            merged[Column.HASH_NAME.key] = True
-
-        return merged
-
-    def _load_col_widths(self) -> dict[str, int | None]:
-        """Load saved column widths from config."""
-        defaults: dict[str, int | None] = {column.key: None for column in DATA_COLUMNS}
-        if self._layout is None:
-            return defaults
-        saved = self._layout.scraper_column_widths
-        return {column.key: saved.get(column.key) for column in DATA_COLUMNS}
-
-    def _recalc_toggle_width(self, total_rows: int | None = None) -> None:
-        """Recalculate and apply the minimal width for the counter column so numeric
-        row counters never get truncated. Uses the table font metrics and
-        applies a small padding for spacing.
-        """
-        try:
-            self._apply_toggle_width(total_rows)
-        except RuntimeError, TypeError, ValueError:
-            # Fall back silently to the legacy constant on Qt/type errors.
-            self._col_toggle_width = COL_TOGGLE_WIDTH
-            with contextlib.suppress(RuntimeError):
-                self.table.setColumnWidth(Column.COUNTER, COL_TOGGLE_WIDTH)
-
-    def _apply_toggle_width(self, total_rows: int | None) -> None:
-        if total_rows is None:
-            total_rows = self.table.rowCount()
-        total_rows = max(1, int(total_rows))
-        fm = self.table.fontMetrics()
-        padding = 10 if sys.platform == 'darwin' else 7
-        width = max(
-            COL_TOGGLE_WIDTH,
-            fm.horizontalAdvance(str(total_rows)) + padding,
-            fm.horizontalAdvance('▼') + padding,
-        )
-        self._col_toggle_width = int(width)
-        header = self.table.horizontalHeader()
-        header.setSectionResizeMode(Column.COUNTER, QHeaderView.ResizeMode.Fixed)
-        self.table.setColumnWidth(Column.COUNTER, self._col_toggle_width)
-
-    def _save_col_settings(self) -> None:
-        """Persist column visibility and widths to config."""
-        if self._layout is None:
-            return
-        self._layout.scraper_column_visibility = self._col_visibility
-        self._layout.scraper_column_widths = {
-            key: width for key, width in self._col_widths.items() if width
-        }
-
-    def _apply_column_visibility(self, initial: bool = False) -> None:
-        """Show/hide table data columns and update resize modes.
-
-        The counter column is always visible and Fixed, and never touched here.
-        The last *visible* data column (index ≥ 1) gets Stretch so it fills the
-        remaining table width with no seam on its right edge.  Every other visible
-        data column is Interactive so the user can drag its seam.
-
-        If the currently active sort column is hidden, reset the sort to
-        'Cached At'.
-        """
-        header = self.table.horizontalHeader()
-
-        # Find which data column will be last visible.
-        visible_columns = [
-            column for column in DATA_COLUMNS if self._col_visibility.get(column.key, True)
-        ]
-        last_visible = visible_columns[-1] if visible_columns else None
-
-        for column in DATA_COLUMNS:
-            visible = column in visible_columns
-            header.setSectionHidden(column, not visible)
-            if visible:
-                if column is last_visible:
-                    header.setSectionResizeMode(column, QHeaderView.ResizeMode.Stretch)
-                else:
-                    header.setSectionResizeMode(column, QHeaderView.ResizeMode.Interactive)
-
-        # If sort column just became hidden, reset to Cached At.
-        sort_column = Column(self._sort_col_idx) if self._sort_col_idx in Column else None
-        if (
-            sort_column is not None
-            and sort_column is not Column.COUNTER
-            and not self._col_visibility.get(sort_column.key, True)
-        ):
-            self._sort_col_idx = Column.CACHED_AT
-            self._sort_order: Qt.SortOrder = Qt.SortOrder.DescendingOrder
-            self.table.sortByColumn(self._sort_col_idx, Qt.SortOrder.DescendingOrder)
-
-        if not initial:
-            self._save_col_settings()
-            QTimer.singleShot(0, self._auto_snap_splitter)
-
-    # Column-visibility menu helpers
-
-    def _get_or_create_col_menu(self) -> ColumnVisibilityMenu:
-        """Return (and lazily create) the shared ColumnVisibilityMenu."""
-        if self._col_visibility_menu is None:
-            self._col_visibility_menu = ColumnVisibilityMenu(self._col_visibility, self)
-            self._col_visibility_menu.visibility_changed.connect(self._on_col_visibility_changed)
-        else:
-            # Keep it in sync with any external changes
-            self._col_visibility_menu.update_from(self._col_visibility)
-        return self._col_visibility_menu
-
-    def _on_header_section_clicked(self, logical_index: int) -> None:
-        """Open the visibility menu when the counter column's ▼ header is clicked."""
-        if logical_index == Column.COUNTER:
-            menu = self._get_or_create_col_menu()
-            # Position below the ▼ header section
-            header = self.table.horizontalHeader()
-            x = header.sectionPosition(Column.COUNTER)
-            pos = header.mapToGlobal(header.rect().bottomLeft())
-            pos.setX(pos.x() + x)
-            menu.exec(pos)
-
-    def _show_col_visibility_from_header(self, _pos: QPoint) -> None:
-        """Right-click on any header section: open menu at cursor."""
-        menu = self._get_or_create_col_menu()
-        menu.exec(QCursor.pos())
-
-    def _on_col_visibility_changed(self, new_visibility: dict[str, bool]) -> None:
-        """Called when the user toggles a column in the visibility menu."""
-        self._col_visibility = new_visibility
-        self._apply_column_visibility()
-
-    # Column resize tracking
-
-    def _on_sort_indicator_changed(self, logical_index: int, order: Qt.SortOrder) -> None:
-        """Block sorting by the counter column; track the sort column for all others."""
-        if self._in_sort_guard:
-            return
-        if logical_index == Column.COUNTER:
-            # The counter column holds the toggle — restore the previous sort immediately
-            self._in_sort_guard = True
-            self.table.sortByColumn(self._sort_col_idx, self._sort_order)
-            self._in_sort_guard = False
-            return
-        self._sort_col_idx = logical_index
-        self._sort_order = order
-        # Qt sorts after this signal, so the rows are only in place by the next event
-        QTimer.singleShot(0, self._index_rows)
-        QTimer.singleShot(0, self._schedule_visible_type_probes)
-
-    def _on_column_resized(self, logical_index: int, _old_size: int, new_size: int) -> None:
-        """Save user-dragged column widths to config."""
-        if self._resizing_cols:
-            return
-        # The counter is Fixed and the last visible column Stretch, so neither is persisted
-        if logical_index == Column.COUNTER:
-            return
-        header = self.table.horizontalHeader()
-        if header.sectionResizeMode(logical_index) == QHeaderView.ResizeMode.Stretch:
-            return
-        self._col_widths[Column(logical_index).key] = new_size
-        self._save_col_settings()
-        QTimer.singleShot(0, self._auto_snap_splitter)
-
-    # Splitter auto-snap
-
     def _auto_snap_splitter(self) -> None:
-        """Resize the splitter so the preview gets as much space as possible.
-
-        The counter column is Fixed, at least COL_TOGGLE_WIDTH wide.
-        The vertical header is hidden, as the counter column numbers the rows.
-        The last visible data column is always Stretch; we use only its header
-        label minimum width when computing table_min so that an over-wide
-        user session doesn't prevent the preview from opening at the right size.
-        """
-        if self.preview_panel.isHidden():
-            return
-
+        """Resize the splitter so the preview gets the space the table does not need."""
         total = self.splitter.width()
-        if total <= 0:
+        if self.preview_panel.isHidden() or total <= 0:
             return
-
-        header = self.table.horizontalHeader()
-
-        # The last visible data column stretches
-        visible_columns = [column for column in DATA_COLUMNS if not header.isSectionHidden(column)]
-        last_visible = visible_columns[-1] if visible_columns else None
-
-        # The counter column is always visible, at its fixed width
-        col_w = self._col_toggle_width
-
-        for column in visible_columns:
-            if column is not last_visible:
-                col_w += self.table.columnWidth(column)
-            elif column is Column.URL:
-                # A URL fills any width, so only its header label counts
-                fm = header.fontMetrics()
-                label = scraper_columns()[column - 1][1]
-                col_w += fm.horizontalAdvance(label) + 24
-            else:
-                col_w += self.table.sizeHintForColumn(column) + 20
-
-        sb_margin = self.table.verticalScrollBar().sizeHint().width() + 4
-        table_min = col_w + sb_margin
+        table_min = self.table.wanted_width()
         splitter_handle = self.splitter.handleWidth()
 
         if table_min + splitter_handle < total:
@@ -582,9 +318,6 @@ class CacheViewerTab(QWidget):
         self._create_actions(layout)
         yield
 
-        # Don't refresh here - wait for the queued refresh after persisted names are loaded
-        # self._refresh_assets()
-
     def _create_filters(self, parent_layout: QVBoxLayout) -> None:
         """Create filter controls."""
         filter_group = QGroupBox(tr('ui.cache.cache_viewer.filters'))
@@ -637,58 +370,10 @@ class CacheViewerTab(QWidget):
         self.popup = CategoryFilterPopup(self, self._active_filters)
         self.popup.filters_changed.connect(self._on_filters_changed)
 
-        # Position the popup relative to the filter button, keeping it on the
-        # same monitor.  The critical rule: NEVER pass a coordinate that is
-        # outside the button's screen geometry to QMenu.exec() — Qt interprets
-        # an off-screen position as "find nearest available space", which may
-        # jump to a completely different monitor.
-        #
-        # Strategy:
-        #   1. Get the screen the button lives on.
-        #   2. Force-size the popup so sizeHint() is accurate.
-        #   3. Prefer below the button; flip above if it overflows bottom.
-        #   4. Clamp X so the right edge stays within the screen.
-        #   5. If neither above nor below fits, pin to bottom of screen on same monitor.
-        # Force layout so sizeHint reflects real dimensions
-        self.popup.adjustSize()
+        open_beside(self.popup, self.filter_btn)
 
-        btn_rect = self.filter_btn.rect()
-        btn_bottom = self.filter_btn.mapToGlobal(btn_rect.bottomLeft())
-        btn_top = self.filter_btn.mapToGlobal(btn_rect.topLeft())
-
-        screen = cast('QScreen | None', self.filter_btn.screen())
-        if screen is None:
-            app = cast('QApplication | None', QApplication.instance())
-            if app is not None:
-                screen = app.screenAt(btn_bottom)
-
-        if screen is None:
-            # No screen info — just show below and trust Qt
-            self.popup.exec(btn_bottom)
-            return
-
-        sg = screen.availableGeometry()
-        self.popup.constrain_to_available_geometry(sg, btn_bottom.y())
-        ph = self.popup.sizeHint().height()
-        pw = self.popup.sizeHint().width()
-
-        # X: left-align with button, clamp so right edge stays on screen
-        x = btn_bottom.x()
-        if x + pw > sg.right():
-            x = sg.right() - pw
-        x = max(x, sg.left())
-
-        # Y: below preferred; flip above if it overflows the bottom of this screen
-        if btn_bottom.y() + ph <= sg.bottom():
-            y = btn_bottom.y()
-        elif btn_top.y() - ph >= sg.top():
-            y = btn_top.y() - ph
-        else:
-            # Neither fits fully — pin to screen bottom so popup is on correct monitor
-            y = sg.bottom() - ph
-            y = max(y, sg.top())
-
-        self.popup.exec(QPoint(x, y))
+    def _on_search_text_changed(self, _text: str) -> None:
+        self._refresh_debounce.start()
 
     def _on_filters_changed(self, filters: set[TypeFilter]) -> None:
         self._active_filters = set(filters)
@@ -702,7 +387,7 @@ class CacheViewerTab(QWidget):
         else:
             self.filter_btn.setText(tr('ui.cache.cache_viewer.value_filters', value0=count))
 
-        self._filter_debounce.start(300)
+        self._refresh_debounce.start()
 
     # Search columns picker
 
@@ -742,97 +427,18 @@ class CacheViewerTab(QWidget):
         self._col_popup = ColumnFilterPopup(self, self._active_search_cols)
         self._col_popup.cols_changed.connect(self._on_search_cols_changed)
 
-        self._col_popup.adjustSize()
-        btn = self.search_col_btn
-        btn_rect = btn.rect()
-        btn_bottom = btn.mapToGlobal(btn_rect.bottomLeft())
-        btn_top = btn.mapToGlobal(btn_rect.topLeft())
-
-        screen = cast('QScreen | None', btn.screen())
-        if screen is None:
-            self._col_popup.exec(btn_bottom)
-            return
-
-        sg = screen.availableGeometry()
-        ph = self._col_popup.sizeHint().height()
-        pw = self._col_popup.sizeHint().width()
-
-        x = btn_bottom.x()
-        if x + pw > sg.right():
-            x = sg.right() - pw
-        x = max(x, sg.left())
-
-        if btn_bottom.y() + ph <= sg.bottom():
-            y = btn_bottom.y()
-        elif btn_top.y() - ph >= sg.top():
-            y = btn_top.y() - ph
-        else:
-            y = max(sg.bottom() - ph, sg.top())
-
-        self._col_popup.exec(QPoint(x, y))
+        open_beside(self._col_popup, self.search_col_btn)
 
     def _on_search_cols_changed(self, cols: set[str]) -> None:
         self._active_search_cols = cols
         self._update_search_col_btn()
         self._save_search_cols()
-        self._search_debounce.start(300)
+        self._refresh_debounce.start()
 
     def _create_table(self, parent_layout: QVBoxLayout) -> None:
-        """Create asset table."""
-        self.table = QTableWidget()
-        self.table.setObjectName('ScraperAssetsTable')
-        self.table.setColumnCount(len(Column))
-        self.table.setHorizontalHeaderLabels(
-            ['▼'] + [label for _key, label, _vis, _width in scraper_columns()]
-        )
-
-        header = self.table.horizontalHeader()
-
-        # The counter column is Fixed, never sorted and never resized by the user
-        header.setSectionResizeMode(Column.COUNTER, QHeaderView.ResizeMode.Fixed)
-        # Use dynamic width based on number of rows so the numeric counter never
-        # gets truncated. The actual width will be recalculated when rows are
-        # populated via `_recalc_toggle_width`.
-        self.table.setColumnWidth(Column.COUNTER, self._col_toggle_width)
-
-        # Apply saved (or default) widths for data columns
-        self._resizing_cols = True
-        for column in DATA_COLUMNS:
-            w = self._col_widths.get(column.key) or DEFAULT_WIDTHS[column]
-            self.table.setColumnWidth(column, w)
-        self._resizing_cols = False
-
-        # Apply visibility + resize modes for data columns (last visible → Stretch)
-        self._apply_column_visibility(initial=True)
-
-        # Hide the native row-number vertical header, as the counter column numbers the rows
-        self.table.verticalHeader().hide()
-
-        # Intercept clicks on the counter column to open the visibility menu
-        # sortIndicatorChanged fires before Qt's internal sort call, so we can
-        # restore the previous sort inside the guard without a visible flicker.
-        header.sortIndicatorChanged.connect(self._on_sort_indicator_changed)
-        # sectionClicked: open the menu when the counter column is clicked
-        header.sectionClicked.connect(self._on_header_section_clicked)
-
-        # Right-click on any header section also opens the visibility menu
-        header.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        header.customContextMenuRequested.connect(self._show_col_visibility_from_header)
-
-        self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-        self.table.setSelectionMode(QTableWidget.SelectionMode.ExtendedSelection)
-        self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        self.table.setAlternatingRowColors(True)
-        self.table.setItemDelegateForColumn(Column.COUNTER, RowNumberDelegate(self.table))
+        """Add the asset table, and follow what the user does in it."""
         self.table.currentItemChanged.connect(self._on_selection_changed)
-        self.table.verticalScrollBar().valueChanged.connect(self._schedule_visible_type_probes)
-        # Prevent the counter column from ever becoming the current item.
-        # If Qt lands on it (e.g. during keyboard nav), silently redirect focus
-        # to the Hash/Name column of the same row so there is one selection anchor.
-        self.table.currentCellChanged.connect(self._redirect_counter_focus)
-        self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._show_context_menu)
-
         parent_layout.addWidget(self.table)
 
     def _create_preview_panel(self) -> PreviewPanel:
@@ -852,9 +458,9 @@ class CacheViewerTab(QWidget):
         footer_widget = TabFooter()
         actions_layout = footer_widget.content_layout
 
-        delete_db_btn = QPushButton(tr('ui.cache.cache_viewer.delete_db'))
-        delete_db_btn.clicked.connect(self._clear_cache)
-        actions_layout.addWidget(delete_db_btn)
+        self._delete_db_btn = QPushButton(tr('ui.cache.cache_viewer.delete_db'))
+        self._delete_db_btn.clicked.connect(self._clear_cache)
+        actions_layout.addWidget(self._delete_db_btn)
 
         actions_layout.addWidget(ClearCacheButton())
 
@@ -900,12 +506,18 @@ class CacheViewerTab(QWidget):
         still get their names resolved.
         """
         total_assets = self._update_stats()
-        if total_assets == self._last_asset_count or self._table_population.running:
+
+        # The first listing is queued or under way
+        if self._listed_count is None or self._table_population.running:
             return
-        if not self.isVisible():
-            self._listed_assets()
-            return
-        self._last_asset_count = total_assets
+
+        # One that failed is tried again, as the tab stays disabled until it succeeds
+        if self.initial_population_ready:
+            if total_assets == self._listed_count:
+                return
+            if not self.isVisible():
+                self._listed_assets()
+                return
         self._refresh_assets()
 
     def _update_stats(self) -> int:
@@ -930,44 +542,35 @@ class CacheViewerTab(QWidget):
         if self._blacklisted_ids:
             assets = [asset for asset in assets if asset['id'] not in self._blacklisted_ids]
         for asset in assets:
-            self._info(asset)
+            self._names.info_of(asset)
         return assets
-
-    def _info(self, asset: AssetRecord) -> ResolvedAssetInfo:
-        """What is known of an asset, with the hash and any dates from its record."""
-        info = self._asset_info.get(asset['id'])
-        if info is None:
-            info = self._asset_info[asset['id']] = blank_info()
-        info['hash'] = asset.get('hash', '')
-        if info.get('created_at') is None:
-            info['created_at'] = asset.get('resolved_created_at')
-        if info.get('updated_at') is None:
-            info['updated_at'] = asset.get('resolved_updated_at')
-        return info
 
     def _refresh_assets(self) -> None:
         """List the assets that pass the filters, the blacklist and the search."""
         if self._shutting_down:
             return
-        if self._search_worker is not None:
-            self._search_worker.stop()
-            self._search_worker.quit()
-            self._search_worker.wait()
-            self._search_worker = None
 
+        # Counted first, so assets stored from here on are noticed at the next check
+        first = self._listed_count is None
+        self._listed_count = self._update_stats()
         assets = self._listed_assets()
-        search_text = self.search_box.text().strip()
-        if search_text:
-            self._search_worker = SearchWorkerThread(
-                assets, search_text, self._asset_info, self._active_search_cols
+
+        # A search still running is for an older listing
+        self._searches.advance()
+        text = self.search_box.text().strip().lower()
+        if text:
+            columns = frozenset(self._active_search_cols)
+            self._searches.run(
+                lambda: [
+                    asset
+                    for asset in assets
+                    if matches_search(asset, text, self._asset_info.get(asset['id'], {}), columns)
+                ],
+                self._show_assets,
+                lambda _error: None,
             )
-            self._search_worker.results_ready.connect(self._show_assets)
-            self._search_worker.finished.connect(self._on_search_finished)
-            self._search_worker.start()
-        elif self._initial_population:
-            # Spread the first population across GUI event-loop turns
-            self._initial_population = False
-            self._table_population.start(self._populate_table_steps(assets))
+        elif first:
+            self._table_population.start(self.table.fill(assets))
         else:
             self._show_assets(assets)
 
@@ -981,296 +584,18 @@ class CacheViewerTab(QWidget):
         if self._shutting_down:
             return
         self._table_population.cancel()
-        if not self._update_rows(assets):
-            for _ in self._populate_table_steps(assets):
+        if not self.table.update_rows(assets):
+            for _ in self.table.fill(assets):
                 pass
         self._finish_initial_population()
 
-    # Rows
+    def _schedule_type_probes(self, *_args: object) -> None:
+        """Check the types of the assets near the view, once it settles."""
+        if not self._shutting_down:
+            self._type_probe_debounce.start()
 
-    @contextlib.contextmanager
-    def _editing_rows(self) -> Generator[None]:
-        """Change rows without signals, repaints or sorting, then sort and repaint them once."""
-        signal_blocker = QSignalBlocker(self.table)
-        self.table.setUpdatesEnabled(False)
-        self.table.setSortingEnabled(False)
-        try:
-            yield
-        finally:
-            self.table.setSortingEnabled(True)
-            self.table.setUpdatesEnabled(True)
-            signal_blocker.unblock()
-
-    def _update_rows(self, assets: list[AssetRecord]) -> bool:
-        """Add, replace and remove only the rows that differ from these assets.
-
-        Returns
-        -------
-        bool
-            False, with nothing changed, if the table was never filled.
-        """
-        shown: dict[tuple[str, int], tuple[int, AssetRecord]] = {}
-        for row in range(self.table.rowCount()):
-            record = record_at(self.table, row)
-            if record is None:
-                return False
-            shown[record['id'], record['type']] = (row, record)
-
-        # The cache makes a new record each time it stores an asset
-        added: list[AssetRecord] = []
-        replaced: list[tuple[int, AssetRecord]] = []
-        for asset in assets:
-            row, record = shown.pop((asset['id'], asset['type']), (-1, None))
-            if record is None:
-                added.append(asset)
-            elif record is not asset or self._pack_has_grown(row, asset):
-                replaced.append((row, asset))
-        removed = sorted((row for row, _record in shown.values()), reverse=True)
-
-        if not (added or replaced or removed):
-            return True
-
-        anchor = self._scroll_anchor()
-        with self._editing_rows():
-            for row, asset in replaced:
-                self._fill_row(row, asset)
-            for row in removed:
-                self.table.removeRow(row)
-            self.table.model().insertRows(0, len(added))
-            for row, asset in enumerate(added):
-                self._fill_row(row, asset)
-
-            # Qt moves on to a neighbour when the current row goes, which nobody picked
-            current = record_at(self.table, self.table.currentRow())
-            if current is not None and current['id'] != self._selected_asset_id:
-                self.table.selectionModel().clearCurrentIndex()
-        self._finish_rows(anchor)
-        return True
-
-    def _populate_table_steps(self, assets: list[AssetRecord]) -> Generator[None]:
-        """Fill the table from nothing, in small batches while other tabs and input advance."""
-        anchor = self._scroll_anchor()
-        with self._editing_rows():
-            # The old rows go before the new ones take memory
-            self.table.setRowCount(0)
-            self.table.setRowCount(len(assets))
-            for row, asset in enumerate(assets):
-                self._fill_row(row, asset)
-                if row % 32 == 31:
-                    yield
-        self._finish_rows(anchor)
-
-    def _fill_row(self, row: int, asset: AssetRecord) -> None:
-        """Show an asset on a row."""
-        info = self._info(asset)
-        texts = {
-            Column.CREATOR: self._creator_display(info),
-            Column.ASSET_ID: asset['id'],
-            Column.CACHED_AT: format_table_timestamp(asset.get('cached_at')),
-            Column.UPDATED_AT: format_table_timestamp(info.get('updated_at')),
-            Column.CREATED_AT: format_table_timestamp(info.get('created_at')),
-            Column.URL: asset.get('url', ''),
-        }
-        self.table.setItem(row, Column.COUNTER, number_item())
-        self.table.setItem(row, Column.HASH_NAME, RecordItem(self._name_display(info), asset))
-        for column, text in texts.items():
-            self.table.setItem(row, column, QTableWidgetItem(text))
-        self._show_type(row, record_type_label(asset))
-        size = self._size(asset)
-        self.table.setItem(row, Column.SIZE, NumericSortItem(size, format_size(size)))
-
-    def _show_type(self, row: int, type_name: str) -> None:
-        """Show an asset's type on its row, cut short with a tooltip when it is long."""
-        width = max(100, int(self.width() * 0.15))
-        shown = self.table.fontMetrics().elidedText(type_name, Qt.TextElideMode.ElideRight, width)
-        item = QTableWidgetItem(shown)
-        if shown != type_name:
-            item.setToolTip(type_name)
-        self.table.setItem(row, Column.TYPE, item)
-
-    def _size(self, asset: AssetRecord) -> int:
-        """An asset's size as the table shows it, for a texture pack that of its captured slots."""
-        size = asset.get('raw_size', asset.get('size', 0))
-        if asset['type'] == AssetType.TexturePack:
-            return self._texture_pack_size(asset['id']) or size
-        return size
-
-    def _pack_has_grown(self, row: int, asset: AssetRecord) -> bool:
-        """Whether slots of a texture pack were captured since its row was filled.
-
-        Capturing one leaves the pack's record as it was.
-        """
-        if asset['type'] != AssetType.TexturePack:
-            return False
-        shown = self.table.item(row, Column.SIZE)
-        return isinstance(shown, NumericSortItem) and shown.numeric_val != self._size(asset)
-
-    def _texture_pack_size(self, asset_id: str) -> int:
-        """The size of a texture pack's captured KTX2 files, as its own XML is tiny."""
-        files = self.cache_manager.get_texturepack_slot_pack_paths(asset_id) or [
-            self.cache_manager.get_texturepack_slot_path(asset_id, slot) for slot in (0, 1, 2)
-        ]
-        size = 0
-        for file in files:
-            # A slot may not be captured
-            with contextlib.suppress(OSError):
-                size += file.stat().st_size
-        return size
-
-    def _finish_rows(self, anchor: AssetRecord | None) -> None:
-        """Bring everything that follows the rows up to date, once they have changed."""
-        self._index_rows()
-        self._recalc_toggle_width()
-
-        # The selected asset, if it was not listed for a while
-        if self._selected_asset_id is not None and self.table.currentRow() < 0:
-            row = self._row_of(self._selected_asset_id)
-            if row is not None:
-                with QSignalBlocker(self.table):
-                    self.table.selectRow(row)
-
-        # New rows never push away the ones being looked at, except at the very top
-        if anchor is None:
-            self.table.verticalScrollBar().setValue(0)
-        elif (row := self._row_of(anchor['id'])) is not None:
-            self.table.scrollTo(
-                self.table.model().index(row, 0), QTableWidget.ScrollHint.PositionAtTop
-            )
-
-        self._last_asset_count = self._update_stats()
-        self._schedule_visible_type_probes()
-
-    def _scroll_anchor(self) -> AssetRecord | None:
-        """The asset at the top of the view, or None when scrolled to the very top."""
-        if self.table.verticalScrollBar().value() == 0:
-            return None
-        return record_at(self.table, self.table.rowAt(0))
-
-    def _index_rows(self) -> None:
-        """Note which row each asset is on, after rows change or are sorted."""
-        for info in self._asset_info.values():
-            info['row'] = None
-        for row in range(self.table.rowCount()):
-            record = record_at(self.table, row)
-            if record is not None:
-                self._info(record)['row'] = row
-
-        # The resolver reads this from its thread, where it must not ask the table
-        self._names.visible_rows = self.table.rowCount()
-
-    def _row_of(self, asset_id: str) -> int | None:
-        """The row an asset is on, or None if it is not listed."""
-        row = self._asset_info.get(asset_id, {}).get('row')
-        if row is None:
-            return None
-        record = record_at(self.table, row)
-        return row if record is not None and record['id'] == asset_id else None
-
-    # Correcting types
-
-    def _schedule_visible_type_probes(self, *_args: object) -> None:
-        """Debounce type correction requests caused by scrolling or sorting."""
-        if hasattr(self, '_type_probe_debounce'):
-            self._type_probe_debounce.start(60)
-
-    def _queue_visible_type_probes(self) -> None:
-        """Queue type checks for the visible rows and a small scroll-ahead buffer."""
-        row_count = self.table.rowCount()
-        if row_count == 0:
-            return
-
-        viewport_height = max(1, self.table.viewport().height())
-        top_row = self.table.rowAt(0)
-        bottom_row = self.table.rowAt(viewport_height - 1)
-        top_row = max(top_row, 0)
-        if bottom_row < 0:
-            bottom_row = row_count - 1
-
-        visible_rows = max(1, bottom_row - top_row + 1)
-        prefetch_rows = max(50, visible_rows * 2)
-        start_row = max(0, top_row - prefetch_rows)
-        end_row = min(row_count, bottom_row + prefetch_rows + 1)
-
-        for row in range(start_row, end_row):
-            asset_record = record_at(self.table, row)
-            if asset_record is None:
-                continue
-            if asset_record.get('type') not in {AssetType.Image, AssetType.Decal}:
-                continue
-            if 'content' in asset_record:
-                continue
-
-            asset_id = str(asset_record.get('id', ''))
-            if not asset_id:
-                continue
-            cache_hash = str(asset_record.get('hash', ''))
-            key = (asset_id, int(asset_record['type']), cache_hash)
-            if key in self._type_probe_checked or key in self._type_probe_inflight:
-                continue
-            self._type_probe_pending[key] = key
-
-        self._start_next_type_probe()
-
-    def _start_next_type_probe(self) -> None:
-        """Start one bounded header-probe batch, leaving later rows queued."""
-        if self._type_probe_worker is not None or not self._type_probe_pending:
-            return
-
-        keys = list(self._type_probe_pending)[:128]
-        for key in keys:
-            self._type_probe_pending.pop(key, None)
-            self._type_probe_inflight.add(key)
-
-        worker = TypeProbeWorker(self.cache_manager, keys)
-        worker.results_ready.connect(self._on_type_probe_results)
-        worker.finished.connect(self._on_type_probe_finished)
-        self._type_probe_worker = worker
-        worker.start()
-
-    def _on_type_probe_results(self, results: list[TypeProbeResult]) -> None:
-        """Apply header-probe results and update only rows still in the table."""
-        self.table.setUpdatesEnabled(False)
-        try:
-            for asset_id, asset_type, cache_hash, content in results:
-                key = (asset_id, asset_type, cache_hash)
-                self._type_probe_inflight.discard(key)
-                self._type_probe_checked.add(key)
-
-                if content is None:
-                    continue
-
-                current_info = cast(
-                    'AssetRecord', self.cache_manager.get_asset_info(asset_id, asset_type) or {}
-                )
-                if str(current_info.get('hash', '')) != cache_hash:
-                    continue
-
-                # Persist the correction once, after the cheap header probe,
-                # so future sessions do not need to inspect this payload.
-                self.cache_manager.set_content(asset_id, asset_type, content)
-
-                row = self._row_of(asset_id)
-                asset_record = record_at(self.table, row) if row is not None else None
-                if row is None or asset_record is None:
-                    continue
-                if (
-                    str(asset_record.get('hash', '')) != cache_hash
-                    or asset_record.get('type') != asset_type
-                ):
-                    continue
-
-                self._show_record_content(row, asset_record, content)
-        finally:
-            self.table.setUpdatesEnabled(True)
-            self.table.viewport().update()
-
-    def _on_type_probe_finished(self) -> None:
-        """Release the completed worker and continue queued viewport probes."""
-        worker = self._type_probe_worker
-        self._type_probe_worker = None
-        if worker is not None:
-            worker.deleteLater()
-        self._start_next_type_probe()
+    def _probe_nearby_types(self) -> None:
+        self._type_prober.probe(self.table.nearby_records())
 
     def _toggle_scraper(self, state: int) -> None:
         """Toggle cache scraper on/off."""
@@ -1306,31 +631,15 @@ class CacheViewerTab(QWidget):
         """Show resolved names instead of hashes in the asset table."""
         if enabled != self._show_names:
             self._show_names = enabled
-            # Before the table is built, its rows start out drawn this way
-            if self._ui_ready:
-                self._show_resolved((Column.HASH_NAME,), range(self.table.rowCount()))
+            self.table.set_show_names(enabled=enabled)
 
     def set_show_creator_id(self, enabled: bool) -> None:
         """Show creator IDs in the creator column."""
-        if enabled != self._show_creator_id:
-            self._show_creator_id = enabled
-            if self._ui_ready:
-                self._show_resolved((Column.CREATOR,), range(self.table.rowCount()))
+        self.table.set_show_creator_ids(enabled=enabled)
 
-    def _on_search_text_changed(self) -> None:
-        """Handle search text change - debounce to avoid too many searches."""
-        self._search_debounce.stop()
-        self._search_debounce.start(300)  # 300ms debounce
-
-    def _on_search_finished(self) -> None:
-        """Handle search worker thread finished."""
-        worker = self._search_worker
-        if worker is not None and not worker.isRunning():
-            worker.deleteLater()
-            self._search_worker = None
-
-    def _on_deletion_complete(self, deleted_count: int, failed_count: int) -> None:
-        """Handle deletion completion from worker thread."""
+    def _on_deleted(self, counts: tuple[int, int]) -> None:
+        """List what is left, and say how many assets were deleted and how many failed to be."""
+        deleted_count, failed_count = counts
         self._refresh_assets()
 
         total = deleted_count + failed_count
@@ -1360,187 +669,51 @@ class CacheViewerTab(QWidget):
             f'Batch deletion completed: {deleted_count} deleted, {failed_count} failed',
         )
 
-    def _on_deletion_finished(self) -> None:
-        """Handle deletion worker thread finished."""
-        self._is_deleting = False
-        worker = self._delete_worker
-        if worker is not None and not worker.isRunning():
-            worker.deleteLater()
-            self._delete_worker = None
-
-    def _creator_display(self, info: ResolvedAssetInfo) -> str:
-        """Return the display text for the creator column based on current toggle state."""
-        creator_name = info.get('creator_name')
-        creator_id = info.get('creator_id')
-        if self._show_creator_id:
-            if creator_id is not None:
-                return str(creator_id)
-            return creator_name or ''
-        if creator_name is not None:
-            return creator_name
-        if creator_id is not None:
-            return str(creator_id)
-        return ''
-
-    def _name_display(self, info: ResolvedAssetInfo) -> str:
-        """An asset's resolved name if those are shown and it has one, or else its hash."""
-        resolved_name = info.get('resolved_name')
-        return resolved_name if self._show_names and resolved_name else info.get('hash', '')
-
-    def _show_resolved(self, columns: Collection[Column], rows: Iterable[int]) -> None:
-        """Show what is known of the assets on some rows by now, in some of the resolved columns."""
-        changes: list[tuple[QTableWidgetItem, str]] = []
-        for row in rows:
-            record = record_at(self.table, row)
-            if record is None:
-                continue
-            info = self._info(record)
-            texts = {
-                Column.HASH_NAME: self._name_display(info),
-                Column.CREATOR: self._creator_display(info),
-                Column.UPDATED_AT: format_table_timestamp(info.get('updated_at')),
-                Column.CREATED_AT: format_table_timestamp(info.get('created_at')),
-            }
-            for column in columns:
-                item = self.table.item(row, column)
-                if item is not None and item.text() != texts[column]:
-                    changes.append((item, texts[column]))
-        if not changes:
-            return
-        with self._editing_rows():
-            for item, text in changes:
-                item.setText(text)
-        self._index_rows()
+    def _on_deletion_failed(self, error: str) -> None:
+        QMessageBox.critical(self, tr('ui.cache.cache_viewer.error'), error)
 
     def _on_names_resolved(self, asset_ids: list[str]) -> None:
         """Show what the name resolver found, and search again as more may match now."""
-        rows = [row for asset_id in asset_ids if (row := self._row_of(asset_id)) is not None]
-        self._show_resolved(_RESOLVED_COLUMNS, rows)
+        self.table.show_resolved(asset_ids)
         if self.search_box.text().strip():
-            self._search_debounce.start(400)
+            self._refresh_debounce.start()
 
     def _resolved_name(self, asset_id: str) -> str | None:
         """The name Roblox gives an asset, if it resolved."""
         return self._asset_info.get(asset_id, {}).get('resolved_name')
 
-    def _get_selected_asset(self) -> AssetRecord | None:
-        """The asset on the current row, or None."""
-        return record_at(self.table, self.table.currentRow())
-
-    def _selected_named_assets(self) -> list[tuple[str, AssetRecord]]:
-        """The name shown for each selected asset, and its record, top to bottom."""
-        selected: list[tuple[str, AssetRecord]] = []
-        for index in sorted(self.table.selectionModel().selectedRows(), key=lambda i: i.row()):
-            item = self.table.item(index.row(), Column.HASH_NAME)
-            if isinstance(item, RecordItem):
-                selected.append((item.text() or 'Unknown', item.record))
-        return selected
-
     def _selected_assets(self) -> list[AssetRecord]:
         """The selected assets, top to bottom."""
-        return [asset for _name, asset in self._selected_named_assets()]
-
-    def _export_selected(self) -> None:
-        """Export the selected asset to a file the user picks."""
-        asset = self._get_selected_asset()
-        if not asset:
-            QMessageBox.warning(
-                self,
-                tr('ui.cache.cache_viewer.no_selection'),
-                tr('ui.cache.cache_viewer.please_select_an_asset_to_export'),
-            )
-            return
-        self._exporter.export_one(asset)
-
-    def _export_all(self) -> None:
-        """Export every asset the filters and search list."""
-        assets = cast('list[AssetRecord]', self.cache_manager.list_assets(self._active_filters))
-        search_text = self.search_box.text().strip().lower()
-        if search_text:
-            assets = [
-                asset
-                for asset in assets
-                if matches_search(asset, search_text, self._asset_info.get(asset['id']))
-            ]
-        self._exporter.export_all(assets)
+        return [asset for _name, asset in self.table.selected()]
 
     def _delete_selected(self) -> None:
         """Delete the selected assets using background worker thread."""
-        selected_rows = self.table.selectionModel().selectedRows()
-        if not selected_rows:
-            QMessageBox.warning(
-                self,
-                tr('ui.cache.cache_viewer.no_selection'),
-                tr('ui.cache.cache_viewer.please_select_assets_to_delete'),
-            )
-            return
-
-        # Collect assets to delete
-        assets_to_delete: list[AssetRecord] = []
-        for row_index in selected_rows:
-            row = row_index.row()
-            asset = record_at(self.table, row)
-            if asset is not None:
-                assets_to_delete.append(asset)
-
-        if not assets_to_delete:
+        assets = self._selected_assets()
+        if not assets:
             return
 
         # Confirm deletion
-        count = len(assets_to_delete)
         reply = QMessageBox.question(
             self,
             tr('ui.cache.cache_viewer.delete_assets'),
             tr(
                 'ui.cache.cache_viewer.delete_value',
-                value0=tr_count(count, 'count.asset.one', 'count.asset.other'),
+                value0=tr_count(assets, 'count.asset.one', 'count.asset.other'),
             ),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.Yes,
         )
 
         if reply == QMessageBox.StandardButton.Yes:
-            # Use background worker thread for fast batch deletion
-            self._is_deleting = True
-            self._delete_worker = DeleteWorkerThread(assets_to_delete, self.cache_manager)
-            self._delete_worker.deletion_complete.connect(self._on_deletion_complete)
-            self._delete_worker.finished.connect(self._on_deletion_finished)
-            self._delete_worker.start()
-
-    def _reset_cache_database(self) -> None:
-        """Reset cached files, index state, and in-flight cache work."""
-        if hasattr(self, '_type_probe_debounce'):
-            self._type_probe_debounce.stop()
-        type_probe_worker = self._type_probe_worker
-        if type_probe_worker is not None:
-            type_probe_worker.stop()
-            type_probe_worker.wait()
-            self._type_probe_worker = None
-        self._type_probe_pending.clear()
-        self._type_probe_inflight.clear()
-        self._type_probe_checked.clear()
-
-        self.cache_manager.clear_memory_cache()
-        if self.cache_scraper:
-            reset_scraper = getattr(self.cache_scraper, 'reset_for_cache_clear', None)
-            if callable(reset_scraper):
-                reset_scraper()
-            else:
-                self.cache_scraper.clear_tracking()
-
-        cache_dir = self.cache_manager.cache_dir
-        if cache_dir.exists():
-            shutil.rmtree(cache_dir)
-            cache_dir.mkdir(parents=True, exist_ok=True)
-        self.cache_manager.index = {'assets': {}, 'version': '1.0'}
-        self.cache_manager.save_index()
-        self._last_asset_count = 0
-        self._asset_info.clear()
-        self._refresh_assets()
-        log_buffer.log('Scraper', 'Database deleted and reset')
+            keys = [asset_key(asset) for asset in assets]
+            self._deletions.run(
+                lambda: self.cache_manager.delete_assets_batch(keys),
+                self._on_deleted,
+                self._on_deletion_failed,
+            )
 
     def _clear_cache(self) -> None:
-        """Delete the entire cache database and files (old Delete DB functionality)."""
+        """Delete everything the cache holds, once the user agrees."""
         reply = QMessageBox.question(
             self,
             tr('ui.cache.cache_viewer.delete_database'),
@@ -1551,32 +724,48 @@ class CacheViewerTab(QWidget):
         if reply != QMessageBox.StandardButton.Yes:
             return
 
-        try:
-            self._reset_cache_database()
-        except (OSError, RuntimeError, TypeError, ValueError) as exc:
-            QMessageBox.critical(
-                self,
-                tr('ui.cache.cache_viewer.error'),
-                tr('ui.cache.cache_viewer.failed_to_delete_database_value', value0=exc),
-            )
+        # Whatever reads the cache would bring back folders that are being
+        # deleted. An export is waited for on the queue, as it may be downloading
+        self._type_probe_debounce.stop()
+        self._type_prober.reset()
+        self._deletions.wait()
+        self._exporter.stop_conversions()
+        self._delete_db_btn.setEnabled(False)
+        export_queue().run_alone(
+            self._delete_cache, self._on_cache_deleted, self._on_cache_deletion_failed
+        )
+
+    def _delete_cache(self) -> None:
+        """Delete the cache, and have the scraper forget what it stored, off the GUI thread."""
+        reset_scraper = getattr(self.cache_scraper, 'reset_for_cache_clear', None)
+        if callable(reset_scraper):
+            reset_scraper()
+        elif self.cache_scraper is not None:
+            self.cache_scraper.clear_tracking()
+        self.cache_manager.delete_everything()
+
+    def _on_cache_deleted(self, _none: None) -> None:
+        log_buffer.log('Scraper', 'Database deleted and reset')
+        if self._shutting_down:
             return
+        self._delete_db_btn.setEnabled(True)
+        self._asset_info.clear()
+        self._refresh_assets()
         QMessageBox.information(
             self,
             tr('ui.cache.cache_viewer.success'),
             tr('ui.cache.cache_viewer.database_deleted_successfully'),
         )
 
-    def _redirect_counter_focus(
-        self, current_row: int, current_col: int, _previous_row: int, _previous_col: int
-    ) -> None:
-        """If Qt moves focus onto the counter column, immediately redirect it
-        to the Hash/Name column of the same row.  This ensures there is always exactly one
-        selection anchor and prevents the double-selection / jump bug that occurs
-        during keyboard navigation when the counter column is non-selectable.
-        """
-        if current_col == Column.COUNTER and current_row >= 0:
-            with QSignalBlocker(self.table):
-                self.table.setCurrentCell(current_row, Column.HASH_NAME)
+    def _on_cache_deletion_failed(self, error: str) -> None:
+        if self._shutting_down:
+            return
+        self._delete_db_btn.setEnabled(True)
+        QMessageBox.critical(
+            self,
+            tr('ui.cache.cache_viewer.error'),
+            tr('ui.cache.cache_viewer.failed_to_delete_database_value', value0=error),
+        )
 
     def _set_preview_title(self, asset_id: str, asset: AssetRecord) -> None:
         info = self._asset_info.get(asset_id, {})
@@ -1600,7 +789,7 @@ class CacheViewerTab(QWidget):
         override = payload_override(asset_type, kind)
         if override is not None and entry_content(asset) is not override:
             self.cache_manager.set_content(asset_id, asset_type, override)
-            self._show_record_content(self.table.currentRow(), asset, override)
+            self.table.redraw([asset])
 
         # An edited structure is kept for its asset until the cache replaces it.
         # The draft on show is saved under its own asset before the key moves on
@@ -1616,19 +805,11 @@ class CacheViewerTab(QWidget):
             )
         )
 
-    def _show_record_content(self, row: int, asset: AssetRecord, content: AssetContent) -> None:
-        """Name a listed asset for what its payload holds, in its record and its row."""
-        asset['content'] = content.value
-        asset['type_name'] = content.type_name or asset['type_name']
-        if row >= 0:
-            self._show_type(row, asset_type_label(asset['type'], content))
-
     def _on_selection_changed(self) -> None:
         """Preview the selected asset, in place of the one on show."""
         self._drafts.keep(self.preview.modified_document())
-        asset = self._get_selected_asset()
+        asset = self.table.current_record()
         if not asset:
-            self._selected_asset_id = None
             self._clear_preview()
             return
 
@@ -1638,8 +819,7 @@ class CacheViewerTab(QWidget):
         if was_hidden:
             QTimer.singleShot(0, self._auto_snap_splitter)
 
-        # Track selected asset ID for persistence across refreshes
-        self._selected_asset_id = asset['id']
+        self.table.picked = asset_key(asset)
         try:
             self._set_preview_title(asset['id'], asset)
         except RuntimeError:
@@ -1673,7 +853,7 @@ class CacheViewerTab(QWidget):
             copy_creator=self._copy_creator_info,
             copy_converted=lambda: self._exporter.copy_converted(assets[0]),
             open_creator=self._open_creator_in_browser,
-            export_game_dump=lambda: self._exporter.export_game_dump(self._selected_named_assets()),
+            export_game_dump=lambda: self._exporter.export_game_dump(self.table.selected()),
             convert_rig=lambda rig: self._exporter.convert_animation_rig(assets[0], rig),
             delete=self._delete_selected,
         )
@@ -1780,17 +960,7 @@ class CacheViewerTab(QWidget):
 
     def _add_selected_to_replacer(self) -> None:
         """Add selected asset IDs to replacer."""
-        selected_rows = self.table.selectionModel().selectedRows()
-        if not selected_rows:
-            return
-
-        asset_ids: list[str] = []
-        for row_index in selected_rows:
-            row = row_index.row()
-            id_item = self.table.item(row, Column.ASSET_ID)
-            if id_item:
-                asset_ids.append(id_item.text())
-
+        asset_ids = [asset['id'] for asset in self._selected_assets()]
         if not asset_ids:
             return
 
@@ -1835,14 +1005,10 @@ class CacheViewerTab(QWidget):
 
     def _add_latest_as_replace_with(self) -> None:
         """Send the latest selected asset ID to the Replace With field."""
-        row = self.table.currentIndex().row()
-        if row < 0:
+        asset = self.table.current_record()
+        if asset is None:
             return
-
-        id_item = self.table.item(row, Column.ASSET_ID)
-        if not id_item:
-            return
-        asset_id = id_item.text()
+        asset_id = asset['id']
 
         replacer_tab = self.replacer_tab
         if replacer_tab:
@@ -1867,7 +1033,6 @@ class CacheViewerTab(QWidget):
 
     def _stop_preview(self) -> None:
         """Stop current preview and hide button."""
-        self._selected_asset_id = None
         self._clear_preview()
         self.stop_preview_btn.hide()
 
@@ -1876,9 +1041,9 @@ class CacheViewerTab(QWidget):
         self._drafts.keep(self.preview.modified_document())
         self.preview.clear()
         self.preview_panel.hide()
-        self._selected_asset_id = None
+        self.table.picked = None
         self.table.clearSelection()
-        self.table.setCurrentItem(cast('QTableWidgetItem', None))
+        self.table.selectionModel().clearCurrentIndex()
         self._drafts.hide()
 
     def _swap_to_rbxm_view(self) -> None:
@@ -1894,13 +1059,11 @@ class CacheViewerTab(QWidget):
         dialog.exec()
 
     def _apply_blacklist(self, ids: list[str]) -> None:
-        """Leave these asset IDs out of the table, hiding their rows in place."""
+        """Leave these asset IDs out of the table."""
         self._blacklisted_ids = set(ids)
         if self._settings is not None:
             self._settings.scraper_blacklist = ids
-        for row in range(self.table.rowCount()):
-            asset = record_at(self.table, row)
-            self.table.setRowHidden(row, asset is not None and asset['id'] in self._blacklisted_ids)
+        self._refresh_assets()
 
     def _show_load_asset_dialog(self) -> None:
         """Download assets from Roblox by their IDs, without blocking the rest of the app."""
@@ -1919,3 +1082,4 @@ class CacheViewerTab(QWidget):
         """List the loaded assets, with the names and creators Roblox gave for them."""
         self._names.remember(metadata)
         self._refresh_assets()
+        self.table.show_resolved(metadata)

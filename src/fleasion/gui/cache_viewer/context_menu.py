@@ -78,7 +78,7 @@ def asset_menu(
     replace_with.triggered.connect(handlers.replace_with)
 
     export_menu = menu.addMenu(tr('cache.context.export_selected'))
-    for export_format in in_menu_order(set(formats)):
+    for export_format in in_menu_order(formats):
         action = export_menu.addAction(export_format.label)
         action.triggered.connect(lambda _=False, chosen=export_format: handlers.export(chosen))
     menu.addSeparator()

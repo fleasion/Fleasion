@@ -5,10 +5,11 @@ from __future__ import annotations
 import gzip
 import hashlib
 import json
+import shutil
 import threading
 import zlib
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Final, Protocol, cast
 
@@ -26,7 +27,6 @@ from .export_formats import (
     ExportFormat,
     convert_document,
     document_formats,
-    in_menu_order,
 )
 
 if TYPE_CHECKING:
@@ -119,6 +119,10 @@ def _migrated(index: CacheIndex) -> CacheIndex:
     return index
 
 
+def _never() -> bool:
+    return False
+
+
 @dataclass(frozen=True, slots=True)
 class _ExportJob:
     """One asset on its way out: its payload, and where it is written."""
@@ -143,6 +147,9 @@ class _ExportJob:
 
     strict: bool = False
     """Whether a failed conversion raises, rather than writing the payload as it is."""
+
+    stopped: Callable[[], bool] = _never
+    """Tells whether to leave out what the export has still to download."""
 
     def path(self, extension: str) -> Path:
         """The export's path with an extension."""
@@ -412,6 +419,9 @@ class CacheManager:
             self.index['assets'][f'{asset_type}_{asset_id}'] = asset_entry
             self._schedule_index_commit()
 
+        # They may have been looked up while only part of the file was there
+        self._export_formats.pop((asset_id, asset_type, asset_entry['hash']), None)
+
         with self._asset_cache_lock:
             self._asset_cache.pop(f'{asset_type}_{asset_id}', None)
 
@@ -487,6 +497,15 @@ class CacheManager:
             log_buffer.log('Scraper', f'Failed to retrieve asset {asset_id}: {e}')
             return None
         return data
+
+    def delete_everything(self) -> None:
+        """Delete every cached file, and start an empty index."""
+        self.clear_memory_cache()
+        if self.cache_dir.exists():
+            shutil.rmtree(self.cache_dir)
+        self.cache_dir.mkdir(parents=True, exist_ok=True)
+        self.index = {'assets': {}, 'version': '1.0'}
+        self.save_index()
 
     def clear_memory_cache(self) -> int:
         """Evict all in-memory asset payloads and return the number removed."""
@@ -591,34 +610,39 @@ class CacheManager:
 
     def get_available_export_formats_for_asset(
         self, asset_id: str, asset_type: int
-    ) -> list[ExportFormat]:
-        """The formats an asset can be exported as, in menu order: its conversions, then its bytes.
+    ) -> frozenset[ExportFormat]:
+        """The formats an asset can be exported as: its conversions, and its bytes.
 
-        They are remembered until the cache stores the asset again.
+        They are remembered for as long as the asset's hash stays the same.
         """
         entry = self.get_asset_info(asset_id, asset_type)
         version = (asset_id, asset_type, entry['hash'] if entry is not None else '')
         formats = self._export_formats.get(version)
-        if formats is None:
-            formats = self._find_export_formats(asset_id, asset_type)
-            if entry is not None:
-                self._export_formats[version] = formats
-        return in_menu_order(set(formats))
+        if formats is not None:
+            return formats
 
-    def _find_export_formats(self, asset_id: str, asset_type: int) -> frozenset[ExportFormat]:
-        """The formats an asset can be exported as, from its file, of which only the start is read."""
-        formats = {ExportFormat.BIN, ExportFormat.RAW}
         path = self.get_asset_path(asset_id, asset_type)
         if not path.is_file() or not path.stat().st_size:
-            return frozenset(formats)
+            return frozenset({ExportFormat.BIN, ExportFormat.RAW})
 
+        # Only the start of the file is read
         kind = classify(path)
         content = content_of(asset_type, kind)
-        formats.update(CONVERSIONS.get(content, ()))
-        formats.update(document_formats(document_kind(asset_type, kind)))
+        formats = frozenset(
+            {
+                ExportFormat.BIN,
+                ExportFormat.RAW,
+                *CONVERSIONS.get(content, ()),
+                *document_formats(document_kind(asset_type, kind)),
+            }
+        )
         if content is AssetContent.MESH and mesh.is_rigged(path):
-            formats.add(ExportFormat.RIGGED_GLB)
-        return frozenset(formats)
+            formats |= {ExportFormat.RIGGED_GLB}
+
+        # A file still being written may be known the next time
+        if entry is not None and kind is not AssetKind.UNKNOWN:
+            self._export_formats[version] = formats
+        return formats
 
     def _export_job(
         self,
@@ -734,7 +758,7 @@ class CacheManager:
         return result
 
     def _export_texture_pack_images(self, job: _ExportJob) -> Path | None:
-        return self._export_texturepack(job.data, job.asset_id, job.directory, job.filename)
+        return self._export_texturepack(job)
 
     def _export_json(self, job: _ExportJob) -> Path | None:
         return job.write('.json', job.data)
@@ -764,58 +788,36 @@ class CacheManager:
         }
         return exporters.get(export_format)
 
-    @staticmethod
-    def _default_format(asset_type: int, kind: AssetKind) -> ExportFormat | None:
-        """What exporting without a format writes: a document as its own kind, a TexturePack as XML."""
-        effective = document_kind(asset_type, kind)
-        if effective is not kind:
-            return ExportFormat.DOCUMENT_RBXL
-        document_format = ExportFormat.for_document(effective)
-        if document_format is not None:
-            return document_format
-        if content_of(asset_type, kind) is AssetContent.TEXTURE_PACK:
-            return ExportFormat.TEXTURE_PACK_XML
-        return None
-
     def _export_asset_impl(
         self,
         asset_id: str,
         asset_type: int,
-        output_path: Path | None,
+        export_format: ExportFormat,
         resolved_name: str | None,
-        export_format: ExportFormat | None,
+        *,
+        stopped: Callable[[], bool],
     ) -> Path | None:
         data = self.get_asset(asset_id, asset_type)
         if not data:
             return None
-        if output_path is not None:
-            output_path.write_bytes(data)
-            return output_path
-
-        # Without a format, anything that has no default is written as it is
-        if export_format is None:
-            export_format = self._default_format(asset_type, classify(data))
-            if export_format is None:
-                return self._export_job(
-                    asset_id, asset_type, data, resolved_name, 'converted'
-                ).write('.bin', data)
 
         exporter = self._exporter(export_format)
         if exporter is None:
             msg = f'{export_format.name} is exported by the cache viewer'
             raise ValueError(msg)
         job = self._export_job(asset_id, asset_type, data, resolved_name, export_format.folder)
-        return exporter(job)
+        return exporter(replace(job, stopped=stopped))
 
     def export_asset(
         self,
         asset_id: str,
         asset_type: int,
-        output_path: Path | None = None,
+        export_format: ExportFormat,
         resolved_name: str | None = None,
-        export_format: ExportFormat | None = None,
+        *,
+        stopped: Callable[[], bool] = _never,
     ) -> Path | None:
-        """Export an asset to the exports folder, or to `output_path` as it is.
+        """Export an asset to the exports folder.
 
         Parameters
         ----------
@@ -823,13 +825,13 @@ class CacheManager:
             The asset's ID.
         asset_type
             The asset's Roblox type ID.
-        output_path
-            Write the payload here unconverted, instead of into the exports folder.
+        export_format
+            How to export it.
         resolved_name
             The asset's name, for the file name.
-        export_format
-            How to export it. Without one, a document is written in its own
-            kind, a TexturePack as XML and anything else as it is.
+        stopped
+            Asked before each download the export needs whether to leave out
+            the rest.
 
         Returns
         -------
@@ -840,9 +842,9 @@ class CacheManager:
             lambda: self._export_asset_impl(
                 asset_id,
                 asset_type,
-                output_path,
-                resolved_name,
                 export_format,
+                resolved_name,
+                stopped=stopped,
             ),
             category='Scraper',
             message=f'Failed to export asset {asset_id}',
@@ -933,14 +935,10 @@ class CacheManager:
         )
         return None
 
-    def _export_texturepack_impl(
-        self,
-        data: bytes,
-        asset_id: str,
-        export_type_dir: Path,
-    ) -> Path | None:
+    def _export_texturepack_impl(self, job: _ExportJob) -> Path | None:
+        asset_id = job.asset_id
         log_buffer.log('Export', f'Starting TexturePack export for {asset_id}')
-        pack = texture.TexturePack.read(data)
+        pack = texture.TexturePack.read(job.data)
         maps: dict[str, str] = {}
         for texture_map in texture.TextureMap:
             map_id = pack.asset_id(texture_map)
@@ -954,7 +952,9 @@ class CacheManager:
 
         exported_count = 0
         for map_name, map_id in maps.items():
-            type_dir = export_type_dir / map_name
+            if job.stopped():
+                break
+            type_dir = job.directory / map_name
             type_dir.mkdir(exist_ok=True)
             texture_data = self.get_asset(str(map_id), 1)
             texture_hash = ''
@@ -989,20 +989,14 @@ class CacheManager:
 
         if exported_count > 0:
             log_buffer.log('Export', f'Exported {exported_count} textures from pack {asset_id}')
-            return export_type_dir
+            return job.directory
         log_buffer.log('Export', f'No textures exported for pack {asset_id}')
         return None
 
-    def _export_texturepack(
-        self,
-        data: bytes,
-        asset_id: str,
-        export_type_dir: Path,
-        _base_filename: str,
-    ) -> Path | None:
+    def _export_texturepack(self, job: _ExportJob) -> Path | None:
         """Export texture pack by extracting all textures to subfolders."""
         try:
-            return self._export_texturepack_impl(data, asset_id, export_type_dir)
+            return self._export_texturepack_impl(job)
         except (
             EOFError,
             OSError,
@@ -1012,7 +1006,7 @@ class CacheManager:
             ValueError,
             requests.RequestException,
         ) as exc:
-            log_buffer.log('Export', f'Failed to export texture pack {asset_id}: {exc}')
+            log_buffer.log('Export', f'Failed to export texture pack {job.asset_id}: {exc}')
             return None
 
     def _delete_asset_files(self, asset_id: str, asset_type: int) -> None:

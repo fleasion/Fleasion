@@ -22,6 +22,8 @@ from fleasion.cache.records import AssetRecord
 from fleasion.gui.cache_viewer import export_prompts
 from fleasion.gui.cache_viewer.export_progress import ExportProgress
 from fleasion.gui.cache_viewer.export_prompts import Exporter
+from fleasion.gui.cache_viewer.export_queue import export_queue
+from libfleasion import mesh
 
 OGG = b'OggS\x00\x02' + bytes(32)
 PNG = b'\x89PNG\r\n\x1a\n' + bytes(24)
@@ -60,7 +62,8 @@ def prompts(cache: cache_module.CacheManager) -> Iterator[Prompts]:
     parent = QWidget()
     exporter = Prompts(parent, Exports(cache, lambda _asset_id: None))
     yield exporter
-    exporter.shutdown()
+    exporter.stop_conversions()
+    export_queue().shut_down()
     parent.deleteLater()
     QApplication.processEvents()
 
@@ -117,7 +120,7 @@ def test_stopping_an_export_leaves_out_the_rest(
     [progress] = prompts.window.findChildren(ExportProgress)
     [cancel] = progress.findChildren(QPushButton)
     cancel.click()
-    assert progress.stopped
+    assert progress.is_stopped()
     release.set()
     _wait_until(lambda: bool(prompts.completed))
     assert prompts.completed == [[Path('exported')]]
@@ -164,10 +167,126 @@ def test_formats_are_the_ones_every_asset_has(cache: cache_module.CacheManager) 
     everything = cast('list[AssetRecord]', cache.list_assets(None))
     assert exports.formats(everything, edited=False) == fallback
 
-    # They are found again once an asset is replaced, and only then
+    # They are found again once an asset is replaced
     cache.store_asset('0', 3, PNG)
     replaced = [asset for asset in cache.list_assets(None) if asset['id'] == '0']
-    found = exports.formats(cast('list[AssetRecord]', replaced), edited=False)
-    assert ExportFormat.PNG in found
-    cache.get_asset_path('0', 3).unlink()
-    assert exports.formats(cast('list[AssetRecord]', replaced), edited=False) == found
+    assert ExportFormat.PNG in exports.formats(
+        cast('list[AssetRecord]', replaced), edited=False
+    )
+
+
+def test_formats_of_a_missing_file_are_not_remembered(cache: cache_module.CacheManager) -> None:
+    [sound] = _store(cache, 1)
+    path = cache.get_asset_path('0', 3)
+    exports = Exports(cache, lambda _asset_id: None)
+    for content in (None, b'', b'Og'):
+        path.unlink(missing_ok=True)
+        if content is not None:
+            path.write_bytes(content)
+        exports.formats([sound], edited=False)
+    cache.store_asset('0', 3, OGG)
+    assert ExportFormat.AUDIO in exports.formats([sound], edited=False)
+
+
+def _held_export(
+    cache: cache_module.CacheManager, monkeypatch: pytest.MonkeyPatch
+) -> tuple[threading.Event, threading.Event]:
+    """Have exports signal that they started, and wait to be released."""
+    started = threading.Event()
+    release = threading.Event()
+
+    def export(*_args: object, **_kwargs: object) -> Path:
+        started.set()
+        assert release.wait(5)
+        return Path('exported')
+
+    monkeypatch.setattr(cache, 'export_asset', export)
+    return started, release
+
+
+def test_an_export_outlives_its_tab(
+    cache: cache_module.CacheManager, prompts: Prompts, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assets = _store(cache, 3)
+    started, release = _held_export(cache, monkeypatch)
+    prompts.export_as(assets, ExportFormat.AUDIO)
+    assert started.wait(5)
+    [progress] = prompts.window.findChildren(ExportProgress)
+    _wait_until(progress.isVisible)
+    prompts.detach()
+    assert progress.isVisible()
+    assert progress.parent() is None
+    prompts.window.close()
+
+    release.set()
+    _wait_until(lambda: bool(prompts.completed))
+    assert len(prompts.completed[0]) == 3
+    assert not progress.isVisible()
+
+
+def test_stopping_everything_waits_for_the_asset_being_written(
+    cache: cache_module.CacheManager, prompts: Prompts, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assets = _store(cache, 3)
+    started, release = _held_export(cache, monkeypatch)
+    prompts.export_as(assets, ExportFormat.AUDIO)
+    prompts.export_as(assets, ExportFormat.AUDIO)
+    assert started.wait(5)
+    threading.Timer(0.1, release.set).start()
+    export_queue().shut_down()
+    assert release.is_set()
+
+    # Neither says anything, and the next export runs as usual
+    QApplication.processEvents()
+    assert not prompts.completed
+    prompts.export_as(assets, ExportFormat.AUDIO)
+    _wait_until(lambda: bool(prompts.completed))
+
+
+def test_the_last_asset_copied_ends_up_on_the_clipboard(
+    cache: cache_module.CacheManager, prompts: Prompts, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assets = _store(cache, 2)
+    copy = prompts.exports.copy_file
+
+    def slow_first(asset: AssetRecord, directory: Path) -> Path | None:
+        if asset is assets[0]:
+            time.sleep(0.1)
+        return copy(asset, directory)
+
+    copied: list[Path] = []
+    monkeypatch.setattr(prompts.exports, 'copy_file', slow_first)
+    monkeypatch.setattr(export_prompts, 'copy_file', copied.append)
+    monkeypatch.setattr(QMessageBox, 'information', lambda *_args: None)  # pyright: ignore[reportUnknownLambdaType, reportUnknownArgumentType]
+    for asset in assets:
+        prompts.copy_converted(asset)
+    _wait_until(lambda: len(copied) == 2)
+    assert [path.stem for path in copied] == [asset['id'] for asset in assets]
+
+
+def test_formats_found_in_part_of_a_file_are_forgotten_once_it_is_whole(
+    cache: cache_module.CacheManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data = b'version 1.00\n0\n[0,0,0][0,1,0][0,0,0][1,0,0][0,1,0][1,0,0][0,1,0][0,1,0][0,1,0]'
+    whole = [False, True]
+    monkeypatch.setattr(mesh, 'is_rigged', lambda _path: whole.pop(0))  # pyright: ignore[reportUnknownLambdaType, reportUnknownArgumentType]
+    for rigged in (False, True):
+        cache.store_asset('1', 4, data)
+        formats = cache.get_available_export_formats_for_asset('1', 4)
+        assert (ExportFormat.RIGGED_GLB in formats) is rigged
+
+
+def test_copying_does_not_wait_for_an_export(
+    cache: cache_module.CacheManager, prompts: Prompts, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assets = _store(cache, 2)
+    started, release = _held_export(cache, monkeypatch)
+    prompts.export_as(assets, ExportFormat.AUDIO)
+    assert started.wait(5)
+    copied: list[Path] = []
+    monkeypatch.setattr(export_prompts, 'copy_file', copied.append)
+    monkeypatch.setattr(QMessageBox, 'information', lambda *_args: None)  # pyright: ignore[reportUnknownLambdaType, reportUnknownArgumentType]
+    prompts.copy_converted(assets[0])
+    _wait_until(lambda: bool(copied))
+    assert not prompts.completed
+    release.set()

@@ -106,7 +106,7 @@ def test_unresolvable_creator_is_not_refetched_every_pass(
     monkeypatch.setattr(names_module, 'get_roblosecurity', lambda: 'cookie')
     manager = cast('CacheManager', _CacheManager())
     resolver = NameResolver(manager, enabled=lambda: True)
-    resolver.asset_info['4603655906'] = {'row': 0}
+    resolver.asset_info['4603655906'] = {}
     state = vars(resolver)
     state['_stop'] = _CountingStop(20)
 

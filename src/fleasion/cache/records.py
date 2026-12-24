@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import re
-from typing import Final, Literal, NotRequired, Protocol, TypedDict, overload
+from typing import TYPE_CHECKING, Final, Literal, NotRequired, Protocol, TypedDict, overload
 
-from fleasion.cache.preview.content import format_size
 from fleasion.utils.roblox.creator_types import CreatorType
+
+if TYPE_CHECKING:
+    from collections.abc import Collection
 
 
 class AssetRecord(TypedDict):
@@ -30,6 +32,15 @@ class AssetRecord(TypedDict):
     resolved_updated_at: NotRequired[str | None]
 
 
+type AssetKey = tuple[str, int]
+"""An asset's ID and type."""
+
+
+def asset_key(asset: AssetRecord) -> AssetKey:
+    """What tells an asset from every other."""
+    return asset['id'], asset['type']
+
+
 class ResolvedAssetInfo(TypedDict, total=False):
     hash: str
     resolved_name: str | None
@@ -38,7 +49,6 @@ class ResolvedAssetInfo(TypedDict, total=False):
     creator_type: int | None
     created_at: str | None
     updated_at: str | None
-    row: int | None
 
 
 class CacheScraperSource(Protocol):
@@ -154,25 +164,43 @@ DEFAULT_SEARCH_COL_KEYS: frozenset[str] = frozenset(
 )
 
 
-def matches_search(asset: AssetRecord, text: str, info: ResolvedAssetInfo | None) -> bool:
-    """Whether any column of an asset's row contains some lowercase text."""
-    created = (info or {}).get('created_at') or asset.get('resolved_created_at') or ''
-    updated = (info or {}).get('updated_at') or asset.get('resolved_updated_at') or ''
-    fields = (
-        asset['id'],
-        asset['type_name'],
-        asset.get('url', ''),
-        asset.get('hash', ''),
-        (info or {}).get('resolved_name') or '',
-        format_size(asset.get('raw_size', asset.get('size', 0))),
-        asset.get('cached_at', ''),
-        format_table_timestamp(asset.get('cached_at')),
-        created,
-        format_table_timestamp(created),
-        updated,
-        format_table_timestamp(updated),
+def matches_search(
+    asset: AssetRecord, text: str, info: ResolvedAssetInfo, columns: Collection[str]
+) -> bool:
+    """Whether some lowercase text is in any of these columns of an asset, by their keys."""
+    return any(
+        text in field.lower() for column in columns for field in _search_fields(asset, info, column)
     )
-    return any(text in field.lower() for field in fields)
+
+
+def _search_fields(asset: AssetRecord, info: ResolvedAssetInfo, column: str) -> tuple[str, ...]:
+    """What a search looks at in a column: its text, and a date also as it is stored."""
+    match column:
+        case 'id':
+            fields = (asset['id'],)
+        case 'type':
+            fields = (asset['type_name'],)
+        case 'name':
+            fields = (info.get('resolved_name') or '',)
+        case 'creator':
+            fields = (info.get('creator_name') or '',)
+        case 'url':
+            fields = (asset.get('url', ''),)
+        case 'hash':
+            fields = (asset.get('hash', ''),)
+        case 'cached_at':
+            fields = _date_fields(asset.get('cached_at'))
+        case 'updated_at':
+            fields = _date_fields(info.get('updated_at') or asset.get('resolved_updated_at'))
+        case 'created_at':
+            fields = _date_fields(info.get('created_at') or asset.get('resolved_created_at'))
+        case _:
+            fields = ()
+    return fields
+
+
+def _date_fields(date: str | None) -> tuple[str, ...]:
+    return (date or '', format_table_timestamp(date))
 
 
 def creator_page_url(info: ResolvedAssetInfo) -> str | None:

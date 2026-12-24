@@ -124,11 +124,11 @@ class Exports:
         An edited document, when it is the only asset, can also be exported
         as edited.
         """
-        formats: set[ExportFormat] | None = None
+        formats: frozenset[ExportFormat] | None = None
         with ThreadPoolExecutor(max_workers=_FORMAT_READERS) as readers:
             for batch in batched(assets, _FORMAT_BATCH, strict=False):
                 for available in readers.map(self._formats_of, batch):
-                    formats = set(available) if formats is None else formats & set(available)
+                    formats = available if formats is None else formats & available
 
                 # A mixed selection soon has nothing more to rule out
                 if formats is not None and formats <= _FALLBACK_FORMATS:
@@ -139,24 +139,15 @@ class Exports:
             formats |= MODIFIED_FORMATS
         return frozenset(formats)
 
-    def _formats_of(self, asset: AssetRecord) -> list[ExportFormat]:
+    def _formats_of(self, asset: AssetRecord) -> frozenset[ExportFormat]:
         return self._cache.get_available_export_formats_for_asset(asset['id'], asset['type'])
 
     # Writing exports
 
-    def export_to(self, asset: AssetRecord, path: Path) -> Path | None:
-        """Export an asset as it is cached to a file, and say where it went, or None on failure."""
-        written = self._cache.export_asset(
-            asset['id'], asset['type'], path, resolved_name=self._file_name(asset['id'])
-        )
-        if written:
-            log_buffer.log('Scraper', f'Exported asset {asset["id"]} to {written}')
-        return written
-
     def export_many(
         self,
         assets: Sequence[AssetRecord],
-        export_format: ExportFormat | None = None,
+        export_format: ExportFormat,
         *,
         on_exported: Callable[[int], None],
         stopped: Callable[[], bool],
@@ -168,11 +159,11 @@ class Exports:
         assets
             The assets, which can take minutes to export when there are thousands.
         export_format
-            The format of each file, or None for each asset's own.
+            The format of each file.
         on_exported
             Called after each asset with how many are done.
         stopped
-            Asked before each asset whether to leave out the rest.
+            Asked before each asset, and each download it needs, whether to leave out the rest.
 
         Returns
         -------
@@ -188,12 +179,14 @@ class Exports:
                 asset['type'],
                 resolved_name=self._file_name(asset['id']),
                 export_format=export_format,
+                stopped=stopped,
             )
             if path:
                 paths.append(path)
             on_exported(done)
-        label = export_format.name if export_format is not None else 'their own formats'
-        log_buffer.log('Scraper', f'Exported {len(paths)}/{len(assets)} assets as {label}')
+        log_buffer.log(
+            'Scraper', f'Exported {len(paths)}/{len(assets)} assets as {export_format.name}'
+        )
         return paths
 
     def copy_file(self, asset: AssetRecord, directory: Path) -> Path | None:
@@ -288,7 +281,7 @@ class Exports:
         """
         source = self._cache.get_asset_path(asset['id'], asset['type'])
         if not source.exists():
-            raise FileNotFoundError(source)
+            raise FileNotFoundError(tr('ui.cache.cache_viewer.could_not_load_asset_data'))
         animation.convert_rig(source, target, out=out)
 
     # Showing exports

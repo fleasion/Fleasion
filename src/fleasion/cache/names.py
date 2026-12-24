@@ -35,7 +35,7 @@ _BACKLOG_DELAY = 0.2
 _DELAY = 0.5
 
 
-def blank_info(cache_hash: str = '') -> ResolvedAssetInfo:
+def _blank_info(cache_hash: str = '') -> ResolvedAssetInfo:
     """What is known of an asset before anything resolves."""
     return {
         'hash': cache_hash,
@@ -45,7 +45,6 @@ def blank_info(cache_hash: str = '') -> ResolvedAssetInfo:
         'creator_type': None,
         'created_at': None,
         'updated_at': None,
-        'row': None,
     }
 
 
@@ -53,7 +52,7 @@ class NameResolver(QObject):
     """Resolves the metadata of the assets in `asset_info`, on a thread of its own.
 
     Results are kept in `asset_info` and in the cache index, so they survive
-    a restart. Assets in visible rows go first.
+    a restart. Assets the table lists go first.
     """
 
     resolved = Signal(object)
@@ -69,10 +68,10 @@ class NameResolver(QObject):
         super().__init__(parent)
         self.cache_manager = cache_manager
         self.asset_info: dict[str, ResolvedAssetInfo] = {}
-        """What is known of each asset, by asset ID, with the table row it is on."""
+        """What is known of each asset, by asset ID."""
 
-        self.visible_rows = 0
-        """How many table rows there are, so assets on them resolve first; set on the GUI thread."""
+        self.listed: frozenset[str] = frozenset()
+        """The IDs of the assets the table lists, which resolve first."""
 
         self._enabled = enabled
         self._stop = threading.Event()
@@ -117,7 +116,7 @@ class NameResolver(QObject):
                 continue
             info = self.asset_info.get(record['id'])
             if info is None:
-                self.asset_info[record['id']] = {**blank_info(record.get('hash', '')), **persisted}
+                self.asset_info[record['id']] = {**_blank_info(record.get('hash', '')), **persisted}
                 loaded += 1
                 continue
 
@@ -133,12 +132,29 @@ class NameResolver(QObject):
             'Scraper', f'[Cache Viewer] Loaded {loaded} persisted asset names from index'
         )
 
+    def info_of(self, asset: AssetRecord) -> ResolvedAssetInfo:
+        """What is known of an asset, with the hash and any dates from its record.
+
+        The resolver hears of an asset the first time this is asked.
+        """
+        info = self.asset_info.get(asset['id'])
+        if info is None:
+            info = self.asset_info[asset['id']] = _blank_info()
+        info['hash'] = asset.get('hash', '')
+        created_at = asset.get('resolved_created_at')
+        if created_at is not None and info.get('created_at') is None:
+            info['created_at'] = created_at
+        updated_at = asset.get('resolved_updated_at')
+        if updated_at is not None and info.get('updated_at') is None:
+            info['updated_at'] = updated_at
+        return info
+
     def remember(self, metadata: Mapping[str, web.AssetMetadata]) -> None:
         """Keep resolved metadata, in `asset_info` and in the cache index."""
         assets = cast('dict[str, AssetRecord]', self.cache_manager.index['assets'])
         records = {record['id']: record for record in list(assets.values())}
         for asset_id, meta in metadata.items():
-            info = self.asset_info.setdefault(asset_id, blank_info())
+            info = self.asset_info.setdefault(asset_id, _blank_info())
 
             # A failed name lookup keeps the name already known for the same creator
             creator_name = meta.creator_name
@@ -164,16 +180,15 @@ class NameResolver(QObject):
             log_buffer.log('Scraper', f'[Name Resolver] Failed to save index: {exc}')
 
     def _pending(self) -> list[str]:
-        """The assets left to resolve, those on visible rows first."""
-        visible: list[str] = []
-        hidden: list[str] = []
+        """The assets left to resolve, those the table lists first."""
+        listed: list[str] = []
+        unlisted: list[str] = []
         now = time.monotonic()
         for asset_id, info in list(self.asset_info.items()):
             if not needs_resolution(info) or self._retry_after.get(asset_id, 0.0) > now:
                 continue
-            row = info.get('row')
-            (visible if row is not None and row < self.visible_rows else hidden).append(asset_id)
-        return visible + hidden
+            (listed if asset_id in self.listed else unlisted).append(asset_id)
+        return listed + unlisted
 
     def _run(self) -> None:
         while not self._stop.is_set():

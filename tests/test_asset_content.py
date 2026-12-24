@@ -96,8 +96,6 @@ def test_places_offer_place_formats_and_models_model_formats() -> None:
     assert document_formats(K.RBXLX) == (ExportFormat.DOCUMENT_RBXL, ExportFormat.DOCUMENT_RBXLX)
     assert document_formats(K.RBXM) == (ExportFormat.DOCUMENT_RBXM, ExportFormat.DOCUMENT_RBXMX)
     assert document_formats(K.TEXTURE_PACK) == ()
-    assert ExportFormat.for_document(K.RBXLX) is ExportFormat.DOCUMENT_RBXLX
-    assert ExportFormat.for_document(K.PNG) is None
 
 
 def test_every_format_has_a_label_and_a_folder() -> None:

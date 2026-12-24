@@ -13,7 +13,7 @@ from libfleasion import rbx
 from .asset_content import AssetContent, content_of, document_kind
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Collection, Mapping
 
 
 class ExportFormat(Enum):
@@ -99,11 +99,6 @@ class ExportFormat(Enum):
         """The document kind the format writes, or None if it writes no Roblox document."""
         return _DOCUMENT_KINDS.get(self)
 
-    @staticmethod
-    def for_document(kind: AssetKind) -> ExportFormat | None:
-        """The format that writes a document in its own kind, or None if it is no document."""
-        return _BY_DOCUMENT_KIND.get(kind)
-
 
 def _labels() -> dict[ExportFormat, str]:
     # Built on each call, as labels follow the language
@@ -147,12 +142,6 @@ _DOCUMENT_KINDS: Final[Mapping[ExportFormat, AssetKind]] = {
     ExportFormat.DOCUMENT_RBXMX: AssetKind.RBXMX,
 }
 """The document kind each document format writes."""
-
-_BY_DOCUMENT_KIND: Final[Mapping[AssetKind, ExportFormat]] = {
-    kind: export_format
-    for export_format, kind in _DOCUMENT_KINDS.items()
-    if export_format.name.startswith('DOCUMENT_')
-}
 
 CONVERSIONS: Final[Mapping[AssetContent, tuple[ExportFormat, ...]]] = {
     AssetContent.IMAGE: (ExportFormat.PNG,),
@@ -217,6 +206,6 @@ def document_formats(kind: AssetKind) -> tuple[ExportFormat, ...]:
     return ()
 
 
-def in_menu_order(formats: set[ExportFormat]) -> list[ExportFormat]:
+def in_menu_order(formats: Collection[ExportFormat]) -> list[ExportFormat]:
     """The formats in the order the export menu lists them."""
     return [export_format for export_format in ExportFormat if export_format in formats]

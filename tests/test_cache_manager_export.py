@@ -8,7 +8,7 @@ from libfleasion.asset import AssetKind, classify
 from fleasion.cache import cache_manager as cache_manager_module
 from fleasion.cache.asset_content import AssetContent
 from fleasion.cache.cache_manager import CacheManager, entry_content
-from fleasion.cache.export_formats import ExportFormat, copy_format
+from fleasion.cache.export_formats import ExportFormat, copy_format, in_menu_order
 from libfleasion import mesh, rbx
 
 if TYPE_CHECKING:
@@ -112,13 +112,13 @@ def test_declared_place_without_services_keeps_place_formats(
     monkeypatch.setattr(cache_manager_module, 'CONFIG_DIR', tmp_path)
     manager = CacheManager(app_config=_Config())
     assert manager.store_asset('1', 9, MODEL_XML)
-    assert manager.get_available_export_formats_for_asset('1', 9) == [
+    assert manager.get_available_export_formats_for_asset('1', 9) == {
         ExportFormat.DOCUMENT_RBXL,
         ExportFormat.DOCUMENT_RBXLX,
         ExportFormat.BIN,
         ExportFormat.RAW,
-    ]
-    result = manager.export_asset('1', 9)
+    }
+    result = manager.export_asset('1', 9, ExportFormat.DOCUMENT_RBXL)
     assert result is not None and result.suffix == '.rbxl'
     assert result.read_bytes().startswith(b'<roblox!')
     assert manager.export_asset('1', 9, export_format=ExportFormat.DOCUMENT_RBXMX) is None
@@ -159,7 +159,7 @@ def test_places_export_only_as_places(tmp_path: Path, monkeypatch: pytest.Monkey
     assert classify(exported) is AssetKind.RBXLX
 
     # Without a format, a document is written in its own kind
-    exported = manager.export_asset('123', 9)
+    exported = manager.export_asset('123', 9, ExportFormat.DOCUMENT_RBXL)
     assert exported is not None
     assert exported.suffix == '.rbxl'
 
@@ -171,7 +171,7 @@ def test_models_export_as_either_model_kind(
     manager = cache_manager_module.CacheManager(app_config=_Config())
 
     assert manager.store_asset('124', 10, MODEL_XML)
-    formats = manager.get_available_export_formats_for_asset('124', 10)
+    formats = in_menu_order(manager.get_available_export_formats_for_asset('124', 10))
     assert formats[:2] == [ExportFormat.DOCUMENT_RBXM, ExportFormat.DOCUMENT_RBXMX]
     assert formats[-2:] == [ExportFormat.BIN, ExportFormat.RAW]
 
