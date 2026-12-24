@@ -11,7 +11,7 @@ import pytest
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication, QMessageBox, QPushButton
 
 from fleasion.app.cli import parse_application_args
 from fleasion.app.dialogs import auth as auth_dialogs, startup
@@ -19,6 +19,7 @@ from fleasion.app.tray import SystemTray
 from fleasion.config.types import ProxyMode
 from fleasion.gui import settings_tab as settings_tab_module
 from fleasion.gui.settings_tab import SettingsTab
+from fleasion.localization import tr
 from fleasion.proxy.addons.texture_stripper.routes import RouteAction
 from fleasion.proxy.addons.texture_stripper.stripper import TextureStripper
 from fleasion.proxy.master import ProxyMaster
@@ -102,6 +103,30 @@ def test_editing_an_auto_replace_rule_is_saved() -> None:
 #
 
 
+def _noop() -> None:
+    pass
+
+
+def test_top_buttons_open_what_the_tray_menu_does(app: QApplication) -> None:
+    del app
+    calls: list[str] = []
+    tray = SimpleNamespace(
+        proxy_master=SimpleNamespace(cache_scraper=SimpleNamespace(enabled=False)),
+        show_logs=lambda: calls.append('logs'),
+        show_about=lambda: calls.append('about'),
+        copy_discord=lambda: calls.append('discord'),
+        open_kofi=lambda: calls.append('donate'),
+    )
+    tab = SettingsTab(config_with(), cast('SystemTray', tray))
+    try:
+        buttons = {button.text(): button for button in tab.findChildren(QPushButton)}
+        for key in ('logs', 'about', 'discord', 'donate'):
+            buttons[tr(f'ui.tray.{key}')].click()
+        assert calls == ['logs', 'about', 'discord', 'donate']
+    finally:
+        tab.deleteLater()
+
+
 def test_saving_a_proxy_port_keeps_a_username_being_typed(app: QApplication) -> None:
     del app
     config = config_with(upstream_http_connect_username='saved')
@@ -128,6 +153,10 @@ def test_failed_hosts_switch_puts_the_mode_combo_back(
             can_live_switch_to_hosts=lambda: False, cache_scraper=SimpleNamespace(enabled=False)
         ),
         restart_fleasion=lambda: False,
+        show_logs=_noop,
+        show_about=_noop,
+        copy_discord=_noop,
+        open_kofi=_noop,
         notify_proxy_mode_changed=lambda: pytest.fail('a failed switch must not be announced'),
     )
 

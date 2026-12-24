@@ -1,4 +1,4 @@
-"""Settings tab - mirrors all settings available in the system tray menu."""
+"""Settings tab - the settings, windows and links of the system tray menu."""
 
 from __future__ import annotations
 
@@ -38,6 +38,7 @@ from fleasion.gui.bindings import bind_check, bind_member, bind_text, bind_value
 from fleasion.gui.page_margins import PageMargins
 from fleasion.gui.theme import ThemeManager
 from fleasion.localization import available_languages, get_language, tr
+from fleasion.metadata import APP_METADATA
 from fleasion.utils import CONFIG_DIR, get_roblox_player_exe_path, log_buffer, run_in_thread
 from fleasion.utils.integration.autostart import sync_autostart
 from fleasion.utils.integration.shortcuts import sync_desktop_integration
@@ -49,7 +50,7 @@ from fleasion.utils.roblox.auth import (
     validate_roblosecurity_for_import,
 )
 from fleasion.widgets.no_wheel import DropdownComboBox, NoWheelSpinBox
-from fleasion.widgets.spacing import PANEL_PADDING, panel_page_margins
+from fleasion.widgets.spacing import GAP, PANEL_PADDING, panel_page_margins
 from fleasion.widgets.tab_footer import TabFooter
 from fleasion.widgets.text import style_text
 lazy from fleasion.utils.linux import client_registry as linux_clients, desktop as platform_linux
@@ -64,6 +65,7 @@ if TYPE_CHECKING:
 
     from fleasion.app.tray import SystemTray
     from fleasion.config.app_config import AppConfig
+    from fleasion.widgets.spacing import Margins
 
 
 def _capture_failure[T](action: Callable[[], T]) -> tuple[T | None, Exception | None]:
@@ -138,6 +140,11 @@ def _ensure_macos_hosts_helper(parent: QWidget) -> bool:
     return False
 
 
+def _app_row_margins(*, glass: bool) -> Margins:
+    """Keep the top row clear of the Glass title bar, which pages otherwise start right below."""
+    return (0, GAP if glass else 0, 0, 0)
+
+
 class EnvProxyWarningDialog(QMessageBox):
     """Explain the Player-only relaunch behavior when Env Proxy is selected."""
 
@@ -199,6 +206,8 @@ class SettingsTab(QWidget):
         scroll.setWidget(container)
         outer.addWidget(scroll)
 
+        if self._tray is not None:
+            self._container_layout.addLayout(self._build_app_row(self._tray))
         self._container_layout.addWidget(self._build_language_section())
         yield
         self._container_layout.addWidget(self._build_appearance_section())
@@ -242,6 +251,33 @@ class SettingsTab(QWidget):
         super().changeEvent(a0)
         if a0.type() == QEvent.Type.PaletteChange:
             self._update_container_bg()
+
+    # App
+
+    @staticmethod
+    def _build_app_row(tray: SystemTray) -> QHBoxLayout:
+        """Create the version label and the buttons for the tray menu's windows and links."""
+        row = QHBoxLayout()
+        row.setSpacing(GAP)
+        PageMargins(row, _app_row_margins)
+
+        version = QLabel(
+            tr('ui.tray.value_v_value', value0=APP_METADATA.name, value1=APP_METADATA.version)
+        )
+        style_text(version, bold=True)
+        row.addWidget(version)
+        row.addStretch()
+
+        for text, callback in (
+            (tr('ui.tray.logs'), tray.show_logs),
+            (tr('ui.tray.about'), tray.show_about),
+            (tr('ui.tray.discord'), tray.copy_discord),
+            (tr('ui.tray.donate'), tray.open_kofi),
+        ):
+            button = QPushButton(text)
+            button.clicked.connect(callback)
+            row.addWidget(button)
+        return row
 
     # Language
 

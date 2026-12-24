@@ -401,7 +401,7 @@ class SystemTray:
         self.menu.addAction(cache_action)
 
         logs_action = QAction(tr('ui.tray.logs'), self.menu)
-        logs_action.triggered.connect(self._show_logs)
+        logs_action.triggered.connect(self.show_logs)
         self.menu.addAction(logs_action)
 
         open_logs_action = QAction(tr('ui.tray.open_log_folder'), self.menu)
@@ -409,19 +409,19 @@ class SystemTray:
         self.menu.addAction(open_logs_action)
 
         about_action = QAction(tr('ui.tray.about'), self.menu)
-        about_action.triggered.connect(self._show_about)
+        about_action.triggered.connect(self.show_about)
         self.menu.addAction(about_action)
 
         self.menu.addSeparator()
 
         # Discord copy
         discord_action = QAction(tr('ui.tray.discord'), self.menu)
-        discord_action.triggered.connect(self._copy_discord)
+        discord_action.triggered.connect(self.copy_discord)
         self.menu.addAction(discord_action)
 
         # Donate
         donate_action = QAction(tr('ui.tray.donate'), self.menu)
-        donate_action.triggered.connect(self._open_kofi)
+        donate_action.triggered.connect(self.open_kofi)
         self.menu.addAction(donate_action)
 
         self.menu.addSeparator()
@@ -866,8 +866,21 @@ class SystemTray:
             flags |= Qt.WindowType.WindowStaysOnTopHint
             window.setWindowFlags(flags)
 
-    def _show_about(self) -> None:
-        """Show About window."""
+    def _raise_open_window(self, kind: type[QWidget]) -> bool:
+        """Bring back a window of this kind that is already open, if there is one."""
+        for window in self.open_windows:
+            if isinstance(window, kind):
+                window.showNormal()
+                window.show()
+                window.raise_()
+                window.activateWindow()
+                return True
+        return False
+
+    def show_about(self) -> None:
+        """Show About window — only one instance allowed."""
+        if self._raise_open_window(AboutWindow):
+            return
         window = AboutWindow()
 
         def remove_about(_obj: object | None = None) -> None:
@@ -878,15 +891,10 @@ class SystemTray:
         self._apply_always_on_top_to_window(window)
         window.show()
 
-    def _show_logs(self) -> None:
+    def show_logs(self) -> None:
         """Show Logs window — only one instance allowed."""
-        for w in self.open_windows:
-            if isinstance(w, LogsWindow):
-                w.showNormal()
-                w.show()
-                w.raise_()
-                w.activateWindow()
-                return
+        if self._raise_open_window(LogsWindow):
+            return
         window = LogsWindow()
 
         def remove_logs(_obj: object | None = None) -> None:
@@ -1140,7 +1148,7 @@ class SystemTray:
         )
         QDesktopServices.openUrl(QUrl(discord_url))
 
-    def _copy_discord(self) -> None:
+    def copy_discord(self) -> None:
         """Copy Discord invite to clipboard."""
 
         QApplication.clipboard().setText(tr('ui.tray.https_value', value0=APP_METADATA.discord))
@@ -1160,7 +1168,7 @@ class SystemTray:
         msg_box.setIcon(QMessageBox.Icon.Information)
         msg_box.exec()
 
-    def _open_kofi(self) -> None:
+    def open_kofi(self) -> None:
         """Open Ko-fi page in browser."""
         QDesktopServices.openUrl(QUrl(f'https://{APP_KOFI}'))
 

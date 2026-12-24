@@ -38,8 +38,7 @@ def _set_dashboard_foreground_mode(tray: SystemTray, enabled: bool) -> None:
 
 
 def _show_logs(tray: SystemTray) -> None:
-    callback = cast('Callable[[SystemTray], None]', SystemTray.__dict__['_show_logs'])
-    callback(tray)
+    tray.show_logs()
 
 
 def _on_tray_activated(tray: SystemTray, reason: QSystemTrayIcon.ActivationReason) -> None:
@@ -321,6 +320,28 @@ def test_show_logs_raises_and_activates_new_window(monkeypatch: pytest.MonkeyPat
     system_tray.open_windows[0].close()
     app.processEvents()
     assert system_tray.open_windows == []
+
+
+def test_show_about_reuses_the_open_window() -> None:
+    app = QApplication.instance() or QApplication([])
+    system_tray = SystemTray.__new__(SystemTray)
+    system_tray.open_windows = []
+    system_tray.__dict__['_apply_always_on_top_to_window'] = _noop_window
+
+    system_tray.show_about()
+    system_tray.show_about()
+    assert len(system_tray.open_windows) == 1
+    window = system_tray.open_windows[0]
+
+    # Closing only hides it, so the next click has to bring it back
+    window.close()
+    system_tray.show_about()
+    assert system_tray.open_windows == [window]
+    assert window.isVisible()
+
+    window.close()
+    window.deleteLater()
+    app.processEvents()
 
 
 def test_show_dashboard_enables_foreground_mode_before_showing_existing_window() -> None:
