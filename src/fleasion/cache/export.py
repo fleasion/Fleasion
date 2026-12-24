@@ -9,6 +9,8 @@ from __future__ import annotations
 import json
 import os
 import shutil
+from concurrent.futures import ThreadPoolExecutor
+from itertools import batched
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, cast
 
@@ -18,6 +20,7 @@ lazy from libfleasion.asset import classify
 
 from fleasion.cache.export_formats import ExportFormat, copy_format
 from fleasion.cache.records import safe_filename
+from fleasion.localization import tr
 from fleasion.utils import log_buffer, open_folder
 from fleasion.utils.roblox.asset_types import AssetType
 lazy from libfleasion import animation
@@ -35,6 +38,12 @@ MODIFIED_FORMATS: Final = frozenset({ExportFormat.MODIFIED_RBXM, ExportFormat.MO
 
 _FALLBACK_FORMATS: Final = frozenset({ExportFormat.BIN, ExportFormat.RAW})
 """The formats every asset can be exported in."""
+
+_FORMAT_READERS: Final = 4
+"""How many files are read at once to find the formats a selection shares."""
+
+_FORMAT_BATCH: Final = 256
+"""How many assets are checked before asking whether any format is left to rule out."""
 
 _TEXTURE_SLOTS: Final = {0: 'Color', 1: 'Normal', 2: 'ORM'}
 """The slots a texture pack's captured KTX2 files are kept for, by slot number."""
@@ -116,16 +125,22 @@ class Exports:
         as edited.
         """
         formats: set[ExportFormat] | None = None
-        for asset in assets:
-            available = set(
-                self._cache.get_available_export_formats_for_asset(asset['id'], asset['type'])
-            )
-            formats = available if formats is None else formats & available
+        with ThreadPoolExecutor(max_workers=_FORMAT_READERS) as readers:
+            for batch in batched(assets, _FORMAT_BATCH, strict=False):
+                for available in readers.map(self._formats_of, batch):
+                    formats = set(available) if formats is None else formats & set(available)
+
+                # A mixed selection soon has nothing more to rule out
+                if formats is not None and formats <= _FALLBACK_FORMATS:
+                    break
         if not formats:
             return _FALLBACK_FORMATS
         if edited and len(assets) == 1 and ExportFormat.DOCUMENT_RBXM in formats:
             formats |= MODIFIED_FORMATS
         return frozenset(formats)
+
+    def _formats_of(self, asset: AssetRecord) -> list[ExportFormat]:
+        return self._cache.get_available_export_formats_for_asset(asset['id'], asset['type'])
 
     # Writing exports
 
@@ -139,11 +154,35 @@ class Exports:
         return written
 
     def export_many(
-        self, assets: Sequence[AssetRecord], export_format: ExportFormat | None = None
+        self,
+        assets: Sequence[AssetRecord],
+        export_format: ExportFormat | None = None,
+        *,
+        on_exported: Callable[[int], None],
+        stopped: Callable[[], bool],
     ) -> list[Path]:
-        """Export assets to the export folder, as a format or as their own, and list the files written."""
+        """Export assets to the export folder.
+
+        Parameters
+        ----------
+        assets
+            The assets, which can take minutes to export when there are thousands.
+        export_format
+            The format of each file, or None for each asset's own.
+        on_exported
+            Called after each asset with how many are done.
+        stopped
+            Asked before each asset whether to leave out the rest.
+
+        Returns
+        -------
+        list[Path]
+            The files written.
+        """
         paths: list[Path] = []
-        for asset in assets:
+        for done, asset in enumerate(assets, start=1):
+            if stopped():
+                break
             path = self._cache.export_asset(
                 asset['id'],
                 asset['type'],
@@ -152,6 +191,7 @@ class Exports:
             )
             if path:
                 paths.append(path)
+            on_exported(done)
         label = export_format.name if export_format is not None else 'their own formats'
         log_buffer.log('Scraper', f'Exported {len(paths)}/{len(assets)} assets as {label}')
         return paths
@@ -159,8 +199,8 @@ class Exports:
     def copy_file(self, asset: AssetRecord, directory: Path) -> Path | None:
         """Write an asset into a folder for the clipboard, in the format other apps open.
 
-        Named for the asset's resolved name, or its ID. Raises when the
-        conversion fails.
+        Named for the asset's resolved name, or its ID. Raises when the cache
+        no longer holds the asset or the conversion fails.
 
         Returns
         -------
@@ -168,7 +208,11 @@ class Exports:
             The file, or None if the asset holds nothing to copy, such as JSON.
         """
         data = self._cache.get_asset(asset['id'], asset['type'])
-        export_format = copy_format(asset['type'], classify(data)) if data else None
+        if not data:
+            raise FileNotFoundError(
+                tr('ui.cache.cache_viewer.failed_to_load_asset_value', value0=asset['id'])
+            )
+        export_format = copy_format(asset['type'], classify(data))
         if export_format is None:
             return None
         name = self._file_name(asset['id']) or asset['id']

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import tempfile
 import threading
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -12,10 +13,14 @@ from PySide6.QtWidgets import QFileDialog, QMessageBox, QWidget
 from fleasion.cache.export import Exports, copy_slot_files, write_game_dump
 from fleasion.localization import tr, tr_count
 from fleasion.utils import log_buffer
+from fleasion.utils.qt.clipboard import copy_file
+from fleasion.utils.qt.jobs import Jobs
 lazy from libfleasion import animation
 
+from .export_progress import ExportProgress
+
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
 
     from libfleasion.animation import Rig
     from libfleasion.rbx import Document
@@ -37,6 +42,10 @@ class Exporter(QObject):
         """The exports this writes."""
         self._warning.connect(self._show_warning)
 
+        # One export at a time, as two may write the same files
+        self._jobs = Jobs(self, limit=1)
+        self._shutting_down = threading.Event()
+
     # Exports
 
     def export_one(self, asset: AssetRecord) -> None:
@@ -49,18 +58,19 @@ class Exporter(QObject):
         )
         if not file_path:
             return
-        path = self.exports.export_to(asset, Path(file_path))
-        if not path:
-            QMessageBox.critical(
-                self._parent,
-                tr('ui.cache.cache_viewer.error'),
-                tr('ui.cache.cache_viewer.failed_to_export_asset'),
+
+        def done(path: Path | None) -> None:
+            if path is None:
+                self._on_failed()
+                return
+            self.show_complete(
+                tr('cache.export.success_title'),
+                tr('cache.export.asset_exported_to', path=path),
+                [path],
             )
-            return
-        self.show_complete(
-            tr('cache.export.success_title'),
-            tr('cache.export.asset_exported_to', path=path),
-            [path],
+
+        self._jobs.run(
+            lambda: self.exports.export_to(asset, Path(file_path)), done, self._on_failed
         )
 
     def export_as(self, assets: Sequence[AssetRecord], export_format: ExportFormat) -> None:
@@ -72,20 +82,22 @@ class Exporter(QObject):
                 tr('ui.cache.cache_viewer.please_select_assets_to_export'),
             )
             return
-        paths = self.exports.export_many(assets, export_format)
-        location = self.exports.location(paths)[0]
-        self.show_complete(
-            tr('cache.export.complete_title'),
-            tr(
-                'cache.export.one_asset_as_format'
-                if len(paths) == 1
-                else 'cache.export.assets_as_format',
-                count=len(paths),
-                export_format=export_format.label,
-                location=location,
-            ),
-            paths,
-        )
+
+        def done(paths: list[Path]) -> None:
+            self.show_complete(
+                tr('cache.export.complete_title'),
+                tr(
+                    'cache.export.one_asset_as_format'
+                    if len(paths) == 1
+                    else 'cache.export.assets_as_format',
+                    count=len(paths),
+                    export_format=export_format.label,
+                    location=self.exports.location(paths)[0],
+                ),
+                paths,
+            )
+
+        self._export_many(tr('cache.context.export_selected'), assets, export_format, done)
 
     def export_all(self, assets: Sequence[AssetRecord]) -> None:
         """Export every listed asset to the export folder, once the user agrees."""
@@ -108,19 +120,95 @@ class Exporter(QObject):
         )
         if reply != QMessageBox.StandardButton.Yes:
             return
-        paths = self.exports.export_many(assets)
-        location = self.exports.location(paths)[0]
-        self.show_complete(
-            tr('cache.export.complete_title'),
-            tr(
-                'cache.export.one_asset_location'
-                if len(paths) == 1
-                else 'cache.export.assets_location',
-                count=len(paths),
-                location=location,
-            ),
-            paths,
+
+        def done(paths: list[Path]) -> None:
+            self.show_complete(
+                tr('cache.export.complete_title'),
+                tr(
+                    'cache.export.one_asset_location'
+                    if len(paths) == 1
+                    else 'cache.export.assets_location',
+                    count=len(paths),
+                    location=self.exports.location(paths)[0],
+                ),
+                paths,
+            )
+
+        self._export_many(tr('ui.cache.cache_viewer.export_all'), assets, None, done)
+
+    def _export_many(
+        self,
+        title: str,
+        assets: Sequence[AssetRecord],
+        export_format: ExportFormat | None,
+        done: Callable[[list[Path]], None],
+    ) -> None:
+        """Export assets on a job, with a window counting them if it takes a while."""
+        progress = ExportProgress(self._parent, title, len(assets))
+
+        def export() -> list[Path]:
+            return self.exports.export_many(
+                assets,
+                export_format,
+                on_exported=progress.exported.emit,
+                stopped=lambda: progress.stopped or self._shutting_down.is_set(),
+            )
+
+        def finished(paths: list[Path]) -> None:
+            nothing_to_say = progress.stopped and not paths
+            progress.finish()
+            if not nothing_to_say:
+                done(paths)
+
+        def failed(error: str) -> None:
+            progress.finish()
+            self._on_failed(error)
+
+        self._jobs.run(export, finished, failed)
+
+    def copy_converted(self, asset: AssetRecord) -> None:
+        """Convert an asset to the file other apps open, and put it on the clipboard."""
+
+        def convert() -> Path | None:
+            directory = Path(tempfile.gettempdir()) / 'fleasion_clipboard'
+            directory.mkdir(exist_ok=True)
+            return self.exports.copy_file(asset, directory)
+
+        self._jobs.run(convert, self._on_converted, self._on_copy_failed)
+
+    def _on_converted(self, path: Path | None) -> None:
+        if path is None or not path.exists():
+            return
+        try:
+            copy_file(path)
+        except (OSError, RuntimeError) as exc:
+            self._on_copy_failed(str(exc))
+            return
+        log_buffer.log('Scraper', f'Copied file to clipboard: {path.name}')
+        QMessageBox.information(
+            self._parent,
+            tr('ui.cache.cache_viewer.success'),
+            tr('ui.cache.cache_viewer.file_copied_to_clipboard_value_you_can', value0=path.name),
         )
+
+    def _on_copy_failed(self, error: str) -> None:
+        self._show_warning(
+            tr('ui.cache.cache_viewer.error'),
+            tr('ui.cache.cache_viewer.copy_error_value', value0=error),
+        )
+
+    def _on_failed(self, _error: str = '') -> None:
+        # What went wrong is in the log
+        QMessageBox.critical(
+            self._parent,
+            tr('ui.cache.cache_viewer.error'),
+            tr('ui.cache.cache_viewer.failed_to_export_asset'),
+        )
+
+    def shutdown(self) -> None:
+        """Stop after the asset being exported, before the viewer goes away."""
+        self._shutting_down.set()
+        self._jobs.wait()
 
     def export_game_dump(self, named_assets: Sequence[tuple[str, AssetRecord]]) -> None:
         """Save assets as a game dump, the JSON the PreJsons browser imports as a custom dump."""

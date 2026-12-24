@@ -5,10 +5,8 @@ from __future__ import annotations
 import contextlib
 import shutil
 import sys
-import tempfile
 import webbrowser
 from functools import partial
-from pathlib import Path
 from typing import (
     TYPE_CHECKING,
     Final,
@@ -84,7 +82,6 @@ from fleasion.cache.workers import (
 from fleasion.gui.page_margins import PageMargins
 from fleasion.localization import tr, tr_count
 from fleasion.utils import format_count, log_buffer, open_folder
-from fleasion.utils.qt.clipboard import copy_file
 from fleasion.utils.qt.gui_work import GuiWork
 from fleasion.utils.roblox.asset_types import AssetType
 from fleasion.widgets.preview.panel import PreviewPanel
@@ -279,6 +276,7 @@ class CacheViewerTab(QWidget):
             timer.stop()
 
         self.preview.shutdown()
+        self._exporter.shutdown()
         for dialog in self.findChildren(LoadAssetsDialog):
             dialog.close()
         for attr in ('_search_worker', '_delete_worker', '_type_probe_worker'):
@@ -1673,7 +1671,7 @@ class CacheViewerTab(QWidget):
             export=lambda export_format: self._export_selection(assets, export_format),
             copy_column=self._copy_column,
             copy_creator=self._copy_creator_info,
-            copy_converted=self._copy_converted,
+            copy_converted=lambda: self._exporter.copy_converted(assets[0]),
             open_creator=self._open_creator_in_browser,
             export_game_dump=lambda: self._exporter.export_game_dump(self._selected_named_assets()),
             convert_rig=lambda rig: self._exporter.convert_animation_rig(assets[0], rig),
@@ -1768,53 +1766,6 @@ class CacheViewerTab(QWidget):
                 opened += 1
         if opened:
             log_buffer.log('Scraper', f'Opened {format_count(opened, "creator page")} in browser')
-
-    def _copy_converted_impl(self, asset: AssetRecord) -> Path | None:
-        asset_id = asset['id']
-        asset_type = asset['type']
-        data = self.cache_manager.get_asset(asset_id, asset_type)
-        if not data:
-            QMessageBox.warning(
-                self,
-                tr('ui.cache.cache_viewer.error'),
-                tr('ui.cache.cache_viewer.failed_to_load_asset_value', value0=asset_id),
-            )
-            return None
-
-        temp_dir = Path(tempfile.gettempdir()) / 'fleasion_clipboard'
-        temp_dir.mkdir(exist_ok=True)
-        temp_file = self._exporter.exports.copy_file(asset, temp_dir)
-        if temp_file is None or not temp_file.exists():
-            return None
-        copy_file(temp_file)
-        return temp_file
-
-    def _copy_converted(self) -> None:
-        """Copy the selected asset's converted file to the clipboard."""
-        selected = self._selected_assets()
-        asset = selected[0] if selected else None
-        if asset is None:
-            return
-        try:
-            temp_file = self._copy_converted_impl(asset)
-        except (OSError, RuntimeError, TypeError, ValueError) as exc:
-            QMessageBox.warning(
-                self,
-                tr('ui.cache.cache_viewer.error'),
-                tr('ui.cache.cache_viewer.copy_error_value', value0=exc),
-            )
-            return
-        if temp_file is None:
-            return
-        log_buffer.log('Scraper', f'Copied file to clipboard: {temp_file.name}')
-        QMessageBox.information(
-            self,
-            tr('ui.cache.cache_viewer.success'),
-            tr(
-                'ui.cache.cache_viewer.file_copied_to_clipboard_value_you_can',
-                value0=temp_file.name,
-            ),
-        )
 
     def _draft(self, asset: AssetRecord) -> Document | None:
         """An asset's edited document, keeping the edits on show first."""

@@ -181,6 +181,9 @@ class CacheManager:
         self._asset_cache_lock = threading.Lock()
         self._asset_cache_maxsize = 256
 
+        # The formats found for each asset, by its ID, type and hash
+        self._export_formats: dict[tuple[str, int, str], frozenset[ExportFormat]] = {}
+
         # Create cache directory structure
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self.export_dir.mkdir(parents=True, exist_ok=True)
@@ -589,19 +592,33 @@ class CacheManager:
     def get_available_export_formats_for_asset(
         self, asset_id: str, asset_type: int
     ) -> list[ExportFormat]:
-        """The formats an asset can be exported as, in menu order: its conversions, then its bytes."""
-        formats = {ExportFormat.BIN, ExportFormat.RAW}
-        data = self.get_asset(asset_id, asset_type)
-        if not data:
-            return in_menu_order(formats)
+        """The formats an asset can be exported as, in menu order: its conversions, then its bytes.
 
-        kind = classify(data)
+        They are remembered until the cache stores the asset again.
+        """
+        entry = self.get_asset_info(asset_id, asset_type)
+        version = (asset_id, asset_type, entry['hash'] if entry is not None else '')
+        formats = self._export_formats.get(version)
+        if formats is None:
+            formats = self._find_export_formats(asset_id, asset_type)
+            if entry is not None:
+                self._export_formats[version] = formats
+        return in_menu_order(set(formats))
+
+    def _find_export_formats(self, asset_id: str, asset_type: int) -> frozenset[ExportFormat]:
+        """The formats an asset can be exported as, from its file, of which only the start is read."""
+        formats = {ExportFormat.BIN, ExportFormat.RAW}
+        path = self.get_asset_path(asset_id, asset_type)
+        if not path.is_file() or not path.stat().st_size:
+            return frozenset(formats)
+
+        kind = classify(path)
         content = content_of(asset_type, kind)
         formats.update(CONVERSIONS.get(content, ()))
         formats.update(document_formats(document_kind(asset_type, kind)))
-        if content is AssetContent.MESH and mesh.is_rigged(data):
+        if content is AssetContent.MESH and mesh.is_rigged(path):
             formats.add(ExportFormat.RIGGED_GLB)
-        return in_menu_order(formats)
+        return frozenset(formats)
 
     def _export_job(
         self,

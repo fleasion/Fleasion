@@ -70,7 +70,8 @@ def _asset_cache(manager: CacheManager) -> dict[str, bytes]:
     return cast('dict[str, bytes]', manager.__dict__['_asset_cache'])
 
 
-def _has_embedded_rig(data: bytes) -> bool:
+def _has_embedded_rig(source: bytes | Path) -> bool:
+    data = source if isinstance(source, bytes) else source.read_bytes()
     return data == b'rigged mesh'
 
 
