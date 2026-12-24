@@ -53,9 +53,9 @@ from fleasion.appearance import ACCENT_KEYS, COLOR_MODES, STYLES
 from fleasion.config.types import ProxyMode
 from fleasion.gui import (
     AboutWindow,
+    DashboardWindow,
     DeleteCacheWindow,
     LogsWindow,
-    ReplacerConfigWindow,
     ThemeManager,
 )
 from fleasion.gui.appearance_controls import choice_label, swatch_icon
@@ -306,7 +306,7 @@ class SystemTray:
 
         # Keep references to open windows to prevent garbage collection
         self.open_windows: list[QWidget] = []
-        self.dashboard_window: ReplacerConfigWindow | None = None
+        self.dashboard_window: DashboardWindow | None = None
         self._exiting = False
         self._dashboard_close_notice_shown = False
         self._notification_app_id: str | None = None
@@ -908,7 +908,7 @@ class SystemTray:
             self.dashboard_window.activateWindow()
             return
 
-        window = ReplacerConfigWindow(
+        window = DashboardWindow(
             self.app_config,
             self.proxy_master,
             self.mod_manager,
@@ -920,7 +920,7 @@ class SystemTray:
         window.destroyed.connect(self._on_dashboard_destroyed)
         self.dashboard_window = window
         self.open_windows.append(window)
-        # Note: ReplacerConfigWindow applies always_on_top in its __init__
+        # Note: DashboardWindow applies always_on_top in its __init__
         window.show()
 
     def _on_dashboard_destroyed(self) -> None:

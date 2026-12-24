@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from fleasion.config import app_config as app_config_module
-from fleasion.gui import glass, replacer_config
+from fleasion.gui import glass, dashboard
 from fleasion.gui.theme import ThemeManager
 
 if TYPE_CHECKING:
@@ -55,16 +55,16 @@ def config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> app_config_module
     return app_config_module.AppConfig.load()
 
 
-def _no_user_resolution(_tab: replacer_config.SubplaceJoinerTab) -> None:
+def _no_user_resolution(_tab: dashboard.SubplaceJoinerTab) -> None:
     return
 
 
 def test_dashboard_created_while_glass_active_restores_opaque_window(
     app: QApplication, config: app_config_module.AppConfig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(replacer_config.SubplaceJoinerTab, '_resolve_current_user', _no_user_resolution)
+    monkeypatch.setattr(dashboard.SubplaceJoinerTab, '_resolve_current_user', _no_user_resolution)
     ThemeManager.apply_theme('Glass')
-    window = replacer_config.ReplacerConfigWindow(config)
+    window = dashboard.DashboardWindow(config)
     window.resize(900, 730)
     try:
         window.show()
@@ -211,17 +211,17 @@ def test_x11_config_menus_keep_matching_native_visual_after_repeated_theme_chang
 
     monkeypatch.setattr(GuiWork, 'start', skip_preload)
     ThemeManager.apply_theme(themes[0])
-    window = replacer_config.ReplacerConfigWindow(config)
+    window = dashboard.DashboardWindow(config)
     window.show()
     app.processEvents()
-    previous_menus = (window.config_menu, window.enabled_menu)
+    previous_menus = (window.replacer_tab.config_menu, window.replacer_tab.enabled_menu)
     try:
         for index, theme in enumerate(themes):
             ThemeManager.apply_theme(theme)
             app.processEvents()
             menus = (
-                (window.config_menu_btn, window.config_menu),
-                (window.enabled_menu_btn, window.enabled_menu),
+                (window.replacer_tab.config_menu_btn, window.replacer_tab.config_menu),
+                (window.replacer_tab.enabled_menu_btn, window.replacer_tab.enabled_menu),
             )
             if index:
                 assert all(menu is not old for (_, menu), old in zip(menus, previous_menus))
@@ -241,8 +241,8 @@ def test_x11_config_menus_keep_matching_native_visual_after_repeated_theme_chang
                 assert menu.sizeHint() == menu.size()
                 menu.hide()
     finally:
-        window.config_menu.close()
-        window.enabled_menu.close()
+        window.replacer_tab.config_menu.close()
+        window.replacer_tab.enabled_menu.close()
         ThemeManager.apply_theme('Light')
         window.close()
         window.deleteLater()
@@ -278,12 +278,12 @@ def test_x11_existing_combo_mask_survives_glass_roundtrip(app: QApplication) -> 
 def test_footer_keybind_help_is_flat_in_all_themes(
     app: QApplication, config: app_config_module.AppConfig
 ) -> None:
-    window = replacer_config.ReplacerConfigWindow(config)
+    window = dashboard.DashboardWindow(config)
     try:
         button = next(
             button
             for button in window.findChildren(QPushButton)
-            if button.toolTip() == replacer_config.tr('ui.gui.replacer_config.view_keybinds')
+            if button.toolTip() == dashboard.tr('ui.gui.replacer_config.view_keybinds')
         )
         assert button.isFlat()
         assert button.width() <= 24
@@ -301,8 +301,8 @@ def test_footer_keybind_help_is_flat_in_all_themes(
 def test_misc_and_proxy_help_buttons_are_flat_and_small(
     app: QApplication, config: app_config_module.AppConfig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(replacer_config.SubplaceJoinerTab, '_resolve_current_user', _no_user_resolution)
-    window = replacer_config.ReplacerConfigWindow(config)
+    monkeypatch.setattr(dashboard.SubplaceJoinerTab, '_resolve_current_user', _no_user_resolution)
+    window = dashboard.DashboardWindow(config)
     window.resize(950, 750)
     window.show()
     try:
@@ -312,9 +312,9 @@ def test_misc_and_proxy_help_buttons_are_flat_and_small(
                 break
             QTest.qWait(10)
         tooltips = {
-            replacer_config.tr('ui.gui.replacer_config.view_keybinds'),
-            replacer_config.tr('ui.gui.rando_stuff_tab.what_is_a_reserved_server'),
-            replacer_config.tr('ui.gui.proxy_tab.about_this_tab'),
+            dashboard.tr('ui.gui.replacer_config.view_keybinds'),
+            dashboard.tr('ui.gui.rando_stuff_tab.what_is_a_reserved_server'),
+            dashboard.tr('ui.gui.proxy_tab.about_this_tab'),
         }
         buttons = [
             btn for btn in window.findChildren(QPushButton) if btn.toolTip() in tooltips

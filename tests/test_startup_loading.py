@@ -19,8 +19,8 @@ from fleasion.app import startup_tasks as startup_module
 from fleasion.app.startup_tasks import StartupTasks
 from fleasion.config import app_config as config_module
 from fleasion.config.app_config import AppConfig
-from fleasion.gui import replacer_config as dashboard_module
-from fleasion.gui.replacer_config import ReplacerConfigWindow
+from fleasion.gui import dashboard as dashboard_module
+from fleasion.gui.dashboard import DashboardWindow
 from fleasion.utils.qt import gui_work as work_module
 from fleasion.utils.qt.gui_work import GuiWork
 from fleasion.utils.formats.json_types import JsonValue
@@ -72,8 +72,8 @@ def _record_tabs(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return created
 
 
-def _window(config: AppConfig) -> ReplacerConfigWindow:
-    return cast('Callable[..., ReplacerConfigWindow]', ReplacerConfigWindow)(config)
+def _window(config: AppConfig) -> DashboardWindow:
+    return cast('Callable[..., DashboardWindow]', DashboardWindow)(config)
 
 
 def test_dashboard_paints_before_preloading_and_switching_never_constructs_tabs(
@@ -103,6 +103,7 @@ def test_dashboard_paints_before_preloading_and_switching_never_constructs_tabs(
         assert len(created) == 4
     finally:
         window.close()
+        window.deleteLater()
 
 
 def test_close_before_paint_cancels_all_preload(
@@ -113,6 +114,7 @@ def test_close_before_paint_cancels_all_preload(
     created = _record_tabs(monkeypatch)
     window = _window(config)
     window.close()
+    window.deleteLater()
     app.processEvents()
     assert created == []
 
@@ -363,8 +365,8 @@ def test_dashboard_ignores_non_object_rules_without_rewriting_config(
         role = dashboard_module.Qt.ItemDataRole.UserRole
         roots = {
             item.data(0, role): item
-            for index in range(window.tree.topLevelItemCount())
-            if (item := window.tree.topLevelItem(index)) is not None
+            for index in range(window.replacer_tab.tree.topLevelItemCount())
+            if (item := window.replacer_tab.tree.topLevelItem(index)) is not None
         }
         assert set(roots) == {(1,), (2,)}
         group = roots[(2,)]
@@ -377,6 +379,7 @@ def test_dashboard_ignores_non_object_rules_without_rewriting_config(
         assert config.profiles.rules(config.profiles.shown) == rules
     finally:
         window.close()
+        window.deleteLater()
     assert path.read_bytes() == original_bytes
 
 
@@ -390,19 +393,21 @@ def test_dashboard_handles_non_list_group_children_and_scalar_only_config(
     ])
     window = _window(config)
     try:
-        assert window.tree.topLevelItemCount() == 1
-        group = window.tree.topLevelItem(0)
+        assert window.replacer_tab.tree.topLevelItemCount() == 1
+        group = window.replacer_tab.tree.topLevelItem(0)
         assert group is not None
         assert group.childCount() == 0
     finally:
         window.close()
+        window.deleteLater()
 
     config.profiles.set_rules(config.profiles.shown, ['unexpected', 1, None])
     window = _window(config)
     try:
-        assert window.tree.topLevelItemCount() == 0
+        assert window.replacer_tab.tree.topLevelItemCount() == 0
     finally:
         window.close()
+        window.deleteLater()
 
 
 def test_display_settings_changed_while_the_cache_tab_builds_apply_once_built(

@@ -199,9 +199,9 @@ def test_mismatch_popup_opens_settings_without_changing_client(
 def test_settings_tab_navigation_survives_deferred_dashboard_setup(
     app: QApplication,
 ) -> None:
-    from fleasion.gui.replacer_config import ReplacerConfigWindow
+    from fleasion.gui.dashboard import DashboardWindow
 
-    dashboard = ReplacerConfigWindow.__new__(ReplacerConfigWindow)
+    dashboard = DashboardWindow.__new__(DashboardWindow)
     setattr(dashboard, '_settings_tab', None)
     setattr(dashboard, '_pending_open_settings_tab', False)
     dashboard.open_settings_tab()

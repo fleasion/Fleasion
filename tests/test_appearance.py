@@ -27,7 +27,7 @@ from fleasion.gui.glass import style as glass_style
 from fleasion.gui.glass.state import state
 from fleasion.gui.settings_tab import SettingsTab
 from fleasion.gui.theme import ThemeManager
-from fleasion.gui.replacer_config import ReplacerConfigWindow
+from fleasion.gui.dashboard import DashboardWindow
 from fleasion.gui.appearance_controls import AccentSwatch, choice_label
 from fleasion.localization import tr
 
@@ -287,7 +287,7 @@ def test_command_palette_changes_each_preference_independently(
     app: QApplication, config: app_config_module.AppConfig
 ) -> None:
     ThemeManager.follow(config.settings)
-    window = ReplacerConfigWindow(config, system_tray=None)
+    window = DashboardWindow(config, system_tray=None)
     try:
         def run_choice(kind: str, title: str) -> None:
             commands = window._palette_commands()  # pyright: ignore[reportPrivateUsage]

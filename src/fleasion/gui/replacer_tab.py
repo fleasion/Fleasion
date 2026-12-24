@@ -1,18 +1,15 @@
-"""Replacer config window."""
+"""Replacer tab: configs, their replacement rules and the profile editor."""
 
 from __future__ import annotations
 
 import re
-import sys
 import time
 from copy import deepcopy
-from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, NotRequired, TypedDict, cast, override
+from typing import TYPE_CHECKING, NotRequired, TypedDict, cast, override
 from urllib.error import URLError
 
 from PySide6.QtCore import (
-    QByteArray,
     QEvent,
     QModelIndex,
     QObject,
@@ -25,7 +22,6 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import (
     QBrush,
-    QCloseEvent,
     QColor,
     QDragEnterEvent,
     QDragLeaveEvent,
@@ -34,8 +30,6 @@ from PySide6.QtGui import (
     QEnterEvent,
     QFontMetrics,
     QIcon,
-    QKeyEvent,
-    QKeySequence,
     QMouseEvent,
     QPainter,
     QPaintEvent,
@@ -44,7 +38,6 @@ from PySide6.QtGui import (
     QPixmap,
     QResizeEvent,
     QScreen,
-    QShortcut,
 )
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -67,7 +60,6 @@ from PySide6.QtWidgets import (
     QStyledItemDelegate,
     QStyleOptionMenuItem,
     QStyleOptionViewItem,
-    QTabWidget,
     QTextEdit,
     QTreeWidget,
     QTreeWidgetItem,
@@ -75,22 +67,15 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from fleasion.appearance import ACCENT_KEYS, COLOR_MODES, STYLES
 from fleasion.config.profiles import ConfigProfiles
 from fleasion.config.replacement_filters import ReplacementFilter, describe as describe_filters
 from fleasion.config.rules import is_group_rule, is_profile_rule, is_rule_entry as _is_rule_entry
-from fleasion.config.types import ProxyMode
-from fleasion.gui.appearance_controls import choice_label
-from fleasion.gui.cache_viewer.tab import CacheViewerTab
 from fleasion.gui.page_margins import PageMargins
 from fleasion.localization import tr, tr_count
 from fleasion.utils import format_count, log_buffer, open_folder
 from fleasion.utils.formats.json_types import as_object_list, require_json_value
-from fleasion.utils.macos.rosemary import gate as macos_rosemary_gate
 from fleasion.utils.net.http import http_head_status
-from fleasion.utils.qt.gui_work import GuiWork
 from fleasion.utils.roblox.asset_types import AssetType
-from fleasion.widgets.dialog_defaults import mark_main_window
 from fleasion.widgets.menu_items import draw_menu_item
 from fleasion.widgets.scrolling_menu import ScrollingMenu
 from fleasion.widgets.spacing import GAP, page_content_margins
@@ -99,27 +84,18 @@ from fleasion.widgets.tab_footer import TabFooter
 from fleasion.widgets.text import style_text
 lazy from fleasion.widgets import type_filter_popup
 
-from . import command_palette, glass
-from .command_palette import Command
+from . import glass
 from .conflicts import ConflictBadge
 from .file_drop import FileDropLineEdit, local_file_path_example
-from .modifications_tab import ModificationsTab
 from .proxy_gate import ProxyGate
-from .proxy_tab import ProxyTrafficTab
-from .rando_stuff_tab import RandoStuffTab
-from .settings_tab import SettingsTab
-from .subplace_joiner_tab import SubplaceJoinerTab
 from .theme import ThemeManager
 lazy from . import delete_cache, prejsons_dialog
-lazy from .macos_rosemary_launch import ManagedRobloxLaunch
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Iterator
+    from collections.abc import Callable, Iterator
     from types import TracebackType
     from typing import TypeGuard
 
-    from fleasion.app.roblox_monitor import RobloxExitMonitor
-    from fleasion.app.tray import SystemTray
     from fleasion.config.app_config import AppConfig
     from fleasion.config.types import (
         GroupRule as _GroupRule,
@@ -127,9 +103,6 @@ if TYPE_CHECKING:
         RuleEntry as _RuleEntry,
         RuleList as _RuleList,
     )
-    from fleasion.gui.hotkeys.types import CustomFFlagHotkeyController
-    from fleasion.modifications.manager import ModificationManager
-    from fleasion.proxy.master import ProxyMaster
 
 
 def _qt_optional[T](value: T) -> T | None:
@@ -166,18 +139,10 @@ def _set_tree_item_bool_data(
 
 
 class _BestEffortExceptionGuard:
-    """Contain non-fatal UI/cleanup errors while preserving selected exceptions."""
+    """Contain non-fatal UI errors while preserving selected exceptions."""
 
-    def __init__(
-        self,
-        *,
-        propagate: tuple[type[Exception], ...] = (),
-        log_category: str | None = None,
-        log_prefix: str | None = None,
-    ) -> None:
+    def __init__(self, *, propagate: tuple[type[Exception], ...] = ()) -> None:
         self._propagate = propagate
-        self._log_category = log_category
-        self._log_prefix = log_prefix
 
     def __enter__(self) -> None:
         return None
@@ -188,11 +153,7 @@ class _BestEffortExceptionGuard:
         exc: BaseException | None,
         _traceback: TracebackType | None,
     ) -> bool:
-        if exc is None or not isinstance(exc, Exception) or isinstance(exc, self._propagate):
-            return False
-        if self._log_category is not None and self._log_prefix is not None:
-            log_buffer.log(self._log_category, f'{self._log_prefix}: {exc}')
-        return True
+        return isinstance(exc, Exception) and not isinstance(exc, self._propagate)
 
 
 class _ModeFields(TypedDict, total=False):
@@ -288,10 +249,6 @@ _CONFIG_MENU_ROW_HEIGHT_PX = 28
 _CONFIG_MENU_OPEN_RELEASE_GRACE_SEC = 0.25
 _CONFIG_MENU_BUTTON_POPUP_EXTRA_WIDTH_PX = 24
 _ID_SPLIT_RE = re.compile(r'[,\s;]+')
-_DEFAULT_WINDOW_SIZE = QSize(1280, 800)
-_MIN_WINDOW_SIZE = QSize(920, 600)
-_MAX_SCREEN_FRACTION = 0.9
-"""How much of the available screen the default window size may take up."""
 
 
 def _ensure_text_width(widget: QWidget, minimum_width: int = 0) -> None:
@@ -506,7 +463,7 @@ class _ProfileNameDelegate(QStyledItemDelegate):
 class ReplacerRulesTree(QTreeWidget):
     """Constrained tree drag/drop for moving profiles and groups."""
 
-    def __init__(self, owner: ReplacerConfigWindow, parent: QWidget | None = None) -> None:
+    def __init__(self, owner: ReplacerTab, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._owner = owner
 
@@ -791,34 +748,21 @@ class _ScrollableConfigMenu(ScrollingMenu):
         super().mouseReleaseEvent(event)
 
 
-class ReplacerConfigWindow(QDialog):
-    """Replacer configuration window with tabs."""
+class ReplacerTab(QWidget):
+    """Edits configs and the replacement rules inside them."""
 
-    first_painted = Signal()
-
-    def __init__(  # ruff: ignore[too-many-positional-arguments]
+    def __init__(
         self,
         app_config: AppConfig,
-        proxy_master: ProxyMaster | None = None,
-        mod_manager: ModificationManager | None = None,
-        roblox_monitor: RobloxExitMonitor | None = None,
-        system_tray: SystemTray | None = None,
-        hotkey_controller: CustomFFlagHotkeyController | None = None,
+        *,
+        launch_roblox: Callable[[], None] | None = None,
+        parent: QWidget | None = None,
     ) -> None:
-        super().__init__()
-        self.setAutoFillBackground(True)
-
-        # A dialog only for Qt's convenience; no button is the default Enter presses
-        mark_main_window(self)
-
+        super().__init__(parent)
         self.app_config = app_config
         self.profiles = app_config.profiles
+        self._launch_roblox = launch_roblox
         self._replacer_column_widths = self._load_replacer_column_widths()
-        self.proxy_master = proxy_master
-        self._mod_manager = mod_manager
-        self.roblox_monitor = roblox_monitor
-        self._system_tray = system_tray
-        self._hotkey_controller = hotkey_controller
         self.undo_manager = UndoManager()
         self.undo_manager.save_state(self._replacement_rules, copy_state=False)
         self.config_enabled_vars: dict[str, QWidget] = {}
@@ -827,100 +771,15 @@ class ReplacerConfigWindow(QDialog):
         self._dialog_asset_types_popup_last_closed = 0.0
         self._dialog_asset_types_popup: QMenu | None = None
         self._prejsons_dialog: QDialog | None = None
-        self._preload = GuiWork(self)
-        app = QApplication.instance()
-        if app is not None:
-            app.aboutToQuit.connect(self._preload.cancel)
-        self._first_paint = False
-        self._closed = False
-        self._cache_viewer_tab: CacheViewerTab | None = None
-        self._settings_tab: SettingsTab | None = None
-        self._pending_open_settings_tab = False
-        self._rando_stuff_tab: RandoStuffTab | None = None
-        self._subplace_tab: SubplaceJoinerTab | None = None
-        self._registered_module_interceptors: list[RandoStuffTab | SubplaceJoinerTab] = []
         self._group_depth_by_path: dict[tuple[int, ...], int] = {}
         self._refreshing_tree = False
         self._tree_config_name = self.profiles.shown
-        self._tab_pages: dict[str, QWidget] = {}
-        self._tab_indices: dict[str, int] = {}
-        self._proxy_gates: list[ProxyGate] = []
-        self._env_proxy_gates: list[ProxyGate] = []
-
-        self.setWindowTitle(tr('ui.gui.replacer_config.dashboard'))
-        self.setMinimumSize(_MIN_WINDOW_SIZE)
-        self._resize_to_default()
-        if sys.platform == 'darwin':
-            _set_widget_attribute(
-                self,
-                Qt.WidgetAttribute.WA_MacAlwaysShowToolWindow,
-                enabled=True,
-            )
-
-        # Set window flags to allow minimize/maximize
-        flags = (
-            Qt.WindowType.Window
-            | Qt.WindowType.WindowMinimizeButtonHint
-            | Qt.WindowType.WindowMaximizeButtonHint
-            | Qt.WindowType.WindowCloseButtonHint
-        )
-        # Apply always on top if enabled
-        if self.app_config.settings.always_on_top:
-            flags |= Qt.WindowType.WindowStaysOnTopHint
-        self.setWindowFlags(flags)
-        glass.theme.prepare(self)
 
         self._setup_ui()
         self._refresh_tree()
 
-        # Restore geometry
-        geometry_hex = self.app_config.layout.window_geometry
-        if geometry_hex:
-            self.restoreGeometry(QByteArray.fromHex(geometry_hex.encode('utf-8')))
-
-    def _resize_to_default(self) -> None:
-        available = self.screen().availableGeometry().size()
-        self.resize(_DEFAULT_WINDOW_SIZE.boundedTo(available * _MAX_SCREEN_FRACTION))
-
-    @override
-    def paintEvent(self, event: QPaintEvent) -> None:
-        super().paintEvent(event)
-        if not self._first_paint and not self._closed:
-            self._first_paint = True
-            self.first_painted.emit()
-            self._preload.start(self._preload_tabs())
-
-    @override
-    def keyPressEvent(self, event: QKeyEvent) -> None:
-        """Keep a stray Escape from dismissing the dashboard.
-
-        QDialog treats Escape as reject(), which hides this main window and
-        leaves Fleasion running with nothing on screen.
-        """
-        if event.key() == Qt.Key.Key_Escape and event.modifiers() == Qt.KeyboardModifier.NoModifier:
-            event.accept()
-            return
-        super().keyPressEvent(event)
-
-    @override
-    def closeEvent(self, event: QCloseEvent) -> None:
-        """Save window geometry on close."""
-        self._closed = True
-        self._preload.cancel()
-        if self._cache_viewer_tab is not None:
-            self._cache_viewer_tab.shutdown()
-        self.app_config.layout.window_geometry = bytes(self.saveGeometry().toHex().data()).decode(
-            'utf-8'
-        )
-        self._unregister_module_interceptors()
-        if (
-            self._system_tray is not None
-            and self._system_tray.app_config.settings.close_to_tray
-            and not self._system_tray.exiting
-        ):
-            with _BestEffortExceptionGuard():
-                self._system_tray.notify_dashboard_closed()
-        super().closeEvent(event)
+        self._popup_theme_style = glass.theme.active
+        ThemeManager.events().changed.connect(self._reset_popup_widgets_after_style_change)
 
     @property
     def _replacement_rules(self) -> _RuleList:
@@ -930,81 +789,6 @@ class ReplacerConfigWindow(QDialog):
     @_replacement_rules.setter
     def _replacement_rules(self, rules: _RuleList) -> None:
         self.profiles.set_rules(self.profiles.shown, [require_json_value(rule) for rule in rules])
-
-    def _unregister_module_interceptors(self) -> None:
-        if self.proxy_master is None:
-            return
-        for module in self._registered_module_interceptors:
-            with _BestEffortExceptionGuard(
-                log_category='Proxy',
-                log_prefix='Failed to unregister dashboard interceptor',
-            ):
-                self.proxy_master.unregister_module_interceptor(module)
-        self._registered_module_interceptors = []
-
-    def _setup_ui(self) -> None:
-        """Setup the UI with tabs."""
-        main_layout = QVBoxLayout()
-        main_layout.setContentsMargins(0, 0, 0, 0)
-
-        # Create tab widget
-        self.tab_widget = QTabWidget()
-        self.tab_widget.setObjectName('DashboardTabs')
-
-        # Create Replacer tab
-        replacer_tab = self._create_replacer_tab()
-        self.tab_widget.addTab(replacer_tab, tr('ui.gui.replacer_config.replacer'))
-
-        # Reserve the final tab order without constructing hidden pages
-        names: list[tuple[str, str]] = []
-        if self.proxy_master is not None:
-            names.append(('scraper', tr('ui.gui.replacer_config.scraper')))
-        if self._mod_manager is not None:
-            names.append(('modifications', tr('ui.gui.replacer_config.modifications')))
-        names.extend(
-            (
-                ('subplace_joiner', tr('ui.gui.replacer_config.subplace_joiner')),
-                ('miscellaneous', tr('ui.gui.replacer_config.miscellaneous')),
-                ('proxy', tr('ui.gui.replacer_config.proxy')),
-                ('settings', tr('ui.gui.replacer_config.settings')),
-            )
-        )
-        for name, title in names:
-            page = QWidget(self.tab_widget)
-            QVBoxLayout(page).setContentsMargins(0, 0, 0, 0)
-            self._tab_pages[name] = page
-            wrapper = page
-            if name == 'subplace_joiner':
-                wrapper = self._proxy_required(page)
-            elif name == 'proxy':
-                wrapper = self._env_proxy_required(page)
-            index = self.tab_widget.addTab(wrapper, title)
-            self._tab_indices[name] = index
-            self.tab_widget.setTabEnabled(index, False)  # ruff: ignore[boolean-positional-value-in-call]
-
-        main_layout.addWidget(self.tab_widget)
-
-        self.setLayout(main_layout)
-        self.set_proxy_features_enabled(self.app_config.settings.proxy_features_enabled)
-
-        # Setup keyboard shortcuts
-        undo_shortcut = QShortcut(QKeySequence('Ctrl+Z'), self)
-        undo_shortcut.activated.connect(self._do_undo)
-
-        delete_shortcut = QShortcut(QKeySequence('Delete'), self)
-        delete_shortcut.activated.connect(self._delete_selected)
-
-        redo_shortcut = QShortcut(QKeySequence('Ctrl+Y'), self)
-        redo_shortcut.activated.connect(self._do_redo)
-
-        escape_shortcut = QShortcut(QKeySequence('Escape'), self)
-        escape_shortcut.activated.connect(self.close)
-
-        self._command_palette = command_palette.install(self, self._palette_commands)
-        glass.theme.configure(self.app_config.settings)
-        glass.theme.attach(self)
-        self._popup_theme_style = glass.theme.active
-        ThemeManager.events().changed.connect(self._reset_popup_widgets_after_style_change)
 
     def _reset_popup_widgets_after_style_change(self) -> None:
         """Replace cached widget-action popups when their owning Qt theme changes."""
@@ -1027,7 +811,7 @@ class ReplacerConfigWindow(QDialog):
         old_enabled = self.enabled_menu
         enabled = _ScrollableConfigMenu(self.enabled_menu_btn, checkable=True)
         enabled.aboutToShow.connect(self._rebuild_enabled_menu)
-        enabled.item_toggled.connect(self._on_config_toggle)
+        enabled.item_toggled.connect(self.set_config_enabled)
         self.enabled_menu = enabled
         self.enabled_menu_btn.setMenu(enabled)
         old_enabled.close()
@@ -1049,218 +833,17 @@ class ReplacerConfigWindow(QDialog):
             dialog_popup.deleteLater()
             self._dialog_asset_types_popup_last_closed = 0.0
 
-    def _install_tab(self, name: str, widget: QWidget, *, enabled: bool = True) -> None:
-        page = self._tab_pages[name]
-        layout = cast('QVBoxLayout', page.layout())
-        layout.addWidget(widget)
-        self.tab_widget.setTabEnabled(self._tab_indices[name], enabled)
-        glass.chrome.sync_dashboard_tabs(self)
-        self.set_proxy_features_enabled(self.app_config.settings.proxy_features_enabled)
-        if name == 'settings' and self._pending_open_settings_tab:
-            self.open_settings_tab()
-
-    def open_settings_tab(self) -> None:
-        """Navigate to Settings, including while dashboard tabs are still loading."""
-        self._pending_open_settings_tab = True
-        if self._settings_tab is None:
-            return
-        index = self._tab_indices['settings']
-        if self.tab_widget.isTabEnabled(index):
-            self.tab_widget.setCurrentIndex(index)
-            self._pending_open_settings_tab = False
-
-    def _preload_tabs(self) -> Generator[None]:
-        config = self.app_config
-        # The account selector feeds the joiner, so construct it first
-        rando_tab = RandoStuffTab(
-            parent=self._tab_pages['miscellaneous'],
-            app_config=config,
-            proxy_master=self.proxy_master,
-            defer_setup=True,
-        )
-        yield from rando_tab.build_ui()
-        self._rando_stuff_tab = rando_tab
-        self._install_tab('miscellaneous', self._rando_stuff_tab)
-        if self.proxy_master is not None:
-            self.proxy_master.register_module_interceptor(self._rando_stuff_tab)
-            self._registered_module_interceptors.append(self._rando_stuff_tab)
-        yield
-        subplace_tab = SubplaceJoinerTab(
-            rando_tab=self._rando_stuff_tab,
-            parent=self._tab_pages['subplace_joiner'],
-            defer_setup=True,
-            proxy_master=self.proxy_master,
-        )
-        yield from subplace_tab.build_ui()
-        self._subplace_tab = subplace_tab
-        self._rando_stuff_tab.selected_account_changed.connect(
-            self._subplace_tab.set_selected_account
-        )
-        self._install_tab('subplace_joiner', self._subplace_tab)
-        if self.proxy_master is not None:
-            self.proxy_master.register_module_interceptor(self._subplace_tab)
-            self._registered_module_interceptors.append(self._subplace_tab)
-        yield
-        self._proxy_traffic_tab = ProxyTrafficTab(
-            config.settings,
-            parent=self._tab_pages['proxy'],
-            proxy_master=self.proxy_master,
-            layout=config.layout,
-        )
-        self._install_tab('proxy', self._proxy_traffic_tab)
-        yield
-        settings_tab = SettingsTab(
-            config,
-            system_tray=self._system_tray,
-            parent=self._tab_pages['settings'],
-            defer_setup=True,
-        )
-        yield from settings_tab.build_ui()
-        self._settings_tab = settings_tab
-        self._install_tab('settings', self._settings_tab)
-        yield
-        if self.proxy_master is not None:
-            cache_tab = self._create_cache_tab()
-            yield from cache_tab.build_ui()
-            self._follow_cache_display(cache_tab)
-            self._cache_viewer_tab = cache_tab
-            cache_tab.initial_population_finished.connect(self._enable_scraper_tab)
-            self._install_tab('scraper', cache_tab, enabled=cache_tab.initial_population_ready)
-            yield
-        if self._mod_manager is not None:
-            tab = ModificationsTab(
-                self._mod_manager,
-                self.roblox_monitor,
-                app_config=config,
-                proxy_master=self.proxy_master,
-                hotkey_controller=self._hotkey_controller,
-                parent=self._tab_pages['modifications'],
-                defer_setup=True,
-            )
-            yield from tab.build_ui()
-            self._rando_stuff_tab.selected_account_changed.connect(
-                tab.invalidate_profile_picture_preview
-            )
-            self._install_tab('modifications', tab)
-
-    def _open_palette_tab(self, index: int) -> None:
-        """Do not navigate to a tab disabled during asynchronous initialization."""
-        if 0 <= index < self.tab_widget.count() and self.tab_widget.isTabEnabled(index):
-            self.tab_widget.setCurrentIndex(index)
-
-    def _palette_commands(self) -> list[Command]:
-        """Everything the Ctrl+K palette can do from the dashboard."""
-        config = self.app_config
-        go_to = tr('ui.gui.command_palette.kind_go_to')
-        commands = [
-            Command(
-                self.tab_widget.tabText(index),
-                go_to,
-                partial(self._open_palette_tab, index),
-            )
-            for index in range(self.tab_widget.count())
-            if self.tab_widget.isTabEnabled(index)
-        ]
-        for name in self.profiles.names():
-            enabled = self.profiles.is_enabled(name)
-            commands.append(
-                Command(
-                    name,
-                    tr('ui.gui.command_palette.kind_disable')
-                    if enabled
-                    else tr('ui.gui.command_palette.kind_enable'),
-                    partial(self._on_config_toggle, name, not enabled),
-                    hint=tr('ui.gui.command_palette.hint_on')
-                    if enabled
-                    else tr('ui.gui.command_palette.hint_off'),
-                )
-            )
-        appearance_choices: list[tuple[str, tuple[str, ...], str]] = [
-            ('style', STYLES, tr('settings.appearance.style')),
-            ('color_mode', COLOR_MODES, tr('settings.appearance.color_mode')),
-            ('accent', ACCENT_KEYS, tr('settings.appearance.accent')),
-        ]
-        for key, choices, label in appearance_choices:
-            commands.extend(
-                Command(
-                    choice_label(name),
-                    label,
-                    partial(
-                        ThemeManager.set_preference,
-                        config.settings,
-                        cast("Literal['style', 'color_mode', 'accent']", key),
-                        name,
-                    ),
-                )
-                for name in choices
-            )
-        kind_action = tr('ui.gui.command_palette.kind_action')
-        actions = (
-            (tr('ui.gui.conflicts.palette'), self._conflict_badge.show_dialog),
-            (tr('ui.gui.delete_cache.clear_cache'), delete_cache.show_delete_cache_window),
-            (tr('ui.gui.replacer_config.open_configs'), self._open_configs_folder),
-            (tr('ui.gui.replacer_config.scraped_games'), self._open_prejsons_browser),
-            (tr('ui.gui.replacer_config.undo_ctrl_z'), self._do_undo),
-            (tr('ui.gui.command_palette.action_redo'), self._do_redo),
-            (tr('ui.gui.replacer_config.keybinds'), self._show_keybinds_help),
-        )
-        commands.extend(Command(title, kind_action, run) for title, run in actions)
-        return commands
-
-    def _proxy_required(self, widget: QWidget) -> ProxyGate:
-        gate = ProxyGate(widget, parent=self.tab_widget)
-        self._proxy_gates.append(gate)
-        return gate
-
-    def _env_proxy_required(self, widget: QWidget) -> ProxyGate:
-        gate = ProxyGate(
-            widget,
-            message=tr('replacer.proxy_gate.env_mode_required'),
-            parent=self.tab_widget,
-        )
-        self._env_proxy_gates.append(gate)
-        return gate
-
-    def _env_proxy_effective_enabled(self) -> bool:
-        return bool(
-            self.app_config.settings.proxy_features_enabled
-            and self.app_config.settings.proxy_mode is ProxyMode.ENV
-        )
-
-    def refresh_env_proxy_gate(self) -> None:
-        enabled = self._env_proxy_effective_enabled()
-        for gate in self._env_proxy_gates:
-            gate.set_proxy_enabled(enabled)
-
-    def set_cache_scraper_enabled(self, *, enabled: bool) -> None:
-        if self._settings_tab is not None:
-            self._settings_tab.set_cache_scraper_enabled(enabled)
-        if self._cache_viewer_tab is not None:
-            self._cache_viewer_tab.set_cache_scraper_enabled(enabled)
-
     def set_proxy_features_enabled(self, enabled: bool) -> None:
-        # On macOS, users may edit profiles before their first managed launch
-        editable = enabled or (
-            sys.platform == 'darwin' and macos_rosemary_gate.MACOS_ROSEMARY_AVAILABLE
-        )
-        for gate in self._proxy_gates:
-            gate.set_proxy_enabled(editable)
-        if self._cache_viewer_tab is not None:
-            self._cache_viewer_tab.set_proxy_features_enabled(enabled)
-        if self._rando_stuff_tab is not None:
-            self._rando_stuff_tab.set_proxy_features_enabled(enabled)
-        self.refresh_env_proxy_gate()
+        self._top_proxy_gate.set_proxy_enabled(enabled)
 
-    def _create_replacer_tab(self) -> QWidget:
-        """Create the replacer configuration tab."""
-        replacer_widget = QWidget()
-        replacer_layout = QVBoxLayout()
+    def _setup_ui(self) -> None:
+        replacer_layout = QVBoxLayout(self)
         replacer_layout.setContentsMargins(0, 0, 0, 0)
         replacer_layout.setSpacing(0)
 
         content = QWidget()
         content_layout = QVBoxLayout(content)
-        self._replacer_content_layout = content_layout
+        self._content_layout = content_layout
         PageMargins(content_layout, page_content_margins)
         content_layout.setSpacing(GAP)
         replacer_layout.addWidget(content, 1)
@@ -1276,58 +859,14 @@ class ReplacerConfigWindow(QDialog):
         # Rules tree section
         self._create_tree_section(top_section_layout)
 
-        self._replacer_top_proxy_gate = self._proxy_required(top_section_widget)
-        content_layout.addWidget(self._replacer_top_proxy_gate, 1)
+        self._top_proxy_gate = ProxyGate(top_section_widget)
+        content_layout.addWidget(self._top_proxy_gate, 1)
 
         # Edit section
         self._create_edit_section(content_layout)
 
         # Footer
         self._create_footer(replacer_layout)
-
-        replacer_widget.setLayout(replacer_layout)
-        return replacer_widget
-
-    def _enable_scraper_tab(self) -> None:
-        enabled = True
-        self.tab_widget.setTabEnabled(self._tab_indices['scraper'], enabled)
-        glass.chrome.sync_dashboard_tabs(self)
-
-    def _create_cache_tab(self) -> CacheViewerTab:
-        """Create the cache viewer tab."""
-        if self.proxy_master is None:
-            msg = 'cache tab requires proxy master'
-            raise RuntimeError(msg)
-        tab = CacheViewerTab(
-            self.proxy_master.cache_manager,
-            self.proxy_master.cache_scraper,
-            self._tab_pages['scraper'],
-            self.app_config.settings,
-            layout=self.app_config.layout,
-            defer_setup=True,
-        )
-        # Store direct reference so Send-to-Replacer can find the entry fields
-        # regardless of how Qt re-parents the widget when added to QTabWidget.
-        tab.replacer_window = self
-        return tab
-
-    def _follow_cache_display(self, tab: CacheViewerTab) -> None:
-        """Keep the built cache tab's name and creator columns in step with their settings."""
-        settings = self.app_config.settings
-
-        def show_names() -> None:
-            tab.set_show_names(settings.show_names)
-
-        def show_creator_id() -> None:
-            tab.set_show_creator_id(settings.show_creator_id)
-
-        settings.follow(tab, 'show_names', slot=show_names)
-        settings.follow(tab, 'show_creator_id', slot=show_creator_id)
-
-        # Catch up on a change made while the tab was still being built; each
-        # redraws only if its value differs from what the tab shows
-        show_names()
-        show_creator_id()
 
     def _create_config_section(self, parent_layout: QVBoxLayout) -> None:
         """Create the configuration selector section."""
@@ -1363,7 +902,7 @@ class ReplacerConfigWindow(QDialog):
         self.enabled_menu_btn = QPushButton(tr('ui.gui.replacer_config.select'))
         self.enabled_menu = _ScrollableConfigMenu(self.enabled_menu_btn, checkable=True)
         self.enabled_menu.aboutToShow.connect(self._rebuild_enabled_menu)
-        self.enabled_menu.item_toggled.connect(self._on_config_toggle)
+        self.enabled_menu.item_toggled.connect(self.set_config_enabled)
         self.enabled_menu_btn.setMenu(self.enabled_menu)
         row1.addWidget(self.enabled_menu_btn)
 
@@ -1545,7 +1084,7 @@ class ReplacerConfigWindow(QDialog):
         btn_layout.addStretch()
         import_btn = QPushButton(tr('ui.gui.replacer_config.scraped_games'))
         _ensure_text_width(import_btn, 130)
-        import_btn.clicked.connect(self._open_prejsons_browser)
+        import_btn.clicked.connect(self.open_prejsons_browser)
         btn_layout.addWidget(import_btn)
         edit_layout.addLayout(btn_layout)
 
@@ -1568,59 +1107,49 @@ class ReplacerConfigWindow(QDialog):
 
         footer_layout.addStretch()
 
-        if sys.platform == 'darwin' and macos_rosemary_gate.MACOS_ROSEMARY_AVAILABLE:
-            self._macos_rosemary_launch = ManagedRobloxLaunch(
-                self,
-                self.app_config,
-                self.proxy_master,
-                framerate_cap=(
-                    self._mod_manager.managed_framerate_cap
-                    if self._mod_manager is not None
-                    else None
-                ),
-            )
+        if self._launch_roblox is not None:
             launch_btn = QPushButton(tr('macos_rosemary.button'))
             launch_btn.setObjectName('LaunchRobloxWithFleasion')
-            launch_btn.clicked.connect(self._macos_rosemary_launch.launch)
+            launch_btn.clicked.connect(self._launch_roblox)
             footer_layout.addWidget(launch_btn)
 
-        self._conflict_badge = ConflictBadge(self.app_config.profiles)
-        footer_layout.addWidget(self._conflict_badge)
+        self.conflict_badge = ConflictBadge(self.app_config.profiles)
+        footer_layout.addWidget(self.conflict_badge)
 
         footer_layout.addWidget(delete_cache.ClearCacheButton())
 
         configs_btn = QPushButton(tr('ui.gui.replacer_config.open_configs'))
-        configs_btn.clicked.connect(self._open_configs_folder)
+        configs_btn.clicked.connect(self.open_configs_folder)
         footer_layout.addWidget(configs_btn)
 
         undo_btn = QPushButton(tr('ui.gui.replacer_config.undo_ctrl_z'))
-        undo_btn.clicked.connect(self._do_undo)
+        undo_btn.clicked.connect(self.undo)
         footer_layout.addWidget(undo_btn)
 
         help_btn = QPushButton(tr('ui.gui.replacer_config.text_2'))
         help_btn.setFixedWidth(28)
         help_btn.setToolTip(tr('ui.gui.replacer_config.view_keybinds'))
-        help_btn.clicked.connect(self._show_keybinds_help)
+        help_btn.clicked.connect(self.show_keybinds_help)
         footer_layout.addWidget(help_btn)
 
         parent_layout.addWidget(footer_widget)
 
-    def _open_configs_folder(self) -> None:
-        """Open the same config folder used by this window's AppConfig."""
+    def open_configs_folder(self) -> None:
+        """Open the same config folder used by this tab's AppConfig."""
         configs_folder = self.profiles.folder
         self._configs_path_label.set_full_text(
             tr('ui.gui.replacer_config.configs_value', value0=configs_folder)
         )
         open_folder(configs_folder)
 
-    def _show_keybinds_help(self) -> None:
+    def show_keybinds_help(self) -> None:
         msg = QMessageBox(self)
         msg.setWindowTitle(tr('ui.gui.replacer_config.keybinds'))
         msg.setTextFormat(Qt.TextFormat.RichText)
         msg.setText(tr('ui.gui.replacer_config.b_all_keybinds_b_br_ctrl_z'))
         msg.exec()
 
-    def _open_prejsons_browser(self) -> None:
+    def open_prejsons_browser(self) -> None:
         """Open the PreJsons browser dialog."""
         try:
             if self._prejsons_dialog is not None:
@@ -1692,8 +1221,8 @@ class ReplacerConfigWindow(QDialog):
         # selected editing profile is enabled or not.
         self._update_editing_button_style()
 
-    def _on_config_toggle(self, name: str, checked: bool) -> None:
-        """Handle config toggle."""
+    def set_config_enabled(self, name: str, checked: bool) -> None:
+        """Turn a config on or off."""
         self.profiles.set_enabled(name, checked)
         self._update_enabled_menu_text()
         status = 'Enabled' if checked else 'Disabled'
@@ -2289,14 +1818,14 @@ class ReplacerConfigWindow(QDialog):
         self.undo_manager.save_state(rules, copy_state=False)
         self._replacement_rules = rules
 
-    def _do_undo(self) -> None:
+    def undo(self) -> None:
         """Perform undo."""
         if prev := self.undo_manager.undo():
             self._replacement_rules = prev
             self._refresh_tree()
             log_buffer.log('Config', 'Undo performed')
 
-    def _do_redo(self) -> None:
+    def redo(self) -> None:
         """Perform redo."""
         if next_state := self.undo_manager.redo():
             self._replacement_rules = next_state
@@ -2332,7 +1861,7 @@ class ReplacerConfigWindow(QDialog):
                         tr('ui.gui.replacer_config.create_group'), self._create_group_from_selected
                     )
             menu.addSeparator()
-            menu.addAction(tr('ui.gui.replacer_config.delete_selected'), self._delete_selected)
+            menu.addAction(tr('ui.gui.replacer_config.delete_selected'), self.delete_selected)
         else:
             # Single item operations
             path = _item_path(item.data(0, _ROLE_PATH))
@@ -2355,7 +1884,7 @@ class ReplacerConfigWindow(QDialog):
                 menu.addSeparator()
                 menu.addAction(
                     tr('ui.gui.replacer_config.delete_group'),
-                    self._delete_selected,
+                    self.delete_selected,
                 )
             elif self._is_profile(entry):
                 enabled = entry.get('enabled', True)
@@ -2383,7 +1912,7 @@ class ReplacerConfigWindow(QDialog):
                 menu.addSeparator()
                 menu.addAction(
                     tr('ui.gui.replacer_config.delete_profile'),
-                    self._delete_selected,
+                    self.delete_selected,
                 )
 
         if menu.actions():
@@ -3197,7 +2726,7 @@ class ReplacerConfigWindow(QDialog):
             self._refresh_tree()
             self._clear_entries()
 
-    def _delete_selected(self) -> None:
+    def delete_selected(self) -> None:
         """Delete selected profiles or groups."""
         paths = self._prune_descendant_paths(self._selected_entry_paths())
         if not paths:

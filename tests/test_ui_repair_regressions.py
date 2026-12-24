@@ -185,11 +185,11 @@ def test_combo_popup_starts_below_selector(
 def test_dashboard_restores_original_zero_outer_margins(
     app: QApplication, isolated_config: AppConfig, mode: Literal['Fusion', 'Glass']
 ) -> None:
-    from fleasion.gui.replacer_config import ReplacerConfigWindow
+    from fleasion.gui.dashboard import DashboardWindow
 
     isolated_config.settings.appearance_style = mode
     ThemeManager.follow(isolated_config.settings)
-    window = ReplacerConfigWindow(isolated_config)
+    window = DashboardWindow(isolated_config)
     window.show()
     try:
         layout = window.layout()
@@ -210,7 +210,7 @@ def test_accent_is_offered_for_both_styles(
     from PySide6.QtWidgets import QMenu
 
     from fleasion.app.tray import SystemTray
-    from fleasion.gui.replacer_config import ReplacerConfigWindow
+    from fleasion.gui.dashboard import DashboardWindow
     from fleasion.gui.settings_tab import SettingsTab
     from fleasion.localization import tr
 
@@ -223,7 +223,7 @@ def test_accent_is_offered_for_both_styles(
     tray.menu = QMenu()
     monkeypatch.setattr(tray, '_is_cache_scraper_enabled', lambda: False)
     tray._create_settings_menu()  # pyright: ignore[reportPrivateUsage]
-    window = ReplacerConfigWindow(isolated_config)
+    window = DashboardWindow(isolated_config)
     accent_menu = tray._accent_menu  # pyright: ignore[reportPrivateUsage]
     assert accent_menu is not None
     try:
@@ -261,14 +261,14 @@ def test_accent_is_offered_for_both_styles(
 def test_replacer_border_margins_match_historical_layout_and_glass_inset(
     app: QApplication, isolated_config: AppConfig
 ) -> None:
-    from fleasion.gui.replacer_config import ReplacerConfigWindow
+    from fleasion.gui.dashboard import DashboardWindow
     from fleasion.widgets.spacing import page_content_margins
 
     ThemeManager.apply_appearance('Fusion', 'Dark', 'Ice')
-    window = ReplacerConfigWindow(isolated_config)
+    window = DashboardWindow(isolated_config)
     window.show()
     try:
-        layout = window._replacer_content_layout  # pyright: ignore[reportPrivateUsage]
+        layout = window.replacer_tab._content_layout  # pyright: ignore[reportPrivateUsage]
         assert layout.getContentsMargins() == page_content_margins(glass=False)
         ThemeManager.apply_appearance('Glass', 'Dark', 'Ice')
         assert layout.getContentsMargins() == page_content_margins(glass=True)
@@ -343,10 +343,10 @@ def test_page_margins_live_with_their_layout_and_follow_style(app: QApplication)
 def test_glass_tab_switch_keeps_live_page_and_window_background(
     app: QApplication, isolated_config: AppConfig
 ) -> None:
-    from fleasion.gui.replacer_config import ReplacerConfigWindow
+    from fleasion.gui.dashboard import DashboardWindow
 
     ThemeManager.apply_appearance('Glass', 'Dark', 'Ice')
-    window = ReplacerConfigWindow(isolated_config)
+    window = DashboardWindow(isolated_config)
     window.show()
     app.processEvents()
     tabs = window.tab_widget
@@ -370,16 +370,16 @@ def test_replacer_headings_and_tree_indent_align_with_section_borders(
     from PySide6.QtCore import QPoint
     from PySide6.QtWidgets import QGroupBox, QStyle, QStyleOptionGroupBox
 
-    from fleasion.gui.replacer_config import ReplacerConfigWindow
+    from fleasion.gui.dashboard import DashboardWindow
     from fleasion.localization import tr
 
     isolated_config.settings.appearance_style = mode
     ThemeManager.follow(isolated_config.settings)
-    window = ReplacerConfigWindow(isolated_config)
+    window = DashboardWindow(isolated_config)
     window.show()
     app.processEvents()
     try:
-        tree = window.tree
+        tree = window.replacer_tab.tree
         left = tree.mapTo(window, QPoint()).x()
         assert tree.indentation() == 12
         profiles = next(

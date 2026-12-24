@@ -116,7 +116,7 @@ if TYPE_CHECKING:
     from libfleasion.rbx import Document
 
     from fleasion.config.settings import Layout, Settings
-    from fleasion.gui.replacer_config import ReplacerConfigWindow
+    from fleasion.gui.replacer_tab import ReplacerTab
 
 
 class CacheViewerTab(QWidget):
@@ -138,7 +138,7 @@ class CacheViewerTab(QWidget):
     ) -> None:
         super().__init__(parent)
         self._show_preview_title = show_preview_title
-        self.replacer_window: ReplacerConfigWindow | None = None
+        self.replacer_tab: ReplacerTab | None = None
         self.cache_manager = cache_manager
         self.cache_scraper = cache_scraper
         self._settings = settings
@@ -1339,10 +1339,7 @@ class CacheViewerTab(QWidget):
     def _toggle_scraper(self, state: int) -> None:
         """Toggle cache scraper on/off."""
         enabled = bool(state)
-        owner = self.replacer_window
-        if owner is None:
-            owner = self.window()
-        tray = getattr(owner, '_system_tray', None)
+        tray = getattr(self.window(), '_system_tray', None)
         if tray is not None and set_tray_cache_scraper_enabled(tray, enabled):
             return
         if self.cache_scraper:
@@ -2121,15 +2118,15 @@ class CacheViewerTab(QWidget):
         if not asset_ids:
             return
 
-        replacer_window = self.replacer_window
-        if replacer_window:
+        replacer_tab = self.replacer_tab
+        if replacer_tab:
             # Add to existing IDs if there are any
-            current_text = replacer_window.replace_entry.text().strip()
+            current_text = replacer_tab.replace_entry.text().strip()
             if current_text:
                 new_text = current_text + ', ' + ', '.join(asset_ids)
             else:
                 new_text = ', '.join(asset_ids)
-            replacer_window.replace_entry.setText(new_text)
+            replacer_tab.replace_entry.setText(new_text)
 
             log_buffer.log('Scraper', f'Added {format_count(asset_ids, "asset ID")} to replacer')
             QMessageBox.information(
@@ -2143,7 +2140,7 @@ class CacheViewerTab(QWidget):
                 ),
             )
         else:
-            # Fallback: copy to clipboard if not in replacer window
+            # Fallback: copy to clipboard without a replacer tab
 
             clipboard = QApplication.clipboard()
             clipboard.setText(', '.join(asset_ids))
@@ -2171,9 +2168,9 @@ class CacheViewerTab(QWidget):
             return
         asset_id = id_item.text()
 
-        replacer_window = self.replacer_window
-        if replacer_window:
-            replacer_window.replacement_entry.setText(asset_id)
+        replacer_tab = self.replacer_tab
+        if replacer_tab:
+            replacer_tab.replacement_entry.setText(asset_id)
             log_buffer.log('Scraper', f'Set Replace With to asset ID {asset_id}')
             QMessageBox.information(
                 self,
@@ -2184,7 +2181,7 @@ class CacheViewerTab(QWidget):
             QApplication.clipboard().setText(asset_id)
             log_buffer.log(
                 'Scraper',
-                f'Copied asset ID {asset_id} to clipboard (no replacer window found)',
+                f'Copied asset ID {asset_id} to clipboard (no replacer tab found)',
             )
             QMessageBox.information(
                 self,

@@ -15,12 +15,13 @@ from PySide6.QtWidgets import QApplication, QPushButton
 
 from tests.proxy_fakes import attach_runtime
 from fleasion.config import app_config as config_module
-from fleasion.gui import replacer_config as replacer_module
+from fleasion.gui import dashboard as dashboard_module
 from fleasion.gui.settings_tab import SettingsTab
 from fleasion.proxy import master as proxy_module
 from fleasion.proxy.system import host_os
 from fleasion.utils.macos.rosemary import gate as macos_rosemary_gate
-from fleasion.gui.replacer_config import ReplacerConfigWindow
+from fleasion.gui.dashboard import DashboardWindow
+from fleasion.gui.macos_rosemary_launch import ManagedRobloxLaunch
 from fleasion.localization import tr
 
 # Loaded under the real platform: its ctypes imports fail on Linux once the
@@ -140,20 +141,27 @@ def test_replacer_footer_has_managed_roblox_button_only_on_mac(
     if not isinstance(app, QApplication):
         app = QApplication([])
     with monkeypatch.context() as macos:
-        macos.setattr(replacer_module.sys, 'platform', 'darwin')
+        macos.setattr(dashboard_module.sys, 'platform', 'darwin')
         config = config_module.AppConfig.load()
-        window = ReplacerConfigWindow(config)
+        window = DashboardWindow(config)
         button = window.findChild(QPushButton, 'LaunchRobloxWithFleasion')
         assert button is not None
         assert button.text() == tr('macos_rosemary.button')
         assert button.isEnabled()
-        assert hasattr(window, '_macos_rosemary_launch')
+
+        # The other tabs look the launcher up on their window
+        launcher = window._macos_rosemary_launch  # pyright: ignore[reportPrivateUsage]
+        assert isinstance(launcher, ManagedRobloxLaunch)
+        assert launcher.parent() is window
+
         window.close()
+        window.deleteLater()
     with monkeypatch.context() as linux:
-        linux.setattr(replacer_module.sys, 'platform', 'linux')
-        other = ReplacerConfigWindow(config_module.AppConfig.load())
+        linux.setattr(dashboard_module.sys, 'platform', 'linux')
+        other = DashboardWindow(config_module.AppConfig.load())
         assert other.findChild(QPushButton, 'LaunchRobloxWithFleasion') is None
         other.close()
+        other.deleteLater()
     app.processEvents()
 
 
@@ -164,15 +172,15 @@ def test_mac_replacer_profiles_remain_editable_before_first_managed_launch(
     if not isinstance(app, QApplication):
         app = QApplication([])
     with monkeypatch.context() as macos:
-        macos.setattr(replacer_module.sys, 'platform', 'darwin')
+        macos.setattr(dashboard_module.sys, 'platform', 'darwin')
         macos.setattr(sys, 'platform', 'darwin')
         config = config_module.AppConfig.load()
         assert not config.settings.macos_rosemary_enabled
         config.settings.proxy_features_enabled = False
-        window = ReplacerConfigWindow(config)
+        window = DashboardWindow(config)
         window.show()
         app.processEvents()
-        gate = window._replacer_top_proxy_gate  # pyright: ignore[reportPrivateUsage]
+        gate = window.replacer_tab._top_proxy_gate  # pyright: ignore[reportPrivateUsage]
         assert gate._content.isEnabled()  # pyright: ignore[reportPrivateUsage]
         assert not gate._overlay.isVisible()  # pyright: ignore[reportPrivateUsage]
         # The proxy-only controls still reflect the user's disabled preference
@@ -180,6 +188,7 @@ def test_mac_replacer_profiles_remain_editable_before_first_managed_launch(
         assert config.settings.proxy_features_enabled is False
         assert config.settings.macos_rosemary_enabled is False
         window.close()
+        window.deleteLater()
     app.processEvents()
 
 
@@ -191,12 +200,13 @@ def test_dormant_macos_gui_hides_managed_launch(
     if not isinstance(app, QApplication):
         app = QApplication([])
     with monkeypatch.context() as macos:
-        macos.setattr(replacer_module.sys, 'platform', 'darwin')
+        macos.setattr(dashboard_module.sys, 'platform', 'darwin')
         macos.setattr(sys, 'platform', 'darwin')
         config = config_module.AppConfig.load()
-        window = ReplacerConfigWindow(config)
+        window = DashboardWindow(config)
         assert window.findChild(QPushButton, 'LaunchRobloxWithFleasion') is None
-        assert not hasattr(window, '_macos_rosemary_launch')
+        assert window._macos_rosemary_launch is None  # pyright: ignore[reportPrivateUsage]
         assert config.settings.proxy_features_enabled is False
         window.close()
+        window.deleteLater()
     app.processEvents()

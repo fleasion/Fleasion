@@ -13,7 +13,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 from PySide6.QtWidgets import QApplication
 
 from fleasion.config import app_config as app_config_module
-from fleasion.gui import replacer_config
+from fleasion.gui import dashboard
 from fleasion.gui.conflicts import find_conflicts
 from fleasion.localization import tr
 from fleasion.utils.formats.json_types import JsonValue
@@ -41,7 +41,7 @@ def _enable(config: app_config_module.AppConfig, name: str, rules: list[dict[str
 def test_palette_excludes_disabled_tabs_and_rechecks_stale_navigation(
     app: QApplication, config: app_config_module.AppConfig
 ) -> None:
-    window = replacer_config.ReplacerConfigWindow(config)
+    window = dashboard.DashboardWindow(config)
     try:
         tabs = window.tab_widget
         assert tabs.count() >= 2

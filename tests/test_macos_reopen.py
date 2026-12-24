@@ -12,7 +12,7 @@ from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QApplication, QMenu, QWidget
 
 from fleasion.app.macos_reopen import install_macos_reopen_handler
-from fleasion.gui.replacer_config import ReplacerConfigWindow
+from fleasion.gui.dashboard import DashboardWindow
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -77,6 +77,6 @@ def test_escape_does_not_dismiss_the_dashboard() -> None:
     event = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Escape, Qt.KeyboardModifier.NoModifier)
 
     # Escape is consumed before QDialog would turn it into reject()
-    ReplacerConfigWindow.keyPressEvent(cast('ReplacerConfigWindow', object()), event)
+    DashboardWindow.keyPressEvent(cast('DashboardWindow', object()), event)
 
     assert event.isAccepted()

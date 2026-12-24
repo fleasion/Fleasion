@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QApplication, QLabel, QLineEdit, QPushButton
 
 from fleasion.config import app_config as manager_module
 from fleasion.config.app_config import AppConfig
-from fleasion.gui.replacer_config import ReplacerConfigWindow
+from fleasion.gui.dashboard import DashboardWindow
 from fleasion.localization import DEFAULT_LANGUAGE, available_languages, get_language, set_language
 
 _app: QApplication | None = None
@@ -27,8 +27,8 @@ def _qapp() -> QApplication:
     return _app
 
 
-def _window(app_config: AppConfig) -> ReplacerConfigWindow:
-    factory = cast('Callable[..., ReplacerConfigWindow]', ReplacerConfigWindow)
+def _window(app_config: AppConfig) -> DashboardWindow:
+    factory = cast('Callable[..., DashboardWindow]', DashboardWindow)
     return factory(app_config)
 
 
@@ -73,7 +73,7 @@ def test_translated_replacer_controls_do_not_clip_text(
         assert clipped == []
     finally:
         if window is not None:
-            window.enabled_menu.hide()
+            window.replacer_tab.enabled_menu.hide()
             window.close()
             window.deleteLater()
         set_language(previous_language)
