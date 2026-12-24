@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import threading
 import time
+from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import parse_qs, urlsplit
 
@@ -17,7 +18,6 @@ from fleasion.prejsons.catalog import CATALOG_URL, Catalog, load_catalog
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
 ORIGINALS = f'https://raw.githubusercontent.com/fleasion/scrape-arsenal/{"a" * 40}/originals.json'
 REPLACEMENTS = f'https://raw.githubusercontent.com/fleasion/scrape-arsenal/{"a" * 40}/replacements.json'
@@ -78,8 +78,8 @@ def web(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Web:
     monkeypatch.setattr(catalog_module, 'CATALOG_FILE', tmp_path / 'catalog.json')
     monkeypatch.setattr(scrapes, 'SCRAPES_DIR', tmp_path / 'scrapes')
     monkeypatch.setattr(custom_dumps, 'CUSTOM_DUMPS_DIR', tmp_path / 'custom')
-    monkeypatch.setattr(custom_dumps, 'ORIGINALS_DIR', tmp_path / 'originals')
-    monkeypatch.setattr(custom_dumps, 'REPLACEMENTS_DIR', tmp_path / 'replacements')
+    directories = {'github': tmp_path / 'originals', 'replacement': tmp_path / 'replacements'}
+    monkeypatch.setattr(custom_dumps, '_LINKED_FILE_DIRS', directories)
     return web
 
 
@@ -201,12 +201,16 @@ def test_window_shows_the_catalogue(
     dialog = prejsons_dialog.PreJsonsDialog()
     workers = vars(dialog)['_workers']
     cards = vars(dialog)['_cards']
+
+    # A dump added while the list loads would show twice
+    assert not vars(dialog)['_add_card'].isEnabled()
     _wait_until(lambda: bool(cards) and not workers)
 
     assert [card.game_name for card in cards] == ['Arsenal!', 'Roblox', 'Arsenal!']
     assert cards[0].credit_label.text().endswith('Sky, Leah')
     assert cards[0].updated_label.text().endswith('2026-12-23')
     assert dialog.status_label.text() == '3 games'
+    assert vars(dialog)['_add_card'].isEnabled()
     assert not cards[1].replacements_btn.isVisibleTo(dialog)
 
     # The catalogue already knew the universe ID
@@ -258,9 +262,11 @@ def test_importing_a_dump_copies_the_files_it_links_to(web: Web, tmp_path: Path)
     dump = custom_dumps.read_dump('https://dumps.test/dump.json')
     imported = custom_dumps.import_dump(dump, stopped=lambda: False)
     first, gone = (game for game, _path in imported)
-    assert first['github'] == str(tmp_path / 'originals' / 'A_B.json')
-    assert (tmp_path / 'originals' / 'A_B.json').read_bytes() == b'{"a": 1}'
-    assert (tmp_path / 'replacements' / 'A_B.json').read_text() == '{"local": 1}'
+    copy = Path(first['github'])
+    assert copy.parent == tmp_path / 'originals'
+    assert copy.name.startswith('A_B.')
+    assert copy.read_bytes() == b'{"a": 1}'
+    assert Path(first['replacement']).read_text() == '{"local": 1}'
     assert gone['github'] == 'https://dumps.test/missing.json'
     assert custom_dumps.load_custom_dumps() == imported
 
@@ -275,9 +281,45 @@ def test_a_dump_that_cannot_be_imported_says_why(web: Web, tmp_path: Path) -> No
     with pytest.raises(custom_dumps.DumpImportError):
         custom_dumps.import_dump({'other': 1}, stopped=lambda: False)
 
-    # One given up on leaves nothing behind
-    assert custom_dumps.import_dump({'name': 'A'}, stopped=lambda: True) == []
+    # One given up on leaves nothing behind, even as its copies are being saved
+    linked = {'name': 'A', 'github': str(broken)}
+    for answers in ([True, True], [False, False, True]):
+        remaining = iter(answers)
+        assert custom_dumps.import_dump(linked, stopped=lambda: next(remaining)) == []  # ruff: ignore[function-uses-loop-variable]
+        assert list(remaining) == []
+        assert not list(tmp_path.glob('originals/*'))
     assert custom_dumps.load_custom_dumps() == []
+
+
+def test_games_with_similar_or_unusual_names_keep_their_own_files(
+    web: Web, tmp_path: Path
+) -> None:
+    names = ['A/B', 'A:B', 'A/B', 'bad \ud83d', '游戏' * 100]
+    games: list[dict[str, str]] = []
+    for number, name in enumerate(names):
+        source = tmp_path / f'{number}.json'
+        source.write_text(str(number))
+        games.append({'name': name, 'github': str(source)})
+    first = custom_dumps.import_dump({'games': games}, stopped=lambda: False)
+    second = custom_dumps.import_dump({'games': games}, stopped=lambda: False)
+    copies = [Path(game['github']) for game, _path in (*first, *second)]
+    assert [copy.read_text() for copy in copies] == ['0', '1', '2', '3', '4'] * 2
+    assert len(set(copies)) == 10
+
+    # Deleting a dump takes its own copies along, and no others
+    custom_dumps.delete_copies(first[0][1])
+    assert [copy.exists() for copy in copies] == [False] * 5 + [True] * 5
+
+
+def test_a_dump_that_cannot_be_saved_leaves_no_copies(
+    web: Web, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = tmp_path / 'source.json'
+    source.write_text('{}')
+    monkeypatch.setattr(custom_dumps, 'CUSTOM_DUMPS_DIR', source / 'not a folder')
+    with pytest.raises(custom_dumps.DumpImportError):
+        custom_dumps.import_dump({'name': 'A', 'github': str(source)}, stopped=lambda: False)
+    assert not list((tmp_path / 'originals').iterdir())
 
 
 def test_the_import_window_fetches_in_the_background(
@@ -323,6 +365,12 @@ def test_the_import_window_fetches_in_the_background(
     assert [game['name'] for game, _path in imported[0]] == ['Mine']
     assert not dialog.isVisible()
     assert threading.current_thread() not in threads
+
+    # Quitting by a signal, which closes no windows, gives up too
+    dialog = add_dump_dialog.AddDumpDialog()
+    app.aboutToQuit.emit()
+    assert vars(dialog)['_stopped'].is_set()
+    dialog.deleteLater()
 
     # Closing the window gives up on an import still running
     release.clear()

@@ -43,7 +43,7 @@ from PySide6.QtWidgets import (
 from fleasion.localization import tr
 from fleasion.prejsons import roblox
 from fleasion.prejsons.catalog import Catalog, CatalogGame, load_catalog
-from fleasion.prejsons.custom_dumps import CustomGame, GameEntry, load_custom_dumps
+from fleasion.prejsons.custom_dumps import CustomGame, GameEntry, delete_copies, load_custom_dumps
 from fleasion.prejsons.scrapes import forget_old_scrapes, load_scrape
 from fleasion.utils import log_buffer
 from fleasion.utils.net.http import http_get
@@ -181,9 +181,6 @@ def preprocess_thumb_bytes(
         return _process_thumb_image(img, w, h, radius)
     except OSError, TypeError, ValueError, Image.DecompressionBombError:
         return None
-
-
-# Normalize game entry
 
 
 def _catalog_entry(game: CatalogGame) -> GameEntry:
@@ -604,6 +601,9 @@ class PreJsonsDialog(QDialog):
 
     def _start_load(self) -> None:
         self.refresh_btn.setEnabled(False)
+
+        # Every saved dump is loaded with the list, so one added now would show twice
+        self._add_card.setEnabled(False)
         self.status_label.setText(tr('ui.gui.prejsons_dialog.fetching_game_list'))
         worker = _CatalogWorker()
         worker.done.connect(self._on_catalog_done)
@@ -617,6 +617,7 @@ class PreJsonsDialog(QDialog):
                 _universe_ids[game.place_id] = game.universe_id
 
         self.refresh_btn.setEnabled(True)
+        self._add_card.setEnabled(True)
         self._add_cards((_catalog_entry(game), None) for game in catalog.games)
         self._add_cards(load_custom_dumps())
         self._place_all()
@@ -625,6 +626,7 @@ class PreJsonsDialog(QDialog):
     def _on_catalog_failed(self, err: str) -> None:
         self.status_label.setText(tr('ui.gui.prejsons_dialog.failed_to_load_value', value0=err))
         self.refresh_btn.setEnabled(True)
+        self._add_card.setEnabled(True)
         # Still show custom dumps and the add card without the catalogue
         self._add_cards(load_custom_dumps())
         self._place_all()
@@ -819,6 +821,8 @@ class PreJsonsDialog(QDialog):
 
         if card in self._cards:
             self._cards.remove(card)
+        if dump_file and not any(other.dump_file == dump_file for other in self._cards):
+            delete_copies(dump_file)
         self.grid.removeWidget(card)
         card.setParent(None)
         card.deleteLater()

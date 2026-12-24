@@ -16,18 +16,27 @@ from fleasion.utils.formats.json_types import as_object_dict, as_object_list
 from fleasion.utils.net.http import http_get
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterable, Mapping
 
-CUSTOM_DUMPS_DIR = PREJSONS_DIR / 'custom_dumps'
+CUSTOM_DUMPS_DIR: Final = PREJSONS_DIR / 'custom_dumps'
 
 _DOWNLOADS_AT_ONCE: Final = 8
 _TIMEOUT_SECONDS: Final = 15
 
-_FETCH_ERRORS = (OSError, ValueError, HTTPException)
+_FETCH_ERRORS: Final = (OSError, ValueError, HTTPException)
 """What a failed download, an unreadable file or bad JSON raises."""
+
+_MAX_NAME_BYTES: Final = 200
+"""How much of a game's name its files take, as names are limited to 255 bytes."""
 
 type _LinkedFile = Literal['github', 'replacement']
 """A file a game links to: its assets or its replacements."""
+
+_LINKED_FILE_DIRS: Final[Mapping[_LinkedFile, Path]] = {
+    'github': ORIGINALS_DIR,
+    'replacement': REPLACEMENTS_DIR,
+}
+"""Where the copies of each kind of linked file go."""
 
 
 class GameEntry(TypedDict):
@@ -160,7 +169,7 @@ def import_dump(dump: object, *, stopped: Callable[[], bool]) -> list[CustomGame
     dump
         The dump, as parsed from JSON.
     stopped
-        Tells whether the user gave up on the import, asked before anything is saved.
+        Tells whether the user gave up on the import, which then leaves nothing saved.
 
     Returns
     -------
@@ -176,12 +185,19 @@ def import_dump(dump: object, *, stopped: Callable[[], bool]) -> list[CustomGame
     if not games:
         raise DumpImportError(tr('ui.gui.prejsons_dialog.no_valid_game_entries_found_check_the'))
 
-    # Every linked file is fetched before any is saved
-    links: list[tuple[GameEntry, _LinkedFile, Path]] = []
-    for game in games:
-        for key, directory in _linked_file_directories():
-            if game[key].strip():
-                links.append((game, key, directory / f'{_safe_filename(game["name"])}.json'))
+    # Every linked file is fetched before any is saved. Games may share a name,
+    # in this dump and in others, so each copy is numbered under its dump's ID
+    dump_id = uuid.uuid4().hex
+    links = [
+        (
+            game,
+            key,
+            directory / f'{_safe_filename(game["name"])}.{_copy_tag(dump_id)}-{number}.json',
+        )
+        for number, game in enumerate(games, start=1)
+        for key, directory in _LINKED_FILE_DIRS.items()
+        if game[key].strip()
+    ]
 
     def fetch(link: tuple[GameEntry, _LinkedFile, Path]) -> bytes | None:
         game, key, _path = link
@@ -193,6 +209,7 @@ def import_dump(dump: object, *, stopped: Callable[[], bool]) -> list[CustomGame
         return []
 
     # A game keeps its link to a file that could not be copied
+    copies: list[Path] = []
     for (game, key, path), data in zip(links, fetched, strict=True):
         if data is None:
             continue
@@ -203,21 +220,41 @@ def import_dump(dump: object, *, stopped: Callable[[], bool]) -> list[CustomGame
             log_buffer.log('PreJsons', f'Could not save {path.name}: {exc}')
         else:
             game[key] = str(path)
+            copies.append(path)
 
-    dump_path = CUSTOM_DUMPS_DIR / f'{uuid.uuid4().hex}.json'
+    # Saving the dump is what adds its games, so stopping up to here undoes the rest
+    if stopped():
+        _delete(copies)
+        return []
+    dump_path = CUSTOM_DUMPS_DIR / f'{dump_id}.json'
     try:
         CUSTOM_DUMPS_DIR.mkdir(parents=True, exist_ok=True)
         dump_path.write_text(json.dumps({'games': games}, indent=2), encoding='utf-8')
     except OSError as exc:
+        _delete(copies)
         raise DumpImportError(
             tr('ui.gui.prejsons_dialog.could_not_save_value', value0=exc)
         ) from exc
     return [(game, dump_path) for game in games]
 
 
-def _linked_file_directories() -> tuple[tuple[_LinkedFile, Path], ...]:
-    """Where the copies of each kind of linked file go, as with the catalogue's own games."""
-    return (('github', ORIGINALS_DIR), ('replacement', REPLACEMENTS_DIR))
+def _copy_tag(dump_id: str) -> str:
+    """What the names of a dump's copies share, to tell them from other dumps'."""
+    return dump_id[:8]
+
+
+def delete_copies(dump: Path) -> None:
+    """Delete the copies of the files a saved dump links to, once nothing shows them."""
+    for directory in _LINKED_FILE_DIRS.values():
+        _delete(directory.glob(f'*.{_copy_tag(dump.stem)}-*.json'))
+
+
+def _delete(paths: Iterable[Path]) -> None:
+    for path in paths:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError as exc:
+            log_buffer.log('PreJsons', f'Could not delete {path.name}: {exc}')
 
 
 def _fetch(location: str) -> bytes | None:
@@ -232,5 +269,8 @@ def _fetch(location: str) -> bytes | None:
 
 
 def _safe_filename(name: str) -> str:
-    """A name without the characters Windows refuses in file names."""
-    return re.sub(r'[<>:"/\\|?*\x00-\x1f]', '_', name).strip(' .')[:128] or 'dump'
+    """A name that every file system can hold, without the characters Windows refuses."""
+    encoded = name.encode(errors='replace')[:_MAX_NAME_BYTES]
+    return (
+        re.sub(r'[<>:"/\\|?*\x00-\x1f]', '_', encoded.decode(errors='ignore')).strip(' .') or 'dump'
+    )

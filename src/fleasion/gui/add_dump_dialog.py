@@ -56,7 +56,7 @@ class AddDumpDialog(QDialog):
         self._stopped = threading.Event()
         app = QApplication.instance()
         if app is not None:
-            app.aboutToQuit.connect(self._shut_down)
+            app.aboutToQuit.connect(self._give_up)
 
         self._setup_ui()
 
@@ -233,11 +233,9 @@ class AddDumpDialog(QDialog):
     @override
     def done(self, arg__1: int) -> None:
         """Give up on an import still running as the window closes."""
-        self._stopped.set()
+        self._give_up()
         self._jobs.advance()
         super().done(arg__1)
 
-    def _shut_down(self) -> None:
-        """Wait for a running import before the application goes away."""
+    def _give_up(self) -> None:
         self._stopped.set()
-        self._jobs.wait()
