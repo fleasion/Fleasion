@@ -218,6 +218,10 @@ class RbxmPreviewWidget(QWidget):
         self._search = GuiWork(self)
         self._matches: list[QTreeWidgetItem] = []
         self._match_index = -1
+
+        # Whether that match is the one last gone to, rather than one before a
+        # match that was deleted or not gone to yet
+        self._on_match = False
         self._dirty = False
         self._updating = False
         self._property_refresh_pending = False
@@ -347,7 +351,7 @@ class RbxmPreviewWidget(QWidget):
         self.add_property_btn = QPushButton(tr('ui.cache.rbxm_preview.text_2'))
         self.add_property_btn.setFixedWidth(34)
         self.add_property_btn.setToolTip(tr('ui.cache.rbxm_preview.add_property_to_selected_item'))
-        self.add_property_btn.clicked.connect(self._add_property)
+        self.add_property_btn.clicked.connect(lambda: self._add_property(self._current_instance()))
         right_bottom.addWidget(self.add_property_btn)
         self.summary_label = QLabel('')
         style_text(self.summary_label, tone='muted', pixel_size=11)
@@ -620,10 +624,9 @@ class RbxmPreviewWidget(QWidget):
 
     def _on_property_cell_double_clicked(self, row: int, column: int) -> None:
         if row == 0 and column == 1:
-            self._change_current_class_name()
+            self._change_class_name(self._current_instance())
 
-    def _change_current_class_name(self) -> None:
-        instance = self._current_instance()
+    def _change_class_name(self, instance: rbx.Instance | None) -> None:
         if instance is None:
             return
         class_name = self._choose_class_name(instance.class_name)
@@ -634,7 +637,8 @@ class RbxmPreviewWidget(QWidget):
         self.set_dirty(dirty=True)
         self._refresh_selected_properties()
 
-    # Menus
+    # Menus. A search can finish while one is open and select a match, so their
+    # actions are for the instance they were opened on
 
     def _show_tree_context_menu(self, position: QPoint) -> None:
         menu = QMenu(self)
@@ -649,14 +653,19 @@ class RbxmPreviewWidget(QWidget):
             rename_action.setEnabled(False)
             class_action.setEnabled(False)
             delete_action.setEnabled(False)
+        document = self.document
         action = menu.exec(self.tree.viewport().mapToGlobal(position))
         menu.deleteLater()
+
+        # A preview that was loading can replace the document meanwhile
+        if self.document is not document:
+            return
         if action == add_child_action:
             self._add_child(parent_item=current)
         elif action == rename_action and current is not None:
             self.tree.editItem(current, 0)
         elif action == class_action and current is not None:
-            self._change_current_class_name()
+            self._change_class_name(self._item_to_instance.get(id(current)))
         elif action == delete_action and current is not None:
             self._delete_instance(current)
 
@@ -669,18 +678,25 @@ class RbxmPreviewWidget(QWidget):
         row = self.properties_table.rowAt(position.y())
         if row >= 0:
             self.properties_table.selectRow(row)
+        instance = self._current_instance()
         property_item = self.properties_table.item(row, 0) if row >= 0 else None
-        kind = property_item.data(_ROW_KIND_ROLE) if property_item is not None else None
-        delete_action.setEnabled(kind == 'property')
+        name = property_item.data(_PROPERTY_NAME_ROLE) if property_item is not None else None
+        value_item = self.properties_table.item(row, 1) if row >= 0 else None
+        value = value_item.data(_COPY_VALUE_ROLE) if value_item is not None else None
+        copy_action.setEnabled(isinstance(value, str))
+        delete_action.setEnabled(isinstance(name, str))
 
+        document = self.document
         action = menu.exec(self.properties_table.viewport().mapToGlobal(position))
         menu.deleteLater()
+        if self.document is not document:
+            return
         if action == add_action:
-            self._add_property()
-        elif action == copy_action:
-            self._copy_selected_value()
-        elif action == delete_action and row >= 0:
-            self._delete_property(row)
+            self._add_property(instance)
+        elif action == copy_action and isinstance(value, str):
+            QApplication.clipboard().setText(value)
+        elif action == delete_action and isinstance(name, str):
+            self._delete_property(instance, name)
 
     # Adding and removing
 
@@ -744,6 +760,7 @@ class RbxmPreviewWidget(QWidget):
         self.properties_table.setRowCount(0)
         self.set_dirty(dirty=True)
         self._update_summary()
+        self._forget_deleted_matches()
         if searching:
             self._on_search_changed(self.search_input.text())
 
@@ -754,8 +771,17 @@ class RbxmPreviewWidget(QWidget):
         for index in range(item.childCount()):
             self._forget_item(_tree_item(item.child(index)))
 
-    def _add_property(self) -> None:
-        instance = self._current_instance()
+    def _forget_deleted_matches(self) -> None:
+        """Drop the matches that are no longer in the tree, staying on the same one if it is."""
+        before = self._matches[: self._match_index + 1]
+        kept = [item for item in before if id(item) in self._item_to_instance]
+        self._on_match = self._on_match and kept[-1:] == before[-1:]
+        self._match_index = len(kept) - 1
+        self._matches = [item for item in self._matches if id(item) in self._item_to_instance]
+        if self.search_input.text().strip():
+            self._update_match_label()
+
+    def _add_property(self, instance: rbx.Instance | None) -> None:
         if instance is None:
             return
         name, ok = QInputDialog.getText(
@@ -786,13 +812,8 @@ class RbxmPreviewWidget(QWidget):
         self.set_dirty(dirty=True)
         self._refresh_selected_properties()
 
-    def _delete_property(self, row: int) -> None:
-        instance = self._current_instance()
-        if instance is None:
-            return
-        item = self.properties_table.item(row, 0)
-        name = item.data(_PROPERTY_NAME_ROLE) if item is not None else None
-        if not isinstance(name, str) or not instance.remove_property(name):
+    def _delete_property(self, instance: rbx.Instance | None, name: str) -> None:
+        if instance is None or not instance.remove_property(name):
             return
         self._refresh_tree_label(instance)
         self.set_dirty(dirty=True)
@@ -895,21 +916,38 @@ class RbxmPreviewWidget(QWidget):
         self._show_matches(matches)
 
     def _show_matches(self, matches: list[QTreeWidgetItem]) -> None:
-        """Bold these matches in place of any earlier ones, and select the first."""
+        """Bold these matches in place of any earlier ones, and select the first.
+
+        The selection stays where it is if the user moved on from typing the
+        search, and Next then goes to the first match.
+        """
         # Bolding a match changes its item, which is no edit
         self._updating = True
-        for matched, items in ((False, self._matches), (True, matches)):
-            for item in items:
-                font = item.font(0)
-                font.setBold(matched)
-                item.setFont(0, font)
-        self._updating = False
+        try:
+            for matched, items in ((False, self._matches), (True, matches)):
+                for item in items:
+                    font = item.font(0)
+                    font.setBold(matched)
+                    item.setFont(0, font)
+        finally:
+            self._updating = False
 
         self._matches = matches
-        self._match_index = 0 if matches else -1
-        if matches:
+        self._match_index = -1
+        self._on_match = False
+        if matches and not self._is_busy():
+            self._match_index = 0
             self._select_match()
         self._update_match_label()
+
+    def _is_busy(self) -> bool:
+        """Whether the user is in the tree, the properties or an editor of either, or in a dialog."""
+        if QApplication.activeModalWidget() not in {None, self.window()}:
+            return True
+        focus = QApplication.focusWidget()
+        return focus is not None and any(
+            view is focus or view.isAncestorOf(focus) for view in (self.tree, self.properties_table)
+        )
 
     def _is_match(self, item: QTreeWidgetItem, query: str) -> bool:
         """Whether an instance's name, or a property as the table shows it, has the query in it."""
@@ -931,6 +969,7 @@ class RbxmPreviewWidget(QWidget):
             parent = parent.parent()
         self.tree.setCurrentItem(item)
         self.tree.scrollToItem(item)
+        self._on_match = True
 
     def _next_match(self) -> None:
         if not self._matches:
@@ -942,7 +981,9 @@ class RbxmPreviewWidget(QWidget):
     def _prev_match(self) -> None:
         if not self._matches:
             return
-        self._match_index = (self._match_index - 1) % len(self._matches)
+        if self._on_match:
+            self._match_index -= 1
+        self._match_index %= len(self._matches)
         self._select_match()
         self._update_match_label()
 
