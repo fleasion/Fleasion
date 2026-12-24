@@ -154,7 +154,7 @@ def _contain_backend_call[T](operation: Callable[[], T]) -> T | _BackendCallFail
     """Contain failures from optional/platform backends without hiding BaseException."""
     try:
         return operation()
-    except Exception as exc:  # ruff: ignore[blind-except] - third-party/platform backends expose backend-specific errors
+    except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - third-party/platform backends expose backend-specific errors
         return _BackendCallFailure(exc)
 
 

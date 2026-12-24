@@ -187,7 +187,7 @@ def create_env_proxy_lifecycle(
             proxy_master.rearm_custom_fflag_delivery_for_player_launch()
             return True
 
-        def _relaunch_env_player(  # ruff: ignore[too-many-positional-arguments]
+        def _relaunch_env_player(  # ruff: ignore[too-many-positional-parameters]
             proxy_url: str,
             target: str | None,
             force: bool,

@@ -1099,7 +1099,7 @@ def _call_with_logged_exception[T](
 ) -> tuple[bool, T | None]:
     try:
         return True, operation()
-    except Exception as exc:  # ruff: ignore[blind-except]
+    except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception]
         log_buffer.log(category, exception_message(exc))
         return False, None
 

@@ -180,7 +180,7 @@ class TexturePack:
     @property
     def entries(self) -> list[TexturePackEntry]:
         """The map elements, in document order."""
-    def asset_id(self, map: TextureMap) -> int | None:  # ruff: ignore[builtin-argument-shadowing] - the pack's own word for it
+    def asset_id(self, map: TextureMap) -> int | None:  # ruff: ignore[builtin-parameter-shadowing] - the pack's own word for it
         """Get the asset ID of the first element naming a map, or None."""
     def __eq__(self, other: object, /) -> bool: ...
 

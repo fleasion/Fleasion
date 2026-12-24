@@ -488,7 +488,7 @@ def _run_binary_command(
 def _call_contained_callback[T](callback: Callable[[], T]) -> tuple[T | None, Exception | None]:
     try:
         return callback(), None
-    except Exception as exc:  # ruff: ignore[blind-except]
+    except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception]
         return None, exc
 
 

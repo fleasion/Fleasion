@@ -80,7 +80,7 @@ class FleasionProxy:
     directly, and settings changed from the GUI apply from the next request.
     """
 
-    def __init__(  # ruff: ignore[too-many-positional-arguments]
+    def __init__(  # ruff: ignore[too-many-positional-parameters]
         self,
         texture_stripper: TextureStripper,
         cache_scraper: CacheScraper,

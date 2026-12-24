@@ -258,7 +258,7 @@ class UpstreamPool:
 
         try:
             raw = await asyncio.to_thread(refresher, host)
-        except Exception as exc:  # ruff: ignore[blind-except] - The refresher is a pluggable callback
+        except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - The refresher is a pluggable callback
             log_buffer.log('Proxy', f'Runtime endpoint refresh failed for {host}: {exc}')
             return []
         refreshed = normalize_endpoints({host: raw}).get(host, [])

@@ -47,7 +47,7 @@ class GuiWork(QObject):
         except StopIteration:
             self._steps = None
             self.finished.emit()
-        except Exception as exc:  # ruff: ignore[blind-except]
+        except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception]
             self.cancel()
             log_buffer.log('Startup', f'GUI preload failed: {exc}')
         else:

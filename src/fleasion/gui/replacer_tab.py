@@ -560,10 +560,10 @@ class _ConfigMenuRow(QWidget):
             self,
         )
 
-    def isChecked(self) -> bool:  # ruff: ignore[invalid-function-name]
+    def isChecked(self) -> bool:  # ruff: ignore[non-lowercase-function-name]
         return self._checked
 
-    def setChecked(self, checked: bool) -> None:  # ruff: ignore[invalid-function-name]
+    def setChecked(self, checked: bool) -> None:  # ruff: ignore[non-lowercase-function-name]
         if self._checked == checked:
             return
         self._checked = checked

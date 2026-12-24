@@ -253,7 +253,7 @@ def _run_contained[T](
     """Run a Qt/thread boundary callback and report unexpected failures."""
     try:
         return fn()
-    except Exception as exc:  # ruff: ignore[blind-except]
+    except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception]
         on_error(exc)
         return None
 

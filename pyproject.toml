@@ -1,5 +1,5 @@
 [build-system]
-requires = ['uv_build>=0.13.8,<0.14.0']
+requires = ['uv_build>=0.14.0,<0.15.0']
 build-backend = 'uv_build'
 
 [project]
@@ -52,7 +52,7 @@ dev = [
     "pyinstaller>=6.22.3",
     "pyright>=1.1.414",
     "pytest>=9.2.0",
-    "ruff>=0.17.5",
+    "ruff>=0.17.8",
 ]
 
 [tool.uv.workspace]
@@ -96,9 +96,9 @@ ignore = [
     "D",  # Not needed here
     "DOC",
     "any-type",
-    "missing-return-type-special-method",
-    "missing-return-type-public-function",
-    "missing-return-type-private-function",
+    "missing-return-annotation-for-special-method",
+    "missing-return-annotation-for-public-function",
+    "missing-return-annotation-for-private-function",
 
     # Imports and package structure
     "implicit-namespace-package",  # Package lookup can make this annoying
@@ -108,10 +108,10 @@ ignore = [
     # "typing-only-standard-library-import",  # False positives with Pydantic
 
     # Function and class design
-    "no-self-use",  # Can easily break code
-    "boolean-type-hint-positional-argument",
-    "boolean-default-value-positional-argument",
-    "too-many-arguments",
+    "unused-self",  # Can easily break code
+    "boolean-annotated-positional-parameter",
+    "boolean-positional-parameter-default",
+    "too-many-parameters",
     "too-many-public-methods",
 
     # Complexity and control flow
@@ -124,7 +124,7 @@ ignore = [
 
     # Exceptions
     "suppressible-exception",
-    "raise-vanilla-args",  # Over-eager rule
+    "raise-exception-with-message",  # Over-eager rule
     "raise-within-try",  # Unrealistic rule
     # "raw-string-in-exception",  # Fine for libs like discord.py
 
@@ -146,13 +146,13 @@ ignore = [
     "missing-todo-link",
     "line-contains-todo",
     "missing-copyright-notice",
-    "shebang-missing-executable-file",
+    "executable-file-without-shebang",
     "ambiguous-unicode-character-string",
     "unsorted-dunder-all",  # Public export order is a tested compatibility contract
     "unsorted-dunder-slots",  # Slot order is a tested compatibility contract
 
     # Data models and library-specific rules
-    "function-call-in-dataclass-default-argument",
+    "function-call-in-dataclass-field-default",
     "pandas-use-of-dot-values",  # Not a pandas codebase
 ]
 unfixable = [

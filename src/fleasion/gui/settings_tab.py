@@ -69,7 +69,7 @@ if TYPE_CHECKING:
 def _capture_failure[T](action: Callable[[], T]) -> tuple[T | None, Exception | None]:
     try:
         return action(), None
-    except Exception as exc:  # ruff: ignore[blind-except]
+    except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception]
         return None, exc
 
 

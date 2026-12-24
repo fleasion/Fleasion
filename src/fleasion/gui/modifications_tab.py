@@ -4338,7 +4338,7 @@ class CustomFFlagEditor(QWidget):
             return
         try:
             self._proxy_master.refresh_custom_fflag_interception()
-        except Exception as exc:  # ruff: ignore[blind-except]
+        except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception]
             log_buffer.log('CustomFFlags', f'Could not refresh proxy interception: {exc}')
 
     def _on_enabled_toggled(self, checked: bool) -> None:
@@ -5206,7 +5206,7 @@ class _ProfilePictureResults(QObject):
 class ModificationsTab(QWidget):
     """The entire Modifications tab, added to the dashboard's QTabWidget."""
 
-    def __init__(  # ruff: ignore[too-many-positional-arguments]
+    def __init__(  # ruff: ignore[too-many-positional-parameters]
         self,
         mod_manager: ModificationManager,
         roblox_monitor: RobloxExitMonitor | None = None,

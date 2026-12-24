@@ -610,7 +610,7 @@ class WindowsCustomFFlagHotkeyController(QObject):
         if self._proxy_master is not None:
             try:
                 self._proxy_master.refresh_custom_fflag_interception()
-            except Exception as exc:  # ruff: ignore[blind-except]
+            except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception]
                 log_buffer.log('CustomFFlags', f'Could not refresh proxy interception: {exc}')
         log_buffer.log(
             'CustomFFlags',
@@ -635,7 +635,7 @@ class WindowsCustomFFlagHotkeyController(QObject):
         if self._proxy_master is not None:
             try:
                 self._proxy_master.refresh_custom_fflag_interception()
-            except Exception as exc:  # ruff: ignore[blind-except]
+            except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception]
                 log_buffer.log('CustomFFlags', f'Could not refresh proxy interception: {exc}')
         log_buffer.log(
             'CustomFFlags',

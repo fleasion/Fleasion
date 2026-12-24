@@ -974,7 +974,7 @@ class ProxyMaster:
     def _run_proxy_worker(self) -> None:
         try:
             self._loop_fallback.run(self._run_proxy)
-        except Exception as exc:  # ruff: ignore[blind-except] - Thread boundary, nothing above reports it
+        except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - Thread boundary, nothing above reports it
             log_buffer.log('Error', f'Proxy failed: {exc}')
             self._running = False
         finally:
@@ -1141,7 +1141,7 @@ class ProxyMaster:
         try:
             if self._proxy is not None:
                 await self._proxy.stop()
-        except Exception as exc:  # ruff: ignore[blind-except] - The retry must run regardless
+        except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - The retry must run regardless
             log_buffer.log('ProxyDiag', f'Failed listener cleanup reported: {exc}')
         self._proxy = None
         self._active_proxy_port = None
@@ -1619,7 +1619,7 @@ class ProxyMaster:
                 log_buffer.log('Error', f'Failed to start proxy: {exc}')
                 self._running = False
                 return False
-        except Exception as exc:  # ruff: ignore[blind-except] - Any listener failure aborts startup
+        except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - Any listener failure aborts startup
             log_buffer.log('Error', f'Failed to start proxy: {exc}')
             self._running = False
             return False

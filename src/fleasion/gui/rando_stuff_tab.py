@@ -183,7 +183,7 @@ def _run_contained_action(
     """Run an event/thread/OS-boundary callback without letting it escape."""
     try:
         action()
-    except Exception as exc:  # ruff: ignore[blind-except]
+    except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception]
         on_error(exc)
         return False
     return True
@@ -2283,7 +2283,7 @@ class RandoStuffTab(QWidget):
     def _follow_user_thread(self, cookie: str, target: str) -> None:
         try:
             self._follow_user_thread_impl(cookie, target)
-        except Exception as exc:  # ruff: ignore[blind-except]
+        except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception]
             # Never strand the Follow button after an unexpected API/launch error
             log_buffer.log('accounts', f'Follow failed unexpectedly: {type(exc).__name__}')
             self._on_main(

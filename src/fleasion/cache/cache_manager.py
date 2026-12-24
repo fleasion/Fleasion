@@ -39,7 +39,7 @@ if TYPE_CHECKING:
 def _export_boundary[T](action: Callable[[], T], *, category: str, message: str, fallback: T) -> T:
     try:
         return action()
-    except Exception as exc:  # ruff: ignore[blind-except]
+    except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception]
         log_buffer.log(category, f'{message}: {exc}')
         return fallback
 
@@ -281,7 +281,7 @@ class CacheManager:
             raise ValueError(msg)
         return self.get_texturepack_slot_dir() / f'{asset_id}_slot{slot}.ktx2'
 
-    def get_texturepack_slot_pack_path(  # ruff: ignore[too-many-positional-arguments]
+    def get_texturepack_slot_pack_path(  # ruff: ignore[too-many-positional-parameters]
         self,
         asset_id: str | int,
         slot: int,

@@ -102,7 +102,7 @@ def install_qt_message_logging() -> None:
         return
     try:
         previous_handler = qInstallMessageHandler(_qt_message_handler)
-    except Exception as exc:  # ruff: ignore[blind-except]
+    except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception]
         log_buffer.log('Qt', f'Could not install Qt message logging: {exc}')
         return
     _set_qt_message_handler_state(previous_handler)

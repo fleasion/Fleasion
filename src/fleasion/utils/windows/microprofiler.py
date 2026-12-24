@@ -348,7 +348,7 @@ class MicroProfiler:
             try:
                 self._write(self._sample())
             except (
-                Exception  # ruff: ignore[blind-except]
+                Exception  # ruff: ignore[catch-exception-or-base-exception]
             ) as exc:  # Diagnostics must never terminate Fleasion.
                 try:
                     self._write(

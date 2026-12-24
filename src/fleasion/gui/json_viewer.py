@@ -187,7 +187,7 @@ def _fetched_texture(map_id: str) -> FetchedTexture:
 class JsonTreeViewer(QDialog):
     """JSON tree viewer dialog."""
 
-    def __init__(  # ruff: ignore[too-many-positional-arguments]
+    def __init__(  # ruff: ignore[too-many-positional-parameters]
         self,
         parent: QWidget | None,
         data: JsonValue,

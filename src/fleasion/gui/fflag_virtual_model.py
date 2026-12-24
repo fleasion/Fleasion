@@ -38,7 +38,7 @@ class VirtualFastFlagModel(QAbstractTableModel):
         self._font.setBold(True)
         self._folder_icon = QApplication.style().standardIcon(QStyle.StandardPixmap.SP_DirIcon)
 
-    def replace(  # ruff: ignore[too-many-positional-arguments]
+    def replace(  # ruff: ignore[too-many-positional-parameters]
         self,
         flags: dict[str, str],
         entries: list[tuple[str, str, str | None]],
@@ -92,13 +92,13 @@ class VirtualFastFlagModel(QAbstractTableModel):
         return self._matches[row] if self._matches is not None else row
 
     @override
-    def rowCount(self, parent: QModelIndex | QPersistentModelIndex = QModelIndex()) -> int:  # ruff: ignore[function-call-in-default-argument]
+    def rowCount(self, parent: QModelIndex | QPersistentModelIndex = QModelIndex()) -> int:  # ruff: ignore[function-call-in-parameter-default]
         if parent.isValid():
             return 0
         return len(self._matches) if self._matches is not None else len(self.entries)
 
     @override
-    def columnCount(self, parent: QModelIndex | QPersistentModelIndex = QModelIndex()) -> int:  # ruff: ignore[function-call-in-default-argument]
+    def columnCount(self, parent: QModelIndex | QPersistentModelIndex = QModelIndex()) -> int:  # ruff: ignore[function-call-in-parameter-default]
         return 4 if self.hotkeys_supported else 3
 
     @override

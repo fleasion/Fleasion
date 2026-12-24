@@ -33,7 +33,7 @@ type VoidCallback = Callable[[], object]
 def _invoke_custom_fflag(callback: VoidCallback, *, failure_message: str) -> None:
     try:
         callback()
-    except Exception as exc:  # ruff: ignore[blind-except]
+    except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception]
         log_buffer.log('CustomFFlags', f'{failure_message}: {exc}')
 
 

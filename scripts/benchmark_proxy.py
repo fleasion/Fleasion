@@ -33,8 +33,9 @@ from fleasion.utils import log_buffer
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from fleasion.cache.cache_manager import CacheManager
     from fleasion.config.manager import ConfigManager
+
+    from fleasion.cache.cache_manager import CacheManager
     from fleasion.config.types import ReplacementMaps
 
 log = logging.getLogger(__name__)

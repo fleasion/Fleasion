@@ -214,7 +214,7 @@ def _run_tls_self_test_sync(
     return not failures, failures
 
 
-async def tls_self_test_result(  # ruff: ignore[too-many-positional-arguments]
+async def tls_self_test_result(  # ruff: ignore[too-many-positional-parameters]
     hosts: set[str],
     ca_cert_path: Path,
     port: int,

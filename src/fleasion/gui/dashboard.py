@@ -55,7 +55,7 @@ class DashboardWindow(QDialog):
 
     first_painted = Signal()
 
-    def __init__(  # ruff: ignore[too-many-positional-arguments]
+    def __init__(  # ruff: ignore[too-many-positional-parameters]
         self,
         app_config: AppConfig,
         proxy_master: ProxyMaster | None = None,
@@ -172,7 +172,7 @@ class DashboardWindow(QDialog):
         for module in self._registered_module_interceptors:
             try:
                 self.proxy_master.unregister_module_interceptor(module)
-            except Exception as exc:  # ruff: ignore[blind-except]
+            except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception]
                 log_buffer.log('Proxy', f'Failed to unregister dashboard interceptor: {exc}')
         self._registered_module_interceptors = []
 

@@ -193,7 +193,7 @@ class OffscreenOpenGLWidget(QWidget):
         try:
             try:
                 self._frame_image = self._render_to_image()
-            except Exception as exc:  # ruff: ignore[blind-except]
+            except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception]
                 if not self._offscreen_error_logged:
                     self._offscreen_error_logged = True
                     log_buffer.log(

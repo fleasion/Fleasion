@@ -117,7 +117,7 @@ class ConnectionHandler:
             await self._proxy.run_http_session(first, reader, writer, host)
         except ConnectionResetError, BrokenPipeError, asyncio.IncompleteReadError:
             return
-        except Exception as exc:  # ruff: ignore[blind-except] - One session must not stop the listener
+        except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - One session must not stop the listener
             log_buffer.log('Proxy', f'{error_label} for {host}: {exc}')
         finally:
             with contextlib.suppress(Exception):

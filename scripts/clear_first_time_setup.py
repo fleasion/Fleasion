@@ -4,10 +4,11 @@
 from __future__ import annotations
 
 import argparse
-import importlib
 import json
 import sys
 from pathlib import Path
+
+lazy from fleasion.utils.paths import CONFIG_FILE
 
 
 def _default_settings_path() -> Path:
@@ -16,8 +17,8 @@ def _default_settings_path() -> Path:
     if str(src_dir) not in sys.path:
         sys.path.insert(0, str(src_dir))
 
-    paths = importlib.import_module('fleasion.utils.paths')
-    return Path(paths.CONFIG_FILE)
+    # Imported here, once src is on the path
+    return CONFIG_FILE
 
 
 def _load_settings(path: Path) -> dict:

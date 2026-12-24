@@ -389,7 +389,7 @@ class Rect:
 
     __hash__: ClassVar[None]  # pyright: ignore[reportIncompatibleMethodOverride]
 
-    def __new__(cls, min: Vector2 = ..., max: Vector2 = ...) -> Self: ...  # ruff: ignore[builtin-argument-shadowing] - Roblox's and Python's name for it
+    def __new__(cls, min: Vector2 = ..., max: Vector2 = ...) -> Self: ...  # ruff: ignore[builtin-parameter-shadowing] - Roblox's and Python's name for it
     @property
     def min(self) -> Vector2:
         """The top left corner."""
@@ -408,7 +408,7 @@ class NumberRange:
 
     __hash__: ClassVar[None]  # pyright: ignore[reportIncompatibleMethodOverride]
 
-    def __new__(cls, min: float, max: float) -> Self: ...  # ruff: ignore[builtin-argument-shadowing] - Roblox's and Python's name for it
+    def __new__(cls, min: float, max: float) -> Self: ...  # ruff: ignore[builtin-parameter-shadowing] - Roblox's and Python's name for it
     @property
     def min(self) -> float:
         """The smallest number in the range."""
@@ -860,7 +860,7 @@ class Property:
 
     __hash__: ClassVar[None]  # pyright: ignore[reportIncompatibleMethodOverride]
 
-    def __new__(cls, value: Value | bytearray | Property, *, format: Format | None = None) -> Self:  # ruff: ignore[builtin-argument-shadowing] - Roblox's and Python's name for it
+    def __new__(cls, value: Value | bytearray | Property, *, format: Format | None = None) -> Self:  # ruff: ignore[builtin-parameter-shadowing] - Roblox's and Python's name for it
         """Pair a value with its format: `format`, or the one its type reads as.
 
         A ``str`` reads as `Format.String`, bytes as `Format.BinaryString`, an
@@ -912,7 +912,7 @@ class Property:
         A value the text can't describe, such as a sequence of fewer than two
         keypoints or a malformed UniqueId, stays as it is.
         """
-    def convert(self, format: Format) -> Property:  # ruff: ignore[builtin-argument-shadowing] - Roblox's and Python's name for it
+    def convert(self, format: Format) -> Property:  # ruff: ignore[builtin-parameter-shadowing] - Roblox's and Python's name for it
         """The property carried over to another format.
 
         Text and bytes convert to each other as UTF-8, with invalid sequences
@@ -1035,7 +1035,7 @@ class Instance:
         name: str,
         value: Value | bytearray | Property,
         *,
-        format: Format | None = None,  # ruff: ignore[builtin-argument-shadowing] - Roblox's and Python's name for it
+        format: Format | None = None,  # ruff: ignore[builtin-parameter-shadowing] - Roblox's and Python's name for it
     ) -> None:
         """Set a property to a value: of `format`, or of the one its type reads as.
 
