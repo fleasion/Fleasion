@@ -440,12 +440,14 @@ class RbxmPreviewWidget(QWidget):
         item.setToolTip(0, tip if label == instance.class_name else f'{label}\n{tip}')
         self._item_to_instance[id(item)] = instance
         self._instance_to_item[instance] = item
+        for child in instance.children:
+            self._add_instance_item(item, child)
+
+        # Added with its children in place, which spares the tree an update for each
         if parent is None:
             self.tree.addTopLevelItem(item)
         else:
             parent.addChild(item)
-        for child in instance.children:
-            self._add_instance_item(item, child)
         return item
 
     def _on_tree_selection_changed(
@@ -858,36 +860,45 @@ class RbxmPreviewWidget(QWidget):
     # Searching
 
     def _on_search_changed(self, text: str) -> None:
+        """Bold the instances with the text in their name or properties, and select the first."""
         query = text.strip().lower()
+        outdated = self._matches
         self._matches = []
         self._match_index = -1
-
-        def walk(item: QTreeWidgetItem) -> None:
-            instance = self._item_to_instance.get(id(item))
-            haystack = item.text(0)
-            if instance is not None:
-                for name, prop in instance.properties.items():
-                    shown = self._value_text(prop).shown
-                    haystack += f' {name} {shown} {prop.format}'
-            matched = bool(query and query in haystack.lower())
-            font = item.font(0)
-            font.setBold(matched)
-            item.setFont(0, font)
-            if matched:
-                self._matches.append(item)
-            for i in range(item.childCount()):
-                walk(_tree_item(item.child(i)))
+        if query:
+            for index in range(self.tree.topLevelItemCount()):
+                self._find_matches(_tree_item(self.tree.topLevelItem(index)), query)
 
         # Bolding a match changes its item, which is no edit
         self._updating = True
-        for i in range(self.tree.topLevelItemCount()):
-            walk(_tree_item(self.tree.topLevelItem(i)))
+        for matched, items in ((False, outdated), (True, self._matches)):
+            for item in items:
+                font = item.font(0)
+                font.setBold(matched)
+                item.setFont(0, font)
         self._updating = False
 
-        if query and self._matches:
+        if self._matches:
             self._match_index = 0
             self._select_match()
         self._update_match_label()
+
+    def _find_matches(self, item: QTreeWidgetItem, query: str) -> None:
+        """Add an item and its descendants to the matches, top to bottom, where they match."""
+        if self._is_match(item, query):
+            self._matches.append(item)
+        for index in range(item.childCount()):
+            self._find_matches(_tree_item(item.child(index)), query)
+
+    def _is_match(self, item: QTreeWidgetItem, query: str) -> bool:
+        """Whether an instance's name, or a property as the table shows it, has the query in it."""
+        if query in item.text(0).lower():
+            return True
+        instance = self._item_to_instance.get(id(item))
+        return instance is not None and any(
+            query in f'{name} {self._value_text(prop).shown} {prop.format}'.lower()
+            for name, prop in instance.properties.items()
+        )
 
     def _select_match(self) -> None:
         if not self._matches or self._match_index < 0:

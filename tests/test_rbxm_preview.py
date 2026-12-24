@@ -116,3 +116,53 @@ def test_editing_keeps_whole_values_and_existing_properties(
         assert not preview.is_modified()
     finally:
         preview.close()
+
+
+def test_searching_bolds_and_steps_through_matches(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv('QT_QPA_PLATFORM', 'offscreen')
+    _app = QApplication.instance() or QApplication([])
+    document = rbx.Document()
+    model = document.create('Model')
+    model.set_property('Name', 'Outer')
+    for name, note in (('First', 'red'), ('Second', 'blue'), ('Third', 'Red')):
+        child = document.create('Part', parent=model)
+        child.set_property('Name', name)
+        child.set_property('Note', note)
+    preview = RbxmPreviewWidget()
+
+    def bold() -> list[str]:
+        root = preview.tree.topLevelItem(0)
+        assert root is not None
+        items = [root, *(root.child(index) for index in range(root.childCount()))]
+        return [item.text(0) for item in items if item is not None and item.font(0).bold()]
+
+    def current() -> str:
+        item = preview.tree.currentItem()
+        assert item is not None
+        return item.text(0)
+
+    try:
+        preview.load_bytes(document.to_rbxm())
+        summary = preview.summary_label.text()
+        assert current() == 'Outer'
+        assert bold() == []
+
+        # Property values match as well as names, whatever their case
+        preview.search_input.setText('red')
+        assert bold() == ['First', 'Third']
+        assert current() == 'First'
+        preview.search_input.setText('second')
+        assert bold() == ['Second']
+        preview.search_input.setText('nothing here')
+        assert bold() == []
+        assert current() == 'Second'
+        preview.search_input.clear()
+        assert preview.summary_label.text() == summary
+
+        # A search left in the box applies to the next document
+        preview.search_input.setText('third')
+        preview.load_bytes(document.to_rbxm())
+        assert bold() == ['Third']
+        assert not preview.is_modified()
+    finally:
+        preview.close()
