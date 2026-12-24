@@ -16,7 +16,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Final
 
 from fleasion.utils.logging import log_buffer
-lazy from fleasion.app.moved_folders import move_old_folders
+
+lazy from ._moved_folders import move_old_folders
 
 if TYPE_CHECKING:
     from collections.abc import Callable

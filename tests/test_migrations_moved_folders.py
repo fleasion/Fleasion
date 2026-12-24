@@ -7,8 +7,9 @@ from pathlib import Path
 
 import pytest
 
-from fleasion.app import moved_folders
-from fleasion.app.moved_folders import move_old_folders
+from fleasion.app.migrations import (
+    _moved_folders as moved_folders,  # pyright: ignore[reportPrivateUsage]
+)
 
 
 @pytest.fixture
@@ -30,8 +31,8 @@ def test_a_folder_moves_and_leaves_no_empty_parent(
     if new_exists:
         new.mkdir()
 
-    move_old_folders()
-    move_old_folders()
+    moved_folders.move_old_folders()
+    moved_folders.move_old_folders()
 
     assert (new / 'index.json').read_text(encoding='utf-8') == 'old'
     assert not old.parent.exists()
@@ -42,7 +43,7 @@ def test_a_parent_with_other_files_stays(folders: tuple[Path, Path]) -> None:
     other = old.parent / 'other.txt'
     other.touch()
 
-    move_old_folders()
+    moved_folders.move_old_folders()
 
     assert new.is_dir()
     assert other.is_file()
@@ -53,7 +54,7 @@ def test_neither_folder_is_touched_when_both_hold_files(folders: tuple[Path, Pat
     new.mkdir()
     (new / 'index.json').write_text('new', encoding='utf-8')
 
-    move_old_folders()
+    moved_folders.move_old_folders()
 
     assert (old / 'index.json').read_text(encoding='utf-8') == 'old'
     assert (new / 'index.json').read_text(encoding='utf-8') == 'new'
@@ -70,7 +71,7 @@ def test_a_folder_on_another_drive_is_copied(
     monkeypatch.setattr(Path, 'rename', _other_drive)
     monkeypatch.setattr('os.rename', _other_drive)
 
-    move_old_folders()
+    moved_folders.move_old_folders()
 
     assert (new / 'index.json').read_text(encoding='utf-8') == 'old'
     assert not old.exists()
@@ -87,12 +88,12 @@ def test_a_folder_in_use_stays_whole_for_another_try(
     with monkeypatch.context() as patch:
         patch.setattr(Path, 'rename', _in_use)
         with pytest.raises(PermissionError):
-            move_old_folders()
+            moved_folders.move_old_folders()
 
     assert (old / 'index.json').is_file()
     assert not new.exists()
 
     # The app makes the new folder before the next launch
     new.mkdir()
-    move_old_folders()
+    moved_folders.move_old_folders()
     assert (new / 'index.json').is_file()

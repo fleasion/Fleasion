@@ -7,8 +7,7 @@ import sys
 
 import pytest
 
-from fleasion.app import migrations
-from fleasion.app.migrations import run_migrations
+from fleasion.app.migrations import run_migrations, runner
 from fleasion.config.settings import AppState
 
 
@@ -17,7 +16,7 @@ def ran(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """The names of three stand-in migrations, as they run."""
     names: list[str] = []
     monkeypatch.setattr(
-        migrations,
+        runner,
         'MIGRATIONS',
         tuple(lambda name=name: names.append(name) for name in ('one', 'two', 'three')),
     )
@@ -59,8 +58,8 @@ def test_a_failure_holds_up_the_rest_until_it_succeeds(
             raise PermissionError
         ran.append('two')
 
-    first, _, last = migrations.MIGRATIONS
-    monkeypatch.setattr(migrations, 'MIGRATIONS', (first, _two, last))
+    first, _, last = runner.MIGRATIONS
+    monkeypatch.setattr(runner, 'MIGRATIONS', (first, _two, last))
     state = AppState()
 
     run_migrations(state)
@@ -75,9 +74,9 @@ def test_a_failure_holds_up_the_rest_until_it_succeeds(
 def test_a_machine_that_is_up_to_date_never_loads_them() -> None:
     script = (
         'import sys\n'
-        'from fleasion.app.migrations import MIGRATIONS, run_migrations\n'
+        'from fleasion.app.migrations.runner import MIGRATIONS, run_migrations\n'
         'from fleasion.config.settings import AppState\n'
         'run_migrations(AppState(migrations_run=len(MIGRATIONS)))\n'
-        "assert 'fleasion.app.moved_folders' not in sys.modules\n"
+        "assert 'fleasion.app.migrations._moved_folders' not in sys.modules\n"
     )
     subprocess.run([sys.executable, '-c', script], check=True, timeout=60)
