@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+from functools import partial
 from http import HTTPMethod
 from typing import TYPE_CHECKING
 
@@ -66,6 +67,15 @@ async def _read_first_head(reader: asyncio.StreamReader) -> HttpHead | None:
         return await asyncio.wait_for(read_head(reader), timeout=_FIRST_MESSAGE_TIMEOUT)
     except TimeoutError:
         return None
+
+
+def _peer_port(writer: asyncio.StreamWriter) -> int | None:
+    """Return the local port the client connected from."""
+    match writer.get_extra_info('peername'):
+        case (str(), int(port), *_):
+            return port
+        case _:
+            return None
 
 
 class ConnectionHandler:
@@ -293,6 +303,8 @@ class ConnectionHandler:
             require_interception=(
                 host_os.IS_MACOS and macos_rosemary_gate.MACOS_ROSEMARY_AVAILABLE
             ),
+            client_port=_peer_port(writer),
+            on_unreadable=partial(self._proxy.report_unreadable, host),
         )
         trace = self._proxy.asset_trace
         trace.splice(host, 'open')
@@ -332,6 +344,7 @@ class ConnectionHandler:
     def _log_splice_failure(self, connection: SpliceConnection, host: str, exc: Exception) -> None:
         # Required interception must say plainly that the connection was not bypassed
         if connection.require_interception and isinstance(exc, TimeoutError):
+            self._proxy.report_unreadable(host)
             log_buffer.log(
                 'Error',
                 f'Required TLS interception failed for {host}: key recovery timed out; '

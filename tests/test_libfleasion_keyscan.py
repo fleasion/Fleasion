@@ -211,6 +211,7 @@ def test_stop_token_is_shared_between_holders() -> None:
 @pytest.mark.skipif(sys.platform == 'win32', reason='a Windows player may be running')
 def test_windows_player_is_never_found_elsewhere() -> None:
     assert keyscan.find_windows_player_pid() is None
+    assert keyscan.find_windows_player_ports() == {}
     assert keyscan.scan_windows(os.getpid()) == {}
 
 

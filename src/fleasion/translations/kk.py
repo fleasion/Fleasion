@@ -889,6 +889,7 @@ KAZAKH: dict[str, str] = {
     'subplace.jobs.sort.players_fewest': 'Ойыншылар ↑ (алдымен ең азы)',
     'subplace.jobs.sort.players_most': 'Ойыншылар ↓ (алдымен ең көбі)',
     'subplace.jobs.too_many_requests': '429 Тым көп сұрау: Баяулатыңыз!',
+    'subplace.join_unreadable': 'Бұл қосылуды өзгерту мүмкін болмады. Басқа Roblox терезелерін жауып, қайталап көріңіз.',
     'subplace.none': '(жоқ)',
     'subplace.sort.created_asc': 'Жасалған ↑',
     'subplace.sort.created_desc': 'Жасалған ↓',

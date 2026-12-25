@@ -889,6 +889,7 @@ SPANISH: dict[str, str] = {
     'subplace.jobs.sort.players_fewest': 'Jugadores ↑ (menos primero)',
     'subplace.jobs.sort.players_most': 'Jugadores ↓ (la mayoría primero)',
     'subplace.jobs.too_many_requests': '429 Demasiadas solicitudes: ¡Más despacio!',
+    'subplace.join_unreadable': 'No se pudo modificar esa entrada. Cierra las demás ventanas de Roblox e inténtalo de nuevo.',
     'subplace.none': '(ninguno)',
     'subplace.sort.created_asc': 'Creado ↑',
     'subplace.sort.created_desc': 'Creado ↓',

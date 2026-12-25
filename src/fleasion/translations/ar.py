@@ -891,6 +891,7 @@ ARABIC: dict[str, str] = {
     'subplace.jobs.sort.players_fewest': 'اللاعبون ↑ (الأقل أولًا)',
     'subplace.jobs.sort.players_most': 'اللاعبون ↓ (الأكثر أولًا)',
     'subplace.jobs.too_many_requests': '429 طلبات كثيرة جدًا: خفّف السرعة!',
+    'subplace.join_unreadable': 'تعذّر تعديل هذا الانضمام. أغلق نوافذ Roblox الأخرى وحاول مرة أخرى.',
     'subplace.none': '(لا شيء)',
     'subplace.sort.created_asc': 'تاريخ الإنشاء ↑',
     'subplace.sort.created_desc': 'تاريخ الإنشاء ↓',

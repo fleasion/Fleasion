@@ -19,6 +19,7 @@ from libfleasion.keyscan import (
     find_rosemary_pid,
     find_sober_pid,
     find_windows_player_pid,
+    find_windows_player_ports,
     read_keylog,
     scan_android,
     scan_rosemary,
@@ -221,6 +222,9 @@ class KeyProvider:
         self._walk_ended: dict[bytes, float] = {}
         self._errors: dict[bytes, OSError | RuntimeError | ValueError] = {}
 
+        # The client's local port of each connection, which names its player
+        self._client_ports: dict[bytes, int] = {}
+
         # Set when a walk ends, then replaced for the next one
         self._progress = asyncio.Event()
         self._retry: asyncio.TimerHandle | None = None
@@ -248,16 +252,7 @@ class KeyProvider:
                 resident_only=resident_only,
             )
         if host_os.IS_WINDOWS:
-            pid = find_windows_player_pid()
-            if not pid:
-                return {}
-            return scan_windows(
-                pid,
-                client_random=client_randoms,
-                stop=stop,
-                threads=threads,
-                resident_only=resident_only,
-            )
+            return self._scan_windows_players(client_randoms, stop, resident_only=resident_only)
         if host_os.IS_LINUX:
             # Never read another client's secrets merely because its process
             # is running. The active Fleasion selection owns this proxy.
@@ -329,6 +324,46 @@ class KeyProvider:
             return {}
         msg = f'Live splice key recovery is not supported on {sys.platform}'
         raise RuntimeError(msg)
+
+    def _scan_windows_players(
+        self, client_randoms: Sequence[bytes], stop: StopToken, *, resident_only: bool
+    ) -> SecretMap:
+        """Scan the player behind each connection, as several may be running."""
+        found: SecretMap = {}
+        for pid, randoms in self._randoms_by_player(client_randoms).items():
+            if stop.is_set():
+                break
+            found.update(
+                scan_windows(
+                    pid,
+                    client_random=randoms,
+                    stop=stop,
+                    threads=self._threads,
+                    resident_only=resident_only,
+                )
+            )
+        return found
+
+    def _randoms_by_player(self, client_randoms: Sequence[bytes]) -> dict[int, list[bytes]]:
+        """Group client randoms by the PID of the player that sent them.
+
+        One whose player cannot be told apart goes to the largest player.
+        """
+        ports = find_windows_player_ports()
+        largest = find_windows_player_pid()
+        randoms: dict[int, list[bytes]] = {}
+        for client_random in client_randoms:
+            port = self._client_ports.get(client_random)
+            pid = largest if port is None else ports.get(port, largest)
+            if pid is not None:
+                randoms.setdefault(pid, []).append(client_random)
+        return randoms
+
+    def note_client_port(self, client_random: bytes, port: int) -> None:
+        """Remember the local port a connection came from, to scan the player behind it."""
+        if len(self._client_ports) >= MAX_CACHED_CONNECTIONS:
+            self._client_ports.clear()
+        self._client_ports[client_random] = port
 
     async def get(self, client_random: bytes, label: str, *, wait_seconds: float = 10.0) -> bytes:
         """Wait for and retrieve a secret for the given client_random and label.

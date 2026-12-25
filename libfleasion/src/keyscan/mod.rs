@@ -60,7 +60,8 @@ pub use memory::Memory;
 pub use memory::ProcMemory;
 pub use platform::{
     find_android_community_process, find_rosemary_pid, find_sober_pid, find_windows_player_pid,
-    rosemary_memory_ready, scan_android, scan_rosemary, scan_sober, scan_windows,
+    find_windows_player_ports, rosemary_memory_ready, scan_android, scan_rosemary, scan_sober,
+    scan_windows,
 };
 pub use scanners::android::AndroidScanner;
 pub use scanners::rosemary::RosemaryScanner;

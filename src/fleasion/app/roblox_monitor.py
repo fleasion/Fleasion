@@ -236,6 +236,10 @@ class RobloxExitMonitor(QObject):
         """Record a Player that was already running before monitoring began."""
         self.was_running = True
         self._player_was_running = True
+        if _platform_windows is not None:
+            _platform_windows.mark_env_proxy_players_handled(
+                _platform_windows.new_env_proxy_player_pids()
+            )
 
     def is_player_running(self) -> bool:
         """Return whether Roblox Player is currently running."""
@@ -494,7 +498,7 @@ class RobloxExitMonitor(QObject):
                     elif self.env_lifecycle is not None:
                         # The lifecycle's bounded relaunch window classifies sampled exits
                         # An unsampled handoff must not suppress the next genuine exit
-                        run_in_thread(self.env_lifecycle.handle_player_launch)(exe_path)
+                        run_in_thread(self._proxy_new_windows_players)(exe_path)
                 elif (
                     self.app_config.settings.proxy_mode is ProxyMode.ENV
                     and self._proxy_master is not None
@@ -519,6 +523,30 @@ class RobloxExitMonitor(QObject):
                     'Certificate',
                     'Roblox launch detected but could not resolve exe path for CA check',
                 )
+
+    def _handle_additional_windows_player(self) -> None:
+        """Send a Player that started beside a running one through Env Proxy too."""
+        settings = self.app_config.settings
+        if (
+            _platform_windows is None
+            or self.env_lifecycle is None
+            or self.env_lifecycle.operation_in_progress
+            or settings.proxy_mode is not ProxyMode.ENV
+            or not settings.proxy_features_enabled
+        ):
+            return
+        if not _platform_windows.new_env_proxy_player_pids():
+            return
+        log_buffer.log('Launcher', 'Another Roblox Player started; routing it through Env Proxy')
+        run_in_thread(self._proxy_new_windows_players)(get_roblox_player_exe_path())
+
+    def _proxy_new_windows_players(self, exe_path: Path | None) -> None:
+        """Relaunch the new Player through Env Proxy, trying each one only once."""
+        if _platform_windows is None or self.env_lifecycle is None:
+            return
+        new_pids = _platform_windows.new_env_proxy_player_pids()
+        self.env_lifecycle.handle_player_launch(exe_path)
+        _platform_windows.mark_env_proxy_players_handled(new_pids)
 
     def _sync_linux_auto_hosts_client(self, selected: LinuxClientInstallation) -> bool:
         """Retarget Hosts TLS recovery for Auto without recycling the port-443 helper."""
@@ -800,6 +828,8 @@ class RobloxExitMonitor(QObject):
         # Roblox Player: launch detection - check CA cert on new launch
         if not self._player_was_running and is_running:
             self._handle_player_launch_detected()
+        elif is_running:
+            self._handle_additional_windows_player()
         self._player_was_running = is_running
 
         # Roblox Player: auto cache deletion on exit

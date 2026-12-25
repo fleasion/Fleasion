@@ -889,6 +889,7 @@ FRENCH: dict[str, str] = {
     'subplace.jobs.sort.players_fewest': 'Joueurs ↑ (moins nombreux d’abord)',
     'subplace.jobs.sort.players_most': 'Joueurs ↓ (plus nombreux d’abord)',
     'subplace.jobs.too_many_requests': '429 Trop de requêtes : ralentissez !',
+    'subplace.join_unreadable': 'Impossible de modifier cette connexion. Fermez les autres fenêtres Roblox et réessayez.',
     'subplace.none': '(aucun)',
     'subplace.sort.created_asc': 'Créé ↑',
     'subplace.sort.created_desc': 'Créé ↓',

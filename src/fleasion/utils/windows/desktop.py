@@ -51,6 +51,9 @@ _cache_cleanup_lock = threading.Lock()
 _ENV_PROXY_RELAUNCH_TTL_SECONDS = 45.0
 _env_proxy_relaunches: dict[str, float] = {}
 _env_proxy_owned_process: tuple[int, str] | None = None
+
+# Players Env Proxy started, or has decided to leave as they are
+_env_proxy_handled_pids: set[int] = set()
 _env_proxy_gdk_activation_in_progress = False
 _gdk_env_proxy_armed_package: tuple[str, str] | None = None
 
@@ -667,6 +670,32 @@ def is_env_proxy_relaunched_player_running() -> bool:
     """Return whether the current Player is the process Fleasion relaunched."""
     owned_pid = _env_proxy_owned_pid_if_running()
     return owned_pid is not None and _find_pid(ROBLOX_PROCESS) == owned_pid
+
+
+def new_env_proxy_player_pids() -> set[int]:
+    """Return running Players that Env Proxy has not dealt with yet.
+
+    A Player started by a handled one inherits its environment, so it counts
+    as handled too.
+    """
+    running = set(_find_pids(ROBLOX_PROCESS))
+    new: set[int] = set()
+    for pid in running - _env_proxy_handled_pids:
+        if _parent_pid_of_process(pid) in _env_proxy_handled_pids or is_roblox_gdk_exe_path(
+            _query_exe_path(pid)
+        ):
+            _env_proxy_handled_pids.add(pid)
+        else:
+            new.add(pid)
+
+    # Windows reuses the PIDs of closed Players
+    _env_proxy_handled_pids.intersection_update(running)
+    return new
+
+
+def mark_env_proxy_players_handled(pids: set[int]) -> None:
+    """Leave these Players as they are, such as ones that could not be relaunched."""
+    _env_proxy_handled_pids.update(pids)
 
 
 def _wait_for_pid_exit(
@@ -1549,6 +1578,10 @@ def _relaunch_roblox_exe_with_proxy_env(
         exe_path = Path(exe_text) if exe_text else fallback_exe_path()
         if pid <= 0 or pid in attempted_pids or exe_path is None or not exe_path.is_file():
             continue
+
+        # Another Player may already be in a game through the proxy
+        if not force and pid in _env_proxy_handled_pids:
+            continue
         attempted_pids.add(pid)
 
         relaunch_key = hashlib.sha256(
@@ -1716,6 +1749,7 @@ def _relaunch_roblox_exe_with_proxy_env(
             relaunch_result = False
             break
         globals()['_env_proxy_owned_process'] = (int(child.pid), str(exe_path))
+        _env_proxy_handled_pids.add(int(child.pid))
         _env_proxy_relaunches[relaunch_key] = time.monotonic()
         if bloxstrap_handoff is not None:
             try:

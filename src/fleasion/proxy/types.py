@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import TYPE_CHECKING, NotRequired, Protocol, TypedDict
+from typing import TYPE_CHECKING, NotRequired, Protocol, TypedDict, runtime_checkable
 
 if TYPE_CHECKING:
     from .flow import ProxyFlow
@@ -143,3 +143,10 @@ class ModuleInterceptor(Protocol):
     def request(self, flow: ProxyFlow) -> None: ...
 
     def response(self, flow: ProxyFlow) -> None: ...
+
+
+@runtime_checkable
+class JoinWatcher(Protocol):
+    """An interceptor told when a join could not be decrypted."""
+
+    def join_unreadable(self) -> None: ...

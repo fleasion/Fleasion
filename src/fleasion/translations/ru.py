@@ -889,6 +889,7 @@ RUSSIAN: dict[str, str] = {
     'subplace.jobs.sort.players_fewest': 'Игроки ↑ (сначала меньше всего)',
     'subplace.jobs.sort.players_most': 'Игроки ↓ (сначала больше всего)',
     'subplace.jobs.too_many_requests': '429 Слишком много запросов: снизьте частоту!',
+    'subplace.join_unreadable': 'Не удалось изменить это подключение. Закройте другие окна Roblox и повторите попытку.',
     'subplace.none': '(нет)',
     'subplace.sort.created_asc': 'Создано ↑',
     'subplace.sort.created_desc': 'Создано ↓',

@@ -8,6 +8,7 @@ import threading
 import time
 import traceback
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, NotRequired, Protocol, TypedDict, cast, override
 from urllib.parse import urlparse
@@ -147,6 +148,8 @@ _DEFAULT_THUMB_URL = (
     '/revision/latest/scale-to-width-down/1000?cb=20250523160858'
 )
 _SETTINGS_FILE = 'subplace_joiner_settings.json'
+_JOIN_READY = 2
+_ARMED_JOIN_SECONDS = 120.0
 _LEGACY_SETTINGS_FILE = 'settings.json'
 _default_thumb_bytes_cache: list[bytes] = []  # single-element list so it's mutable
 
@@ -722,6 +725,23 @@ class JobIdDialog(QDialog):
 # Subplace Joiner Tab
 
 
+@dataclass(frozen=True, slots=True)
+class _ArmedJoin:
+    """A join started from the tab, waiting for Roblox to ask for it."""
+
+    place_id: str
+    job_id: str
+    expires_at: float
+
+
+def _join_body(flow: ProxyFlow) -> dict[str, object]:
+    """Return a join request's JSON object, or an empty one when it has none."""
+    try:
+        return dict(require_object_dict(json.loads(flow.request.content)))
+    except TypeError, ValueError:
+        return {}
+
+
 class SubplaceJoinerTab(QWidget):
     """Subplace Joiner tab - search, browse, and join subplaces."""
 
@@ -729,6 +749,11 @@ class SubplaceJoinerTab(QWidget):
         '/v1/join-game',
         '/v1/join-play-together-game',
         '/v1/join-game-instance',
+    )
+    _JOIN_ENDPOINTS = (
+        *_WANTED_ENDPOINTS,
+        '/v1/join-private-game',
+        '/v1/join-reserved-game',
     )
 
     def __init__(
@@ -749,8 +774,7 @@ class SubplaceJoinerTab(QWidget):
         self._card_by_place_id: dict[int, SubplaceGameCard] = {}
         self.thumb_cache: dict[str, bytes] = {}
         self._search_cancel_event = threading.Event()
-        self.joining_place = False
-        self._current_job_id: str = ''
+        self._armed_join: _ArmedJoin | None = None
         self._jobid_cache: dict[int, list[_ServerInfo]] = {}  # place_id -> cached servers
         self._place_name_cache: dict[str, str] = {}  # place_id -> game name
         self._custom_names: dict[str, str] = {}  # place_id -> user-defined name
@@ -975,6 +999,10 @@ class SubplaceJoinerTab(QWidget):
         self._selected_label = QLabel(tr('ui.gui.subplace_joiner_tab.selected_none'))
         style_text(self._selected_label, tone='muted', point_size=9)
         footer_layout.addWidget(self._selected_label)
+        self._join_notice = QLabel(tr('subplace.join_unreadable'))
+        style_text(self._join_notice, tone='warning', point_size=9)
+        self._join_notice.hide()
+        footer_layout.addWidget(self._join_notice)
         footer_layout.addStretch()
         clear_cache_btn = ClearCacheButton()
         clear_cache_btn.setObjectName('SubplaceClearCacheButton')
@@ -1856,7 +1884,6 @@ class SubplaceJoinerTab(QWidget):
     def _join_place(
         self, place_id: int | str, root_place_id: int | str | None = None, job_id: str = ''
     ) -> None:
-        self._current_job_id = job_id
         log_buffer.log(
             'subplace',
             f'Joining place ID: {place_id}' + (f' with jobId: {job_id}' if job_id else ''),
@@ -1894,7 +1921,7 @@ class SubplaceJoinerTab(QWidget):
                 'Account switched + multi-instance on — launching new Roblox instance then joining',
             )
             self._rando_tab.close_singleton_event()
-            self.joining_place = True
+            self._arm_join(place_id, job_id)
 
             def _launch_with_uri(
                 place_id: int | str = place_id, cookie: str | None = cookie
@@ -1920,7 +1947,7 @@ class SubplaceJoinerTab(QWidget):
             threading.Thread(target=_launch_with_uri, daemon=True).start()
             return
         if job_id or selected_cookie:
-            self.joining_place = True
+            self._arm_join(place_id, job_id)
 
             def _launch_ticketed_join() -> None:
                 if not cookie:
@@ -1949,7 +1976,7 @@ class SubplaceJoinerTab(QWidget):
             threading.Thread(target=_launch_ticketed_join, daemon=True).start()
             return
 
-        self.joining_place = True
+        self._arm_join(place_id, job_id)
         log_buffer.log('subplace', f'Launching Roblox deeplink to placeId={place_id}')
         if not self._launch_roblox_uri(f'roblox://experiences/start?placeId={place_id}'):
             log_buffer.log('subplace', 'Failed to launch Roblox deeplink without elevation')
@@ -2101,48 +2128,76 @@ class SubplaceJoinerTab(QWidget):
 
     # Proxy interceptor hooks (called by ProxyMaster on gamejoin traffic)
 
-    def request(self, flow: ProxyFlow) -> None:
-        url = flow.request.pretty_url
-        parsed_url = urlparse(url)
-        content_type = flow.request.headers.get('Content-Type', '').lower()
+    def _arm_join(self, place_id: int | str, job_id: str) -> None:
+        """Turn the next join of this place into a teleport, for a limited time."""
+        self._armed_join = _ArmedJoin(str(place_id), job_id, time.monotonic() + _ARMED_JOIN_SECONDS)
+        self._on_main(self._join_notice.hide)
 
+    def _armed_join_for(self, body: dict[str, object]) -> _ArmedJoin | None:
+        """Return the armed join when this request is for its place."""
+        armed = self._armed_join
+        if armed is None:
+            return None
+        if time.monotonic() >= armed.expires_at:
+            self._armed_join = None
+            return None
+        return armed if str(body.get('placeId')) == armed.place_id else None
+
+    def request(self, flow: ProxyFlow) -> None:
+        content_type = flow.request.headers.get('Content-Type', '').lower()
         if (
-            self.joining_place
-            and any(p == parsed_url.path for p in self._WANTED_ENDPOINTS)
-            and 'gamejoin.roblox.com' in url
-            and 'application/json' in content_type
+            urlparse(flow.request.pretty_url).path not in self._WANTED_ENDPOINTS
+            or 'application/json' not in content_type
         ):
-            try:
-                parsed_body = json.loads(flow.request.content)
-            except json.JSONDecodeError, UnicodeDecodeError, TypeError:
-                return
-            if not isinstance(parsed_body, dict):
-                return
-            body_json = cast('dict[str, object]', parsed_body)
-            if 'isTeleport' not in body_json:
-                body_json['isTeleport'] = True
-                log_buffer.log('subplace', 'Added isTeleport flag')
-            job_id = self._current_job_id
-            if job_id:
-                body_json['gameId'] = job_id
-                flow.request.url = 'https://gamejoin.roblox.com/v1/join-game-instance'
-                log_buffer.log(
-                    'subplace',
-                    f'Redirecting to join-game-instance with jobId: {job_id}',
-                )
-            new_body = json.dumps(body_json, separators=(',', ':')).encode()
-            flow.request.raw_content = new_body
+            return
+        body = _join_body(flow)
+        armed = self._armed_join_for(body)
+        if armed is None:
+            return
+        if body.get('isTeleport') is not True:
+            body['isTeleport'] = True
+            log_buffer.log('subplace', 'Added isTeleport flag')
+        if armed.job_id:
+            body['gameId'] = armed.job_id
+            flow.request.url = 'https://gamejoin.roblox.com/v1/join-game-instance'
+            log_buffer.log(
+                'subplace',
+                f'Redirecting to join-game-instance with jobId: {armed.job_id}',
+            )
+        flow.request.raw_content = json.dumps(body, separators=(',', ':')).encode()
 
     def response(self, flow: ProxyFlow) -> None:
-        url = flow.request.pretty_url
-        parsed_url = urlparse(url)
+        path = urlparse(flow.request.pretty_url).path
+        if flow.response is None or path not in self._JOIN_ENDPOINTS:
+            return
+        try:
+            data = require_object_dict(flow.response.json())
+        except TypeError, ValueError:
+            return
+        if data.get('status') != _JOIN_READY:
+            return
+        body = _join_body(flow)
+        if self._armed_join_for(body) is not None:
+            self._armed_join = None
+        place_id = str(body.get('placeId') or '')
+        if place_id.isdigit():
+            self._on_main(lambda: self._show_joined_place(place_id))
 
-        if self.joining_place and any(p == parsed_url.path for p in self._WANTED_ENDPOINTS):
-            if flow.response is None:
-                return
-            try:
-                data = require_object_dict(flow.response.json())
-            except TypeError, ValueError:
-                return
-            if data.get('status') == 2:
-                self.joining_place = False
+    def join_unreadable(self) -> None:
+        """Say so when Fleasion could not read, and so not change, an armed join."""
+        armed, self._armed_join = self._armed_join, None
+        if armed is None or time.monotonic() >= armed.expires_at:
+            return
+        log_buffer.log('subplace', f'Could not change the join of place {armed.place_id}')
+        self._on_main(self._join_notice.show)
+
+    def _show_joined_place(self, place_id: str) -> None:
+        """Add a joined game to the recents and list its places."""
+        if not self._ui_ready:
+            return
+        if int(place_id) in self._card_by_place_id:
+            # Its game is already listed, so reloading would only lose the scroll position
+            self.add_recent_place_id(place_id)
+            return
+        self.PlaceID_search.setText(place_id)
+        self.on_search_clicked()

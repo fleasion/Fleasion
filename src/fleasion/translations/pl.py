@@ -889,6 +889,7 @@ POLISH: dict[str, str] = {
     'subplace.jobs.sort.players_fewest': 'Gracze ↑ (najpierw najmniejsza liczba)',
     'subplace.jobs.sort.players_most': 'Gracze ↓ (najpierw większość)',
     'subplace.jobs.too_many_requests': '429 Zbyt wiele żądań — zwolnij!',
+    'subplace.join_unreadable': 'Nie udało się zmienić tego dołączenia. Zamknij inne okna Roblox i spróbuj ponownie.',
     'subplace.none': '(brak)',
     'subplace.sort.created_asc': 'Utworzono ↑',
     'subplace.sort.created_desc': 'Utworzono ↓',

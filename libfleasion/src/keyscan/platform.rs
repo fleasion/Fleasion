@@ -1,6 +1,7 @@
 //! Scans of live processes, each with one scanner shared by every call so
 //! its hints carry over between lookups
 
+use std::collections::HashMap;
 use std::io;
 
 use super::discovery::{AndroidProcess, Client};
@@ -40,6 +41,15 @@ pub fn find_windows_player_pid() -> Option<u32> {
     return win32::find_player_pid();
     #[cfg(not(windows))]
     return None;
+}
+
+/// The PID of the Windows player behind each TCP connection to this
+/// computer, by the connection's local port. Never on other platforms
+pub fn find_windows_player_ports() -> HashMap<u16, u32> {
+    #[cfg(windows)]
+    return win32::find_player_ports();
+    #[cfg(not(windows))]
+    return HashMap::new();
 }
 
 /// The macOS player under Rosemary with the most resident memory, never
@@ -176,11 +186,20 @@ pub fn scan_sober(pid: u32, lookup: &Lookup) -> SoberScan {
 
 #[cfg(windows)]
 mod win32 {
+    use std::collections::HashMap;
     use std::ffi::c_void;
     use std::mem::{size_of, zeroed};
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
     use std::ptr::null_mut;
 
-    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, HMODULE, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, ERROR_INSUFFICIENT_BUFFER, HANDLE, HMODULE, INVALID_HANDLE_VALUE, NO_ERROR,
+    };
+    use windows_sys::Win32::NetworkManagement::IpHelper::{
+        GetExtendedTcpTable, MIB_TCP6ROW_OWNER_PID, MIB_TCPROW_OWNER_PID,
+        TCP_TABLE_OWNER_PID_CONNECTIONS,
+    };
+    use windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
         TH32CS_SNAPPROCESS,
@@ -213,6 +232,9 @@ mod win32 {
     const READABLE: [u32; 5] = [0x02, 0x04, 0x20, 0x40, 0x80];
 
     const PLAYER_EXECUTABLE: &str = "robloxplayerbeta.exe";
+
+    /// Times to size and read a TCP table that keeps growing
+    const TCP_TABLE_ATTEMPTS: usize = 4;
 
     /// The status of a read that stopped at an unreadable page after
     /// copying some bytes
@@ -409,6 +431,81 @@ mod win32 {
         return pids;
     }
 
+    /// One row of a TCP table: its local port, remote address and owner
+    trait TcpRow {
+        const FAMILY: u16;
+        fn endpoint(&self) -> (u16, IpAddr, u32);
+    }
+
+    impl TcpRow for MIB_TCPROW_OWNER_PID {
+        const FAMILY: u16 = AF_INET;
+        fn endpoint(&self) -> (u16, IpAddr, u32) {
+            let remote = Ipv4Addr::from(self.dwRemoteAddr.to_ne_bytes());
+            return (host_port(self.dwLocalPort), remote.into(), self.dwOwningPid);
+        }
+    }
+
+    impl TcpRow for MIB_TCP6ROW_OWNER_PID {
+        const FAMILY: u16 = AF_INET6;
+        fn endpoint(&self) -> (u16, IpAddr, u32) {
+            let remote = Ipv6Addr::from(self.ucRemoteAddr);
+            return (host_port(self.dwLocalPort), remote.into(), self.dwOwningPid);
+        }
+    }
+
+    /// A table's port, which is in network order in the low 16 bits
+    const fn host_port(port: u32) -> u16 {
+        return u16::from_be(port as u16);
+    }
+
+    /// Every TCP connection of one address family. Empty when it cannot be read
+    fn tcp_rows<Row: TcpRow>() -> Vec<(u16, IpAddr, u32)> {
+        // The table can grow between the call that sizes it and the one that
+        // fills it, so a table that no longer fits is sized again
+        let mut size = 0;
+        for _ in 0..TCP_TABLE_ATTEMPTS {
+            // u32 elements align the buffer for the table's fields
+            let mut table = vec![0u32; (size as usize).div_ceil(size_of::<u32>())];
+            // SAFETY: `table` is valid for `size` bytes
+            let status = unsafe {
+                GetExtendedTcpTable(
+                    table.as_mut_ptr().cast(),
+                    &raw mut size,
+                    0,
+                    u32::from(Row::FAMILY),
+                    TCP_TABLE_OWNER_PID_CONNECTIONS,
+                    0,
+                )
+            };
+            if status == ERROR_INSUFFICIENT_BUFFER {
+                continue;
+            }
+            let Some((&count, rows)) = table.split_first().filter(|_| status == NO_ERROR) else {
+                break;
+            };
+            let count = (count as usize).min(size_of_val(rows) / size_of::<Row>());
+            // SAFETY: the table holds `count` rows after its count, and both
+            // row types are plain integers aligned to 4 bytes
+            let rows = unsafe { std::slice::from_raw_parts(rows.as_ptr().cast::<Row>(), count) };
+            return rows.iter().map(Row::endpoint).collect();
+        }
+        return Vec::new();
+    }
+
+    /// The player behind each connection to this computer, by local port
+    pub fn find_player_ports() -> HashMap<u16, u32> {
+        let players = player_pids();
+        if players.is_empty() {
+            return HashMap::new();
+        }
+        return tcp_rows::<MIB_TCPROW_OWNER_PID>()
+            .into_iter()
+            .chain(tcp_rows::<MIB_TCP6ROW_OWNER_PID>())
+            .filter(|(_, remote, pid)| remote.is_loopback() && players.contains(pid))
+            .map(|(port, _, pid)| (port, pid))
+            .collect();
+    }
+
     pub fn find_player_pid() -> Option<u32> {
         let pids = player_pids();
         if pids.len() <= 1 {
@@ -423,5 +520,27 @@ mod win32 {
             }
         }
         return Some(best.0);
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use std::net::{TcpListener, TcpStream};
+
+        #[test]
+        fn tcp_rows_name_the_process_behind_a_local_port() -> std::io::Result<()> {
+            for address in ["127.0.0.1:0", "[::1]:0"] {
+                let listener = TcpListener::bind(address)?;
+                let client = TcpStream::connect(listener.local_addr()?)?;
+                let local = client.local_addr()?;
+                let rows = if local.is_ipv4() {
+                    tcp_rows::<MIB_TCPROW_OWNER_PID>()
+                } else {
+                    tcp_rows::<MIB_TCP6ROW_OWNER_PID>()
+                };
+                assert!(rows.contains(&(local.port(), local.ip(), std::process::id())));
+            }
+            return Ok(());
+        }
     }
 }

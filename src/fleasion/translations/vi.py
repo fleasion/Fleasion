@@ -889,6 +889,7 @@ VIETNAMESE: dict[str, str] = {
     'subplace.jobs.sort.players_fewest': 'Người chơi ↑ (ít nhất trước)',
     'subplace.jobs.sort.players_most': 'Người chơi ↓ (nhiều nhất trước)',
     'subplace.jobs.too_many_requests': '429 Quá nhiều yêu cầu: Hãy chậm lại!',
+    'subplace.join_unreadable': 'Không thể thay đổi lượt tham gia đó. Hãy đóng các cửa sổ Roblox khác rồi thử lại.',
     'subplace.none': '(không có)',
     'subplace.sort.created_asc': 'Ngày tạo ↑',
     'subplace.sort.created_desc': 'Ngày tạo ↓',
