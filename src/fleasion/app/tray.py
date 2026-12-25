@@ -60,6 +60,7 @@ from fleasion.gui import (
 )
 from fleasion.gui.appearance_controls import choice_label, swatch_icon
 from fleasion.gui.bindings import bind_check, bind_member
+from fleasion.gui.subplace_joiner_tab import SubplaceJoinerTab
 from fleasion.localization import tr
 from fleasion.metadata import APP_METADATA
 from fleasion.utils import (
@@ -288,6 +289,7 @@ class SystemTray:
         self.proxy_master = proxy_master
         self.mod_manager = mod_manager
         self.roblox_monitor = roblox_monitor
+        proxy_master.joined_games.save = SubplaceJoinerTab.save_recent_place_id
 
         self.custom_fflag_hotkeys: CustomFFlagHotkeyController | None = None
         hotkey_controller: CustomFFlagHotkeyController | None = None

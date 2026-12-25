@@ -165,6 +165,7 @@ class DashboardWindow(QDialog):
     def _unregister_module_interceptors(self) -> None:
         if self.proxy_master is None:
             return
+        self.proxy_master.joined_games.listener = None
         for module in self._registered_module_interceptors:
             try:
                 self.proxy_master.unregister_module_interceptor(module)

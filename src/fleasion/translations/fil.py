@@ -889,7 +889,7 @@ FILIPINO: dict[str, str] = {
     'subplace.jobs.sort.players_fewest': 'Mga Manlalaro ↑ (pinakakaunti muna)',
     'subplace.jobs.sort.players_most': 'Mga Manlalaro ↓ (pinakamarami muna)',
     'subplace.jobs.too_many_requests': '429 Sobra ang Dami ng Request: Magdahan-dahan!',
-    'subplace.join_unreadable': 'Hindi mabago ang pagsaling iyon. Isara ang ibang window ng Roblox at subukang muli.',
+    'subplace.join_unreadable': 'Hindi na-redirect ang pagsaling iyon. Subukang muli.',
     'subplace.none': '(wala)',
     'subplace.sort.created_asc': 'Ginawa ↑',
     'subplace.sort.created_desc': 'Ginawa ↓',

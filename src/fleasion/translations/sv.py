@@ -889,7 +889,7 @@ SWEDISH: dict[str, str] = {
     'subplace.jobs.sort.players_fewest': 'Spelare ↑ (minst först)',
     'subplace.jobs.sort.players_most': 'Spelare ↓ (de flesta först)',
     'subplace.jobs.too_many_requests': '429 För många förfrågningar: Sakta ner!',
-    'subplace.join_unreadable': 'Det gick inte att ändra anslutningen. Stäng andra Roblox-fönster och försök igen.',
+    'subplace.join_unreadable': 'Det gick inte att omdirigera anslutningen. Försök igen.',
     'subplace.none': '(ingen)',
     'subplace.sort.created_asc': 'Skapad ↑',
     'subplace.sort.created_desc': 'Skapad ↓',

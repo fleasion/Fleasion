@@ -39,8 +39,13 @@ lazy import requests
 
 from fleasion.gui.page_margins import PageMargins
 from fleasion.localization import tr, tr_count
+from fleasion.proxy.addons.joined_games import (
+    JoinedGames,
+    JoinedPlace,
+    join_request_body,
+    ready_join_response,
+)
 from fleasion.utils.desktop import is_roblox_running, launch_as_standard_user
-from fleasion.utils.formats.json_types import require_object_dict
 from fleasion.utils.logging import log_buffer
 from fleasion.utils.paths import CONFIG_DIR
 from fleasion.utils.roblox.auth import (
@@ -142,14 +147,16 @@ class _ProxyMaster(Protocol):
 
     def hosts_upstream_ip(self, host: str) -> str | None: ...
 
+    @property
+    def joined_games(self) -> JoinedGames: ...
+
 
 _DEFAULT_THUMB_URL = (
     'https://static.wikia.nocookie.net/roblox/images/5/54/Default_Thumbnail_1_updated.png'
     '/revision/latest/scale-to-width-down/1000?cb=20250523160858'
 )
 _SETTINGS_FILE = 'subplace_joiner_settings.json'
-_JOIN_READY = 2
-_ARMED_JOIN_SECONDS = 120.0
+_ARMED_JOIN_SECONDS = 300.0
 _LEGACY_SETTINGS_FILE = 'settings.json'
 _default_thumb_bytes_cache: list[bytes] = []  # single-element list so it's mutable
 
@@ -734,14 +741,6 @@ class _ArmedJoin:
     expires_at: float
 
 
-def _join_body(flow: ProxyFlow) -> dict[str, object]:
-    """Return a join request's JSON object, or an empty one when it has none."""
-    try:
-        return dict(require_object_dict(json.loads(flow.request.content)))
-    except TypeError, ValueError:
-        return {}
-
-
 class SubplaceJoinerTab(QWidget):
     """Subplace Joiner tab - search, browse, and join subplaces."""
 
@@ -749,11 +748,6 @@ class SubplaceJoinerTab(QWidget):
         '/v1/join-game',
         '/v1/join-play-together-game',
         '/v1/join-game-instance',
-    )
-    _JOIN_ENDPOINTS = (
-        *_WANTED_ENDPOINTS,
-        '/v1/join-private-game',
-        '/v1/join-reserved-game',
     )
 
     def __init__(
@@ -802,6 +796,7 @@ class SubplaceJoinerTab(QWidget):
         self._rebuild_recent_buttons()
         self._rebuild_favorite_buttons()
         self._update_favorite_btn()
+        self._follow_joined_games()
         threading.Thread(target=self._resolve_current_user, daemon=True).start()
 
     def _on_qt_destroyed(self, *_: object) -> None:
@@ -1013,10 +1008,6 @@ class SubplaceJoinerTab(QWidget):
 
     # Settings persistence
 
-    def _settings_path(self) -> Path:
-        CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-        return _primary_settings_path()
-
     @staticmethod
     def _read_settings_file(path: Path) -> tuple[list[str], list[str], dict[str, str]]:
         with path.open(encoding='utf-8') as file:
@@ -1071,14 +1062,33 @@ class SubplaceJoinerTab(QWidget):
             self._save_settings()
 
     def _save_settings(self) -> None:
-        path = self._settings_path()
+        self._write_settings(self.recent_ids, self.favorites, self._custom_names)
+
+    @classmethod
+    def save_recent_place_id(cls, place_id: str) -> None:
+        """Add a place to the saved recents while no tab is open to do it."""
         try:
+            loaded = cls._find_settings((_primary_settings_path(), _legacy_settings_path()))
+        except (OSError, TypeError, ValueError) as exc:
+            log_buffer.log('subplace', f'Failed to load settings: {exc}')
+            return
+        _, recent_ids, favorites, custom_names = loaded or (None, [], [], {})
+        recent_ids = [place_id, *(recent for recent in recent_ids if recent != place_id)]
+        cls._write_settings(recent_ids, favorites, custom_names)
+
+    @staticmethod
+    def _write_settings(
+        recent_ids: list[str], favorites: list[str], custom_names: dict[str, str]
+    ) -> None:
+        try:
+            CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+            path = _primary_settings_path()
             with path.open('w', encoding='utf-8') as file:
                 json.dump(
                     {
-                        'recent_ids': self.recent_ids,
-                        'favorites': self.favorites,
-                        'custom_names': self._custom_names,
+                        'recent_ids': recent_ids,
+                        'favorites': favorites,
+                        'custom_names': custom_names,
                     },
                     file,
                     indent=2,
@@ -2150,7 +2160,7 @@ class SubplaceJoinerTab(QWidget):
             or 'application/json' not in content_type
         ):
             return
-        body = _join_body(flow)
+        body = join_request_body(flow)
         armed = self._armed_join_for(body)
         if armed is None:
             return
@@ -2167,37 +2177,41 @@ class SubplaceJoinerTab(QWidget):
         flow.request.raw_content = json.dumps(body, separators=(',', ':')).encode()
 
     def response(self, flow: ProxyFlow) -> None:
-        path = urlparse(flow.request.pretty_url).path
-        if flow.response is None or path not in self._JOIN_ENDPOINTS:
+        if ready_join_response(flow) is None:
             return
-        try:
-            data = require_object_dict(flow.response.json())
-        except TypeError, ValueError:
-            return
-        if data.get('status') != _JOIN_READY:
-            return
-        body = _join_body(flow)
-        if self._armed_join_for(body) is not None:
+        if self._armed_join_for(join_request_body(flow)) is not None:
             self._armed_join = None
-        place_id = str(body.get('placeId') or '')
-        if place_id.isdigit():
-            self._on_main(lambda: self._show_joined_place(place_id))
+            self._on_main(self._join_notice.hide)
 
     def join_unreadable(self) -> None:
         """Say so when Fleasion could not read, and so not change, an armed join."""
-        armed, self._armed_join = self._armed_join, None
+        armed = self._armed_join
         if armed is None or time.monotonic() >= armed.expires_at:
             return
+
+        # Roblox may still ask over another connection, so the join stays armed
         log_buffer.log('subplace', f'Could not change the join of place {armed.place_id}')
         self._on_main(self._join_notice.show)
 
-    def _show_joined_place(self, place_id: str) -> None:
+    # Joined games
+
+    def _follow_joined_games(self) -> None:
+        """List the game being played now, and each one joined from here on."""
+        if self._proxy_master is None:
+            return
+        joined_games = self._proxy_master.joined_games
+        joined_games.listener = self._on_game_joined
+        if joined_games.latest:
+            self._show_joined_place(JoinedPlace(joined_games.latest))
+
+    def _on_game_joined(self, joined: JoinedPlace) -> bool:
+        return self._on_main(lambda: self._show_joined_place(joined))
+
+    def _show_joined_place(self, joined: JoinedPlace) -> None:
         """Add a joined game to the recents and list its places."""
-        if not self._ui_ready:
-            return
-        if int(place_id) in self._card_by_place_id:
+        if int(joined.place_id) not in self._card_by_place_id:
+            self.PlaceID_search.setText(joined.place_id)
+            self.on_search_clicked()
+        elif not joined.teleported:
             # Its game is already listed, so reloading would only lose the scroll position
-            self.add_recent_place_id(place_id)
-            return
-        self.PlaceID_search.setText(place_id)
-        self.on_search_clicked()
+            self.add_recent_place_id(joined.place_id)

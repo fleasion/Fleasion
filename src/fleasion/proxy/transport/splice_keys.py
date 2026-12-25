@@ -362,7 +362,7 @@ class KeyProvider:
     def note_client_port(self, client_random: bytes, port: int) -> None:
         """Remember the local port a connection came from, to scan the player behind it."""
         if len(self._client_ports) >= MAX_CACHED_CONNECTIONS:
-            self._client_ports.clear()
+            del self._client_ports[next(iter(self._client_ports))]
         self._client_ports[client_random] = port
 
     async def get(self, client_random: bytes, label: str, *, wait_seconds: float = 10.0) -> bytes:

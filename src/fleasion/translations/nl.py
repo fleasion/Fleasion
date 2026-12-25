@@ -889,7 +889,7 @@ DUTCH: dict[str, str] = {
     'subplace.jobs.sort.players_fewest': 'Spelers ↑ (minste eerst)',
     'subplace.jobs.sort.players_most': 'Spelers ↓ (meeste eerst)',
     'subplace.jobs.too_many_requests': '429 Te veel verzoeken: doe rustiger aan!',
-    'subplace.join_unreadable': 'Deelname kon niet worden aangepast. Sluit andere Roblox-vensters en probeer het opnieuw.',
+    'subplace.join_unreadable': 'Deelname kon niet worden omgeleid. Probeer het opnieuw.',
     'subplace.none': '(geen)',
     'subplace.sort.created_asc': 'Aangemaakt ↑',
     'subplace.sort.created_desc': 'Aangemaakt ↓',

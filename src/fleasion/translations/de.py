@@ -889,7 +889,7 @@ GERMAN: dict[str, str] = {
     'subplace.jobs.sort.players_fewest': 'Spieler ↑ (wenigste zuerst)',
     'subplace.jobs.sort.players_most': 'Spieler ↓ (meiste zuerst)',
     'subplace.jobs.too_many_requests': '429 Zu viele Anfragen: Bitte langsamer!',
-    'subplace.join_unreadable': 'Dieser Beitritt konnte nicht geändert werden. Schließe andere Roblox-Fenster und versuche es erneut.',
+    'subplace.join_unreadable': 'Der Beitritt konnte nicht umgeleitet werden. Versuche es erneut.',
     'subplace.none': '(keine)',
     'subplace.sort.created_asc': 'Erstellt ↑',
     'subplace.sort.created_desc': 'Erstellt ↓',
