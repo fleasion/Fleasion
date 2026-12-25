@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import sys
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 
 import pytest
+
+if sys.platform != 'win32':
+    pytest.skip('Env Proxy relaunches Players on Windows', allow_module_level=True)
 
 from fleasion.app import roblox_monitor
 from fleasion.app.roblox_monitor import RobloxExitMonitor

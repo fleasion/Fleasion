@@ -532,7 +532,7 @@ class RobloxExitMonitor(QObject):
 
     def _handle_additional_windows_player(self) -> None:
         """Send a Player that started beside a running one through Env Proxy too."""
-        if _platform_windows is None or self.env_lifecycle is None:
+        if sys.platform != 'win32' or _platform_windows is None or self.env_lifecycle is None:
             return
         now = time.monotonic()
         first_seen = {
@@ -561,7 +561,8 @@ class RobloxExitMonitor(QObject):
     def _proxy_new_windows_players(self, exe_path: Path | None) -> None:
         """Relaunch a new Player through Env Proxy, giving up on it after a failure."""
         if (
-            _platform_windows is None
+            sys.platform != 'win32'
+            or _platform_windows is None
             or self.env_lifecycle is None
             or self.env_lifecycle.operation_in_progress
         ):
