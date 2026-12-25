@@ -52,6 +52,9 @@ _ENV_PROXY_RELAUNCH_TTL_SECONDS = 45.0
 _env_proxy_relaunches: dict[str, float] = {}
 _env_proxy_owned_process: tuple[int, str] | None = None
 
+# The executable of each running Player that Env Proxy started, by PID
+_env_proxy_started: dict[int, str] = {}
+
 # Players Env Proxy started, or has decided to leave as they are
 _env_proxy_handled_pids: set[int] = set()
 _env_proxy_gdk_activation_in_progress = False
@@ -663,6 +666,13 @@ def _env_proxy_owned_pid_if_running() -> int | None:
         return owned_pid
     # A crashed/failed proxy relaunch must not poison the next real launch.
     globals()['_env_proxy_owned_process'] = None
+    _env_proxy_started.pop(owned_pid, None)
+
+    # Another Player started through the proxy may still be in a game
+    for pid, exe_path in list(_env_proxy_started.items()):
+        if _pid_is_running(pid, ROBLOX_PROCESS):
+            globals()['_env_proxy_owned_process'] = (pid, exe_path)
+            return pid
     return None
 
 
@@ -670,6 +680,11 @@ def is_env_proxy_relaunched_player_running() -> bool:
     """Return whether the current Player is the process Fleasion relaunched."""
     owned_pid = _env_proxy_owned_pid_if_running()
     return owned_pid is not None and _find_pid(ROBLOX_PROCESS) == owned_pid
+
+
+def is_env_proxy_started_player(pid: object) -> bool:
+    """Return whether Env Proxy started this Player."""
+    return pid in _env_proxy_started
 
 
 def new_env_proxy_player_pids() -> set[int]:
@@ -690,6 +705,8 @@ def new_env_proxy_player_pids() -> set[int]:
 
     # Windows reuses the PIDs of closed Players
     _env_proxy_handled_pids.intersection_update(running)
+    for pid in _env_proxy_started.keys() - running:
+        _env_proxy_started.pop(pid, None)
     return new
 
 
@@ -1410,10 +1427,9 @@ def _activate_roblox_gdk_with_proxy_env(
 
 def get_roblox_process_identity() -> tuple[int, str] | None:
     """Return a stable-enough token for the current Player process."""
-    if _env_proxy_owned_process is not None:
-        owned_pid = _env_proxy_owned_pid_if_running()
-        if owned_pid is not None:
-            return owned_pid, _env_proxy_owned_process[1]
+    owned_pid = _env_proxy_owned_pid_if_running()
+    if owned_pid is not None and _env_proxy_owned_process is not None:
+        return owned_pid, _env_proxy_owned_process[1]
     pid = _find_pid(ROBLOX_PROCESS)
     if pid is None:
         return None
@@ -1566,6 +1582,10 @@ def _relaunch_roblox_exe_with_proxy_env(
             _env_proxy_relaunches.pop(key, None)
 
     pending_processes = list(query_processes())
+    if force:
+        # Repair the Player being monitored, not another one that is in a game
+        monitored_pid = _env_proxy_owned_pid_if_running()
+        pending_processes.sort(key=lambda proc: _process_info_pid(proc) != monitored_pid)
     attempted_pids: set[int] = set()
     retried_after_pid_replacement = False
     relaunch_result: bool | None = None
@@ -1749,6 +1769,7 @@ def _relaunch_roblox_exe_with_proxy_env(
             relaunch_result = False
             break
         globals()['_env_proxy_owned_process'] = (int(child.pid), str(exe_path))
+        _env_proxy_started[int(child.pid)] = str(exe_path)
         _env_proxy_handled_pids.add(int(child.pid))
         _env_proxy_relaunches[relaunch_key] = time.monotonic()
         if bloxstrap_handoff is not None:
@@ -1894,16 +1915,28 @@ def terminate_roblox() -> bool:
 
 
 def close_roblox_for_env_lifecycle() -> bool:
-    """Close Env-owned Player normally, with an immediate exact-PID fallback."""
+    """Close every Player Env Proxy started, as each one needs the proxy."""
 
-    pid = (
+    owned_pid = (
         _env_proxy_owned_process[0]
         if _env_proxy_owned_process is not None
         else _find_pid(ROBLOX_PROCESS)
     )
-    if pid is None:
+    if owned_pid is None:
         return False
+    other_pids = [
+        pid
+        for pid in _env_proxy_started
+        if pid != owned_pid and _pid_is_running(pid, ROBLOX_PROCESS)
+    ]
+    closed = [_close_env_proxy_player(pid) for pid in (owned_pid, *other_pids)]
+    if closed[0]:
+        globals()['_env_proxy_owned_process'] = None
+    return all(closed)
 
+
+def _close_env_proxy_player(pid: int) -> bool:
+    """Close one Player normally, with an immediate exact-PID fallback."""
     exe_path = _query_exe_path(pid)
     if is_roblox_gdk_exe_path(exe_path):
         log_buffer.log(
@@ -1917,17 +1950,13 @@ def close_roblox_for_env_lifecycle() -> bool:
         ROBLOX_PROCESS,
         20.0,
     ):
-        globals()['_env_proxy_owned_process'] = None
         return True
 
-    forced_result = _force_close_process_immediately(
+    return _force_close_process_immediately(
         pid,
         ROBLOX_PROCESS,
         label='Roblox',
     )
-    if forced_result:
-        globals()['_env_proxy_owned_process'] = None
-    return forced_result
 
 
 def wait_for_roblox_exit(timeout: float = 10.0) -> bool:

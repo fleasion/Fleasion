@@ -72,6 +72,15 @@ def _is_gdk_repair_path(path: Path) -> bool:
         return False
 
 
+def _is_started_windows_player(identity: tuple[object, ...] | None) -> bool:
+    """Return whether *identity* is another Player that Env Proxy started on Windows."""
+    return bool(
+        host_os.IS_WINDOWS
+        and identity
+        and platform_windows.is_env_proxy_started_player(identity[0])
+    )
+
+
 class EnvProxyLifecycleController:
     """Own Env conversion, bounded CA repair relaunches, and ordered exit."""
 
@@ -503,7 +512,7 @@ class EnvProxyLifecycleController:
                 )
             self._mark_owned(owned=False)
             return True
-        if current_identity != owned_identity:
+        if current_identity != owned_identity and not _is_started_windows_player(current_identity):
             if current_identity is not None:
                 log_buffer.log(
                     'Launcher',

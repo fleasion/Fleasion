@@ -117,8 +117,10 @@ class RobloxExitMonitor(QObject):
         self._status_lock = threading.Lock()
         self._linux_auto_observed_running: bool | None = None
         adopted_running = bool(env_lifecycle and env_lifecycle.owns_player)
-        self.was_running = adopted_running
-        self._player_was_running = adopted_running
+        self.was_running = False
+        self._player_was_running = False
+        if adopted_running:
+            self.mark_player_running_at_startup()
         self._suppress_next_player_exit_cache_delete = False
         self._windows_cache_exit_pending = False
         self._mocktail_replay_suppress_until = 0.0
@@ -526,27 +528,34 @@ class RobloxExitMonitor(QObject):
 
     def _handle_additional_windows_player(self) -> None:
         """Send a Player that started beside a running one through Env Proxy too."""
-        settings = self.app_config.settings
         if (
             _platform_windows is None
             or self.env_lifecycle is None
             or self.env_lifecycle.operation_in_progress
-            or settings.proxy_mode is not ProxyMode.ENV
-            or not settings.proxy_features_enabled
         ):
             return
-        if not _platform_windows.new_env_proxy_player_pids():
+        new_pids = _platform_windows.new_env_proxy_player_pids()
+        if not new_pids:
+            return
+        settings = self.app_config.settings
+        if settings.proxy_mode is not ProxyMode.ENV or not settings.proxy_features_enabled:
+            # Turning Env Proxy on later must not restart a Player that is in a game
+            _platform_windows.mark_env_proxy_players_handled(new_pids)
             return
         log_buffer.log('Launcher', 'Another Roblox Player started; routing it through Env Proxy')
         run_in_thread(self._proxy_new_windows_players)(get_roblox_player_exe_path())
 
     def _proxy_new_windows_players(self, exe_path: Path | None) -> None:
-        """Relaunch the new Player through Env Proxy, trying each one only once."""
-        if _platform_windows is None or self.env_lifecycle is None:
+        """Relaunch a new Player through Env Proxy, giving up on it after a failure."""
+        if (
+            _platform_windows is None
+            or self.env_lifecycle is None
+            or self.env_lifecycle.operation_in_progress
+        ):
             return
         new_pids = _platform_windows.new_env_proxy_player_pids()
-        self.env_lifecycle.handle_player_launch(exe_path)
-        _platform_windows.mark_env_proxy_players_handled(new_pids)
+        if new_pids and not self.env_lifecycle.handle_player_launch(exe_path):
+            _platform_windows.mark_env_proxy_players_handled(new_pids)
 
     def _sync_linux_auto_hosts_client(self, selected: LinuxClientInstallation) -> bool:
         """Retarget Hosts TLS recovery for Auto without recycling the port-443 helper."""
