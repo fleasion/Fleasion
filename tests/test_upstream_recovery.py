@@ -11,6 +11,7 @@ import pytest
 
 from fleasion.proxy.server import FleasionProxy
 from fleasion.proxy.transport import connections as connections_module
+from fleasion.proxy.transport import upstream_pool as upstream_pool_module
 from fleasion.proxy.transport.upstream import (
     AutoConnector,
     BaseUpstreamConnector,
@@ -19,7 +20,7 @@ from fleasion.proxy.transport.upstream import (
     UpstreamEndpoint,
 )
 from fleasion.proxy.transport.upstream_pool import (
-    FIRST_ATTEMPT_TIMEOUT,
+    QUICK_ATTEMPT_TIMEOUT,
     UpstreamPool,
     UpstreamSettings,
 )
@@ -33,6 +34,7 @@ if TYPE_CHECKING:
 
 HOST = 'assetdelivery.roblox.com'
 IP = '192.0.2.1'
+NEW_IP = '192.0.2.2'
 
 # asyncio reports a socket Windows blocks as the first, blocking sockets as the second
 ERROR_ACCESS_DENIED = 5
@@ -64,6 +66,7 @@ class _FlakyConnector(BaseUpstreamConnector):
         self.access_denied = access_denied
         self.timeouts: list[float] = []
         self.contexts: list[ssl.SSLContext | None] = []
+        self.targets: list[list[str | None]] = []
 
     async def connect(
         self,
@@ -72,7 +75,8 @@ class _FlakyConnector(BaseUpstreamConnector):
         ssl_ctx: ssl.SSLContext | None,
         timeout: float,
     ) -> UpstreamConnectResult:
-        del host, endpoints
+        del host
+        self.targets.append([endpoint.ip for endpoint in endpoints])
         self.timeouts.append(timeout)
         self.contexts.append(ssl_ctx)
         attempt = len(self.timeouts)
@@ -98,26 +102,95 @@ def _pool(
     return pool
 
 
+def _splice_proxy(
+    monkeypatch: pytest.MonkeyPatch,
+    connector: _FlakyConnector,
+    warn: Callable[[str, str], None],
+) -> FleasionProxy:
+    proxy = FleasionProxy(
+        texture_stripper=cast('TextureStripper', SimpleNamespace()),
+        cache_scraper=cast('CacheScraper', SimpleNamespace()),
+        host_certs={},
+        explicit_proxy=True,
+        tls_splice=True,
+        intercept_hosts={HOST},
+        upstream_endpoints={HOST: [IP]},
+        on_upstream_connect_failure=warn,
+    )
+    monkeypatch.setattr(proxy.splice, 'keys', SimpleNamespace())
+    _use(proxy.upstreams, connector)
+    return proxy
+
+
+def _connect_request() -> asyncio.StreamReader:
+    reader = asyncio.StreamReader()
+    reader.feed_data(f'CONNECT {HOST}:443 HTTP/1.1\r\nHost: {HOST}:443\r\n\r\n'.encode())
+    reader.feed_eof()
+    return reader
+
+
 def test_a_silent_connection_is_replaced_early_by_a_new_one() -> None:
     connector = _FlakyConnector(failures=1)
 
     result = asyncio.run(_pool(connector).connect(HOST, timeout=10.0))
 
     assert result.writer is not None
-    assert connector.timeouts == [FIRST_ATTEMPT_TIMEOUT, 10.0]
+    assert connector.timeouts == [QUICK_ATTEMPT_TIMEOUT, QUICK_ATTEMPT_TIMEOUT]
 
 
-@pytest.mark.threaded_asyncio
-def test_connections_failing_together_all_recover_after_one_refresh() -> None:
+def test_a_dropped_connection_keeps_its_address_without_asking_dns() -> None:
     refreshed: list[str] = []
 
     def refresh(host: str) -> list[str]:
-        time.sleep(0.05)
+        refreshed.append(host)
+        return [NEW_IP]
+
+    connector = _FlakyConnector(failures=1)
+
+    result = asyncio.run(_pool(connector, refresh).connect(HOST))
+
+    assert result.writer is not None
+    assert connector.targets == [[IP], [IP]]
+    assert refreshed == []
+
+
+@pytest.mark.threaded_asyncio
+def test_the_last_attempt_has_the_full_timeout_and_keeps_the_old_address() -> None:
+    connector = _FlakyConnector(failures=2)
+
+    result = asyncio.run(_pool(connector, lambda _host: [NEW_IP]).connect(HOST, timeout=10.0))
+
+    assert result.writer is not None
+    assert connector.timeouts == [QUICK_ATTEMPT_TIMEOUT, QUICK_ATTEMPT_TIMEOUT, 10.0]
+    assert connector.targets[-1] == [NEW_IP, IP]
+
+
+@pytest.mark.threaded_asyncio
+def test_an_unreachable_refreshed_address_does_not_replace_a_working_one() -> None:
+    # The fake reports IP as the address that connected, never NEW_IP
+    pool = _pool(_FlakyConnector(failures=2), lambda _host: [NEW_IP])
+
+    result = asyncio.run(pool.connect(HOST))
+
+    assert result.endpoint == IP
+    assert [endpoint.ip for endpoint in pool.endpoints_for(HOST)] == [IP, NEW_IP]
+
+
+@pytest.mark.threaded_asyncio
+def test_connections_failing_together_all_recover_after_one_slow_refresh(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(upstream_pool_module, 'ENDPOINT_REFRESH_COOLDOWN_SECONDS', 0.1)
+    refreshed: list[str] = []
+
+    def refresh(host: str) -> list[str]:
+        # Longer than the cooldown, which must not let the others refresh again
+        time.sleep(0.2)
         refreshed.append(host)
         return [IP]
 
     async def run() -> list[UpstreamConnectResult]:
-        pool = _pool(_FlakyConnector(failures=3), refresh)
+        pool = _pool(_FlakyConnector(failures=6), refresh)
         return await asyncio.gather(*(pool.connect(HOST) for _ in range(3)))
 
     assert all(result.writer is not None for result in asyncio.run(run()))
@@ -130,16 +203,19 @@ def test_a_failed_refresh_still_retries_the_known_address() -> None:
         msg = 'DNS is unavailable'
         raise OSError(msg)
 
-    result = asyncio.run(_pool(_FlakyConnector(failures=1), refresh).connect(HOST))
+    result = asyncio.run(_pool(_FlakyConnector(failures=2), refresh).connect(HOST))
 
     assert result.writer is not None
 
 
-def test_both_errors_are_kept_when_the_retry_fails_too() -> None:
-    result = asyncio.run(_pool(_FlakyConnector(failures=2)).connect(HOST))
+def test_every_error_is_kept_when_all_attempts_fail() -> None:
+    result = asyncio.run(_pool(_FlakyConnector(failures=3)).connect(HOST))
 
     assert result.writer is None
-    assert result.error == 'direct_ip: refused | retry: refused'
+    assert result.error == (
+        'attempt 1: direct_ip: refused | attempt 2: direct_ip: refused '
+        '| attempt 3: direct_ip: refused'
+    )
     assert not result.access_denied
 
 
@@ -171,8 +247,8 @@ def test_only_a_denied_socket_counts_as_blocked(
     ('failures', 'denied', 'reply', 'reported'),
     [
         (1, False, b'HTTP/1.1 200', False),
-        (2, False, b'HTTP/1.1 502', False),
-        (2, True, b'HTTP/1.1 502', True),
+        (3, False, b'HTTP/1.1 502', False),
+        (3, True, b'HTTP/1.1 502', True),
     ],
 )
 def test_a_splice_retries_logs_and_only_warns_about_a_block(
@@ -197,27 +273,43 @@ def test_a_splice_retries_logs_and_only_warns_about_a_block(
     writer = _Writer()
 
     async def run() -> None:
-        proxy = FleasionProxy(
-            texture_stripper=cast('TextureStripper', SimpleNamespace()),
-            cache_scraper=cast('CacheScraper', SimpleNamespace()),
-            host_certs={},
-            explicit_proxy=True,
-            tls_splice=True,
-            intercept_hosts={HOST},
-            upstream_endpoints={HOST: [IP]},
-            on_upstream_connect_failure=warn,
-        )
-        monkeypatch.setattr(proxy.splice, 'keys', SimpleNamespace())
-        _use(proxy.upstreams, connector)
-        reader = asyncio.StreamReader()
-        reader.feed_data(f'CONNECT {HOST}:443 HTTP/1.1\r\nHost: {HOST}:443\r\n\r\n'.encode())
-        reader.feed_eof()
-        await proxy.connections.handle(reader, cast('asyncio.StreamWriter', writer))
+        proxy = _splice_proxy(monkeypatch, connector, warn)
+        await proxy.connections.handle(_connect_request(), cast('asyncio.StreamWriter', writer))
 
     asyncio.run(run())
 
     assert writer.data.startswith(reply)
-    assert connector.contexts == [None, None]
+    assert connector.contexts == [None] * min(failures + 1, 3)
     assert warnings == ([HOST] if reported else [])
     failed = [message for message in logged if message.startswith('Upstream connect failed')]
     assert len(failed) == (1 if failures > 1 else 0)
+
+
+def test_a_block_is_reported_even_if_the_client_already_left(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _ResetWriter(_Writer):
+        async def drain(self) -> None:
+            raise ConnectionResetError
+
+    warnings: list[str] = []
+    logged: list[str] = []
+
+    def log(_category: str, message: str) -> None:
+        logged.append(message)
+
+    def warn(host: str, _error: str) -> None:
+        warnings.append(host)
+
+    monkeypatch.setattr(connections_module.log_buffer, 'log', log)
+
+    async def run() -> None:
+        proxy = _splice_proxy(monkeypatch, _FlakyConnector(3, access_denied=True), warn)
+        client = cast('asyncio.StreamWriter', _ResetWriter())
+        with pytest.raises(ConnectionResetError):
+            await proxy.connections.handle(_connect_request(), client)
+
+    asyncio.run(run())
+
+    assert warnings == [HOST]
+    assert any(message.startswith('Upstream connect failed') for message in logged)

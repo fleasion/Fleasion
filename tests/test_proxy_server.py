@@ -564,7 +564,7 @@ def test_direct_upstream_refresh_retries_a_fresh_endpoint(
     assert result.writer is not None
     assert result.endpoint == refreshed_ip
     endpoints = proxy.upstreams.endpoints_for_hosts([host])[host]
-    assert [endpoint.ip for endpoint in endpoints] == [refreshed_ip]
+    assert [endpoint.ip for endpoint in endpoints] == [refreshed_ip, '93.184.216.34']
     assert bypass_updates == [{host: [refreshed_ip]}]
     assert connector.state_for(host).direct_ip_unhealthy_until == 0.0
 
@@ -634,9 +634,8 @@ def test_explicit_proxy_connect_upgrades_to_tls_and_serves_http(tmp_path: Path) 
             host: str,
             *,
             timeout: float = 10.0,
-            max_targets: int | None = None,
         ) -> UpstreamConnectResult:
-            del host, timeout, max_targets
+            del host, timeout
             reader = asyncio.StreamReader()
             reader.feed_data(
                 b'HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'
@@ -956,10 +955,9 @@ def test_explicit_proxy_rewrites_unbatched_asset_id_upstream(tmp_path: Path) -> 
             host: str,
             *,
             timeout: float = 10.0,
-            max_targets: int | None = None,
         ) -> UpstreamConnectResult:
             assert host == ASSET_DELIVERY_HOST
-            del timeout, max_targets
+            del timeout
             reader = asyncio.StreamReader()
             reader.feed_data(
                 b'HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK'
@@ -1062,10 +1060,9 @@ def test_cdn_head_probe_preserves_pending_local_replacement(tmp_path: Path) -> N
             requested_host: str,
             *,
             timeout: float = 10.0,
-            max_targets: int | None = None,
         ) -> UpstreamConnectResult:
             assert requested_host == host
-            del timeout, max_targets
+            del timeout
             reader = asyncio.StreamReader()
             body = b'' if not upstream_writers else b'ORIGINAL-MESH'
             reader.feed_data(

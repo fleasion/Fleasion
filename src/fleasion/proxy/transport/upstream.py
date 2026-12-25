@@ -26,6 +26,11 @@ class UpstreamEndpoint:
     ip: str | None = None
     family: int | None = None
 
+    @property
+    def address(self) -> str:
+        """What to connect to: the resolved IP, or the host name without one."""
+        return self.ip or self.host
+
 
 @dataclass
 class UpstreamConnectResult:
@@ -124,7 +129,7 @@ class DirectIpConnector(BaseUpstreamConnector):
         targets = list(endpoints) or [UpstreamEndpoint(host=host)]
 
         for ep in targets:
-            target = ep.ip or ep.host
+            target = ep.address
             try:
                 reader, writer = await asyncio.wait_for(
                     asyncio.open_connection(
@@ -150,7 +155,7 @@ class DirectIpConnector(BaseUpstreamConnector):
             reader=None,
             writer=None,
             method=UpstreamMode.DIRECT_IP.value,
-            endpoint=', '.join(ep.ip or ep.host for ep in targets),
+            endpoint=', '.join(ep.address for ep in targets),
             error=', '.join(failures),
             access_denied=access_denied,
         )

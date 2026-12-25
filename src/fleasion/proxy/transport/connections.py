@@ -260,15 +260,17 @@ class ConnectionHandler:
         upstreams = self._proxy.upstreams
         result = await upstreams.connect(host, tls=False)
         if result.reader is None or result.writer is None:
-            if explicit:
-                writer.write(_BAD_GATEWAY)
-                await writer.drain()
-            writer.close()
             log_buffer.log(
                 'Proxy',
                 f'Upstream connect failed for {host}; tried {result.error or "no targets"}',
             )
             upstreams.report_failure(host, result)
+
+            # The client may have given up by now, which makes the reply raise
+            if explicit:
+                writer.write(_BAD_GATEWAY)
+                await writer.drain()
+            writer.close()
             return
 
         if explicit:
