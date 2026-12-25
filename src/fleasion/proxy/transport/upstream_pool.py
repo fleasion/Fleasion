@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import time
+from collections import defaultdict
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -39,7 +40,16 @@ if TYPE_CHECKING:
 
 # A burst of client retries refreshes DNS at most this often per host
 ENDPOINT_REFRESH_COOLDOWN_SECONDS = 5.0
-ENDPOINT_REFRESH_RETRY_TIMEOUT = 3.0
+
+QUICK_ATTEMPTS = 2
+"""How many connections to the known addresses are tried before refreshing DNS."""
+
+QUICK_ATTEMPT_TIMEOUT = 3.0
+"""How long each of those waits for an answer.
+
+Some routes to Roblox drop every packet from certain local ports, so waiting
+longer on one connection cannot help, while a new one gets a new port.
+"""
 
 # Startup probes use a short timeout and a few addresses per host
 _PROBE_TIMEOUT = 3.0
@@ -68,12 +78,20 @@ class UpstreamSettings:
     max_cdn_connections: int = 32
 
 
+def _describe_attempts(failures: Sequence[UpstreamConnectResult]) -> str:
+    return ' | '.join(
+        f'attempt {number}: {failure.error or "failed"}'
+        for number, failure in enumerate(failures, 1)
+    )
+
+
 class UpstreamPool:
-    """Opens verified TLS connections to Roblox through the configured transport.
+    """Opens connections to Roblox through the configured transport.
 
     Intercepted hosts resolve to loopback while Fleasion runs, so connections
-    use endpoints resolved beforehand. When the only transport is direct IPs
-    and they fail, the endpoints are refreshed once and the connection retried.
+    use endpoints resolved beforehand. When the only transport is direct IPs,
+    a failed connection is replaced by a new one to the same endpoints. If that
+    fails too, the endpoints are refreshed for a last attempt.
 
     Parameters
     ----------
@@ -86,7 +104,7 @@ class UpstreamPool:
     on_refreshed : Callable[[str, list[str]], None] | None
         Told the new IPs of a refreshed host.
     on_failure : Callable[[str, str], None] | None
-        Told about the first connection failure, to warn the user once.
+        Told about the first connection the system denied, to warn the user once.
     """
 
     def __init__(
@@ -99,12 +117,14 @@ class UpstreamPool:
         on_failure: Callable[[str, str], None] | None = None,
     ) -> None:
         self._endpoints = normalize_endpoints(endpoints)
+        self._resolved_endpoints = dict(self._endpoints)
         self._refresher = refresher
         self._on_refreshed = on_refreshed
         self._on_failure = on_failure
         self._failure_reported = False
         self._fallbacks_reported: set[tuple[str, str]] = set()
         self._last_refresh: dict[str, float] = {}
+        self._refresh_locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
         self.ssl_context: ssl.SSLContext | None = upstream_context()
 
         # Per-host caps keep VPN tunnels from seeing connection bursts
@@ -175,6 +195,7 @@ class UpstreamPool:
 
     def set_endpoints(self, endpoints: Mapping[str, Sequence[UpstreamEndpoint | str]]) -> None:
         self._endpoints = normalize_endpoints(endpoints)
+        self._resolved_endpoints = dict(self._endpoints)
 
     def endpoints_for_hosts(self, hosts: Iterable[str]) -> dict[str, list[UpstreamEndpoint]]:
         """Return a copy of the resolved routes for *hosts*.
@@ -197,15 +218,22 @@ class UpstreamPool:
     #
 
     async def connect(
-        self, host: str, *, timeout: float = 10.0, max_targets: int | None = None
+        self,
+        host: str,
+        *,
+        timeout: float = 10.0,
+        tls: bool = True,
     ) -> UpstreamConnectResult:
-        """Open a verified connection to *host*, within its concurrency cap."""
-        endpoints = self.endpoints_for(host, max_targets)
-        limit = self._host_limits.get(host)
-        if limit is None:
-            return await self._connect_with_recovery(host, endpoints, timeout)
-        async with limit:
-            return await self._connect_with_recovery(host, endpoints, timeout)
+        """Open a connection to *host*, within its concurrency cap.
+
+        The connection is verified TLS, or plain TCP without *tls*, for a
+        splice that relays the client's own TLS.
+        """
+        ssl_ctx = self.ssl_context if tls else None
+        async with self._host_limits.get(host, contextlib.nullcontext()):
+            if self._direct_only():
+                return await self._connect_with_recovery(host, ssl_ctx, timeout)
+            return await self.connector.connect(host, self.endpoints_for(host), ssl_ctx, timeout)
 
     def _direct_only(self) -> bool:
         """Whether a failed connection has no transport to fall back to."""
@@ -216,57 +244,103 @@ class UpstreamPool:
         )
 
     async def _connect_with_recovery(
-        self, host: str, endpoints: Sequence[UpstreamEndpoint], timeout: float
+        self, host: str, ssl_ctx: ssl.SSLContext | None, timeout: float
     ) -> UpstreamConnectResult:
-        result = await self.connector.connect(host, endpoints, self.ssl_context, timeout)
-        if result.writer is not None or not self._direct_only():
+        """Try new connections until one works, the last after refreshing DNS."""
+        quick_timeout = min(timeout, QUICK_ATTEMPT_TIMEOUT)
+        failures: list[UpstreamConnectResult] = []
+
+        # A dropped connection says nothing about the address, so keep using it
+        for _ in range(QUICK_ATTEMPTS):
+            result = await self._attempt(host, ssl_ctx, quick_timeout, failures)
+            if result.writer is not None:
+                return result
+
+        # Roblox may have moved the host, so look for new addresses before the last attempt
+        await self._refresh_endpoints(host)
+        result = await self._attempt(host, ssl_ctx, timeout, failures)
+        if result.writer is not None:
             return result
 
-        # Roblox may have moved the host, so retry once on fresh addresses
-        refreshed = await self._refresh_endpoints(host)
-        if not refreshed:
-            return result
-        retry = await self.direct.connect(
-            host,
-            refreshed,
-            self.ssl_context,
-            timeout=min(timeout, ENDPOINT_REFRESH_RETRY_TIMEOUT),
-        )
-        if retry.writer is None:
-            if retry.error:
-                result.error = (
-                    f'{result.error or "direct path failed"} | refreshed direct_ip: {retry.error}'
-                )
-            return result
+        result.error = _describe_attempts(failures)
+        result.access_denied = any(failure.access_denied for failure in failures)
+        return result
+
+    async def _attempt(
+        self,
+        host: str,
+        ssl_ctx: ssl.SSLContext | None,
+        timeout: float,
+        failures: list[UpstreamConnectResult],
+    ) -> UpstreamConnectResult:
+        """Open one new connection, adding it to *failures* if it does not work."""
+        result = await self.connector.connect(host, self.endpoints_for(host), ssl_ctx, timeout)
+        if result.writer is None:
+            failures.append(result)
+        else:
+            self._note_connected(host, result, failures)
+        return result
+
+    def _note_connected(
+        self, host: str, result: UpstreamConnectResult, failures: Sequence[UpstreamConnectResult]
+    ) -> None:
+        """Remember which address works, and log a connection that needed retries."""
+        if host in self._last_refresh:
+            self._prefer_endpoint(host, result.endpoint)
+        if not failures:
+            return
 
         if isinstance(self.connector, AutoConnector):
             self.connector.note_direct_success(host)
         log_buffer.log(
-            'Proxy', f'Upstream recovered for {host} after endpoint refresh via {retry.endpoint}'
+            'Proxy',
+            f'Upstream recovered for {host} on a new connection via {result.endpoint}; '
+            f'failed before: {_describe_attempts(failures)}',
         )
-        return retry
 
-    async def _refresh_endpoints(self, host: str) -> list[UpstreamEndpoint]:
-        """Resolve fresh endpoints for *host*, at most once per cooldown."""
+    def _prefer_endpoint(self, host: str, address: str) -> None:
+        """Try *address* first from now on, so a dead one does not slow every connection."""
+        endpoints = self._endpoints.get(host)
+        if not endpoints:
+            return
+        self._endpoints[host] = sorted(endpoints, key=lambda endpoint: endpoint.address != address)
+
+    async def _refresh_endpoints(self, host: str) -> None:
+        """Resolve fresh endpoints for *host*, at most once per cooldown.
+
+        Connections that fail together wait for the same refresh. The cooldown
+        starts when it ends, so a slow one is not repeated by those waiting.
+        """
         refresher = self._refresher
         if refresher is None:
-            return []
-        now = time.monotonic()
-        if now - self._last_refresh.get(host, 0.0) < ENDPOINT_REFRESH_COOLDOWN_SECONDS:
-            return []
-        self._last_refresh[host] = now
+            return
+        async with self._refresh_locks[host]:
+            elapsed = time.monotonic() - self._last_refresh.get(host, 0.0)
+            if elapsed < ENDPOINT_REFRESH_COOLDOWN_SECONDS:
+                return
+            await self._resolve_endpoints(host, refresher)
+            self._last_refresh[host] = time.monotonic()
 
+    async def _resolve_endpoints(self, host: str, refresher: EndpointRefresher) -> None:
+        """Put fresh endpoints of *host* ahead of the ones it was set up with.
+
+        The refresh can only ask public DNS while the hosts file is in use, and
+        its answers may not be reachable through a VPN. The original endpoints
+        came from the system resolver, so they are never dropped.
+        """
         try:
             raw = await asyncio.to_thread(refresher, host)
         except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - The refresher is a pluggable callback
             log_buffer.log('Proxy', f'Runtime endpoint refresh failed for {host}: {exc}')
-            return []
+            return
         refreshed = normalize_endpoints({host: raw}).get(host, [])
         if not refreshed:
-            return []
+            return
 
         previous = self._endpoints.get(host, [])
-        self._endpoints[host] = refreshed
+        original = self._resolved_endpoints.get(host, [])
+        self._endpoints[host] = list(dict.fromkeys((*refreshed, *original)))
+
         ips = [endpoint.ip for endpoint in refreshed if endpoint.ip]
         callback = self._on_refreshed
         if callback is not None and ips:
@@ -277,12 +351,11 @@ class UpstreamPool:
                 ),
             )
 
-        old_ips = ', '.join(endpoint.ip or endpoint.host for endpoint in previous)
-        new_ips = ', '.join(endpoint.ip or endpoint.host for endpoint in refreshed)
+        old_ips = ', '.join(endpoint.address for endpoint in previous)
+        new_ips = ', '.join(endpoint.address for endpoint in self._endpoints[host])
         log_buffer.log(
             'Proxy', f'Refreshed upstream endpoints for {host}: {old_ips or "none"} -> {new_ips}'
         )
-        return refreshed
 
     #
     # Diagnostics
@@ -301,14 +374,18 @@ class UpstreamPool:
             f'Upstream direct_ip failed for {host}; using {result.method} via {result.endpoint}',
         )
 
-    def report_failure(self, host: str, error: str) -> None:
-        """Tell the user about the first failed connection only."""
+    def report_failure(self, host: str, result: UpstreamConnectResult) -> None:
+        """Warn the user, once, that the system is blocking Fleasion.
+
+        A timeout, reset or DNS failure says nothing about a firewall, and
+        Roblox retries on its own, so only a denied socket is worth a warning.
+        """
         callback = self._on_failure
-        if self._failure_reported or callback is None:
+        if not result.access_denied or self._failure_reported or callback is None:
             return
         self._failure_reported = True
         run_isolated(
-            lambda: callback(host, error),
+            lambda: callback(host, result.error or 'access denied'),
             lambda exc: best_effort_log(
                 'Proxy', f'Failed to report upstream connection failure: {exc}'
             ),

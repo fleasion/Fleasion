@@ -81,26 +81,30 @@ class UpstreamLink:
             self._proxy.upstreams.note_fallback(self._host_name, result)
             return True
 
-        await self._report_failure(path_for_log, result.error or 'no targets attempted')
+        await self._report_failure(path_for_log, result)
         return False
 
-    async def _report_failure(self, path_for_log: str, failure: str) -> None:
+    async def _report_failure(self, path_for_log: str, result: UpstreamConnectResult) -> None:
         host = self._host_name
         log_buffer.log(
             'Proxy',
-            f'Upstream connect failed for {host}{path_for_log[:180]}; tried {failure}',
+            f'Upstream connect failed for {host}{path_for_log[:180]}; tried '
+            f'{result.error or "no targets attempted"}',
         )
 
         # Explain once per session why assets stopped loading
         if host in {ASSET_DELIVERY_HOST, *CDN_HOSTS} and not self._failure_hint_logged:
             self._failure_hint_logged = True
+            hint = (
+                ' The system denied it, as a firewall, antivirus or VPN filter does.'
+                if result.access_denied
+                else ''
+            )
             log_buffer.log(
                 'Proxy',
-                f'Asset delivery path is blocked: Fleasion cannot open outbound TLS to {host}. '
-                'Hosts/TLS interception may be working locally, but firewall, AV, VPN, or WFP '
-                'filtering may be blocking Fleasion.exe/Python outbound traffic.',
+                f'Some assets may not load: Fleasion could not open outbound TLS to {host}.{hint}',
             )
-            self._proxy.upstreams.report_failure(host, failure)
+            self._proxy.upstreams.report_failure(host, result)
 
         self._client.write(
             proxy_error_response(

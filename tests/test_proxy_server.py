@@ -444,7 +444,7 @@ def test_profile_api_preserves_unmodified_browser_wire(
     assert proxy.preserve_unmodified_wire('assetdelivery.roblox.com') is False
 
 
-def test_upstream_failure_notification_is_emitted_only_once(
+def test_only_the_first_denied_connection_is_reported(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     class FakeSSLContext:
@@ -475,8 +475,17 @@ def test_upstream_failure_notification_is_emitted_only_once(
         on_upstream_connect_failure=_record_failure(notifications),
     )
 
-    proxy.upstreams.report_failure('contentdelivery.roblox.com', 'blocked')
-    proxy.upstreams.report_failure('fts.rbxcdn.com', 'also blocked')
+    def failure(error: str, *, access_denied: bool) -> UpstreamConnectResult:
+        return UpstreamConnectResult(
+            None, None, 'direct_ip', '192.0.2.1', error=error, access_denied=access_denied
+        )
+
+    report = proxy.upstreams.report_failure
+    report('gamejoin.roblox.com', failure('TimeoutError', access_denied=False))
+    assert notifications == []
+
+    report('contentdelivery.roblox.com', failure('blocked', access_denied=True))
+    report('fts.rbxcdn.com', failure('also blocked', access_denied=True))
 
     assert notifications == [('contentdelivery.roblox.com', 'blocked')]
 
@@ -555,7 +564,7 @@ def test_direct_upstream_refresh_retries_a_fresh_endpoint(
     assert result.writer is not None
     assert result.endpoint == refreshed_ip
     endpoints = proxy.upstreams.endpoints_for_hosts([host])[host]
-    assert [endpoint.ip for endpoint in endpoints] == [refreshed_ip]
+    assert [endpoint.ip for endpoint in endpoints] == [refreshed_ip, '93.184.216.34']
     assert bypass_updates == [{host: [refreshed_ip]}]
     assert connector.state_for(host).direct_ip_unhealthy_until == 0.0
 
@@ -625,9 +634,8 @@ def test_explicit_proxy_connect_upgrades_to_tls_and_serves_http(tmp_path: Path) 
             host: str,
             *,
             timeout: float = 10.0,
-            max_targets: int | None = None,
         ) -> UpstreamConnectResult:
-            del host, timeout, max_targets
+            del host, timeout
             reader = asyncio.StreamReader()
             reader.feed_data(
                 b'HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'
@@ -947,10 +955,9 @@ def test_explicit_proxy_rewrites_unbatched_asset_id_upstream(tmp_path: Path) -> 
             host: str,
             *,
             timeout: float = 10.0,
-            max_targets: int | None = None,
         ) -> UpstreamConnectResult:
             assert host == ASSET_DELIVERY_HOST
-            del timeout, max_targets
+            del timeout
             reader = asyncio.StreamReader()
             reader.feed_data(
                 b'HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK'
@@ -1053,10 +1060,9 @@ def test_cdn_head_probe_preserves_pending_local_replacement(tmp_path: Path) -> N
             requested_host: str,
             *,
             timeout: float = 10.0,
-            max_targets: int | None = None,
         ) -> UpstreamConnectResult:
             assert requested_host == host
-            del timeout, max_targets
+            del timeout
             reader = asyncio.StreamReader()
             body = b'' if not upstream_writers else b'ORIGINAL-MESH'
             reader.feed_data(
