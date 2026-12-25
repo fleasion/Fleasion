@@ -93,7 +93,7 @@ def monitor(windows: _Windows, monkeypatch: pytest.MonkeyPatch) -> RobloxExitMon
     )
     settings = SimpleNamespace(proxy_mode=ProxyMode.ENV, proxy_features_enabled=True)
     fake = SimpleNamespace(
-        app_config=SimpleNamespace(settings=settings), env_lifecycle=lifecycle
+        app_config=SimpleNamespace(settings=settings), env_lifecycle=lifecycle, _new_players={}
     )
     fake._proxy_new_windows_players = lambda exe: RobloxExitMonitor._proxy_new_windows_players(
         fake, exe
@@ -186,6 +186,26 @@ def test_turning_env_proxy_on_does_not_restart_a_running_player(
     assert windows.closed == []
 
 
+@pytest.mark.parametrize(('waited', 'closed'), [(1.0, [10]), (30.0, [])])
+def test_player_that_waited_for_another_launch_is_only_relaunched_soon_after(
+    windows: _Windows,
+    monitor: RobloxExitMonitor,
+    monkeypatch: pytest.MonkeyPatch,
+    waited: float,
+    closed: list[int],
+) -> None:
+    now = 100.0
+    monkeypatch.setattr(roblox_monitor.time, 'monotonic', lambda: now)
+    monitor.env_lifecycle.operation_in_progress = True
+    windows.players[10] = 1
+    _tick(monitor)
+    now += waited
+    monitor.env_lifecycle.operation_in_progress = False
+    _tick(monitor)
+    _tick(monitor)
+    assert windows.closed == closed
+
+
 def test_repair_relaunches_the_monitored_player(windows: _Windows) -> None:
     windows.players |= {10: 1, 20: 1}
     desktop._env_proxy_owned_process = (20, str(windows.exe))
@@ -200,8 +220,20 @@ def test_exit_closes_every_player_the_proxy_started(
     _tick(monitor)
     _tick(monitor)
     windows.players[30] = 1
+    desktop.close_other_env_proxy_players()
+    assert list(windows.players) == [1002, 30]
     assert desktop.close_roblox_for_env_lifecycle()
     assert list(windows.players) == [30]
+
+
+def test_closing_the_owned_player_leaves_the_others_open(
+    windows: _Windows, monitor: RobloxExitMonitor
+) -> None:
+    windows.players |= {10: 1, 20: 1}
+    _tick(monitor)
+    _tick(monitor)
+    assert desktop.close_roblox_for_env_lifecycle()
+    assert list(windows.players) == [1001]
 
 
 def test_ownership_moves_to_a_proxied_player_that_is_still_running(

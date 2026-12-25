@@ -91,6 +91,7 @@ if TYPE_CHECKING:
     )
 
 
+_ADDITIONAL_PLAYER_RELAUNCH_SECONDS = 5.0
 _MACOS_PLAIN_LAUNCH_CLASSIFICATION_SECONDS = 2.0
 
 
@@ -119,6 +120,9 @@ class RobloxExitMonitor(QObject):
         adopted_running = bool(env_lifecycle and env_lifecycle.owns_player)
         self.was_running = False
         self._player_was_running = False
+
+        # When each Player that Env Proxy has not dealt with was first seen
+        self._new_players: dict[int, float] = {}
         if adopted_running:
             self.mark_player_running_at_startup()
         self._suppress_next_player_exit_cache_delete = False
@@ -528,19 +532,28 @@ class RobloxExitMonitor(QObject):
 
     def _handle_additional_windows_player(self) -> None:
         """Send a Player that started beside a running one through Env Proxy too."""
-        if (
-            _platform_windows is None
-            or self.env_lifecycle is None
-            or self.env_lifecycle.operation_in_progress
-        ):
+        if _platform_windows is None or self.env_lifecycle is None:
             return
-        new_pids = _platform_windows.new_env_proxy_player_pids()
-        if not new_pids:
+        now = time.monotonic()
+        first_seen = {
+            pid: self._new_players.get(pid, now)
+            for pid in _platform_windows.new_env_proxy_player_pids()
+        }
+        self._new_players = first_seen
+        if not first_seen or self.env_lifecycle.operation_in_progress:
             return
+
+        # Turning Env Proxy on, or finishing another launch, must not restart a
+        # Player that has had time to join a game
         settings = self.app_config.settings
-        if settings.proxy_mode is not ProxyMode.ENV or not settings.proxy_features_enabled:
-            # Turning Env Proxy on later must not restart a Player that is in a game
-            _platform_windows.mark_env_proxy_players_handled(new_pids)
+        proxied = settings.proxy_mode is ProxyMode.ENV and settings.proxy_features_enabled
+        too_late = {
+            pid
+            for pid, seen in first_seen.items()
+            if not proxied or now - seen > _ADDITIONAL_PLAYER_RELAUNCH_SECONDS
+        }
+        _platform_windows.mark_env_proxy_players_handled(too_late)
+        if too_late == first_seen.keys():
             return
         log_buffer.log('Launcher', 'Another Roblox Player started; routing it through Env Proxy')
         run_in_thread(self._proxy_new_windows_players)(get_roblox_player_exe_path())

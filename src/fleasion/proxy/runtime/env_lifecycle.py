@@ -534,6 +534,9 @@ class EnvProxyLifecycleController:
             log_buffer.log('Launcher', 'Timed out waiting for Env Proxy launch work to stop')
             return False
         try:
+            if host_os.IS_WINDOWS:
+                # The proxy is about to stop, and each of these Players needs it
+                platform_windows.close_other_env_proxy_players()
             return self._terminate_owned_player()
         finally:
             self._operation_lock.release()
@@ -545,4 +548,7 @@ class EnvProxyLifecycleController:
         while self._operation_lock.locked() and time.monotonic() < deadline:
             time.sleep(0.05)
         owned_identity = self._owned_identity()
-        return owned_identity is not None and self._get_player_identity() == owned_identity
+        current_identity = self._get_player_identity()
+        return owned_identity is not None and (
+            current_identity == owned_identity or _is_started_windows_player(current_identity)
+        )

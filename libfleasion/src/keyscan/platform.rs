@@ -501,7 +501,9 @@ mod win32 {
         return tcp_rows::<MIB_TCPROW_OWNER_PID>()
             .into_iter()
             .chain(tcp_rows::<MIB_TCP6ROW_OWNER_PID>())
-            .filter(|(_, remote, pid)| remote.is_loopback() && players.contains(pid))
+            .filter(|(_, remote, pid)| {
+                return remote.to_canonical().is_loopback() && players.contains(pid);
+            })
             .map(|(port, _, pid)| (port, pid))
             .collect();
     }

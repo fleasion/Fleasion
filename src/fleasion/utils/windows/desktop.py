@@ -1915,24 +1915,24 @@ def terminate_roblox() -> bool:
 
 
 def close_roblox_for_env_lifecycle() -> bool:
-    """Close every Player Env Proxy started, as each one needs the proxy."""
-
-    owned_pid = (
+    """Close the Env-owned Player."""
+    pid = (
         _env_proxy_owned_process[0]
         if _env_proxy_owned_process is not None
         else _find_pid(ROBLOX_PROCESS)
     )
-    if owned_pid is None:
+    if pid is None or not _close_env_proxy_player(pid):
         return False
-    other_pids = [
-        pid
-        for pid in _env_proxy_started
-        if pid != owned_pid and _pid_is_running(pid, ROBLOX_PROCESS)
-    ]
-    closed = [_close_env_proxy_player(pid) for pid in (owned_pid, *other_pids)]
-    if closed[0]:
-        globals()['_env_proxy_owned_process'] = None
-    return all(closed)
+    globals()['_env_proxy_owned_process'] = None
+    return True
+
+
+def close_other_env_proxy_players() -> None:
+    """Close the Players that Env Proxy started besides the owned one."""
+    owned_pid = _env_proxy_owned_pid_if_running()
+    for pid in list(_env_proxy_started):
+        if pid != owned_pid and _pid_is_running(pid, ROBLOX_PROCESS):
+            _close_env_proxy_player(pid)
 
 
 def _close_env_proxy_player(pid: int) -> bool:

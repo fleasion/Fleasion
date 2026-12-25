@@ -465,3 +465,25 @@ def test_rosemary_adopted_player_with_proxy_variables_is_monitored(
     assert controller.handle_adopted_player_launch(Path('/Roblox/RobloxPlayer'))
     assert controller.owns_player
     assert proxy.ca_guard.monitors == 1
+
+
+@pytest.mark.parametrize('started', [True, False])
+def test_restart_and_exit_follow_another_player_the_proxy_started(
+    monkeypatch: pytest.MonkeyPatch, started: bool
+) -> None:
+    closed_others: list[bool] = []
+    monkeypatch.setattr(host_os, 'IS_WINDOWS', True)
+    monkeypatch.setattr(
+        env_lifecycle_module,
+        'platform_windows',
+        SimpleNamespace(
+            is_env_proxy_started_player=lambda _pid: started,
+            close_other_env_proxy_players=lambda: closed_others.append(True),
+        ),
+    )
+    controller, _proxy, _calls, running, identity = _controller([], adopted=True)
+    identity['value'] = (200, 'player')
+    assert controller.preserve_owned_player_for_restart() is started
+    assert controller.close_owned_player_for_exit()
+    assert closed_others == [True]
+    assert running['value'] is not started
