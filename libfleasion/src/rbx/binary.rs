@@ -823,7 +823,7 @@ fn read_values(
 }
 
 fn read_contents(reader: &mut Reader<'_>, count: usize) -> Result<Vec<Variant>, RbxError> {
-    let source_types = reader.interleaved_u32(count)?;
+    let source_types = reader.interleaved_i32(count)?;
     let uri_count = reader.count(4)?;
     let uris: Vec<String> = (0..uri_count)
         .map(|_| reader.string())
@@ -845,7 +845,7 @@ fn read_contents(reader: &mut Reader<'_>, count: usize) -> Result<Vec<Variant>, 
                     Some(referent) => Content::Object(Some(referent)),
                     None => Content::ExternalObject(externals.next()),
                 },
-                other => Content::Other(other),
+                other => Content::Other(other.cast_unsigned()),
             })
         })
         .collect());
@@ -1405,10 +1405,10 @@ fn write_contents(
                 externals.push(referent.unwrap_or(-1));
                 2
             }
-            Content::Other(source_type) => *source_type,
+            Content::Other(source_type) => source_type.cast_signed(),
         });
     }
-    writer.interleaved_u32(source_types.into_iter());
+    writer.interleaved_i32(source_types.into_iter());
     writer.length(uris.len());
     for uri in uris {
         writer.binary_string(uri.as_bytes());
@@ -1421,7 +1421,8 @@ fn write_contents(
 
 #[cfg(test)]
 mod tests {
-    use super::{Reader, Variant, read_values};
+    use super::{Reader, Variant, Writer, read_values, write_contents};
+    use crate::rbx::Content;
 
     /// Every axis-aligned orientation ID decodes to Roblox's rotation matrix
     #[test]
@@ -1467,5 +1468,41 @@ mod tests {
             assert_eq!(rows, expected, "orientation {id:#x}");
             assert_eq!(reader.offset, 13);
         }
+    }
+
+    /// Roblox stores source types as zigzag integers, so a URI is 2 and an object 4
+    #[test]
+    fn content_source_types_are_zigzag() {
+        let uri = "rbxassetid://105896636425950";
+        let payload = [
+            // Nothing, a URI, an object, an external object, and a type this does not know
+            [[0; 5], [0; 5], [0; 5], [0, 2, 4, 4, 6]].concat(),
+            vec![1, 0, 0, 0, 28, 0, 0, 0],
+            uri.as_bytes().to_vec(),
+            // Referent 3 in the document, then referent 7 outside it
+            vec![1, 0, 0, 0, 0, 0, 0, 6],
+            vec![1, 0, 0, 0, 0, 0, 0, 14],
+        ]
+        .concat();
+        let expected = [
+            Content::None,
+            Content::Uri(uri.to_owned()),
+            Content::Object(Some(3)),
+            Content::ExternalObject(Some(7)),
+            Content::Other(3),
+        ]
+        .map(Variant::Content);
+
+        let mut reader = Reader::new(&payload);
+        let values = read_values(&mut reader, 0x22, expected.len(), &[])
+            .expect("read")
+            .expect("known");
+        assert_eq!(values, expected);
+        assert_eq!(reader.offset, payload.len());
+
+        let mut writer = Writer::default();
+        let borrowed: Vec<&Variant> = values.iter().collect();
+        write_contents(&mut writer, &borrowed, &|referent| referent);
+        assert_eq!(writer.data, payload);
     }
 }
