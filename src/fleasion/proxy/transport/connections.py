@@ -29,7 +29,6 @@ _FIRST_MESSAGE_TIMEOUT = 15.0
 # After a CONNECT, a ClientHello must follow promptly. Startup probes close
 # without one, which is not a key-recovery failure
 _CLIENT_HELLO_TIMEOUT = 10.0
-_UPSTREAM_TCP_TIMEOUT = 10.0
 _TLS_HANDSHAKE = 22
 
 _ESTABLISHED = b'HTTP/1.1 200 Connection Established\r\nProxy-Agent: Fleasion\r\n\r\n'
@@ -259,15 +258,17 @@ class ConnectionHandler:
 
         # The client's own TLS is relayed, so the upstream is plain TCP
         upstreams = self._proxy.upstreams
-        result = await upstreams.connector.connect(
-            host, upstreams.endpoints_for(host), None, _UPSTREAM_TCP_TIMEOUT
-        )
+        result = await upstreams.connect(host, tls=False)
         if result.reader is None or result.writer is None:
             if explicit:
                 writer.write(_BAD_GATEWAY)
                 await writer.drain()
             writer.close()
-            upstreams.report_failure(host, result.error or 'TCP tunnel failed')
+            log_buffer.log(
+                'Proxy',
+                f'Upstream connect failed for {host}; tried {result.error or "no targets"}',
+            )
+            upstreams.report_failure(host, result)
             return
 
         if explicit:

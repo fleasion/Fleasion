@@ -444,7 +444,7 @@ def test_profile_api_preserves_unmodified_browser_wire(
     assert proxy.preserve_unmodified_wire('assetdelivery.roblox.com') is False
 
 
-def test_upstream_failure_notification_is_emitted_only_once(
+def test_only_the_first_denied_connection_is_reported(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     class FakeSSLContext:
@@ -475,8 +475,17 @@ def test_upstream_failure_notification_is_emitted_only_once(
         on_upstream_connect_failure=_record_failure(notifications),
     )
 
-    proxy.upstreams.report_failure('contentdelivery.roblox.com', 'blocked')
-    proxy.upstreams.report_failure('fts.rbxcdn.com', 'also blocked')
+    def failure(error: str, *, access_denied: bool) -> UpstreamConnectResult:
+        return UpstreamConnectResult(
+            None, None, 'direct_ip', '192.0.2.1', error=error, access_denied=access_denied
+        )
+
+    report = proxy.upstreams.report_failure
+    report('gamejoin.roblox.com', failure('TimeoutError', access_denied=False))
+    assert notifications == []
+
+    report('contentdelivery.roblox.com', failure('blocked', access_denied=True))
+    report('fts.rbxcdn.com', failure('also blocked', access_denied=True))
 
     assert notifications == [('contentdelivery.roblox.com', 'blocked')]
 

@@ -35,6 +35,8 @@ class UpstreamConnectResult:
     endpoint: str
     error: str | None = None
     prior_errors: tuple[str, ...] = ()
+    access_denied: bool = False
+    """Whether the system refused to open the socket, as Windows Firewall does."""
 
 
 @dataclass(frozen=True)
@@ -118,6 +120,7 @@ class DirectIpConnector(BaseUpstreamConnector):
         timeout: float,
     ) -> UpstreamConnectResult:
         failures: list[str] = []
+        access_denied = False
         targets = list(endpoints) or [UpstreamEndpoint(host=host)]
 
         for ep in targets:
@@ -141,6 +144,7 @@ class DirectIpConnector(BaseUpstreamConnector):
                 )
             except OSError as exc:
                 failures.append(f'{target}={_format_exc(exc)}')
+                access_denied = access_denied or isinstance(exc, PermissionError)
 
         return UpstreamConnectResult(
             reader=None,
@@ -148,6 +152,7 @@ class DirectIpConnector(BaseUpstreamConnector):
             method=UpstreamMode.DIRECT_IP.value,
             endpoint=', '.join(ep.ip or ep.host for ep in targets),
             error=', '.join(failures),
+            access_denied=access_denied,
         )
 
 
@@ -288,6 +293,7 @@ class HttpConnectConnector(BaseUpstreamConnector):
                 method=self.method,
                 endpoint=endpoint,
                 error=_format_exc(exc),
+                access_denied=isinstance(exc, PermissionError),
             )
 
 
@@ -437,6 +443,7 @@ class Socks5Connector(BaseUpstreamConnector):
                 method=self.method,
                 endpoint=endpoint,
                 error=_format_exc(exc),
+                access_denied=isinstance(exc, PermissionError),
             )
 
 
@@ -555,6 +562,7 @@ class AutoConnector(BaseUpstreamConnector):
         state = self.state_for(host)
         failures: list[str] = []
         attempted: set[str] = set()
+        access_denied = False
         connectors_by_method = self._connectors_by_method()
 
         preferred = state.preferred_method
@@ -572,6 +580,7 @@ class AutoConnector(BaseUpstreamConnector):
                 state.last_success_method = result.method
                 state.preferred_until = now + self.cooldown_seconds
                 return result
+            access_denied = result.access_denied
 
         direct_unhealthy = state.direct_ip_unhealthy_until > now and self._has_fallback_transport()
         if UpstreamMode.DIRECT_IP.value not in attempted and not direct_unhealthy:
@@ -589,6 +598,7 @@ class AutoConnector(BaseUpstreamConnector):
                 state.preferred_method = None
                 state.preferred_until = 0.0
                 return result
+            access_denied = access_denied or result.access_denied
             state.direct_ip_unhealthy_until = time.monotonic() + self.cooldown_seconds
         elif UpstreamMode.DIRECT_IP.value not in attempted and direct_unhealthy:
             failures.append('direct_ip: skipped during short unhealthy cooldown')
@@ -617,6 +627,7 @@ class AutoConnector(BaseUpstreamConnector):
                 state.preferred_until = time.monotonic() + self.cooldown_seconds
                 state.last_success_method = result.method
                 return result
+            access_denied = access_denied or result.access_denied
 
         return UpstreamConnectResult(
             reader=None,
@@ -624,4 +635,5 @@ class AutoConnector(BaseUpstreamConnector):
             method=UpstreamMode.AUTO.value,
             endpoint=host,
             error=' | '.join(failures) if failures else 'no upstream transport attempted',
+            access_denied=access_denied,
         )
