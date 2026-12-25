@@ -10,6 +10,7 @@ import traceback
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from http import HTTPStatus
 from typing import TYPE_CHECKING, NotRequired, Protocol, TypedDict, cast, override
 from urllib.parse import urlparse
 
@@ -157,6 +158,11 @@ _DEFAULT_THUMB_URL = (
 )
 _SETTINGS_FILE = 'subplace_joiner_settings.json'
 _ARMED_JOIN_SECONDS = 300.0
+_SEARCH_RETRY_SECONDS = 0.5
+_MAX_SEARCH_RETRY_SECONDS = 8.0
+
+# Connecting normally takes milliseconds, so give up early and try again
+_SEARCH_TIMEOUT = (3.0, 10.0)
 _LEGACY_SETTINGS_FILE = 'settings.json'
 _default_thumb_bytes_cache: list[bytes] = []  # single-element list so it's mutable
 
@@ -266,6 +272,14 @@ def _run_contained[T](
     except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception]
         on_error(exc)
         return None
+
+
+def _is_temporary_error(error: Exception) -> bool:
+    """Return whether a request that failed like this may work when sent again."""
+    if isinstance(error, requests.HTTPError) and error.response is not None:
+        status = error.response.status_code
+        return status == HTTPStatus.TOO_MANY_REQUESTS or status >= HTTPStatus.INTERNAL_SERVER_ERROR
+    return isinstance(error, requests.RequestException)
 
 
 # Main-thread invoker
@@ -1529,7 +1543,7 @@ class SubplaceJoinerTab(QWidget):
 
         u = self._get(
             f'https://apis.roblox.com/universes/v1/places/{place_id}/universe',
-            timeout=10,
+            timeout=_SEARCH_TIMEOUT,
         )
         u.raise_for_status()
         universe_data = cast('_UniverseInfo', u.json())
@@ -1540,7 +1554,7 @@ class SubplaceJoinerTab(QWidget):
 
         details = self._get(
             f'https://games.roblox.com/v1/games?universeIds={universe_id}',
-            timeout=10,
+            timeout=_SEARCH_TIMEOUT,
         )
         details.raise_for_status()
         details_data = cast('dict[str, object]', details.json())
@@ -1559,7 +1573,7 @@ class SubplaceJoinerTab(QWidget):
             url = f'https://develop.roblox.com/v1/universes/{universe_id}/places?limit=100'
             if cursor:
                 url += f'&cursor={cursor}'
-            r = self._get(url, timeout=10)
+            r = self._get(url, timeout=_SEARCH_TIMEOUT)
             r.raise_for_status()
             page_data = cast('dict[str, object]', r.json())
             batch = cast('list[_RawPlaceRecord]', page_data.get('data', []))
@@ -1608,10 +1622,18 @@ class SubplaceJoinerTab(QWidget):
         ).start()
 
     def _search_worker(self, place_id: str, cancel_event: threading.Event) -> None:
-        _run_contained(
-            lambda: self._run_search(place_id, cancel_event),
-            lambda exc: log_buffer.log('subplace', f'Search failed: {exc}'),
-        )
+        """List a place's game, trying again until it loads or another search replaces it."""
+        delay = _SEARCH_RETRY_SECONDS
+        while not (cancel_event.is_set() or self._qt_destroyed):
+            errors: list[Exception] = []
+            _run_contained(lambda: self._run_search(place_id, cancel_event), errors.append)
+            if not errors:
+                return
+            log_buffer.log('subplace', f'Search failed: {errors[0]}')
+            if not _is_temporary_error(errors[0]):
+                return
+            cancel_event.wait(delay)
+            delay = min(delay * 2, _MAX_SEARCH_RETRY_SECONDS)
 
     def _fetch_thumbnail_entries(self, url: str, attempt: int) -> list[_ThumbnailEntry] | None:
         try:
@@ -1799,7 +1821,9 @@ class SubplaceJoinerTab(QWidget):
             card.setVisible(match)
 
         mode = str(self.sort_combo.currentData() or 'place_id_asc')
-        visible = [c for c in self._cards if c.isVisible()]
+
+        # A card in a hidden tab is never visible, so ask whether it was filtered out
+        visible = [c for c in self._cards if not c.isHidden()]
 
         def _iso_ts(iso: str | None) -> float:
             try:
@@ -1825,7 +1849,7 @@ class SubplaceJoinerTab(QWidget):
                 reverse=mode.endswith('_desc'),
             )
 
-        self._cards = visible + [c for c in self._cards if not c.isVisible()]
+        self._cards = visible + [c for c in self._cards if c.isHidden()]
         self._place_cards(visible)
 
     def _get_cols(self) -> int:
@@ -1854,7 +1878,7 @@ class SubplaceJoinerTab(QWidget):
         cols = self._get_cols()
         if cols == self._last_cols:
             return
-        self._place_cards([c for c in self._cards if c.isVisible()])
+        self._place_cards([c for c in self._cards if not c.isHidden()])
 
     @override
     def resizeEvent(self, event: QResizeEvent) -> None:
@@ -1869,6 +1893,10 @@ class SubplaceJoinerTab(QWidget):
         super().showEvent(event)
         if self._cards:
             self.apply_search_and_sort()
+        elif self.recent_ids and not self.PlaceID_search.text():
+            # Pick up where the last session left off
+            self.PlaceID_search.setText(self.recent_ids[0])
+            self.on_search_clicked()
 
     # Join
 
@@ -2094,7 +2122,7 @@ class SubplaceJoinerTab(QWidget):
     def _get(
         self,
         url: str,
-        timeout: float = 10,
+        timeout: float | tuple[float, float] = 10,
         headers: dict[str, str] | None = None,
         cookies: dict[str, str] | None = None,
     ) -> requests.Response:
