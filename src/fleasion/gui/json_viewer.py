@@ -6,7 +6,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, ClassVar, Protocol, override
 from urllib.parse import urlparse
 
-from PySide6.QtCore import QSignalBlocker, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QItemSelectionModel, Qt, QThread, QTimer, Signal
 from PySide6.QtWidgets import (
     QDialog,
     QHBoxLayout,
@@ -15,8 +15,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QSplitter,
-    QTreeWidget,
-    QTreeWidgetItem,
+    QTreeView,
     QVBoxLayout,
     QWidget,
 )
@@ -25,6 +24,7 @@ lazy from PySide6.QtGui import QCloseEvent
 
 from fleasion.cache.preview.content import PreviewAsset
 from fleasion.cache.preview.texture_pack import FetchedTexture, recent_downloads
+from fleasion.gui.json_tree_model import JsonNode, JsonTreeModel, NodePath
 from fleasion.localization import tr, tr_count
 from fleasion.widgets.preview.panel import PreviewPanel
 from fleasion.widgets.spacing import GAP, PANEL_MARGINS
@@ -39,8 +39,7 @@ if TYPE_CHECKING:
 type ImportValue = int | str
 type ImportIdsCallback = Callable[[list[ImportValue]], object]
 type ImportReplacementCallback = Callable[[ImportValue], object]
-type TreeItemPath = tuple[int, ...]
-type TreeSearchSnapshot = list[tuple[TreeItemPath, str]]
+type TreeSearchSnapshot = list[tuple[NodePath, str]]
 
 
 class _JsonScraper(Protocol):
@@ -59,22 +58,6 @@ class _JsonScraper(Protocol):
     ) -> bytes | None: ...
 
 
-def _tree_child(item: QTreeWidgetItem, index: int) -> QTreeWidgetItem:
-    child = item.child(index)
-    if child is None:
-        msg = f'Missing tree child at index {index}'
-        raise IndexError(msg)
-    return child
-
-
-def _top_level_item(tree: QTreeWidget, index: int) -> QTreeWidgetItem:
-    item = tree.topLevelItem(index)
-    if item is None:
-        msg = f'Missing top-level tree item at index {index}'
-        raise IndexError(msg)
-    return item
-
-
 def _coerce_import_value(value: object) -> ImportValue | None:
     """Return a safe replacer value without truncating JSON metadata floats."""
     if isinstance(value, bool):
@@ -91,7 +74,7 @@ def _coerce_import_value(value: object) -> ImportValue | None:
 class JsonSearchWorker(QThread):
     """Worker thread for searching a plain-data tree snapshot."""
 
-    results_ready = Signal(list)  # List[TreeItemPath]
+    results_ready = Signal(list)  # List[NodePath]
     progress = Signal(int, int)  # Current, total
 
     def __init__(self, snapshot: TreeSearchSnapshot, query: str) -> None:
@@ -108,7 +91,7 @@ class JsonSearchWorker(QThread):
         if not self.query or self._stop_requested:
             return
 
-        matches: list[TreeItemPath] = []
+        matches: list[NodePath] = []
         total_items = len(self.snapshot)
         batch_size = 50
 
@@ -212,23 +195,20 @@ class JsonTreeViewer(QDialog):
             | Qt.WindowType.WindowCloseButtonHint
         )
 
-        self.data = data
+        self.model = JsonTreeModel(data, self)
         self.on_import_ids = on_import_ids
         self.on_import_replacement = on_import_replacement
-        self.node_values: dict[int, JsonValue] = {}
-        self.node_is_leaf: dict[int, bool] = {}
 
         # Search worker
         self._search_worker: JsonSearchWorker | None = None
         self._is_searching = False
-        self._search_matches: list[QTreeWidgetItem] = []
+        self._search_matches: list[JsonNode] = []
         self._current_match_index: int = 0
 
         # The value on show, so selecting it again keeps its preview
         self._previewing_value: ImportValue | None = None
 
         self._setup_ui()
-        self._populate_tree()
 
     def _setup_ui(self) -> None:
         """Setup the UI."""
@@ -290,11 +270,14 @@ class JsonTreeViewer(QDialog):
         self.search_progress_label.hide()
         left_layout.addWidget(self.search_progress_label)
 
-        # Tree widget
-        self.tree = QTreeWidget()
+        # Tree view
+        self.tree = QTreeView()
         self.tree.setHeaderHidden(True)
-        self.tree.setSelectionMode(QTreeWidget.SelectionMode.ExtendedSelection)
-        self.tree.itemSelectionChanged.connect(self._on_selection_change)
+        # Every row is one line of text, so Qt need not measure each of them
+        self.tree.setUniformRowHeights(True)
+        self.tree.setSelectionMode(QTreeView.SelectionMode.ExtendedSelection)
+        self.tree.setModel(self.model)
+        self.tree.selectionModel().selectionChanged.connect(self._on_selection_change)
         left_layout.addWidget(self.tree)
 
         left_widget.setLayout(left_layout)
@@ -343,63 +326,6 @@ class JsonTreeViewer(QDialog):
 
         self.setLayout(layout)
 
-    def _add_node(
-        self, parent_item: QTreeWidget | QTreeWidgetItem, key: str, value: JsonValue
-    ) -> QTreeWidgetItem:
-        """Add a node to the tree."""
-        if isinstance(value, (dict, list)):
-            items = value.items() if isinstance(value, dict) else enumerate(value)
-            fmt = '{...}' if isinstance(value, dict) else '[...]'
-            display = f'{key}: {fmt}' if key else fmt
-            item = QTreeWidgetItem(parent_item, [display])
-            item.setExpanded(False)
-            self.node_is_leaf[id(item)] = False
-            for k, v in items:
-                child_key = f'[{k}]' if isinstance(value, list) else str(k)
-                self._add_node(item, child_key, v)
-        else:
-            val_str = (
-                'null'
-                if value is None
-                else str(value).lower()
-                if isinstance(value, bool)
-                else f'"{value}"'
-                if isinstance(value, str)
-                else str(value)
-            )
-            display = f'{key}: {val_str}' if key else val_str
-            item = QTreeWidgetItem(parent_item, [display])
-            self.node_values[id(item)] = value
-            self.node_is_leaf[id(item)] = True
-        return item
-
-    def _populate_tree(self) -> None:
-        """Populate the tree with data."""
-        with QSignalBlocker(self.tree):
-            self.tree.setUpdatesEnabled(False)
-            try:
-                self.tree.clear()
-                if isinstance(self.data, (dict, list)):
-                    items = (
-                        self.data.items() if isinstance(self.data, dict) else enumerate(self.data)
-                    )
-                    for k, v in items:
-                        child_key = f'[{k}]' if isinstance(self.data, list) else str(k)
-                        self._add_node(self.tree, child_key, v)
-                else:
-                    self._add_node(self.tree, '', self.data)
-            finally:
-                self.tree.setUpdatesEnabled(True)
-
-    def _get_all_leaf_descendants(self, item: QTreeWidgetItem) -> list[QTreeWidgetItem]:
-        """Get all leaf descendants of an item."""
-        if self.node_is_leaf.get(id(item)):
-            return [item]
-        leaves: list[QTreeWidgetItem] = []
-        for i in range(item.childCount()):
-            leaves.extend(self._get_all_leaf_descendants(_tree_child(item, i)))
-        return leaves
-
     @staticmethod
     def _is_link_or_path(value: str) -> bool:
         """Check if a string is a link or file path."""
@@ -415,23 +341,11 @@ class JsonTreeViewer(QDialog):
 
     def _get_selected_values(self) -> list[int | str]:
         """Get numeric values and links/file paths from selected items."""
-        leaves: list[QTreeWidgetItem] = []
-        leaf_ids: set[int] = set()  # Track IDs to avoid duplicates
-
-        for item in self.tree.selectedItems():
-            if self.node_is_leaf.get(id(item)):
-                if id(item) not in leaf_ids:
-                    leaves.append(item)
-                    leaf_ids.add(id(item))
-            else:
-                for descendant in self._get_all_leaf_descendants(item):
-                    if id(descendant) not in leaf_ids:
-                        leaves.append(descendant)
-                        leaf_ids.add(id(descendant))
+        selected = (self.model.node_at(index) for index in self.tree.selectedIndexes())
 
         values: list[int | str] = []
-        for item in leaves:
-            val = self.node_values.get(id(item))
+        for leaf in self.model.leaves(selected):
+            val = leaf.value
             # JSON floats are metadata surprisingly often (animation Length,
             # EndTime, playback rates, and so on).  int(1.25) silently turning
             # into asset ID 1 caused a config selected from a parent node to
@@ -569,30 +483,6 @@ class JsonTreeViewer(QDialog):
         self._search_debounce.stop()
         self._search_debounce.start(400)  # 400ms debounce
 
-    def _tree_search_snapshot(self) -> TreeSearchSnapshot:
-        """Snapshot searchable tree text on the GUI thread for worker use."""
-        snapshot: TreeSearchSnapshot = []
-
-        def walk(item: QTreeWidgetItem, path: TreeItemPath) -> None:
-            snapshot.append((path, item.text(0).lower()))
-            for child_index in range(item.childCount()):
-                walk(_tree_child(item, child_index), (*path, child_index))
-
-        for root_index in range(self.tree.topLevelItemCount()):
-            walk(_top_level_item(self.tree, root_index), (root_index,))
-        return snapshot
-
-    def _tree_item_from_path(self, path: TreeItemPath) -> QTreeWidgetItem | None:
-        """Resolve a worker result path against the current live tree."""
-        if not path or path[0] >= self.tree.topLevelItemCount():
-            return None
-        item = _top_level_item(self.tree, path[0])
-        for child_index in path[1:]:
-            if child_index >= item.childCount():
-                return None
-            item = _tree_child(item, child_index)
-        return item
-
     def _do_search(self) -> None:
         """Execute the actual search after debounce using worker thread."""
         query = self.search_input.text().strip()
@@ -608,9 +498,8 @@ class JsonTreeViewer(QDialog):
 
         self._stop_search_worker()
 
-        # Snapshot live Qt items on the GUI thread; the worker only receives
-        # plain paths/text and never touches QTreeWidgetItem off-thread.
-        snapshot = self._tree_search_snapshot()
+        # The worker only receives plain paths and text, never the model
+        snapshot = self.model.search_snapshot()
 
         # Always use worker thread to prevent UI freezing
         self._is_searching = True
@@ -636,9 +525,9 @@ class JsonTreeViewer(QDialog):
                 )
             )
 
-    def _on_search_complete(self, paths: list[TreeItemPath]) -> None:
-        """Resolve worker result paths back to live tree items on the GUI thread."""
-        matches = [item for path in paths if (item := self._tree_item_from_path(path)) is not None]
+    def _on_search_complete(self, paths: list[NodePath]) -> None:
+        """Resolve worker result paths back to tree nodes on the GUI thread."""
+        matches = [node for path in paths if (node := self.model.node_from_path(path)) is not None]
         # Store matches for cycling
         self._search_matches = matches
         self._current_match_index = 0
@@ -655,18 +544,10 @@ class JsonTreeViewer(QDialog):
             # Clear selection
             self.tree.clearSelection()
 
-            # Expand parents for all matches
             if matches:
-                for item in matches:
-                    # Expand parents
-                    parent = item.parent()
-                    while parent:
-                        parent.setExpanded(True)
-                        parent = parent.parent()
-
+                self._expand_parents(matches)
                 # Select only first match
-                matches[0].setSelected(True)
-                self.tree.scrollToItem(matches[0])
+                self._select_node(matches[0])
 
             # Update labels
             self.search_progress_label.hide()
@@ -708,12 +589,27 @@ class JsonTreeViewer(QDialog):
         self._current_match_index = (self._current_match_index - 1) % len(self._search_matches)
         self._select_current_match()
 
+    def _expand_parents(self, nodes: list[JsonNode]) -> None:
+        """Expand everything above the nodes."""
+        # With a layout pending, Qt only records each expansion instead of moving every row below it
+        self.tree.scheduleDelayedItemsLayout()
+        expanded: set[int] = set()
+        for node in nodes:
+            parent = node.parent
+            while parent is not None and id(parent) not in expanded:
+                expanded.add(id(parent))
+                self.tree.expand(self.model.index_of(parent))
+                parent = parent.parent
+
+    def _select_node(self, node: JsonNode) -> None:
+        """Select only this node and scroll to it."""
+        index = self.model.index_of(node)
+        self.tree.selectionModel().select(index, QItemSelectionModel.SelectionFlag.ClearAndSelect)
+        self.tree.scrollTo(index)
+
     def _select_current_match(self) -> None:
         """Select and scroll to the current match, updating the indicator."""
-        self.tree.clearSelection()
-        current_item = self._search_matches[self._current_match_index]
-        current_item.setSelected(True)
-        self.tree.scrollToItem(current_item)
+        self._select_node(self._search_matches[self._current_match_index])
 
         # Update match indicator with current position
         self.match_label.setText(
