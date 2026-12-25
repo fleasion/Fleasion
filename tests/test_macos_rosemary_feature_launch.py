@@ -305,8 +305,12 @@ def test_subplace_button_preserves_requested_place_uri(
     monkeypatch.setattr(subplace_joiner_tab, '_get_roblosecurity', lambda **_kw: None)
     launched: list[str] = []
     armed: list[tuple[str, str]] = []
+
+    def arm_join(place_id: str, job_id: str) -> None:
+        armed.append((place_id, job_id))
+
     owner = SimpleNamespace(
-        _arm_join=lambda place_id, job_id: armed.append((place_id, job_id)),
+        _arm_join=arm_join,
         _rando_tab=None,
         _launch_roblox_uri=lambda uri: launched.append(uri) or True,
     )

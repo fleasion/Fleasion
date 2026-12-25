@@ -472,12 +472,16 @@ def test_restart_and_exit_follow_another_player_the_proxy_started(
     monkeypatch: pytest.MonkeyPatch, started: bool
 ) -> None:
     closed_others: list[bool] = []
+
+    def is_started(_pid: object) -> bool:
+        return started
+
     monkeypatch.setattr(host_os, 'IS_WINDOWS', True)
     monkeypatch.setattr(
         env_lifecycle_module,
         'platform_windows',
         SimpleNamespace(
-            is_env_proxy_started_player=lambda _pid: started,
+            is_env_proxy_started_player=is_started,
             close_other_env_proxy_players=lambda: closed_others.append(True),
         ),
     )

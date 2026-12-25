@@ -1740,7 +1740,7 @@ def test_windows_desktop_player_launch_uses_env_lifecycle(
             is_gdk_env_proxy_activation_in_progress=lambda: False,
             is_env_proxy_relaunched_player_running=lambda: False,
             new_env_proxy_player_pids=lambda: {101},
-            mark_env_proxy_players_handled=lambda _pids: None,
+            mark_env_proxy_players_handled=_path_callback(lambda _path: None),
             is_roblox_gdk_exe_path=_path_callback(lambda _path: False),
         ),
     )
@@ -1778,13 +1778,19 @@ def test_windows_auto_cache_clear_on_real_player_exit(
     deletions: list[bool] = []
     relaunches: list[int] = []
     handled = {202}
+
+    def new_players() -> set[int]:
+        if scenario == 'gdk' or pid is None:
+            return set()
+        return {pid} - handled
+
     platform = SimpleNamespace(
         is_roblox_gdk_exe_path=_path_callback(lambda _path: scenario == 'gdk'),
         is_roblox_gdk_env_proxy_armed=lambda: True,
         is_gdk_env_proxy_activation_in_progress=lambda: False,
         is_env_proxy_relaunched_player_running=lambda: pid == 202,
-        is_env_proxy_started_player=lambda _pid: False,
-        new_env_proxy_player_pids=lambda: set() if scenario == 'gdk' else {pid} - {None, *handled},
+        is_env_proxy_started_player=_path_callback(lambda _path: False),
+        new_env_proxy_player_pids=new_players,
         mark_env_proxy_players_handled=handled.update,
     )
     monkeypatch.setattr(roblox_monitor_module, 'sys', SimpleNamespace(platform='win32'))

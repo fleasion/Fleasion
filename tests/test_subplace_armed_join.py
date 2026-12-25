@@ -4,8 +4,7 @@ from __future__ import annotations
 
 import json
 import os
-from types import SimpleNamespace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import pytest
 
@@ -19,11 +18,54 @@ from fleasion.proxy.addons import JoinedGames
 from fleasion.proxy.flow import FlowResponse, ProxyFlow
 
 if TYPE_CHECKING:
+    import threading
     from collections.abc import Callable, Iterator
     from pathlib import Path
 
+    from fleasion.gui.subplace_joiner_tab import SubplaceGameCard
+
 PLACE, OTHER = 222, 999
 JOB = '31c26527-4db5-4d36-80c7-b58fa772fc2a'
+
+
+class _ProxyMaster:
+    def __init__(self, joined_games: JoinedGames) -> None:
+        self.joined_games = joined_games
+
+    def roblox_env_proxy_url(self) -> str:
+        raise AssertionError
+
+    def hosts_intercepts_host(self, host: str) -> bool:
+        raise AssertionError(host)
+
+    def hosts_upstream_ip(self, host: str) -> str | None:
+        raise AssertionError(host)
+
+
+class _Tab(SubplaceJoinerTab):
+    """The tab without its network lookups."""
+
+    def _resolve_current_user(self) -> None:
+        pass
+
+    def _search_worker(self, place_id: str, cancel_event: threading.Event) -> None:
+        pass
+
+    def _fetch_place_name(self, place_id: str, callback: Callable[[str], object]) -> None:
+        pass
+
+    def arm(self, place_id: int, job_id: str = '') -> None:
+        self._arm_join(place_id, job_id)
+
+    def list_places(self, *place_ids: int) -> None:
+        self._card_by_place_id = dict.fromkeys(place_ids, cast('SubplaceGameCard', None))
+
+    def listed_places(self) -> list[int]:
+        return list(self._card_by_place_id)
+
+    def shows_notice(self) -> bool:
+        QApplication.processEvents()
+        return not self._join_notice.isHidden()
 
 
 @pytest.fixture
@@ -34,17 +76,12 @@ def games(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> JoinedGames:
 
 
 @pytest.fixture
-def new_tab(
-    games: JoinedGames, monkeypatch: pytest.MonkeyPatch
-) -> Iterator[Callable[[], SubplaceJoinerTab]]:
+def new_tab(games: JoinedGames) -> Iterator[Callable[[], _Tab]]:
     app = QApplication.instance() or QApplication([])
-    monkeypatch.setattr(module, '_wait_for_roblosecurity', lambda *_a, **_k: None)
-    monkeypatch.setattr(SubplaceJoinerTab, '_search_worker', lambda *_a: None)
-    monkeypatch.setattr(SubplaceJoinerTab, '_fetch_place_name', lambda *_a: None)
-    tabs: list[SubplaceJoinerTab] = []
+    tabs: list[_Tab] = []
 
-    def build() -> SubplaceJoinerTab:
-        tabs.append(SubplaceJoinerTab(proxy_master=SimpleNamespace(joined_games=games)))
+    def build() -> _Tab:
+        tabs.append(_Tab(proxy_master=_ProxyMaster(games)))
         return tabs[-1]
 
     yield build
@@ -54,7 +91,7 @@ def new_tab(
 
 
 @pytest.fixture
-def tab(new_tab: Callable[[], SubplaceJoinerTab]) -> SubplaceJoinerTab:
+def tab(new_tab: Callable[[], _Tab]) -> _Tab:
     return new_tab()
 
 
@@ -67,7 +104,7 @@ def _flow(body: object, path: str = '/v1/join-game') -> ProxyFlow:
     )
 
 
-def _answer(tab: SubplaceJoinerTab, flow: ProxyFlow, status: int = 2) -> None:
+def _answer(tab: _Tab, flow: ProxyFlow, status: int = 2) -> None:
     flow.response = FlowResponse(b'HTTP/1.1 200 OK', json.dumps({'status': status}).encode())
     tab.response(flow)
     QApplication.processEvents()
@@ -75,9 +112,9 @@ def _answer(tab: SubplaceJoinerTab, flow: ProxyFlow, status: int = 2) -> None:
 
 @pytest.mark.parametrize('sent', [{}, {'isTeleport': False}])
 def test_armed_join_becomes_a_teleport_to_its_server(
-    tab: SubplaceJoinerTab, sent: dict[str, object]
+    tab: _Tab, sent: dict[str, object]
 ) -> None:
-    tab._arm_join(PLACE, JOB)
+    tab.arm(PLACE, JOB)
     flow = _flow({'placeId': PLACE, **sent})
     tab.request(flow)
     assert json.loads(flow.request.content) == {
@@ -86,8 +123,8 @@ def test_armed_join_becomes_a_teleport_to_its_server(
     assert flow.request.url.endswith('/v1/join-game-instance')
 
 
-def test_join_of_another_place_is_left_alone(tab: SubplaceJoinerTab) -> None:
-    tab._arm_join(PLACE, JOB)
+def test_join_of_another_place_is_left_alone(tab: _Tab) -> None:
+    tab.arm(PLACE, JOB)
     flow = _flow({'placeId': OTHER})
     before = flow.request.content
     tab.request(flow)
@@ -95,16 +132,16 @@ def test_join_of_another_place_is_left_alone(tab: SubplaceJoinerTab) -> None:
     assert flow.request.url.endswith('/v1/join-game')
 
 
-def test_armed_join_expires(tab: SubplaceJoinerTab, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_armed_join_expires(tab: _Tab, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(module, '_ARMED_JOIN_SECONDS', 0.0)
-    tab._arm_join(PLACE, JOB)
+    tab.arm(PLACE, JOB)
     flow = _flow({'placeId': PLACE})
     tab.request(flow)
     assert json.loads(flow.request.content) == {'placeId': PLACE}
 
 
-def test_join_stays_armed_until_roblox_is_ready(tab: SubplaceJoinerTab) -> None:
-    tab._arm_join(PLACE, '')
+def test_join_stays_armed_until_roblox_is_ready(tab: _Tab) -> None:
+    tab.arm(PLACE)
     for status, teleports in ((0, True), (2, True), (2, False)):
         flow = _flow({'placeId': PLACE})
         tab.request(flow)
@@ -112,19 +149,17 @@ def test_join_stays_armed_until_roblox_is_ready(tab: SubplaceJoinerTab) -> None:
         _answer(tab, flow, status)
 
 
-def test_unreadable_join_is_reported_and_stays_armed_for_a_retry(tab: SubplaceJoinerTab) -> None:
+def test_unreadable_join_is_reported_and_stays_armed_for_a_retry(tab: _Tab) -> None:
     tab.join_unreadable()
-    QApplication.processEvents()
-    assert tab._join_notice.isHidden()
-    tab._arm_join(PLACE, JOB)
+    assert not tab.shows_notice()
+    tab.arm(PLACE, JOB)
     tab.join_unreadable()
-    QApplication.processEvents()
-    assert not tab._join_notice.isHidden()
+    assert tab.shows_notice()
     flow = _flow({'placeId': PLACE})
     tab.request(flow)
     assert json.loads(flow.request.content)['gameId'] == JOB
     _answer(tab, flow)
-    assert tab._join_notice.isHidden()
+    assert not tab.shows_notice()
 
 
 def _join(games: JoinedGames, body: object, path: str = '/v1/join-game', **response: object) -> None:
@@ -140,7 +175,7 @@ def _join(games: JoinedGames, body: object, path: str = '/v1/join-game', **respo
     'path', ['/v1/join-game', '/v1/join-private-game', '/v1/join-reserved-game']
 )
 def test_joined_game_is_listed_and_added_to_recents(
-    tab: SubplaceJoinerTab, games: JoinedGames, path: str
+    tab: _Tab, games: JoinedGames, path: str
 ) -> None:
     _join(games, {'placeId': PLACE}, path, status=0)
     assert tab.recent_ids == []
@@ -151,34 +186,34 @@ def test_joined_game_is_listed_and_added_to_recents(
 
 
 def test_following_a_friend_uses_the_place_in_the_response(
-    tab: SubplaceJoinerTab, games: JoinedGames
+    tab: _Tab, games: JoinedGames
 ) -> None:
     _join(games, {'userIdToFollow': 1}, '/v1/join-user', joinScript={'PlaceId': PLACE})
     assert tab.recent_ids == [str(PLACE)]
 
 
 def test_moving_inside_the_listed_game_keeps_the_list_and_recents(
-    tab: SubplaceJoinerTab, games: JoinedGames
+    tab: _Tab, games: JoinedGames
 ) -> None:
     _join(games, {'placeId': PLACE})
-    tab._card_by_place_id = {PLACE: object(), OTHER: object()}
+    tab.list_places(PLACE, OTHER)
     _join(games, {'placeId': OTHER, 'isTeleport': True})
     assert tab.recent_ids == [str(PLACE)]
     assert tab.PlaceID_search.text() == str(PLACE)
     _join(games, {'placeId': OTHER})
     assert tab.recent_ids == [str(OTHER), str(PLACE)]
-    assert len(tab._card_by_place_id) == 2
+    assert tab.listed_places() == [PLACE, OTHER]
 
 
-def test_teleport_to_another_game_is_listed(tab: SubplaceJoinerTab, games: JoinedGames) -> None:
-    tab._card_by_place_id = {PLACE: object()}
+def test_teleport_to_another_game_is_listed(tab: _Tab, games: JoinedGames) -> None:
+    tab.list_places(PLACE)
     _join(games, {'placeId': OTHER, 'isTeleport': True})
     assert tab.recent_ids == [str(OTHER)]
 
 
 @pytest.mark.parametrize('body', [[], {}, {'placeId': 'x'}, {'placeId': None}])
 def test_join_without_a_usable_place_is_ignored(
-    tab: SubplaceJoinerTab, games: JoinedGames, body: object
+    tab: _Tab, games: JoinedGames, body: object
 ) -> None:
     tab.request(_flow(body))
     _join(games, body)
@@ -186,7 +221,7 @@ def test_join_without_a_usable_place_is_ignored(
 
 
 def test_games_joined_with_the_window_closed_are_saved_then_listed(
-    new_tab: Callable[[], SubplaceJoinerTab], games: JoinedGames, tmp_path: Path
+    new_tab: Callable[[], _Tab], games: JoinedGames, tmp_path: Path
 ) -> None:
     settings = tmp_path / 'settings.json'
     settings.write_text(

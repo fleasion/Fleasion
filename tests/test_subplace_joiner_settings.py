@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
 from fleasion.gui import subplace_joiner_tab
+from fleasion.proxy.addons import JoinedGames
 from fleasion.utils.net.verified_direct_https import VerifiedDirectHTTPSAdapter
 from fleasion.config.types import ProxyMode
 
@@ -48,6 +49,7 @@ class _ProxyMasterStub:
         self.intercepted_hosts: set[str] = (
             set() if intercepted_hosts is None else set(intercepted_hosts)
         )
+        self.joined_games = JoinedGames()
 
     @staticmethod
     def roblox_env_proxy_url() -> str:
@@ -61,6 +63,11 @@ class _ProxyMasterStub:
 
 
 class _SettingsOwner(subplace_joiner_tab.SubplaceJoinerTab):
+    armed: tuple[str, str] | None = None
+
+    def _arm_join(self, place_id: int | str, job_id: str) -> None:
+        self.armed = (str(place_id), job_id)
+
     @classmethod
     def uninitialized(cls) -> _SettingsOwner:
         owner = cls.__new__(cls)
@@ -391,6 +398,7 @@ def test_subplace_joiner_uses_selected_rosemary_account_and_specific_job(
     owner._join_place('12345', job_id='00000000-0000-0000-0000-000000000123')
     assert done.wait(2)
     assert requests == ['selected-account-cookie']
+    assert owner.armed == ('12345', '00000000-0000-0000-0000-000000000123')
     assert len(uris) == 1
     from urllib.parse import unquote
     decoded = unquote(uris[0])
@@ -466,3 +474,4 @@ def test_subplace_joiner_default_join_remains_simple_deeplink(
     owner.__dict__['_launch_roblox_uri'] = record_launch
     owner._join_place('54321')
     assert urls == ['roblox://experiences/start?placeId=54321']
+    assert owner.armed == ('54321', '')
