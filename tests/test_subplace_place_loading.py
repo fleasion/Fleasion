@@ -81,7 +81,16 @@ def test_failed_search_is_repeated_until_it_loads() -> None:
     assert len(tab.searches) == 4
 
 
-@pytest.mark.parametrize('error', [_http_error(404), RuntimeError('Invalid Place ID')])
+@pytest.mark.parametrize(
+    'error',
+    [
+        _http_error(404),
+        RuntimeError('Invalid Place ID'),
+        requests.exceptions.SSLError(),
+        requests.exceptions.ProxyError(),
+        requests.exceptions.InvalidURL(),
+    ],
+)
 def test_search_that_cannot_work_is_not_repeated(error: Exception) -> None:
     tab = _Tab([error])
     tab.search(threading.Event())

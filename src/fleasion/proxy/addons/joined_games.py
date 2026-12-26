@@ -46,13 +46,18 @@ def ready_join_response(flow: ProxyFlow) -> dict[str, object] | None:
     return data if data.get('status') == JOIN_READY else None
 
 
+def _join_script(response: dict[str, object]) -> dict[str, object]:
+    return dict(as_json_object(response.get('joinScript')) or {})
+
+
 def _joined_place_id(flow: ProxyFlow, response: dict[str, object]) -> str:
     """Return the place joined, or an empty string when neither side names it.
 
     Following a friend asks for a player, so only the response names the place.
     """
-    script = as_json_object(response.get('joinScript')) or {}
-    place_id = str(join_request_body(flow).get('placeId') or script.get('PlaceId') or '')
+    place_id = str(
+        join_request_body(flow).get('placeId') or _join_script(response).get('PlaceId') or ''
+    )
     return place_id if place_id.isdigit() else ''
 
 
@@ -60,12 +65,16 @@ class JoinedGames:
     """Passes each joined place to the open joiner tab, or saves it while there is none."""
 
     def __init__(self) -> None:
-        self.latest = ''
+        # The last place joined while no tab was open to list it
+        self.unlisted = ''
         self.listener: Callable[[JoinedPlace], bool] | None = None
         self.save: Callable[[str], None] | None = None
 
         # Places being teleported to, noted before another feature marks a join as a teleport
         self._teleports: set[str] = set()
+
+        # The games joined so far, by universe ID
+        self._universes: set[str] = set()
 
     def request(self, flow: ProxyFlow) -> None:
         if not urlparse(flow.request.pretty_url).path.startswith(_JOIN_PATH_PREFIX):
@@ -86,9 +95,18 @@ class JoinedGames:
             return
         joined = JoinedPlace(place_id, teleported=place_id in self._teleports)
         self._teleports.discard(place_id)
-        self.latest = place_id
-        if self.listener is not None and self.listener(joined):
+
+        # A teleport inside a game already joined, such as from its lobby to a match
+        universe_id = str(_join_script(data).get('UniverseId') or '')
+        if joined.teleported and universe_id in self._universes:
             return
+        if universe_id:
+            self._universes.add(universe_id)
+
+        if self.listener is not None and self.listener(joined):
+            self.unlisted = ''
+            return
+        self.unlisted = place_id
 
         # Without the tab's list of places, a teleport cannot be told apart from
         # a move inside the game already saved

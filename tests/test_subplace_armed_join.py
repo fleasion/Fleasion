@@ -205,6 +205,44 @@ def test_moving_inside_the_listed_game_keeps_the_list_and_recents(
     assert tab.listed_places() == [PLACE, OTHER]
 
 
+def test_teleport_inside_a_joined_game_keeps_what_is_being_browsed(
+    tab: _Tab, games: JoinedGames
+) -> None:
+    _join(games, {'placeId': PLACE}, joinScript={'UniverseId': 1})
+    tab.PlaceID_search.setText('5')
+    tab.on_search_clicked()
+    _join(games, {'placeId': 111, 'isTeleport': True}, joinScript={'UniverseId': 1})
+    assert tab.recent_ids == ['5', str(PLACE)]
+    _join(games, {'placeId': OTHER, 'isTeleport': True}, joinScript={'UniverseId': 2})
+    assert tab.recent_ids == [str(OTHER), '5', str(PLACE)]
+
+
+def test_place_joined_from_its_card_is_not_added_to_recents(
+    tab: _Tab, games: JoinedGames
+) -> None:
+    _join(games, {'placeId': PLACE})
+    tab.list_places(PLACE, OTHER)
+    tab.arm(OTHER)
+    _join(games, {'placeId': OTHER})
+    assert tab.recent_ids == [str(PLACE)]
+
+
+def test_reopened_tab_keeps_the_last_search(
+    new_tab: Callable[[], _Tab], games: JoinedGames
+) -> None:
+    tab = new_tab()
+    _join(games, {'placeId': PLACE})
+    tab.PlaceID_search.setText('5')
+    tab.on_search_clicked()
+    assert new_tab().recent_ids == ['5', str(PLACE)]
+
+
+def test_recents_are_limited(tab: _Tab) -> None:
+    for place_id in range(1, 61):
+        tab.add_recent_place_id(str(place_id))
+    assert tab.recent_ids == [str(place_id) for place_id in range(60, 10, -1)]
+
+
 def test_teleport_to_another_game_is_listed(tab: _Tab, games: JoinedGames) -> None:
     tab.list_places(PLACE)
     _join(games, {'placeId': OTHER, 'isTeleport': True})

@@ -160,6 +160,7 @@ _SETTINGS_FILE = 'subplace_joiner_settings.json'
 _ARMED_JOIN_SECONDS = 300.0
 _SEARCH_RETRY_SECONDS = 0.5
 _MAX_SEARCH_RETRY_SECONDS = 8.0
+_MAX_RECENT_PLACES = 50
 
 # Connecting normally takes milliseconds, so give up early and try again
 _SEARCH_TIMEOUT = (3.0, 10.0)
@@ -279,7 +280,20 @@ def _is_temporary_error(error: Exception) -> bool:
     if isinstance(error, requests.HTTPError) and error.response is not None:
         status = error.response.status_code
         return status == HTTPStatus.TOO_MANY_REQUESTS or status >= HTTPStatus.INTERNAL_SERVER_ERROR
-    return isinstance(error, requests.RequestException)
+
+    # A bad certificate or proxy setting fails the same way every time
+    if isinstance(error, requests.exceptions.SSLError | requests.exceptions.ProxyError):
+        return False
+    return isinstance(
+        error,
+        requests.ConnectionError | requests.Timeout | requests.exceptions.ChunkedEncodingError,
+    )
+
+
+def _with_recent_place(recent_ids: list[str], place_id: str) -> list[str]:
+    """Return the recents with a place moved or added to the front."""
+    others = (recent for recent in recent_ids if recent != place_id)
+    return [place_id, *others][:_MAX_RECENT_PLACES]
 
 
 # Main-thread invoker
@@ -1087,8 +1101,7 @@ class SubplaceJoinerTab(QWidget):
             log_buffer.log('subplace', f'Failed to load settings: {exc}')
             return
         _, recent_ids, favorites, custom_names = loaded or (None, [], [], {})
-        recent_ids = [place_id, *(recent for recent in recent_ids if recent != place_id)]
-        cls._write_settings(recent_ids, favorites, custom_names)
+        cls._write_settings(_with_recent_place(recent_ids, place_id), favorites, custom_names)
 
     @staticmethod
     def _write_settings(
@@ -1361,9 +1374,7 @@ class SubplaceJoinerTab(QWidget):
         place_id = (place_id or '').strip()
         if not place_id.isdigit():
             return
-        if place_id in self.recent_ids:
-            self.recent_ids.remove(place_id)
-        self.recent_ids.insert(0, place_id)
+        self.recent_ids = _with_recent_place(self.recent_ids, place_id)
         self._save_settings()
         self._rebuild_recent_buttons()
 
@@ -2224,15 +2235,19 @@ class SubplaceJoinerTab(QWidget):
     # Joined games
 
     def _follow_joined_games(self) -> None:
-        """List the game being played now, and each one joined from here on."""
+        """List the game joined while no tab was open, and each one joined from here on."""
         if self._proxy_master is None:
             return
         joined_games = self._proxy_master.joined_games
         joined_games.listener = self._on_game_joined
-        if joined_games.latest:
-            self._show_joined_place(JoinedPlace(joined_games.latest))
+        if joined_games.unlisted:
+            self._show_joined_place(JoinedPlace(joined_games.unlisted))
+            joined_games.unlisted = ''
 
     def _on_game_joined(self, joined: JoinedPlace) -> bool:
+        # Joined from its card, so its game is already in the recents
+        if self._armed_join_for({'placeId': joined.place_id}) is not None:
+            return True
         return self._on_main(lambda: self._show_joined_place(joined))
 
     def _show_joined_place(self, joined: JoinedPlace) -> None:
