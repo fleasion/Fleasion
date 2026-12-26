@@ -512,6 +512,10 @@ class JsonTreeViewer(QDialog):
 
     def _on_search_complete(self, matches: list[JsonNode]) -> None:
         """Show the worker's matches, selecting the first."""
+        # A stopped worker may have sent its matches already
+        if self.sender() is not self._search_worker:
+            return
+
         # Store matches for cycling
         self._search_matches = matches
         self._current_match_index = 0

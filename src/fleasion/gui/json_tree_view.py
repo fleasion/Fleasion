@@ -33,8 +33,11 @@ class JsonSelectionModel(QItemSelectionModel):
         selection: QItemSelection | QModelIndex | QPersistentModelIndex,
         command: QItemSelectionModel.SelectionFlag,
     ) -> None:
-        if isinstance(selection, QItemSelection) and selection.count() > 1:
+        # Rows selected before their folder must still be deselected along with it
+        deselects = QItemSelectionModel.SelectionFlag.Deselect in command
+        if isinstance(selection, QItemSelection) and selection.count() > 1 and not deselects:
             selection = self._without_nested(selection)
+
         super().select(selection, command)
 
     def covers(self, index: QModelIndex | QPersistentModelIndex) -> bool:

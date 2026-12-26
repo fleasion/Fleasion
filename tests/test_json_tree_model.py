@@ -10,7 +10,9 @@ pytest.importorskip('PySide6')
 
 from PySide6.QtCore import (
     QCoreApplication,
+    QItemSelection,
     QItemSelectionModel,
+    QItemSelectionRange,
     QModelIndex,
     Qt,
 )
@@ -198,3 +200,20 @@ def test_shift_selection_from_inside_a_folder_keeps_its_rows(viewer: _Viewer) ->
         QTest.keyClick(viewer.tree, Qt.Key.Key_Down, Qt.KeyboardModifier.ShiftModifier)
     assert sorted(viewer.selected_text()) == ['Links: {...}', 'Reload: [...]']
     assert viewer.import_ids() == [12, 13, 'https://example.com/red.png']
+
+
+def test_deselecting_a_folder_with_its_rows_clears_rows_selected_first(viewer: _Viewer) -> None:
+    viewer.select(0, 0)
+    viewer.select(0)
+    rows = QItemSelection(viewer.index_at(0), viewer.index_at(0))
+    rows.append(QItemSelectionRange(viewer.index_at(0, 0), viewer.index_at(0, 1)))
+    viewer.tree.selectionModel().select(rows, QItemSelectionModel.SelectionFlag.Deselect)
+    assert viewer.import_ids() == []
+
+
+def test_matches_of_an_abandoned_search_are_ignored(viewer: _Viewer) -> None:
+    viewer.finish_worker('1')
+
+    # Its matches are on their way when the text changes
+    viewer.search_input.setText('absent')
+    assert viewer.match_texts() == []
