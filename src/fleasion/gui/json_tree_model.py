@@ -17,8 +17,6 @@ if TYPE_CHECKING:
 
     from fleasion.utils.formats.json_types import JsonValue
 
-type NodePath = tuple[int, ...]
-
 _LINE_BREAKS: Final = str.maketrans(
     {'\n': '\\n', '\r': '\\r', '\u2028': '\\u2028', '\u2029': '\\u2029'}
 )
@@ -110,25 +108,9 @@ class JsonTreeModel(QAbstractItemModel):
         """Return the index of a node, which is invalid for the document itself."""
         return QModelIndex() if node.parent is None else self.createIndex(node.row, 0, node)
 
-    def node_from_path(self, path: NodePath) -> JsonNode | None:
-        """Follow row numbers down from the document, or return `None` if there is no such row."""
-        node = self._root
-        for row in path:
-            if row >= node.child_count:
-                return None
-            node = node.children[row]
-        return node if path else None
-
-    def search_snapshot(self) -> list[tuple[NodePath, str]]:
-        """Return every row's path and lowercase text as plain data for a worker thread."""
-        snapshot: list[tuple[NodePath, str]] = []
-        pending: list[tuple[NodePath, JsonNode]] = [((), self._root)]
-        while pending:
-            path, node = pending.pop()
-            if path:
-                snapshot.append((path, node.text.lower()))
-            pending.extend(((*path, child.row), child) for child in reversed(node.children))
-        return snapshot
+    def search_snapshot(self) -> list[tuple[JsonNode, str]]:
+        """Return every row with its lowercase text, for a worker thread to search."""
+        return [(node, node.text.lower()) for node in self._root.walk() if node is not self._root]
 
     @staticmethod
     def leaves(nodes: Iterable[JsonNode]) -> list[JsonNode]:

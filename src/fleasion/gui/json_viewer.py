@@ -23,7 +23,7 @@ lazy from PySide6.QtGui import QCloseEvent
 
 from fleasion.cache.preview.content import PreviewAsset
 from fleasion.cache.preview.texture_pack import FetchedTexture, recent_downloads
-from fleasion.gui.json_tree_model import JsonNode, JsonTreeModel, NodePath
+from fleasion.gui.json_tree_model import JsonNode, JsonTreeModel
 from fleasion.gui.json_tree_view import JsonTreeView
 from fleasion.localization import tr, tr_count
 from fleasion.widgets.preview.panel import PreviewPanel
@@ -39,7 +39,7 @@ if TYPE_CHECKING:
 type ImportValue = int | str
 type ImportIdsCallback = Callable[[list[ImportValue]], object]
 type ImportReplacementCallback = Callable[[ImportValue], object]
-type TreeSearchSnapshot = list[tuple[NodePath, str]]
+type TreeSearchSnapshot = list[tuple[JsonNode, str]]
 
 
 class _JsonScraper(Protocol):
@@ -72,9 +72,9 @@ def _coerce_import_value(value: object) -> ImportValue | None:
 
 
 class JsonSearchWorker(QThread):
-    """Worker thread for searching a plain-data tree snapshot."""
+    """Worker thread for searching a snapshot of the tree's rows."""
 
-    results_ready = Signal(list)  # List[NodePath]
+    results_ready = Signal(list)  # List[JsonNode]
     progress = Signal(int, int)  # Current, total
 
     def __init__(self, snapshot: TreeSearchSnapshot, query: str) -> None:
@@ -91,15 +91,15 @@ class JsonSearchWorker(QThread):
         if not self.query or self._stop_requested:
             return
 
-        matches: list[NodePath] = []
+        matches: list[JsonNode] = []
         total_items = len(self.snapshot)
         batch_size = 50
 
-        for processed, (path, text) in enumerate(self.snapshot, start=1):
+        for processed, (node, text) in enumerate(self.snapshot, start=1):
             if self._stop_requested:
                 return
             if self.query in text:
-                matches.append(path)
+                matches.append(node)
             if processed % batch_size == 0:
                 self.progress.emit(processed, total_items)
 
@@ -201,7 +201,6 @@ class JsonTreeViewer(QDialog):
 
         # Search worker
         self._search_worker: JsonSearchWorker | None = None
-        self._is_searching = False
         self._search_matches: list[JsonNode] = []
         self._current_match_index: int = 0
 
@@ -367,7 +366,7 @@ class JsonTreeViewer(QDialog):
         if len(vals) == 1:
             self._preview_value(vals[0])
         else:
-            self._clear_preview()
+            self._stop_preview()
 
     # Preview panel creation
 
@@ -419,10 +418,6 @@ class JsonTreeViewer(QDialog):
         self.preview.title_label.setText(tr('ui.gui.json_viewer.preview_value', value0=display))
         self.preview.load(lambda: PreviewAsset(AssetFetcher.fetch(val), None, asset_id=str(val)))
 
-    # Per-type preview handlers
-
-    # Context menus
-
     # Preview utilities
 
     def _stop_preview(self) -> None:
@@ -431,10 +426,6 @@ class JsonTreeViewer(QDialog):
         self.preview_panel.hide()
         self.stop_preview_btn.hide()
         self._previewing_value = None
-
-    def _clear_preview(self) -> None:
-        """Hide the preview panel and stop all loaders."""
-        self._stop_preview()
 
     def _stop_search_worker(self) -> None:
         worker = self._search_worker
@@ -449,7 +440,7 @@ class JsonTreeViewer(QDialog):
         """Stop the search, the preview and its jobs, before the dialog goes away."""
         self._search_debounce.stop()
         self._stop_search_worker()
-        self._clear_preview()
+        self._stop_preview()
         self.preview.shutdown()
 
     @override
@@ -493,11 +484,10 @@ class JsonTreeViewer(QDialog):
 
         self._stop_search_worker()
 
-        # The worker only receives plain paths and text, never the model
+        # The worker only receives nodes and their text, never the Qt model
         snapshot = self.model.search_snapshot()
 
         # Always use worker thread to prevent UI freezing
-        self._is_searching = True
         self.search_progress_label.setText(tr('ui.gui.json_viewer.searching'))
         self.search_progress_label.show()
 
@@ -520,9 +510,8 @@ class JsonTreeViewer(QDialog):
                 )
             )
 
-    def _on_search_complete(self, paths: list[NodePath]) -> None:
-        """Resolve worker result paths back to tree nodes on the GUI thread."""
-        matches = [node for path in paths if (node := self.model.node_from_path(path)) is not None]
+    def _on_search_complete(self, matches: list[JsonNode]) -> None:
+        """Show the worker's matches, selecting the first."""
         # Store matches for cycling
         self._search_matches = matches
         self._current_match_index = 0
@@ -560,7 +549,6 @@ class JsonTreeViewer(QDialog):
 
     def _on_search_finished(self) -> None:
         """Handle search worker finished."""
-        self._is_searching = False
         worker = self._search_worker
         if worker is not None and not worker.isRunning():
             worker.deleteLater()

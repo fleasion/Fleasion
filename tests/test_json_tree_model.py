@@ -38,11 +38,16 @@ class _Viewer(JsonTreeViewer):
         self.imported: list[int | str] = []
         super().__init__(None, data, 'test', self.imported.extend, self.imported.append)
 
+    def index_at(self, *path: int) -> QModelIndex:
+        index = QModelIndex()
+        for row in path:
+            index = self.model.index(row, 0, index)
+        assert index.isValid()
+        return index
+
     def select(self, *path: int) -> None:
-        node = self.model.node_from_path(path)
-        assert node is not None
         self.tree.selectionModel().select(
-            self.model.index_of(node), QItemSelectionModel.SelectionFlag.Select
+            self.index_at(*path), QItemSelectionModel.SelectionFlag.Select
         )
 
     def import_ids(self) -> list[int | str]:
@@ -103,13 +108,6 @@ def test_document_need_not_be_an_object(data: JsonValue, texts: list[str]) -> No
     assert _texts(model.node_at(QModelIndex())) == texts
 
 
-def test_paths_outside_the_document_are_refused() -> None:
-    model = JsonTreeModel(DOCUMENT)
-    assert model.node_from_path(()) is None
-    assert model.node_from_path((9,)) is None
-    assert model.node_from_path((3, 0)) is None
-
-
 def test_opening_makes_only_the_rows_in_view(monkeypatch: pytest.MonkeyPatch) -> None:
     _application = QApplication.instance() or QApplication([])
     made = 0
@@ -146,8 +144,7 @@ def test_search_opens_parents_and_cycles_through_matches(viewer: _Viewer) -> Non
     assert viewer.search('1') == ['Hit: "11"', '[0]: "12"', '[1]: 13', '[2]: 1.5']
     assert viewer.selected_text() == ['Hit: "11"']
     for path in ((0,), (0, 1)):
-        node = viewer.model.node_from_path(path)
-        assert node is not None and viewer.tree.isExpanded(viewer.model.index_of(node))
+        assert viewer.tree.isExpanded(viewer.index_at(*path))
     viewer.next_match_btn.click()
     assert viewer.selected_text() == ['[0]: "12"']
     viewer.prev_match_btn.click()
@@ -177,15 +174,12 @@ def test_selecting_all_open_rows_keeps_only_the_outermost(viewer: _Viewer) -> No
     # The rows inside a selected folder still draw as selected
     selection = viewer.tree.selectionModel()
     assert isinstance(selection, JsonSelectionModel)
-    hit = viewer.model.node_from_path((0, 0))
-    assert hit is not None and selection.covers(viewer.model.index_of(hit))
+    assert selection.covers(viewer.index_at(0, 0))
 
 
 def test_shift_selection_from_inside_a_folder_keeps_its_rows(viewer: _Viewer) -> None:
     viewer.tree.expandAll()
-    reload = viewer.model.node_from_path((0, 1))
-    assert reload is not None
-    viewer.tree.setCurrentIndex(viewer.model.index_of(reload))
+    viewer.tree.setCurrentIndex(viewer.index_at(0, 1))
 
     # From Reload over its three values, then on to Links
     for _ in range(4):
