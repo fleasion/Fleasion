@@ -225,8 +225,9 @@ class KeyProvider:
         # The client's local port of each connection, which names its player
         self._client_ports: dict[bytes, int] = {}
 
-        # Set when a walk ends, then replaced for the next one
+        # Set when secrets arrive or a walk ends, then replaced for the next time
         self._progress = asyncio.Event()
+        self._loop: asyncio.AbstractEventLoop | None = None
         self._retry: asyncio.TimerHandle | None = None
         self._stop = StopToken()
 
@@ -328,26 +329,44 @@ class KeyProvider:
     def _scan_windows_players(
         self, client_randoms: Sequence[bytes], stop: StopToken, *, resident_only: bool
     ) -> SecretMap:
-        """Scan the player behind each connection, as several may be running."""
+        """Scan the player behind each connection, as several may be running.
+
+        Each player's secrets are handed over before the next one is scanned.
+        """
         found: SecretMap = {}
-        for pid, randoms in self._randoms_by_player(client_randoms).items():
-            if stop.is_set():
-                break
-            found.update(
-                scan_windows(
-                    pid,
-                    client_random=randoms,
-                    stop=stop,
-                    threads=self._threads,
-                    resident_only=resident_only,
-                )
+        remaining = self._randoms_by_player(client_randoms)
+        while remaining and not stop.is_set():
+            pid = next(iter(remaining))
+            randoms = remaining.pop(pid)
+            secrets = scan_windows(
+                pid,
+                client_random=randoms,
+                stop=stop,
+                threads=self._threads,
+                resident_only=resident_only,
             )
+            found.update(secrets)
+            if secrets and remaining and self._loop is not None:
+                self._loop.call_soon_threadsafe(self._keep_early, secrets)
         return found
+
+    def _keep_early(self, secrets: SecretMap) -> None:
+        """Wake the lookups a walk has already answered while it goes on."""
+        if self._stop.is_set():
+            return
+        self._keys.update(secrets)
+        self._wake_lookups()
+
+    def _wake_lookups(self) -> None:
+        """Have every waiting lookup check again for its secret."""
+        self._progress.set()
+        self._progress = asyncio.Event()
 
     def _randoms_by_player(self, client_randoms: Sequence[bytes]) -> dict[int, list[bytes]]:
         """Group client randoms by the PID of the player that sent them.
 
-        One whose player cannot be told apart goes to the largest player.
+        One whose player cannot be told apart goes to the largest player, which
+        comes last as it takes the longest to scan.
         """
         ports = find_windows_player_ports()
         largest = find_windows_player_pid()
@@ -357,6 +376,8 @@ class KeyProvider:
             pid = largest if port is None else ports.get(port, largest)
             if pid is not None:
                 randoms.setdefault(pid, []).append(client_random)
+        if largest in randoms:
+            randoms[largest] = randoms.pop(largest)
         return randoms
 
     def note_client_port(self, client_random: bytes, port: int) -> None:
@@ -488,6 +509,7 @@ class KeyProvider:
 
     async def _walk(self, walk: _Walk) -> None:
         """Walk process memory once for every client random in `walk`."""
+        self._loop = asyncio.get_running_loop()
         started = time.monotonic()
         first = min(self._arrived.get(random, started) for random in walk.client_randoms)
         found: SecretMap = {}
@@ -512,8 +534,7 @@ class KeyProvider:
             if not self._stop.is_set():
                 self._remember(walk, found, ended, failed=failed)
             self._log(walk, found, first, started, ended, failed=failed)
-            self._progress.set()
-            self._progress = asyncio.Event()
+            self._wake_lookups()
             self._dispatch()
 
     def _log(

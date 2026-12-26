@@ -403,7 +403,8 @@ fn find_windows_player_pid(py: Python<'_>) -> Option<u32> {
     py.detach(super::find_windows_player_pid)
 }
 
-/// The PID of the Windows player behind each local TCP port
+/// The PID of the Windows player behind each TCP connection to this
+/// computer, by the connection's local port. Never on other platforms
 #[pyfunction]
 fn find_windows_player_ports(py: Python<'_>) -> HashMap<u16, u32> {
     py.detach(super::find_windows_player_ports)

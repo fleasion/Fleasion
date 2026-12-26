@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+import asyncio
+import threading
+from typing import TYPE_CHECKING, cast
 
 import pytest
 from libfleasion.keyscan import Secrets, StopToken
@@ -49,7 +51,61 @@ def test_each_connection_is_looked_up_in_its_own_player(
     keys.note_client_port(FIRST, 5001)
     keys.note_client_port(SECOND, 5002)
     _read(keys, FIRST, SECOND)
-    assert scans == [(IN_GAME, [FIRST]), (JOINING, [SECOND])]
+    assert scans == [(JOINING, [SECOND]), (IN_GAME, [FIRST])]
+
+
+def test_a_joining_player_does_not_wait_for_the_largest_one(
+    scans: list[tuple[int, list[bytes]]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    answered = threading.Event()
+    secrets = cast('Secrets', {'LABEL': b'secret'})
+
+    def scan(pid: int, *, client_random: Sequence[bytes], **_: object) -> dict[bytes, Secrets]:
+        scans.append((pid, list(client_random)))
+        if pid == JOINING:
+            return {SECOND: secrets}
+        assert answered.wait(5)
+        return {}
+
+    async def look_up() -> bytes:
+        keys = KeyProvider()
+        keys.note_client_port(FIRST, 5001)
+        keys.note_client_port(SECOND, 5002)
+        in_game = asyncio.create_task(keys.get(FIRST, 'LABEL'))
+        try:
+            return await keys.get(SECOND, 'LABEL', wait_seconds=2.0)
+        finally:
+            answered.set()
+            in_game.cancel()
+            await asyncio.gather(in_game, return_exceptions=True)
+
+    monkeypatch.setattr(splice_keys, 'scan_windows', scan)
+    assert asyncio.run(look_up()) == b'secret'
+    assert scans[0] == (JOINING, [SECOND])
+
+
+def test_a_lookup_that_succeeds_is_not_logged_as_stopped(
+    scans: list[tuple[int, list[bytes]]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lines: list[str] = []
+
+    def log(_category: str, message: str) -> None:
+        lines.append(message)
+
+    def scan(pid: int, *, client_random: Sequence[bytes], **_: object) -> dict[bytes, Secrets]:
+        scans.append((pid, list(client_random)))
+        return {FIRST: cast('Secrets', {'LABEL': b'secret'})}
+
+    async def look_up() -> None:
+        keys = KeyProvider()
+        await keys.get(FIRST, 'LABEL', wait_seconds=2.0)
+        while keys.pending_scan_count:
+            await asyncio.sleep(0)
+
+    monkeypatch.setattr(splice_keys, 'scan_windows', scan)
+    monkeypatch.setattr(splice_keys.log_buffer, 'log', log)
+    asyncio.run(look_up())
+    assert [line.endswith('found=1') for line in lines] == [True]
 
 
 def test_an_unknown_connection_falls_back_to_the_largest_player(
