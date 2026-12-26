@@ -231,7 +231,7 @@ wheels = [
 
 [[package]]
 name = "fleasion"
-version = "2.5.0"
+version = "2.5.1"
 source = { editable = "." }
 dependencies = [
     { name = "browser-cookie3", marker = "sys_platform == 'darwin' or sys_platform == 'linux'" },
