@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Protocol, TypedDict
 
 lazy import requests
 
+from fleasion.proxy.gamejoin import JOIN_GAME, JOIN_GAME_INSTANCE, JOIN_RESERVED_GAME
 from fleasion.utils import log_buffer
 from fleasion.utils.formats.json_types import JsonObject, JsonValue, as_json_object
 lazy from fleasion.utils.roblox import auth as roblox_auth
@@ -17,11 +18,7 @@ if TYPE_CHECKING:
     from fleasion.proxy.flow import ProxyFlow
 
 PROFILE_ENDPOINT_FRAGMENT = '/v1/user/profiles/get-profiles'
-GAMEJOIN_ENDPOINT_FRAGMENTS = (
-    '/v1/join-game',
-    '/v1/join-game-instance',
-    '/v1/join-reserved-game',
-)
+GAMEJOIN_ENDPOINT_FRAGMENTS = (JOIN_GAME, JOIN_GAME_INSTANCE, JOIN_RESERVED_GAME)
 EMPTY_NAME_SENTINEL = '\u200b'
 NAME_KEYS = (
     'username',

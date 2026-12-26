@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 from urllib.parse import urlparse
 
+from fleasion.proxy.gamejoin import JOIN_PATH_PREFIX
 from fleasion.utils.formats.json_types import as_json_object, require_object_dict
 
 if TYPE_CHECKING:
@@ -15,7 +16,6 @@ if TYPE_CHECKING:
     from fleasion.proxy.flow import ProxyFlow
 
 JOIN_READY: Final = 2
-_JOIN_PATH_PREFIX: Final = '/v1/join-'
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,7 +37,7 @@ def join_request_body(flow: ProxyFlow) -> dict[str, object]:
 def ready_join_response(flow: ProxyFlow) -> dict[str, object] | None:
     """Return the response to a join that was let in, or None for anything else."""
     path = urlparse(flow.request.pretty_url).path
-    if flow.response is None or not path.startswith(_JOIN_PATH_PREFIX):
+    if flow.response is None or not path.startswith(JOIN_PATH_PREFIX):
         return None
     try:
         data = dict(require_object_dict(flow.response.json()))
@@ -77,7 +77,7 @@ class JoinedGames:
         self._universes: set[str] = set()
 
     def request(self, flow: ProxyFlow) -> None:
-        if not urlparse(flow.request.pretty_url).path.startswith(_JOIN_PATH_PREFIX):
+        if not urlparse(flow.request.pretty_url).path.startswith(JOIN_PATH_PREFIX):
             return
         body = join_request_body(flow)
         place_id = str(body.get('placeId'))

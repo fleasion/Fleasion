@@ -41,6 +41,14 @@ lazy import requests as _requests
 
 from fleasion.gui.page_margins import PageMargins
 from fleasion.localization import tr, tr_count
+from fleasion.proxy.gamejoin import (
+    GAMEJOIN_ORIGIN,
+    JOIN_GAME,
+    JOIN_GAME_INSTANCE,
+    JOIN_PRIVATE_GAME,
+    JOIN_RESERVED_GAME,
+    PUBLIC_JOIN_PATHS,
+)
 from fleasion.utils import desktop as _platform_windows
 from fleasion.utils.formats.json_types import require_object_dict
 from fleasion.utils.linux.client_keys import ROSEMARY_CLIENT_KEYS
@@ -302,7 +310,7 @@ def _preseed_root_join_response(root_place_id: str, cookie: str) -> _requests.Re
         'isImmersiveAdsTeleport': False,
         'gameJoinAttemptId': str(uuid.uuid4()),
     }
-    return sess.post('https://gamejoin.roblox.com/v1/join-game', json=payload, timeout=15)
+    return sess.post(f'{GAMEJOIN_ORIGIN}{JOIN_GAME}', json=payload, timeout=15)
 
 
 def _preseed_root_place_for_subplace(root_place_id: str, cookie: str) -> bool:
@@ -816,14 +824,6 @@ class RandoStuffTab(QWidget):
 
     selected_account_changed = Signal(str)
 
-    _WANTED_ENDPOINTS = (
-        '/v1/join-game',
-        '/v1/join-play-together-game',
-        '/v1/join-game-instance',
-    )
-    _PRIVATE_GAME_ENDPOINT = '/v1/join-private-game'
-    _RESERVED_GAME_ENDPOINT = '/v1/join-reserved-game'
-
     def __init__(
         self,
         parent: QWidget | None = None,
@@ -952,9 +952,9 @@ class RandoStuffTab(QWidget):
         with self._lock:
             teleport_place_id = self._account_manager_teleport_place_id
         if not teleport_place_id or req_path not in {
-            *self._WANTED_ENDPOINTS,
-            self._PRIVATE_GAME_ENDPOINT,
-            self._RESERVED_GAME_ENDPOINT,
+            *PUBLIC_JOIN_PATHS,
+            JOIN_PRIVATE_GAME,
+            JOIN_RESERVED_GAME,
         }:
             return
         try:
@@ -2831,7 +2831,7 @@ class RandoStuffTab(QWidget):
     ) -> None:
         body = account_body if account_body is not None else _json_object(flow.request.content)
         body['gameId'] = pending_job
-        flow.request.url = 'https://gamejoin.roblox.com/v1/join-game-instance'
+        flow.request.url = f'{GAMEJOIN_ORIGIN}{JOIN_GAME_INSTANCE}'
         flow.request.raw_content = json.dumps(body, separators=(',', ':')).encode('utf-8')
         with self._lock:
             self._account_manager_job_id = ''
@@ -2845,7 +2845,7 @@ class RandoStuffTab(QWidget):
             return
 
         account_body, account_body_modified = self._account_request_body(flow)
-        if req_path == '/v1/join-game':
+        if req_path == JOIN_GAME:
             with self._lock:
                 pending_job = self._account_manager_job_id
             if pending_job:
@@ -2915,7 +2915,7 @@ class RandoStuffTab(QWidget):
             'isTeleport': True,
             'isImmersiveAdsTeleport': False,
         }
-        flow.request.url = 'https://gamejoin.roblox.com/v1/join-reserved-game'
+        flow.request.url = f'{GAMEJOIN_ORIGIN}{JOIN_RESERVED_GAME}'
         flow.request.raw_content = json.dumps(new_payload).encode('utf-8')
         if session_id:
             flow.request.headers['Roblox-Session-Id'] = session_id
@@ -2932,21 +2932,21 @@ class RandoStuffTab(QWidget):
             return
 
         req_path = urlparse(url).path
-        if req_path == self._PRIVATE_GAME_ENDPOINT:
+        if req_path == JOIN_PRIVATE_GAME:
             _run_proxy_action(
                 'accounts',
                 'Failed to parse join-private-game body',
                 lambda: self._handle_private_game_request(flow),
             )
             return
-        if req_path == self._RESERVED_GAME_ENDPOINT:
+        if req_path == JOIN_RESERVED_GAME:
             _run_proxy_action(
                 'randostuff',
                 'Failed to parse join-reserved-game body',
                 lambda: self._handle_reserved_game_request(flow),
             )
             return
-        if req_path in self._WANTED_ENDPOINTS:
+        if req_path in PUBLIC_JOIN_PATHS:
             self._handle_wanted_join_request(flow, req_path)
 
     def _capture_account_manager_job(self, flow: ProxyFlow, capture_place_id: str) -> None:
@@ -3003,7 +3003,7 @@ class RandoStuffTab(QWidget):
 
         with self._lock:
             capture_place_id = self._account_manager_capture_place_id
-        if capture_place_id and req_path in {'/v1/join-game', '/v1/join-game-instance'}:
+        if capture_place_id and req_path in {JOIN_GAME, JOIN_GAME_INSTANCE}:
             _run_proxy_action(
                 'accounts',
                 'Failed to capture jobId from response',

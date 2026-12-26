@@ -46,6 +46,12 @@ from fleasion.proxy.addons.joined_games import (
     join_request_body,
     ready_join_response,
 )
+from fleasion.proxy.gamejoin import (
+    GAMEJOIN_ORIGIN,
+    JOIN_GAME,
+    JOIN_GAME_INSTANCE,
+    PUBLIC_JOIN_PATHS,
+)
 from fleasion.utils.desktop import is_roblox_running, launch_as_standard_user
 from fleasion.utils.logging import log_buffer
 from fleasion.utils.paths import CONFIG_DIR
@@ -771,12 +777,6 @@ class _ArmedJoin:
 
 class SubplaceJoinerTab(QWidget):
     """Subplace Joiner tab - search, browse, and join subplaces."""
-
-    _WANTED_ENDPOINTS = (
-        '/v1/join-game',
-        '/v1/join-play-together-game',
-        '/v1/join-game-instance',
-    )
 
     def __init__(
         self,
@@ -2061,7 +2061,7 @@ class SubplaceJoinerTab(QWidget):
             'isImmersiveAdsTeleport': False,
             'gameJoinAttemptId': str(uuid.uuid4()),
         }
-        join_url = 'https://gamejoin.roblox.com/v1/join-game'
+        join_url = f'{GAMEJOIN_ORIGIN}{JOIN_GAME}'
         return sess.post(
             join_url,
             json=payload,
@@ -2087,7 +2087,7 @@ class SubplaceJoinerTab(QWidget):
         sess = requests.Session()
         sess.trust_env = False
         sess.proxies = {}
-        self._mount_hosts_origin(sess, 'https://gamejoin.roblox.com/v1/join-game')
+        self._mount_hosts_origin(sess, f'{GAMEJOIN_ORIGIN}{JOIN_GAME}')
         self._mount_hosts_origin(sess, 'https://auth.roblox.com/v2/logout')
         sess.headers.update(
             {
@@ -2195,7 +2195,7 @@ class SubplaceJoinerTab(QWidget):
     def request(self, flow: ProxyFlow) -> None:
         content_type = flow.request.headers.get('Content-Type', '').lower()
         if (
-            urlparse(flow.request.pretty_url).path not in self._WANTED_ENDPOINTS
+            urlparse(flow.request.pretty_url).path not in PUBLIC_JOIN_PATHS
             or 'application/json' not in content_type
         ):
             return
@@ -2208,7 +2208,7 @@ class SubplaceJoinerTab(QWidget):
             log_buffer.log('subplace', 'Added isTeleport flag')
         if armed.job_id:
             body['gameId'] = armed.job_id
-            flow.request.url = 'https://gamejoin.roblox.com/v1/join-game-instance'
+            flow.request.url = f'{GAMEJOIN_ORIGIN}{JOIN_GAME_INSTANCE}'
             log_buffer.log(
                 'subplace',
                 f'Redirecting to join-game-instance with jobId: {armed.job_id}',
