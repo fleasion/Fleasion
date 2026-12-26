@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 # Signed opt-in runtime updates can override this fallback at startup
 PINNED_UPSTREAM_BASE = 'ceba90a91a010e42c392bf724cbc0b8742a074f9'
 PINNED_SOURCE_COMMIT = PINNED_UPSTREAM_BASE
-# Private release identifier; the human-facing release name is 'fleasion-rosemary'
+# Release tag in the fleasion-rosemary repository
 PINNED_RELEASE_TAG = f'fleasion-rosemary-{PINNED_SOURCE_COMMIT[:12]}'
 # GitHub Actions source candidate run ID; prevents signed-update downgrades
 PINNED_RELEASE_GENERATION = 50922390859
@@ -38,7 +38,7 @@ PINNED_MANIFEST_SHA256: dict[str, str] = {
     'x86_64': '74d76a36948e438ed3cead63d5174ed31b09b49506c74e5026abb0938afd5151',
 }
 
-_REPO_RELEASES = 'https://github.com/fleasion/Fleasion/releases/download'
+_REPO_RELEASES = 'https://github.com/fleasion/fleasion-rosemary/releases/download'
 
 _REQUIRED_FILES = frozenset(
     {

@@ -82,7 +82,7 @@ def test_bundled_rosemary_pin_matches_published_signed_main_pointer(tmp_path: Pa
     assert installer.PINNED_BUILD == signed.pin
     assert installer.installed_binary(config_dir=tmp_path) is None
     assert installer.release_url(installer.PINNED_BUILD, 'arm64').startswith(
-        'https://github.com/fleasion/Fleasion/releases/download/'
+        'https://github.com/fleasion/fleasion-rosemary/releases/download/'
     )
 
 
@@ -185,7 +185,7 @@ def test_streamed_download_reports_real_bytes_without_changing_verification(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, known_length: bool
 ) -> None:
     data = b'Rosemary-test-download-' * 100_000
-    url = 'https://github.com/fleasion/Fleasion/releases/download/test/runtime.tar.gz'
+    url = 'https://github.com/fleasion/fleasion-rosemary/releases/download/test/runtime.tar.gz'
 
     class FakeResponse(io.BytesIO):
         def __init__(self) -> None:
@@ -213,7 +213,7 @@ def test_streamed_download_reports_real_bytes_without_changing_verification(
 def test_streamed_download_cannot_claim_verified_success_on_hash_mismatch(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    url = 'https://github.com/fleasion/Fleasion/releases/download/test/runtime.tar.gz'
+    url = 'https://github.com/fleasion/fleasion-rosemary/releases/download/test/runtime.tar.gz'
 
     class FakeResponse(io.BytesIO):
         headers = {'Content-Length': '10'}

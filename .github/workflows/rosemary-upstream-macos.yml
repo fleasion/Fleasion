@@ -30,6 +30,8 @@ permissions:
 # Fleasion-specific Rosemary code. The output is an unreleased verification
 # artifact until it is tested, published, and pinned in Fleasion.
 env:
+  # Runtime releases live in their own repository, away from Fleasion's
+  ROSEMARY_RELEASES_REPOSITORY: fleasion/fleasion-rosemary
   ROSEMARY_SOURCE_COMMIT: ceba90a91a010e42c392bf724cbc0b8742a074f9
   RUST_TOOLCHAIN: '1.99.0'
 
@@ -341,6 +343,17 @@ jobs:
       actions: read
       contents: write
     steps:
+      - name: Check access to the runtime releases repository
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.ROSEMARY_RELEASES_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "$GH_TOKEN" || { echo 'Missing ROSEMARY_RELEASES_TOKEN repository secret'; exit 1; }
+          gh api "repos/${ROSEMARY_RELEASES_REPOSITORY}" --jq '.permissions.push' | grep -qx true || {
+            echo "ROSEMARY_RELEASES_TOKEN cannot publish to ${ROSEMARY_RELEASES_REPOSITORY}"; exit 1;
+          }
+
       - name: Check out artifact verifier
         uses: actions/checkout@v7
 
@@ -461,17 +474,18 @@ jobs:
           )
           PY
 
-      - name: Publish one immutable commit-specific prerelease
+      - name: Publish one immutable commit-specific release
         shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
+          # The workflow's own token only reaches this repository
+          GH_TOKEN: ${{ secrets.ROSEMARY_RELEASES_TOKEN }}
         run: |
           set -euo pipefail
           tag="fleasion-rosemary-${ROSEMARY_SOURCE_COMMIT:0:12}"
-          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+          if gh release view "$tag" --repo "$ROSEMARY_RELEASES_REPOSITORY" >/dev/null 2>&1; then
             # A pointer publication may be retried without changing an existing release
             mkdir -p published
-            gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir published
+            gh release download "$tag" --repo "$ROSEMARY_RELEASES_REPOSITORY" --dir published
             for artifact in dist/*; do
               test -f "published/$(basename "$artifact")"
               cmp --silent "$artifact" "published/$(basename "$artifact")" || {
@@ -482,11 +496,9 @@ jobs:
             echo "Reusing existing, byte-identical candidate release $tag"
           else
             gh release create "$tag" dist/* \
-              --repo "$GITHUB_REPOSITORY" \
-              --target "$GITHUB_SHA" \
-              --title 'fleasion-rosemary' \
-              --notes "Unmodified upstream Rosemary ${ROSEMARY_SOURCE_COMMIT}, signed for Fleasion-managed macOS process inspection. Original verified artifacts from workflow run ${{ inputs.candidate_run_id }}." \
-              --prerelease
+              --repo "$ROSEMARY_RELEASES_REPOSITORY" \
+              --title "Rosemary ${ROSEMARY_SOURCE_COMMIT:0:12}" \
+              --notes "Unmodified upstream Rosemary ${ROSEMARY_SOURCE_COMMIT}, signed for Fleasion-managed macOS process inspection. Original verified artifacts from Fleasion workflow run ${{ inputs.candidate_run_id }}."
           fi
 
       - name: Publish the authenticated latest-update pointer

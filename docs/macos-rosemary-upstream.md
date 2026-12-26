@@ -101,9 +101,10 @@ binaries. A stalled fetch therefore cannot occupy a runner for hours.
    validated **candidate run ID**. This skips build and reuse jobs, verifies
    the complete candidate run and both architecture artifacts (regardless of
    which original runs they were built in), and publishes their **identical bytes**
-   to a commit-specific prerelease (tag `fleasion-rosemary-<12-char SHA>`,
-   displayed release title `fleasion-rosemary`). Existing releases are never
-   overwritten, and old Fleasion versions keep their original pins.
+   to a commit-specific release (tag `fleasion-rosemary-<12-char SHA>`) in
+   [fleasion/fleasion-rosemary](https://github.com/fleasion/fleasion-rosemary),
+   which keeps them out of Fleasion's own releases. Existing releases are never
+   overwritten or deleted, as old Fleasion versions keep their original pins.
 4. Populate `PINNED_ARCHIVE_SHA256` and `PINNED_MANIFEST_SHA256` in
    `macos/rosemary/installer.py` from the published release's SHA256SUMS.
    Also set `PINNED_RELEASE_GENERATION` to its candidate GitHub Actions run ID,
@@ -111,7 +112,7 @@ binaries. A stalled fetch therefore cannot occupy a runner for hours.
    The source commit and release tag must match the CI build. Publish a
    reviewed Fleasion update that pins those exact release artifacts.
 
-Publishing a new Rosemary prerelease does **not** automatically update installed
+Publishing a new Rosemary release does **not** automatically update installed
 runtimes or change the pinned hashes in already-distributed Fleasion builds.
 Fleasion's separate signed-update pointer and opt-in prompt (below) provide
 runtime-only emergency upgrades once the signed index is published.
@@ -153,6 +154,21 @@ monotonic `generation` is the GitHub Actions **candidate build run ID**.
 - Existing Fleasion app builds can receive a Rosemary-only fix this way,
   without recompiling Fleasion. A newly released *Fleasion app* still has
   its own independently pinned fallback Rosemary build.
+
+### Releases token (one-time administrator operation)
+
+The publish job needs a token for `fleasion/fleasion-rosemary`, since the
+workflow's own token only reaches this repository. Create a fine-grained
+personal access token with `fleasion` as its resource owner, access to only
+that repository and **Contents: Read and write**, then save it as the
+repository secret `ROSEMARY_RELEASES_TOKEN`:
+
+```sh
+gh secret set ROSEMARY_RELEASES_TOKEN --repo fleasion/Fleasion
+```
+
+The publish job stops before doing anything if the token is missing, has
+expired, or belongs to someone who can't write to that repository.
 
 ### Signing key setup (one-time administrator operation)
 
