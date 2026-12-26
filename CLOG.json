@@ -13,10 +13,10 @@
             "replacement": null
         },
         "Phantom Forces": {
-            "Owner": "súki",
+            "Owner": "T4T",
             "id": 292439477,
-            "github": "https://raw.githubusercontent.com/creamnio/Fleasion-Phantom-Forces/refs/heads/main/PhantomForces.json",
-            "replacement": "https://raw.githubusercontent.com/creamnio/Fleasion-Phantom-Forces/refs/heads/main/Replacements.json"
+            "github": "https://raw.githubusercontent.com/qrhrqiohj/PFTEST/refs/heads/main/PhantomForces.json",
+            "replacement": "https://raw.githubusercontent.com/qrhrqiohj/PFTEST/refs/heads/main/PfReplacement.json"
         },
         "AR2": {
             "Owner": "tinyperruzo",
