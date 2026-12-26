@@ -691,7 +691,7 @@ def run_application() -> None:
         arm_windows_gdk_env_proxy_when_ready(proxy_master)
 
     if sys.platform == 'win32' and args.preserve_env_proxy_player:
-        platform_windows.adopt_env_proxy_players(args.env_proxy_player_pid)
+        platform_windows.env_proxy_players.adopt(args.env_proxy_player_pid)
     env_lifecycle = create_env_proxy_lifecycle(
         app_config, proxy_master, adopted_player=args.preserve_env_proxy_player
     )

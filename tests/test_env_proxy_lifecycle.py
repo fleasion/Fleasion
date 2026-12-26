@@ -481,7 +481,7 @@ def test_restart_and_exit_follow_another_player_the_proxy_started(
         env_lifecycle_module,
         'platform_windows',
         SimpleNamespace(
-            is_env_proxy_started_player=is_started,
+            env_proxy_players=SimpleNamespace(was_started=is_started),
             close_other_env_proxy_players=lambda: closed_others.append(True),
         ),
     )

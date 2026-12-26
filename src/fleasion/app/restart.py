@@ -74,7 +74,7 @@ def _preserved_player_args() -> list[str]:
     """Return the arguments that hand the open Players to the next Fleasion."""
     args = [_PRESERVE_PLAYER_ARG]
     if sys.platform == 'win32':
-        pids = platform_windows.env_proxy_started_pids()
+        pids = platform_windows.env_proxy_players.running_started()
         args.extend(f'{_PLAYER_PID_ARG}{pid}' for pid in pids)
     return args
 

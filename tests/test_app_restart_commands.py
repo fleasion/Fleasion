@@ -86,7 +86,9 @@ def test_windows_restart_hands_over_every_player_the_proxy_started(
         return object()
 
     old_args = ['--preserve-env-proxy-player', '--env-proxy-player-pid=7']
-    platform = SimpleNamespace(env_proxy_started_pids=lambda: [1001, 1002])
+    platform = SimpleNamespace(
+        env_proxy_players=SimpleNamespace(running_started=lambda: [1001, 1002])
+    )
     monkeypatch.setattr(restart.sys, 'platform', 'win32')
     monkeypatch.setattr(restart.sys, 'frozen', True, raising=False)
     monkeypatch.setattr(restart.sys, 'argv', ['fleasion', *old_args])

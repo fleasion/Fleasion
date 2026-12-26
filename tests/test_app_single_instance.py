@@ -1739,8 +1739,9 @@ def test_windows_desktop_player_launch_uses_env_lifecycle(
             is_roblox_gdk_env_proxy_armed=lambda: False,
             is_gdk_env_proxy_activation_in_progress=lambda: False,
             is_env_proxy_relaunched_player_running=lambda: False,
-            new_env_proxy_player_pids=lambda: {101},
-            mark_env_proxy_players_handled=_path_callback(lambda _path: None),
+            env_proxy_players=SimpleNamespace(
+                find_new=lambda: {101}, leave=_path_callback(lambda _path: None)
+            ),
             is_roblox_gdk_exe_path=_path_callback(lambda _path: False),
         ),
     )
@@ -1789,9 +1790,11 @@ def test_windows_auto_cache_clear_on_real_player_exit(
         is_roblox_gdk_env_proxy_armed=lambda: True,
         is_gdk_env_proxy_activation_in_progress=lambda: False,
         is_env_proxy_relaunched_player_running=lambda: pid == 202,
-        is_env_proxy_started_player=_path_callback(lambda _path: False),
-        new_env_proxy_player_pids=new_players,
-        mark_env_proxy_players_handled=handled.update,
+        env_proxy_players=SimpleNamespace(
+            was_started=_path_callback(lambda _path: False),
+            find_new=new_players,
+            leave=handled.update,
+        ),
         player_age_seconds=_path_callback(lambda _path: 0.0),
     )
     monkeypatch.setattr(roblox_monitor_module, 'sys', SimpleNamespace(platform='win32'))

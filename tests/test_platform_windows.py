@@ -15,8 +15,12 @@ from typing import TYPE_CHECKING, Never, Protocol, TypedDict, cast
 
 import pytest
 
+from fleasion.utils.windows import env_proxy_players
+
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
+
+    from fleasion.utils.windows.env_proxy_players import EnvProxyPlayers
 
 
 class _ProcessInfo(TypedDict, total=False):
@@ -66,12 +70,16 @@ class _PlatformWindowsAdapter:
         return cast('type[_UnicodeString]', self.raw.__dict__['_UNICODE_STRING'])
 
     @property
+    def _env_proxy_players(self) -> EnvProxyPlayers:
+        return cast('EnvProxyPlayers', self.raw.__dict__['env_proxy_players'])
+
+    @property
     def env_proxy_owned_process(self) -> tuple[int, str] | None:
-        return cast('tuple[int, str] | None', self.raw.__dict__['_env_proxy_owned_process'])
+        return self._env_proxy_players.owned
 
     @env_proxy_owned_process.setter
     def env_proxy_owned_process(self, value: tuple[int, str] | None) -> None:
-        self.raw.__dict__['_env_proxy_owned_process'] = value
+        self._env_proxy_players.owned = value
 
     @property
     def log_buffer(self) -> _LogBuffer:
@@ -376,6 +384,7 @@ def _load_platform_windows(
     monkeypatch.setitem(sys.modules, 'fleasion.utils.paths', paths)
     monkeypatch.setitem(sys.modules, 'fleasion.utils.logging', logging)
     monkeypatch.setitem(sys.modules, 'fleasion.utils.roblox.install_dirs', roblox_dirs)
+    monkeypatch.setitem(sys.modules, 'fleasion.utils.env_proxy_players', env_proxy_players)
     monkeypatch.setitem(sys.modules, 'winreg', winreg)
 
     module_name = 'fleasion.utils.platform_windows_under_test'

@@ -241,9 +241,8 @@ class RobloxExitMonitor(QObject):
         self.was_running = True
         self._player_was_running = True
         if _platform_windows is not None:
-            _platform_windows.mark_env_proxy_players_handled(
-                _platform_windows.new_env_proxy_player_pids()
-            )
+            players = _platform_windows.env_proxy_players
+            players.leave(players.find_new())
 
     def is_player_running(self) -> bool:
         """Return whether Roblox Player is currently running."""
@@ -532,7 +531,8 @@ class RobloxExitMonitor(QObject):
         """Send a Player that started beside a running one through Env Proxy too."""
         if sys.platform != 'win32' or _platform_windows is None or self.env_lifecycle is None:
             return
-        new_pids = _platform_windows.new_env_proxy_player_pids()
+        players = _platform_windows.env_proxy_players
+        new_pids = players.find_new()
         if not new_pids or self.env_lifecycle.operation_in_progress:
             return
 
@@ -546,7 +546,7 @@ class RobloxExitMonitor(QObject):
             if not proxied
             or _platform_windows.player_age_seconds(pid) > _ADDITIONAL_PLAYER_RELAUNCH_SECONDS
         }
-        _platform_windows.mark_env_proxy_players_handled(too_late)
+        players.leave(too_late)
         if too_late == new_pids:
             return
         log_buffer.log('Launcher', 'Another Roblox Player started; routing it through Env Proxy')
@@ -561,13 +561,14 @@ class RobloxExitMonitor(QObject):
             or self.env_lifecycle.operation_in_progress
         ):
             return
-        new_pids = _platform_windows.new_env_proxy_player_pids()
+        players = _platform_windows.env_proxy_players
+        new_pids = players.find_new()
         if not new_pids or self.env_lifecycle.handle_player_launch(exe_path):
             return
 
         # A failure before any Player was tried would stop the others as well
-        if new_pids <= _platform_windows.new_env_proxy_player_pids():
-            _platform_windows.mark_env_proxy_players_handled(new_pids)
+        if new_pids <= players.find_new():
+            players.leave(new_pids)
 
     @run_in_thread
     def relaunch_running_players(self) -> None:
@@ -584,8 +585,8 @@ class RobloxExitMonitor(QObject):
 
         # A status check in between would leave them as they are again
         with self._status_lock:
-            _platform_windows.forget_env_proxy_players()
-            for _ in _platform_windows.new_env_proxy_player_pids():
+            _platform_windows.env_proxy_players.forget_handled()
+            for _ in _platform_windows.env_proxy_players.find_new():
                 self._proxy_new_windows_players(exe_path)
 
     def _sync_linux_auto_hosts_client(self, selected: LinuxClientInstallation) -> bool:

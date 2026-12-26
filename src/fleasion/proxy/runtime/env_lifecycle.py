@@ -77,7 +77,7 @@ def _is_started_windows_player(identity: tuple[object, ...] | None) -> bool:
     return bool(
         host_os.IS_WINDOWS
         and identity
-        and platform_windows.is_env_proxy_started_player(identity[0])
+        and platform_windows.env_proxy_players.was_started(identity[0])
     )
 
 
