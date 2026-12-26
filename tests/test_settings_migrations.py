@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from fleasion.appearance import DEFAULT_ACCENT, DEFAULT_COLOR_MODE
 from fleasion.config import app_config as app_config_module, migrations
 from fleasion.config.migrations import SETTINGS_VERSION, VERSION_KEY
 
@@ -126,4 +127,39 @@ def test_leaked_debug_flags_and_retired_settings_are_dropped() -> None:
         'language': 'fr',
     }
     assert migrations.migrate(settings)
-    assert settings == {VERSION_KEY: SETTINGS_VERSION, 'language': 'fr'}
+    assert settings[VERSION_KEY] == SETTINGS_VERSION
+    assert settings['language'] == 'fr'
+    assert not settings.keys() & {
+        '_runtime_proxy_debug',
+        '_runtime_proxy_debug_mode',
+        'auto_convert_anim_rig',
+    }
+
+
+@pytest.mark.parametrize('version', [None, 4])
+def test_existing_users_move_to_the_default_look_once(
+    settings_file: Path, version: int | None
+) -> None:
+    stored: JsonObject = {
+        'appearance_style': 'Fusion',
+        'color_mode': 'Light',
+        'accent_color': 'Teal',
+    }
+    if version is not None:
+        stored[VERSION_KEY] = version
+    settings_file.write_text(json.dumps(stored), encoding='utf-8')
+
+    config = app_config_module.AppConfig.load()
+    assert config.settings.appearance_style == 'Glass'
+    assert config.settings.color_mode == DEFAULT_COLOR_MODE
+    assert config.settings.accent_color == DEFAULT_ACCENT
+
+    # Going back to the old look afterwards sticks
+    config.settings.appearance_style = 'Fusion'
+    config.settings.color_mode = 'Light'
+    config.settings.accent_color = 'Teal'
+    config.file.flush()
+    settings = app_config_module.AppConfig.load().settings
+    assert settings.appearance_style == 'Fusion'
+    assert settings.color_mode == 'Light'
+    assert settings.accent_color == 'Teal'

@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Final
 
-from fleasion.appearance import accent_name, color_mode
+from fleasion.appearance import DEFAULT_ACCENT, DEFAULT_COLOR_MODE, accent_name, color_mode
 from fleasion.utils import log_buffer
 
 from .values import int_value
@@ -68,11 +68,19 @@ def _v4_drop_runtime_and_retired_keys(settings: JsonObject) -> None:
         settings.pop(key, None)
 
 
+def _v5_switch_to_the_default_look(settings: JsonObject) -> None:
+    """Reset everyone's style, theme and accent to the defaults once, whatever they used."""
+    settings['appearance_style'] = 'Glass'
+    settings['color_mode'] = DEFAULT_COLOR_MODE
+    settings['accent_color'] = DEFAULT_ACCENT
+
+
 MIGRATIONS: Final[tuple[Migration, ...]] = (
     _v1_enable_the_active_config,
     _v2_split_the_combined_theme,
     _v3_rerun_onboarding,
     _v4_drop_runtime_and_retired_keys,
+    _v5_switch_to_the_default_look,
 )
 """Every migration in order; ``MIGRATIONS[n]`` upgrades a file from version ``n``."""
 

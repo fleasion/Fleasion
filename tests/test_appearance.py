@@ -15,7 +15,7 @@ from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication, QComboBox, QMenu
 
 from tests.config_fakes import config_with
-from fleasion.appearance import COLOR_MODES, DEFAULT_COLOR_MODE, STYLES
+from fleasion.appearance import COLOR_MODES, DEFAULT_ACCENT, DEFAULT_COLOR_MODE, STYLES
 from fleasion.appearance.colors import contrast
 from fleasion.appearance.palettes import theme_colors
 from fleasion.app.tray import SystemTray
@@ -66,7 +66,7 @@ def _upgraded(stored: JsonObject) -> Settings:
 
 
 @pytest.mark.parametrize('legacy', ['Glass', 'Dark', 'Light', 'System'])
-def test_migrate_combined_theme_preserves_existing_choices(legacy: str) -> None:
+def test_upgrading_the_combined_theme_resets_the_look(legacy: str) -> None:
     stored: JsonObject = {
         'theme': legacy,
         'glass_accent': 'Violet',
@@ -74,16 +74,16 @@ def test_migrate_combined_theme_preserves_existing_choices(legacy: str) -> None:
         'glass_backdrop': 'wallpaper',
     }
     settings = _upgraded(stored)
-    assert settings.appearance_style == ('Glass' if legacy == 'Glass' else 'Fusion')
-    assert settings.color_mode == ('Dark' if legacy == 'Glass' else legacy)
-    assert settings.accent_color == 'Violet'
+    assert settings.appearance_style == 'Glass'
+    assert settings.color_mode == DEFAULT_COLOR_MODE
+    assert settings.accent_color == DEFAULT_ACCENT
     assert 'glass_opacity' not in stored
     assert 'glass_backdrop' not in stored
     assert 'theme' not in stored
     assert 'glass_accent' not in stored
 
 
-def test_new_preferences_win_over_legacy_values() -> None:
+def test_upgrading_newer_preferences_resets_the_look() -> None:
     settings = _upgraded(
         {
             'theme': 'Glass',
@@ -94,9 +94,9 @@ def test_new_preferences_win_over_legacy_values() -> None:
         }
     )
     assert (settings.appearance_style, settings.color_mode, settings.accent_color) == (
-        'Fusion',
-        'Light',
-        'Teal',
+        'Glass',
+        DEFAULT_COLOR_MODE,
+        DEFAULT_ACCENT,
     )
 
 
