@@ -27,7 +27,7 @@ from fleasion.utils.logging import log_buffer
 from .upstream import UpstreamConnectResult
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
 
     from libfleasion.tls import RecordCipher
 
@@ -188,12 +188,16 @@ class SpliceConnection:
         keys: KeyProvider,
         client_records: Sequence[bytes] = (),
         require_interception: bool = False,
+        client_port: int | None = None,
+        on_unreadable: Callable[[], None] | None = None,
     ) -> None:
         self.client = _Direction('CLIENT', client_reader, upstream_writer)
         self.server = _Direction('SERVER', upstream_reader, client_writer)
         self.keys = keys
         self.client_records = client_records
         self.require_interception = require_interception
+        self.client_port = client_port
+        self.on_unreadable = on_unreadable
         self.client_random = b''
         self.server_random = b''
         self.cipher: int | None = None
@@ -214,6 +218,8 @@ class SpliceConnection:
                 client_hello = ClientHello.parse(message.body)
                 if direction is self.client:
                     self.client_random = client_hello.random
+                    if self.client_port is not None:
+                        self.keys.note_client_port(self.client_random, self.client_port)
             elif message.kind == SERVER_HELLO:
                 server_hello = ServerHello.parse(message.body)
                 if direction is not self.server:
@@ -501,6 +507,8 @@ class SpliceConnection:
             if self._transparent_passthrough:
                 # Incompatible TLS sessions are relayed by the two wire pumps
                 # and must never attempt to decrypt or start an HTTP parser
+                if self.on_unreadable is not None:
+                    self.on_unreadable()
                 if self._passthrough_reason.endswith('_unavailable'):
                     log_buffer.log(
                         'TLS',

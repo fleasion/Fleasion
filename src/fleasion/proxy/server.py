@@ -41,6 +41,7 @@ from .transport.splice_state import SpliceState
 from .transport.tls import CertificateAuthority, LocalTlsContexts
 from .transport.upstream import UpstreamMode, normalize_upstream_mode
 from .transport.upstream_pool import UpstreamPool, UpstreamSettings
+from .types import JoinWatcher
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -374,6 +375,14 @@ class FleasionProxy:
             or self.intercept.all_hosts
             or self.asset_trace.enabled
         )
+
+    def report_unreadable(self, host: str) -> None:
+        """Tell the interceptors that a join went past without being decrypted."""
+        if host != GAMEJOIN_HOST:
+            return
+        for interceptor in list(self.module_interceptors):
+            if isinstance(interceptor, JoinWatcher):
+                interceptor.join_unreadable()
 
     def preserve_unmodified_wire(self, host: str) -> bool:
         """Whether untouched traffic for *host* must keep its exact wire form.

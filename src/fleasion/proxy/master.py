@@ -78,6 +78,7 @@ lazy from libfleasion import keyscan
 from .addons import (
     CacheScraper,
     CustomFFlagModifier,
+    JoinedGames,
     ProfilePictureSpoofer,
     TextureStripper,
     UsernameSpoofer,
@@ -196,7 +197,10 @@ class ProxyMaster:
         self.profile_picture_spoofer = ProfilePictureSpoofer(settings)
         self.custom_fflag_modifier = CustomFFlagModifier(settings, settings_file=settings_file)
 
+        self.joined_games = JoinedGames()
+
         self._module_interceptors: list[_ModuleInterceptor] = [
+            self.joined_games,
             self.username_spoofer,
             self.profile_picture_spoofer,
         ]

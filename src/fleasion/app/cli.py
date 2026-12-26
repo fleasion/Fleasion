@@ -17,6 +17,7 @@ class ApplicationArguments(argparse.Namespace):
     no_dashboard: bool
     kill_others: bool
     preserve_env_proxy_player: bool
+    env_proxy_player_pid: list[int]
     restart_handoff_token: str | None
     restart_handoff_parent_pid: int | None
     proxy_debug: bool
@@ -51,6 +52,13 @@ def parse_application_args(arguments: Sequence[str] | None = None) -> Applicatio
     parser.add_argument(
         '--preserve-env-proxy-player',
         action='store_true',
+        help=argparse.SUPPRESS,
+    )
+    parser.add_argument(
+        '--env-proxy-player-pid',
+        action='append',
+        type=int,
+        default=[],
         help=argparse.SUPPRESS,
     )
     parser.add_argument('--restart-handoff-token', help=argparse.SUPPRESS)

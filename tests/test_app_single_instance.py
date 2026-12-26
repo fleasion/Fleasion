@@ -1712,6 +1712,7 @@ def test_windows_desktop_player_launch_uses_env_lifecycle(
 
     class _Lifecycle:
         owns_player = False
+        operation_in_progress = False
 
         def handle_player_launch(self, exe_path: str | Path) -> bool:
             lifecycle_calls.append(Path(exe_path))
@@ -1738,6 +1739,8 @@ def test_windows_desktop_player_launch_uses_env_lifecycle(
             is_roblox_gdk_env_proxy_armed=lambda: False,
             is_gdk_env_proxy_activation_in_progress=lambda: False,
             is_env_proxy_relaunched_player_running=lambda: False,
+            new_env_proxy_player_pids=lambda: {101},
+            mark_env_proxy_players_handled=_path_callback(lambda _path: None),
             is_roblox_gdk_exe_path=_path_callback(lambda _path: False),
         ),
     )
@@ -1774,11 +1777,22 @@ def test_windows_auto_cache_clear_on_real_player_exit(
     pending: list[Callable[[], object]] = []
     deletions: list[bool] = []
     relaunches: list[int] = []
+    handled = {202}
+
+    def new_players() -> set[int]:
+        if scenario == 'gdk' or pid is None:
+            return set()
+        return {pid} - handled
+
     platform = SimpleNamespace(
         is_roblox_gdk_exe_path=_path_callback(lambda _path: scenario == 'gdk'),
         is_roblox_gdk_env_proxy_armed=lambda: True,
         is_gdk_env_proxy_activation_in_progress=lambda: False,
         is_env_proxy_relaunched_player_running=lambda: pid == 202,
+        is_env_proxy_started_player=_path_callback(lambda _path: False),
+        new_env_proxy_player_pids=new_players,
+        mark_env_proxy_players_handled=handled.update,
+        player_age_seconds=_path_callback(lambda _path: 0.0),
     )
     monkeypatch.setattr(roblox_monitor_module, 'sys', SimpleNamespace(platform='win32'))
     monkeypatch.setattr(host_os, 'IS_WINDOWS', True)
@@ -3154,8 +3168,7 @@ def test_windows_hosts_to_env_live_switch_rearms_gdk_after_proxy_restart(
         restart_for_mode_switch=lambda: events.append('restart_proxy'),
     )
     monitor = SimpleNamespace(
-        env_lifecycle=SimpleNamespace(handle_player_launch=_path_callback(lambda _path: True)),
-        is_player_running=lambda: False,
+        relaunch_running_players=lambda: events.append('relaunch_players'),
     )
     tray = SimpleNamespace(
         proxy_master=proxy_master,
@@ -3197,6 +3210,7 @@ def test_windows_hosts_to_env_live_switch_rearms_gdk_after_proxy_restart(
         'dialog',
         'restart_proxy',
         ('arm_gdk', proxy_master),
+        'relaunch_players',
         'notify',
     ]
 

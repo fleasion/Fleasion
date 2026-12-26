@@ -1,7 +1,7 @@
 //! The Python side of key scanning: conversions, GIL-free scan functions
 //! and the `libfleasion.keyscan` module
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
@@ -403,6 +403,13 @@ fn find_windows_player_pid(py: Python<'_>) -> Option<u32> {
     py.detach(super::find_windows_player_pid)
 }
 
+/// The PID of the Windows player behind each TCP connection to this
+/// computer, by the connection's local port. Never on other platforms
+#[pyfunction]
+fn find_windows_player_ports(py: Python<'_>) -> HashMap<u16, u32> {
+    py.detach(super::find_windows_player_ports)
+}
+
 /// Read-only recovery of TLS secrets from a running Roblox client, for the
 /// splice proxy: finding each client's player process, scanning its memory,
 /// reading key logs and inspecting a managed Rosemary guest through Mach
@@ -413,8 +420,8 @@ pub mod keyscan {
     #[pymodule_export]
     use super::{
         find_android_community_process, find_rosemary_pid, find_sober_pid, find_windows_player_pid,
-        native_nightcap_desktop, read_keylog, rosemary_memory_ready, scan_android, scan_rosemary,
-        scan_sober, scan_windows,
+        find_windows_player_ports, native_nightcap_desktop, read_keylog, rosemary_memory_ready,
+        scan_android, scan_rosemary, scan_sober, scan_windows,
     };
 
     #[pymodule_export]

@@ -889,6 +889,7 @@ ENGLISH: dict[str, str] = {
     'subplace.jobs.sort.players_fewest': 'Players ↑ (fewest first)',
     'subplace.jobs.sort.players_most': 'Players ↓ (most first)',
     'subplace.jobs.too_many_requests': '429 Too Many Requests: Slow down!',
+    'subplace.join_unreadable': "Couldn't redirect that join. Try again.",
     'subplace.none': '(none)',
     'subplace.sort.created_asc': 'Created ↑',
     'subplace.sort.created_desc': 'Created ↓',

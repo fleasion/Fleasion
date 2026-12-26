@@ -6,12 +6,11 @@ import ctypes
 import os
 import sys
 from functools import partial
-from pathlib import Path
 from typing import TYPE_CHECKING, Literal, cast, override
+lazy from pathlib import Path
 
 lazy from fleasion.gui import linux_hotkeys, windows_hotkeys
 lazy from fleasion.utils.integration import autostart, shortcuts as desktop_integration
-lazy from fleasion.utils.linux import desktop as platform_linux
 lazy from fleasion.utils.macos import desktop as platform_macos, proxy_helper as macos_proxy_helper
 lazy from fleasion.utils.windows.toast import show_toast
 
@@ -60,13 +59,13 @@ from fleasion.gui import (
 )
 from fleasion.gui.appearance_controls import choice_label, swatch_icon
 from fleasion.gui.bindings import bind_check, bind_member
+from fleasion.gui.subplace_joiner_tab import SubplaceJoinerTab
 from fleasion.localization import tr
 from fleasion.metadata import APP_METADATA
 from fleasion.utils import (
     CONFIG_DIR,
     LOGS_DIR,
     get_icon_path,
-    get_roblox_player_exe_path,
     log_buffer,
     open_folder,
     run_in_thread,
@@ -288,6 +287,7 @@ class SystemTray:
         self.proxy_master = proxy_master
         self.mod_manager = mod_manager
         self.roblox_monitor = roblox_monitor
+        proxy_master.joined_games.save = SubplaceJoinerTab.save_recent_place_id
 
         self.custom_fflag_hotkeys: CustomFFlagHotkeyController | None = None
         hotkey_controller: CustomFFlagHotkeyController | None = None
@@ -686,19 +686,8 @@ class SystemTray:
                 # Env Proxy binds only a loopback high port. Any protected
                 # macOS cacert.pem fallback is requested only if direct patching fails.
                 self.proxy_master.start()
-                lifecycle = (
-                    self.roblox_monitor.env_lifecycle if self.roblox_monitor is not None else None
-                )
-                if (
-                    lifecycle is not None
-                    and self.roblox_monitor is not None
-                    and self.roblox_monitor.is_player_running()
-                ):
-                    if sys.platform.startswith('linux'):
-                        exe_path = Path(platform_linux.selected_linux_client_app_id())
-                    else:
-                        exe_path = get_roblox_player_exe_path()
-                    run_in_thread(lifecycle.handle_player_launch)(exe_path)
+                if self.roblox_monitor is not None:
+                    self.roblox_monitor.relaunch_running_players()
             elif sys.platform == 'darwin':
                 if macos_proxy_helper.helper_is_ready():
                     self.proxy_master.start()

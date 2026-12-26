@@ -1,0 +1,396 @@
+"""Every Player goes through Env Proxy once, without disturbing the others."""
+
+from __future__ import annotations
+
+import os
+import sys
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, cast
+
+import pytest
+
+if sys.platform != 'win32':
+    pytest.skip('Env Proxy relaunches Players on Windows', allow_module_level=True)
+
+from fleasion.app import roblox_monitor
+from fleasion.app.roblox_monitor import RobloxExitMonitor
+from fleasion.config.settings import Settings
+from fleasion.config.types import ProxyMode
+from fleasion.utils.windows import desktop
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
+
+    from fleasion.config.app_config import AppConfig
+    from fleasion.proxy.runtime.env_lifecycle import EnvProxyLifecycleController
+
+URL = 'http://127.0.0.1:58443'
+
+
+class _Windows:
+    """The Players running on a fake PC, by PID, with the PID that started each."""
+
+    def __init__(self, exe: Path) -> None:
+        self.exe = exe
+        self.players: dict[int, int] = {}
+        self.closed: list[int] = []
+
+        # Players that have been open for a while, by age in seconds
+        self.ages: dict[int, float] = {}
+        self._next_pid = 1000
+
+    def close(self, pid: int, *_args: object, **_kwargs: object) -> bool:
+        self.closed.append(pid)
+        return self.players.pop(pid, None) is not None
+
+    def spawn(self, _args: list[str], **_kwargs: object) -> SimpleNamespace:
+        self._next_pid += 1
+        self.players[self._next_pid] = 1
+        return SimpleNamespace(pid=self._next_pid)
+
+    def processes(self) -> list[dict[str, object]]:
+        return [
+            {
+                'ProcessId': pid,
+                'ExecutablePath': str(self.exe),
+                'CommandLine': f'"{self.exe}" roblox-player:1+launchmode:play+gameinfo:{pid}',
+            }
+            for pid in self.players
+        ]
+
+
+    def pids(self, _name: str) -> list[int]:
+        return list(self.players)
+
+    def first_pid(self, _name: str) -> int | None:
+        return next(iter(self.players), None)
+
+    def is_running(self, pid: int, _name: str) -> bool:
+        return pid in self.players
+
+    def parent(self, pid: int) -> int | None:
+        return self.players.get(pid)
+
+    def age(self, pid: int) -> float:
+        return self.ages.get(pid, 0.0)
+
+    def exe_path(self, _pid: int) -> Path:
+        return self.exe
+
+    def has_exited(self, pid: int, *_args: object) -> bool:
+        return pid not in self.players
+
+
+def _nothing(*_args: object) -> None:
+    return None
+
+
+def _no_environment(_url: str) -> dict[str, str]:
+    return {}
+
+
+@pytest.fixture
+def windows(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Windows:
+    exe = tmp_path / 'RobloxPlayerBeta.exe'
+    exe.touch()
+    pc = _Windows(exe)
+    fakes: dict[str, object] = {
+        '_env_proxy_owned_process': None,
+        '_env_proxy_started': dict[int, str](),
+        '_env_proxy_handled_pids': set[int](),
+        '_find_pids': pc.pids,
+        '_find_pid': pc.first_pid,
+        '_pid_is_running': pc.is_running,
+        '_parent_pid_of_process': pc.parent,
+        '_query_exe_path': pc.exe_path,
+        'player_age_seconds': pc.age,
+        '_query_roblox_player_processes': pc.processes,
+        '_capture_bloxstrap_watcher_handoff': _nothing,
+        '_force_close_process_immediately': pc.close,
+        '_request_process_window_close': pc.close,
+        '_wait_for_pid_exit': pc.has_exited,
+        '_spawn_windows_process': pc.spawn,
+        '_proxy_environment': _no_environment,
+    }
+    for name, fake in fakes.items():
+        monkeypatch.setattr(desktop, name, fake)
+    return pc
+
+
+class _Lifecycle:
+    owns_player = False
+    operation_in_progress = False
+
+    def handle_player_launch(self, _exe_path: Path | None) -> bool:
+        return desktop.relaunch_roblox_with_proxy_env(URL)
+
+
+class _Monitor(RobloxExitMonitor):
+    def __init__(self, settings: Settings) -> None:
+        self.lifecycle = _Lifecycle()
+        super().__init__(
+            cast('AppConfig', SimpleNamespace(settings=settings)),
+            env_lifecycle=cast('EnvProxyLifecycleController', self.lifecycle),
+        )
+
+    def tick(self) -> None:
+        self._handle_additional_windows_player()
+
+
+def _run_now(function: Callable[..., object]) -> Callable[..., object]:
+    return function
+
+
+@pytest.fixture
+def settings() -> Settings:
+    settings = Settings()
+    settings.proxy_mode = ProxyMode.ENV
+    settings.proxy_features_enabled = True
+    return settings
+
+
+@pytest.fixture
+def monitor(
+    windows: _Windows, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> _Monitor:
+    """A monitor whose launch work runs at once instead of in a thread."""
+
+    def player_exe() -> Path:
+        return windows.exe
+
+    monkeypatch.setattr(roblox_monitor, 'run_in_thread', _run_now)
+    monkeypatch.setattr(roblox_monitor, '_platform_windows', desktop)
+    monkeypatch.setattr(roblox_monitor, 'get_roblox_player_exe_path', player_exe)
+    monkeypatch.setattr(roblox_monitor, 'is_roblox_running', lambda: bool(windows.players))
+    return _Monitor(settings)
+
+
+def test_second_player_is_proxied_and_the_first_is_left_alone(
+    windows: _Windows, monitor: _Monitor
+) -> None:
+    windows.players[10] = 1
+    monitor.tick()
+    assert list(windows.players) == [1001]
+    windows.players[20] = 1
+    monitor.tick()
+    monitor.tick()
+    assert windows.closed == [10, 20]
+    assert list(windows.players) == [1001, 1002]
+
+
+def test_two_players_started_together_are_both_proxied(
+    windows: _Windows, monitor: _Monitor
+) -> None:
+    windows.players |= {10: 1, 20: 1}
+    monitor.tick()
+    monitor.tick()
+    monitor.tick()
+    assert windows.closed == [10, 20]
+    assert list(windows.players) == [1001, 1002]
+
+
+def test_player_started_by_a_proxied_one_is_left_alone(
+    windows: _Windows, monitor: _Monitor
+) -> None:
+    windows.players[10] = 1
+    monitor.tick()
+    windows.players.clear()
+    windows.players[30] = 1001
+    monitor.tick()
+    monitor.tick()
+    assert list(windows.players) == [30]
+
+
+def test_failed_relaunch_is_not_repeated(
+    windows: _Windows, monitor: _Monitor, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    attempts: list[int] = []
+
+    def refuse(pid: int, *_args: object, **_kwargs: object) -> bool:
+        attempts.append(pid)
+        return False
+
+    monkeypatch.setattr(desktop, '_force_close_process_immediately', refuse)
+    windows.players[10] = 1
+    monitor.tick()
+    monitor.tick()
+    assert attempts == [10]
+
+
+def test_failed_relaunch_does_not_give_up_on_another_player(
+    windows: _Windows, monitor: _Monitor, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse_first(pid: int, *_args: object, **_kwargs: object) -> bool:
+        return pid != 10 and windows.close(pid)
+
+    monkeypatch.setattr(desktop, '_force_close_process_immediately', refuse_first)
+    windows.players |= {10: 1, 20: 1}
+    for _ in range(3):
+        monitor.tick()
+    assert list(windows.players) == [10, 1001]
+
+
+def test_launch_that_fails_before_any_player_is_not_repeated(
+    windows: _Windows, monitor: _Monitor, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    attempts: list[Path | None] = []
+
+    def not_ready(exe_path: Path | None) -> bool:
+        attempts.append(exe_path)
+        return False
+
+    monkeypatch.setattr(monitor.lifecycle, 'handle_player_launch', not_ready)
+    windows.players |= {10: 1, 20: 1}
+    monitor.tick()
+    monitor.tick()
+    assert len(attempts) == 1
+
+
+def test_player_relaunched_while_the_players_are_listed_is_remembered(
+    windows: _Windows, monitor: _Monitor, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def list_then_relaunch(name: str) -> list[int]:
+        pids = windows.pids(name)
+        monkeypatch.setattr(desktop, '_find_pids', windows.pids)
+        monitor.lifecycle.handle_player_launch(None)
+        return pids
+
+    windows.players[10] = 1
+    monkeypatch.setattr(desktop, '_find_pids', list_then_relaunch)
+    desktop.new_env_proxy_player_pids()
+    assert desktop.is_env_proxy_started_player(1001)
+    assert desktop.new_env_proxy_player_pids() == set()
+
+
+def test_reused_pid_counts_as_a_new_player(
+    windows: _Windows, monitor: _Monitor
+) -> None:
+    windows.players[10] = 1
+    desktop.mark_env_proxy_players_handled({10})
+    monitor.tick()
+    del windows.players[10]
+    monitor.tick()
+    windows.players[10] = 1
+    monitor.tick()
+    assert windows.closed == [10]
+
+
+@pytest.mark.parametrize(
+    ('mode', 'features'), [(ProxyMode.HOSTS, True), (ProxyMode.ENV, False)]
+)
+def test_turning_env_proxy_on_restarts_running_players_only_when_asked(
+    windows: _Windows, monitor: _Monitor, settings: Settings, mode: ProxyMode, features: bool
+) -> None:
+    settings.proxy_mode = mode
+    settings.proxy_features_enabled = features
+    windows.players |= {10: 1, 20: 1}
+    monitor.tick()
+    settings.proxy_mode = ProxyMode.ENV
+    settings.proxy_features_enabled = True
+    monitor.tick()
+    assert windows.closed == []
+
+    # Settings and the tray ask for it, as they tell the user they will
+    monitor.relaunch_running_players().join()
+    monitor.tick()
+    assert windows.closed == [10, 20]
+    assert list(windows.players) == [1001, 1002]
+
+
+def test_starting_fleasion_leaves_a_second_player_in_its_game(
+    windows: _Windows, monitor: _Monitor
+) -> None:
+    windows.players |= {10: 1, 20: 1}
+    windows.ages |= {10: 600.0, 20: 600.0}
+    monitor._proxy_new_windows_players(windows.exe)  # pyright: ignore[reportPrivateUsage]
+    monitor.tick()
+    monitor.tick()
+    assert windows.closed == [10]
+
+
+@pytest.mark.parametrize(('waited', 'closed'), [(1.0, [10]), (30.0, [])])
+def test_player_that_waited_for_another_launch_is_only_relaunched_soon_after(
+    windows: _Windows,
+    monitor: _Monitor,
+    waited: float,
+    closed: list[int],
+) -> None:
+    monitor.lifecycle.operation_in_progress = True
+    windows.players[10] = 1
+    monitor.tick()
+    windows.ages[10] = waited
+    monitor.lifecycle.operation_in_progress = False
+    monitor.tick()
+    monitor.tick()
+    assert windows.closed == closed
+
+
+def test_repair_relaunches_the_monitored_player(
+    windows: _Windows, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    windows.players |= {10: 1, 20: 1}
+    monkeypatch.setattr(desktop, '_env_proxy_owned_process', (20, str(windows.exe)))
+    assert desktop.relaunch_roblox_with_proxy_env(URL, force=True)
+    assert windows.closed == [20]
+
+
+def test_exit_closes_every_player_the_proxy_started(
+    windows: _Windows, monitor: _Monitor
+) -> None:
+    windows.players |= {10: 1, 20: 1}
+    monitor.tick()
+    monitor.tick()
+    windows.players[30] = 1
+    desktop.close_other_env_proxy_players()
+    assert list(windows.players) == [1002, 30]
+    assert desktop.close_roblox_for_env_lifecycle()
+    assert list(windows.players) == [30]
+
+
+def test_next_fleasion_closes_the_players_it_adopted(
+    windows: _Windows, monitor: _Monitor
+) -> None:
+    windows.players |= {10: 1, 20: 1}
+    monitor.tick()
+    monitor.tick()
+    pids = desktop.env_proxy_started_pids()
+    assert pids == [1001, 1002]
+
+    # The next process knows only what its arguments tell it
+    desktop.__dict__['_env_proxy_started'].clear()
+    desktop.__dict__['_env_proxy_handled_pids'].clear()
+    desktop.__dict__['_env_proxy_owned_process'] = None
+    windows.players[30] = 1
+    desktop.adopt_env_proxy_players([*pids, 999])
+    assert desktop.new_env_proxy_player_pids() == {30}
+    desktop.close_other_env_proxy_players()
+    assert desktop.close_roblox_for_env_lifecycle()
+    assert list(windows.players) == [30]
+
+
+def test_age_of_this_process_is_read() -> None:
+    assert 0 <= desktop.player_age_seconds(os.getpid()) < 3600
+
+
+def test_closing_the_owned_player_leaves_the_others_open(
+    windows: _Windows, monitor: _Monitor
+) -> None:
+    windows.players |= {10: 1, 20: 1}
+    monitor.tick()
+    monitor.tick()
+    assert desktop.close_roblox_for_env_lifecycle()
+    assert list(windows.players) == [1001]
+
+
+def test_ownership_moves_to_a_proxied_player_that_is_still_running(
+    windows: _Windows, monitor: _Monitor
+) -> None:
+    windows.players |= {10: 1, 20: 1}
+    monitor.tick()
+    monitor.tick()
+    assert desktop.get_roblox_process_identity() == (1002, str(windows.exe))
+    del windows.players[1002]
+    assert desktop.get_roblox_process_identity() == (1001, str(windows.exe))
+    assert desktop.is_env_proxy_started_player(1001)
+    assert not desktop.is_env_proxy_started_player(1002)

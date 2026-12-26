@@ -41,6 +41,7 @@ __all__ = [
     'find_rosemary_pid',
     'find_sober_pid',
     'find_windows_player_pid',
+    'find_windows_player_ports',
     'native_nightcap_desktop',
     'read_keylog',
     'rosemary_memory_ready',
@@ -354,6 +355,16 @@ def find_windows_player_pid() -> int | None:
     int | None
         The PID of the player process with the largest working set, or
         `None` when none is running or on other platforms.
+    """
+
+def find_windows_player_ports() -> dict[int, int]:
+    """Find the Windows player behind each TCP connection to this computer.
+
+    Returns
+    -------
+    dict[int, int]
+        The PID of each connection's player, by the connection's local port.
+        Empty when no player has one, or on other platforms.
     """
 
 def find_rosemary_pid() -> int | None:

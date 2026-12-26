@@ -889,6 +889,7 @@ TURKISH: dict[str, str] = {
     'subplace.jobs.sort.players_fewest': 'Oyuncular ↑ (önce en az)',
     'subplace.jobs.sort.players_most': 'Oyuncular ↓ (önce en çok)',
     'subplace.jobs.too_many_requests': '429 Too Many Requests: Yavaşlayın!',
+    'subplace.join_unreadable': 'Bu katılım yönlendirilemedi. Tekrar deneyin.',
     'subplace.none': '(yok)',
     'subplace.sort.created_asc': 'Oluşturulma ↑',
     'subplace.sort.created_desc': 'Oluşturulma ↓',

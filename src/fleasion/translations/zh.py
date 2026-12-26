@@ -889,6 +889,7 @@ CHINESE: dict[str, str] = {
     'subplace.jobs.sort.players_fewest': '玩家 ↑（最少优先）',
     'subplace.jobs.sort.players_most': '玩家 ↓（最多优先）',
     'subplace.jobs.too_many_requests': '429 Too Many Requests：请减慢速度！',
+    'subplace.join_unreadable': '无法重定向此次加入。请重试。',
     'subplace.none': '（无）',
     'subplace.sort.created_asc': '创建时间 ↑',
     'subplace.sort.created_desc': '创建时间 ↓',

@@ -20,6 +20,10 @@ from fleasion.app.restart_handoff import (
 from fleasion.utils import (
     log_buffer,
 )
+lazy from fleasion.utils.windows import desktop as platform_windows
+
+_PRESERVE_PLAYER_ARG = '--preserve-env-proxy-player'
+_PLAYER_PID_ARG = '--env-proxy-player-pid='
 
 
 def spawn_trusted_command(
@@ -66,6 +70,15 @@ def terminate_popen_child(process: ProcessHandle) -> None:
         pass
 
 
+def _preserved_player_args() -> list[str]:
+    """Return the arguments that hand the open Players to the next Fleasion."""
+    args = [_PRESERVE_PLAYER_ARG]
+    if sys.platform == 'win32':
+        pids = platform_windows.env_proxy_started_pids()
+        args.extend(f'{_PLAYER_PID_ARG}{pid}' for pid in pids)
+    return args
+
+
 def restart_fleasion_normally(
     *,
     preserve_env_proxy_player: bool = False,
@@ -81,7 +94,12 @@ def restart_fleasion_normally(
     ``ready`` after Hosts-mode proxy startup succeeds.
     """
     existing_args = strip_restart_handoff_args(list(sys.argv[1:]))
-    existing_args = [arg for arg in existing_args if arg != '--preserve-env-proxy-player']
+    existing_args = [
+        arg
+        for arg in existing_args
+        if arg != _PRESERVE_PLAYER_ARG and not arg.startswith(_PLAYER_PID_ARG)
+    ]
+    player_args = _preserved_player_args() if preserve_env_proxy_player else []
 
     handoff_token = secrets.token_hex(16) if verify_startup else ''
     handoff_parent_pid = os.getpid() if handoff_token else 0
@@ -99,8 +117,7 @@ def restart_fleasion_normally(
     elif '--kill-others' not in existing_args:
         existing_args.append('--kill-others')
 
-    if preserve_env_proxy_player:
-        existing_args.append('--preserve-env-proxy-player')
+    existing_args.extend(player_args)
 
     if require_admin:
         if sys.platform != 'win32':
@@ -115,7 +132,7 @@ def restart_fleasion_normally(
                 log_buffer.log('Restart', 'Refusing unverified administrator restart')
                 return False
             return relaunch_as_admin(
-                extra_args=('--preserve-env-proxy-player' if preserve_env_proxy_player else ''),
+                extra_args=' '.join(player_args),
                 parent_hwnd=window_handle(visible_parent_widget()),
                 restart_handoff_token=handoff_token,
                 restart_handoff_parent_pid=handoff_parent_pid,
