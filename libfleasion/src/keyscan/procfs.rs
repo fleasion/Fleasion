@@ -121,7 +121,9 @@ fn private_heaps(maps: &[MapsEntry], executable: &str) -> Vec<Region> {
     maps.iter()
         .filter(|entry| entry.private_writable())
         .filter(|entry| {
-            entry.pathname.is_empty() || entry.pathname.to_lowercase().ends_with(executable)
+            entry.pathname.is_empty()
+                || entry.pathname == "[anon:mimalloc]"
+                || entry.pathname.to_lowercase().ends_with(executable)
         })
         .map(MapsEntry::region)
         .collect()
@@ -160,8 +162,8 @@ pub fn rosemary_module(maps: &[MapsEntry]) -> Option<ModuleBounds> {
     });
 }
 
-/// Community Android players keep connections in anonymous memory or the
-/// data of libroblox.so
+/// Community Android players keep connections in anonymous memory, mimalloc
+/// arenas or the data of libroblox.so
 pub fn android_regions(maps: &[MapsEntry]) -> Vec<Region> {
     private_heaps(maps, "libroblox.so")
 }

@@ -2017,3 +2017,15 @@ fn every_scanner_finds_the_same_connections_with_any_thread_count() {
     }
     assert!(!memory.read_inside(regions[1]));
 }
+
+#[test]
+fn android_regions_include_mimalloc_arenas() {
+    let maps = procfs::parse_maps(
+        "7f0000000000-7f0040000000 rw-p 00000000 00:00 0    [anon:mimalloc]\n\
+         7f0050000000-7f0050001000 rw-p 00000000 00:00 0    [stack]\n",
+    );
+    assert_eq!(
+        procfs::android_regions(&maps),
+        vec![Region::new(0x7f00_0000_0000, 0x4000_0000)]
+    );
+}
