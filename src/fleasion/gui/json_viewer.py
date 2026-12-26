@@ -15,7 +15,6 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QSplitter,
-    QTreeView,
     QVBoxLayout,
     QWidget,
 )
@@ -25,6 +24,7 @@ lazy from PySide6.QtGui import QCloseEvent
 from fleasion.cache.preview.content import PreviewAsset
 from fleasion.cache.preview.texture_pack import FetchedTexture, recent_downloads
 from fleasion.gui.json_tree_model import JsonNode, JsonTreeModel, NodePath
+from fleasion.gui.json_tree_view import JsonTreeView
 from fleasion.localization import tr, tr_count
 from fleasion.widgets.preview.panel import PreviewPanel
 from fleasion.widgets.spacing import GAP, PANEL_MARGINS
@@ -271,12 +271,7 @@ class JsonTreeViewer(QDialog):
         left_layout.addWidget(self.search_progress_label)
 
         # Tree view
-        self.tree = QTreeView()
-        self.tree.setHeaderHidden(True)
-        # Every row is one line of text, so Qt need not measure each of them
-        self.tree.setUniformRowHeights(True)
-        self.tree.setSelectionMode(QTreeView.SelectionMode.ExtendedSelection)
-        self.tree.setModel(self.model)
+        self.tree = JsonTreeView(self.model)
         self.tree.selectionModel().selectionChanged.connect(self._on_selection_change)
         left_layout.addWidget(self.tree)
 

@@ -8,11 +8,12 @@ import pytest
 
 pytest.importorskip('PySide6')
 
-from PySide6.QtCore import QCoreApplication, QItemSelectionModel, QModelIndex
-from PySide6.QtTest import QAbstractItemModelTester
+from PySide6.QtCore import QCoreApplication, QItemSelectionModel, QModelIndex, Qt
+from PySide6.QtTest import QAbstractItemModelTester, QTest
 from PySide6.QtWidgets import QApplication
 
 from fleasion.gui.json_tree_model import JsonNode, JsonTreeModel
+from fleasion.gui.json_tree_view import JsonSelectionModel
 from fleasion.gui.json_viewer import JsonTreeViewer
 
 if TYPE_CHECKING:
@@ -159,3 +160,35 @@ def test_search_without_matches_clears_the_selection(viewer: _Viewer) -> None:
     assert viewer.search('absent') == []
     assert viewer.selected_text() == []
     assert not viewer.next_match_btn.isEnabled()
+
+
+def test_line_breaks_stay_on_one_row() -> None:
+    root = JsonNode({'a\nb': 'one\r\ntwo\u2028three'})
+    assert _texts(root) == ['a\\nb: "one\\r\\ntwo\\u2028three"']
+    assert root.children[0].value == 'one\r\ntwo\u2028three'
+
+
+def test_selecting_all_open_rows_keeps_only_the_outermost(viewer: _Viewer) -> None:
+    viewer.tree.expandAll()
+    viewer.tree.selectAll()
+    assert viewer.selected_text() == _texts(viewer.model.node_at(QModelIndex()))
+    assert viewer.import_ids() == [11, 12, 13, 'https://example.com/red.png']
+
+    # The rows inside a selected folder still draw as selected
+    selection = viewer.tree.selectionModel()
+    assert isinstance(selection, JsonSelectionModel)
+    hit = viewer.model.node_from_path((0, 0))
+    assert hit is not None and selection.covers(viewer.model.index_of(hit))
+
+
+def test_shift_selection_from_inside_a_folder_keeps_its_rows(viewer: _Viewer) -> None:
+    viewer.tree.expandAll()
+    reload = viewer.model.node_from_path((0, 1))
+    assert reload is not None
+    viewer.tree.setCurrentIndex(viewer.model.index_of(reload))
+
+    # From Reload over its three values, then on to Links
+    for _ in range(4):
+        QTest.keyClick(viewer.tree, Qt.Key.Key_Down, Qt.KeyboardModifier.ShiftModifier)
+    assert sorted(viewer.selected_text()) == ['Links: {...}', 'Reload: [...]']
+    assert viewer.import_ids() == [12, 13, 'https://example.com/red.png']

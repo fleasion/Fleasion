@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, cast, override
+from typing import TYPE_CHECKING, Final, cast, override
 
 from PySide6.QtCore import (
     QAbstractItemModel,
@@ -18,6 +18,11 @@ if TYPE_CHECKING:
     from fleasion.utils.formats.json_types import JsonValue
 
 type NodePath = tuple[int, ...]
+
+_LINE_BREAKS: Final = str.maketrans(
+    {'\n': '\\n', '\r': '\\r', '\u2028': '\\u2028', '\u2029': '\\u2029'}
+)
+"""Escapes for the characters Qt would break a row's label at."""
 
 
 def _value_text(value: JsonValue) -> str:
@@ -54,9 +59,10 @@ class JsonNode:
 
     @property
     def text(self) -> str:
-        """The row's label."""
+        """The row's label, kept to one line."""
         text = _value_text(self.value)
-        return f'{self.key}: {text}' if self.key else text
+        label = f'{self.key}: {text}' if self.key else text
+        return label.translate(_LINE_BREAKS)
 
     @property
     def child_count(self) -> int:
