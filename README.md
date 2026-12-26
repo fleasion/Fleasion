@@ -1,12 +1,9 @@
-> [!IMPORTANT]
-> Roblox has patched Fleasion, and it currently does not work. We have already fixed the issue, but the fix is not available to the public yet. There is **no estimated release date**.
-
 > [!CAUTION]
 > Official Fleasion downloads are published only on this repository's [Releases](https://github.com/fleasion/Fleasion/releases) page. The official website is [fleasion.github.io](https://fleasion.github.io/), and the official community is our [Discord server](https://discord.gg/hXyhKehEZF).
 
 # Fleasion
 
-Fleasion replaces Roblox game assets in real time on Windows, macOS and Linux (Sober). It runs a local proxy between Roblox and its servers, so you can swap textures, audio, meshes, animations and other assets before they reach the game client.
+Fleasion replaces Roblox game assets in real time on Windows, macOS and Linux. It runs a local proxy between Roblox and its servers, so you can swap textures, audio, meshes, animations and other assets before they reach the game client.
 
 For help or content requests, join our Discord server.
 
@@ -16,7 +13,10 @@ For help or content requests, join our Discord server.
 
 ## Installation
 
-Download the latest build from the [Releases](https://github.com/fleasion/Fleasion/releases) page. Python is not required.
+Download the latest build from the [Releases](https://github.com/fleasion/Fleasion/releases) page. Python is not required. macOS builds need macOS 14.4 or newer.
+
+> [!IMPORTANT]
+> On macOS, launch Roblox from inside Fleasion. Opening Roblox normally or from a browser link bypasses the proxy. See the [macOS notes](#how-it-works).
 
 To run Fleasion from source, build it, or contribute code, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
@@ -56,7 +56,7 @@ Fleasion runs in the background from the system tray. Left click the icon to sho
 - **Delete Cache:** clear cached assets manually.
 - **Logs:** view live proxy logs.
 - **About:** application information.
-- **Settings:** theme (System, Light or Dark), cache options, run on boot and more.
+- **Settings:** style (Glass or Fusion), theme, accent color, cache options, run on boot and more.
 
 </details>
 
@@ -65,7 +65,7 @@ Fleasion runs in the background from the system tray. Left click the icon to sho
 
 Turn on **Settings > Run on Boot** to start Fleasion automatically:
 
-- **Windows** creates a per user Task Scheduler task that runs with your normal permissions.
+- **Windows** creates a per user startup entry that runs with your normal permissions.
 - **macOS** creates a per user LaunchAgent.
 - **Linux** creates a per user XDG autostart entry.
 
@@ -110,9 +110,16 @@ When custom FastFlags are enabled, Fleasion merges your overrides into ClientSet
 <details>
 <summary><b>Linux client</b></summary>
 
-Fleasion supports the Sober Flatpak (`org.vinegarhq.Sober`). It uses Sober's asset overlay at `~/.var/app/org.vinegarhq.Sober/data/sober/asset_overlay` and writes Sober FastFlags to `~/.var/app/org.vinegarhq.Sober/config/sober/config.json`.
+Fleasion supports these Roblox clients:
 
-Client paths, launch behavior, process detection and proxy support all go through a client registry, so other Linux clients can be added later without platform specific code spreading through Fleasion. Sober is currently the only supported client.
+- **Android Roblox:** Sober, Mocktail, Nightcap and Cordial.
+- **macOS Roblox through Rosemary:** Quadra, Nutmeg, Stud, or a `Roblox.app` you run with Rosemary yourself.
+
+Choose one under **Settings > Client**, or leave it on **Auto** to follow the client you are using. Fleasion warns you if a different client is running. See [Linux Roblox client support](docs/linux-rosemary.md) for how clients and prefixes are found.
+
+Fleasion reads encryption keys from the Player's memory, which Yama's `ptrace_scope` setting can block. If Fleasion warns you about it, launch Roblox through Fleasion or follow the steps in the warning.
+
+For Sober, Fleasion uses the asset overlay at `~/.var/app/org.vinegarhq.Sober/data/sober/asset_overlay` and writes Sober FastFlags to `~/.var/app/org.vinegarhq.Sober/config/sober/config.json`.
 
 </details>
 
@@ -123,7 +130,7 @@ Client paths, launch behavior, process detection and proxy support all go throug
 - The experimental Rosemary Env Proxy needs neither a privileged hosts-file helper nor a CA patch. The legacy macOS Hosts File mode still verifies its certificate setup before adding hosts entries.
 - To use the experimental Rosemary path, launch Roblox from within Fleasion. Launches from browser Roblox links or Finder bypass Fleasion's managed proxy. A separate, pinned Rosemary runtime uses `ROSEMARY_PREFIX_HOME=host` to reuse the existing user session.
 - Account Manager launches use Roblox auth ticket `roblox-player:` links on macOS. Place, private server, job ID and plain app launches are attempted, but Roblox may reject some of them. Opening Roblox normally uses the account already signed in to Roblox.
-- On first launch, Fleasion asks which browser is signed in to roblox.com. It reads that browser when a feature needs your Roblox login, so macOS may ask for permission to access browser data. Choose **Always Allow** to avoid approving it every time. Fleasion can also reuse a valid encrypted Chrome based cache. If the cache is ambiguous, Fleasion keeps it and skips repeat prompts at startup. To change browsers or import a login manually, use **Settings > Roblox Login** or **Miscellaneous > Account Manager > Import Browser Login**.
+- Fleasion uses the login of the Player it launches. If that one doesn't work, it asks which browser is signed in to roblox.com. It reads that browser when a feature needs your Roblox login, so macOS may ask for permission to access browser data. Choose **Always Allow** to avoid approving it every time. Fleasion can also reuse a valid encrypted Chrome based cache. If the cache is ambiguous, Fleasion keeps it and skips repeat prompts at startup. To change browsers or import a login manually, use **Settings > Roblox Login** or **Miscellaneous > Account Manager > Import Browser Login**.
 
 </details>
 
@@ -139,6 +146,8 @@ Client paths, launch behavior, process detection and proxy support all go throug
 
 - Set up replacement rules in the Dashboard.
 - Replace assets by ID, redirect them to external URLs or serve local files.
+- Limit local file and URL rules by the original's audio length or file size.
+- See which rules target the same asset, and which one is used.
 - Keep multiple configuration profiles and switch between them.
 - Import and export configurations as JSON.
 - Use community presets through PreJsons.
@@ -154,6 +163,7 @@ Fleasion can override Roblox FastFlags through the proxy while Roblox is running
 
 - Edit custom FastFlags live, with changes applied through the proxy.
 - Import and export FastFlags as JSON.
+- Browse known FastFlags, or scan your installed Roblox client for its own.
 - Save named profiles and load them by replacing or merging with the current editor.
 - Pre-fill the Windows FastFlag cache so flags read at startup apply before the first refresh.
 
