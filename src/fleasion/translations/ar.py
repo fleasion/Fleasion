@@ -81,7 +81,7 @@ ARABIC: dict[str, str] = {
     'app.yama.title': 'تقييد الوصول إلى الذاكرة في لينكس',
     'app.yama.startup': 'قد تمنع قيود Yama في لينكس Fleasion من فك تشفير حركة مرور Roblox.',
     'app.yama.access_denied': 'رُفض وصول Fleasion إلى ذاكرة Roblox Player الجاري تشغيله، لذلك لا يمكنه استرجاع مفاتيح TLS.',
-    'app.yama.options': 'القيمة الحالية لـ Yama ptrace_scope هي {scope}.\n\nاختر أحد الحلين:\n1. شغّل Roblox من داخل Fleasion بدلًا من فتح العميل بنفسك.\n2. اضبط ptrace_scope على 0 باستخدام الأمر: sudo sysctl -w kernel.yama.ptrace_scope=0\n\n{via_fleasion} {reboot}\n\nتُضعف القيمة 0 عزل الأمان بين عمليات المستخدم نفسه على مستوى النظام. لن يغيّر Fleasion هذا الإعداد تلقائيًا.',
+    'app.yama.options': '<p>القيمة الحالية لـ Yama ptrace_scope هي {scope}.</p><p>اختر أحد الحلين:</p><ol><li>شغّل Roblox من داخل Fleasion بدلًا من فتح العميل بنفسك.</li><li>اضبط ptrace_scope على 0 باستخدام الأمر:{command}</li></ol><p>{via_fleasion} {reboot}</p><p>تُضعف القيمة 0 عزل الأمان بين عمليات المستخدم نفسه على مستوى النظام. لن يغيّر Fleasion هذا الإعداد تلقائيًا.</p>',
     'app.yama.launch_works': 'عند القيمة 1، قد يسمح التشغيل من Fleasion بقراءة ذاكرة Player.',
     'app.yama.launch_may_not_work': 'عند القيمة 2 أو 3، لا يكفي التشغيل من Fleasion وحده لتجاوز القيد.',
     'app.yama.scope3_reboot': 'لا يمكن خفض القيمة 3 إلا بعد إعادة تشغيل النظام.',

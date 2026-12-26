@@ -79,7 +79,7 @@ ITALIAN: dict[str, str] = {
     'app.yama.title': 'Restrizione di accesso alla memoria Linux',
     'app.yama.startup': 'Le restrizioni Yama di Linux potrebbero impedire a Fleasion di decifrare il traffico Roblox.',
     'app.yama.access_denied': 'L’accesso alla memoria del processo Roblox Player in esecuzione è stato negato a Fleasion, che non può quindi recuperare le chiavi TLS.',
-    'app.yama.options': 'Il valore attuale di Yama ptrace_scope è {scope}.\n\nPuoi scegliere una delle seguenti opzioni:\n1. Avviare Roblox tramite Fleasion anziché aprire direttamente il client.\n2. Impostare ptrace_scope su 0 con il comando: sudo sysctl -w kernel.yama.ptrace_scope=0\n\n{via_fleasion} {reboot}\n\nImpostare ptrace_scope su 0 riduce l’isolamento tra processi dello stesso utente a livello di sistema. Fleasion non lo modificherà automaticamente.',
+    'app.yama.options': '<p>Il valore attuale di Yama ptrace_scope è {scope}.</p><p>Puoi scegliere una delle seguenti opzioni:</p><ol><li>Avviare Roblox tramite Fleasion anziché aprire direttamente il client.</li><li>Impostare ptrace_scope su 0 con il comando:{command}</li></ol><p>{via_fleasion} {reboot}</p><p>Impostare ptrace_scope su 0 riduce l’isolamento tra processi dello stesso utente a livello di sistema. Fleasion non lo modificherà automaticamente.</p>',
     'app.yama.launch_works': 'Con il valore 1, avviare Roblox tramite Fleasion può consentire la lettura della memoria di Player.',
     'app.yama.launch_may_not_work': 'Con i valori 2 e 3, avviare Roblox tramite Fleasion non basta a superare questa restrizione.',
     'app.yama.scope3_reboot': 'Il valore 3 non può essere ridotto prima del riavvio.',

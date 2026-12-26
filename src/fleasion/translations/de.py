@@ -79,7 +79,7 @@ GERMAN: dict[str, str] = {
     'app.yama.title': 'Linux-Speicherzugriff eingeschränkt',
     'app.yama.startup': 'Linux Yama kann verhindern, dass Fleasion den Roblox-Datenverkehr entschlüsselt.',
     'app.yama.access_denied': 'Fleasion wurde der Zugriff auf den Speicher des laufenden Roblox-Players verweigert. Die TLS-Schlüssel können daher nicht gelesen werden.',
-    'app.yama.options': 'Yama ptrace_scope hat derzeit den Wert {scope}.\n\nEntweder:\n1. Roblox ÜBER Fleasion starten, statt den Client selbst zu öffnen.\n2. ptrace_scope mit folgendem Befehl auf 0 setzen: sudo sysctl -w kernel.yama.ptrace_scope=0\n\n{via_fleasion} {reboot}\n\nWert 0 schwächt den systemweiten Speicherschutz zwischen Prozessen desselben Benutzers. Fleasion ändert diesen Wert nicht automatisch.',
+    'app.yama.options': '<p>Yama ptrace_scope hat derzeit den Wert {scope}.</p><p>Entweder:</p><ol><li>Roblox ÜBER Fleasion starten, statt den Client selbst zu öffnen.</li><li>ptrace_scope mit folgendem Befehl auf 0 setzen:{command}</li></ol><p>{via_fleasion} {reboot}</p><p>Wert 0 schwächt den systemweiten Speicherschutz zwischen Prozessen desselben Benutzers. Fleasion ändert diesen Wert nicht automatisch.</p>',
     'app.yama.launch_works': 'Bei Wert 1 kann ein Start über Fleasion den Zugriff auf den Player-Speicher ermöglichen.',
     'app.yama.launch_may_not_work': 'Bei Wert 2 oder 3 reicht ein Start über Fleasion allein nicht aus.',
     'app.yama.scope3_reboot': 'Wert 3 kann erst nach einem Neustart gesenkt werden.',

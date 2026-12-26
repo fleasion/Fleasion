@@ -79,7 +79,7 @@ CHINESE: dict[str, str] = {
     'app.yama.title': 'Linux 内存访问受限',
     'app.yama.startup': 'Linux Yama 限制可能导致 Fleasion 无法解密 Roblox 网络流量。',
     'app.yama.access_denied': 'Fleasion 无权读取正在运行的 Roblox Player 的内存，因此无法获取 TLS 密钥。',
-    'app.yama.options': '当前 Yama ptrace_scope 的值为 {scope}。\n\n请选择一种方式：\n1. 从 Fleasion 内启动 Roblox，而不是自行打开客户端。\n2. 使用以下命令将 ptrace_scope 设为 0： sudo sysctl -w kernel.yama.ptrace_scope=0\n\n{via_fleasion} {reboot}\n\n将该值设为 0 会降低整个系统中同一用户进程之间的安全隔离。Fleasion 不会自动修改此设置。',
+    'app.yama.options': '<p>当前 Yama ptrace_scope 的值为 {scope}。</p><p>请选择一种方式：</p><ol><li>从 Fleasion 内启动 Roblox，而不是自行打开客户端。</li><li>使用以下命令将 ptrace_scope 设为 0：{command}</li></ol><p>{via_fleasion} {reboot}</p><p>将该值设为 0 会降低整个系统中同一用户进程之间的安全隔离。Fleasion 不会自动修改此设置。</p>',
     'app.yama.launch_works': '值为 1 时，通过 Fleasion 启动可能允许读取 Player 内存。',
     'app.yama.launch_may_not_work': '值为 2 或 3 时，仅通过 Fleasion 启动并不能绕过此限制。',
     'app.yama.scope3_reboot': '值为 3 时，必须重启系统才能降低该值。',

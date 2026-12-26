@@ -79,7 +79,7 @@ ENGLISH: dict[str, str] = {
     'app.yama.title': 'Linux Memory Access Restriction',
     'app.yama.startup': 'Linux Yama restrictions may prevent Fleasion from decrypting Roblox traffic.',
     'app.yama.access_denied': 'Fleasion was denied access to the running Roblox Player memory, so it cannot recover its TLS keys.',
-    'app.yama.options': 'Yama ptrace_scope is currently {scope}.\n\nEither:\n1. Launch Roblox THROUGH Fleasion instead of opening the client yourself.\n2. Set ptrace_scope to 0 using: sudo sysctl -w kernel.yama.ptrace_scope=0\n\n{via_fleasion} {reboot}\n\nChanging ptrace_scope to 0 weakens system-wide same-user process isolation. Fleasion will not change it automatically.',
+    'app.yama.options': '<p>Yama ptrace_scope is currently {scope}.</p><p>Either:</p><ol><li>Launch Roblox THROUGH Fleasion instead of opening the client yourself.</li><li>Set ptrace_scope to 0 using:{command}</li></ol><p>{via_fleasion} {reboot}</p><p>Changing ptrace_scope to 0 weakens system-wide same-user process isolation. Fleasion will not change it automatically.</p>',
     'app.yama.launch_works': 'At scope 1, launching through Fleasion can allow it to read the Player memory.',
     'app.yama.launch_may_not_work': 'At scopes 2 and 3, launching through Fleasion alone cannot bypass this restriction.',
     'app.yama.scope3_reboot': 'Scope 3 cannot be lowered until reboot.',

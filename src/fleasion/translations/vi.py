@@ -79,7 +79,7 @@ VIETNAMESE: dict[str, str] = {
     'app.yama.title': 'Linux hạn chế truy cập bộ nhớ',
     'app.yama.startup': 'Các hạn chế Yama trên Linux có thể ngăn Fleasion giải mã lưu lượng Roblox.',
     'app.yama.access_denied': 'Fleasion bị từ chối truy cập bộ nhớ của Roblox Player đang chạy nên không thể lấy khóa TLS.',
-    'app.yama.options': 'Giá trị Yama ptrace_scope hiện tại là {scope}.\n\nChọn một cách:\n1. Khởi chạy Roblox QUA Fleasion thay vì tự mở ứng dụng khách.\n2. Đặt ptrace_scope thành 0 bằng lệnh: sudo sysctl -w kernel.yama.ptrace_scope=0\n\n{via_fleasion} {reboot}\n\nGiá trị 0 làm suy yếu khả năng cách ly bảo mật giữa các tiến trình cùng người dùng trên toàn hệ thống. Fleasion sẽ không tự động thay đổi cài đặt này.',
+    'app.yama.options': '<p>Giá trị Yama ptrace_scope hiện tại là {scope}.</p><p>Chọn một cách:</p><ol><li>Khởi chạy Roblox QUA Fleasion thay vì tự mở ứng dụng khách.</li><li>Đặt ptrace_scope thành 0 bằng lệnh:{command}</li></ol><p>{via_fleasion} {reboot}</p><p>Giá trị 0 làm suy yếu khả năng cách ly bảo mật giữa các tiến trình cùng người dùng trên toàn hệ thống. Fleasion sẽ không tự động thay đổi cài đặt này.</p>',
     'app.yama.launch_works': 'Ở giá trị 1, khởi chạy qua Fleasion có thể cho phép đọc bộ nhớ Player.',
     'app.yama.launch_may_not_work': 'Ở giá trị 2 hoặc 3, chỉ khởi chạy qua Fleasion là chưa đủ.',
     'app.yama.scope3_reboot': 'Không thể hạ giá trị 3 cho đến khi khởi động lại.',

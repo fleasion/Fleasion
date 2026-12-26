@@ -79,7 +79,7 @@ SWEDISH: dict[str, str] = {
     'app.yama.title': 'Åtkomstbegränsning för Linux-minne',
     'app.yama.startup': 'Linux Yama-begränsningar kan förhindra Fleasion från att dekryptera Roblox-trafik.',
     'app.yama.access_denied': 'Fleasion nekades åtkomst till det körande Roblox Player-minnet, så det kan inte återställa sina TLS-nycklar.',
-    'app.yama.options': 'Yama ptrace_scope är för närvarande {scope}.\n\nAntingen:\n1. Starta Roblox GENOM Fleasion istället för att öppna klienten själv.\n2. Ställ in ptrace_scope till 0 med: sudo sysctl -w kernel.yama.ptrace_scope=0\n\n{via_fleasion} {reboot}\n\nAtt ändra ptrace_scope till 0 försvagar systemomfattande processisolering för samma användare. Fleasion kommer inte att ändra det automatiskt.',
+    'app.yama.options': '<p>Yama ptrace_scope är för närvarande {scope}.</p><p>Antingen:</p><ol><li>Starta Roblox GENOM Fleasion istället för att öppna klienten själv.</li><li>Ställ in ptrace_scope till 0 med:{command}</li></ol><p>{via_fleasion} {reboot}</p><p>Att ändra ptrace_scope till 0 försvagar systemomfattande processisolering för samma användare. Fleasion kommer inte att ändra det automatiskt.</p>',
     'app.yama.launch_works': 'Vid scope 1 kan lansering genom Fleasion tillåta den att läsa spelarens minne.',
     'app.yama.launch_may_not_work': 'Vid scope 2 och 3 kan inte enbart lansering genom Fleasion kringgå denna begränsning.',
     'app.yama.scope3_reboot': 'Scope 3 kan inte sänkas förrän omstart.',

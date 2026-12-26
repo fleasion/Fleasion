@@ -79,7 +79,7 @@ SPANISH: dict[str, str] = {
     'app.yama.title': 'Restricción de acceso a memoria de Linux',
     'app.yama.startup': 'Las restricciones de Yama en Linux pueden impedir que Fleasion descifre el tráfico de Roblox.',
     'app.yama.access_denied': 'Se ha denegado a Fleasion el acceso a la memoria del Roblox Player en ejecución; no puede recuperar sus claves TLS.',
-    'app.yama.options': 'El valor actual de Yama ptrace_scope es {scope}.\n\nElige una opción:\n1. Inicia Roblox DESDE Fleasion en lugar de abrir el cliente directamente.\n2. Establece ptrace_scope en 0 con el comando: sudo sysctl -w kernel.yama.ptrace_scope=0\n\n{via_fleasion} {reboot}\n\nEl valor 0 reduce el aislamiento de seguridad entre procesos del mismo usuario en todo el sistema. Fleasion no cambiará este valor automáticamente.',
+    'app.yama.options': '<p>El valor actual de Yama ptrace_scope es {scope}.</p><p>Elige una opción:</p><ol><li>Inicia Roblox DESDE Fleasion en lugar de abrir el cliente directamente.</li><li>Establece ptrace_scope en 0 con el comando:{command}</li></ol><p>{via_fleasion} {reboot}</p><p>El valor 0 reduce el aislamiento de seguridad entre procesos del mismo usuario en todo el sistema. Fleasion no cambiará este valor automáticamente.</p>',
     'app.yama.launch_works': 'Con el valor 1, iniciar desde Fleasion puede permitir el acceso a la memoria del Player.',
     'app.yama.launch_may_not_work': 'Con los valores 2 o 3, iniciar desde Fleasion por sí solo no supera esta restricción.',
     'app.yama.scope3_reboot': 'El valor 3 no se puede reducir hasta reiniciar el sistema.',

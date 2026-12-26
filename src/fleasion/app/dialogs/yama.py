@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+from typing import Final
+
 from PySide6.QtCore import QObject, Qt, Signal, Slot
 from PySide6.QtWidgets import QMessageBox
 
 from fleasion.app.dialogs.common import visible_parent_widget
 from fleasion.localization import tr
+
+_DISABLE_COMMAND: Final = 'sudo sysctl -w kernel.yama.ptrace_scope=0'
+_COMMAND_HTML: Final = f'<pre><b>{_DISABLE_COMMAND}</b></pre>'
 
 
 class YamaWarningInvoker(QObject):
@@ -33,13 +38,14 @@ class YamaWarningInvoker(QObject):
         self._dialog = dialog
         dialog.setWindowTitle(tr('app.yama.title'))
         dialog.setIcon(QMessageBox.Icon.Warning)
-        dialog.setTextFormat(Qt.TextFormat.PlainText)
+        dialog.setTextFormat(Qt.TextFormat.RichText)
         dialog.setText(
             tr('app.yama.access_denied' if reason == 'access_denied' else 'app.yama.startup')
         )
         instructions = tr(
             'app.yama.options',
             scope=scope,
+            command=_COMMAND_HTML,
             via_fleasion=tr(
                 'app.yama.launch_works' if scope == 1 else 'app.yama.launch_may_not_work'
             ),

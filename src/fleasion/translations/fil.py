@@ -79,7 +79,7 @@ FILIPINO: dict[str, str] = {
     'app.yama.title': 'Limitasyon sa Pag-access ng Memory sa Linux',
     'app.yama.startup': 'Maaaring pigilan ng Linux Yama ang Fleasion na i-decrypt ang trapiko ng Roblox.',
     'app.yama.access_denied': 'Tinanggihan ang pag-access ng Fleasion sa memory ng tumatakbong Roblox Player, kaya hindi nito makuha ang mga TLS key.',
-    'app.yama.options': 'Ang kasalukuyang Yama ptrace_scope ay {scope}.\n\nPumili ng isa:\n1. Ilunsad ang Roblox SA PAMAMAGITAN ng Fleasion sa halip na buksan ang client nang direkta.\n2. Itakda ang ptrace_scope sa 0 gamit ang command na: sudo sysctl -w kernel.yama.ptrace_scope=0\n\n{via_fleasion} {reboot}\n\nAng value na 0 ay nagpapahina sa system-wide na proteksyon sa pagitan ng mga proseso ng iisang user. Hindi ito awtomatikong babaguhin ng Fleasion.',
+    'app.yama.options': '<p>Ang kasalukuyang Yama ptrace_scope ay {scope}.</p><p>Pumili ng isa:</p><ol><li>Ilunsad ang Roblox SA PAMAMAGITAN ng Fleasion sa halip na buksan ang client nang direkta.</li><li>Itakda ang ptrace_scope sa 0 gamit ang command na:{command}</li></ol><p>{via_fleasion} {reboot}</p><p>Ang value na 0 ay nagpapahina sa system-wide na proteksyon sa pagitan ng mga proseso ng iisang user. Hindi ito awtomatikong babaguhin ng Fleasion.</p>',
     'app.yama.launch_works': 'Sa value na 1, maaaring payagan ng paglulunsad sa Fleasion ang pagbasa ng memory ng Player.',
     'app.yama.launch_may_not_work': 'Sa value na 2 o 3, hindi sapat ang paglulunsad sa Fleasion lamang.',
     'app.yama.scope3_reboot': 'Hindi maaaring ibaba ang value na 3 hanggang mag-reboot.',

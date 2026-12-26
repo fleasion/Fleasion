@@ -79,7 +79,7 @@ DUTCH: dict[str, str] = {
     'app.yama.title': 'Linux beperkt geheugentoegang',
     'app.yama.startup': 'Linux Yama-beperkingen kunnen verhinderen dat Fleasion Roblox-verkeer ontsleutelt.',
     'app.yama.access_denied': 'Fleasion kreeg geen toegang tot het geheugen van de actieve Roblox Player en kan de TLS-sleutels niet uitlezen.',
-    'app.yama.options': 'Yama ptrace_scope staat momenteel op {scope}.\n\nKies een optie:\n1. Start Roblox VIA Fleasion in plaats van de client zelf te openen.\n2. Stel ptrace_scope in op 0 met de opdracht: sudo sysctl -w kernel.yama.ptrace_scope=0\n\n{via_fleasion} {reboot}\n\nWaarde 0 vermindert de systeembrede beveiligingsisolatie tussen processen van dezelfde gebruiker. Fleasion wijzigt deze instelling niet automatisch.',
+    'app.yama.options': '<p>Yama ptrace_scope staat momenteel op {scope}.</p><p>Kies een optie:</p><ol><li>Start Roblox VIA Fleasion in plaats van de client zelf te openen.</li><li>Stel ptrace_scope in op 0 met de opdracht:{command}</li></ol><p>{via_fleasion} {reboot}</p><p>Waarde 0 vermindert de systeembrede beveiligingsisolatie tussen processen van dezelfde gebruiker. Fleasion wijzigt deze instelling niet automatisch.</p>',
     'app.yama.launch_works': 'Bij waarde 1 kan starten via Fleasion geheugentoegang tot de Player toestaan.',
     'app.yama.launch_may_not_work': 'Bij waarde 2 of 3 is alleen starten via Fleasion niet voldoende.',
     'app.yama.scope3_reboot': 'Waarde 3 kan pas na een herstart worden verlaagd.',

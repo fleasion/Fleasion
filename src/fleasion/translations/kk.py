@@ -79,7 +79,7 @@ KAZAKH: dict[str, str] = {
     'app.yama.title': 'Linux жадқа қатынауды шектеді',
     'app.yama.startup': 'Linux жүйесіндегі Yama шектеулері Fleasion қолданбасының Roblox трафигін шифрдан шығаруына кедергі келтіруі мүмкін.',
     'app.yama.access_denied': 'Fleasion іске қосылған Roblox Player жадына қатынай алмады, сондықтан TLS кілттерін ала алмайды.',
-    'app.yama.options': 'Yama ptrace_scope ағымдағы мәні: {scope}.\n\nЕкі жолдың бірін таңдаңыз:\n1. Roblox клиентін өзіңіз ашпай, Fleasion АРҚЫЛЫ іске қосыңыз.\n2. Мына пәрменмен ptrace_scope мәнін 0 етіп орнатыңыз: sudo sysctl -w kernel.yama.ptrace_scope=0\n\n{via_fleasion} {reboot}\n\n0 мәні бүкіл жүйеде бір пайдаланушының процестері арасындағы қорғанысты әлсіретеді. Fleasion бұл параметрді автоматты түрде өзгертпейді.',
+    'app.yama.options': '<p>Yama ptrace_scope ағымдағы мәні: {scope}.</p><p>Екі жолдың бірін таңдаңыз:</p><ol><li>Roblox клиентін өзіңіз ашпай, Fleasion АРҚЫЛЫ іске қосыңыз.</li><li>Мына пәрменмен ptrace_scope мәнін 0 етіп орнатыңыз:{command}</li></ol><p>{via_fleasion} {reboot}</p><p>0 мәні бүкіл жүйеде бір пайдаланушының процестері арасындағы қорғанысты әлсіретеді. Fleasion бұл параметрді автоматты түрде өзгертпейді.</p>',
     'app.yama.launch_works': '1 мәнінде Fleasion арқылы іске қосу Player жадына қатынауға мүмкіндік беруі мүмкін.',
     'app.yama.launch_may_not_work': '2 немесе 3 мәнінде Fleasion арқылы іске қосудың өзі жеткіліксіз.',
     'app.yama.scope3_reboot': '3 мәнін жүйе қайта іске қосылғанша төмендету мүмкін емес.',

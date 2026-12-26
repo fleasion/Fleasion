@@ -79,7 +79,7 @@ RUSSIAN: dict[str, str] = {
     'app.yama.title': 'Ограничен доступ к памяти в Linux',
     'app.yama.startup': 'Ограничения Yama в Linux могут мешать Fleasion расшифровывать трафик Roblox.',
     'app.yama.access_denied': 'Fleasion отказано в доступе к памяти запущенного Roblox Player, поэтому получить ключи TLS не удалось.',
-    'app.yama.options': 'Текущее значение Yama ptrace_scope: {scope}.\n\nВыберите один из вариантов:\n1. Запускайте Roblox ЧЕРЕЗ Fleasion, а не самостоятельно.\n2. Установите ptrace_scope в 0 командой: sudo sysctl -w kernel.yama.ptrace_scope=0\n\n{via_fleasion} {reboot}\n\nЗначение 0 ослабляет защиту памяти между процессами одного пользователя во всей системе. Fleasion не будет менять эту настройку автоматически.',
+    'app.yama.options': '<p>Текущее значение Yama ptrace_scope: {scope}.</p><p>Выберите один из вариантов:</p><ol><li>Запускайте Roblox ЧЕРЕЗ Fleasion, а не самостоятельно.</li><li>Установите ptrace_scope в 0 командой:{command}</li></ol><p>{via_fleasion} {reboot}</p><p>Значение 0 ослабляет защиту памяти между процессами одного пользователя во всей системе. Fleasion не будет менять эту настройку автоматически.</p>',
     'app.yama.launch_works': 'При значении 1 запуск через Fleasion может разрешить чтение памяти Player.',
     'app.yama.launch_may_not_work': 'При значениях 2 или 3 одного запуска через Fleasion недостаточно.',
     'app.yama.scope3_reboot': 'Значение 3 нельзя снизить до перезагрузки.',

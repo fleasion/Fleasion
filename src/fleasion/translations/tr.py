@@ -79,7 +79,7 @@ TURKISH: dict[str, str] = {
     'app.yama.title': 'Linux Bellek Erişimi Kısıtlaması',
     'app.yama.startup': 'Linux Yama kısıtlamaları Fleasion’ın Roblox trafiğinin şifresini çözmesini engelleyebilir.',
     'app.yama.access_denied': 'Fleasion’ın çalışan Roblox Player belleğine erişimi reddedildi; bu yüzden TLS anahtarları alınamıyor.',
-    'app.yama.options': 'Yama ptrace_scope şu anda {scope}.\n\nİki seçenek vardır:\n1. İstemciyi kendiniz açmak yerine Roblox’u Fleasion ÜZERİNDEN başlatın.\n2. Şu komutla ptrace_scope değerini 0 yapın: sudo sysctl -w kernel.yama.ptrace_scope=0\n\n{via_fleasion} {reboot}\n\n0 değeri, sistem genelinde aynı kullanıcının işlemleri arasındaki güvenlik yalıtımını zayıflatır. Fleasion bu ayarı otomatik değiştirmez.',
+    'app.yama.options': '<p>Yama ptrace_scope şu anda {scope}.</p><p>İki seçenek vardır:</p><ol><li>İstemciyi kendiniz açmak yerine Roblox’u Fleasion ÜZERİNDEN başlatın.</li><li>Şu komutla ptrace_scope değerini 0 yapın:{command}</li></ol><p>{via_fleasion} {reboot}</p><p>0 değeri, sistem genelinde aynı kullanıcının işlemleri arasındaki güvenlik yalıtımını zayıflatır. Fleasion bu ayarı otomatik değiştirmez.</p>',
     'app.yama.launch_works': 'Değer 1 iken Fleasion üzerinden başlatmak Player belleğine erişime izin verebilir.',
     'app.yama.launch_may_not_work': 'Değer 2 veya 3 iken yalnızca Fleasion üzerinden başlatmak yeterli değildir.',
     'app.yama.scope3_reboot': 'Değer 3, yeniden başlatılmadan düşürülemez.',
