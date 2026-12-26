@@ -48,6 +48,7 @@ from fleasion.utils.formats.json_types import (
 )
 from fleasion.utils.net.http import shared_ssl_context
 from fleasion.utils.roblox.creator_types import CreatorType
+from fleasion.utils.roblox.hosts import is_roblox_host
 lazy from fleasion.utils.roblox import auth as roblox_auth
 lazy from libfleasion import compression, texture
 
@@ -790,6 +791,14 @@ class CacheScraper:
                 cur_path = parsed.path
                 if parsed.query:
                     cur_path += '?' + parsed.query
+
+                # The cookie is for Roblox only, so it never follows a redirect elsewhere
+                if extra_headers and not is_roblox_host(cur_hostname):
+                    extra_headers = {
+                        name: value
+                        for name, value in extra_headers.items()
+                        if name.lower() != 'cookie'
+                    }
                 continue
 
             if status == 200:

@@ -63,6 +63,7 @@ from fleasion.utils.roblox.auth import (
     set_roblosecurity,
 )
 from fleasion.utils.roblox.client_ticket import get_auth_ticket as _request_client_auth_ticket
+from fleasion.utils.roblox.hosts import is_roblox_host
 from fleasion.utils.security.secure_tokens import decrypt_token, encrypt_token
 from fleasion.widgets.spacing import PANEL_PADDING, panel_page_margins
 from fleasion.widgets.tab_footer import TabFooter
@@ -387,7 +388,7 @@ def _is_share_link(link: str) -> bool:
         parsed = urlparse(link)
         qs = parse_qs(parsed.query)
         return (
-            'roblox.com' in parsed.netloc and parsed.path.rstrip('/') == '/share' and 'code' in qs
+            is_roblox_host(parsed.hostname) and parsed.path.rstrip('/') == '/share' and 'code' in qs
         )
     except ValueError:
         return False

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from typing import TYPE_CHECKING, ClassVar, Protocol, override
-from urllib.parse import urlparse
+from urllib.parse import urlsplit
 
 from PySide6.QtCore import QItemSelectionModel, Qt, QThread, QTimer, Signal
 from PySide6.QtWidgets import (
@@ -25,6 +25,7 @@ from fleasion.cache.preview.content import PreviewAsset
 from fleasion.cache.preview.texture_pack import FetchedTexture, recent_downloads
 from fleasion.gui.json_tree_view import JsonTreeView
 from fleasion.localization import tr, tr_count
+from fleasion.utils.roblox.hosts import is_roblox_host
 from fleasion.widgets.json_tree_model import JsonNode, JsonTreeModel
 from fleasion.widgets.preview.panel import PreviewPanel
 from fleasion.widgets.spacing import GAP, PANEL_MARGINS
@@ -147,19 +148,32 @@ class AssetFetcher:
             return tr('json.fetch.no_data')
         if not text.startswith(('http://', 'https://')):
             return tr('json.fetch.cannot_fetch', value=value)
+        return cls._fetch_url(text) or tr('json.fetch.no_data')
+
+    @classmethod
+    def _fetch_url(cls, url: str) -> bytes | None:
+        """What a URL serves, or None if it fails."""
+        # Only Roblox itself is sent the cookie, as the URL can come from anyone's JSON
+        parsed = urlsplit(url)
+        hostname = parsed.hostname
+        if hostname is None or not is_roblox_host(hostname):
+            return cls._get(url)
 
         # Roblox URLs are fetched signed in, through the scraper when there is one
-        parsed = urlparse(text)
-        hostname = (parsed.hostname or '').lower()
-        cookie = roblox_auth.get_roblosecurity() if 'roblox.com' in hostname else None
-        if cls.scraper is not None and 'roblox.com' in hostname:
-            path = parsed.path + ('?' + parsed.query if parsed.query else '')
-            data = cls.scraper.https_get(hostname, path, extra_headers=web.cookie_headers(cookie))
-        else:
-            headers = {'User-Agent': 'Roblox/WinInet', **(web.cookie_headers(cookie) or {})}
-            response = requests.get(text, headers=headers, timeout=15)
-            data = response.content if response.status_code == 200 else None
-        return data or tr('json.fetch.no_data')
+        path = (parsed.path or '/') + ('?' + parsed.query if parsed.query else '')
+        cookie_headers = web.cookie_headers(roblox_auth.get_roblosecurity())
+        if cls.scraper is not None:
+            return cls.scraper.https_get(hostname, path, extra_headers=cookie_headers)
+
+        # Requests can read another host from the original URL than the one checked
+        return cls._get(f'https://{hostname}{path}', cookie_headers)
+
+    @staticmethod
+    def _get(url: str, extra_headers: dict[str, str] | None = None) -> bytes | None:
+        """What a URL serves, fetched without the scraper, or None if it fails."""
+        headers = {'User-Agent': 'Roblox/WinInet', **(extra_headers or {})}
+        response = requests.get(url, headers=headers, timeout=15)
+        return response.content if response.status_code == 200 else None
 
 
 def _fetched_texture(map_id: str) -> FetchedTexture:

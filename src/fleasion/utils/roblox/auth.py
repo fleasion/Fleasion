@@ -37,6 +37,7 @@ from fleasion.utils.linux.client_registry import (
 )
 from fleasion.utils.logging import log_buffer
 from fleasion.utils.paths import CONFIG_DIR, CONFIG_FILE, LOCAL_APPDATA, USER_HOME
+from fleasion.utils.roblox.hosts import is_roblox_host
 from fleasion.utils.security.secure_tokens import decrypt_token, encrypt_token
 
 lazy from . import accounts
@@ -1978,7 +1979,7 @@ def _candidate_roblosecurity_values(jar: Iterable[Cookie], now: float) -> list[s
         for cookie in jar
         if cookie.name == '.ROBLOSECURITY'
         and cookie.value
-        and 'roblox.com' in (cookie.domain or '').lower()
+        and is_roblox_host((cookie.domain or '').removeprefix('.'))
         and (not cookie.expires or cookie.expires > now)
     ]
 
