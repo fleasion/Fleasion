@@ -107,6 +107,12 @@
             "id": 114234929420007,
             "github": "https://raw.githubusercontent.com/7-linn/scrapes/refs/heads/main/Bloxstrike.json",
             "Replacement": null
+        },
+        "Forsaken": {
+            "Owner": "Tyler",
+            "id": 18687417158,
+            "github": "https://raw.githubusercontent.com/qrhrqiohj/PFTEST/refs/heads/main/Forsaken.json",
+            "replacement": null
         }
     }
 }
