@@ -526,7 +526,6 @@ FRENCH: dict[str, str] = {
     'cache.texturepack.api_no_data': 'L’API n’a renvoyé aucune donnée',
     'cache_json.item_count.one': '{count} élément',
     'cache_json.item_count.other': '{count} éléments',
-    'cache_json.loading': '(chargement...)',
     'config_watcher.detail_line': '• {name} : {reason}',
     'config_watcher.invalid_many': '{names} et {last} ne sont pas des configurations Fleasion valides.',
     'config_watcher.invalid_many_more': '{names}, ainsi que {count} autres, ne sont pas des configurations Fleasion valides.',

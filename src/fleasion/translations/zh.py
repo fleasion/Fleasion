@@ -526,7 +526,6 @@ CHINESE: dict[str, str] = {
     'cache.texturepack.api_no_data': 'API 未返回数据',
     'cache_json.item_count.one': '{count} 个项目',
     'cache_json.item_count.other': '{count} 个项目',
-    'cache_json.loading': '（正在加载...）',
     'config_watcher.detail_line': '• {name}：{reason}',
     'config_watcher.invalid_many': '{names} 和 {last} 不是有效的 Fleasion 配置。',
     'config_watcher.invalid_many_more': '{names} 以及另外 {count} 个文件不是有效的 Fleasion 配置。',

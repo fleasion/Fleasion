@@ -23,7 +23,7 @@ _LINE_BREAKS: Final = str.maketrans(
 """Escapes for the characters Qt would break a row's label at."""
 
 
-def _value_text(value: JsonValue) -> str:
+def value_text(value: JsonValue) -> str:
     """Return how a value reads in the tree, with containers abbreviated."""
     if isinstance(value, dict):
         return '{...}'
@@ -57,10 +57,20 @@ class JsonNode:
 
     @property
     def text(self) -> str:
-        """The row's label, kept to one line."""
-        text = _value_text(self.value)
+        """The row's label, with line breaks escaped."""
+        text = value_text(self.value)
         label = f'{self.key}: {text}' if self.key else text
         return label.translate(_LINE_BREAKS)
+
+    @property
+    def tooltip(self) -> str | None:
+        """The row's tooltip, if it has one."""
+        return None
+
+    @property
+    def has_children(self) -> bool:
+        """Whether there are any children, without making them."""
+        return isinstance(self.value, (dict, list)) and bool(self.value)
 
     @property
     def child_count(self) -> int:
@@ -71,16 +81,19 @@ class JsonNode:
     def children(self) -> list[JsonNode]:
         """The child nodes, in document order."""
         if self._children is None:
-            if isinstance(self.value, dict):
-                entries = [(str(key), value) for key, value in self.value.items()]
-            elif isinstance(self.value, list):
-                entries = [(f'[{index}]', value) for index, value in enumerate(self.value)]
-            else:
-                entries = []
             self._children = [
-                JsonNode(value, key, self, row) for row, (key, value) in enumerate(entries)
+                type(self)(value, key, self, row)
+                for row, (key, value) in enumerate(self._entries())
             ]
         return self._children
+
+    def _entries(self) -> Iterable[tuple[str, JsonValue]]:
+        """Return the key and value of each child."""
+        if isinstance(self.value, dict):
+            return self.value.items()
+        if isinstance(self.value, list):
+            return ((f'[{index}]', value) for index, value in enumerate(self.value))
+        return ()
 
     def walk(self) -> Iterator[JsonNode]:
         """Yield this node and everything below it, in document order."""
@@ -91,14 +104,29 @@ class JsonNode:
             pending.extend(reversed(node.children))
 
 
+def _document_node(data: JsonValue, node_type: type[JsonNode]) -> JsonNode:
+    """Return the node whose children are the document's top-level rows."""
+    # A lone scalar has no children of its own, so it becomes the only row
+    return node_type(data if isinstance(data, (dict, list)) else {'': data})
+
+
 class JsonTreeModel(QAbstractItemModel):
     """Keep a JSON document in Python, materializing Qt data only for requested rows."""
 
-    def __init__(self, data: JsonValue, parent: QObject | None = None) -> None:
+    def __init__(
+        self,
+        data: JsonValue,
+        parent: QObject | None = None,
+        node_type: type[JsonNode] = JsonNode,
+    ) -> None:
         super().__init__(parent)
-        # A lone scalar has no children of its own, so it becomes the only row
-        document: JsonValue = data if isinstance(data, (dict, list)) else {'': data}
-        self._root = JsonNode(document)
+        self._root = _document_node(data, node_type)
+
+    def load(self, data: JsonValue, node_type: type[JsonNode]) -> None:
+        """Replace the document, with the kind of node to show it through."""
+        self.beginResetModel()
+        self._root = _document_node(data, node_type)
+        self.endResetModel()
 
     def node_at(self, index: QModelIndex | QPersistentModelIndex) -> JsonNode:
         """Return the node behind an index, or the document for an invalid one."""
@@ -109,7 +137,7 @@ class JsonTreeModel(QAbstractItemModel):
         return QModelIndex() if node.parent is None else self.createIndex(node.row, 0, node)
 
     def search_snapshot(self) -> list[tuple[JsonNode, str]]:
-        """Return every row with its lowercase text, for a worker thread to search."""
+        """Return every row with its lowercase text, making the nodes not made yet."""
         return [(node, node.text.lower()) for node in self._root.walk() if node is not self._root]
 
     @staticmethod
@@ -137,6 +165,10 @@ class JsonTreeModel(QAbstractItemModel):
         return QModelIndex() if parent is None else self.index_of(parent)
 
     @override
+    def hasChildren(self, parent: QModelIndex | QPersistentModelIndex = QModelIndex()) -> bool:  # ruff: ignore[function-call-in-parameter-default]
+        return self.node_at(parent).has_children
+
+    @override
     def rowCount(self, parent: QModelIndex | QPersistentModelIndex = QModelIndex()) -> int:  # ruff: ignore[function-call-in-parameter-default]
         return self.node_at(parent).child_count
 
@@ -150,6 +182,10 @@ class JsonTreeModel(QAbstractItemModel):
         index: QModelIndex | QPersistentModelIndex,
         role: int = Qt.ItemDataRole.DisplayRole,
     ) -> object:
-        if index.isValid() and role == Qt.ItemDataRole.DisplayRole:
+        if not index.isValid():
+            return None
+        if role == Qt.ItemDataRole.DisplayRole:
             return self.node_at(index).text
+        if role == Qt.ItemDataRole.ToolTipRole:
+            return self.node_at(index).tooltip
         return None

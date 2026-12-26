@@ -23,9 +23,9 @@ lazy from PySide6.QtGui import QCloseEvent
 
 from fleasion.cache.preview.content import PreviewAsset
 from fleasion.cache.preview.texture_pack import FetchedTexture, recent_downloads
-from fleasion.gui.json_tree_model import JsonNode, JsonTreeModel
 from fleasion.gui.json_tree_view import JsonTreeView
 from fleasion.localization import tr, tr_count
+from fleasion.widgets.json_tree_model import JsonNode, JsonTreeModel
 from fleasion.widgets.preview.panel import PreviewPanel
 from fleasion.widgets.spacing import GAP, PANEL_MARGINS
 from fleasion.widgets.text import style_text

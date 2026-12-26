@@ -526,7 +526,6 @@ TURKISH: dict[str, str] = {
     'cache.texturepack.api_no_data': 'API veri döndürmedi',
     'cache_json.item_count.one': '{count} öğe',
     'cache_json.item_count.other': '{count} öğe',
-    'cache_json.loading': '(yükleniyor...)',
     'config_watcher.detail_line': '• {name}: {reason}',
     'config_watcher.invalid_many': '{names} ve {last} geçerli Fleasion yapılandırmaları değil.',
     'config_watcher.invalid_many_more': '{names} ve {count} tane daha geçerli Fleasion yapılandırmaları değil.',

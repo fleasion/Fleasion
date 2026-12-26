@@ -526,7 +526,6 @@ KAZAKH: dict[str, str] = {
     'cache.texturepack.api_no_data': 'API дерек қайтармады',
     'cache_json.item_count.one': '{count} элемент',
     'cache_json.item_count.other': '{count} элемент',
-    'cache_json.loading': '(жүктелуде...)',
     'config_watcher.detail_line': '• {name}: {reason}',
     'config_watcher.invalid_many': '{names} және {last} жарамды Fleasion конфигурациялары емес.',
     'config_watcher.invalid_many_more': '{names} және тағы {count} конфигурация жарамды Fleasion конфигурациялары емес.',

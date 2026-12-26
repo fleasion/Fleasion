@@ -526,7 +526,6 @@ POLISH: dict[str, str] = {
     'cache.texturepack.api_no_data': 'API nie zwróciło żadnych danych',
     'cache_json.item_count.one': 'Pozycja {count}',
     'cache_json.item_count.other': '{count} elementów',
-    'cache_json.loading': '(ładowanie...)',
     'config_watcher.detail_line': '• {name}: {reason}',
     'config_watcher.invalid_many': '{names} i {last} nie są prawidłowymi konfiguracjami Fleasion.',
     'config_watcher.invalid_many_more': '{names} i {count} inne nie są prawidłowymi konfiguracjami Fleasion.',

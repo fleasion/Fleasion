@@ -526,7 +526,6 @@ DUTCH: dict[str, str] = {
     'cache.texturepack.api_no_data': 'API heeft geen gegevens teruggegeven',
     'cache_json.item_count.one': '{count} item',
     'cache_json.item_count.other': '{count} items',
-    'cache_json.loading': '(laden...)',
     'config_watcher.detail_line': '• {name}: {reason}',
     'config_watcher.invalid_many': '{names} en {last} zijn geen geldige Fleasion-configuraties.',
     'config_watcher.invalid_many_more': '{names} en nog {count} andere zijn geen geldige Fleasion-configuraties.',

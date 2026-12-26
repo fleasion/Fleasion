@@ -526,7 +526,6 @@ FILIPINO: dict[str, str] = {
     'cache.texturepack.api_no_data': 'Walang ibinalik na datos ang API',
     'cache_json.item_count.one': '{count} item',
     'cache_json.item_count.other': '{count} item',
-    'cache_json.loading': '(naglo-load...)',
     'config_watcher.detail_line': '• {name}: {reason}',
     'config_watcher.invalid_many': 'Hindi wastong Fleasion config ang {names} at {last}.',
     'config_watcher.invalid_many_more': 'Hindi wastong Fleasion config ang {names}, at {count} pa.',

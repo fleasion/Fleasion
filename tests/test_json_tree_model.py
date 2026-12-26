@@ -8,13 +8,18 @@ import pytest
 
 pytest.importorskip('PySide6')
 
-from PySide6.QtCore import QCoreApplication, QItemSelectionModel, QModelIndex, Qt
+from PySide6.QtCore import (
+    QCoreApplication,
+    QItemSelectionModel,
+    QModelIndex,
+    Qt,
+)
 from PySide6.QtTest import QAbstractItemModelTester, QTest
 from PySide6.QtWidgets import QApplication
 
-from fleasion.gui.json_tree_model import JsonNode, JsonTreeModel
 from fleasion.gui.json_tree_view import JsonSelectionModel
 from fleasion.gui.json_viewer import JsonTreeViewer
+from fleasion.widgets.json_tree_model import JsonNode, JsonTreeModel
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -54,14 +59,21 @@ class _Viewer(JsonTreeViewer):
         self.on_import_ids(self._get_selected_values())
         return self.imported
 
-    def search(self, query: str) -> list[str]:
+    def finish_worker(self, query: str) -> None:
+        """Search, stopping short of taking in the worker's matches."""
         self.search_input.setText(query)
         self._search_debounce.stop()
         self._do_search()
         worker = self._search_worker
         assert worker is not None and worker.wait(SEARCH_TIMEOUT_MS)
+
+    def match_texts(self) -> list[str]:
         QCoreApplication.processEvents()
         return [node.text for node in self._search_matches]
+
+    def search(self, query: str) -> list[str]:
+        self.finish_worker(query)
+        return self.match_texts()
 
     def selected_text(self) -> list[str]:
         return [self.model.node_at(index).text for index in self.tree.selectedIndexes()]

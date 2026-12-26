@@ -526,7 +526,6 @@ SWEDISH: dict[str, str] = {
     'cache.texturepack.api_no_data': 'API returnerade inga data',
     'cache_json.item_count.one': '{count} artikel',
     'cache_json.item_count.other': '{count} artiklar',
-    'cache_json.loading': '(laddar...)',
     'config_watcher.detail_line': '• {name}: {reason}',
     'config_watcher.invalid_many': '{names} och {last} är inte giltiga Fleasion-konfigurationer.',
     'config_watcher.invalid_many_more': '{names} och {count} fler är inte giltiga Fleasion-konfigurationer.',

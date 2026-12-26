@@ -526,7 +526,6 @@ RUSSIAN: dict[str, str] = {
     'cache.texturepack.api_no_data': 'API не вернул данные',
     'cache_json.item_count.one': '{count} элемент',
     'cache_json.item_count.other': '{count} элементов',
-    'cache_json.loading': '(загрузка...)',
     'config_watcher.detail_line': '• {name}: {reason}',
     'config_watcher.invalid_many': '{names} и {last} не являются допустимыми конфигурациями Fleasion.',
     'config_watcher.invalid_many_more': '{names} и ещё {count} не являются допустимыми конфигурациями Fleasion.',

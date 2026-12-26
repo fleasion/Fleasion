@@ -12,7 +12,7 @@ if TYPE_CHECKING:
     from PySide6.QtGui import QPainter
     from PySide6.QtWidgets import QStyleOptionViewItem
 
-    from fleasion.gui.json_tree_model import JsonNode, JsonTreeModel
+    from fleasion.widgets.json_tree_model import JsonNode, JsonTreeModel
 
 
 class JsonSelectionModel(QItemSelectionModel):

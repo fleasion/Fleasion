@@ -526,7 +526,6 @@ SPANISH: dict[str, str] = {
     'cache.texturepack.api_no_data': 'API no devolvió datos',
     'cache_json.item_count.one': '{count} elemento',
     'cache_json.item_count.other': '{count} elementos',
-    'cache_json.loading': '(cargando...)',
     'config_watcher.detail_line': '• {name}: {reason}',
     'config_watcher.invalid_many': '{names} y {last} no son configuraciones de Fleasion válidas.',
     'config_watcher.invalid_many_more': '{names}y {count} más no son configuraciones de Fleasion válidas.',

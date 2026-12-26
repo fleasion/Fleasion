@@ -526,7 +526,6 @@ VIETNAMESE: dict[str, str] = {
     'cache.texturepack.api_no_data': 'API không trả về dữ liệu',
     'cache_json.item_count.one': '{count} mục',
     'cache_json.item_count.other': '{count} mục',
-    'cache_json.loading': '(đang tải...)',
     'config_watcher.detail_line': '• {name}: {reason}',
     'config_watcher.invalid_many': '{names} và {last} không phải cấu hình Fleasion hợp lệ.',
     'config_watcher.invalid_many_more': '{names} và thêm {count} mục khác không phải cấu hình Fleasion hợp lệ.',

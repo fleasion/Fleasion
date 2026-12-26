@@ -528,7 +528,6 @@ ARABIC: dict[str, str] = {
     'cache.texturepack.api_no_data': 'لم تُرجع واجهة API أي بيانات',
     'cache_json.item_count.one': 'عنصر واحد ({count})',
     'cache_json.item_count.other': '{count} من العناصر',
-    'cache_json.loading': '(جارٍ التحميل...)',
     'config_watcher.detail_line': '• {name}: {reason}',
     'config_watcher.invalid_many': '{names} و{last} ليست تكوينات صالحة لـ Fleasion.',
     'config_watcher.invalid_many_more': '{names} و{count} أخرى ليست تكوينات صالحة لـ Fleasion.',
