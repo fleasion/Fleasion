@@ -1792,6 +1792,7 @@ def test_windows_auto_cache_clear_on_real_player_exit(
         is_env_proxy_started_player=_path_callback(lambda _path: False),
         new_env_proxy_player_pids=new_players,
         mark_env_proxy_players_handled=handled.update,
+        player_age_seconds=_path_callback(lambda _path: 0.0),
     )
     monkeypatch.setattr(roblox_monitor_module, 'sys', SimpleNamespace(platform='win32'))
     monkeypatch.setattr(host_os, 'IS_WINDOWS', True)
@@ -3167,8 +3168,7 @@ def test_windows_hosts_to_env_live_switch_rearms_gdk_after_proxy_restart(
         restart_for_mode_switch=lambda: events.append('restart_proxy'),
     )
     monitor = SimpleNamespace(
-        env_lifecycle=SimpleNamespace(handle_player_launch=_path_callback(lambda _path: True)),
-        is_player_running=lambda: False,
+        relaunch_running_players=lambda: events.append('relaunch_players'),
     )
     tray = SimpleNamespace(
         proxy_master=proxy_master,
@@ -3210,6 +3210,7 @@ def test_windows_hosts_to_env_live_switch_rearms_gdk_after_proxy_restart(
         'dialog',
         'restart_proxy',
         ('arm_gdk', proxy_master),
+        'relaunch_players',
         'notify',
     ]
 

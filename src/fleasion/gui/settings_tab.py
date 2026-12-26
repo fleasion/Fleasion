@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import sys
 from functools import partial
-from pathlib import Path
 from typing import TYPE_CHECKING, Literal, cast, override
 
 from PySide6.QtCore import QEvent, QSignalBlocker, Qt, QTimer
@@ -39,7 +38,7 @@ from fleasion.gui.page_margins import PageMargins
 from fleasion.gui.theme import ThemeManager
 from fleasion.localization import available_languages, get_language, tr
 from fleasion.metadata import APP_METADATA
-from fleasion.utils import CONFIG_DIR, get_roblox_player_exe_path, log_buffer, run_in_thread
+from fleasion.utils import CONFIG_DIR, log_buffer, run_in_thread
 from fleasion.utils.integration.autostart import sync_autostart
 from fleasion.utils.integration.shortcuts import sync_desktop_integration
 from fleasion.utils.linux.client_keys import ROSEMARY_CLIENT_KEYS, LinuxClientKey
@@ -966,18 +965,8 @@ class SettingsTab(QWidget):
                     # published its final loopback URL.
                     run_in_thread(arm_windows_gdk_env_proxy_when_ready)(proxy_master)
             monitor = self._tray.roblox_monitor if self._tray else None
-            lifecycle = monitor.env_lifecycle if monitor is not None else None
-            if (
-                lifecycle is not None
-                and monitor is not None
-                and self._config.settings.proxy_features_enabled
-                and monitor.is_player_running()
-            ):
-                if sys.platform.startswith('linux'):
-                    exe_path = Path(platform_linux.selected_linux_client_app_id())
-                else:
-                    exe_path = get_roblox_player_exe_path()
-                run_in_thread(lifecycle.handle_player_launch)(exe_path)
+            if monitor is not None and self._config.settings.proxy_features_enabled:
+                monitor.relaunch_running_players()
         if new_mode == 'hosts' and previous_mode != 'hosts':
             proxy_master = self._tray.proxy_master if self._tray else None
             can_live_switch = bool(
