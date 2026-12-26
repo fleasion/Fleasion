@@ -57,6 +57,18 @@ jobs:
           echo "artifact_version=$artifact_version" >> "$GITHUB_OUTPUT"
           echo "is_prerelease=$is_prerelease" >> "$GITHUB_OUTPUT"
 
+      # Draft releases are tagged from pyproject.toml, so a mismatched tag would
+      # end up with a draft for a different version
+      - name: Check tag matches version
+        if: github.ref_type == 'tag'
+        env:
+          EXPECTED_TAG: v${{ steps.version.outputs.app_version }}
+        run: |
+          if [ "$GITHUB_REF_NAME" != "$EXPECTED_TAG" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match pyproject.toml, expected $EXPECTED_TAG"
+            exit 1
+          fi
+
   build:
     name: Build ${{ matrix.name }}
     needs: prepare
