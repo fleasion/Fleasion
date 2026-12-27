@@ -237,8 +237,13 @@ def run_application() -> None:
     if sys.platform.startswith('linux'):
         QApplication.setDesktopFileName('fleasion')
 
-    # Create Qt application
-    app = QApplication(application_arguments(sys.argv))
+    # Reuse an existing QApplication created by the UI-first bootstrap loader
+    existing_app = QApplication.instance()
+    app = (
+        existing_app
+        if isinstance(existing_app, QApplication)
+        else QApplication(application_arguments(sys.argv))
+    )
     use_portal_when_available(app)
     _sigint_timer = install_gui_sigint_handler(app)
     single_instance_state.app = app

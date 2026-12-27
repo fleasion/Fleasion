@@ -215,6 +215,7 @@ class Settings(Section):
     #
 
     open_dashboard_on_launch: bool = True
+    show_bootstrap_window: bool = True
     run_on_boot: bool = True
     desktop_integration: bool = True
     close_to_tray: bool = True

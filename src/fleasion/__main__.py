@@ -25,13 +25,13 @@ def main() -> None:
         return
 
     try:
-        from fleasion.app.core import run_application
+        from fleasion.app.bootstrap_window import run_ui_first_boot
     except (ImportError, OSError) as exc:
         if not report_blocked_startup(exc):
             raise
         sys.exit(1)
 
-    run_application()
+    run_ui_first_boot()
 
 
 if __name__ == '__main__':

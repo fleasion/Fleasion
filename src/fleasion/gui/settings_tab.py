@@ -652,6 +652,10 @@ class SettingsTab(QWidget):
         bind_check(self._open_dashboard_chk, self._settings, 'open_dashboard_on_launch')
         section.add_widget(self._open_dashboard_chk)
 
+        self._show_bootstrap_window_chk = QCheckBox(tr('ui.gui.settings_tab.show_bootstrap_window'))
+        bind_check(self._show_bootstrap_window_chk, self._settings, 'show_bootstrap_window')
+        section.add_widget(self._show_bootstrap_window_chk)
+
         self._auto_clear_cache_chk = QCheckBox(tr('ui.gui.settings_tab.auto_clear_cache_on_exit'))
         bind_check(self._auto_clear_cache_chk, self._settings, 'auto_delete_cache_on_exit')
         section.add_widget(self._auto_clear_cache_chk)
