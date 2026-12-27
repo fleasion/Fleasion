@@ -995,7 +995,7 @@ class SubplaceJoinerTab(QWidget):
         self.recent_contents.setBackgroundRole(QPalette.ColorRole.Base)
         self.recent_layout = QVBoxLayout(self.recent_contents)
         self.recent_layout.setContentsMargins(9, 8, 9, 8)
-        self.recent_layout.setSpacing(5)
+        self.recent_layout.setSpacing(1)
         self._recent_scroll.setWidget(self.recent_contents)
         sidebar.addWidget(self._recent_scroll, 1)
         yield
@@ -1015,7 +1015,7 @@ class SubplaceJoinerTab(QWidget):
         self.fav_contents.setBackgroundRole(QPalette.ColorRole.Base)
         self.fav_layout = QVBoxLayout(self.fav_contents)
         self.fav_layout.setContentsMargins(9, 8, 9, 8)
-        self.fav_layout.setSpacing(5)
+        self.fav_layout.setSpacing(1)
         self._fav_scroll.setWidget(self.fav_contents)
         sidebar.addWidget(self._fav_scroll, 1)
 
