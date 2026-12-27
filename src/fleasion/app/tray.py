@@ -1182,12 +1182,21 @@ class SystemTray:
             and not _app_is_admin()
         )
 
+        # A verified replacement starts its proxy while this one is still up. Outside
+        # Windows that cannot bind the Env Proxy's fixed port, so close this copy
+        # first: the new one is started with --kill-others
+        verify_startup = not (
+            sys.platform != 'win32'
+            and self.app_config.settings.proxy_mode is ProxyMode.ENV
+            and self.app_config.settings.proxy_features_enabled
+        )
+
         # The new process reads the settings file, so pending changes go first
         self.app_config.file.flush()
         try:
             restarted = restart_fleasion_normally(
                 preserve_env_proxy_player=preserve_player,
-                verify_startup=True,
+                verify_startup=verify_startup,
                 require_admin=requires_admin,
             )
         except RestartHandoffUncertain as exc:

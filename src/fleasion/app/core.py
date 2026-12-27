@@ -82,6 +82,7 @@ from fleasion.app.roblox_launch import (
 from fleasion.app.roblox_monitor import RobloxExitMonitor
 from fleasion.app.single_instance import (
     SINGLE_INSTANCE_KEY,
+    claim_single_instance_after_kill,
     should_reclaim_stale_single_instance,
     single_instance_state,
     start_single_instance_control_server,
@@ -326,6 +327,16 @@ def run_application() -> None:
         shared_memory = QSharedMemory(SINGLE_INSTANCE_KEY)
         shared_memory_created = shared_memory.create(1)
 
+    # A restart's old copy is our parent, which the process search skips, and it
+    # can still be closing. Wait for its slot instead of asking about it
+    if (
+        not shared_memory_created
+        and args.kill_others
+        and (claimed := claim_single_instance_after_kill(timeout=30.0))
+    ):
+        shared_memory = claimed
+        shared_memory_created = True
+
     if shared_memory_created:
         single_instance_state.shared_memory = shared_memory
 
@@ -390,10 +401,13 @@ def run_application() -> None:
                 sys.exit(0)
             else:
                 kill_other_fleasion_instances()
+                # Without the slot this copy could never restart itself
+                if claimed := claim_single_instance_after_kill():
+                    shared_memory = claimed
+                    single_instance_state.shared_memory = claimed
 
         # If "Run Anyway" or "Kill Others" (admin path) is clicked, we proceed
-        # Note: shared_memory object will be garbage collected or go out of scope,
-        # but since we didn't successfully create it, we don't hold the lock
+        # "Run Anyway" leaves the slot with the other instance
 
     # Load the settings before the elevation gate so the non-elevated
     # process can still build the prompt UI and show a fallback dialog

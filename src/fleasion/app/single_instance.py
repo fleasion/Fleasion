@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -50,6 +51,22 @@ def should_reclaim_stale_single_instance(
     if not (sys.platform == 'darwin' or sys.platform.startswith('linux')):
         return False
     return not _other_fleasion_pids()
+
+
+def claim_single_instance_after_kill(timeout: float = 5.0) -> QSharedMemory | None:
+    """Take the slot once killed instances have exited, or return None if they never do."""
+    deadline = time.monotonic() + timeout
+    while True:
+        shared_memory = QSharedMemory(SINGLE_INSTANCE_KEY)
+        if shared_memory.create(1):
+            return shared_memory
+        if should_reclaim_stale_single_instance(shared_memory.error()):
+            stale = QSharedMemory(SINGLE_INSTANCE_KEY)
+            if stale.attach():
+                stale.detach()
+        if time.monotonic() >= deadline:
+            return None
+        time.sleep(0.1)
 
 
 def handle_single_instance_command(socket: QLocalSocket, tray: SystemTray) -> None:
