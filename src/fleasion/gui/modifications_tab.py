@@ -5220,8 +5220,11 @@ class _ProfilePictureResults(QObject):
     username_resolved = Signal(str, str)
     """A user ID and its username, empty if the lookup failed."""
 
-    user_id_resolved = Signal(str, str, str)
-    """A typed username, its user ID and its exact spelling, empty if not found."""
+    user_id_resolved = Signal(str, object, str)
+    """A typed username, its user ID and its exact spelling, empty if not found.
+
+    The ID is None if the lookup itself failed.
+    """
 
     image_loaded = Signal(str, bytes)
     """A cache key and its image, empty if the download failed."""
@@ -5868,11 +5871,13 @@ class ModificationsTab(QWidget):
             user = find_user(typed)
         except requests.RequestException, ValueError:
             log_buffer.log('profile-picture-spoofer', 'Username lookup failed')
+            self._pfp_results.user_id_resolved.emit(typed, None, '')
+            return
         self._pfp_results.user_id_resolved.emit(
             typed, user.user_id if user else '', user.name if user else ''
         )
 
-    def _on_pfp_user_id_resolved(self, typed: str, user_id: str, username: str) -> None:
+    def _on_pfp_user_id_resolved(self, typed: str, user_id: str | None, username: str) -> None:
         """Put the found ID, which is what the spoofer matches, beside the name."""
         self._pfp_user_id_inflight.discard(typed)
         if user_id:
@@ -5887,6 +5892,16 @@ class ModificationsTab(QWidget):
                 or username_item is None
                 or username_item.data(Qt.ItemDataRole.UserRole) != typed
             ):
+                continue
+            if user_id is None:
+                # Offline or rate limited: keep the player and show their name again
+                previous = self._pfp_loading
+                self._pfp_loading = True
+                try:
+                    username_item.setData(Qt.ItemDataRole.UserRole, None)
+                finally:
+                    self._pfp_loading = previous
+                self._request_pfp_username(row, self._normalize_pfp_target(target_item.text()))
                 continue
             previous = self._pfp_loading
             self._pfp_loading = True
