@@ -18,6 +18,7 @@ DEFAULT_LANGUAGE = 'en'
 
 LANGUAGES: dict[str, str] = {
     'en': 'English',
+    'ja': '日本語',
     'ar': 'العربية',
     'es': 'Español',
     'pt': 'Português (Brasil)',
@@ -39,6 +40,7 @@ LANGUAGES: dict[str, str] = {
 # Maps a language code to its fleasion.translations module and table name
 _TRANSLATION_SOURCES: dict[str, tuple[str, str]] = {
     DEFAULT_LANGUAGE: ('en', 'ENGLISH'),
+    'ja': ('ja', 'JAPANESE'),
     'ar': ('ar', 'ARABIC'),
     'es': ('es', 'SPANISH'),
     'pt': ('pt', 'PORTUGUESE'),
