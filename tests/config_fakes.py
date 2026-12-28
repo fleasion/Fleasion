@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import tempfile
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Final, cast
 
 from fleasion.config.app_config import AppConfig
 from fleasion.config.migrations import SETTINGS_VERSION, VERSION_KEY
@@ -17,6 +17,12 @@ if TYPE_CHECKING:
     from fleasion.utils.formats.json_types import JsonObject
 
 
+_FOLDERS: Final = tempfile.TemporaryDirectory(
+    prefix='fleasion-test-config-', ignore_cleanup_errors=True
+)
+"""Holds the folder of every config, until the tests are done."""
+
+
 def config_with(**values: object) -> AppConfig:
     """An ``AppConfig`` loaded from ``values``, as if this build had saved them.
 
@@ -24,7 +30,7 @@ def config_with(**values: object) -> AppConfig:
     proxy records. The settings file and configs folder live in a fresh
     temporary folder.
     """
-    folder = Path(tempfile.mkdtemp(prefix='fleasion-test-config-'))
+    folder = Path(tempfile.mkdtemp(dir=_FOLDERS.name))
     # Saved by this build, so no migration rewrites them
     stored = {VERSION_KEY: SETTINGS_VERSION, **values}
     file = SettingsFile(folder / 'settings.json', cast('JsonObject', stored))

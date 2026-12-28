@@ -1,40 +1,113 @@
 """Repository-wide pytest environment guards."""
 
+import gc
 import os
 import socket
 import sys
 import threading
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
+from pathlib import Path, PurePath
 from tempfile import TemporaryDirectory
-from typing import Protocol
+from typing import Final, Protocol, cast
 
 import pytest
 
 _THREADED_ASYNCIO_MARKER = 'threaded_asyncio'
 
+#
+# Keeping tests away from the computer running them
+#
+
+_USER_FOLDER_KEYS: Final = {
+    'win32': ('LOCALAPPDATA', 'APPDATA', 'USERPROFILE'),
+    'darwin': ('FLEASION_USER_HOME', 'HOME'),
+}
+"""Environment variables that lead to the user's own files, by platform."""
+
+_LINUX_USER_FOLDER_KEYS: Final = ('XDG_CONFIG_HOME', 'XDG_RUNTIME_DIR', 'HOME')
+
+_UNSET_FOLDER_KEYS: Final = ('XDG_DATA_HOME', 'XDG_CACHE_HOME', 'XDG_STATE_HOME')
+"""Variables most computers leave unset, so these folders are found through ``HOME``."""
+
+_REAL_PROGRAMS: Final = frozenset(
+    {
+        'certutil',
+        'flatpak',
+        'launchctl',
+        'netsh',
+        'open',
+        'osascript',
+        'pkexec',
+        'schtasks',
+        'sudo',
+        'systemctl',
+        'xdg-open',
+    }
+)
+"""Programs that open clients, ask for passwords or change the system."""
+
+_HOSTS_FILES: Final = frozenset(
+    {'/etc/hosts', '/private/etc/hosts', 'c:\\windows\\system32\\drivers\\etc\\hosts'}
+)
+
+_LOCAL_NAMES: Final = frozenset({'localhost', '', '::', '::1'})
+"""Names a test may look up besides IPv4 addresses of this computer."""
+
 
 class _PytestConfigIsolation:
-    config_home: TemporaryDirectory[str] | None = None
-    environment_key: str | None = None
-    original_value: str | None = None
+    user_folders: TemporaryDirectory[str] | None = None
+    original_values: Final[dict[str, str | None]] = {}
+
+
+def _refuse_program(program: object) -> None:
+    if isinstance(program, bytes):
+        program = os.fsdecode(program)
+    if not isinstance(program, str | PurePath):
+        return
+    name = PurePath(program).name.lower().removesuffix('.exe')
+    if name in _REAL_PROGRAMS:
+        msg = f'Tests must not run the real {name}'
+        raise FileNotFoundError(msg)
+
+
+def _refuse_lookup(host: object) -> None:
+    name = host.decode() if isinstance(host, bytes) else host
+    if isinstance(name, str) and name not in _LOCAL_NAMES and not name.startswith(('127.', '0.')):
+        raise socket.gaierror(socket.EAI_NONAME, f'Tests must not look up {name}')
+
+
+def _refuse_real_system(event: str, args: tuple[object, ...]) -> None:
+    """Refuse what no test may do, also in threads that outlive the test's patches."""
+    match event, args:
+        case 'subprocess.Popen', (executable, command, *_):
+            _refuse_program(executable)
+            if isinstance(command, list | tuple):
+                _refuse_program(next(iter(cast('Iterable[object]', command)), None))
+        case 'socket.getaddrinfo', (host, *_):
+            _refuse_lookup(host)
+        case 'open', (str() as path, *_) if path.lower() in _HOSTS_FILES:
+            msg = f'Tests must not open the real {path}'
+            raise PermissionError(msg)
+        case _:
+            pass
 
 
 def pytest_sessionstart(session: pytest.Session) -> None:
-    """Keep all Fleasion config paths in an isolated tree during pytest."""
+    """Keep the user's files, clients and network out of reach during pytest."""
     del session
     if 'fleasion.utils.paths' in sys.modules:
         pytest.exit('Fleasion paths were initialized before pytest could isolate the user config')
-    key = (
-        'LOCALAPPDATA'
-        if sys.platform == 'win32'
-        else 'FLEASION_USER_HOME'
-        if sys.platform == 'darwin'
-        else 'XDG_CONFIG_HOME'
-    )
-    _PytestConfigIsolation.environment_key = key
-    _PytestConfigIsolation.original_value = os.environ.get(key)
-    _PytestConfigIsolation.config_home = TemporaryDirectory(prefix='fleasion-pytest-config-')
-    os.environ[key] = _PytestConfigIsolation.config_home.name
+
+    _PytestConfigIsolation.user_folders = TemporaryDirectory(prefix='fleasion-pytest-')
+    for key in _USER_FOLDER_KEYS.get(sys.platform, _LINUX_USER_FOLDER_KEYS):
+        _PytestConfigIsolation.original_values[key] = os.environ.get(key)
+        folder = Path(_PytestConfigIsolation.user_folders.name, key.lower())
+        folder.mkdir(mode=0o700)
+        os.environ[key] = str(folder)
+    for key in _UNSET_FOLDER_KEYS:
+        _PytestConfigIsolation.original_values[key] = os.environ.pop(key, None)
+
+    sys.addaudithook(_refuse_real_system)
 
 
 def _delete_leftover_top_level_widgets() -> None:
@@ -62,15 +135,14 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     """Restore the external environment after pytest finishes."""
     del session, exitstatus
     _delete_leftover_top_level_widgets()
-    key = _PytestConfigIsolation.environment_key
-    if key is not None:
-        if _PytestConfigIsolation.original_value is None:
+    for key, value in _PytestConfigIsolation.original_values.items():
+        if value is None:
             os.environ.pop(key, None)
         else:
-            os.environ[key] = _PytestConfigIsolation.original_value
-    if _PytestConfigIsolation.config_home is not None:
-        _PytestConfigIsolation.config_home.cleanup()
-        _PytestConfigIsolation.config_home = None
+            os.environ[key] = value
+    if _PytestConfigIsolation.user_folders is not None:
+        _PytestConfigIsolation.user_folders.cleanup()
+        _PytestConfigIsolation.user_folders = None
 
 
 class _ThreadFactory(Protocol):
@@ -156,6 +228,9 @@ def _finish_qt_deletions() -> Iterator[None]:  # pyright: ignore[reportUnusedFun
 
     if isinstance(QApplication.instance(), QApplication):
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+        # Collected on another thread, leftover widgets crash Qt
+        gc.collect()
 
 
 @pytest.fixture(autouse=True)  # ruff: ignore[pytest-fixture-autouse]

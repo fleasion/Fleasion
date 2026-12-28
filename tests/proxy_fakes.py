@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import itertools
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
@@ -11,6 +12,7 @@ from fleasion.config.types import ProxyMode
 from fleasion.proxy.options import RuntimeOptions
 from fleasion.proxy.replacement_index import ReplacementSnapshot
 from fleasion.proxy.runtime.linux_client import LinuxClientSession
+from fleasion.proxy.transport.upstream import UpstreamConnectResult
 from fleasion.utils.linux.client_keys import LinuxClientKey
 
 if TYPE_CHECKING:
@@ -18,8 +20,9 @@ if TYPE_CHECKING:
 
     from fleasion.config.replacements import FilteredReplacements
     from fleasion.config.types import ReplacementMaps
-    from fleasion.proxy.addons.texture_stripper import TextureStripper
+    from fleasion.proxy.addons.texture_stripper import CdnMatch, TextureStripper
     from fleasion.proxy.master import ProxyMaster
+    from fleasion.proxy.server import FleasionProxy
     from fleasion.utils.linux.client_registry import LinuxClientInstallation
 
 
@@ -158,6 +161,11 @@ def use_replacements(stripper: TextureStripper, maps: ReplacementMaps) -> None:
         stripper.replacements = StaticReplacements(maps, current.filtered, current.enabled_configs)
 
 
+def cdn_route(stripper: TextureStripper, host: str, path: str) -> CdnMatch | None:
+    """The route a CDN request gets, rebuilding an expired one as the CDN feature does."""
+    return stripper.check_cdn_request(host, path) or stripper.resolve_expired_route(host, path)
+
+
 class FakeReplacements(ConfigReplacements):
     """A replacement source built from the callables a fake stripper used to hold."""
 
@@ -171,3 +179,46 @@ class FakeReplacements(ConfigReplacements):
         if get_filtered_replacements is not None:
             fake.get_filtered_replacements = get_filtered_replacements
         super().__init__(fake)
+
+
+#
+# Real sessions
+#
+
+
+async def loopback_exchange(
+    proxy: FleasionProxy, host: str, request: bytes, response: bytes
+) -> bytes:
+    """Send a request through a real session that Roblox answers with these bytes.
+
+    The request has to ask for the connection to be closed. The proxy is
+    stopped afterwards.
+    """
+
+    async def upstream(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        await reader.readuntil(b'\r\n\r\n')
+        writer.write(response)
+        await writer.drain()
+        writer.close()
+
+    async def client_side(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        up_reader, up_writer = await asyncio.open_connection('127.0.0.1', upstream_port)
+        await proxy.serve_decrypted_http_session(
+            reader, writer, host, UpstreamConnectResult(up_reader, up_writer, 'test', 'local')
+        )
+        writer.close()
+
+    upstream_server = await asyncio.start_server(upstream, '127.0.0.1', 0)
+    upstream_port = upstream_server.sockets[0].getsockname()[1]
+    async with (
+        upstream_server,
+        await asyncio.start_server(client_side, '127.0.0.1', 0) as server,
+    ):
+        try:
+            reader, writer = await asyncio.open_connection(*server.sockets[0].getsockname()[:2])
+            writer.write(request)
+            received = await asyncio.wait_for(reader.read(), timeout=5)
+            writer.close()
+        finally:
+            await proxy.stop()
+    return received

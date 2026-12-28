@@ -1,6 +1,12 @@
 from __future__ import annotations
 
+import socket
+import subprocess
+import tempfile
+from pathlib import Path
 from typing import TYPE_CHECKING, Never, Protocol, cast
+
+import pytest
 
 import conftest as pytest_config
 
@@ -139,3 +145,16 @@ def test_cross_thread_socket_wakeup_probe_reports_sandbox_denial() -> None:
     failure = _run_wakeup_probe(socketpair=lambda: (receiver, sender))
 
     assert failure == 'PermissionError: [Errno 1] Operation not permitted'
+
+
+def test_tests_cannot_reach_the_computer_running_them() -> None:
+    with pytest.raises(FileNotFoundError, match='must not run'):
+        subprocess.run(['flatpak', '--version'], check=False)
+    with pytest.raises(FileNotFoundError, match='must not run'):
+        subprocess.run(['/usr/bin/pkexec', '--version'], check=False)
+    with pytest.raises(socket.gaierror, match='must not look up'):
+        socket.create_connection(('www.example.com', 443), timeout=1)
+    with pytest.raises(PermissionError, match='must not open'):
+        Path('/etc/hosts').read_bytes()
+
+    assert Path(tempfile.gettempdir()) in Path.home().parents

@@ -1,15 +1,21 @@
 import importlib.util
+import shutil
 import socket
 import ssl
 import subprocess
+import threading
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import ModuleType
 from typing import Never, Protocol, cast
 
 import pytest
+
+import fleasion
 
 
 class _CachedContext(Protocol):
@@ -292,13 +298,18 @@ def test_http_download_to_uses_curl_fallback_after_urllib_failure(
     assert dest.read_bytes() == b'from curl'
     assert len(calls) == 1
     cmd, capture_output, check, text, creationflags = calls[0]
-    assert cmd[:8] == [
+    assert cmd[:12] == [
         '/usr/bin/curl',
         '--fail',
         '--location',
         '--silent',
         '--show-error',
-        '--max-time',
+        # A limit on the whole transfer would fail large downloads on slow lines
+        '--connect-timeout',
+        '30',
+        '--speed-limit',
+        '1',
+        '--speed-time',
         '30',
         '--output',
     ]
@@ -311,3 +322,45 @@ def test_http_download_to_uses_curl_fallback_after_urllib_failure(
     assert check is False
     assert text is True
     assert creationflags == 0x08000000
+
+
+@pytest.mark.skipif(shutil.which('curl') is None, reason='needs curl')
+def test_curl_fallback_finishes_a_slow_download(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The timeout is about a stalled connection, not about the whole transfer."""
+    http = _load_http_module()
+
+    class SlowHandler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            self.send_response(200)
+            self.send_header('Content-Length', '15')
+            self.end_headers()
+            for _chunk in range(15):
+                self.wfile.write(b'x')
+                self.wfile.flush()
+                time.sleep(0.2)
+
+        def log_message(self, format: str, *args: object) -> None:
+            del format, args
+
+    def fail_urlopen(*_args: object, **_kwargs: object) -> Never:
+        msg = 'urllib failed'
+        raise urllib.error.URLError(msg)
+
+    monkeypatch.setattr(http, '_urlopen', fail_urlopen)
+    dest = tmp_path / 'asset.bin'
+    with ThreadingHTTPServer(('127.0.0.1', 0), SlowHandler) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            http.http_download_to(
+                f'http://127.0.0.1:{server.server_port}/asset', dest, timeout=2
+            )
+        finally:
+            server.shutdown()
+
+    assert dest.read_bytes() == b'x' * 15
+
+
+def test_user_agent_names_the_running_version() -> None:
+    assert vars(_load_http_module())['_USER_AGENT'] == f'Fleasion/{fleasion.__version__}'
