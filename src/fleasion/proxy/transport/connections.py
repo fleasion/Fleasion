@@ -89,6 +89,12 @@ class ConnectionHandler:
     def __init__(self, proxy: FleasionProxy) -> None:
         self._proxy = proxy
         self.startup_peer_ports: set[int] | None = None
+        self.startup_progress: dict[int, str] | None = None
+
+    def _startup_stage(self, writer: asyncio.StreamWriter, stage: str) -> None:
+        """Record only startup milestones, without collecting request data."""
+        if self.startup_progress is not None and (port := _peer_port(writer)) is not None:
+            self.startup_progress[port] = stage
 
     async def handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         if self.startup_peer_ports is not None and (port := _peer_port(writer)) is not None:
@@ -235,11 +241,13 @@ class ConnectionHandler:
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> None:
         """Splice a connection the hosts file redirected, routed by its ClientHello."""
+        self._startup_stage(writer, 'waiting for local handshake')
         try:
             host, records = await asyncio.wait_for(
                 read_client_hello(reader), timeout=_FIRST_MESSAGE_TIMEOUT
             )
             if host not in self._proxy.intercept.hosts:
+                self._startup_stage(writer, 'route not selected')
                 writer.close()
                 return
             await self.serve_splice(
@@ -271,7 +279,9 @@ class ConnectionHandler:
 
         # The client's own TLS is relayed, so the upstream is plain TCP
         upstreams = self._proxy.upstreams
+        self._startup_stage(writer, 'waiting for upstream TCP')
         result = await upstreams.connect(host, tls=False)
+        self._startup_stage(writer, 'upstream TCP connected' if result.writer else 'TCP failed')
         if result.reader is None or result.writer is None:
             log_buffer.log(
                 'Proxy',

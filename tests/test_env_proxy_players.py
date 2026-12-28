@@ -133,3 +133,12 @@ def test_reused_retired_pid_does_not_hide_a_new_launch(pc: _Processes) -> None:
     pc.relaunch(10, 11)
     pc.parents |= {10: 1, 20: 10}
     assert pc.players.find_new() == {10, 20}
+
+
+def test_survivors_include_grandchildren_but_not_independent_players(pc: _Processes) -> None:
+    pc.parents |= {20: 10, 5: 20, 30: 1, 31: 30}
+    assert pc.players.surviving_children({10}) == {20, 5}
+    del pc.parents[20]
+    assert pc.players.surviving_children({10, 20}) == {5}
+    del pc.parents[5]
+    assert not pc.players.surviving_children({10, 20, 5})

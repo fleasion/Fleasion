@@ -93,6 +93,15 @@ class EnvProxyPlayers:
         """Return whether Env Proxy is done with this Player."""
         return pid in self._handled
 
+    def surviving_children(self, roots: set[int]) -> set[int]:
+        """Find live Player descendants of a launch that has just exited."""
+        running = set(self._processes.running_pids())
+        parents = {pid: self.parent_pid(pid) for pid in running - roots}
+        family = roots.copy()
+        while children := {pid for pid, parent in parents.items() if parent in family} - family:
+            family.update(children)
+        return {pid for pid in family & running if self._processes.is_running(pid)}
+
     def find_new(self) -> set[int]:
         """Return running Players that Env Proxy has not dealt with yet.
 

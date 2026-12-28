@@ -1547,6 +1547,62 @@ def _schedule_bloxstrap_watcher_handoff(
     )
 
 
+def _wait_for_player_family_exit(
+    pid: int, cancel_event: threading.Event | None, *, timeout: float = 2.0
+) -> bool:
+    """Let children of the old Player exit without touching independent launches."""
+    family = {pid}
+    deadline = time.monotonic() + timeout
+    while survivors := env_proxy_players.surviving_children(family):
+        if family == {pid}:
+            log_buffer.log(
+                'Launcher', f'Waiting for Player PID {pid} descendants: {sorted(survivors)}'
+            )
+        family.update(survivors)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            env_proxy_players.leave(survivors)
+            log_buffer.log(
+                'Launcher',
+                f'Skipped duplicate launch for PID {pid}: Players {sorted(survivors)} '
+                'still running without confirmed Env Proxy ownership',
+            )
+            return False
+        delay = min(0.05, remaining)
+        if cancel_event is None:
+            time.sleep(delay)
+        elif cancel_event.wait(delay):
+            return False
+    return True
+
+
+def _observe_player_start(
+    child: subprocess.Popen[bytes], cancel_event: threading.Event | None
+) -> None:
+    """Report the replacement process outcome independently of proxy readiness."""
+    started = time.monotonic()
+    visible = False
+    while cancel_event is None or not cancel_event.is_set():
+        code = child.poll()
+        elapsed = time.monotonic() - started
+        if code is not None or elapsed >= 5.0:
+            outcome = (
+                'still running' if code is None else f'exited with code 0x{code & 0xFFFFFFFF:08X}'
+            )
+            log_buffer.log(
+                'Launcher',
+                f'Env Proxy Player PID {child.pid} {outcome} after {elapsed:.2f}s, '
+                f'visible window observed={visible}',
+            )
+            return
+        if not visible:
+            visible = wait_for_roblox_window(0.2, pid=child.pid, cancel_event=cancel_event)
+        elif cancel_event is None:
+            time.sleep(0.25)
+        elif cancel_event.wait(0.25):
+            return
+
+
 def _relaunch_roblox_exe_with_proxy_env(
     proxy_url: str,
     *,
@@ -1730,6 +1786,14 @@ def _relaunch_roblox_exe_with_proxy_env(
             relaunch_result = False
             break
 
+        # A successful taskkill only confirms the selected PID exited
+        if (
+            selected_pid is not None
+            and not launch_arg
+            and not _wait_for_player_family_exit(pid, cancel_event)
+        ):
+            return False
+
         env = _proxy_environment(proxy_url)
         try:
             if cancel_event is not None and cancel_event.is_set():
@@ -1743,6 +1807,16 @@ def _relaunch_roblox_exe_with_proxy_env(
             break
         env_proxy_players.record_relaunch(pid, int(child.pid), str(exe_path))
         log_buffer.log('Launcher', f'{label} Env Proxy replaced PID {pid} with PID {child.pid}')
+        if selected_pid is not None:
+            try:
+                threading.Thread(
+                    target=_observe_player_start,
+                    args=(child, cancel_event),
+                    name='fleasion-player-start',
+                    daemon=True,
+                ).start()
+            except RuntimeError as exc:
+                log_buffer.log('Launcher', f'Could not monitor Player startup: {exc}')
         if bloxstrap_handoff is not None:
             try:
                 _schedule_bloxstrap_watcher_handoff(bloxstrap_handoff, int(child.pid), cancel_event)

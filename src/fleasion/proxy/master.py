@@ -1014,13 +1014,32 @@ class ProxyMaster:
                 # Match the probe sockets, ignoring unrelated traffic on the same listener
                 connected: set[int] = set()
                 accepted: set[int] = set()
+                progress: dict[int, str] = {}
+                proxy.connections.startup_progress = progress
                 proxy.connections.startup_peer_ports = accepted
+                failures: list[str] = []
+                ok = True
                 try:
-                    ok, failures = await self_tests.splice_connect_probe_result(
-                        hosts, port, explicit_proxy=False, connected_ports=connected
-                    )
+                    # Snapshot each failed route before a late connection can
+                    # change its last milestone during the next probe.
+                    for host in sorted(hosts):
+                        ports: set[int] = set()
+                        passed, errors = await self_tests.splice_connect_probe_result(
+                            {host}, port, explicit_proxy=False, connected_ports=ports
+                        )
+                        connected.update(ports)
+                        failures.extend(errors)
+                        if not passed:
+                            ok = False
+                            for source_port in sorted(ports):
+                                stage = progress.get(source_port, 'no handler progress')
+                                log_buffer.log(
+                                    'ProxyDiag',
+                                    f'Hosts probe {host} port {source_port} failed at {stage}',
+                                )
                 finally:
                     proxy.connections.startup_peer_ports = None
+                    proxy.connections.startup_progress = None
                 matched = len(connected & accepted)
                 log_buffer.log(
                     'ProxyDiag',

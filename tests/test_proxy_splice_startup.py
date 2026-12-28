@@ -64,6 +64,8 @@ def test_direct_hosts_splice_probe_requires_upstream_tls_handshake(tmp_path: Pat
             await proxy.start()
             connected: set[int] = set()
             accepted: set[int] = set()
+            progress: dict[int, str] = {}
+            proxy.connections.startup_progress = progress
             proxy.connections.startup_peer_ports = accepted
             ok, failures = await self_tests.splice_connect_probe_result(
                 {host}, proxy.port, explicit_proxy=False, connected_ports=connected
@@ -71,7 +73,9 @@ def test_direct_hosts_splice_probe_requires_upstream_tls_handshake(tmp_path: Pat
             proxy.connections.startup_peer_ports = None
             assert ok, failures
             assert len(connected) == 1
+            proxy.connections.startup_progress = None
             assert accepted == connected
+            assert [progress[p] for p in connected] == ['upstream TCP connected']
             assert names == [host]
             listener.close()
             await listener.wait_closed()
@@ -328,3 +332,4 @@ def test_windows_hosts_listener_retry(
         assert errors == ['tls_self_test_failed']
     assert stopped == [True]
     assert connections.startup_peer_ports is None
+    assert connections.startup_progress is None
