@@ -1185,8 +1185,8 @@ LINUX_LOCAL_AUTH_PROVIDERS_BY_KEY: Mapping[
 )
 
 
-def _replace_roblosecurity(cookie_text: str, cookie: str) -> tuple[str, int]:
-    """Replace .ROBLOSECURITY in known Roblox cookie-store text formats."""
+def _replace_roblosecurity(cookie_text: str, cookie: str) -> str | None:
+    """Replace .ROBLOSECURITY in known Roblox cookie-store text formats, or None without one."""
     patterns = (
         r'((?:^|[\t ;])\.ROBLOSECURITY\s+)([^\s;]+)',
         r'((?:^|[\t ;])\.ROBLOSECURITY=)([^\s;]+)',
@@ -1194,8 +1194,8 @@ def _replace_roblosecurity(cookie_text: str, cookie: str) -> tuple[str, int]:
     for pattern in patterns:
         new_text, count = re.subn(pattern, lambda m: m.group(1) + cookie, cookie_text, count=1)
         if count:
-            return new_text, count
-    return cookie_text.rstrip() + f'\n.ROBLOSECURITY\t{cookie}', 0
+            return new_text
+    return None
 
 
 def _safe_resolve(path: Path) -> Path:
@@ -1534,6 +1534,9 @@ def _validate_roblosecurity(cookie: str) -> bool | None:
     """Return True/False for validation, or None when validation is inconclusive."""
     if not cookie:
         _set_module_state('_LAST_BROWSER_AUTH_VALIDATION_DETAIL', value='empty-cookie')
+        return False
+    if accounts.pool.is_rejected(cookie):
+        _set_module_state('_LAST_BROWSER_AUTH_VALIDATION_DETAIL', value='already rejected')
         return False
     try:
         status_code = _roblox_authenticated_status(cookie)
@@ -2000,6 +2003,12 @@ def _candidate_roblosecurity_values(jar: Iterable[Cookie], now: float) -> list[s
 def _browser_discovery_preflight(
     *, include_keychain: bool, explicit_import: bool, browser: str | None
 ) -> tuple[bool, tuple[str | None, str]]:
+    # The browser may have a newer login than one Roblox stopped accepting
+    if _BROWSER_COOKIE_CACHE and accounts.pool.is_rejected(_BROWSER_COOKIE_CACHE):
+        _set_module_state('_BROWSER_COOKIE_CACHE', value=None)
+        _set_module_state('_BROWSER_COOKIE_SOURCE', value='')
+        _set_module_state('_BROWSER_AUTO_DISCOVERY_ATTEMPTED', value=False)
+
     if (
         not explicit_import
         and _BROWSER_COOKIE_CACHE
@@ -2086,6 +2095,8 @@ def discover_browser_roblosecurity(
             if not candidates:
                 continue
             for cookie in candidates:
+                if accounts.pool.is_rejected(cookie):
+                    continue
                 if (
                     sys.platform == 'darwin'
                     or source in _PERSISTENT_BROWSER_AUTH_SOURCES
@@ -2276,7 +2287,10 @@ def get_roblosecurity(
         )
     if not cookie and not selected_client_only:
         cookie = _discover_pooled_roblosecurity()
-    if not cookie and not chose_browser:
+
+    # A browser on Linux says nothing about which account the client plays as
+    may_try_browser = not (selected_client_only and sys.platform.startswith('linux'))
+    if not cookie and not chose_browser and may_try_browser:
         cookie, browser_source = _discover_platform_roblosecurity(
             include_keychain_browsers=include_keychain_browsers
         )
@@ -2318,7 +2332,16 @@ def _write_windows_roblosecurity(cookie_path: Path, cookie: str) -> bool:
 
     data, dec = payload
     cookie_text = dec.decode('latin-1')
-    new_text, _count = _replace_roblosecurity(cookie_text, cookie)
+    new_text = _replace_roblosecurity(cookie_text, cookie)
+
+    # A signed-out file has no entry to put the login in
+    if new_text is None:
+        _log_auth_failure(
+            f'write-signed-out:{cookie_path}',
+            f'No Roblox login to replace in {cookie_path}; sign in to Roblox once first',
+        )
+        return False
+
     new_enc = win32crypt.CryptProtectData(new_text.encode('latin-1'), None, None, None, None, 0)
     data['CookiesData'] = base64.b64encode(new_enc).decode('ascii')
     restore_read_only = _path_is_read_only(cookie_path)

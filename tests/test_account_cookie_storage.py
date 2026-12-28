@@ -1,6 +1,7 @@
 import base64
 import errno
 import json
+import math
 import stat
 import sys
 import threading
@@ -271,9 +272,12 @@ def _account_manager_owner() -> rando_stuff_tab.RandoStuffTab:
         '_subplace_block_mode': 'block',
         '_blocked_subplace_log_at': {},
         '_account_manager_job_id': '',
+        '_account_manager_job_place_id': None,
         '_account_manager_capture_place_id': None,
         '_account_manager_teleport_place_id': None,
+        '_account_launch_expires_at': math.inf,
         '_doing_rejoin': False,
+        '_rejoin_expires_at': math.inf,
         '_awaiting_rejoin_response': False,
         '_active_rejoin_attempt_id': None,
         '_last_place_id': None,
@@ -1065,6 +1069,7 @@ def test_account_proxy_preserves_teleport_when_redirecting_job_id() -> None:
     owner = _account_manager_owner()
     owner.__dict__['_account_manager_teleport_place_id'] = '1930863474'
     owner.__dict__['_account_manager_job_id'] = '00000000-0000-0000-0000-000000000001'
+    owner.__dict__['_account_manager_job_place_id'] = '1930863474'
     flow = _FakeFlow(
         'https://gamejoin.roblox.com/v1/join-game',
         {'placeId': '1930863474', 'gameJoinAttemptId': 'join-1'},
