@@ -29,6 +29,7 @@ from pydantic import (
 from fleasion.appearance import (
     DEFAULT_ACCENT,
     DEFAULT_COLOR_MODE,
+    DEFAULT_STYLE,
     AppearanceStyle,
     ColorMode,
     accent_name,
@@ -195,7 +196,7 @@ class Settings(Section):
     # Appearance
     #
 
-    appearance_style: Annotated[AppearanceStyle, BeforeValidator(_appearance_style)] = 'Glass'
+    appearance_style: Annotated[AppearanceStyle, BeforeValidator(_appearance_style)] = DEFAULT_STYLE
     color_mode: Annotated[ColorMode, BeforeValidator(_color_mode)] = DEFAULT_COLOR_MODE
     accent_color: Annotated[str, BeforeValidator(accent_name)] = DEFAULT_ACCENT
     custom_accent_color: Annotated[str, BeforeValidator(_custom_accent)] = '#a17dff'

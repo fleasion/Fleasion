@@ -95,7 +95,8 @@ def test_a_failed_background_save_stays_pending_and_retries(
     failures = [OSError('locked by another program')]
 
     def write_once_failing(target: Path, data: JsonValue) -> None:
-        if failures:
+        # Files other tests left behind may still save meanwhile
+        if target == path and failures:
             raise failures.pop()
         real_write(target, data)
 

@@ -43,6 +43,11 @@ class _Watcher(ConfigFolderWatcher):
     def scan(self) -> None:
         self._scan()
 
+    def settle(self) -> None:
+        """Run the delayed check now, instead of a second after the last change."""
+        assert self._retry_timer.isActive()
+        self._retry_pending()
+
 
 def test_loading_drops_configs_whose_files_are_gone(tmp_path: Path) -> None:
     profiles = _profiles(
@@ -107,6 +112,7 @@ def test_watcher_forgets_configs_deleted_outside_fleasion(tmp_path: Path) -> Non
     try:
         (profiles.folder / 'b.json').unlink()
         watcher.scan()
+        watcher.settle()
     finally:
         watcher.stop()
 
@@ -196,6 +202,7 @@ def test_watcher_fallback_notices_deleted_configs(tmp_path: Path) -> None:
         (profiles.folder / 'b.json').unlink()
         watcher._retry_incomplete_watches()  # pyright: ignore[reportPrivateUsage]
         _run_events(app)
+        watcher.settle()
     finally:
         watcher.stop()
 
@@ -210,11 +217,12 @@ def test_deleting_a_config_through_the_watcher_is_saved() -> None:
     config.profiles.create('b')
     config.profiles.enabled = ['Default', 'b']
     config.profiles.show('b')
-    watcher = ConfigFolderWatcher(config.profiles)
+    watcher = _Watcher(config.profiles)
     try:
         (config.profiles.folder / 'b.json').unlink()
         watcher._on_directory_changed(str(config.profiles.folder))  # pyright: ignore[reportPrivateUsage]
         _run_events(app)
+        watcher.settle()
     finally:
         watcher.stop()
     config.file.flush()

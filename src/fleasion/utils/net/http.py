@@ -15,12 +15,13 @@ from typing import TYPE_CHECKING
 
 import certifi
 
+from fleasion import __version__
 from fleasion.utils.logging import log_buffer
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-_USER_AGENT = 'FleasionNT/1.2.0'
+_USER_AGENT = f'Fleasion/{__version__}'
 
 
 def _validate_http_url(url: str) -> None:
@@ -230,7 +231,12 @@ def http_download_to(
     try:
         with _open_verified(req, url, timeout) as resp, dest.open('wb') as out:
             shutil.copyfileobj(resp, out)
-    except (urllib.error.URLError, OSError) as exc:
+
+            # A connection that closes early ends the copy without an error
+            if resp.length:
+                msg = f'the connection closed {resp.length} bytes early'
+                raise OSError(msg)
+    except (http.client.HTTPException, OSError) as exc:
         _curl_download_to(url, dest, timeout, request_headers, exc)
 
 
@@ -248,14 +254,21 @@ def _curl_download_to(
 
     _log_http(f'urllib download failed for {url}; retrying with curl')
     tmp = dest.with_name(f'{dest.name}.download')
+    # Like urllib's timeout, the limits cover connecting and stalling, so a large
+    # download may take as long as it needs
+    timeout_seconds = str(max(1, int(timeout)))
     cmd = [
         curl,
         '--fail',
         '--location',
         '--silent',
         '--show-error',
-        '--max-time',
-        str(max(1, int(timeout))),
+        '--connect-timeout',
+        timeout_seconds,
+        '--speed-limit',
+        '1',
+        '--speed-time',
+        timeout_seconds,
         '--output',
         str(tmp),
     ]
