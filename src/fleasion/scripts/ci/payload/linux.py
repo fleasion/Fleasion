@@ -6,13 +6,19 @@ import re
 from fnmatch import fnmatch
 from typing import TYPE_CHECKING
 
-from fleasion.scripts.ci.payload.archive import find_one, missing_modules, read_archive, run
+from fleasion.scripts.ci.payload.archive import current_package, missing_modules, read_archive, run
 
 if TYPE_CHECKING:
     from pathlib import Path
 
 REQUIRED_MODULES = (
+    'fleasion.app.core',
+    'fleasion.proxy.master',
     'libfleasion',
+    'numpy',
+    'orjson',
+    'pydantic',
+    'regex',
     'soundfile',
     'sounddevice',
     'cryptography.fernet',
@@ -30,14 +36,14 @@ _UNUSED_QT_LIBRARY = re.compile(r'libQt6(Qml|Quick|VirtualKeyboard)|libqtvirtual
 
 def verify(dist: Path) -> list[str]:
     """Return every problem found in the Linux executable and proxy helper archives."""
-    executable = find_one(dist, 'Fleasion-v*-Linux')
-    helper = find_one(dist, 'fleasion-linux-proxy-helper')
+    executable = current_package(dist, 'Linux')
+    helper = dist / 'fleasion-linux-proxy-helper'
     errors: list[str] = []
     if executable is None:
         errors.append(f'Could not find the Linux executable in {dist}/.')
-    if helper is None:
+    if not helper.is_file():
         errors.append(f'Could not find the Linux proxy helper in {dist}/.')
-    if executable is None or helper is None:
+    if executable is None or errors:
         return errors
 
     archive = read_archive(executable)
@@ -53,6 +59,8 @@ def verify(dist: Path) -> list[str]:
     )
     if not any(fnmatch(name, 'libfleasion/_native*.so') for name in archive.files):
         errors.append('Linux package is missing the compiled libfleasion module.')
+    if not any(fnmatch(name, 'regex/_regex*.so') for name in archive.files):
+        errors.append('Linux package is missing the compiled regex module.')
     if 'fleasion/dist_info.json' not in archive.files:
         errors.append('Linux package is missing its Git commit information.')
     errors.extend(

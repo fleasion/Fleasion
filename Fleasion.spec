@@ -50,6 +50,7 @@ _COMPILED_HIDDEN_IMPORTS = [
     'compression.zstd',
     'numpy',
     'orjson',
+    'regex',
 ]
 
 # These third-party modules are loaded through importlib at runtime. PyInstaller

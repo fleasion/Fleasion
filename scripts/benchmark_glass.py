@@ -18,7 +18,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMainWindow, QScrollArea, QTabWidget
 
 from fleasion.appearance import STYLES
-from fleasion.config import manager
+from fleasion.config.app_config import AppConfig
 from fleasion.gui import glass
 from fleasion.gui.proxy_tab import ProxyTrafficTab
 from fleasion.gui.settings_tab import SettingsTab
@@ -92,7 +92,7 @@ def show(window: QMainWindow, page: QWidget) -> None:
         QCoreApplication.processEvents()
 
 
-def benchmark(config: manager.ConfigManager, iterations: int) -> None:
+def benchmark(config: AppConfig, iterations: int) -> None:
     window = QMainWindow()
     glass.theme.prepare(window)
     source = TrafficSource(1000)
@@ -121,7 +121,7 @@ def benchmark(config: manager.ConfigManager, iterations: int) -> None:
 
     log.info(
         '%s, %s, scale %.2f',
-        config.appearance_style,
+        config.settings.appearance_style,
         QApplication.platformName(),
         window.devicePixelRatioF(),
     )
@@ -170,11 +170,10 @@ def main() -> None:
     app = QApplication([])
     style = cast('AppearanceStyle', args.style)
     with TemporaryDirectory() as folder:
-        manager.CONFIG_DIR = Path(folder)
-        manager.CONFIG_FILE = Path(folder) / 'settings.json'
-        manager.CONFIGS_FOLDER = Path(folder) / 'configs'
-        config = manager.ConfigManager()
-        config.settings.update(appearance_style=style, color_mode='Dark', accent_color='Ice')
+        config = AppConfig.load(Path(folder) / 'settings.json', Path(folder) / 'configs')
+        config.settings.appearance_style = style
+        config.settings.color_mode = 'Dark'
+        config.settings.accent_color = 'Ice'
         ThemeManager.apply_appearance(style, 'Dark', 'Ice')
         benchmark(config, args.iterations)
         app.processEvents()

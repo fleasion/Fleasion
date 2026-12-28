@@ -6,13 +6,19 @@ import re
 from fnmatch import fnmatch
 from typing import TYPE_CHECKING
 
-from fleasion.scripts.ci.payload.archive import find_one, missing_modules, read_archive, run
+from fleasion.scripts.ci.payload.archive import current_package, missing_modules, read_archive, run
 
 if TYPE_CHECKING:
     from pathlib import Path
 
 REQUIRED_MODULES = (
+    'fleasion.app.core',
+    'fleasion.proxy.master',
     'libfleasion',
+    'numpy',
+    'orjson',
+    'pydantic',
+    'regex',
     'soundfile',
     'sounddevice',
     'cryptography.fernet',
@@ -37,7 +43,7 @@ GRAPHICS_PAYLOADS = ('QtOpenGL', 'opengl32sw.dll')
 
 def verify(dist: Path) -> list[str]:
     """Return every problem found in the Windows executable's archive."""
-    executable = find_one(dist, 'Fleasion-v*-Windows.exe')
+    executable = current_package(dist, 'Windows.exe')
     if executable is None:
         return [f'Could not find the Windows executable in {dist}/.']
 
@@ -59,6 +65,8 @@ def verify(dist: Path) -> list[str]:
     )
     if not any(fnmatch(name, 'libfleasion/_native*.pyd') for name in files):
         errors.append('Windows package is missing the compiled libfleasion module.')
+    if not any(fnmatch(name, 'regex/_regex*.pyd') for name in files):
+        errors.append('Windows package is missing the compiled regex module.')
     if 'fleasion/dist_info.json' not in files:
         errors.append('Windows package is missing its Git commit information.')
     if 'libfleasion/ktx.dll' not in files:
