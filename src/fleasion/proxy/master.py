@@ -122,6 +122,9 @@ logger = logging.getLogger(__name__)
 
 type _CancelCheck = Callable[[], bool]
 
+# How long stop() waits for the worker, which may be inside a blocking call
+_WORKER_EXIT_SECONDS = 5.0
+
 # Linux clients whose TLS keys the proxy can read, so it can splice their TLS
 
 
@@ -219,6 +222,11 @@ class ProxyMaster:
         self._running = False
         self._lock = threading.Lock()
 
+        # Set by stop() until the next worker takes over
+        self._start_pending = False
+        self._stop_requested = threading.Event()
+        self._startup_task: asyncio.Task[object] | None = None
+
         # Listener and its startup checks
         self._active_proxy_port: int | None = None
         self._env_proxy_loopback_host = '127.0.0.1'
@@ -250,14 +258,16 @@ class ProxyMaster:
         """The Proxy tab's request log and held traffic, kept across listener restarts."""
 
         self.linux_client = linux_client or LinuxClientSession.for_platform()
-        self._heartbeat = hosts_watchdog.Heartbeat()
+        self._heartbeat = hosts_watchdog.Heartbeat(
+            partial(self._emit_proxy_start_error, ProxyStartError.MACOS_HELPER_LOST, {})
+        )
         self.ca_guard = RobloxCaGuard(
             self._use_splice_transport, self._refresh_proxy_ips_for_cert_repair
         )
 
     @property
     def is_running(self) -> bool:
-        return self._running
+        return self._running or self._start_pending
 
     def verified_sober_session_identity(self) -> tuple[str, str] | None:
         """Return the Sober instance that actually sent decrypted proxy traffic."""
@@ -973,6 +983,19 @@ class ProxyMaster:
         if scraper_ips:
             upstream_setup.set_cache_scraper_real_ips(self.cache_scraper, scraper_ips)
 
+    def _run_next_worker(self, previous: threading.Thread | None) -> None:
+        """Run a started proxy once the previous worker has cleaned up after itself."""
+        if previous is not None:
+            previous.join()
+        with self._lock:
+            # stop() was called while this worker waited
+            if not self._start_pending:
+                return
+            self._start_pending = False
+            self._stop_requested.clear()
+            self._running = True
+        self._run_proxy_worker()
+
     def _run_proxy_worker(self) -> None:
         try:
             self._loop_fallback.run(self._run_proxy)
@@ -1216,7 +1239,7 @@ class ProxyMaster:
             log_buffer.log('Proxy', 'macOS Hosts File routing deferred until managed Roblox launch')
             return
         with self._lock:
-            if self._running:
+            if self._running or self._start_pending:
                 return
             self._env_proxy_ready.clear()
             self._hosts_proxy_ready.clear()
@@ -1225,8 +1248,10 @@ class ProxyMaster:
             self._active_local_tls_max_version = PROXY_TLS_MAX_VERSION
             self._tls_startup_attempts = []
 
+            self._start_pending = True
             self._thread = threading.Thread(
-                target=self._run_proxy_worker,
+                target=self._run_next_worker,
+                args=(self._thread,),
                 daemon=True,
                 name='fleasion-proxy',
             )
@@ -1267,6 +1292,10 @@ class ProxyMaster:
         self.linux_client.stop_clientsettings_timer()
         self.linux_client.cleanup()
         with self._lock:
+            # A worker takes over, installs its hosts entries and starts to serve
+            # under this lock too, so it either sees the request or gets stopped below
+            self._start_pending = False
+            self._stop_requested.set()
             if not self._running and not (self._thread and self._thread.is_alive()):
                 return
             log_buffer.log('Proxy', 'Stopping proxy...')
@@ -1274,41 +1303,60 @@ class ProxyMaster:
 
             # Clean up hosts file first so Roblox stops routing to us immediately
             if self._hosts_installed:
-                self._heartbeat.stop()  # Cancel the force-kill guard task first
-                if host_os.use_linux_privileged_helper():
-                    hosts_cleaned = linux_proxy_helper.stop_helper()
-                else:
-                    cleanup_details: host_os.ErrorDetails = {}
-                    hosts_cleaned = hosts_file.remove_hosts_entries(
-                        set(INTERCEPT_HOSTS), error_details=cleanup_details
-                    )
-                    if not hosts_cleaned:
-                        log_buffer.log(
-                            'Error',
-                            'Proxy shutdown could not remove Fleasion hosts entries; '
-                            f'they may still redirect traffic: {cleanup_details.get("error") or "unknown cleanup failure"}',
-                        )
-                    dns.flush_dns()  # Clear stale 127.0.0.1 cache so new connections stop coming in
-                self._hosts_installed = False
-                # Only cancel the reboot guard if the hosts file was actually cleaned.
-                # If cleanup failed, the PendingFileRenameOperations entry must remain
-                # so the next reboot still removes our entries automatically.
-                if hosts_cleaned:
-                    hosts_file.cancel_hosts_cleanup_on_reboot()
-                with contextlib.suppress(OSError):
-                    processes.PROXY_OWNER_PID_FILE.unlink(missing_ok=True)
+                self._remove_hosts()
 
-            # Stop the asyncio server
-            if self._proxy and self._loop and self._loop.is_running():
-                with contextlib.suppress(Exception):
-                    fut = asyncio.run_coroutine_threadsafe(self._proxy.stop(), self._loop)
-                    fut.result(timeout=3.0)
             hosts_file.set_active_hosts_loopbacks(None)
+            proxy, loop, thread = self._proxy, self._loop, self._thread
 
-        if self._thread and self._thread.is_alive():
-            self._thread.join(timeout=5.0)
-            if self._thread.is_alive():
-                log_buffer.log('Proxy', 'Warning: proxy thread did not stop cleanly')
+            # The worker is on its way out, so a new start may already queue behind it
+            self._running = False
+
+        # Without the lock, since the worker takes it while it starts up
+        if loop is not None and loop.is_running():
+            with contextlib.suppress(RuntimeError):
+                loop.call_soon_threadsafe(self._cancel_startup)
+            if proxy is not None:
+                with contextlib.suppress(Exception):
+                    fut = asyncio.run_coroutine_threadsafe(proxy.stop(), loop)
+                    fut.result(timeout=3.0)
+
+        if thread is not None and thread.is_alive():
+            thread.join(timeout=_WORKER_EXIT_SECONDS)
+            if thread.is_alive():
+                log_buffer.log(
+                    'Proxy',
+                    'Proxy startup is still busy; it stops as soon as its current step ends',
+                )
+
+    #
+    # Abandoning a startup
+    #
+
+    def _cancel_startup(self) -> None:
+        """Interrupt a startup that waits for the network. Runs on the worker's loop."""
+        if self._startup_task is not None:
+            self._startup_task.cancel()
+
+    def _raise_if_stopping(self) -> None:
+        """End the startup between two blocking steps once stop() was called."""
+        if self._stop_requested.is_set():
+            raise asyncio.CancelledError
+
+    def _finish_startup(self, *, env_proxy_mode: bool) -> None:
+        """From here on, stop() ends the worker by closing its listeners."""
+        with self._lock:
+            self._raise_if_stopping()
+            self._startup_task = None
+            self._active_env_proxy_mode = env_proxy_mode
+
+    async def _abandon_startup(self) -> None:
+        """Undo what a stopped startup had set up so far."""
+        log_buffer.log('Proxy', 'Proxy startup stopped')
+        if self._proxy is not None:
+            with contextlib.suppress(Exception):
+                await self._proxy.stop()
+        hosts_file.set_active_hosts_loopbacks(None)
+        self._running = False
 
     def _proxy_privilege_preflight(self, env_proxy_mode: bool) -> bool:
         if not env_proxy_mode and host_os.IS_MACOS:
@@ -1493,30 +1541,50 @@ class ProxyMaster:
             'ca_patch_ok': ca_patch_ok,
         }
 
+    def _check_env_proxy_hosts_file(self) -> bool:
+        """Look for leftover entries, and refuse only a large file that has some.
+
+        Env Proxy never uses the hosts file, so its size alone does not matter.
+        """
+        try:
+            stale = hosts_file.has_stale_hosts_entries(set(INTERCEPT_HOSTS))
+        except OSError as exc:
+            log_buffer.log(
+                'Error',
+                'The hosts file could not be checked for old proxy entries, which may '
+                f'still redirect some hosts to 127.0.0.1: {exc}',
+            )
+            return True
+        if not stale:
+            dns.flush_dns()
+            return True
+
+        oversized_hosts_details: host_os.ErrorDetails = {}
+        if hosts_file.hosts_file_is_oversized(oversized_hosts_details):
+            log_buffer.log(
+                'Error',
+                'A large hosts file still has old proxy entries after Env Proxy startup '
+                'checks; aborting to avoid leaving unsafe stale redirects in place',
+            )
+            oversized_hosts_details['proxy_mode'] = ProxyMode.ENV
+            self._emit_proxy_start_error(
+                ProxyStartError.HOSTS_FILE_TOO_LARGE, oversized_hosts_details
+            )
+            return False
+
+        log_buffer.log(
+            'Error',
+            'Stale proxy hosts entries still exist while starting Roblox Env Proxy '
+            'mode; privileged cleanup was not completed. They may still redirect '
+            f'some hosts to 127.0.0.1. Hosts file: {hosts_file.HOSTS_FILE}',
+        )
+        return True
+
     def _cleanup_stale_proxy_startup_state(self, env_proxy_mode: bool) -> bool:
         if env_proxy_mode:
-            if not processes.other_proxy_owner_alive():
-                oversized_hosts_details: host_os.ErrorDetails = {}
-                if hosts_file.hosts_file_is_oversized(oversized_hosts_details):
-                    log_buffer.log(
-                        'Error',
-                        'Hosts file is still too large after Env Proxy startup checks; '
-                        'aborting to avoid leaving unsafe stale redirects in place',
-                    )
-                    self._emit_proxy_start_error(
-                        ProxyStartError.HOSTS_FILE_TOO_LARGE, oversized_hosts_details
-                    )
-                    self._running = False
-                    return False
-                if hosts_file.has_stale_hosts_entries(set(INTERCEPT_HOSTS)):
-                    log_buffer.log(
-                        'Error',
-                        'Stale proxy hosts entries still exist while starting Roblox Env Proxy '
-                        'mode; privileged cleanup was not completed. They may still redirect '
-                        f'some hosts to 127.0.0.1. Hosts file: {hosts_file.HOSTS_FILE}',
-                    )
-                else:
-                    dns.flush_dns()
+            if not processes.other_proxy_owner_alive() and not self._check_env_proxy_hosts_file():
+                self._running = False
+                return False
             log_buffer.log(
                 'Proxy',
                 'Roblox Env Proxy mode active; skipping privileged relay startup',
@@ -1546,6 +1614,9 @@ class ProxyMaster:
                     )
                 self._running = False
                 return False
+
+            # A copy left by a crash would undo hosts edits made since then
+            hosts_file.cancel_hosts_cleanup_on_reboot()
             dns.flush_dns()
         else:
             log_buffer.log('Proxy', 'Another proxy owner is running — skipping startup cleanup')
@@ -1807,8 +1878,9 @@ class ProxyMaster:
             return True
 
         if self._proxy is not None and self._proxy.tls_splice:
-            if host_os.IS_WINDOWS and not env_proxy_mode:
-                await self._raise_selector_retry_for_proactor_tls_failure()
+            # A listener asyncio closed after a broken accept fails the same probe
+            await self._raise_selector_retry_for_proactor_tls_failure()
+
             # The splice listener never terminates TLS locally, so synthetic
             # certificate and loopback TLS fallbacks cannot repair this failure
             attempts = list(self._tls_startup_attempts)
@@ -1965,7 +2037,7 @@ class ProxyMaster:
             await proxy.stop()
             self._running = False
             return
-        self._active_env_proxy_mode = True
+        self._finish_startup(env_proxy_mode=True)
         if host_os.IS_LINUX and self.linux_client.native_keylog_armed:
             # The native Sober libcurl keylog permits the pinned bootstrap
             # ClientSettings response to be intercepted on its first fetch.
@@ -2014,6 +2086,75 @@ class ProxyMaster:
             self.linux_client.stop_clientsettings_timer()
             self._running = False
 
+    async def _probe_relay(
+        self, startup: _ProxyStartupState, server: _ProxyServerState
+    ) -> tuple[bool, list[str]]:
+        """Check that port 443 reaches the listener, where something relays it."""
+        if self._use_splice_transport():
+            return await self_tests.splice_connect_probe_result(
+                set(server['active_hosts']), PROXY_PORT, explicit_proxy=False
+            )
+        if host_os.IS_MACOS or server['use_linux_helper']:
+            return await self_tests.run_privileged_relay_tls_self_test(
+                set(INTERCEPT_HOSTS), startup['ca_cert_path'], PROXY_PORT
+            )
+        return True, []
+
+    def _install_hosts(
+        self,
+        active_hosts: set[str],
+        error_details: host_os.ErrorDetails,
+        *,
+        use_linux_helper: bool,
+    ) -> bool:
+        """Send Roblox to the listener and arm the crash guards, unless stop() came first."""
+        with self._lock:
+            self._raise_if_stopping()
+            if not use_linux_helper:
+                if not hosts_file.add_hosts_entries(active_hosts, error_details=error_details):
+                    return False
+                dns.flush_dns()
+            self._hosts_installed = True
+
+            if not hosts_file.verify_hosts_entries(active_hosts, error_details=error_details):
+                self._remove_hosts()
+                return False
+
+            with contextlib.suppress(OSError):
+                processes.PROXY_OWNER_PID_FILE.write_text(str(os.getpid()))
+            hosts_file.schedule_hosts_cleanup_on_reboot()
+            hosts_watchdog.upsert_watchdog_task()
+            self._heartbeat.start()
+            return True
+
+    def _remove_hosts(self) -> None:
+        """Stop sending Roblox to the listener. The caller holds the lock."""
+        # First, since each heartbeat arms the crash guard again
+        self._heartbeat.stop()
+
+        if host_os.use_linux_privileged_helper():
+            hosts_cleaned = linux_proxy_helper.stop_helper()
+        else:
+            cleanup_details: host_os.ErrorDetails = {}
+            hosts_cleaned = hosts_file.remove_hosts_entries(
+                set(INTERCEPT_HOSTS), error_details=cleanup_details
+            )
+            if not hosts_cleaned:
+                log_buffer.log(
+                    'Error',
+                    'Could not remove Fleasion hosts entries; they may still redirect traffic: '
+                    f'{cleanup_details.get("error") or "unknown cleanup failure"}',
+                )
+            # Clients would keep connecting to the cached loopback address
+            dns.flush_dns()
+        self._hosts_installed = False
+
+        # Entries that are still there have to go at the next boot instead
+        if hosts_cleaned:
+            hosts_file.cancel_hosts_cleanup_on_reboot()
+        with contextlib.suppress(OSError):
+            processes.PROXY_OWNER_PID_FILE.unlink(missing_ok=True)
+
     async def _serve_hosts_proxy(
         self,
         startup: _ProxyStartupState,
@@ -2057,18 +2198,14 @@ class ProxyMaster:
                     self._running = False
                     return
 
-        if self._use_splice_transport():
-            relay_ok, relay_failures = await self_tests.splice_connect_probe_result(
-                set(active_hosts), PROXY_PORT, explicit_proxy=False
-            )
-        elif host_os.IS_MACOS or use_linux_helper:
-            relay_ok, relay_failures = await self_tests.run_privileged_relay_tls_self_test(
-                set(INTERCEPT_HOSTS),
-                startup['ca_cert_path'],
-                PROXY_PORT,
-            )
-        else:
-            relay_ok, relay_failures = True, []
+        try:
+            relay_ok, relay_failures = await self._probe_relay(startup, server)
+            self._finish_startup(env_proxy_mode=False)
+        except asyncio.CancelledError:
+            # The helper has already installed the hosts entries
+            if use_linux_helper:
+                linux_proxy_helper.stop_helper()
+            raise
         if not relay_ok:
             relay_details: host_os.ErrorDetails = {
                 'relay_port': PROXY_PORT,
@@ -2104,45 +2241,23 @@ class ProxyMaster:
             return
 
         hosts_error_details: host_os.ErrorDetails = {}
-        if use_linux_helper:
-            self._hosts_installed = True
-        elif not hosts_file.add_hosts_entries(active_hosts, error_details=hosts_error_details):
+        try:
+            hosts_installed = self._install_hosts(
+                active_hosts, hosts_error_details, use_linux_helper=use_linux_helper
+            )
+        except asyncio.CancelledError:
+            if use_linux_helper:
+                linux_proxy_helper.stop_helper()
+            raise
+        if not hosts_installed:
             if hosts_error_details.get('notify_user'):
                 self._emit_proxy_start_error(
-                    _hosts_start_error(hosts_error_details),
-                    hosts_error_details,
+                    _hosts_start_error(hosts_error_details), hosts_error_details
                 )
             await proxy.stop()
             hosts_file.set_active_hosts_loopbacks(None)
             self._running = False
             return
-        else:
-            self._hosts_installed = True
-            dns.flush_dns()
-        if not hosts_file.verify_hosts_entries(active_hosts, error_details=hosts_error_details):
-            if use_linux_helper:
-                linux_proxy_helper.stop_helper()
-            else:
-                rollback_details: host_os.ErrorDetails = {}
-                if not hosts_file.remove_hosts_entries(
-                    set(INTERCEPT_HOSTS), error_details=rollback_details
-                ):
-                    log_buffer.log(
-                        'Error',
-                        'Proxy startup rollback could not remove Fleasion hosts entries: '
-                        f'{rollback_details.get("error") or "unknown cleanup failure"}',
-                    )
-                dns.flush_dns()
-            self._hosts_installed = False
-            await proxy.stop()
-            hosts_file.set_active_hosts_loopbacks(None)
-            self._running = False
-            return
-        with contextlib.suppress(OSError):
-            processes.PROXY_OWNER_PID_FILE.write_text(str(os.getpid()))
-        hosts_file.schedule_hosts_cleanup_on_reboot()
-        hosts_watchdog.upsert_watchdog_task()
-        self._heartbeat.start()
         self.linux_client.start_clientsettings_timer(self._on_clientsettings_ready)
         self._hosts_proxy_ready.set()
 
@@ -2175,24 +2290,9 @@ class ProxyMaster:
         finally:
             self._hosts_proxy_ready.clear()
             self.linux_client.stop_clientsettings_timer()
-            if self._hosts_installed:
-                self._heartbeat.stop()
-                cleanup_details: host_os.ErrorDetails = {}
-                hosts_cleaned = hosts_file.remove_hosts_entries(
-                    set(INTERCEPT_HOSTS), error_details=cleanup_details
-                )
-                if not hosts_cleaned:
-                    log_buffer.log(
-                        'Error',
-                        'Proxy worker shutdown could not remove Fleasion hosts entries; '
-                        f'they may still redirect traffic: {cleanup_details.get("error") or "unknown cleanup failure"}',
-                    )
-                self._hosts_installed = False
-                dns.flush_dns()
-                if hosts_cleaned:
-                    hosts_file.cancel_hosts_cleanup_on_reboot()
-                with contextlib.suppress(OSError):
-                    processes.PROXY_OWNER_PID_FILE.unlink(missing_ok=True)
+            with self._lock:
+                if self._hosts_installed:
+                    self._remove_hosts()
             with contextlib.suppress(Exception):
                 await proxy.stop()
             hosts_file.set_active_hosts_loopbacks(None)
@@ -2200,18 +2300,34 @@ class ProxyMaster:
             self._loop = None
 
     async def _run_proxy(self) -> None:
-        self._running = True
-        self._loop = asyncio.get_running_loop()
+        with self._lock:
+            # The Selector retry starts over, which a stop in between must prevent
+            if self._stop_requested.is_set():
+                return
+            self._running = True
+            loop = self._loop = asyncio.get_running_loop()
+            self._startup_task = asyncio.current_task()
         env_proxy_mode = self._use_env_proxy_mode()
+        try:
+            await self._start_and_serve(loop, env_proxy_mode)
+        except asyncio.CancelledError:
+            if not self._stop_requested.is_set():
+                raise
+            await self._abandon_startup()
+        finally:
+            self._startup_task = None
+
+    async def _start_and_serve(self, loop: asyncio.AbstractEventLoop, env_proxy_mode: bool) -> None:
         if host_os.IS_LINUX:
             self.linux_client.reselect()
         self._loop_fallback.install_diagnostics(
-            self._loop, env_proxy_mode=env_proxy_mode, splice=self._use_splice_transport()
+            loop, env_proxy_mode=env_proxy_mode, splice=self._use_splice_transport()
         )
 
         startup = self._prepare_proxy_startup(env_proxy_mode)
         if startup is None:
             return
+        self._raise_if_stopping()
 
         if not env_proxy_mode:
             # Enable Sober's native key log before selecting routes and before

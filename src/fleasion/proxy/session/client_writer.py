@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import contextlib
 import logging
 import time
@@ -14,6 +13,7 @@ from fleasion.proxy.inspection.preview import PREVIEW_CAPTURE_CAP
 from fleasion.proxy.types import Direction, InterceptAction
 
 if TYPE_CHECKING:
+    import asyncio
     from collections.abc import Callable
 
     from fleasion.proxy.inspection.traffic import TrafficInspector
@@ -129,18 +129,16 @@ class ClientWriter:
             acknowledge_if_unchanged(bytes(held))
             return
 
-        # Wait for the GUI without blocking the event loop
-        pending = self._inspector.hold(entry, Direction.RESPONSE, bytes(held))
-        await asyncio.get_running_loop().run_in_executor(None, pending.event.wait)
-        self._inspector.release(entry, Direction.RESPONSE)
-        if pending.action is InterceptAction.DROP:
-            entry['response_raw'] = bytearray(pending.data)
+        action, sent = await self._inspector.hold_until_decided(
+            entry, Direction.RESPONSE, bytes(held)
+        )
+        if action is InterceptAction.DROP:
+            entry['response_raw'] = bytearray(sent)
             entry['dropped_response'] = True
             with contextlib.suppress(Exception):
                 self._writer.close()
             return
 
-        sent = bytes(pending.data)
         entry['response_raw'] = bytearray(sent)
         entry['size'] = len(sent)
         status = parse_status_code(sent.split(b'\r\n', 1)[0])
@@ -149,6 +147,10 @@ class ClientWriter:
         self._writer.write(sent)
         await self._writer.drain()
         acknowledge_if_unchanged(sent)
+
+    def discard_held_response(self) -> None:
+        """Forget a held response whose client is gone."""
+        self._held = None
 
     async def drain(self) -> None:
         await self._writer.drain()

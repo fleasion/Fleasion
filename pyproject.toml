@@ -34,6 +34,7 @@ dependencies = [
     'tomlkit>=0.15.2',
     'libfleasion',
     "pydantic>=2.14.4",
+    "regex>=2026.12.10",
 ]
 
 [project.urls]

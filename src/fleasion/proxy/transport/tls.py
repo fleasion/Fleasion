@@ -74,6 +74,7 @@ class LocalTlsContexts:
             host: server_context(cert, key, self._max_version)
             for host, (cert, key) in host_certs.items()
         }
+        self._minted: dict[str, ssl.SSLContext] = {}
         self.default: ssl.SSLContext | None = None
         if default_cert is not None:
             self.default = server_context(*default_cert, self._max_version)
@@ -88,12 +89,12 @@ class LocalTlsContexts:
         self._max_version = version
         if self.default is not None:
             self.default.maximum_version = version
-        for context in self._hosts.values():
+        for context in (*self._hosts.values(), *self._minted.values()):
             context.maximum_version = version
 
     def for_host(self, host: str) -> ssl.SSLContext | None:
         """Return the context for *host*, minting a leaf certificate if needed."""
-        existing = self._hosts.get(host)
+        existing = self._hosts.get(host) or self._minted.get(host)
         if existing is not None:
             return existing
         authority = self._authority
@@ -107,7 +108,7 @@ class LocalTlsContexts:
         except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - Raising here aborts the handshake
             best_effort_log('TLS', f'Could not generate a certificate for {host}: {exc}')
             return None
-        self._hosts[host] = context
+        self._minted[host] = context
         return context
 
     def _log_once(self, key: str, message: str) -> None:
@@ -131,6 +132,8 @@ class LocalTlsContexts:
                 f'SNI {name} is excluded from interception; using tunnel passthrough',
             )
             return
+
+        # The default certificate covers the planned hosts, but no minted one
         if name in self._hosts:
             self._log_once(
                 f'known:{name}', f'SNI matched {name}; using default multi-host certificate'

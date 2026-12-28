@@ -197,3 +197,42 @@ def test_virtual_file_with_reported_zero_size_uses_actual_content(tmp_path: Path
     assert response.endswith(b'\r\n\r\n' + content[:5])
     head = serve_local_file(str(path), head_only=True)
     assert f'Content-Length: {len(content)}\r\n'.encode() in head
+
+
+@pytest.mark.parametrize('name', ['large.mesh', 'large.rbxm'])
+def test_large_wrapped_asset_is_measured_without_its_header(tmp_path: Path, name: str) -> None:
+    payload = b'version 4.00\n' + bytes(300 * 1024)
+    path = tmp_path / name
+    path.write_bytes(b'RBXH\x00\x00metadata' + payload)
+
+    whole = serve_local_file(str(path))
+    assert whole.endswith(b'\r\n\r\n' + payload)
+    head = serve_local_file(str(path), head_only=True)
+    assert head == whole.partition(b'\r\n\r\n')[0] + b'\r\n\r\n'
+
+    part = serve_local_file(str(path), b'bytes=0-6')
+    assert part.endswith(b'\r\n\r\nversion')
+    assert f'Content-Range: bytes 0-6/{len(payload)}\r\n'.encode() in part
+
+
+@pytest.mark.parametrize('kind', ['denied', 'large-denied', 'folder'])
+@pytest.mark.parametrize('range_header', [None, b'bytes=0-2'])
+def test_unreadable_file_is_answered_as_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str, range_header: bytes | None
+) -> None:
+    path = tmp_path / 'replacement.png'
+    if kind == 'folder':
+        path.mkdir()
+    else:
+        path.write_bytes(b'x' * (512 * 1024 if kind == 'large-denied' else 10))
+
+        def deny(self: Path, *_args: object, **_kwargs: object) -> None:
+            raise PermissionError(13, 'Permission denied', str(self))
+
+        monkeypatch.setattr(type(path), 'open', deny)
+        monkeypatch.setattr(type(path), 'read_bytes', deny)
+
+    for head_only in (False, True):
+        response = serve_local_file(str(path), range_header, head_only=head_only)
+        assert response.startswith(b'HTTP/1.1 404 Not Found\r\n')
+    assert local_file.read_local_bytes(str(path)) == b''

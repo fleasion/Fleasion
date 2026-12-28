@@ -36,6 +36,7 @@ from fleasion.app.error_details import (
 from fleasion.config.types import UpstreamMode
 from fleasion.localization import tr
 from fleasion.metadata import APP_METADATA
+from fleasion.proxy.startup.upstream_setup import manual_http_proxy, manual_socks5_proxy
 from fleasion.proxy.types import ProxyStartError
 from fleasion.utils import (
     log_buffer,
@@ -365,6 +366,7 @@ class ProxyErrorInvoker(QObject):
     show_proxy_error = Signal(str, dict)
     disable_proxy_features = Signal(str)
     retry_proxy = Signal()
+    helper_lost = Signal()
     tcp_finished = Signal(bool)
 
     def __init__(self, parent: QObject | None = None) -> None:
@@ -483,18 +485,15 @@ class ProxyErrorInvoker(QObject):
                 show_tls_self_test_failed_dialog(details)
 
 
-def manual_upstream_credentials_missing(settings: Settings) -> bool:
-    """Whether the selected manual upstream proxy has neither a username nor a password."""
+def manual_upstream_unusable(settings: Settings) -> bool:
+    """Whether the selected manual upstream proxy has a missing or invalid address."""
     match settings.upstream_transport_mode:
         case UpstreamMode.HTTP_CONNECT:
-            username = settings.upstream_http_connect_username
-            password = settings.upstream_http_connect_password
+            return manual_http_proxy(settings) is None
         case UpstreamMode.SOCKS5:
-            username = settings.upstream_socks5_username
-            password = settings.upstream_socks5_password
+            return manual_socks5_proxy(settings) is None
         case _:
             return False
-    return not (username.strip() or password)
 
 
 def disable_proxy_features_after_start_failure(

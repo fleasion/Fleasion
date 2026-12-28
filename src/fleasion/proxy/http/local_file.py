@@ -9,16 +9,23 @@ import re
 import stat
 import struct
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 lazy from fleasion.cache import conversions
 lazy from libfleasion import compression, rbx
 
 from .responses import local_response
 
+if TYPE_CHECKING:
+    from typing import BinaryIO
+
 log = logging.getLogger(__name__)
 
 # Files at least this large are read only as far as the requested range
 _FAST_PATH_MIN_SIZE = 256 * 1024
+
+# Starts the CDN metadata header some saved assets still carry
+_METADATA_MAGIC = b'RBXH'
 
 # Longer Range headers are multipart or malformed, so the whole file is served
 _MAX_RANGE_HEADER = 128
@@ -86,7 +93,13 @@ def read_local_bytes(local_path: str) -> bytes:
     if path.suffix.lower() == '.obj':
         with contextlib.suppress(Exception):
             path = conversions.mesh_from_obj(path)
-    return _payload(path, path.read_bytes()) if path.exists() else b''
+    try:
+        return _payload(path, path.read_bytes())
+    except FileNotFoundError:
+        return b''
+    except OSError as exc:
+        log.warning(f'Could not read replacement {path.name}: {exc}')
+        return b''
 
 
 #
@@ -127,6 +140,11 @@ def _range_unsatisfiable(total: int) -> bytes:
     ).encode('ascii')
 
 
+def _has_metadata_header(source: BinaryIO) -> bool:
+    """Whether the file is served without its first bytes, so its own size and offsets are off."""
+    return source.read(len(_METADATA_MAGIC)) == _METADATA_MAGIC
+
+
 def _same_version(before: os.stat_result, after: os.stat_result) -> bool:
     return before.st_size == after.st_size and before.st_mtime_ns == after.st_mtime_ns
 
@@ -151,6 +169,7 @@ def _serve_range_from_disk(
             not stat.S_ISREG(info.st_mode)
             or info.st_size < _FAST_PATH_MIN_SIZE
             or (max_bytes is not None and info.st_size > max_bytes)
+            or _has_metadata_header(source)
         ):
             return None
 
@@ -189,6 +208,7 @@ def _head_of_large_file(path: Path, content_type: str, max_bytes: int | None) ->
             stat.S_ISREG(info.st_mode)
             and (max_bytes is None or info.st_size <= max_bytes)
             and info.st_size >= _FAST_PATH_MIN_SIZE
+            and not _has_metadata_header(source)
             and _same_version(info, os.fstat(source.fileno()))
         ):
             return None
@@ -197,6 +217,15 @@ def _head_of_large_file(path: Path, content_type: str, max_bytes: int | None) ->
         f'Accept-Ranges: bytes\r\nContent-Length: {info.st_size}\r\n'
         'Connection: keep-alive\r\n\r\n'
     ).encode('ascii')
+
+
+def _serve_large_file(
+    path: Path, range_header: bytes | None, content_type: str, max_bytes: int | None
+) -> bytes | None:
+    """Answer a HEAD or a single range without reading the whole file, if possible."""
+    if range_header is None:
+        return _head_of_large_file(path, content_type, max_bytes)
+    return _serve_range_from_disk(path, range_header, content_type, max_bytes)
 
 
 def _read_bounded(path: Path, max_bytes: int | None) -> bytes | None:
@@ -252,19 +281,22 @@ def serve_local_file(  # ruff: ignore[too-many-return-statements]
         and stat.S_ISREG(path_info.st_mode)
         and path_info.st_size >= _FAST_PATH_MIN_SIZE
     )
-    if fast_path and head_only and range_header is None:
-        head = _head_of_large_file(path, content_type, max_bytes)
-        if head is not None:
-            return head
     single_range = (
         range_header is not None and honors_range and len(range_header) <= _MAX_RANGE_HEADER
     )
-    if fast_path and range_header is not None and single_range:
-        partial = _serve_range_from_disk(path, range_header, content_type, max_bytes)
-        if partial is not None:
-            return partial.partition(b'\r\n\r\n')[0] + b'\r\n\r\n' if head_only else partial
-
-    content = _read_bounded(path, max_bytes)
+    response = None
+    content = None
+    try:
+        if fast_path and (single_range or (head_only and range_header is None)):
+            response = _serve_large_file(path, range_header, content_type, max_bytes)
+        if response is None:
+            content = _read_bounded(path, max_bytes)
+    except OSError as exc:
+        # A folder, or a file the user or another program locked
+        log.warning(f'Could not read replacement {path.name}: {exc}')
+        return _NOT_FOUND
+    if response is not None:
+        return response.partition(b'\r\n\r\n')[0] + b'\r\n\r\n' if head_only else response
     if content is None:
         return local_response(413)
     content = _payload(path, content)

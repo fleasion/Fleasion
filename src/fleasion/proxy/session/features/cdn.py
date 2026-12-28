@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from http import HTTPMethod
+import re
+from http import HTTPMethod, HTTPStatus
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -12,7 +13,8 @@ from libfleasion.animation import Rig
 
 from fleasion.config.types import ReplacementMode
 from fleasion.proxy.addons.profile_picture_spoofer import PFP_MAX_IMAGE_BYTES, is_pfp_route
-from fleasion.proxy.addons.texture_stripper import ANY_RIG, RouteAction, is_synthetic_cdn_request
+from fleasion.proxy.addons.texture_stripper import RouteAction, is_synthetic_cdn_request
+from fleasion.proxy.addons.texture_stripper.boundary import BEST_EFFORT_ERRORS
 from fleasion.proxy.http.encoding import decompress_body
 from fleasion.proxy.http.local_file import read_local_bytes, serve_local_file
 from fleasion.proxy.http.message import parse_status_code
@@ -25,13 +27,26 @@ lazy from libfleasion import animation, compression
 from .base import SessionFeature
 
 if TYPE_CHECKING:
-    from fleasion.proxy.addons.texture_stripper import CdnMatch, RequiredRig
+    from fleasion.proxy.addons.texture_stripper import CdnMatch
+    from fleasion.proxy.addons.texture_stripper.routes import AnimRoute
     from fleasion.proxy.session.exchange import Exchange, UpstreamResponse
 
 # A batch still in flight may be about to publish the route for a CDN request
 _BATCH_WAIT_SECONDS = 0.6
 
 _TRACED_METHODS = frozenset({b'HEAD', b'POST', b'OPTIONS', b'PUT', b'DELETE', b'PATCH'})
+
+_CONTENT_RANGE = re.compile(rb'bytes 0-(\d+)/(\d+)')
+
+
+def _is_whole_file(response: UpstreamResponse) -> bool:
+    """Whether a response carries a complete file, not an error page or a part of one."""
+    if response.status != HTTPStatus.PARTIAL_CONTENT:
+        return response.status == HTTPStatus.OK
+
+    # A range can still span the whole file, as "bytes=0-" does
+    span = _CONTENT_RANGE.fullmatch(response.headers.get(b'content-range', b'').strip())
+    return span is not None and int(span[1]) + 1 == int(span[2])
 
 
 class CdnReplacements(SessionFeature):
@@ -63,8 +78,14 @@ class CdnReplacements(SessionFeature):
         if not exchange.first_line.startswith(b'GET ') and not (managed and is_head):
             return await self._pass_probe(exchange, managed=managed)
 
-        route = self.proxy.texture_stripper.check_cdn_request(self.host, exchange.path)
-        if route is None and not managed:
+        # An expired Fleasion URL is rebuilt from the rules, which may take a download
+        stripper = self.proxy.texture_stripper
+        route = stripper.check_cdn_request(self.host, exchange.path)
+        if route is None and managed:
+            route = await self.context.run_waiting(
+                stripper.resolve_expired_route, self.host, exchange.path
+            )
+        elif route is None:
             route = await self._wait_for_batch_route(exchange.path)
         self._trace(exchange, route[0] if route is not None else None)
 
@@ -199,16 +220,15 @@ class CdnReplacements(SessionFeature):
 
         # A partial, bodyless or trailer-bearing file is not a complete original
         route = self._route
-        if (
-            route is not None
-            and route[0] is RouteAction.FILTERED
-            and (response.status != 200 or response.body.has_trailers)
-        ):
-            route = None
+        if route is not None:
+            is_filtered = route[0] is RouteAction.FILTERED
+            is_whole = response.status == HTTPStatus.OK if is_filtered else _is_whole_file(response)
+            if not is_whole or response.body.has_trailers:
+                route = None
 
         original_for_cache = await self._apply_route(exchange, response, route)
         scraper = self.proxy.cache_scraper
-        if scraper.enabled:
+        if scraper.enabled and _is_whole_file(response):
             if original_for_cache is not None:
                 body = original_for_cache
             elif response.modified:
@@ -228,7 +248,7 @@ class CdnReplacements(SessionFeature):
         """Rewrite the response for its route.
 
         Returns the original body when the cache should store it instead of
-        the replacement, as for filtered routes.
+        the replacement, as for filtered routes and removed animations.
         """
         if route is None:
             return None
@@ -253,7 +273,7 @@ class CdnReplacements(SessionFeature):
                     stripper.choose_filtered_route, routes, original, url
                 )
                 if chosen is not None and chosen.mode is ReplacementMode.CDN:
-                    response.redirect = redirect_response(chosen.value)
+                    response.local_answer = redirect_response(chosen.value)
                 elif chosen is not None:
                     # A missing replacement file keeps the original
                     replacement = await self.context.run_blocking(read_local_bytes, chosen.value)
@@ -261,34 +281,48 @@ class CdnReplacements(SessionFeature):
                         response.replace_payload(replacement)
                 return original
 
-            case (RouteAction.ANIM_RIG, (replacement_path, required_rig)):
+            case (RouteAction.ANIM_RIG, candidates):
                 original = decompress_body(response.payload, response.headers)
                 matched = await self.context.run_blocking(
-                    self._rig_matched_animation, original, replacement_path, required_rig
+                    self._rig_matched_animation, original, candidates
                 )
+                if matched is None:
+                    response.local_answer = local_response(404)
+                    return original
                 response.replace_payload(matched)
                 return None
 
             case _:
                 return None
 
-    def _rig_matched_animation(
-        self, original: bytes, replacement_path: str, required_rig: RequiredRig = ANY_RIG
-    ) -> bytes:
-        """Return the replacement animation converted to the rig the original targets.
+    def _rig_matched_animation(self, original: bytes, candidates: AnimRoute) -> bytes | None:
+        """Return a replacement animation converted to the rig the original targets.
 
-        Falls back to the original whenever the rule does not apply to this
-        rig or the replacement cannot be converted.
+        The first candidate for that rig whose filters the original passes is
+        used, and ``None`` means it removes the animation. Falls back to the
+        original whenever there is none or it cannot be read or converted.
         """
-        stripper = self.proxy.texture_stripper
-        original_rig = animation.detect_rig(original)
-        if original_rig not in required_rig:
-            log_buffer.log(
-                'AnimConv',
-                f'Skipping replacement: original rig={original_rig}, '
-                f'required={", ".join(sorted(str(rig) for rig in required_rig))}',
-            )
+        try:
+            original_rig = animation.detect_rig(original)
+            for replacement_path, rigs, filters in candidates:
+                # Animations have no audio length
+                if original_rig not in rigs or not filters.matches(len(original), None):
+                    continue
+                if replacement_path is None:
+                    log_buffer.log('Remover', f'Removed an animation for the rig {original_rig}')
+                    return None
+                return self._converted_animation(original, original_rig, replacement_path)
+        except BEST_EFFORT_ERRORS as exc:
+            log_buffer.log('AnimConv', f'Keeping the original animation: {exc}')
             return original
+        log_buffer.log('AnimConv', f'No replacement is for the original rig {original_rig}')
+        return original
+
+    def _converted_animation(
+        self, original: bytes, original_rig: Rig, replacement_path: str
+    ) -> bytes:
+        """Return a replacement as the kind of animation the original is, for its rig."""
+        stripper = self.proxy.texture_stripper
 
         # Curve animations are converted as a whole for the target rig
         replacement = Path(replacement_path)

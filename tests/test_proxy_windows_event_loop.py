@@ -178,6 +178,21 @@ class _ProxyMasterHarness(proxy_master.ProxyMaster):
     def env_proxy_ready(self) -> threading.Event:
         return self._env_proxy_ready
 
+    async def verify_startup_tls(self) -> bool:
+        return await self._verify_proxy_startup_tls(
+            env_proxy_mode=True,
+            startup=cast(
+                'proxy_master._ProxyStartupState',  # pyright: ignore[reportPrivateUsage]
+                {'ca_cert_path': Path('ca.crt'), 'selected_linux_client_key': None},
+            ),
+            server={
+                'active_hosts': {'gamejoin.roblox.com'},
+                'use_linux_helper': False,
+                'env_proxy_intercept_excluded_hosts': set(),
+                'listen_port': 58443,
+            },
+        )
+
     async def raise_selector_retry_for_proactor_tls_failure(
         self,
         *,
@@ -410,6 +425,37 @@ def test_proactor_accept_fault_cleanup_raises_retry_signal(monkeypatch: pytest.M
     assert not proxy.env_proxy_ready.is_set()
     assert not proxy.running
     assert loopbacks == [None]
+
+
+@pytest.mark.parametrize('accept_fault', [True, False])
+def test_splice_startup_retries_only_after_an_accept_fault(
+    monkeypatch: pytest.MonkeyPatch, accept_fault: bool
+) -> None:
+    monkeypatch.setattr(host_os, 'IS_WINDOWS', True)
+    monkeypatch.setattr(log_buffer, 'log', _discard_log)
+    stopped: list[bool] = []
+
+    async def fail_probe(*_args: object, **_kwargs: object) -> tuple[bool, list[str]]:
+        return False, ['gamejoin.roblox.com: refused']
+
+    monkeypatch.setattr(self_tests, 'splice_connect_probe_result', fail_probe)
+    splice_proxy = _StoppingProxy(stopped)
+    splice_proxy.tls_splice = True
+    proxy = _new_proxy_master()
+    vars(proxy)['_on_proxy_start_error'] = None
+    proxy.set_loop(FakeProactorEventLoop())
+    proxy.set_windows_proactor_accept_fault(value=accept_fault)
+    proxy.set_windows_selector_fallback_attempted(value=False)
+    proxy.set_proxy(splice_proxy)
+
+    if accept_fault:
+        with pytest.raises(_retry_signal_type()):
+            asyncio.run(proxy.verify_startup_tls())
+        assert proxy.proxy is None
+    else:
+        assert asyncio.run(proxy.verify_startup_tls()) is False
+    assert stopped == [True]
+    assert not proxy.running
 
 
 def test_proactor_tls_timeout_does_not_retry_with_selector(monkeypatch: pytest.MonkeyPatch) -> None:

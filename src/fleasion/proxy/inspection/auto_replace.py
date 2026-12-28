@@ -9,14 +9,17 @@ from __future__ import annotations
 
 import json
 import re
-from typing import TYPE_CHECKING, cast
+import time
+from typing import TYPE_CHECKING, Final, cast
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+import regex
 
 from fleasion.proxy.types import AutoReplaceType, Direction, RuleDirection
 from fleasion.utils import log_buffer
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Mapping
 
     from fleasion.proxy.http.message import Headers
     from fleasion.proxy.types import AutoReplaceRule
@@ -28,7 +31,64 @@ _BODY_RULE_TYPES = frozenset(
     {AutoReplaceType.PLAIN, AutoReplaceType.REGEX, AutoReplaceType.JSON_PATH}
 )
 _JSON_PATH_TOKEN_RE = re.compile(r'[^.\[\]]+|\[\d+\]')
-_BODY_RULE_ERRORS = (IndexError, KeyError, TypeError, ValueError, re.error, json.JSONDecodeError)
+_TEXT_FIELDS = ('match', 'replacement', 'host_filter', 'path_filter')
+_CHOICE_FIELDS: Final = {'type': AutoReplaceType, 'direction': RuleDirection}
+_BODY_RULE_ERRORS = (
+    IndexError,
+    KeyError,
+    TypeError,
+    ValueError,
+    re.error,
+    regex.error,
+    json.JSONDecodeError,
+)
+
+_REGEX_SECONDS_PER_MESSAGE: Final = 1.0
+"""How long all regex rules together may spend on one message."""
+
+_PLAIN_BRACE: Final = re.compile(r'(\\N\{[^}]*\}|\\.)|\{(?!\d*,?\d*\})', re.DOTALL)
+"""A brace that starts no repeat, or an escape to leave alone."""
+
+_slow_rules_logged: set[tuple[str, str]] = set()
+
+
+#
+# Imported rules
+#
+
+
+def checked_rule(raw: Mapping[str, object]) -> AutoReplaceRule:
+    """Build a rule from hand-written JSON, refusing one that cannot apply.
+
+    Raises ``TypeError`` for a value of the wrong type and ``ValueError`` for an
+    unknown choice, both naming the field. Numbers in text fields become text, since matching always compares text.
+    Fields left out stay out, and unknown ones are dropped.
+    """
+    rule: AutoReplaceRule = {}
+    for name in _TEXT_FIELDS:
+        value = raw.get(name, '')
+        if isinstance(value, bool) or not isinstance(value, str | int | float):
+            msg = f'"{name}" must be text, not {json.dumps(value)}'
+            raise TypeError(msg)
+        if name in raw:
+            rule[name] = str(value)
+
+    for name, choices in _CHOICE_FIELDS.items():
+        value = raw.get(name)
+        if name in raw and value not in list(choices):
+            expected = ', '.join(choices)
+            msg = f'"{name}" must be one of {expected}, not {json.dumps(value)}'
+            raise ValueError(msg)
+        if name in raw:
+            rule[name] = str(value)
+
+    enabled = raw.get('enabled', True)
+    if not isinstance(enabled, bool):
+        msg = f'"enabled" must be true or false, not {json.dumps(enabled)}'
+        raise TypeError(msg)
+    if 'enabled' in raw:
+        rule['enabled'] = enabled
+    return rule
 
 
 #
@@ -141,16 +201,56 @@ def _coerce_replacement_value(replacement: str) -> JsonValue:
 
 
 #
+# Regex rules
+#
+
+
+def has_regex_rule(
+    rules: Iterable[AutoReplaceRule], direction: Direction, host: str, path: str
+) -> bool:
+    """Whether a regex rule applies, which can take up to the time limit."""
+    return bool(_rules_of_type(rules, AutoReplaceType.REGEX, direction, host, path))
+
+
+def _regex_replace(match: str, replacement: str, text: str, timeout: float) -> str:
+    """Do what ``re.sub`` does, but raise ``TimeoutError`` once *timeout* seconds have passed.
+
+    Other threads keep running during the search.
+    """
+    # Only Python's own syntax is accepted. A negative count checks the pattern
+    # and the replacement without searching
+    re.sub(match, replacement, '', count=-1)
+
+    # The regex package reads braces such as {e} as approximate matching
+    pattern = _PLAIN_BRACE.sub(lambda found: found[1] or r'\{', match)
+    return regex.compile(pattern, regex.VERSION0).sub(replacement, text, timeout=timeout)
+
+
+def _log_slow_rule(match: str, replacement: str) -> None:
+    if (match, replacement) in _slow_rules_logged:
+        return
+    _slow_rules_logged.add((match, replacement))
+    log_buffer.log(
+        'AutoReplace',
+        f'Rule {match!r} -> {replacement!r} took too long, so it was skipped. '
+        'This is only logged once per rule',
+    )
+
+
+#
 # Applying rules
 #
 
 
 def apply_body_rule(
-    rule_type: AutoReplaceType, match: str, replacement: str, body: bytes
+    rule_type: AutoReplaceType, match: str, replacement: str, body: bytes, regex_timeout: float
 ) -> bytes | None:
     """Apply one plain, regex or JSON path rule. None means the JSON path did not resolve."""
     if rule_type is AutoReplaceType.REGEX:
-        return re.sub(match, replacement, body.decode('utf-8', errors='replace')).encode('utf-8')
+        # Bytes that are not text survive the round trip around the matches
+        text = body.decode('utf-8', errors='surrogateescape')
+        text = _regex_replace(match, replacement, text, regex_timeout)
+        return text.encode('utf-8', errors='surrogateescape')
 
     if rule_type is AutoReplaceType.JSON_PATH:
         # The JSON decoder creates only JSON-compatible builtins
@@ -190,6 +290,7 @@ def apply_body_rules(
 
     changed = False
     result = body
+    regex_seconds_left = _REGEX_SECONDS_PER_MESSAGE
     for rule in rules:
         rule_type = _rule_type(rule)
         if rule_type is None or rule_type not in _BODY_RULE_TYPES:
@@ -199,11 +300,21 @@ def apply_body_rules(
 
         match = rule.get('match') or ''
         replacement = rule.get('replacement') or ''
+
+        # Half of what is left, so slow rules never use up the time of the next ones
+        regex_timeout = regex_seconds_left / 2
+        started = time.monotonic()
         try:
-            new_result = apply_body_rule(rule_type, match, replacement, result)
+            new_result = apply_body_rule(rule_type, match, replacement, result, regex_timeout)
+        except TimeoutError:
+            _log_slow_rule(match, replacement)
+            continue
         except _BODY_RULE_ERRORS as exc:
             log_buffer.log('AutoReplace', f'Rule {match!r} -> {replacement!r} failed: {exc}')
             continue
+        finally:
+            if rule_type is AutoReplaceType.REGEX:
+                regex_seconds_left -= min(time.monotonic() - started, regex_timeout)
 
         if new_result is not None and new_result != result:
             changed = True

@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
+from fleasion.proxy.session.daemon_executor import DaemonExecutor
 from fleasion.proxy.session.exchange import Verdict
 
 if TYPE_CHECKING:
@@ -16,6 +17,14 @@ if TYPE_CHECKING:
     from fleasion.proxy.session.exchange import Exchange
     from fleasion.proxy.session.host import SessionHost
     from fleasion.proxy.session.upstream_link import UpstreamLink
+
+
+_WAITING_EXECUTOR: Final = DaemonExecutor(max_workers=32, thread_name='fleasion-wait')
+"""Threads for work that mostly waits on other servers.
+
+They are apart from the proxy's own executor, so slow servers can't use up the
+threads that serve replacement files, nor keep Fleasion open when it quits.
+"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,6 +52,11 @@ class SessionContext:
         """Run CPU-bound or disk work on the proxy's executor."""
         loop = asyncio.get_running_loop()
         return await loop.run_in_executor(self.proxy.executor, function, *args)
+
+    async def run_waiting[*Args, R](self, function: Callable[[*Args], R], *args: *Args) -> R:
+        """Run work that may wait on other servers, such as a replacement download."""
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(_WAITING_EXECUTOR, function, *args)
 
     async def answer(self, response: bytes) -> Verdict:
         """Send a complete local response instead of contacting Roblox."""

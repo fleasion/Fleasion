@@ -84,9 +84,13 @@ def modified_response(
     return _join(status_line, lines, body)
 
 
-def modified_request(request_line: bytes, headers: Headers, body: bytes) -> bytes:
-    """Build a request carrying a rewritten, uncompressed body."""
+def modified_request(
+    request_line: bytes, headers: Headers, body: bytes, content_encoding: bytes | None = None
+) -> bytes:
+    """Build a request carrying a rewritten body, uncompressed unless an encoding is named."""
     lines = _kept_headers(headers, _STALE_AFTER_REQUEST_EDIT)
+    if content_encoding is not None:
+        lines.append(b'content-encoding: ' + content_encoding)
     lines.append(_content_length(body))
     return _join(request_line, lines, body)
 

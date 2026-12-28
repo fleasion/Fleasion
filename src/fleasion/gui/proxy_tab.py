@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import base64
-import contextlib
+import asyncio
 import json
 import pathlib
 from collections.abc import Callable
 from datetime import UTC, datetime
 from http import HTTPMethod
+from time import perf_counter
 from typing import TYPE_CHECKING, Protocol, cast, override
 
 from PySide6.QtCore import QEvent, QItemSelectionModel, QObject, QPoint, QSignalBlocker, Qt, QTimer
@@ -37,14 +37,19 @@ from PySide6.QtWidgets import (
 
 from fleasion.gui.page_margins import PageMargins
 from fleasion.localization import tr
+from fleasion.proxy.http.reader import read_body, read_head
+from fleasion.proxy.inspection.auto_replace import checked_rule
+from fleasion.proxy.inspection.preview import rebuild_edited_message
 from fleasion.proxy.types import AutoReplaceType, Direction, InterceptAction, RuleDirection
-from fleasion.utils.paths import PROXY_TRAFFIC_FILE
+from fleasion.utils.logging import log_buffer
+from fleasion.utils.qt.jobs import Jobs
 from fleasion.widgets.spacing import GAP, panel_page_margins
 from fleasion.widgets.tab_footer import TabFooter
 from fleasion.widgets.table_items import NumericSortItem
 from fleasion.widgets.text import style_text
 
 from .compact_combo import CompactCellComboBox
+from .preserved_traffic import TRAFFIC_FILE
 from .proxy_tab_ui import Ui_Form as Ui_ProxyTab
 from .rules_dialog_ui import UiDialog as UiRulesDialog
 lazy from . import delete_cache
@@ -83,6 +88,9 @@ class ProxyTrafficSource(Protocol):
     @property
     def inspector(self) -> TrafficInspector: ...
 
+    @property
+    def is_running(self) -> bool: ...
+
     def get_auto_replace_rules(self) -> list[_AutoReplaceRule]: ...
 
     def set_auto_replace_rules(self, rules: list[_AutoReplaceRule]) -> None: ...
@@ -110,6 +118,13 @@ _RULES_TABLE_COLUMN_KEYS = (
     'Host filter',
     'Path filter',
 )
+
+
+_PRESERVE_SAVE_INTERVAL_MS = 3000
+
+_PRESERVE_SAVE_IDLE_FACTOR = 50
+"""How many times longer than a save took to wait before the next, so a full log isn't
+rewritten without pause during a game."""
 
 
 def _table_headers() -> tuple[str, ...]:
@@ -141,88 +156,6 @@ def _type_options() -> tuple[tuple[str, str], ...]:
         (tr('proxy.rules.type.query_param'), AutoReplaceType.QUERY_PARAM),
         (tr('proxy.rules.type.header'), AutoReplaceType.HEADER),
     )
-
-
-# Fields preserved to disk when the "Preserve" checkbox is on - everything
-# needed to redraw a row (including its color tint) and its request/response
-# preview text, but not anything tied to a live connection (pending_stage
-# can't survive a restart, so it's always reset on load).
-_PRESERVE_FIELDS = (
-    'time',
-    'host',
-    'port',
-    'method',
-    'path',
-    'intercepted',
-    'status',
-    'size',
-    'ms',
-    'was_intercepted',
-    'dropped_request',
-    'dropped_response',
-)
-
-
-def _entry_to_preserved_dict(entry: _TrafficEntry) -> dict[str, object]:
-    data: dict[str, object] = {key: cast('object', entry.get(key)) for key in _PRESERVE_FIELDS}
-    for raw_key in ('request_raw', 'response_raw'):
-        raw = entry.get(raw_key)
-        data[raw_key] = base64.b64encode(bytes(raw)).decode('ascii') if raw else None
-    return data
-
-
-def _preserved_dict_to_entry(data: dict[str, object], synthetic_id: int) -> _TrafficEntry:
-    entry = {key: data.get(key) for key in _PRESERVE_FIELDS}
-    entry['id'] = synthetic_id
-    entry['pending_stage'] = None
-    for raw_key in ('request_raw', 'response_raw'):
-        encoded = data.get(raw_key)
-        entry[raw_key] = base64.b64decode(cast('str | bytes', encoded)) if encoded else None
-    return cast('_TrafficEntry', entry)
-
-
-def _load_preserved_traffic() -> list[_TrafficEntry]:
-    """Load previously-preserved rows from disk, if any. Assigned negative,
-    synthetic ids (in chronological order) so they can never collide with a
-    live proxy log entry's id, which always starts back at 0 on every launch.
-    """
-    try:
-        raw = PROXY_TRAFFIC_FILE.read_text(encoding='utf-8')
-    except OSError:
-        return []
-    try:
-        saved = cast('object', json.loads(raw))
-    except ValueError:
-        return []
-    saved_dict = cast('dict[str, object]', saved) if isinstance(saved, dict) else None
-    entries = saved_dict.get('entries') if saved_dict is not None else None
-    if not isinstance(entries, list):
-        return []
-    entries_list = cast('list[object]', entries)
-    result: list[_TrafficEntry] = []
-    for offset, data in enumerate(entries_list):
-        if not isinstance(data, dict):
-            continue
-        result.append(
-            _preserved_dict_to_entry(
-                cast('dict[str, object]', data), synthetic_id=-(len(entries_list) - offset)
-            )
-        )
-    return result
-
-
-def _save_preserved_traffic(entries: list[_TrafficEntry]) -> None:
-    try:
-        PROXY_TRAFFIC_FILE.parent.mkdir(parents=True, exist_ok=True)
-        with PROXY_TRAFFIC_FILE.open('w', encoding='utf-8') as handle:
-            json.dump({'entries': [_entry_to_preserved_dict(e) for e in entries]}, handle)
-    except OSError:
-        pass
-
-
-def _clear_preserved_traffic_file() -> None:
-    with contextlib.suppress(OSError):
-        PROXY_TRAFFIC_FILE.unlink(missing_ok=True)
 
 
 def _format_timestamp(value: float | None) -> str:
@@ -310,6 +243,20 @@ def _row_brush(entry: _TrafficEntry, highlight_text: str) -> QBrush:
     if _host_path_matches(entry, highlight_text):
         return _HIGHLIGHT_BRUSH
     return _NO_HIGHLIGHT_BRUSH
+
+
+async def _is_complete_request(raw: bytes) -> bool:
+    """Whether *raw* still has every byte its headers promise."""
+    reader = asyncio.StreamReader()
+    reader.feed_data(raw)
+    reader.feed_eof()
+    try:
+        head = await read_head(reader)
+        if head is not None:
+            await read_body(reader, head.headers)
+    except ConnectionError, OSError, RuntimeError, ValueError:
+        return False
+    return head is not None
 
 
 def _set_text_preserving_scroll(text_edit: QTextEdit, text: str) -> None:
@@ -604,7 +551,10 @@ class AutoReplaceRulesDialog(QDialog):
         if not file_path:
             return
         try:
-            imported_rules = _load_imported_rule_objects(file_path)
+            rules = [
+                self._default_rule() | checked_rule(rule)
+                for rule in _load_imported_rule_objects(file_path)
+            ]
         except (OSError, ValueError, TypeError) as exc:
             QMessageBox.warning(
                 self,
@@ -612,9 +562,7 @@ class AutoReplaceRulesDialog(QDialog):
                 tr('ui.gui.proxy_tab.could_not_import_rules_value', value0=exc),
             )
             return
-        self._rules = [
-            cast('_AutoReplaceRule', self._default_rule() | rule) for rule in imported_rules
-        ]
+        self._rules = rules
         self._render_rules()
         self._save()
 
@@ -793,6 +741,10 @@ class ProxyTrafficTab(QWidget):
         # whatever's in the box, so edits on an already-completed request
         # need to survive polling too).
         self._loaded_request_entry_id: int | None = None
+        # What the request box was filled from. Replaying builds on these bytes,
+        # since the text can't stand in for a binary or compressed body.
+        self._loaded_request_raw = b''
+        self._loaded_request_preview = ''
         # (entry_id, stage) of a held response whose raw editable bytes are
         # currently loaded into the response box - same reload-avoidance idea
         # as above, but only for the response side while it's actually held.
@@ -807,7 +759,7 @@ class ProxyTrafficTab(QWidget):
         # mistaken for the user flipping it (which would re-save/clear it).
         preserve_enabled = self._settings is not None and self._settings.proxy_traffic_preserve
         self._preserve_enabled = preserve_enabled
-        self._preserved_traffic = _load_preserved_traffic() if preserve_enabled else []
+        self._preserved_traffic: list[_TrafficEntry] = []
         # Preserved rows use negative synthetic ids (-N..-1) so they can
         # never collide with a live proxy log id, which always restarts at 0
         # on every launch. This offset shifts the DISPLAYED '#' so the two
@@ -815,8 +767,14 @@ class ProxyTrafficTab(QWidget):
         # negative numbers: preserved rows show as 0..N-1, and newly-captured
         # live rows continue right on from N - with no preserved rows (the
         # common case), it's just entry_id unchanged, exactly as before.
-        self._traffic_id_display_offset = len(self._preserved_traffic)
+        self._traffic_id_display_offset = 0
         self._last_saved_preserve_fingerprint: tuple[tuple[object, ...], ...] | None = None
+
+        # A full log takes a moment to read and write, so both run in the background.
+        # Nothing is saved until the load ends, or the save would replace unread rows.
+        self._preserve_jobs = Jobs(self, limit=1)
+        self._preserve_loaded = False
+        self._preserve_saving = False
         self.ui.preserveCheckBox.setChecked(preserve_enabled)
         self.ui.preserveCheckBox.toggled.connect(self._on_preserve_toggled)
 
@@ -833,9 +791,18 @@ class ProxyTrafficTab(QWidget):
         # while still saving promptly after real changes (see the fingerprint
         # check in _maybe_save_preserved_traffic).
         self._preserve_save_timer = QTimer(self)
-        self._preserve_save_timer.setInterval(3000)
+        self._preserve_save_timer.setInterval(_PRESERVE_SAVE_INTERVAL_MS)
         self._preserve_save_timer.timeout.connect(self._maybe_save_preserved_traffic)
         self._preserve_save_timer.start()
+        if (app := QApplication.instance()) is not None:
+            app.aboutToQuit.connect(self._save_preserved_traffic_on_quit)
+
+        if preserve_enabled:
+            self._load_preserved_traffic()
+        else:
+            self._preserve_loaded = True
+            if self._settings is not None:
+                TRAFFIC_FILE.delete()
 
         # Same bottom-right footer pattern used by every other tab's own
         # "Clear Cache" button (settings/subplace/modifications/rando_stuff
@@ -884,6 +851,11 @@ class ProxyTrafficTab(QWidget):
         item = self.ui.trafficTable.item(row, 0)
         return item.data(Qt.ItemDataRole.UserRole) if item is not None else None
 
+    def _selected_entry_ids(self) -> set[int]:
+        rows = self.ui.trafficTable.selectionModel().selectedRows()
+        ids = (self._row_entry_id(index.row()) for index in rows)
+        return {entry_id for entry_id in ids if entry_id is not None}
+
     def _display_row_number(self, entry_id: int) -> int:
         return entry_id + self._traffic_id_display_offset
 
@@ -893,11 +865,7 @@ class ProxyTrafficTab(QWidget):
         table = self.ui.trafficTable
 
         # Preserve the full selection while rows are replaced and re-sorted
-        selected_ids: set[int] = set()
-        for idx in table.selectionModel().selectedRows():
-            entry_id = self._row_entry_id(idx.row())
-            if entry_id is not None:
-                selected_ids.add(entry_id)
+        selected_ids = self._selected_entry_ids()
         current_id = self._row_entry_id(table.currentRow())
 
         rows = [
@@ -1104,9 +1072,9 @@ class ProxyTrafficTab(QWidget):
         # submit/replay turns it back into valid wire bytes regardless of
         # how it's formatted here.
         if self._loaded_request_entry_id != entry['id']:
-            _set_text_preserving_scroll(
-                self.ui.requestText, self._format_preview(Direction.REQUEST, entry)
-            )
+            self._loaded_request_raw = bytes(entry.get('request_raw') or b'')
+            self._loaded_request_preview = self._format_preview(Direction.REQUEST, entry)
+            _set_text_preserving_scroll(self.ui.requestText, self._loaded_request_preview)
             self._loaded_request_entry_id = entry['id']
 
         # The response box only becomes editable while actually held for the
@@ -1161,23 +1129,20 @@ class ProxyTrafficTab(QWidget):
         if self._proxy_master is None:
             return
         inspector = self._proxy_master.inspector
-        if all_rows:
-            for entry_id, stage in inspector.held():
-                inspector.submit(entry_id, stage, action, None)
-        else:
-            entry = (
-                self._entries_by_id.get(self._displayed_entry_id)
-                if self._displayed_entry_id is not None
-                else None
-            )
-            stage = entry.get('pending_stage') if entry is not None else None
-            if entry is None or not stage:
-                return
-            text_widget = (
-                self.ui.requestText if stage is Direction.REQUEST else self.ui.responseText
-            )
-            inspector.submit(entry['id'], stage, action, text_widget.toPlainText())
+        selected = self._selected_entry_ids()
+        for entry_id, stage in inspector.held():
+            if all_rows or entry_id in selected:
+                text = None if all_rows else self._text_shown_for(entry_id, stage)
+                inspector.submit(entry_id, stage, action, text)
         self._refresh_traffic()
+
+    def _text_shown_for(self, entry_id: int, stage: Direction) -> str | None:
+        """Return the text box content for a held message, or None if it isn't the one shown."""
+        if stage is Direction.REQUEST and self._loaded_request_entry_id == entry_id:
+            return self.ui.requestText.toPlainText()
+        if self._loaded_pending_response_key == (entry_id, stage):
+            return self.ui.responseText.toPlainText()
+        return None
 
     def _make_shortcut(self, key: str, handler: _ShortcutHandler) -> QShortcut:
         shortcut = QShortcut(QKeySequence(key), self)
@@ -1192,14 +1157,12 @@ class ProxyTrafficTab(QWidget):
         handler()
 
     def _replay_selected(self) -> None:
-        """Resend the selected row's request fresh, overwriting that row's
-        own response in place (no new row) - works on any row, not just
-        currently-held ones. The request box is always editable now, so this
-        always sends whatever's currently in it, edited or not.
+        """Resend the request in the box, edited or not.
+
+        A live row gets the new response in place. A preserved row is no longer in
+        the proxy's log, so its request goes out as a new live row instead.
         """
-        if self._proxy_master is None or not hasattr(
-            self._proxy_master, 'replay_env_proxy_request'
-        ):
+        if self._proxy_master is None:
             return
         entry = (
             self._entries_by_id.get(self._displayed_entry_id)
@@ -1208,7 +1171,36 @@ class ProxyTrafficTab(QWidget):
         )
         if entry is None:
             return
-        self._proxy_master.replay_env_proxy_request(entry['id'], self.ui.requestText.toPlainText())
+
+        # Only whole requests go out, as a server would wait for the missing part
+        raw = rebuild_edited_message(
+            self.ui.requestText.toPlainText(),
+            self._loaded_request_raw,
+            self._loaded_request_preview,
+        )
+        if entry['method'] == HTTPMethod.CONNECT:
+            self._show_replay_error(tr('ui.gui.proxy_tab.replay_not_decrypted'))
+            return
+        if not asyncio.run(_is_complete_request(raw)):
+            self._show_replay_error(tr('ui.gui.proxy_tab.replay_incomplete'))
+            return
+        if not self._proxy_master.is_running:
+            self._show_replay_error(tr('ui.gui.proxy_tab.replay_proxy_off'))
+            return
+
+        # The proxy sends the bytes its own row holds
+        inspector = self._proxy_master.inspector
+        target = inspector.find(entry['id']) or inspector.record(
+            entry['host'], entry['port'], entry['method'], entry['path'], intercepted=True
+        )
+        previous = target['request_raw']
+        target['request_raw'] = raw
+        if not self._proxy_master.replay_env_proxy_request(target['id']):
+            target['request_raw'] = previous
+            self._show_replay_error(tr('ui.gui.proxy_tab.replay_proxy_off'))
+
+    def _show_replay_error(self, text: str) -> None:
+        QMessageBox.warning(self, tr('ui.gui.proxy_tab.replay_failed'), text)
 
     def _show_table_context_menu(self, pos: QPoint) -> None:
         # When multiple rows are selected, correlate to whichever one is
@@ -1232,6 +1224,7 @@ class ProxyTrafficTab(QWidget):
             lambda: self._copy_to_clipboard(self.ui.responseText.toPlainText()),
         )
         menu.exec(self.ui.trafficTable.viewport().mapToGlobal(pos))
+        menu.deleteLater()
 
     def _copy_to_clipboard(self, text: str) -> None:
         QApplication.clipboard().setText(text)
@@ -1271,15 +1264,79 @@ class ProxyTrafficTab(QWidget):
         else:
             # Preserve is off - don't keep stale rows around for a future
             # re-enable, and stop showing the ones already loaded this run.
-            _clear_preserved_traffic_file()
-            self._preserved_traffic = []
-            self._last_saved_preserve_fingerprint = None
+            self._forget_preserved_traffic()
             self._refresh_traffic()
 
+    def _load_preserved_traffic(self) -> None:
+        # The proxy's log outlives this tab, so some saved rows can still be live
+        entries = [] if self._proxy_master is None else self._proxy_master.inspector.entries()
+        live = {(entry['time'], entry['host']) for entry in entries}
+
+        def done(entries: list[_TrafficEntry]) -> None:
+            self._preserve_loaded = True
+            self._preserved_traffic = entries
+            self._traffic_id_display_offset = len(entries)
+
+            # Every row gets a new number, which only a full render applies
+            self._traffic_sort_pending = True
+            self._refresh_traffic()
+
+        # A load that fails leaves the file alone, as nothing is saved without it
+        self._preserve_jobs.run(lambda: TRAFFIC_FILE.load(live), done, lambda _error: None)
+
+    def _forget_preserved_traffic(self) -> None:
+        """Delete the saved rows, along with any load or save still running."""
+        self._preserve_jobs.advance()
+        self._preserve_loaded = True
+        self._preserve_saving = False
+        TRAFFIC_FILE.delete()
+        self._preserved_traffic = []
+        self._last_saved_preserve_fingerprint = None
+
     def _maybe_save_preserved_traffic(self, force: bool = False) -> None:
-        if not self._preserve_enabled:
+        if not self._preserve_enabled or not self._preserve_loaded or self._preserve_saving:
             return
-        fingerprint = tuple(
+        fingerprint = self._preserve_fingerprint()
+        if not force and fingerprint == self._last_saved_preserve_fingerprint:
+            return
+        self._last_saved_preserve_fingerprint = fingerprint
+        entries = self._traffic
+        ticket = TRAFFIC_FILE.next_save()
+
+        def save() -> float:
+            started = perf_counter()
+            TRAFFIC_FILE.save(entries, ticket)
+            return perf_counter() - started
+
+        def done(elapsed: float) -> None:
+            self._preserve_saving = False
+            wait = round(elapsed * 1000 * _PRESERVE_SAVE_IDLE_FACTOR)
+            self._preserve_save_timer.start(max(_PRESERVE_SAVE_INTERVAL_MS, wait))
+
+        def failed(_error: str) -> None:
+            self._preserve_saving = False
+            self._last_saved_preserve_fingerprint = None
+
+        self._preserve_saving = True
+        self._preserve_jobs.run(save, done, failed)
+
+    def _save_preserved_traffic_on_quit(self) -> None:
+        """Write what the timer hasn't saved yet, before the app exits."""
+        if not self._preserve_enabled or not self._preserve_loaded:
+            return
+        self._refresh_traffic()
+        if (
+            self._preserve_fingerprint() == self._last_saved_preserve_fingerprint
+            and not self._preserve_saving
+        ):
+            return
+        try:
+            TRAFFIC_FILE.save(self._traffic, TRAFFIC_FILE.next_save())
+        except OSError as exc:
+            log_buffer.log('Proxy', f'Could not save the traffic: {exc}')
+
+    def _preserve_fingerprint(self) -> tuple[tuple[object, ...], ...]:
+        return tuple(
             (
                 entry.get('id'),
                 entry.get('status'),
@@ -1290,10 +1347,6 @@ class ProxyTrafficTab(QWidget):
             )
             for entry in self._traffic
         )
-        if not force and fingerprint == self._last_saved_preserve_fingerprint:
-            return
-        self._last_saved_preserve_fingerprint = fingerprint
-        _save_preserved_traffic(self._traffic)
 
     def _apply_highlight(self, _text: str = '') -> None:
         self._recolor_rows()
@@ -1314,10 +1367,7 @@ class ProxyTrafficTab(QWidget):
     def _clear_traffic(self) -> None:
         if self._proxy_master is not None:
             self._proxy_master.inspector.clear()
-        self._preserved_traffic = []
-        self._last_saved_preserve_fingerprint = None
-        if self._preserve_enabled:
-            _clear_preserved_traffic_file()
+        self._forget_preserved_traffic()
         self._traffic = []
         self._render_table()
 
@@ -1334,3 +1384,4 @@ class ProxyTrafficTab(QWidget):
         msg.setTextFormat(Qt.TextFormat.RichText)
         msg.setText(tr('ui.gui.proxy_tab.this_tab_shows_all_network_traffic_coming'))
         msg.exec()
+        msg.deleteLater()

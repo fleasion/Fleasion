@@ -66,7 +66,8 @@ class DirectAssets(SessionFeature):
             if action is not None and action[0] is RouteAction.REMOVE:
                 self.proxy.traffic_watch.note_asset_traffic()
                 stripper.removal_log.log([direct_asset_id(path) or '?'], unbatched=True)
-                return await self.context.answer(local_response(404, _REMOVED_ASSET_BODY))
+                body = b'' if method == HTTPMethod.HEAD else _REMOVED_ASSET_BODY
+                return await self.context.answer(local_response(404, body))
 
             self._route = action
             if action is not None:

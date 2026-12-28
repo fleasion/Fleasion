@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 from enum import Enum, auto
 from http import HTTPMethod
@@ -38,8 +39,6 @@ from .features.modules import ModuleInterceptors
 from .upstream_link import UpstreamLink
 
 if TYPE_CHECKING:
-    import asyncio
-
     from fleasion.proxy.http.message import HttpHead
     from fleasion.proxy.transport.upstream import UpstreamConnectResult
 
@@ -125,6 +124,10 @@ class HttpSession:
                 pending = None
                 if head is None or await self._serve(head) is _Next.CLOSE:
                     return
+        except asyncio.CancelledError:
+            # Nobody is left to receive the response, so the user is not asked about it
+            self._client.discard_held_response()
+            raise
         finally:
             for feature in self._features:
                 feature.close()
@@ -403,8 +406,8 @@ class HttpSession:
         return True
 
     def _outgoing_response(self, exchange: Exchange, response: UpstreamResponse) -> bytes:
-        if response.redirect is not None:
-            return response.redirect
+        if response.local_answer is not None:
+            return response.local_answer
         for feature in self._features:
             outgoing = feature.outgoing_response(exchange)
             if outgoing is not None:
@@ -414,17 +417,20 @@ class HttpSession:
         head = response.head
         if response.body.has_trailers:
             return head.wire + response.body.wire
-        if response.modified:
+        if response.modified and response.has_body:
             return modified_response(
                 head.first_line,
                 response.headers,
                 response.payload,
-                content_encoding=response.content_encoding,
+                content_encoding=response.outgoing_encoding,
             )
-        if self._proxy.preserve_unmodified_wire(self._host):
+        if not response.modified and self._proxy.preserve_unmodified_wire(self._host):
             return head.wire + response.body.wire
+
+        # Whatever a feature made of a missing body, only its header edits count
+        payload = response.payload if response.has_body else b''
         return reassembled_response(
-            head.first_line, response.headers, response.payload, bodyless=not response.has_body
+            head.first_line, response.headers, payload, bodyless=not response.has_body
         )
 
     def _after_response(
