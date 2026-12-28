@@ -106,6 +106,8 @@ def _run_netsh(arguments: list[str], *, timeout: int) -> subprocess.CompletedPro
         [_netsh_executable(), *arguments],
         capture_output=True,
         text=True,
+        encoding='oem',
+        errors='replace',
         check=False,
         shell=False,
         creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
@@ -165,9 +167,10 @@ def install_fleasion_firewall_rules(
 ) -> ResultObject:
     """Allow Fleasion's executable on private and public Windows networks.
 
-    The rule names are stable, so running the repair again updates the same
-    rules instead of accumulating duplicates.  The executable path is taken
-    from the elevated child by default rather than from user-controlled state.
+    The rule names are stable, and netsh happily adds a second rule with the same
+    name, so running the repair again changes the rules that are there.  The
+    executable path is taken from the elevated child by default rather than from
+    user-controlled state.
     """
     if sys.platform != 'win32':
         return {'ok': False, 'rules': [], 'failed': [], 'error': 'Windows is required'}
@@ -183,21 +186,23 @@ def install_fleasion_firewall_rules(
     added: list[str] = []
     failed: list[dict[str, str]] = []
     for direction, rule_name in _RULES:
-        command = [
-            'advfirewall',
-            'firewall',
-            'add',
-            'rule',
-            f'name={rule_name}',
+        rule = [f'name={rule_name}', f'dir={direction}']
+        access = [
             f'program={executable}',
-            f'dir={direction}',
             'action=allow',
             'enable=yes',
             'profile=private,public',
             'protocol=any',
         ]
         try:
-            completed = _run_netsh(command, timeout=30)
+            # Changing a rule fails when there is none yet, and never loses a working one
+            completed = _run_netsh(
+                ['advfirewall', 'firewall', 'set', 'rule', *rule, 'new', *access], timeout=30
+            )
+            if completed.returncode != 0:
+                completed = _run_netsh(
+                    ['advfirewall', 'firewall', 'add', 'rule', *rule, *access], timeout=30
+                )
         except (OSError, subprocess.SubprocessError) as exc:
             failed.append({'rule': rule_name, 'error': str(exc)})
             continue

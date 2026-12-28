@@ -56,6 +56,13 @@ LEAF_MIN_REMAINING_DAYS = 7
 LEAF_CERT_VALIDITY_DAYS = 825
 NOT_VALID_BEFORE_SKEW_MINUTES = 5
 
+_CA_NAME = x509.Name(
+    [
+        x509.NameAttribute(NameOID.COMMON_NAME, 'Fleasion Proxy CA'),
+        x509.NameAttribute(NameOID.ORGANIZATION_NAME, 'Fleasion'),
+    ]
+)
+
 
 def _secure_private_key_permissions(path: Path) -> None:
     """Restrict an existing private-key file to its owner on POSIX platforms."""
@@ -202,6 +209,15 @@ def _cert_allows_server_auth(cert: x509.Certificate) -> bool:
     return ExtendedKeyUsageOID.SERVER_AUTH in eku
 
 
+def _is_fleasion_ca(cert: x509.Certificate) -> bool:
+    """Return True for a self-issued CA that carries Fleasion's name."""
+    try:
+        constraints = cert.extensions.get_extension_for_class(x509.BasicConstraints).value
+    except x509.ExtensionNotFound:
+        return False
+    return constraints.ca and cert.subject == cert.issuer == _CA_NAME
+
+
 def _cert_has_authority_key_identifier(cert: x509.Certificate) -> bool:
     try:
         cert.extensions.get_extension_for_class(x509.AuthorityKeyIdentifier)
@@ -236,7 +252,8 @@ def generate_ca(ca_dir: Path) -> tuple[Path, Path]:
     """Generate a CA key + self-signed cert and save to ca_dir.
 
     Returns (ca_cert_path, ca_key_path).  Skips generation if both files
-    already exist (so Roblox doesn't need to re-import the cert on every run).
+    already hold Fleasion's CA (so Roblox doesn't need to re-import the cert on
+    every run).  Any other CA is replaced, because this one gets trusted.
     """
     ca_dir.mkdir(parents=True, exist_ok=True)
     ca_cert_path = ca_dir / 'ca.crt'
@@ -251,6 +268,7 @@ def generate_ca(ca_dir: Path) -> tuple[Path, Path]:
         else:
             reusable = all(
                 (
+                    _is_fleasion_ca(existing_ca),
                     _cert_matches_private_key(existing_ca, existing_key, serialization),
                     _cert_valid_for(existing_ca, CA_MIN_REMAINING_DAYS),
                     _cert_has_subject_key_identifier(existing_ca),
@@ -262,18 +280,12 @@ def generate_ca(ca_dir: Path) -> tuple[Path, Path]:
             logger.warning('Existing Fleasion CA is stale or mismatched; regenerating')
 
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    name = x509.Name(
-        [
-            x509.NameAttribute(NameOID.COMMON_NAME, 'Fleasion Proxy CA'),
-            x509.NameAttribute(NameOID.ORGANIZATION_NAME, 'Fleasion'),
-        ]
-    )
     now = dt.datetime.now(dt.UTC)
     not_valid_before = now - dt.timedelta(minutes=NOT_VALID_BEFORE_SKEW_MINUTES)
     cert = (
         x509.CertificateBuilder()
-        .subject_name(name)
-        .issuer_name(name)
+        .subject_name(_CA_NAME)
+        .issuer_name(_CA_NAME)
         .public_key(key.public_key())
         .serial_number(x509.random_serial_number())
         .not_valid_before(not_valid_before)

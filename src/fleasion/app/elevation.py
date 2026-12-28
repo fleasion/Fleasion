@@ -30,6 +30,8 @@ if TYPE_CHECKING:
 
 
 WINDOWS_WAIT_TIMEOUT = 0x102
+_MACOS_ADMIN_LOG = '/var/log/fleasion-admin.log'
+"""Kept with the other system logs, since root writes it."""
 
 
 def is_admin() -> bool:
@@ -75,7 +77,7 @@ def relaunch_as_admin_macos(*, extra_args: str, wait_for_completion: bool) -> bo
 
     if getattr(sys, 'frozen', False):
         launch = [sys.executable, *existing_args]
-        redirect = ' >/tmp/fleasion-admin.log 2>&1'
+        redirect = f' >{_MACOS_ADMIN_LOG} 2>&1'
         if not wait_for_completion:
             redirect += ' &'
         shell_cmd = (
@@ -85,7 +87,7 @@ def relaunch_as_admin_macos(*, extra_args: str, wait_for_completion: bool) -> bo
         project_root = Path(__file__).resolve().parents[3]
         python_exe = Path(sys.executable)
         launch = [str(python_exe), '-m', 'fleasion', *existing_args]
-        redirect = ' >/tmp/fleasion-admin.log 2>&1'
+        redirect = f' >{_MACOS_ADMIN_LOG} 2>&1'
         if not wait_for_completion:
             redirect += ' &'
         shell_cmd = (
@@ -95,7 +97,9 @@ def relaunch_as_admin_macos(*, extra_args: str, wait_for_completion: bool) -> bo
             f'{shlex.join(launch)}{redirect}'
         )
 
-    script = 'do shell script ' + json.dumps(shell_cmd) + ' with administrator privileges'
+    # AppleScript shares JSON's quoting, but rejects its \u escapes
+    quoted_cmd = json.dumps(shell_cmd, ensure_ascii=False)
+    script = f'do shell script {quoted_cmd} with administrator privileges'
     try:
         result = _run_trusted_text_command(
             [_resolve_executable('osascript'), '-e', script],

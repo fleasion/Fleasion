@@ -642,6 +642,33 @@ def test_start_helper_records_read_only_hosts_ready_failure(
     assert linux_proxy_helper.last_start_error_details() == ready
 
 
+@pytest.mark.parametrize('answered', [True, False])
+def test_only_an_unanswered_password_prompt_leaves_a_stop_request(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, answered: bool
+) -> None:
+    """A helper that failed may share the stop file with one that is still running."""
+    ready: linux_proxy_helper.JsonObject = {'ok': False, 'error': 'Address already in use'}
+
+    def fake_popen(*_args: object, **_kwargs: object) -> _Process:
+        return _Process()
+
+    monkeypatch.setattr(linux_proxy_helper, 'CONFIG_DIR', tmp_path)
+    monkeypatch.setattr(linux_proxy_helper, 'HELPER_READY_FILE', tmp_path / 'ready.json')
+    monkeypatch.setattr(linux_proxy_helper, 'HELPER_STOP_FILE', tmp_path / 'stop')
+    monkeypatch.setattr(linux_proxy_helper, 'HELPER_HOSTS_FILE', tmp_path / 'hosts.json')
+    monkeypatch.setattr(linux_proxy_helper, 'HELPER_LOG_FILE', tmp_path / 'helper.log')
+    monkeypatch.setattr(linux_proxy_helper.shutil, 'which', _pkexec_only)
+    monkeypatch.setattr(
+        linux_proxy_helper, 'ensure_privileged_helper_installed', _helper_install_succeeds
+    )
+    monkeypatch.setattr(linux_proxy_helper, '_popen_host_command', fake_popen)
+    monkeypatch.setattr(linux_proxy_helper, '_read_ready', lambda: ready if answered else None)
+
+    assert not linux_proxy_helper.start_helper({'gamejoin.roblox.com'}, timeout=0.01)
+
+    assert (tmp_path / 'stop').exists() is not answered
+
+
 def test_update_helper_hosts_writes_atomic_hosts_request(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

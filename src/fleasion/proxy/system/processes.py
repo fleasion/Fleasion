@@ -11,6 +11,8 @@ import os
 import re
 import shlex
 import subprocess
+import time
+from ctypes import wintypes
 from pathlib import Path
 from typing import TypedDict
 
@@ -31,6 +33,14 @@ class _PortListener(TypedDict):
 # Other instances check this on startup to avoid disturbing a live proxy.
 PROXY_OWNER_PID_FILE = host_os.PLATFORM_TEMP_DIR / 'fleasion_proxy_owner.pid'
 
+_PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+_FILETIME_UNIX_EPOCH_SECONDS = 11_644_473_600
+"""Seconds between 1601, where Windows starts counting, and 1970."""
+_START_TIME_TOLERANCE_SECONDS = 60
+"""Allows for rounding, and for the system clock being corrected while the owner runs."""
+_ELAPSED_TIME_RE = re.compile(r'(?:(?:(\d+)-)?(\d+):)?(\d+):(\d+)')
+"""Matches ``[[days-]hours:]minutes:seconds``, which ``ps`` prints in every language."""
+
 
 #
 # Proxy owner
@@ -47,11 +57,10 @@ def _pid_is_alive(pid: int) -> bool:
         else:
             return True
 
-    process_query_limited_information = 0x1000
     still_active = 259
     inherit_handle = False
     handle = host_os.windows_ctypes.windll.kernel32.OpenProcess(
-        process_query_limited_information,
+        _PROCESS_QUERY_LIMITED_INFORMATION,
         inherit_handle,
         pid,
     )
@@ -65,6 +74,47 @@ def _pid_is_alive(pid: int) -> bool:
         host_os.windows_ctypes.windll.kernel32.CloseHandle(handle)
 
 
+def _windows_process_start_time(pid: int) -> float | None:
+    kernel32 = host_os.windows_ctypes.windll.kernel32
+    inherit_handle = False
+    handle = kernel32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, inherit_handle, pid)
+    if not handle:
+        return None
+
+    # Other modules declare this function too, and ctypes refuses any other type
+    created, exited, kernel, user = (wintypes.FILETIME() for _ in range(4))
+    try:
+        succeeded = kernel32.GetProcessTimes(
+            handle,
+            ctypes.byref(created),
+            ctypes.byref(exited),
+            ctypes.byref(kernel),
+            ctypes.byref(user),
+        )
+    finally:
+        kernel32.CloseHandle(handle)
+    if not succeeded:
+        return None
+    ticks = (created.dwHighDateTime << 32) | created.dwLowDateTime
+    return ticks / 10**7 - _FILETIME_UNIX_EPOCH_SECONDS
+
+
+def _process_start_time(pid: int) -> float | None:
+    """Return when a process started, in Unix time, or None if that is unknown."""
+    if host_os.IS_WINDOWS:
+        return _windows_process_start_time(pid)
+
+    try:
+        result = host_os.run_text_command(['ps', '-o', 'etime=', '-p', str(pid)], timeout=5)
+    except OSError, subprocess.SubprocessError:
+        return None
+    match = _ELAPSED_TIME_RE.fullmatch(result.stdout.strip())
+    if match is None:
+        return None
+    days, hours, minutes, seconds = (int(part or 0) for part in match.groups())
+    return time.time() - (((days * 24 + hours) * 60 + minutes) * 60 + seconds)
+
+
 def other_proxy_owner_alive() -> bool:
     """Return True if another elevated Fleasion instance currently owns the proxy.
 
@@ -73,9 +123,15 @@ def other_proxy_owner_alive() -> bool:
     """
     try:
         pid = int(PROXY_OWNER_PID_FILE.read_text().strip())
-        return pid != os.getpid() and _pid_is_alive(pid)
+        recorded_at = PROXY_OWNER_PID_FILE.stat().st_mtime
     except OSError, ValueError:
         return False
+    if pid == os.getpid() or not _pid_is_alive(pid):
+        return False
+
+    # Process IDs get reused, and the owner was running before it wrote the file
+    started_at = _process_start_time(pid)
+    return started_at is None or started_at <= recorded_at + _START_TIME_TOLERANCE_SECONDS
 
 
 #

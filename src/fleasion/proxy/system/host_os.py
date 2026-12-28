@@ -32,6 +32,11 @@ PLATFORM_TEMP_DIR: Path = (
     if IS_MACOS or IS_LINUX
     else Path(os.environ.get('TEMP', r'C:\Windows\Temp'))
 )
+SYSTEM_TEMP_DIR: Path = Path(os.environ.get(SYSTEM_ROOT_ENV_KEY, r'C:\Windows')) / 'Temp'
+"""Windows' own temp folder, which is the same for every account."""
+
+# Windows console tools answer in the legacy code page of the system language
+COMMAND_ENCODING = 'oem' if IS_WINDOWS else 'utf-8'
 
 
 #
@@ -50,6 +55,7 @@ class _DnsApi(Protocol):
 class _Kernel32(Protocol):
     OpenProcess: Callable[[int, bool, int], int]
     GetExitCodeProcess: Callable[[int, object], int]
+    GetProcessTimes: Callable[[int, object, object, object, object], int]
     CloseHandle: Callable[[int], int]
 
 
@@ -115,7 +121,7 @@ def _run_command(
         _resolve_command(args),
         capture_output=True,
         text=text,
-        encoding='utf-8' if text else None,
+        encoding=COMMAND_ENCODING if text else None,
         errors='replace' if text else None,
         creationflags=creationflags,
         timeout=timeout,
@@ -144,7 +150,7 @@ def run_text_command(
     timeout: float,
     creationflags: int = 0,
 ) -> subprocess.CompletedProcess[str]:
-    """Run a command without a shell and capture its output as UTF-8 text."""
+    """Run a command without a shell and capture its output as text."""
     return cast(
         'subprocess.CompletedProcess[str]',
         _run_command(args, text=True, timeout=timeout, creationflags=creationflags),

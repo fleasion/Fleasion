@@ -23,6 +23,10 @@ from . import host_os
 #
 
 
+_SHARED_ADDRESS_SPACE = ipaddress.ip_network('100.64.0.0/10')
+"""Carrier-grade NAT and VPN adapters, which ``is_private`` does not cover."""
+
+
 def _is_routable_public_ip(ip: str) -> bool:
     """Return True only if *ip* is a publicly routable IP address.
 
@@ -45,6 +49,7 @@ def _is_routable_public_ip(ip: str) -> bool:
         or addr.is_multicast
         or addr.is_reserved
         or addr.is_unspecified
+        or addr in _SHARED_ADDRESS_SPACE
     )
 
 

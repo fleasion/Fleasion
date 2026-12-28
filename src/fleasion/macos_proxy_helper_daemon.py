@@ -4,6 +4,9 @@
 This module is installed root-owned under /Library/PrivilegedHelperTools. It
 intentionally uses only the Python standard library so the privileged surface
 stays small and independent from Fleasion's GUI and replacement engine.
+
+A source install runs it with the system Python, which can be much older than
+Fleasion's own, so it sticks to syntax that Python 3.9 can parse.
 """
 
 from __future__ import annotations
@@ -32,8 +35,9 @@ from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
     from types import FrameType
+    from typing import TypeAlias
 
-HELPER_VERSION = 8
+HELPER_VERSION = 9
 HELPER_CAPABILITIES = ('hosts', 'relay', 'patch_ca', 'probe_backend')
 HOSTS_FILE = Path('/etc/hosts')
 HOSTS_MARKER = '# Fleasion proxy entry'
@@ -57,8 +61,14 @@ _ALLOWED_ROBLOX_APPS = {
     'RobloxStudio.app': 'RobloxStudio',
 }
 _USERS_ROOT = Path('/Users')
-_PATH_ERRORS = (OSError, ValueError)
 
+# Named because the formatter strips the parentheses older Pythons need
+_PATH_ERRORS = (OSError, ValueError)
+_COMMAND_ERRORS = (OSError, subprocess.SubprocessError)
+_CERTIFICATE_ERRORS = (ImportError, OSError, TypeError, ValueError)
+
+_hosts_file_lock = threading.Lock()
+"""Held for a whole hosts update, so its file and its state always agree."""
 _state_lock = threading.Lock()
 _active_hosts: set[str] = set()
 _last_heartbeat = 0.0
@@ -68,10 +78,12 @@ _backend_port = 58443
 
 logger = logging.getLogger('fleasion-proxy-helper')
 
-type JsonValue = str | int | float | bool | list[JsonValue] | dict[str, JsonValue] | None
-type JsonObject = dict[str, JsonValue]
-type HostsEntry = tuple[str, int, str]
-type CertificateName = tuple[tuple[tuple[str, str], ...], ...]
+# ruff: disable[non-pep695-type-alias]
+JsonValue: TypeAlias = 'str | int | float | bool | list[JsonValue] | dict[str, JsonValue] | None'
+JsonObject: TypeAlias = 'dict[str, JsonValue]'
+HostsEntry: TypeAlias = 'tuple[str, int, str]'
+CertificateName: TypeAlias = 'tuple[tuple[tuple[str, str], ...], ...]'
+# ruff: enable[non-pep695-type-alias]
 
 
 def _json_value(value: object) -> JsonValue:
@@ -213,7 +225,7 @@ def _flush_dns() -> None:
                 check=False,
                 shell=False,
             )
-        except OSError, subprocess.SubprocessError:
+        except _COMMAND_ERRORS:
             continue
 
 
@@ -235,6 +247,20 @@ def _set_runtime_config(token_file: Path, backend_port: int) -> None:
 
 
 def _set_hosts(hosts: Iterable[object]) -> None:
+    with _hosts_file_lock:
+        _write_active_hosts(hosts)
+    _flush_dns()
+
+
+def _write_and_sync(path: Path, content: str) -> None:
+    with path.open('wb') as handle:
+        handle.write(content.encode('utf-8', errors='surrogateescape'))
+        handle.flush()
+        os.fsync(handle.fileno())
+
+
+def _write_active_hosts(hosts: Iterable[object]) -> None:
+    """Rewrite the hosts file, with the hosts file lock already held."""
     hosts_file = Path(HOSTS_FILE)
     hosts_file.parent.mkdir(exist_ok=True)
     requested = {str(host).strip().lower() for host in hosts}
@@ -243,7 +269,8 @@ def _set_hosts(hosts: Iterable[object]) -> None:
         raise ValueError(msg)
 
     try:
-        existing = hosts_file.read_text(encoding='utf-8', errors='replace')
+        # Line endings and bytes that are not UTF-8 survive being written back this way
+        existing = hosts_file.read_bytes().decode('utf-8', errors='surrogateescape')
     except FileNotFoundError:
         existing = _default_hosts_content()
 
@@ -251,7 +278,8 @@ def _set_hosts(hosts: Iterable[object]) -> None:
     for host in sorted(requested):
         for ip, line_no, raw_line in entries.get(host, []):
             if ip != '127.0.0.1':
-                msg = f'hosts conflict for {host} at line {line_no}: {raw_line}'
+                line = raw_line.encode('utf-8', 'surrogateescape').decode('utf-8', 'replace')
+                msg = f'hosts conflict for {host} at line {line_no}: {line}'
                 raise RuntimeError(msg)
 
     content = ''.join(
@@ -262,12 +290,14 @@ def _set_hosts(hosts: Iterable[object]) -> None:
         content = (content + '\n' if content else '') + additions
     content += '\n'
 
-    with hosts_file.open('w', encoding='utf-8') as handle:
-        handle.write(content)
-        handle.flush()
-        os.fsync(handle.fileno())
+    try:
+        _write_and_sync(hosts_file, content)
+    except OSError:
+        # Writing empties the file first, so a full disk would cut it short
+        with contextlib.suppress(OSError):
+            _write_and_sync(hosts_file, existing)
+        raise
 
-    _flush_dns()
     with _state_lock:
         _set_active_hosts_state(requested)
     logger.info('active hosts updated: %s', ', '.join(sorted(requested)) or 'none')
@@ -300,7 +330,7 @@ def _decode_certificate(pem_block: object) -> dict[object, object] | None:
 def _is_fleasion_ca_cert_block(pem_block: object) -> bool:
     try:
         cert = _decode_certificate(pem_block)
-    except ImportError, OSError, TypeError, ValueError:
+    except _CERTIFICATE_ERRORS:
         return False
     if cert is None:
         return False
@@ -316,8 +346,6 @@ def _is_fleasion_ca_cert_block(pem_block: object) -> bool:
 def _is_relative_to(child: Path, parent: Path) -> bool:
     try:
         return os.path.commonpath([str(child), str(parent)]) == str(parent)
-    # The source helper is also used by `uv run`, where launchd invokes the
-    # system Python rather than Fleasion's Python 3.15 runtime.
     except _PATH_ERRORS:
         return False
 
@@ -731,16 +759,24 @@ class _ThreadingTCPServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
     daemon_threads = True
 
 
-def _lease_monitor() -> None:
-    while not _stop_event.wait(2.0):
+def _clear_expired_lease() -> bool:
+    # An update that is under way renews the lease, so let it finish before checking
+    with _hosts_file_lock:
         with _state_lock:
             expired = bool(_active_hosts) and time.monotonic() - _last_heartbeat > LEASE_SECONDS
         if expired:
             logger.warning('proxy heartbeat lease expired; clearing hosts entries')
-            try:
-                _set_hosts([])
-            except OSError:
-                logger.exception('failed to clear hosts after lease expiry')
+            _write_active_hosts([])
+    return expired
+
+
+def _lease_monitor() -> None:
+    while not _stop_event.wait(2.0):
+        try:
+            if _clear_expired_lease():
+                _flush_dns()
+        except OSError:
+            logger.exception('failed to clear hosts after lease expiry')
 
 
 def _clear_hosts_safely(error_message: str) -> None:

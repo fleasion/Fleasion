@@ -1,4 +1,8 @@
-"""One-shot privileged Linux helper for hosts entries and port 443 relay."""
+"""One-shot privileged Linux helper for hosts entries and port 443 relay.
+
+A source install runs this file with the system Python, which can be much older
+than Fleasion's own, so it sticks to syntax that Python 3.9 can parse.
+"""
 
 from __future__ import annotations
 
@@ -10,9 +14,6 @@ import hashlib
 import json
 import os
 
-lazy from cryptography import x509
-lazy from cryptography.x509.oid import NameOID
-
 try:
     import pwd
 except ModuleNotFoundError:  # pragma: no cover - module is Linux-only at runtime
@@ -20,19 +21,24 @@ except ModuleNotFoundError:  # pragma: no cover - module is Linux-only at runtim
 import shlex
 import shutil
 import signal
+import stat
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, Protocol, cast, overload
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Generator
     from types import FrameType
+    from typing import TypeAlias
 
-type JsonScalar = str | int | float | bool | None
-type JsonValue = JsonScalar | list[JsonValue] | dict[str, JsonValue]
-type JsonObject = dict[str, JsonValue]
+# ruff: disable[non-pep695-type-alias, quoted-type-alias]
+JsonScalar: TypeAlias = 'str | int | float | bool | None'
+JsonValue: TypeAlias = 'JsonScalar | list[JsonValue] | dict[str, JsonValue]'
+JsonObject: TypeAlias = 'dict[str, JsonValue]'
+# ruff: enable[non-pep695-type-alias, quoted-type-alias]
 
 
 class _PasswdEntry(Protocol):
@@ -43,7 +49,7 @@ class _PasswdEntry(Protocol):
     def pw_dir(self) -> str: ...
 
 
-@dataclass(slots=True)
+@dataclass
 class _RuntimeArgs:
     owner_uid: int
     owner_gid: int
@@ -61,6 +67,7 @@ class _RuntimeArgs:
     parent_pid: int
     parent_start_time: str | None
     shutdown_requested: Callable[[], bool]
+    owns_hosts_entries: bool = False
 
 
 class _ParsedArgs(argparse.Namespace):
@@ -102,6 +109,9 @@ def _pwd_entry(uid: int) -> _PasswdEntry:
         raise KeyError(uid)
     return pwd.getpwuid(uid)
 
+
+_COMMAND_ERRORS = (OSError, subprocess.SubprocessError)
+"""Named because the formatter strips the parentheses older Pythons need."""
 
 HOSTS_FILE = Path('/etc/hosts')
 HOSTS_MARKER = '# Fleasion proxy entry'
@@ -285,34 +295,34 @@ if TYPE_CHECKING:
     _ = _polkit_promptless_rule
 
 
-def _write_root_file(path: Path, content: str, mode: int) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(content, encoding='utf-8')
-    os.chown(path, 0, 0)
-    path.chmod(mode)
+def _install_root_file(target: Path, content: bytes, mode: int) -> None:
+    """Replace a file in one step, so a crash leaves the old one or the new one.
 
-
-def _copy_root_file(source: Path, target: Path, mode: int) -> None:
+    This also works while the old file is a program that is still running.
+    """
     target.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(source, target)
-    os.chown(target, 0, 0)
-    target.chmod(mode)
-
-
-def _file_sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open('rb') as fh:
-        for chunk in iter(lambda: fh.read(1024 * 1024), b''):
-            digest.update(chunk)
-    return digest.hexdigest()
+    with tempfile.NamedTemporaryFile(
+        prefix=f'.{target.name}.', dir=target.parent, delete=False
+    ) as handle:
+        temporary = Path(handle.name)
+        try:
+            handle.write(content)
+            handle.flush()
+            os.chown(temporary, 0, 0)
+            temporary.chmod(mode)
+            os.fsync(handle.fileno())
+        except OSError:
+            temporary.unlink()
+            raise
+    temporary.replace(target)
 
 
 def _helper_install_metadata(
-    source: Path, *, source_helper_needs_dispatch_flag: bool
+    payload: bytes, *, source_helper_needs_dispatch_flag: bool
 ) -> JsonObject:
     return {
         'metadata_version': HELPER_METADATA_VERSION,
-        'source_sha256': _file_sha256(source),
+        'source_sha256': hashlib.sha256(payload).hexdigest(),
         'source_helper_needs_dispatch_flag': bool(source_helper_needs_dispatch_flag),
     }
 
@@ -322,35 +332,35 @@ def _install_helper_files(
     *,
     source_helper_needs_dispatch_flag: bool,
 ) -> JsonObject:
+    payload = source.read_bytes()
     metadata = _helper_install_metadata(
-        source,
+        payload,
         source_helper_needs_dispatch_flag=source_helper_needs_dispatch_flag,
     )
     if source_helper_needs_dispatch_flag:
-        _copy_root_file(source, INSTALLED_HELPER_SCRIPT_PATH, 0o755)
+        _install_root_file(INSTALLED_HELPER_SCRIPT_PATH, payload, 0o755)
         wrapper = (
             '#!/bin/sh\n'
             f'exec {shlex.quote(str(INSTALLED_HELPER_SCRIPT_PATH))} --linux-proxy-helper "$@"\n'
         )
-        _write_root_file(INSTALLED_HELPER_PATH, wrapper, 0o755)
+        _install_root_file(INSTALLED_HELPER_PATH, wrapper.encode(), 0o755)
     elif source.suffix == '.py':
         python = shutil.which('python3') or '/usr/bin/env python3'
-        _copy_root_file(source, INSTALLED_HELPER_SCRIPT_PATH, 0o755)
+        _install_root_file(INSTALLED_HELPER_SCRIPT_PATH, payload, 0o755)
         wrapper = (
             f'#!/bin/sh\nexec {python} {shlex.quote(str(INSTALLED_HELPER_SCRIPT_PATH))} "$@"\n'
         )
-        _write_root_file(INSTALLED_HELPER_PATH, wrapper, 0o755)
+        _install_root_file(INSTALLED_HELPER_PATH, wrapper.encode(), 0o755)
     else:
-        _copy_root_file(source, INSTALLED_HELPER_PATH, 0o755)
+        _install_root_file(INSTALLED_HELPER_PATH, payload, 0o755)
 
-    policy_xml = _polkit_policy_xml()
-    _write_root_file(POLKIT_POLICY_PATH, policy_xml, 0o644)
-    _write_root_file(LEGACY_POLKIT_POLICY_PATH, policy_xml, 0o644)
-    _write_root_file(
-        INSTALLED_HELPER_METADATA_PATH,
-        json.dumps(metadata, sort_keys=True, separators=(',', ':')) + '\n',
-        0o644,
-    )
+    policy_xml = _polkit_policy_xml().encode()
+    _install_root_file(POLKIT_POLICY_PATH, policy_xml, 0o644)
+    _install_root_file(LEGACY_POLKIT_POLICY_PATH, policy_xml, 0o644)
+
+    # Last, since it tells the app that everything else is in place
+    metadata_json = json.dumps(metadata, sort_keys=True, separators=(',', ':')) + '\n'
+    _install_root_file(INSTALLED_HELPER_METADATA_PATH, metadata_json.encode(), 0o644)
     return {
         'ok': True,
         'helper': str(INSTALLED_HELPER_PATH),
@@ -524,19 +534,41 @@ def _validate_config_paths(args: _RuntimeArgs, user_home: Path) -> Path:
     return config_dir
 
 
+@contextlib.contextmanager
+def _acting_as_user(uid: int, gid: int) -> Generator[None]:
+    """Create and remove the invoking user's files as that user inside the block."""
+    if os.geteuid() != 0:
+        yield
+        return
+
+    root_gid = os.getegid()
+    root_groups = os.getgroups()
+    try:
+        # Root has to give up its groups before it gives up the user ID
+        os.setgroups([gid])
+        os.setegid(gid)
+        os.seteuid(uid)
+        yield
+    finally:
+        os.seteuid(0)
+        os.setegid(root_gid)
+        os.setgroups(root_groups)
+
+
 def _safe_write_user_file(path: Path, content: str, uid: int, gid: int, mode: int = 0o600) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
     flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
     if hasattr(os, 'O_NOFOLLOW'):
         flags |= os.O_NOFOLLOW
-    fd = os.open(path, flags, mode)
-    try:
-        data = content.encode('utf-8')
-        os.write(fd, data)
-        os.fchown(fd, uid, gid)
-        os.fchmod(fd, mode)
-    finally:
-        os.close(fd)
+
+    with _acting_as_user(uid, gid):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(path, flags, mode)
+        try:
+            data = content.encode('utf-8')
+            os.write(fd, data)
+            os.fchmod(fd, mode)
+        finally:
+            os.close(fd)
 
 
 def _validate_runtime_args(args: _RuntimeArgs) -> tuple[int, int]:
@@ -587,10 +619,24 @@ def _validate_install_system_ca_args(ca_cert: str | None) -> Path:
 def _validate_fleasion_ca_certificate(ca_path: Path) -> None:
     """Reject non-Fleasion CA material before installing system trust."""
     try:
-        cert = x509.load_pem_x509_certificate(ca_path.read_bytes())
+        ca_pem = ca_path.read_bytes()
+    except OSError as exc:
+        msg = f'CA certificate could not be read: {exc}'
+        raise RuntimeError(msg) from exc
+    _validate_fleasion_ca_pem(ca_pem)
+
+
+def _validate_fleasion_ca_pem(ca_pem: bytes) -> None:
+    # Only this check needs the package, and a system Python may not have it
+    try:
+        from cryptography import x509  # ruff: ignore[import-outside-top-level]
+        from cryptography.x509.oid import NameOID  # ruff: ignore[import-outside-top-level]
     except ImportError as exc:
         msg = f'could not load certificate validator: {exc}'
         raise RuntimeError(msg) from exc
+
+    try:
+        cert = x509.load_pem_x509_certificate(ca_pem)
     except Exception as exc:
         msg = f'CA certificate is not a valid PEM certificate: {exc}'
         raise RuntimeError(msg) from exc
@@ -695,8 +741,20 @@ def _hosts_file_has_loopback_entries(hosts: set[str]) -> bool:
     return _hosts_content_has_loopback_entries(content, hosts)
 
 
+def _read_hosts() -> str:
+    """Read the hosts file so that writing it back restores every other byte."""
+    return HOSTS_FILE.read_bytes().decode('utf-8', errors='surrogateescape')
+
+
 def _write_hosts(content: str) -> None:
-    HOSTS_FILE.write_text(content, encoding='utf-8')
+    original = HOSTS_FILE.read_bytes() if HOSTS_FILE.exists() else b''
+    try:
+        HOSTS_FILE.write_bytes(content.encode('utf-8', errors='surrogateescape'))
+    except OSError:
+        # Writing empties the file first, so a full disk would cut it short
+        with contextlib.suppress(OSError):
+            HOSTS_FILE.write_bytes(original)
+        raise
 
 
 def _is_read_only_filesystem_error(exc: BaseException) -> bool:
@@ -746,7 +804,7 @@ def _host_failure_payload(args: _RuntimeArgs, exc: BaseException) -> JsonObject:
 
 def _clear_hosts() -> None:
     try:
-        existing = HOSTS_FILE.read_text(encoding='utf-8', errors='replace')
+        existing = _read_hosts()
     except FileNotFoundError:
         return
     cleaned = _clean_hosts_content(existing)
@@ -763,17 +821,20 @@ def _systemctl() -> str | None:
 
 def _boot_guard_command() -> str:
     hosts_file = shlex.quote(str(HOSTS_FILE))
-    marker = shlex.quote(HOSTS_MARKER)
+    remove_marked_lines = shlex.quote(f'/{HOSTS_MARKER}/d')
     service = shlex.quote(BOOT_GUARD_SERVICE)
     unit_path = shlex.quote(str(BOOT_GUARD_PATH))
+
+    # Early in boot any step can fail, and writing the hosts file from a missing
+    # copy would empty it. The guard then stays installed for the next boot
     return (
         'tmp=$(mktemp) && '
-        f'grep -vF -- {marker} {hosts_file} > "$tmp" || true; '
-        f'cat "$tmp" > {hosts_file}; '
+        f'sed {remove_marked_lines} {hosts_file} > "$tmp" && '
+        f'cat "$tmp" > {hosts_file} && {{ '
         'rm -f "$tmp"; '
         f'systemctl disable {service} >/dev/null 2>&1 || true; '
         f'rm -f {unit_path}; '
-        'systemctl daemon-reload >/dev/null 2>&1 || true'
+        'systemctl daemon-reload >/dev/null 2>&1 || true; }'
     )
 
 
@@ -836,7 +897,7 @@ def _remove_boot_guard() -> bool:
         try:
             result = _run_systemctl(systemctl, 'disable', BOOT_GUARD_SERVICE)
             ok = ok and result.returncode == 0
-        except OSError, subprocess.SubprocessError:
+        except _COMMAND_ERRORS:
             ok = False
     try:
         BOOT_GUARD_PATH.unlink(missing_ok=True)
@@ -846,7 +907,7 @@ def _remove_boot_guard() -> bool:
         try:
             result = _run_systemctl(systemctl, 'daemon-reload')
             ok = ok and result.returncode == 0
-        except OSError, subprocess.SubprocessError:
+        except _COMMAND_ERRORS:
             ok = False
     if ok:
         _log('Linux hosts boot guard removed')
@@ -857,7 +918,7 @@ def _remove_boot_guard() -> bool:
 
 def _apply_hosts(hosts: set[str]) -> None:
     try:
-        existing = HOSTS_FILE.read_text(encoding='utf-8', errors='replace')
+        existing = _read_hosts()
     except FileNotFoundError:
         existing = ''
 
@@ -879,7 +940,7 @@ def _apply_hosts_delta(previous_hosts: set[str], updated_hosts: set[str]) -> Non
     if not removed_hosts and not added_hosts:
         return
     try:
-        existing = HOSTS_FILE.read_text(encoding='utf-8', errors='replace')
+        existing = _read_hosts()
     except FileNotFoundError:
         existing = ''
 
@@ -967,7 +1028,7 @@ def _flush_dns() -> None:
     ):
         try:
             result = _run_host_command(cmd, capture_output=True, timeout=5)
-        except OSError, subprocess.SubprocessError:
+        except _COMMAND_ERRORS:
             continue
         if result.returncode == 0:
             _log(f'Flushed DNS with {cmd[0]}')
@@ -993,8 +1054,12 @@ def _run_trust_update(cmd: list[str]) -> tuple[bool, str]:
 
 
 def _copy_ca(source: Path, target: Path) -> None:
+    # Installs exactly the bytes that were validated
+    ca_pem = source.read_bytes()
+    _validate_fleasion_ca_pem(ca_pem)
+
     target.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(source, target)
+    target.write_bytes(ca_pem)
     target.chmod(0o644)
 
 
@@ -1015,7 +1080,7 @@ def _install_ca_store(
         already_current = _target_has_ca(ca_cert, target)
         if not already_current:
             _copy_ca(ca_cert, target)
-    except OSError as exc:
+    except (OSError, RuntimeError) as exc:
         return None, {'store': store_name, 'error': str(exc)}
 
     ok, err = _run_trust_update(update_cmd)
@@ -1097,6 +1162,67 @@ def _ensure_system_ca_for_hosts(
     return {'ok': False, 'error': 'system_ca_not_installed'}
 
 
+def _open_dir_beneath(root: Path, directory: Path) -> int:
+    """Open a directory below ``root`` one level at a time."""
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
+    fd = os.open(root, flags)
+    for name in directory.relative_to(root).parts:
+        try:
+            next_fd = os.open(name, flags | os.O_NOFOLLOW, dir_fd=fd)
+        finally:
+            os.close(fd)
+        fd = next_fd
+    return fd
+
+
+def _return_root_owned_to_user(fd: int, uid: int, gid: int) -> bool:
+    """Give an open file or directory to the user if root was left owning it."""
+    info = os.fstat(fd)
+    if info.st_uid not in {0, uid} or (info.st_uid, info.st_gid) == (uid, gid):
+        return False
+
+    # Fleasion only ever writes plain files with a single name
+    is_plain_file = stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+    if not is_plain_file and not stat.S_ISDIR(info.st_mode):
+        return False
+
+    os.fchown(fd, uid, gid)
+    return True
+
+
+def _repair_entry_ownership(name: str, dir_fd: int, uid: int, gid: int) -> bool:
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+    try:
+        # Nearly every entry is fine already, and this is cheaper than opening it
+        info = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+        if (info.st_uid, info.st_gid) == (uid, gid):
+            return False
+        fd = os.open(name, flags, dir_fd=dir_fd)
+    except OSError:
+        return False
+
+    try:
+        return _return_root_owned_to_user(fd, uid, gid)
+    except OSError:
+        return False
+    finally:
+        os.close(fd)
+
+
+def _repair_user_files(config_dir: str | None) -> None:
+    """Return what running Fleasion as root left behind to the invoking user."""
+    uid = _pkexec_uid()
+    if uid is None or not config_dir:
+        return
+    try:
+        gid = _pwd_entry(uid).pw_gid
+    except KeyError as exc:
+        _log(f'Skipped ownership repair: {exc}')
+        return
+    _repair_config_ownership(Path(config_dir), uid, gid)
+    _repair_sober_cert_ownership(uid, gid)
+
+
 def _repair_config_ownership(config_dir: Path, uid: int, gid: int) -> None:
     """Return stale root-owned Fleasion config files to the interactive user."""
     if uid <= 0 or gid < 0:
@@ -1108,30 +1234,30 @@ def _repair_config_ownership(config_dir: Path, uid: int, gid: int) -> None:
         _log(f'Skipped config ownership repair: {exc}')
         return
 
-    if user_home == Path('/') or user_home not in {
-        config_resolved,
-        *config_resolved.parents,
-    }:
-        _log(f'Skipped config ownership repair outside user home: {config_resolved}')
+    if (
+        user_home == Path('/')
+        or config_resolved.name != CONFIG_DIR_NAME
+        or user_home not in config_resolved.parents
+    ):
+        _log(f'Skipped ownership repair of a folder that is not the config: {config_resolved}')
         return
 
-    repaired = 0
-    paths = [config_resolved]
     try:
-        paths.extend(config_resolved.rglob('*'))
+        config_fd = _open_dir_beneath(user_home, config_resolved)
     except OSError as exc:
         _log(f'Could not scan config ownership: {exc}')
         return
 
-    for path in paths:
-        try:
-            stat_result = path.lstat()
-            if stat_result.st_uid == uid and stat_result.st_gid == gid:
-                continue
-            os.chown(path, uid, gid, follow_symlinks=False)
-            repaired += 1
-        except OSError:
-            pass
+    repaired = 0
+    try:
+        repaired += _return_root_owned_to_user(config_fd, uid, gid)
+        for _path, directories, files, dir_fd in os.fwalk('.', dir_fd=config_fd):
+            for name in (*directories, *files):
+                repaired += _repair_entry_ownership(name, dir_fd, uid, gid)
+    except OSError as exc:
+        _log(f'Could not scan config ownership: {exc}')
+    finally:
+        os.close(config_fd)
     if repaired:
         _log(f'Repaired ownership for {repaired} Fleasion config paths')
 
@@ -1157,16 +1283,17 @@ def _repair_sober_cert_ownership(uid: int, gid: int) -> None:
             resolved = path.resolve()
         except OSError:
             continue
-        if user_home == Path('/') or user_home not in {resolved, *resolved.parents}:
+        if user_home == Path('/') or user_home not in resolved.parents:
+            continue
+
+        try:
+            parent_fd = _open_dir_beneath(user_home, resolved.parent)
+        except OSError:
             continue
         try:
-            stat_result = path.lstat()
-            if stat_result.st_uid == uid and stat_result.st_gid == gid:
-                continue
-            os.chown(path, uid, gid, follow_symlinks=False)
-            repaired += 1
-        except OSError:
-            pass
+            repaired += _repair_entry_ownership(resolved.name, parent_fd, uid, gid)
+        finally:
+            os.close(parent_fd)
     if repaired:
         _log(f'Repaired ownership for {repaired} Sober cert paths')
 
@@ -1176,7 +1303,7 @@ async def _pipe(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> N
         while data := await reader.read(BUFFER_SIZE):
             writer.write(data)
             await writer.drain()
-    except ConnectionError, OSError:
+    except OSError:
         return
     finally:
         writer.close()
@@ -1204,9 +1331,9 @@ async def _relay_client(
     )
 
 
-def _remove_runtime_markers(ready_file: Path, stop_file: Path) -> None:
-    ready_file.unlink(missing_ok=True)
-    stop_file.unlink(missing_ok=True)
+def _remove_runtime_marker(marker: Path, uid: int, gid: int) -> None:
+    with _acting_as_user(uid, gid):
+        marker.unlink(missing_ok=True)
 
 
 def _runtime_stop_requested(stop_file: Path) -> bool:
@@ -1260,7 +1387,7 @@ def _poll_live_hosts_update(
         )
     except FileNotFoundError:
         return next_mtime_ns, current_hosts, read_only_hosts_mode
-    except (OSError, RuntimeError, UnicodeError, ValueError) as exc:
+    except (OSError, RuntimeError, TypeError, UnicodeError, ValueError) as exc:
         _log(f'Ignored invalid Linux helper hosts update: {exc}')
         return next_mtime_ns, current_hosts, read_only_hosts_mode
 
@@ -1277,10 +1404,13 @@ async def _serve(args: _RuntimeArgs) -> int:
 
     stop_file = Path(args.stop_file)
     ready_file = Path(args.ready_file)
-    _remove_runtime_markers(ready_file, stop_file)
 
-    _repair_config_ownership(Path(args.config_dir), owner_uid, owner_gid)
-    _repair_sober_cert_ownership(owner_uid, owner_gid)
+    # The password prompt can be answered long after Fleasion gave up on it
+    if _runtime_stop_requested(stop_file):
+        _log('Stopped before it started')
+        return 0
+    _remove_runtime_marker(ready_file, owner_uid, owner_gid)
+
     system_ca_details = _ensure_system_ca_for_hosts(hosts, args.ca_cert, install=False)
     if system_ca_details is not None:
         details = system_ca_details
@@ -1316,6 +1446,7 @@ async def _serve(args: _RuntimeArgs) -> int:
     sockets = ', '.join(str(sock.getsockname()) for sock in (server.sockets or ()))
     _log(f'Listening on {sockets}; relaying to {args.backend_host}:{args.backend_port}')
 
+    args.owns_hosts_entries = True
     read_only_hosts_mode = _apply_hosts_or_use_existing_read_only(hosts)
     _flush_dns()
     ready_payload: JsonObject = {
@@ -1362,14 +1493,17 @@ async def _serve(args: _RuntimeArgs) -> int:
         _flush_dns()
         if not read_only_hosts_mode:
             _remove_boot_guard()
-        _remove_runtime_markers(ready_file, stop_file)
+        for marker in (ready_file, stop_file):
+            _remove_runtime_marker(marker, owner_uid, owner_gid)
         _log('Cleaned hosts entries and stopped')
 
     return 0
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description='Fleasion privileged Linux proxy helper')
+    parser = argparse.ArgumentParser(
+        description='Fleasion privileged Linux proxy helper', allow_abbrev=False
+    )
     parser.add_argument('--install-system-ca', action='store_true')
     parser.add_argument('--install-privileged-helper', action='store_true')
     parser.add_argument('--cleanup-hosts', action='store_true')
@@ -1393,6 +1527,19 @@ def main() -> None:
     parser.add_argument('--parent-start-time')
     args = parser.parse_args(namespace=_ParsedArgs())
 
+    # Each mode runs on its own and is named first
+    selected_modes = [
+        flag
+        for flag, selected in (
+            ('--install-privileged-helper', args.install_privileged_helper),
+            ('--install-system-ca', args.install_system_ca),
+            ('--cleanup-hosts', args.cleanup_hosts),
+        )
+        if selected
+    ]
+    if selected_modes and sys.argv[1:2] != selected_modes:
+        parser.error(f'{selected_modes[0]} has to be used on its own')
+
     if hasattr(os, 'geteuid') and os.geteuid() != 0:
         msg = 'Fleasion Linux proxy helper must run as root'
         raise SystemExit(msg)
@@ -1409,6 +1556,7 @@ def main() -> None:
         return
 
     if args.install_privileged_helper:
+        _repair_user_files(args.config_dir)
         details = _install_privileged_helper(
             args.source_helper,
             enable_promptless=args.enable_promptless,
@@ -1488,9 +1636,11 @@ def main() -> None:
                 )
         if not shutting_down:
             _log(f'Helper failed: {exc}')
-        with contextlib.suppress(OSError):
-            _clear_hosts()
-            _flush_dns()
+        # Before that, the entries belong to another Fleasion that is still running
+        if runtime_args.owns_hosts_entries:
+            with contextlib.suppress(OSError):
+                _clear_hosts()
+                _flush_dns()
         raise SystemExit(1) from None
 
 

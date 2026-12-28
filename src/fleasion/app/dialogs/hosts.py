@@ -21,6 +21,7 @@ from fleasion.app.error_details import (
     is_object_list as _is_object_list,
 )
 from fleasion.app.repairs import run_privileged_hosts_cleanup
+from fleasion.config.types import ProxyMode
 from fleasion.localization import tr
 from fleasion.metadata import APP_METADATA
 from fleasion.proxy.roblox_hosts import INTERCEPT_HOSTS
@@ -35,10 +36,32 @@ if TYPE_CHECKING:
     from fleasion.app.compatibility import VoidCallback
 
 
+def _stale_entries_found() -> bool:
+    try:
+        return hosts_file.has_stale_hosts_entries(set(INTERCEPT_HOSTS))
+    except OSError as exc:
+        # The proxy reports this as an error when it starts
+        log_buffer.log('Hosts', f'Could not check the hosts file for old proxy entries: {exc}')
+        return False
+
+
+def _entries_removed(hosts: set[str] | None = None) -> bool:
+    """Whether a repair worked. A file that cannot be read may still hold entries."""
+    try:
+        return not hosts_file.has_stale_hosts_entries(hosts)
+    except OSError as exc:
+        log_buffer.log('Hosts', f'Could not check the hosts file after its repair: {exc}')
+        return False
+
+
 def show_oversized_hosts_file_dialog(
     details: ErrorDetails, on_repaired: VoidCallback | None = None
 ) -> bool:
-    """Offer a streaming repair for an abnormally large system hosts file."""
+    """Offer a streaming repair for an abnormally large system hosts file.
+
+    With Env Proxy as the ``proxy_mode`` in *details*, the file may stay large
+    once Fleasion's entries are gone, since that mode does not use it.
+    """
 
     hosts_path = str(details.get('hosts_path') or r'C:\Windows\System32\drivers\etc\hosts')
     hosts_directory = str(
@@ -96,11 +119,10 @@ def show_oversized_hosts_file_dialog(
 
         if repaired:
             repaired_size = hosts_file.hosts_file_size()
-            if (
-                repaired_size is not None
-                and repaired_size <= limit
-                and not hosts_file.has_stale_hosts_entries()
-            ):
+            size_is_fine = details.get('proxy_mode') == ProxyMode.ENV or (
+                repaired_size is not None and repaired_size <= limit
+            )
+            if size_is_fine and _entries_removed():
                 log_buffer.log('Hosts', 'Verified oversized hosts file was repaired successfully')
                 if on_repaired is not None:
                     on_repaired()
@@ -161,11 +183,13 @@ def show_env_proxy_stale_hosts_dialog() -> bool:
             'Skipped Env Proxy stale hosts prompt because another proxy owns the hosts file',
         )
         return True
+    if not _stale_entries_found():
+        return True
+
     oversized_details: ErrorDetails = {}
     if hosts_file.hosts_file_is_oversized(oversized_details):
+        oversized_details['proxy_mode'] = ProxyMode.ENV
         return show_oversized_hosts_file_dialog(oversized_details)
-    if not hosts_file.has_stale_hosts_entries(set(INTERCEPT_HOSTS)):
-        return True
 
     parent = visible_parent_widget()
     msg = QMessageBox(parent)
@@ -204,7 +228,7 @@ def show_env_proxy_stale_hosts_dialog() -> bool:
         msg.hide()
 
     if repaired:
-        if not hosts_file.has_stale_hosts_entries(set(INTERCEPT_HOSTS)):
+        if _entries_removed(set(INTERCEPT_HOSTS)):
             log_buffer.log('Hosts', 'Verified stale Env Proxy hosts entries were removed')
             return True
         detail = tr('app.hosts.stale.cleanup_still_present')
