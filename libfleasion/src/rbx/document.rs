@@ -36,26 +36,17 @@ impl Instance {
     }
 }
 
-/// A property chunk in a format this does not decode, kept as it was read
+/// A property chunk in a format this does not decode, kept as it was read. The
+/// payload can't be taken apart, so it is only written while its owners are all
+/// the instances of its class
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RawProperty {
     pub class_name: String,
     pub name: String,
     pub type_id: u8,
     pub payload: Vec<u8>,
-    pub owners: RawOwners,
-}
-
-/// The instances a [`RawProperty`]'s payload holds values for, in the order
-/// it holds them. The payload can't be taken apart, so it is only written
-/// while these are all the instances of its class
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum RawOwners {
-    /// Instances of the document that was read
-    Instances(Arc<[Referent]>),
-    /// Places among the class's instances, breadth first, for a payload
-    /// copied from another document with the same tree
-    Places(Arc<[usize]>),
+    /// The instances the payload holds values for, in the order it holds them
+    pub owners: Arc<[Referent]>,
 }
 
 /// A chunk of a kind this does not know, kept decompressed
@@ -368,42 +359,6 @@ impl Document {
             self.order.retain(|kept| self.instances.contains_key(kept));
         }
         return count;
-    }
-
-    /// Copy the chunks and property payloads this does not decode from
-    /// another document, as a rebuilt copy of it keeps them
-    pub fn copy_unknown_data(&mut self, source: &Self) {
-        self.raw_chunks.clone_from(&source.raw_chunks);
-        self.raw_properties.clone_from(&source.raw_properties);
-        if source.raw_properties.is_empty() {
-            return;
-        }
-
-        // The copy has referents of its own, so the payloads' instances are
-        // told by their places in the tree instead
-        let mut counts: HashMap<&str, usize> = HashMap::new();
-        let mut places: HashMap<Referent, usize> = HashMap::new();
-        for referent in source.breadth_first() {
-            let count = counts
-                .entry(source.instances[&referent].class_name.as_str())
-                .or_default();
-            places.insert(referent, *count);
-            *count += 1;
-        }
-        let mut copied: HashMap<*const Referent, Arc<[usize]>> = HashMap::new();
-        for raw in &mut self.raw_properties {
-            let RawOwners::Instances(owners) = &raw.owners else {
-                continue;
-            };
-            let places = copied.entry(owners.as_ptr()).or_insert_with(|| {
-                owners
-                    .iter()
-                    // A removed instance has no place, so the payload is not written
-                    .map(|owner| places.get(owner).copied().unwrap_or(usize::MAX))
-                    .collect()
-            });
-            raw.owners = RawOwners::Places(places.clone());
-        }
     }
 
     /// The value of a metadata entry

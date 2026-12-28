@@ -77,6 +77,10 @@ pub const CLIENT_RANDOM_SIZE: usize = 32;
 /// The TLS 1.3 version field, as OpenSSL stores it little-endian
 const TLS13_VERSION_NEEDLE: [u8; 4] = [0x04, 0x03, 0x00, 0x00];
 
+/// The size of a memory page. Where a system has larger ones, getting past an
+/// unreadable page just takes a few more reads
+const PAGE_SIZE: u64 = 4096;
+
 /// A range of process memory
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Region {

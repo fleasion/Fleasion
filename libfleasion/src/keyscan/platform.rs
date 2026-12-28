@@ -6,13 +6,14 @@ use std::io;
 
 use super::discovery::{AndroidProcess, Client};
 use super::{
-    AndroidScanner, Lookup, RosemaryScanner, SecretMap, SoberScan, SoberScanner, WindowsScanner,
+    AndroidScanner, Lookup, PAGE_SIZE, RosemaryScanner, SecretMap, SoberScan, SoberScanner,
+    WindowsScanner,
 };
 
 static WINDOWS: WindowsScanner = WindowsScanner::new(4 * 1024 * 1024, 256 * 1024);
 static ROSEMARY: RosemaryScanner = RosemaryScanner::new(4 * 1024 * 1024, 256 * 1024);
 static ANDROID: AndroidScanner = AndroidScanner::new(4 * 1024 * 1024);
-static SOBER: SoberScanner = SoberScanner::new(1024 * 1024, 512 * 1024, 4096);
+static SOBER: SoberScanner = SoberScanner::new(1024 * 1024, 512 * 1024, PAGE_SIZE);
 
 /// Whether a page is in RAM, from its `QueryWorkingSetEx` attributes
 ///
@@ -264,7 +265,7 @@ mod win32 {
         GetExitCodeProcess, OpenProcess, PROCESS_QUERY_INFORMATION, PROCESS_VM_READ,
     };
 
-    use crate::keyscan::{Memory, ModuleBounds, Region};
+    use crate::keyscan::{Memory, ModuleBounds, PAGE_SIZE, Region};
 
     windows_link::link!("ntdll.dll" "system" fn NtReadVirtualMemory(
         process : HANDLE,
@@ -286,9 +287,6 @@ mod win32 {
     /// The status of a read that stopped at an unreadable page after
     /// copying some bytes
     const STATUS_PARTIAL_COPY: i32 = 0x8000_000D_u32 as i32;
-
-    /// The page size `QueryWorkingSetEx` reports in
-    const PAGE_SIZE: u64 = 4096;
 
     /// A process opened to query and read memory, closed on drop
     pub struct Process {

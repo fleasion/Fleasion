@@ -504,19 +504,6 @@ impl PyDocument {
         })
     }
 
-    /// Copy the chunks and property payloads this does not decode from
-    /// another document, as a rebuilt copy of it keeps them
-    fn copy_unknown_data(slf: &Bound<'_, Self>, source: &Bound<'_, Self>) {
-        if source.is(slf) {
-            return;
-        }
-        // Copied first, as two threads each holding one document and waiting
-        // for the other's would never finish
-        let py = slf.py();
-        let source = source.get().read_attached(py).clone();
-        slf.get().write_attached(py).copy_unknown_data(&source);
-    }
-
     /// Add an instance under `parent`, or as a root
     #[pyo3(signature = (class_name, *, parent = None))]
     fn create(

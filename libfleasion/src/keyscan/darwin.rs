@@ -4,7 +4,7 @@ use std::io;
 use std::mem::size_of;
 
 use super::platform::mach_error;
-use super::{Memory, Region};
+use super::{Memory, PAGE_SIZE, Region};
 
 const VM_REGION_BASIC_INFO_64: i32 = 9;
 const VM_PROT_READ: i32 = 1;
@@ -12,7 +12,7 @@ const VM_PROT_WRITE: i32 = 2;
 const MAX_REGIONS: usize = 65_536;
 
 /// How much is copied at a time to get up to an unreadable page
-const PAGE_SIZE: usize = 4096;
+const COPY_SIZE: usize = PAGE_SIZE as usize;
 
 // Darwin packs vm_region_basic_info_data_64_t to four-byte alignment
 #[repr(C, packed(4))]
@@ -178,13 +178,13 @@ impl Memory for DarwinProcess {
             return 0;
         }
         let copied = self.copy(address, buffer);
-        if copied > 0 || buffer.len() <= PAGE_SIZE {
+        if copied > 0 || buffer.len() <= COPY_SIZE {
             return copied;
         }
 
         // Part of the range cannot be read, so get as far as that part
         let mut total = 0;
-        for page in buffer.chunks_mut(PAGE_SIZE) {
+        for page in buffer.chunks_mut(COPY_SIZE) {
             let copied = self.copy(address + total as u64, page);
             total += copied;
             if copied < page.len() {

@@ -218,8 +218,8 @@ pub fn replace_mesh<'a>(
             };
             properties.insert("MeshData", mesh_data);
 
-            // Roblox saves a part's color under this name, and Fleasion once
-            // wrote the other one, which would only be left over
+            // Roblox saves a part's color as Color3uint8, so a Color beside
+            // it would only be a second, conflicting one
             properties.remove("Color");
             properties.insert(
                 "Color3uint8",

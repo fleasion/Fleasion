@@ -20,8 +20,7 @@ use super::variant::{
     UniqueId, Vector2, Vector2int16, Vector3, Vector3int16,
 };
 use super::{
-    Document, Format, Name, Properties, RawChunk, RawOwners, RawProperty, RbxError, Referent,
-    Variant,
+    Document, Format, Name, Properties, RawChunk, RawProperty, RbxError, Referent, Variant,
 };
 use crate::compression::{lz4, zstd};
 
@@ -492,7 +491,7 @@ fn read_property(
             name,
             type_id,
             payload: reader.data[reader.offset..].to_vec(),
-            owners: RawOwners::Instances(class.referents.clone()),
+            owners: class.referents.clone(),
         });
         return Ok(());
     };
@@ -1021,34 +1020,10 @@ fn fits(value: &Variant, format: Format) -> bool {
     value.format().binary_id() == format.binary_id()
 }
 
-/// The instances a raw property's payload holds values for, in its order, or
-/// `None` if it can't be written: if they are not all of its class's
-/// `members`, or not in the order an earlier payload `chosen` needs
-fn raw_owners(
-    raw: &RawProperty,
-    members: &[Referent],
-    chosen: Option<&Vec<Referent>>,
-) -> Option<Vec<Referent>> {
-    let count = match &raw.owners {
-        RawOwners::Instances(owners) => owners.len(),
-        RawOwners::Places(places) => places.len(),
-    };
-    if count != members.len() {
-        return None;
-    }
-    let owners: Vec<Referent> = match &raw.owners {
-        RawOwners::Instances(owners) => owners.to_vec(),
-        RawOwners::Places(places) => places
-            .iter()
-            .map(|&place| members.get(place).copied())
-            .collect::<Option<_>>()?,
-    };
-    if let Some(chosen) = chosen {
-        return (owners == *chosen).then_some(owners);
-    }
-    let of_class: HashSet<Referent> = members.iter().copied().collect();
-    let owning: HashSet<Referent> = owners.iter().copied().collect();
-    return (owning == of_class).then_some(owners);
+/// Whether two lists without repeats hold the same instances, in any order
+fn are_same(left: &[Referent], right: &[Referent]) -> bool {
+    let set = |list: &[Referent]| list.iter().copied().collect::<HashSet<Referent>>();
+    return left.len() == right.len() && set(left) == set(right);
 }
 
 /// Encode a document as a binary model or place
@@ -1092,20 +1067,20 @@ pub fn encode(document: &Document) -> Vec<u8> {
     let mut raw_orders: HashMap<&str, Vec<Referent>> = HashMap::new();
     // Many payloads can share one list of owners, and the answer for a list
     // never changes, so each is only checked once
-    let mut checked: HashMap<(&str, *const u8), bool> = HashMap::new();
+    let mut checked: HashMap<(&str, *const Referent), bool> = HashMap::new();
     for raw in &document.raw_properties {
         let Some(members) = class_members.get(raw.class_name.as_str()) else {
             continue;
         };
-        let list = match &raw.owners {
-            RawOwners::Instances(owners) => owners.as_ptr().cast(),
-            RawOwners::Places(places) => places.as_ptr().cast(),
-        };
-        let is_written = *checked.entry((&raw.class_name, list)).or_insert_with(|| {
-            let chosen = raw_orders.get(raw.class_name.as_str());
-            let owners = raw_owners(raw, members, chosen);
-            let is_written = owners.is_some();
-            raw_orders.extend(owners.map(|owners| (raw.class_name.as_str(), owners)));
+        let key = (raw.class_name.as_str(), raw.owners.as_ptr());
+        let is_written = *checked.entry(key).or_insert_with(|| {
+            if let Some(chosen) = raw_orders.get(raw.class_name.as_str()) {
+                return raw.owners[..] == chosen[..];
+            }
+            let is_written = are_same(&raw.owners, members);
+            if is_written {
+                raw_orders.insert(&raw.class_name, raw.owners.to_vec());
+            }
             return is_written;
         });
         if is_written {

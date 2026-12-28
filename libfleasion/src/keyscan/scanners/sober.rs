@@ -10,7 +10,7 @@ use pyo3::prelude::*;
 use super::{Piece, Search};
 use crate::keyscan::hints::HintStore;
 use crate::keyscan::openssl::LP64_LAYOUT;
-use crate::keyscan::{Lookup, Memory, ModuleBounds, Region, SecretMap};
+use crate::keyscan::{Lookup, Memory, ModuleBounds, PAGE_SIZE, Region, SecretMap};
 
 const CHUNK_SIZE: u64 = 1024 * 1024;
 
@@ -22,7 +22,6 @@ const PIECE_CHUNKS: u64 = 8;
 /// holds in RAM
 const RESIDENT_WINDOW: u64 = 64 * 1024 * 1024;
 const NEARBY_SIZE: u64 = 512 * 1024;
-const PAGE_SIZE: u64 = 4096;
 const MAX_HINTED_PROCESSES: usize = 8;
 const MAX_HINTS: usize = 12;
 

@@ -1171,6 +1171,13 @@ fn posed_keyframes(sources: &[&[Key]]) -> Vec<usize> {
         .collect();
 }
 
+/// The properties of the poses a keyframe gives the target rig, by part name
+type Posed = BTreeMap<&'static str, Properties>;
+
+/// What each keyframe of a sequence poses, and what those added between them
+/// do, by the bits of their times
+type TargetPoses = (Vec<Posed>, BTreeMap<u32, Posed>);
+
 /// The keyframes of a sequence, and what they are retargeted to
 struct Retarget {
     target: Rig,
@@ -1292,6 +1299,73 @@ impl Retarget {
             .collect();
         return (line.1, samples);
     }
+
+    /// What each keyframe poses of the target rig's `parts`, and what those
+    /// added between them do. Fails if that adds more than `most`
+    fn target_poses(&self, parts: &[Sources], most: usize) -> Result<TargetPoses, AnimationError> {
+        let mut posed = vec![Posed::new(); self.times.len()];
+        let mut added: BTreeMap<u32, Posed> = BTreeMap::new();
+        for Sources {
+            part,
+            own,
+            carriers,
+        } in parts
+        {
+            let keys = |names: &[&str]| -> Vec<&[Key]> {
+                let tracks = names.iter().filter_map(|&name| self.tracks.get(name));
+                return tracks
+                    .map(Vec::as_slice)
+                    .filter(|keys| !keys.is_empty())
+                    .collect();
+            };
+            let mut followed = keys(own);
+            if followed.is_empty() {
+                continue;
+            }
+            followed.extend(keys(carriers));
+
+            let indices = posed_keyframes(&followed);
+            for (place, &start) in indices.iter().enumerate() {
+                let end = indices.get(place + 1).copied();
+                let (properties, samples) = self.movement(part, &followed, start, end);
+                let [.., weight] = &properties;
+                for time in samples {
+                    // A keyframe may be there already, for other parts
+                    let index = self.keyframe_at(f64::from(time));
+                    let poses = if self.times[index] == f64::from(time) {
+                        &mut posed[index]
+                    } else {
+                        added.entry(time.to_bits()).or_default()
+                    };
+                    poses.insert(part, in_a_line(weight.clone()));
+                }
+                if added.len() > most {
+                    return Err(AnimationError::TooLarge);
+                }
+                posed[start].insert(part, properties);
+            }
+        }
+        return Ok((posed, added));
+    }
+
+    /// Adds the target rig's poses at `time` to a keyframe, when keyframe
+    /// `index` is the last one up to then
+    fn write_keyframe(
+        &self,
+        document: &mut Document,
+        keyframe: Referent,
+        (index, time): (usize, f64),
+        posed: &Posed,
+    ) -> Result<(), AnimationError> {
+        // Facial controls are the same on either rig's head
+        let faces = face_controls(document, keyframe);
+        let poses = (self.poses(index, time), posed);
+        let head = add_tree(document, keyframe, self.target, &poses)?;
+        for face in faces {
+            document.set_parent(face, Some(head))?;
+        }
+        return Ok(());
+    }
 }
 
 /// Retargets every keyframe of every KeyframeSequence in the document to
@@ -1307,8 +1381,9 @@ pub(super) fn retarget(document: &mut Document, target: Rig) -> Result<(), Anima
         Rig::R15 => R15_SOURCES,
         Rig::Unknown => return Err(AnimationError::UnknownTarget),
     };
-    let mut old_roots = Vec::new();
+    let most_keyframes = MAX_POSES / parts.len();
     let mut keyframe_count = 0;
+    let mut old_roots = Vec::new();
     for sequence_referent in of_class(document, "KeyframeSequence") {
         let Some(sequence) = document.get(sequence_referent) else {
             continue;
@@ -1323,105 +1398,34 @@ pub(super) fn retarget(document: &mut Document, target: Rig) -> Result<(), Anima
         keyframes.sort_by(|(left, _), (right, _)| left.total_cmp(right));
 
         // Every pose of the source rig, before any of them goes
-        let mut tracks = Tracks::new();
-        for (index, &(time, keyframe)) in keyframes.iter().enumerate() {
-            for pose in document
-                .get(keyframe)
-                .into_iter()
-                .flat_map(|keyframe| children(document, keyframe))
-                .filter(|child| child.class_name == "Pose")
-            {
-                collect_poses(document, pose, (index, time), &mut tracks);
-                old_roots.push(pose.referent());
-            }
-        }
+        let (tracks, roots) = read_tracks(document, &keyframes);
+        old_roots.extend(roots);
         let source = Retarget {
             target,
             times: keyframes.iter().map(|&(time, _)| time).collect(),
             tracks,
         };
 
-        // The properties of what each keyframe poses, and of the poses at
-        // times between them
-        let mut posed: Vec<BTreeMap<&str, Properties>> = vec![BTreeMap::new(); keyframes.len()];
-        let mut added: BTreeMap<u32, BTreeMap<&str, Properties>> = BTreeMap::new();
         keyframe_count += keyframes.len();
-        let is_too_large = |added: usize| (keyframe_count + added) * parts.len() > MAX_POSES;
-        if is_too_large(0) {
+        let Some(most_added) = most_keyframes.checked_sub(keyframe_count) else {
             return Err(AnimationError::TooLarge);
-        }
-        for Sources {
-            part,
-            own,
-            carriers,
-        } in parts
-        {
-            let keys = |names: &[&str]| -> Vec<&[Key]> {
-                let tracks = names.iter().filter_map(|&name| source.tracks.get(name));
-                return tracks
-                    .map(Vec::as_slice)
-                    .filter(|keys| !keys.is_empty())
-                    .collect();
-            };
-            let mut followed = keys(own);
-            if followed.is_empty() {
-                continue;
-            }
-            followed.extend(keys(carriers));
-
-            let indices = posed_keyframes(&followed);
-            for (place, &start) in indices.iter().enumerate() {
-                let end = indices.get(place + 1).copied();
-                let (properties, samples) = source.movement(part, &followed, start, end);
-                let [.., weight] = &properties;
-                for time in samples {
-                    // A keyframe may be there already, for other parts
-                    let index = source.keyframe_at(f64::from(time));
-                    let poses = if source.times[index] == f64::from(time) {
-                        &mut posed[index]
-                    } else {
-                        added.entry(time.to_bits()).or_default()
-                    };
-                    poses.insert(part, in_a_line(weight.clone()));
-                }
-                if is_too_large(added.len()) {
-                    return Err(AnimationError::TooLarge);
-                }
-                posed[start].insert(part, properties);
-            }
-        }
+        };
+        let (posed, added) = source.target_poses(parts, most_added)?;
         keyframe_count += added.len();
 
-        for (index, (&(time, keyframe), properties)) in keyframes.iter().zip(&posed).enumerate() {
-            let frames = source.poses(index, time);
-
-            // Facial controls are the same on either rig's head
-            let faces = face_controls(document, keyframe);
-            let head = add_tree(document, keyframe, target, &(frames, properties))?;
-            for face in faces {
-                document.set_parent(face, Some(head))?;
-            }
+        for (index, (&(time, keyframe), posed)) in keyframes.iter().zip(&posed).enumerate() {
+            source.write_keyframe(document, keyframe, (index, time), posed)?;
         }
-
-        for (time, properties) in &added {
+        for (time, posed) in &added {
             let time = f32::from_bits(*time);
-            let instance_properties = [
+            let properties = [
                 ("Name", Variant::String("Keyframe".to_owned())),
                 ("Time", Variant::Float32(time)),
             ];
-            let keyframe = add(
-                document,
-                "Keyframe",
-                Some(sequence_referent),
-                instance_properties,
-            )?;
+            let keyframe = add(document, "Keyframe", Some(sequence_referent), properties)?;
             let time = f64::from(time);
-            add_tree(
-                document,
-                keyframe,
-                target,
-                &(source.poses(source.keyframe_at(time), time), properties),
-            )?;
+            let index = source.keyframe_at(time);
+            source.write_keyframe(document, keyframe, (index, time), posed)?;
             keyframes.push((time, keyframe));
         }
 
@@ -1439,6 +1443,25 @@ pub(super) fn retarget(document: &mut Document, target: Rig) -> Result<(), Anima
     }
     document.remove_all(old_roots);
     return Ok(());
+}
+
+/// The poses that keyframes, each at its time, give each part, and the
+/// referents of those at the top of their trees
+fn read_tracks(document: &Document, keyframes: &[(f64, Referent)]) -> (Tracks, Vec<Referent>) {
+    let mut tracks = Tracks::new();
+    let mut roots = Vec::new();
+    for (index, &(time, keyframe)) in keyframes.iter().enumerate() {
+        for pose in document
+            .get(keyframe)
+            .into_iter()
+            .flat_map(|keyframe| children(document, keyframe))
+            .filter(|child| child.class_name == "Pose")
+        {
+            collect_poses(document, pose, (index, time), &mut tracks);
+            roots.push(pose.referent());
+        }
+    }
+    return (tracks, roots);
 }
 
 /// The `FaceControls` folders under a keyframe's poses
@@ -1560,10 +1583,7 @@ fn map_r6_joint(transform: Transform, from: &Joint, to: &Joint) -> Transform {
 }
 
 /// The transforms of a rig's parts, and the properties of those posed
-type Poses<'a> = (
-    BTreeMap<&'static str, Transform>,
-    &'a BTreeMap<&'a str, Properties>,
-);
+type Poses<'a> = (BTreeMap<&'static str, Transform>, &'a Posed);
 
 /// Adds the pose tree of a rig under a keyframe. Returns the head's pose
 fn add_tree(

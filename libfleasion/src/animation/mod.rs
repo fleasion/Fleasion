@@ -15,6 +15,7 @@
 //! compression, and returns XML. With the
 //! `python` feature, this is also `libfleasion.animation`.
 
+mod curve_keys;
 mod curves;
 mod easing;
 mod keyframes;

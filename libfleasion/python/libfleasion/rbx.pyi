@@ -983,13 +983,6 @@ class Document:
     @property
     def shared_strings(self) -> list[bytes]:
         """The distinct shared strings the document's properties hold."""
-    def copy_unknown_data(self, source: Document) -> None:
-        """Copy the chunks and property payloads this does not decode from another document.
-
-        A document rebuilt from another keeps them this way. A copied property
-        payload is only written while its class has as many instances as it
-        was read with.
-        """
     def create(self, class_name: str, *, parent: Instance | None = None) -> Instance:
         """Add an instance with a new referent, under `parent` or as a root.
 

@@ -216,14 +216,6 @@ def test_documents_do_not_mix() -> None:
         first.create('Part', parent=other)
 
 
-def test_unknown_data_can_be_kept() -> None:
-    source = rbx.Document.read(_sample().to_rbxm())
-    copy = rbx.Document()
-    copy.copy_unknown_data(source)
-    copy.copy_unknown_data(copy)
-    assert len(copy) == 0
-
-
 def test_places_are_told_from_models() -> None:
     model = _sample()
     assert classify(model.to_rbxm()) is Kind.RBXM

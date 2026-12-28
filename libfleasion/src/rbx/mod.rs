@@ -43,7 +43,7 @@ use crate::source::{FileError, Source};
 
 use budget::Budget;
 
-pub use document::{Document, Instance, RawChunk, RawOwners, RawProperty, Referent};
+pub use document::{Document, Instance, RawChunk, RawProperty, Referent};
 pub use name::Name;
 pub(crate) use name::Names;
 pub use properties::Properties;

@@ -19,11 +19,7 @@ use aho_corasick::{AhoCorasick, FindOverlappingIter};
 use memchr::memmem::Finder;
 
 use super::openssl::{ConnectionLayout, validate_lp64_candidate};
-use super::{Found, Lookup, Memory, ModuleBounds, Region, SecretMap, Target};
-
-/// How far a read moves on past an unreadable page. Larger pages just take
-/// a few more reads
-const PAGE_SIZE: u64 = 4096;
+use super::{Found, Lookup, Memory, ModuleBounds, PAGE_SIZE, Region, SecretMap, Target};
 
 /// What a scan searches each chunk for: one needle, or several client
 /// randoms at once
