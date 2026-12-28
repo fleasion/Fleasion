@@ -323,7 +323,7 @@ class _Invoker(QObject):
 # GameCardWidget (inline, PySide6)
 
 
-_SUBPLACE_CARD_W = 286
+_SUBPLACE_CARD_W = 210
 _SUBPLACE_CARD_H = 324
 
 
@@ -426,7 +426,7 @@ class SubplaceGameCard(Card):
         self.thumb_label.setMinimumWidth(THUMB_WIDTH)
         self.thumb_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.thumb_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.thumb_label.setScaledContents(True)
+        self.thumb_label.setScaledContents(False)
         self.thumb_label.setStyleSheet(
             'background: palette(alternate-base); border-radius: 4px; color: palette(placeholder-text); font-size: 8pt;'
         )

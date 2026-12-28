@@ -330,7 +330,7 @@ class _ScrapeWorker(QThread):
 
 CARD_WIDTH = 210
 CARD_HEIGHT = 272
-THUMB_WIDTH = 196
+THUMB_WIDTH = 128
 THUMB_HEIGHT = 128
 
 
@@ -369,7 +369,7 @@ class GameCard(Card):
         self.thumb_label.setMinimumWidth(THUMB_WIDTH)
         self.thumb_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.thumb_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.thumb_label.setScaledContents(True)
+        self.thumb_label.setScaledContents(False)
         self.thumb_label.setStyleSheet(
             'background: palette(alternate-base); border-radius: 4px; color: palette(placeholder-text); font-size: 8pt;'
         )
