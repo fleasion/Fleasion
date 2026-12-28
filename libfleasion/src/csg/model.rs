@@ -211,9 +211,18 @@ pub fn replace_mesh<'a>(
     for &referent in &roots {
         if let Some(instance) = document.get_mut(referent) {
             let properties = &mut instance.properties;
-            properties.insert("MeshData", Variant::BinaryString(data.clone()));
+            // In whichever type the document stored the geometry before
+            let mesh_data = match properties.get("MeshData") {
+                Some(Variant::SharedString(_)) => Variant::SharedString(data.as_slice().into()),
+                _ => Variant::BinaryString(data.clone()),
+            };
+            properties.insert("MeshData", mesh_data);
+
+            // Roblox saves a part's color under this name, and Fleasion once
+            // wrote the other one, which would only be left over
+            properties.remove("Color");
             properties.insert(
-                "Color",
+                "Color3uint8",
                 Variant::Color3uint8(Color3uint8 {
                     r: 255,
                     g: 255,
@@ -246,7 +255,8 @@ fn injectable(instance: &Instance) -> bool {
 /// if it is missing, empty or not binary
 fn binary<'a>(instance: &'a Instance, property: &str) -> Option<&'a [u8]> {
     let data = match instance.properties.get(property)? {
-        Variant::BinaryString(data) | Variant::SharedString(data) | Variant::Bytecode(data) => data,
+        Variant::BinaryString(data) | Variant::Bytecode(data) => data.as_slice(),
+        Variant::SharedString(data) => data,
         _ => return None,
     };
     return (!data.is_empty()).then_some(data);

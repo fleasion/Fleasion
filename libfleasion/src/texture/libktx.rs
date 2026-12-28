@@ -19,10 +19,15 @@ const TRANSCODE_RGBA32: c_uint = 13;
 const SUCCESS: c_int = 0;
 
 // Field offsets in libktx 4.x's ktxTexture struct on 64-bit builds:
-// classId, padding, three pointers, four flag bytes, then the base size.
+// classId, padding, three pointers, four flag bytes, then the base width,
+// height and depth, and the dimension, level, layer and face counts.
 // The data size and data pointer follow the orientation and key/value data
 const BASE_WIDTH_OFFSET: usize = 36;
 const BASE_HEIGHT_OFFSET: usize = 40;
+const BASE_DEPTH_OFFSET: usize = 44;
+const LAYER_COUNT_OFFSET: usize = 56;
+const FACE_COUNT_OFFSET: usize = 60;
+const DATA_SIZE_OFFSET: usize = 104;
 const DATA_OFFSET: usize = 112;
 
 type CreateFromMemory = unsafe extern "C" fn(*const u8, usize, c_uint, *mut *mut c_void) -> c_int;
@@ -185,15 +190,107 @@ impl Libktx {
 
             // The struct is read at libktx 4.x's 64-bit layout, as documented on load
             let base = texture.0.cast::<u8>();
-            let width = base.add(BASE_WIDTH_OFFSET).cast::<u32>().read_unaligned();
-            let height = base.add(BASE_HEIGHT_OFFSET).cast::<u32>().read_unaligned();
-            let pixels = base.add(DATA_OFFSET).cast::<*const u8>().read_unaligned();
-            if width == 0 || height == 0 || pixels.is_null() {
+            let field = |offset| base.add(offset).cast::<u32>().read_unaligned();
+            let (width, height) = (field(BASE_WIDTH_OFFSET), field(BASE_HEIGHT_OFFSET));
+            let data = base.add(DATA_OFFSET).cast::<*const u8>().read_unaligned();
+            let data_size = base.add(DATA_SIZE_OFFSET).cast::<usize>().read_unaligned();
+            if width == 0 || height == 0 || data.is_null() {
                 return None;
             }
+
+            // Levels are stored smallest first, so the base level is the
+            // last one, and its first image is the texture
             let size = super::rgba_size(width, height).ok()?;
-            let rgba = std::slice::from_raw_parts(pixels, size).to_vec();
+            let images = [BASE_DEPTH_OFFSET, LAYER_COUNT_OFFSET, FACE_COUNT_OFFSET]
+                .into_iter()
+                .try_fold(1_usize, |images, offset| {
+                    images.checked_mul(field(offset).max(1) as usize)
+                })?;
+            let start = data_size.checked_sub(size.checked_mul(images)?)?;
+            let rgba = std::slice::from_raw_parts(data.add(start), size).to_vec();
             return RgbaImage::new(width, height, rgba).ok();
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::{
+        BASE_DEPTH_OFFSET, BASE_HEIGHT_OFFSET, BASE_WIDTH_OFFSET, DATA_OFFSET, DATA_SIZE_OFFSET,
+        FACE_COUNT_OFFSET, LAYER_COUNT_OFFSET, Libktx, SUCCESS,
+    };
+    use std::ffi::{c_int, c_uint, c_void};
+
+    /// What the stand-in library below makes of a texture: libktx's struct,
+    /// then the pixels it points at
+    struct Fake {
+        fields: [u8; DATA_OFFSET + 8],
+        _pixels: Vec<u8>,
+    }
+
+    /// Makes a texture of the RGBA data it is given, 2 by 2 pixels large
+    unsafe extern "C" fn create(
+        data: *const u8,
+        size: usize,
+        _flags: c_uint,
+        texture: *mut *mut c_void,
+    ) -> c_int {
+        // SAFETY: called by transcode_rgba with its own slice
+        let pixels = unsafe { std::slice::from_raw_parts(data, size) }.to_vec();
+        let mut fields = [0; DATA_OFFSET + 8];
+        for (offset, value) in [
+            (BASE_WIDTH_OFFSET, 2_u32),
+            (BASE_HEIGHT_OFFSET, 2),
+            (BASE_DEPTH_OFFSET, 1),
+            (LAYER_COUNT_OFFSET, 1),
+            (FACE_COUNT_OFFSET, 1),
+        ] {
+            fields[offset..offset + 4].copy_from_slice(&value.to_ne_bytes());
+        }
+        fields[DATA_SIZE_OFFSET..][..8].copy_from_slice(&size.to_ne_bytes());
+        fields[DATA_OFFSET..][..8].copy_from_slice(&(pixels.as_ptr() as usize).to_ne_bytes());
+        let fake = Box::new(Fake {
+            fields,
+            _pixels: pixels,
+        });
+        // SAFETY: called by transcode_rgba with a place for the texture
+        unsafe { *texture = (&raw mut (*Box::into_raw(fake)).fields).cast() };
+        return SUCCESS;
+    }
+
+    unsafe extern "C" fn needs_transcoding(_texture: *mut c_void) -> c_int {
+        return 1;
+    }
+
+    unsafe extern "C" fn transcode(
+        _texture: *mut c_void,
+        _format: c_uint,
+        _flags: c_uint,
+    ) -> c_int {
+        return SUCCESS;
+    }
+
+    unsafe extern "C" fn destroy(texture: *mut c_void) {
+        let offset = std::mem::offset_of!(Fake, fields);
+        // SAFETY: made by create above, from the fields of a boxed Fake
+        drop(unsafe { Box::from_raw(texture.byte_sub(offset).cast::<Fake>()) });
+    }
+
+    #[test]
+    fn the_base_level_is_read_from_behind_the_smaller_ones() {
+        let library = Libktx {
+            create,
+            needs_transcoding,
+            transcode,
+            destroy,
+            _library: libloading::os::unix::Library::this().into(),
+        };
+        let base: Vec<u8> = (100..116).collect();
+        let levels = [vec![1; 4], base.clone()].concat();
+        let image = library.transcode_rgba(&levels).expect("an image");
+        assert_eq!(image.pixels(), base);
+
+        // Data too short for the size it declares is not read
+        assert_eq!(library.transcode_rgba(&base[..12]), None);
     }
 }

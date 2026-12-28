@@ -12,6 +12,7 @@ use super::{
     xml,
 };
 use crate::asset::AssetKind;
+use crate::compression::lz4;
 
 /// A value of every format
 fn every_variant(target: i32) -> Vec<Variant> {
@@ -121,7 +122,7 @@ fn every_variant(target: i32) -> Vec<Variant> {
             b: 30,
         }),
         Variant::Int64(-9_000_000_000),
-        Variant::SharedString(b"shared payload".to_vec()),
+        Variant::SharedString(b"shared payload".as_slice().into()),
         Variant::Bytecode(vec![1, 2, 3]),
         Variant::OptionalCFrame(Some(cframe)),
         Variant::UniqueId(UniqueId {
@@ -601,4 +602,624 @@ fn binary_keeps_the_last_of_two_property_chunks_with_one_name() {
         instance.properties.get("Name"),
         Some(&Variant::String("Second".to_owned()))
     );
+}
+
+/// How deep a file can nest instances while staying small
+const DEEP: usize = 50_000;
+
+/// A binary file of one chunk after another, each stored uncompressed
+fn chunks(entries: &[(&[u8; 4], Vec<u8>)]) -> Vec<u8> {
+    let mut file = [binary::MAGIC.as_slice(), &[0; 18]].concat();
+    for (name, data) in entries {
+        file.extend_from_slice(*name);
+        file.extend_from_slice(&0_u32.to_le_bytes());
+        file.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        file.extend_from_slice(&0_u32.to_le_bytes());
+        file.extend_from_slice(data);
+    }
+    return file;
+}
+
+/// Referents as a binary file stores them: zigzag deltas, byte-interleaved
+fn stored_referents(referents: &[i32]) -> Vec<u8> {
+    let mut previous = 0;
+    let deltas: Vec<[u8; 4]> = referents
+        .iter()
+        .map(|&referent| {
+            let delta = referent - previous;
+            previous = referent;
+            (((delta << 1) ^ (delta >> 31)) as u32).to_be_bytes()
+        })
+        .collect();
+    return (0..4)
+        .flat_map(|plane| deltas.iter().map(move |bytes| bytes[plane]))
+        .collect();
+}
+
+/// An INST chunk's data
+fn inst_chunk(type_index: u32, class_name: &str, referents: &[i32]) -> Vec<u8> {
+    let mut data = type_index.to_le_bytes().to_vec();
+    data.extend_from_slice(&(class_name.len() as u32).to_le_bytes());
+    data.extend_from_slice(class_name.as_bytes());
+    data.push(0);
+    data.extend_from_slice(&(referents.len() as u32).to_le_bytes());
+    data.extend(stored_referents(referents));
+    return data;
+}
+
+/// A binary file of one chunk after another, each LZ4-compressed
+fn packed_chunks(entries: &[(&[u8; 4], Vec<u8>)]) -> Vec<u8> {
+    let mut file = chunks(&[]);
+    for (name, data) in entries {
+        let packed = lz4::compress_block(data);
+        file.extend_from_slice(*name);
+        file.extend_from_slice(&(packed.len() as u32).to_le_bytes());
+        file.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        file.extend_from_slice(&0_u32.to_le_bytes());
+        file.extend(packed);
+    }
+    return file;
+}
+
+/// A PROP chunk's data
+fn prop_chunk(type_index: u32, name: &str, type_id: u8, payload: &[u8]) -> Vec<u8> {
+    let mut data = type_index.to_le_bytes().to_vec();
+    data.extend_from_slice(&(name.len() as u32).to_le_bytes());
+    data.extend_from_slice(name.as_bytes());
+    data.push(type_id);
+    data.extend_from_slice(payload);
+    return data;
+}
+
+/// A PRNT chunk's data, from pairs of a child and its parent
+fn prnt_chunk(links: &[(i32, i32)]) -> Vec<u8> {
+    let (children, parents): (Vec<i32>, Vec<i32>) = links.iter().copied().unzip();
+    let mut data = vec![0];
+    data.extend_from_slice(&(links.len() as u32).to_le_bytes());
+    data.extend(stored_referents(&children));
+    data.extend(stored_referents(&parents));
+    return data;
+}
+
+#[test]
+fn deep_documents_do_not_exhaust_the_stack() {
+    let text = [
+        "<roblox>",
+        &"<Item class=\"Folder\">".repeat(DEEP),
+        &"</Item>".repeat(DEEP),
+        "</roblox>",
+    ]
+    .concat();
+    let read = xml::decode(text.as_bytes()).expect("decode");
+    assert_eq!(read.len(), DEEP);
+    assert_eq!(binary::decode(&binary::encode(&read)), Ok(read.clone()));
+
+    // Indentation as deep as the tree would make the file grow with its square
+    let written = xml::encode(&read);
+    assert!(written.len() < DEEP * 1000);
+    assert_eq!(xml::decode(&written), Ok(read));
+
+    let elements = [
+        "<roblox>",
+        &"<a>".repeat(DEEP),
+        &"</a>".repeat(DEEP),
+        "</roblox>",
+    ]
+    .concat();
+    assert!(xml::decode(elements.as_bytes()).is_ok());
+}
+
+/// A file of three parts named after their referents, with a property of an
+/// unknown type holding one byte for each
+fn parts_with_unknown_property(links: &[(i32, i32)]) -> Vec<u8> {
+    let names: Vec<u8> = [b"2", b"0", b"1"]
+        .iter()
+        .flat_map(|name| [1_u32.to_le_bytes().as_slice(), name.as_slice()].concat())
+        .collect();
+    return chunks(&[
+        (b"INST", inst_chunk(0, "Part", &[2, 0, 1])),
+        (b"PROP", prop_chunk(0, "Name", 0x01, &names)),
+        (b"PROP", prop_chunk(0, "Future", 0x7f, b"201")),
+        (b"PRNT", prnt_chunk(links)),
+        (b"END\0", b"</roblox>".to_vec()),
+    ]);
+}
+
+/// The unknown property's bytes next to the names of the instances they belong to
+fn unknown_values(document: &Document) -> Option<(String, Vec<u8>)> {
+    let [raw] = document.raw_properties.as_slice() else {
+        return None;
+    };
+    let names = document
+        .instances()
+        .filter(|instance| instance.class_name == raw.class_name.as_str())
+        .map(|instance| instance.properties["Name"].to_text())
+        .collect();
+    return Some((names, raw.payload.clone()));
+}
+
+#[test]
+fn unknown_properties_stay_with_their_instances() {
+    // Breadth first, the tree's order differs from the one the file lists the parts in
+    let mut document =
+        binary::decode(&parts_with_unknown_property(&[(0, -1), (1, 0), (2, 1)])).expect("decode");
+    let read = binary::decode(&binary::encode(&document)).expect("decode");
+    let (names, payload) = unknown_values(&read).expect("the property is kept");
+    assert_eq!(names.as_bytes(), payload);
+
+    // Another part in place of a removed one has no value in the payload
+    document.remove(2);
+    document.insert("Part", None).expect("part");
+    let read = binary::decode(&binary::encode(&document)).expect("decode");
+    assert_eq!(unknown_values(&read), None);
+}
+
+#[test]
+fn a_rebuilt_document_keeps_unknown_properties_with_their_instances() {
+    let source =
+        binary::decode(&parts_with_unknown_property(&[(0, -1), (1, 0), (2, 1)])).expect("decode");
+    let mut rebuilt = xml::decode(&xml::encode(&source)).expect("decode");
+    rebuilt.copy_unknown_data(&source);
+    let read = binary::decode(&binary::encode(&rebuilt)).expect("decode");
+    let (names, payload) = unknown_values(&read).expect("the property is kept");
+    assert_eq!(names.as_bytes(), payload);
+}
+
+#[test]
+fn xml_references_reach_their_target_when_other_ids_are_missing() {
+    let doc = br#"<roblox>
+        <Item class="Folder"><Properties><string name="Name">No ID</string></Properties></Item>
+        <Item class="ObjectValue" referent="A">
+            <Properties><Ref name="Value">B</Ref><Ref name="Other">C</Ref></Properties>
+        </Item>
+        <Item class="Part" referent="B"/>
+        <Item class="Part" referent="C"/>
+        <Item class="Part" referent="C"/>
+    </roblox>"#;
+    let read = xml::decode(doc).expect("decode");
+    let value = read
+        .instances()
+        .find(|instance| instance.class_name == "ObjectValue")
+        .expect("value");
+    let Variant::Ref(Some(target)) = value.properties["Value"] else {
+        panic!("the reference is resolved");
+    };
+    assert_eq!(
+        read.get(target).map(|part| &part.class_name),
+        Some(&"Part".into())
+    );
+    assert_eq!(
+        read.instances().nth(2).map(|part| part.referent()),
+        Some(target)
+    );
+
+    // Two instances share this ID, so it can't tell which one is meant
+    assert_eq!(value.properties["Other"], Variant::Ref(None));
+}
+
+#[test]
+fn xml_keeps_the_line_endings_of_scripts() {
+    let source = "print(1)\r\nprint(2 < 3)\rprint(3)\n";
+    let mut document = Document::new();
+    let script = document.insert("Script", None).expect("script");
+    document
+        .get_mut(script)
+        .expect("script exists")
+        .properties
+        .insert("Source", Variant::String(source.to_owned()));
+    let read = xml::decode(&xml::encode(&document)).expect("decode");
+    let script = read.instances().next().expect("script");
+    assert_eq!(
+        script.properties["Source"],
+        Variant::String(source.to_owned())
+    );
+}
+
+#[test]
+fn xml_writes_links_as_content_only_where_a_property_holds_content() {
+    let link = "https://example.com/page";
+    let mut document = Document::new();
+    let value = document.insert("StringValue", None).expect("value");
+    let sky = document.insert("Sky", None).expect("sky");
+    for (instance, name) in [(value, "Value"), (value, "Name"), (sky, "SkyboxBk")] {
+        document
+            .get_mut(instance)
+            .expect("instance")
+            .properties
+            .insert(name, Variant::String(link.to_owned()));
+    }
+    let text = String::from_utf8(xml::encode(&document)).expect("text");
+    assert!(text.contains(&format!("<string name=\"Value\">{link}</string>")));
+    assert!(text.contains(&format!("<string name=\"Name\">{link}</string>")));
+    assert!(text.contains("<Content name=\"SkyboxBk\">"));
+
+    // A link to a script is content, not the text of one
+    let mut document = Document::new();
+    let script = document.insert("Script", None).expect("script");
+    let instance = document.get_mut(script).expect("script exists");
+    instance
+        .properties
+        .insert("LinkedSource", Variant::String(String::new()));
+    let text = String::from_utf8(xml::encode(&document)).expect("text");
+    assert!(text.contains("<Content name=\"LinkedSource\">"));
+}
+
+#[test]
+fn a_place_written_from_xml_marks_its_services() {
+    let mut place = Document::new();
+    for class_name in ["Workspace", "Chat", "HttpService", "AvatarSettings"] {
+        place.insert(class_name, None).expect("root");
+    }
+    let workspace = place.instances().next().expect("workspace").referent();
+    // An instance further down is no service of the place, whatever its class
+    place.insert("Teams", Some(workspace)).expect("teams");
+
+    let file = convert(&xml::encode(&place), AssetKind::Rbxl).expect("to binary");
+    let read = binary::decode(&file).expect("decode");
+    let services: Vec<(&str, bool)> = read
+        .instances()
+        .map(|instance| (instance.class_name.as_str(), instance.is_service))
+        .collect();
+    assert_eq!(
+        services,
+        [
+            ("Workspace", true),
+            ("Chat", true),
+            ("HttpService", true),
+            ("AvatarSettings", true),
+            ("Teams", false)
+        ]
+    );
+
+    // A place saved whole has its services under the DataModel
+    let mut whole = Document::new();
+    let game = whole.insert("DataModel", None).expect("game");
+    let workspace = whole.insert("Workspace", Some(game)).expect("workspace");
+    whole.insert("Part", Some(workspace)).expect("part");
+    let read = xml::decode(&xml::encode(&whole)).expect("decode");
+    let services: Vec<bool> = read.instances().map(|child| child.is_service).collect();
+    assert_eq!(services, [false, true, false]);
+
+    // A model has no services, whatever its instances are called
+    let mut model = Document::new();
+    model.insert("HttpService", None).expect("root");
+    let read = xml::decode(&xml::encode(&model)).expect("decode");
+    assert!(!read.is_place());
+}
+
+#[test]
+fn infinities_and_nan_survive_editing() {
+    let vector = Variant::Vector3(Vector3 {
+        x: f32::INFINITY,
+        y: 2.0,
+        z: f32::NEG_INFINITY,
+    });
+    assert_eq!(vector.edited(&vector.to_text()), vector);
+    assert_eq!(
+        Variant::Float64(0.0).edited("-Infinity"),
+        Variant::Float64(f64::NEG_INFINITY)
+    );
+    assert_eq!(
+        Variant::Vector2(Vector2::default())
+            .edited("nan, 4")
+            .to_text(),
+        "NaN, 4"
+    );
+    let range = Variant::NumberRange(NumberRange {
+        min: 0.0,
+        max: f32::INFINITY,
+    });
+    assert_eq!(range.edited(&range.to_text()), range);
+
+    // Only whole words are numbers, and whole numbers stay in their range
+    assert_eq!(
+        Variant::Float32(0.0).edited("info 5"),
+        Variant::Float32(5.0)
+    );
+    assert_eq!(
+        Variant::Float32(0.0).edited("banana 5"),
+        Variant::Float32(5.0)
+    );
+    assert_eq!(Variant::Int32(0).edited("inf"), Variant::Int32(i32::MAX));
+}
+
+#[test]
+fn mixed_content_references_do_not_swap() {
+    let mut document = Document::new();
+    let first = document.insert("ImageLabel", None).expect("first");
+    let second = document.insert("ImageLabel", None).expect("second");
+    let target = document.insert("EditableImage", None).expect("target");
+    for (instance, content) in [
+        (first, Content::ExternalObject(Some(7))),
+        (second, Content::Object(Some(target))),
+    ] {
+        document
+            .get_mut(instance)
+            .expect("instance")
+            .properties
+            .insert("ImageContent", Variant::Content(content));
+    }
+    let read = binary::decode(&binary::encode(&document)).expect("decode");
+    let contents: Vec<&Variant> = read
+        .instances()
+        .filter_map(|instance| instance.properties.get("ImageContent"))
+        .collect();
+    assert_eq!(
+        contents,
+        [
+            &Variant::Content(Content::Object(None)),
+            &Variant::Content(Content::Object(Some(target)))
+        ]
+    );
+}
+
+/// Run something that should take well under a second, and fail if it takes
+/// time in proportion to the square of its input
+fn assert_quick<T>(name: &str, run: impl FnOnce() -> T) -> T {
+    let start = std::time::Instant::now();
+    let result = run();
+    let elapsed = start.elapsed();
+    assert!(elapsed.as_secs() < 5, "{name} took {elapsed:?}");
+    return result;
+}
+
+#[test]
+fn crafted_binary_files_are_read_in_linear_time() {
+    // A chain of instances, linked from the deepest up
+    let count = 200_000;
+    let referents: Vec<i32> = (0..count).collect();
+    let links: Vec<(i32, i32)> = referents.iter().rev().map(|&i| (i, i - 1)).collect();
+    let chain = chunks(&[
+        (b"INST", inst_chunk(0, "Folder", &referents)),
+        (b"PRNT", prnt_chunk(&links)),
+    ]);
+    let read = assert_quick("a chain", || binary::decode(&chain)).expect("decode");
+    assert_eq!(read.roots().count(), 1);
+
+    // Metadata entries with a different name each
+    let mut meta = (count as u32).to_le_bytes().to_vec();
+    for index in 0..count {
+        meta.extend_from_slice(&8_u32.to_le_bytes());
+        meta.extend_from_slice(format!("{index:08}").as_bytes());
+        meta.extend_from_slice(&0_u32.to_le_bytes());
+    }
+    let metadata = chunks(&[(b"META", meta)]);
+    let read = assert_quick("metadata", || binary::decode(&metadata)).expect("decode");
+    assert_eq!(read.metadata.len(), count as usize);
+
+    // One large shared string that every instance uses
+    let users = 20_000;
+    let mut strings = 0_u32.to_le_bytes().to_vec();
+    strings.extend_from_slice(&1_u32.to_le_bytes());
+    strings.extend_from_slice(&[0; 16]);
+    strings.extend_from_slice(&(1_u32 << 20).to_le_bytes());
+    strings.extend(vec![7; 1 << 20]);
+    let referents: Vec<i32> = (0..users).collect();
+    let shared = chunks(&[
+        (b"SSTR", strings),
+        (b"INST", inst_chunk(0, "UnionOperation", &referents)),
+        (
+            b"PROP",
+            prop_chunk(0, "MeshData2", 0x1c, &vec![0; 4 * users as usize]),
+        ),
+    ]);
+    let read = assert_quick("a shared string", || binary::decode(&shared)).expect("decode");
+    assert_eq!(read.len(), users as usize);
+
+    // Writing it reads the string's bytes only once too
+    assert_eq!(
+        assert_quick("listing it", || read.shared_strings()).len(),
+        1
+    );
+    let binary_file = assert_quick("writing it as binary", || binary::encode(&read));
+    let xml_file = assert_quick("writing it as XML", || xml::encode(&read));
+    assert_eq!(binary::decode(&binary_file).as_ref(), Ok(&read));
+    assert_eq!(xml::decode(&xml_file).as_ref(), Ok(&read));
+}
+
+#[test]
+fn unknown_properties_are_written_in_linear_time() {
+    let referents: Vec<i32> = (0..200_000).collect();
+    let mut entries = vec![(b"INST", inst_chunk(0, "Part", &referents))];
+    for index in 0..5_000 {
+        entries.push((b"PROP", prop_chunk(0, &format!("{index}"), 0x7f, b"")));
+    }
+    let read = binary::decode(&chunks(&entries)).expect("decode");
+    let mut copy = read.clone();
+    copy.copy_unknown_data(&read);
+    for document in [read, copy] {
+        let written = assert_quick("unknown properties", || binary::encode(&document));
+        let read = binary::decode(&written).expect("decode");
+        assert_eq!(read.raw_properties.len(), 5_000);
+    }
+}
+
+/// Whether reading fails because the document would take too much memory
+fn is_too_large(read: Result<Document, super::RbxError>) -> bool {
+    return matches!(read, Err(super::RbxError::Malformed(detail)) if detail.contains("memory"));
+}
+
+#[test]
+fn small_binary_files_do_not_take_gigabytes() {
+    // Instances
+    let referents: Vec<i32> = (0..5_000_000).collect();
+    let file = packed_chunks(&[(b"INST", inst_chunk(0, "Folder", &referents))]);
+    assert!(file.len() < 200_000);
+    assert!(is_too_large(binary::decode(&file)));
+
+    // One byte for each value
+    let count = 100_000;
+    let referents: Vec<i32> = (0..count as i32).collect();
+    let mut entries = vec![(b"INST", inst_chunk(0, "Part", &referents))];
+    for index in 0..300 {
+        let name = format!("{index}");
+        entries.push((b"PROP", prop_chunk(0, &name, 0x02, &vec![0; count])));
+    }
+    assert!(is_too_large(binary::decode(&packed_chunks(&entries))));
+
+    // Chunks of a kind this doesn't know, each of 64 MiB in Zstandard blocks
+    // that repeat a zero 128 KiB times
+    let mut frame = b"\x28\xb5\x2f\xfd\0\x38".to_vec();
+    for index in 0..512 {
+        frame.extend([2 | u8::from(index == 511), 0, 16, 0]);
+    }
+    let mut file = chunks(&[]);
+    for _ in 0..17 {
+        file.extend_from_slice(b"SIGN");
+        file.extend_from_slice(&(frame.len() as u32).to_le_bytes());
+        file.extend_from_slice(&(64_u32 << 20).to_le_bytes());
+        file.extend_from_slice(&0_u32.to_le_bytes());
+        file.extend_from_slice(&frame);
+    }
+    assert!(file.len() < 100_000);
+    assert!(is_too_large(binary::decode(&file)));
+
+    // A long name, which XML repeats for every instance
+    let name = "a".repeat(1 << 20);
+    let file = packed_chunks(&[
+        (b"INST", inst_chunk(0, "Part", &referents)),
+        (b"PROP", prop_chunk(0, &name, 0x02, &vec![0; count])),
+    ]);
+    assert!(is_too_large(binary::decode(&file)));
+}
+
+#[test]
+fn small_files_do_not_grow_to_gigabytes_as_binary() {
+    // One instance has properties, which binary stores for every other one
+    let count = 40_000;
+    let names: Vec<String> = (0..2_000).map(|index| index.to_string()).collect();
+    let properties: String = names
+        .iter()
+        .map(|name| format!("<bool name=\"{name}\">true</bool>"))
+        .collect();
+    let text = format!(
+        "<roblox><Item class=\"Part\"><Properties>{properties}</Properties></Item>{}</roblox>",
+        "<Item class=\"Part\"/>".repeat(count)
+    );
+    assert!(is_too_large(xml::decode(text.as_bytes())));
+
+    // In a binary file, two lists of instances can have one class
+    let referents: Vec<i32> = (1..=count as i32).collect();
+    let mut entries = vec![
+        (b"INST", inst_chunk(0, "Part", &referents)),
+        (b"INST", inst_chunk(0, "Part", &[0])),
+    ];
+    for name in &names {
+        entries.push((b"PROP", prop_chunk(0, name, 0x02, &[1])));
+    }
+    assert!(is_too_large(binary::decode(&packed_chunks(&entries))));
+}
+
+#[test]
+fn small_compressed_xml_files_do_not_take_gigabytes() {
+    use std::io::Write;
+
+    let text = format!("<roblox>{}</roblox>", "<a/>".repeat(3_000_000));
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    encoder.write_all(text.as_bytes()).expect("compress");
+    let file = encoder.finish().expect("compress");
+    assert!(file.len() < 200_000);
+    assert!(is_too_large(decode(&file)));
+}
+
+#[test]
+fn a_model_keeps_the_order_of_its_roots() {
+    let mut model = Document::new();
+    for (class_name, name) in [("Part", "A"), ("Folder", "B"), ("Part", "C")] {
+        let root = model.insert(class_name, None).expect("root");
+        let instance = model.get_mut(root).expect("root exists");
+        instance
+            .properties
+            .insert("Name", Variant::String(name.to_owned()));
+    }
+    let names = |document: &Document| -> Vec<String> {
+        document
+            .roots()
+            .map(|root| root.properties["Name"].to_text())
+            .collect()
+    };
+    let file = binary::encode(&model);
+    let read = binary::decode(&file).expect("decode");
+    assert_eq!(names(&read), ["A", "B", "C"]);
+    assert_eq!(binary::encode(&read), file);
+    let as_xml = xml::decode(&xml::encode(&read)).expect("decode");
+    assert_eq!(names(&as_xml), ["A", "B", "C"]);
+
+    // One the file gives no place comes last
+    let file = chunks(&[
+        (b"INST", inst_chunk(0, "Part", &[0, 1])),
+        (b"INST", inst_chunk(1, "Folder", &[2, 3])),
+        (b"PRNT", prnt_chunk(&[(3, -1), (2, 3), (1, -1)])),
+    ]);
+    let read = binary::decode(&file).expect("decode");
+    let roots: Vec<i32> = read.roots().map(super::Instance::referent).collect();
+    assert_eq!(roots, [3, 1, 0]);
+}
+
+#[test]
+fn an_instance_without_a_shared_string_does_not_get_another_ones() {
+    let mut document = Document::new();
+    let first = document.insert("UnionOperation", None).expect("first");
+    document.insert("UnionOperation", None).expect("second");
+    document
+        .get_mut(first)
+        .expect("first exists")
+        .properties
+        .insert(
+            "MeshData2",
+            Variant::SharedString(b"mesh".as_slice().into()),
+        );
+    let read = binary::decode(&binary::encode(&document)).expect("decode");
+    let values: Vec<&Variant> = read
+        .instances()
+        .map(|instance| &instance.properties["MeshData2"])
+        .collect();
+    assert_eq!(
+        values,
+        [
+            &Variant::SharedString(b"mesh".as_slice().into()),
+            &Variant::SharedString([].into())
+        ]
+    );
+}
+
+#[test]
+fn xml_does_not_point_external_content_at_an_instance_of_its_own() {
+    let mut document = Document::new();
+    document.insert("Folder", None).expect("folder");
+    let label = document.insert("ImageLabel", None).expect("label");
+    document
+        .get_mut(label)
+        .expect("label exists")
+        .properties
+        .insert(
+            "ImageContent",
+            Variant::Content(Content::ExternalObject(Some(0))),
+        );
+    let read = xml::decode(&xml::encode(&document)).expect("decode");
+    assert_eq!(
+        read.get(label).expect("label").properties["ImageContent"],
+        Variant::Content(Content::Object(None))
+    );
+}
+
+#[test]
+fn binary_links_that_repeat_or_loop_leave_a_tree() {
+    let file = chunks(&[
+        (b"INST", inst_chunk(0, "Folder", &[0, 1, 2, 3])),
+        // The last link of an instance counts, and one closing a loop does not
+        (
+            b"PRNT",
+            prnt_chunk(&[(1, 0), (2, 1), (0, 2), (3, 0), (3, 2), (2, 2)]),
+        ),
+        (b"END\0", b"</roblox>".to_vec()),
+    ]);
+    let read = binary::decode(&file).expect("decode");
+    let reached: usize = read
+        .roots()
+        .map(|root| read.descendants(root.referent()).len())
+        .sum();
+    assert_eq!(reached, read.len(), "every instance is under a root");
+    assert_eq!(read.get(3).and_then(super::Instance::parent), Some(2));
+    assert_eq!(read.get(2).map(super::Instance::children), Some(&[3][..]));
 }

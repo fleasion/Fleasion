@@ -2,8 +2,10 @@
 //! data this does not interpret, kept so a document round-trips
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
-use super::{Name, Properties, RbxError};
+use super::shared_strings::SharedStrings;
+use super::{Name, Properties, RbxError, Variant};
 
 /// An instance's ID within its document. Binary files store these, and Ref
 /// properties point at them
@@ -41,8 +43,19 @@ pub struct RawProperty {
     pub name: String,
     pub type_id: u8,
     pub payload: Vec<u8>,
-    /// How many instances of the class the payload holds values for
-    pub instance_count: usize,
+    pub owners: RawOwners,
+}
+
+/// The instances a [`RawProperty`]'s payload holds values for, in the order
+/// it holds them. The payload can't be taken apart, so it is only written
+/// while these are all the instances of its class
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RawOwners {
+    /// Instances of the document that was read
+    Instances(Arc<[Referent]>),
+    /// Places among the class's instances, breadth first, for a payload
+    /// copied from another document with the same tree
+    Places(Arc<[usize]>),
 }
 
 /// A chunk of a kind this does not know, kept decompressed
@@ -53,7 +66,8 @@ pub struct RawChunk {
 }
 
 /// A tree of instances. Instances keep the order they were added in, and
-/// each one's children keep theirs
+/// each one's children keep theirs. A binary model's roots are in the order
+/// the file lists them as children of nothing
 ///
 /// A new instance never gets the referent of one removed before, so a Ref
 /// left pointing at a removed instance stays dangling rather than pointing
@@ -121,18 +135,44 @@ impl Document {
         })
     }
 
+    /// The distinct shared strings the instances' properties hold, in order
+    /// of first use
+    pub fn shared_strings(&self) -> Vec<&[u8]> {
+        let mut shared = SharedStrings::default();
+        for instance in self.instances() {
+            for value in instance.properties.values() {
+                if let Variant::SharedString(bytes) = value {
+                    shared.add(bytes);
+                }
+            }
+        }
+        return shared.strings;
+    }
+
+    /// Every instance, breadth first from the roots
+    pub fn breadth_first(&self) -> Vec<Referent> {
+        let mut found: Vec<Referent> = self.roots().map(Instance::referent).collect();
+        self.extend_with_descendants(&mut found);
+        return found;
+    }
+
     /// An instance and all its descendants, breadth first
     pub fn descendants(&self, referent: Referent) -> Vec<Referent> {
         let mut found = Vec::new();
         if self.instances.contains_key(&referent) {
             found.push(referent);
         }
+        self.extend_with_descendants(&mut found);
+        return found;
+    }
+
+    /// Add the descendants of some instances after them, breadth first
+    fn extend_with_descendants(&self, found: &mut Vec<Referent>) {
         let mut index = 0;
         while index < found.len() {
             found.extend_from_slice(&self.instances[&found[index]].children);
             index += 1;
         }
-        return found;
     }
 
     /// A referent no instance has, after every one handed out before
@@ -184,18 +224,82 @@ impl Document {
                 properties: Properties::new(),
                 is_service: false,
                 children: Vec::new(),
-                parent: None,
+                parent,
             },
         );
+        if let Some(parent) = parent
+            && let Some(parent) = self.instances.get_mut(&parent)
+        {
+            parent.children.push(referent);
+        }
         self.order.push(referent);
         self.highest = Some(
             self.highest
                 .map_or(referent, |highest| highest.max(referent)),
         );
-        if parent.is_some() {
-            self.set_parent(referent, parent)?;
-        }
         return Ok(());
+    }
+
+    /// Give many instances their parents at once, from pairs of a child and
+    /// its parent, in order. The last pair of a child counts, and one that
+    /// names a missing instance or would close a loop is skipped
+    pub(super) fn set_parents(&mut self, links: &[(Referent, Referent)]) {
+        let last: HashMap<Referent, usize> = links
+            .iter()
+            .enumerate()
+            .filter(|(_, (child, parent))| {
+                child != parent
+                    && self.instances.contains_key(child)
+                    && self.instances.contains_key(parent)
+            })
+            .map(|(index, &(child, _))| (child, index))
+            .collect();
+
+        // An ancestor of each instance, nearer the root each time one is
+        // looked up. Walking all the way up for each link would take time
+        // in proportion to the square of a chain's length
+        let mut above: HashMap<Referent, Referent> = HashMap::new();
+        for (index, &(child, parent)) in links.iter().enumerate() {
+            if last.get(&child) != Some(&index) || self.instances[&child].parent.is_some() {
+                continue;
+            }
+
+            let mut root = parent;
+            while let Some(&higher) = above.get(&root) {
+                if let Some(&highest) = above.get(&higher) {
+                    above.insert(root, highest);
+                }
+                root = higher;
+            }
+            if root == child {
+                continue;
+            }
+
+            above.insert(child, parent);
+            if let Some(instance) = self.instances.get_mut(&child) {
+                instance.parent = Some(parent);
+            }
+            if let Some(instance) = self.instances.get_mut(&parent) {
+                instance.children.push(child);
+            }
+        }
+    }
+
+    /// Put the roots in the order `listed` has them, by the last place of
+    /// each. Ones it doesn't have come last, in the order they are in
+    pub(super) fn order_roots(&mut self, listed: impl Iterator<Item = Referent>) {
+        let places: HashMap<Referent, usize> = listed.zip(0..).collect();
+        let mut roots: Vec<Referent> = self.roots().map(Instance::referent).collect();
+        roots.sort_by_key(|root| places.get(root).copied().unwrap_or(usize::MAX));
+
+        let mut roots = roots.into_iter();
+        for referent in &mut self.order {
+            if self.instances[referent].parent.is_none()
+                && let Some(root) = roots.next()
+            {
+                *referent = root;
+            }
+        }
     }
 
     /// Move an instance under `parent`, after its other children, or make it
@@ -245,17 +349,61 @@ impl Document {
 
     /// Remove an instance and its descendants, returning how many went
     pub fn remove(&mut self, referent: Referent) -> usize {
-        if !self.instances.contains_key(&referent) {
-            return 0;
+        return self.remove_all([referent]);
+    }
+
+    /// Remove several instances and their descendants, returning how many
+    /// went. Faster than removing them one by one
+    pub fn remove_all(&mut self, referents: impl IntoIterator<Item = Referent>) -> usize {
+        let mut count = 0;
+        for referent in referents {
+            // Detaching first keeps the parent's child list right
+            let _ = self.set_parent(referent, None);
+            for gone in self.descendants(referent) {
+                self.instances.remove(&gone);
+                count += 1;
+            }
         }
-        // Detaching first keeps the parent's child list right
-        let _ = self.set_parent(referent, None);
-        let removed = self.descendants(referent);
-        for gone in &removed {
-            self.instances.remove(gone);
+        if count > 0 {
+            self.order.retain(|kept| self.instances.contains_key(kept));
         }
-        self.order.retain(|kept| self.instances.contains_key(kept));
-        return removed.len();
+        return count;
+    }
+
+    /// Copy the chunks and property payloads this does not decode from
+    /// another document, as a rebuilt copy of it keeps them
+    pub fn copy_unknown_data(&mut self, source: &Self) {
+        self.raw_chunks.clone_from(&source.raw_chunks);
+        self.raw_properties.clone_from(&source.raw_properties);
+        if source.raw_properties.is_empty() {
+            return;
+        }
+
+        // The copy has referents of its own, so the payloads' instances are
+        // told by their places in the tree instead
+        let mut counts: HashMap<&str, usize> = HashMap::new();
+        let mut places: HashMap<Referent, usize> = HashMap::new();
+        for referent in source.breadth_first() {
+            let count = counts
+                .entry(source.instances[&referent].class_name.as_str())
+                .or_default();
+            places.insert(referent, *count);
+            *count += 1;
+        }
+        let mut copied: HashMap<*const Referent, Arc<[usize]>> = HashMap::new();
+        for raw in &mut self.raw_properties {
+            let RawOwners::Instances(owners) = &raw.owners else {
+                continue;
+            };
+            let places = copied.entry(owners.as_ptr()).or_insert_with(|| {
+                owners
+                    .iter()
+                    // A removed instance has no place, so the payload is not written
+                    .map(|owner| places.get(owner).copied().unwrap_or(usize::MAX))
+                    .collect()
+            });
+            raw.owners = RawOwners::Places(places.clone());
+        }
     }
 
     /// The value of a metadata entry
@@ -273,6 +421,24 @@ impl Document {
         match self.metadata.iter_mut().find(|(name, _)| *name == key) {
             Some(entry) => entry.1 = value,
             None => self.metadata.push((key, value)),
+        }
+    }
+
+    /// Set many metadata entries, as [`Self::set_metadata`] sets one
+    pub(super) fn extend_metadata(&mut self, entries: impl IntoIterator<Item = (String, String)>) {
+        let mut places: HashMap<String, usize> = self
+            .metadata
+            .iter()
+            .enumerate()
+            .map(|(index, (key, _))| (key.clone(), index))
+            .collect();
+        for (key, value) in entries {
+            if let Some(&index) = places.get(&key) {
+                self.metadata[index].1 = value;
+            } else {
+                places.insert(key.clone(), self.metadata.len());
+                self.metadata.push((key, value));
+            }
         }
     }
 }

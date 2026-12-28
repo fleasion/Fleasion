@@ -163,3 +163,28 @@ fn geometry_takes_one_color_for_every_corner() {
             .all(|corner| corner == [0., 0.5, 0.5])
     );
 }
+
+#[test]
+fn vertex_colors_survive_repeated_conversion() -> Result<()> {
+    let mut obj = String::new();
+    for value in 0..=255 {
+        let channel = f64::from(value) / 255.;
+        obj.push_str(&format!("v {value} 0 0 {channel:.6} 0 1\n"));
+    }
+    obj.push_str("v 256 0 0 254.6 0 2\n");
+    for first in 1..=255 {
+        obj.push_str(&format!("f {first} {} {}\n", first + 1, first % 254 + 1));
+    }
+    let mut mesh = Mesh::from_obj(&*obj)?;
+    for _ in 0..3 {
+        mesh = Mesh::read(&obj_to_mesh(&mesh.to_obj()?)?)?;
+    }
+    for vertex in &mesh.vertices {
+        let expected = match vertex.position[0] as usize {
+            256 => 255,
+            value => value as u8,
+        };
+        assert_eq!(vertex.color[0], expected);
+    }
+    return Ok(());
+}

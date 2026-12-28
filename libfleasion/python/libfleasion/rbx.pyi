@@ -942,7 +942,8 @@ class Document:
         OSError
             If the path can't be read.
         RbxError
-            If the data is not a Roblox document, or is damaged.
+            If the data is not a Roblox document, is damaged, or would take
+            more memory than 1 GiB and 1024 times its size.
         """
     @overload
     def to_rbxm(self, *, out: None = None) -> bytes:
@@ -968,7 +969,7 @@ class Document:
         """Whether the document is a place rather than a model: whether it holds a service, such as Workspace, or a DataModel."""
     @property
     def roots(self) -> list[Instance]:
-        """The instances without a parent, in the order they were added."""
+        """The instances without a parent, in the order they were added or their file lists them."""
     @property
     def instances(self) -> list[Instance]:
         """Every instance, in the order they were added."""

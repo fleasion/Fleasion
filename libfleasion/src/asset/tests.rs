@@ -66,6 +66,15 @@ fn wrappers_are_removed_from_the_payload_but_not_when_sniffing() {
     metadata.extend_from_slice(mesh);
     assert_eq!(classify(&metadata), AssetKind::Mesh);
 
+    // A song's cover picture isn't what the header says its payload is
+    let song = b"ID3\x04 \xff\xd8\xff\xe0 cover, then sound";
+    let mut cached = b"RBXH\x01\0\0\0".to_vec();
+    cached.extend_from_slice(&[0; 17]);
+    cached.extend_from_slice(&(song.len() as u32).to_le_bytes());
+    cached.extend_from_slice(&[0; 8]);
+    cached.extend_from_slice(song);
+    assert_eq!(classify(&cached), AssetKind::Mp3);
+
     // LZ4 is never a wrapper
     assert_eq!(classify(&lz4::compress_block(mesh)), AssetKind::Unknown);
 }
@@ -116,7 +125,7 @@ fn documents_are_models_or_places() {
         .get_mut(workspace)
         .expect("workspace")
         .properties
-        .insert("Data".to_owned(), Variant::SharedString(noise));
+        .insert("Data".to_owned(), Variant::SharedString(noise.into()));
     let file = gzipped(&binary::encode(&place));
     assert!(file.len() > 512 * 1024);
     assert_eq!(classify(&file), AssetKind::Rbxl);
@@ -126,4 +135,37 @@ fn documents_are_models_or_places() {
     let kind = classify(path.as_path());
     std::fs::remove_file(&path).expect("remove");
     assert_eq!(kind, AssetKind::Rbxl);
+}
+
+#[test]
+fn sniffing_reads_as_far_as_the_kind_needs() {
+    use crate::rbx::{Document, Variant, binary};
+
+    // Longer than the start that is read, and cut mid-document there
+    let mut json = b"[".to_vec();
+    json.extend(b"1,".repeat(60_000));
+    json.extend_from_slice(b"1]");
+
+    // The shared string pushes the instance lists past that start
+    let mut place = Document::new();
+    let workspace = place.insert("Workspace", None).expect("workspace");
+    let noise: Vec<u8> = (0..200_000_u32)
+        .map(|index| (index.wrapping_mul(0x9e37_79b1) >> 24) as u8)
+        .collect();
+    place
+        .get_mut(workspace)
+        .expect("workspace")
+        .properties
+        .insert("Data", Variant::SharedString(noise.into()));
+    let place = binary::encode(&place);
+
+    let path = std::env::temp_dir().join(format!("libfleasion-sniff-{}", std::process::id()));
+    for (data, kind) in [(json, AssetKind::Json), (place, AssetKind::Rbxl)] {
+        assert_eq!(sniff(&data), kind);
+        std::fs::write(&path, &data).expect("write");
+        let of_file = sniff(&path);
+        std::fs::remove_file(&path).expect("remove");
+        assert_eq!(of_file, kind);
+    }
+    assert_eq!(sniff(&path), AssetKind::Unknown);
 }

@@ -1,11 +1,12 @@
 //! Decoding KTX and KTX2 textures to RGBA, and to PNG
 //!
 //! KTX 1 holds ETC1, ETC2 or EAC data. A KTX2 texture is tried, in order, as
-//! uncompressed RGBA8, as ETC2 (raw or Zstandard-supercompressed, as Roblox's
-//! Android and Sober TexturePack streams carry it), and through libktx as
-//! Basis. A TexturePack slot is first tried as BC1 or BC3.
+//! uncompressed RGBA8, as BC1 or BC3, as ETC2 (raw or
+//! Zstandard-supercompressed, as Roblox's Android and Sober TexturePack
+//! streams carry it), and through libktx as Basis.
 
 use super::MAX_WRAPPED_SIZE;
+use super::bc::BcLayout;
 use super::ktx::{
     KTX1_MAGIC, KTX2_MAGIC, Ktx2Header, Ktx2Level, clamped_slice, ktx2_value, strip_prefix, u32_at,
     u64_at,
@@ -26,7 +27,11 @@ const GL_SRGB8_ALPHA8_ETC2_EAC: u32 = 0x9279;
 
 // Vulkan formats Roblox's KTX2 textures use
 const VK_BC1_RGB_UNORM: u32 = 131;
+const VK_BC1_RGB_SRGB: u32 = 132;
+const VK_BC1_RGBA_UNORM: u32 = 133;
+const VK_BC1_RGBA_SRGB: u32 = 134;
 const VK_BC3_UNORM: u32 = 137;
+const VK_BC3_SRGB: u32 = 138;
 const VK_ETC2_RGB_UNORM: u32 = 147;
 const VK_ETC2_RGB_SRGB: u32 = 148;
 const VK_ETC2_RGBA1_UNORM: u32 = 149;
@@ -37,7 +42,14 @@ const VK_ETC2_RGBA8_SRGB: u32 = 152;
 const SUPERCOMPRESSION_NONE: u32 = 0;
 const SUPERCOMPRESSION_ZSTD: u32 = 2;
 
-/// The largest Zstandard-supercompressed BC level accepted
+/// The most pixels a compressed texture may hold over all its images: one of
+/// 8192 by 8192, or 256 MiB of RGBA. Four times what a 4096 by 4096 texture
+/// has, and far less than [`super::MAX_PIXELS`], as a file of a few kilobytes
+/// can declare any size
+const MAX_KTX_PIXELS: u64 = 8192 * 8192;
+
+/// How large a Zstandard-supercompressed BC level may be, which is as large
+/// as [`MAX_KTX_PIXELS`] can need
 const MAX_BC_LEVEL_SIZE: usize = 64 * 1024 * 1024;
 
 /// How an ETC image's blocks are laid out
@@ -54,6 +66,11 @@ impl EtcLayout {
             Self::Rgba => 16,
             Self::Rgb | Self::Punchthrough => 8,
         }
+    }
+
+    /// The size of the blocks that cover an image padded to whole blocks
+    const fn data_size(self, padded_width: usize, padded_height: usize) -> usize {
+        return (padded_width / 4) * (padded_height / 4) * self.block_size();
     }
 
     /// Decode blocks covering the image padded to whole blocks
@@ -81,11 +98,18 @@ fn crop(
     return RgbaImage::new(width, height, cropped);
 }
 
-/// The padded size of an ETC image, refusing ones too large to decode
-fn padded_size(width: u32, height: u32) -> Result<(usize, usize), TextureError> {
+/// The size of an image padded to whole blocks, refusing a texture whose
+/// `images` of that size have more than [`MAX_KTX_PIXELS`] pixels
+fn padded_size(width: u32, height: u32, images: u64) -> Result<(usize, usize), TextureError> {
     let padded = |side: u32| side.div_ceil(4).saturating_mul(4);
-    rgba_size(padded(width), padded(height))?;
-    return Ok((padded(width) as usize, padded(height) as usize));
+    let (padded_width, padded_height) = (padded(width), padded(height));
+    let pixels = u64::from(padded_width) * u64::from(padded_height);
+    if pixels.saturating_mul(images) > MAX_KTX_PIXELS {
+        return Err(TextureError::Invalid(format!(
+            "texture dimensions {width}x{height}x{images} exceed {MAX_KTX_PIXELS} pixels"
+        )));
+    }
+    return Ok((padded_width as usize, padded_height as usize));
 }
 
 /// Decode a KTX 1 texture of ETC1, ETC2 or EAC data
@@ -119,7 +143,14 @@ fn decode_ktx1(data: &[u8]) -> Result<RgbaImage, TextureError> {
             )));
         }
     };
-    let (padded_width, padded_height) = padded_size(width, height)?;
+    let (padded_width, padded_height) = padded_size(width, height, 1)?;
+    let expected = layout.data_size(padded_width, padded_height);
+    if image.len() < expected {
+        return Err(invalid(&format!(
+            "image data is truncated: {} of {expected} bytes",
+            image.len()
+        )));
+    }
     let pixels = layout.decode(image, padded_width, padded_height);
     return crop(&pixels, padded_width, width, height);
 }
@@ -152,8 +183,8 @@ fn decode_ktx2_etc(data: &[u8]) -> Option<RgbaImage> {
         return None;
     }
 
-    let (padded_width, padded_height) = padded_size(header.width, header.height).ok()?;
-    let expected = (padded_width / 4) * (padded_height / 4) * layout.block_size();
+    let (padded_width, padded_height) = padded_size(header.width, header.height, 1).ok()?;
+    let expected = layout.data_size(padded_width, padded_height);
     if level.uncompressed_length != expected as u64 {
         return None;
     }
@@ -176,10 +207,42 @@ fn decode_ktx2_etc(data: &[u8]) -> Option<RgbaImage> {
     return crop(&pixels, padded_width, header.width, header.height).ok();
 }
 
+/// Refuse a KTX2 texture that would unpack to more than [`MAX_KTX_PIXELS`]
+/// pixels, by the size in its header or the sizes of its levels
+fn check_ktx2_size(data: &[u8]) -> Result<(), TextureError> {
+    let Some(header) = Ktx2Header::read(data) else {
+        return Ok(());
+    };
+    let images = [header.depth, header.layer_count, header.face_count]
+        .into_iter()
+        .fold(1_u64, |images, count| {
+            images.saturating_mul(u64::from(count.max(1)))
+        });
+    padded_size(header.width, header.height, images)?;
+
+    let unpacked = (0..header.level_count as usize)
+        .map_while(|index| Ktx2Level::read(data, index))
+        .fold(0_u64, |size, level| {
+            size.saturating_add(level.uncompressed_length)
+        });
+    if unpacked > MAX_KTX_PIXELS * 4 {
+        return Err(TextureError::Invalid(format!(
+            "KTX2 levels of {unpacked} bytes exceed {MAX_KTX_PIXELS} pixels"
+        )));
+    }
+    return Ok(());
+}
+
 /// Decode a KTX2 texture through every decoder in turn
 fn decode_ktx2(data: &[u8]) -> Result<RgbaImage, TextureError> {
+    // An uncompressed texture holds its pixels in the file, so it is never
+    // much larger than the file
     if let Some(chain) = ktx2::parse(data) {
         return Ok(chain.base());
+    }
+    check_ktx2_size(data)?;
+    if let Some(image) = decode_ktx2_bc(data)? {
+        return Ok(image);
     }
     if let Some(image) = decode_ktx2_etc(data) {
         return Ok(image);
@@ -230,26 +293,30 @@ pub fn ktx_to_png<'a>(source: impl Into<Source<'a>>) -> Result<Vec<u8>, TextureE
     return encode_png(&decode_ktx(source)?);
 }
 
-/// What became of trying a KTX2 texture as BC1 or BC3
-enum BcAttempt {
-    Decoded(RgbaImage),
-    /// Not a BC texture this reads, so other decoders may try
-    NotBc,
-}
-
 /// The base level of a BC1 or BC3 KTX2 texture, raw or Zstandard
 /// supercompressed. A failure once the level is known to be BC data is an
-/// error, as it was for the Python version
-fn decode_ktx2_bc(data: &[u8]) -> Result<BcAttempt, TextureError> {
+/// error, as it was for the Python version. Anything else is `None`, so
+/// other decoders may try
+fn decode_ktx2_bc(data: &[u8]) -> Result<Option<RgbaImage>, TextureError> {
     if data.len() < 96 {
-        return Ok(BcAttempt::NotBc);
+        return Ok(None);
     }
     let Some(header) = Ktx2Header::read(data) else {
-        return Ok(BcAttempt::NotBc);
+        return Ok(None);
     };
     if header.width == 0 || header.height == 0 {
-        return Ok(BcAttempt::NotBc);
+        return Ok(None);
     }
+
+    // Checked before the level is read, as another format's may be larger
+    // than a BC level can be
+    let layout = match header.vk_format {
+        VK_BC1_RGB_UNORM | VK_BC1_RGB_SRGB => BcLayout::Bc1Rgb,
+        VK_BC1_RGBA_UNORM | VK_BC1_RGBA_SRGB => BcLayout::Bc1Rgba,
+        VK_BC3_UNORM | VK_BC3_SRGB => BcLayout::Bc3,
+        _ => return Ok(None),
+    };
+    let (width, height) = (header.width as usize, header.height as usize);
 
     // The first level index entry is always just after the fixed header
     let offset = u64_at(data, 80).unwrap_or(0);
@@ -258,28 +325,15 @@ fn decode_ktx2_bc(data: &[u8]) -> Result<BcAttempt, TextureError> {
     let level = match header.supercompression {
         SUPERCOMPRESSION_ZSTD => zstd::decompress_frame(stored, MAX_BC_LEVEL_SIZE)?,
         SUPERCOMPRESSION_NONE => stored.to_vec(),
-        _ => return Ok(BcAttempt::NotBc),
-    };
-    let bc3 = match header.vk_format {
-        VK_BC1_RGB_UNORM => false,
-        VK_BC3_UNORM => true,
-        _ => return Ok(BcAttempt::NotBc),
+        _ => return Ok(None),
     };
 
-    rgba_size(header.width, header.height)?;
-    let pixels = bc::decode(&level, header.width as usize, header.height as usize, bc3)?;
-    return Ok(BcAttempt::Decoded(RgbaImage::new(
-        header.width,
-        header.height,
-        pixels,
-    )?));
+    let pixels = bc::decode(&level, width, height, layout)?;
+    return RgbaImage::new(header.width, header.height, pixels).map(Some);
 }
 
 /// Decode a TexturePack slot texture's base level to RGBA, or `None` when it
 /// is not KTX or KTX2 at all, so it may be an ordinary image
-///
-/// After any short wrapper, a KTX2 texture is first tried as BC1 or BC3,
-/// then as anything [`decode_ktx`] reads.
 pub fn decode_texture_slot<'a>(
     source: impl Into<Source<'a>>,
 ) -> Result<Option<RgbaImage>, TextureError> {
@@ -288,10 +342,5 @@ pub fn decode_texture_slot<'a>(
     let Some(texture) = strip_prefix(&data) else {
         return Ok(None);
     };
-    if texture.starts_with(&KTX2_MAGIC)
-        && let BcAttempt::Decoded(image) = decode_ktx2_bc(texture)?
-    {
-        return Ok(Some(image));
-    }
     return decode_ktx(texture).map(Some);
 }

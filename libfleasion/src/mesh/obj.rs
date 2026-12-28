@@ -73,7 +73,9 @@ impl ObjBuilder {
             } else {
                 1.
             };
-            color[..3].copy_from_slice(&rgb.map(|channel| (channel * scale) as u8));
+            // Rounded, as a color written with a few decimals reads back
+            // just under its value
+            color[..3].copy_from_slice(&rgb.map(|channel| (channel * scale).round() as u8));
         }
         self.positions.push((position, color));
         return Some(());

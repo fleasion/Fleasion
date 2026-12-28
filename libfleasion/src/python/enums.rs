@@ -254,17 +254,3 @@ macro_rules! py_enum {
 }
 
 pub(crate) use py_enum;
-
-#[cfg(test)]
-mod tests {
-    use super::screaming_snake;
-
-    #[test]
-    fn variant_names_become_screaming_snake_case() {
-        assert_eq!(screaming_snake("TexturePack"), "TEXTURE_PACK");
-        assert_eq!(screaming_snake("Ktx2"), "KTX2");
-        assert_eq!(screaming_snake("R15"), "R15");
-        assert_eq!(screaming_snake("Mp3"), "MP3");
-        assert_eq!(screaming_snake("Unknown"), "UNKNOWN");
-    }
-}

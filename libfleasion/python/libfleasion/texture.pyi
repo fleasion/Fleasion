@@ -386,9 +386,9 @@ def ktx_to_png(source: _Source, *, out: None = None) -> bytes:
     """Decode a KTX or KTX2 texture's base level to a PNG.
 
     KTX 1 holds ETC1, ETC2 or EAC data. KTX2 is read as uncompressed RGBA8,
-    then as raw or Zstandard-supercompressed ETC2, then as Basis through
-    native libktx. libktx is loaded on first use: the ``ktx.dll`` bundled
-    beside libfleasion on Windows, or the system's libktx 4 elsewhere.
+    then as raw or Zstandard-supercompressed BC1, BC3 or ETC2, then as Basis
+    through native libktx. libktx is loaded on first use: the ``ktx.dll``
+    bundled beside libfleasion on Windows, or the system's libktx 4 elsewhere.
 
     With `out`, the PNG is written there, creating missing directories, and
     None is returned.
@@ -396,8 +396,9 @@ def ktx_to_png(source: _Source, *, out: None = None) -> bytes:
     Raises
     ------
     TextureError
-        If the data is not KTX, its format is unsupported, or it is malformed.
-        A Basis texture is unsupported without libktx.
+        If the data is not KTX, its format is unsupported, it is malformed, or
+        it is compressed and has more than 8192 by 8192 pixels. A Basis texture
+        is unsupported without libktx.
     """
 
 @overload
@@ -424,8 +425,7 @@ def image_to_png(source: _Source, *, out: _Path) -> None: ...
 def decode_image(source: _Source) -> RgbaImage:
     """Decode an image to RGBA.
 
-    KTX and KTX2 textures decode their base level: KTX2 is first tried as
-    BC1 or BC3, raw or Zstandard supercompressed, then as anything
+    KTX and KTX2 textures decode their base level, in every format
     `ktx_to_png` reads. Anything else is read as PNG, JPEG, GIF, WebP, BMP or TGA,
     the first frame of an animation only. TGA has no magic, so only a path
     ending in ``.tga`` is read as one.
@@ -438,8 +438,9 @@ def decode_image(source: _Source) -> RgbaImage:
     Raises
     ------
     TextureError
-        If the data is in no format this decodes, is malformed, or has more
-        pixels than Pillow would allow.
+        If the data is in no format this decodes, is malformed, or has too many
+        pixels: more than 8192 by 8192 for a compressed texture, or than Pillow
+        would allow for anything else.
     """
 
 @overload

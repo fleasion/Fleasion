@@ -131,7 +131,9 @@ def test_replacement_matches_original_version_and_preserves_unrelated_roots() ->
     doc = rbx.Document()
     union = doc.create('UnionOperation')
     union.set_property('MeshData', csg.obj_to_csgmdl(TRIANGLE, 5))
+    union.set_property('Color', rbx.Color3uint8(1, 2, 3))
     negative = doc.create('NegateOperation')
+    negative.set_property('Color3uint8', rbx.Color3uint8(4, 5, 6))
     folder = doc.create('Folder')
     assert csg.has_mesh(doc)
     assert csg.replace_mesh(doc, TRIANGLE) == csg.MeshReplacement(2, 5)
@@ -139,8 +141,10 @@ def test_replacement_matches_original_version_and_preserves_unrelated_roots() ->
     for item in (union, negative):
         data = item.get_property('MeshData')
         assert data is not None and data.value == csg.obj_to_csgmdl(TRIANGLE, 3)
-        color = item.get_property('Color')
+        # Roblox saves a part's color under this name only
+        color = item.get_property('Color3uint8')
         assert color is not None and color.value == rbx.Color3uint8(255, 255, 255)
+        assert item.get_property('Color') is None
     assert folder.get_property('MeshData') is None
 
 

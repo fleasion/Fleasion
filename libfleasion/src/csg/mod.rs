@@ -35,11 +35,11 @@ pub use model::{
 };
 pub use obj::{MATERIALS, Part, multi_obj};
 
-/// The size of the masked header: `CSGMDL`, then a `u32` version
 /// The name a CSG mesh's OBJ object takes when its document names no
 /// part
 pub const DEFAULT_NAME: &str = "CSGMesh";
 
+/// The size of the masked header: `CSGMDL`, then a `u32` version
 const HEADER_SIZE: usize = 10;
 
 /// The size of a v2 to v4 vertex record
@@ -248,16 +248,21 @@ impl CsgMesh {
         return Ok(out);
     }
 
-    /// Appends the submesh boundaries: a counted list in v4, or the three
-    /// fixed slots of v3, where unused slots repeat the index count
-    fn write_boundaries(&self, out: &mut Vec<u8>, version: u32, index_count: u32) -> Result<()> {
-        let boundaries = &self.boundaries;
+    /// The submesh boundaries, empty or covering every index
+    fn checked_boundaries(&self, index_count: u32) -> Result<&[u32]> {
+        let boundaries = self.boundaries.as_slice();
         let spans_indices =
             boundaries.first() == Some(&0) && boundaries.last() == Some(&index_count);
         if !boundaries.is_empty() && !(boundaries.is_sorted() && spans_indices) {
             return Err(Invalid("invalid CSG submesh boundaries"));
         }
+        return Ok(boundaries);
+    }
 
+    /// Appends the submesh boundaries: a counted list in v4, or the three
+    /// fixed slots of v3, where unused slots repeat the index count
+    fn write_boundaries(&self, out: &mut Vec<u8>, version: u32, index_count: u32) -> Result<()> {
+        let boundaries = self.checked_boundaries(index_count)?;
         if version == 4 && !boundaries.is_empty() {
             out.extend((boundaries.len() as u32).to_le_bytes());
             out.extend(boundaries.iter().copied().flat_map(u32::to_le_bytes));

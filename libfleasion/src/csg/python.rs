@@ -253,8 +253,8 @@ fn child_document(
     document: &PyDocument,
     fill_missing: bool,
 ) -> Result<Option<PyDocument>> {
-    let child = py.detach(|| super::child_document(&document.document, fill_missing))?;
-    return Ok(child.map(|document| PyDocument { document }));
+    let child = py.detach(|| super::child_document(&document.read_detached(), fill_missing))?;
+    return Ok(child.map(PyDocument::new));
 }
 
 /// A SolidModel's visible surface, with the name to export it under. The
@@ -295,7 +295,7 @@ impl PyVisualMesh {
 /// without the GIL
 #[pyfunction]
 fn visual_mesh(py: Python<'_>, document: &PyDocument) -> PyResult<PyVisualMesh> {
-    let visual = py.detach(|| super::visual_mesh(&document.document))?;
+    let visual = py.detach(|| super::visual_mesh(&document.read_detached()))?;
     return Ok(PyVisualMesh {
         name: visual.name,
         mesh: Py::new(py, visual.mesh)?,
@@ -341,7 +341,7 @@ fn decompose(
     document: &PyDocument,
     mtl_name: &str,
 ) -> Result<Option<Decomposition>> {
-    py.detach(|| super::decompose(&document.document, mtl_name))
+    py.detach(|| super::decompose(&document.read_detached(), mtl_name))
 }
 
 /// Writes the decomposed OBJ to `path` and its material library beside
@@ -349,7 +349,7 @@ fn decompose(
 /// writes nothing if there are no operations with geometry
 #[pyfunction]
 fn decompose_to(py: Python<'_>, document: &PyDocument, path: PathBuf) -> Result<bool> {
-    py.detach(|| super::decompose_to(&document.document, path))
+    py.detach(|| super::decompose_to(&document.read_detached(), path))
 }
 
 /// The CSG mesh of the first operation or union in the document, as OBJ
@@ -362,7 +362,7 @@ fn mesh_intermediary(
     out: Option<PathBuf>,
 ) -> PyResult<Option<Vec<u8>>> {
     py.detach(|| {
-        let obj = super::mesh_intermediary(&document.document, roots_only)?;
+        let obj = super::mesh_intermediary(&document.read_detached(), roots_only)?;
         return crate::python::output(obj, out.as_deref());
     })
 }
@@ -370,8 +370,8 @@ fn mesh_intermediary(
 /// Whether any root operation or union has a CSG mesh of a version this
 /// module reads
 #[pyfunction]
-fn has_mesh(document: &PyDocument) -> bool {
-    super::has_mesh(&document.document)
+fn has_mesh(py: Python<'_>, document: &PyDocument) -> bool {
+    py.detach(|| super::has_mesh(&document.read_detached()))
 }
 
 /// Replaces the geometry of every root operation and union with OBJ text
@@ -380,11 +380,11 @@ fn has_mesh(document: &PyDocument) -> bool {
 #[pyfunction(signature = (document, text, *, version = None))]
 fn replace_mesh(
     py: Python<'_>,
-    document: &mut PyDocument,
+    document: &PyDocument,
     text: PyTextSource,
     version: Option<u32>,
 ) -> Result<MeshReplacement> {
-    py.detach(|| super::replace_mesh(&mut document.document, text.as_source(), version))
+    py.detach(|| super::replace_mesh(&mut document.write_detached(), text.as_source(), version))
 }
 
 /// The version of a CSGMDL blob, or `None` if it isn't one of version 2 to

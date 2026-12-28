@@ -31,8 +31,8 @@ pub(super) fn read(data: &[u8]) -> Result<CsgMesh> {
     return Ok(attributes.visible_mesh(visible));
 }
 
-/// Appends the body of a v5 blob, with all of the mesh's indices as one
-/// visible range
+/// Appends the body of a v5 blob. The mesh's submeshes become the ranges
+/// the face markers name, so the first is still the visible one
 pub(super) fn write(mesh: &CsgMesh, out: &mut Vec<u8>, index_count: u32) -> Result<()> {
     let vertices = &mesh.vertices;
     let count = u16::try_from(vertices.len())
@@ -52,7 +52,8 @@ pub(super) fn write(mesh: &CsgMesh, out: &mut Vec<u8>, index_count: u32) -> Resu
     out.extend(count.to_le_bytes());
     write_floats(out, vertices.iter().flat_map(|vertex| vertex.uv));
     write_directions(out, count, vertices.iter().map(|vertex| vertex.tangent));
-    return write_faces(out, &mesh.indices, index_count);
+    let boundaries = mesh.checked_boundaries(index_count)?;
+    return write_faces(out, &mesh.indices, index_count, boundaries);
 }
 
 /// The vertex attribute streams of a v5 body. Every stream but the
@@ -239,9 +240,15 @@ fn read_faces(mut input: Reader<'_>, count: usize) -> Result<Vec<u32>> {
     return Ok(indices);
 }
 
-/// Appends a face stream, as [`read_faces`] reads it, followed by markers
-/// that make every index one visible range
-fn write_faces(out: &mut Vec<u8>, indices: &[u32], index_count: u32) -> Result<()> {
+/// Appends a face stream, as [`read_faces`] reads it, followed by the
+/// markers of its ranges: the submesh boundaries, or one visible range of
+/// every index if there are none
+fn write_faces(
+    out: &mut Vec<u8>,
+    indices: &[u32],
+    index_count: u32,
+    boundaries: &[u32],
+) -> Result<()> {
     out.extend(index_count.to_le_bytes());
     let size_offset = out.len();
     out.extend([0; 4]);
@@ -263,9 +270,15 @@ fn write_faces(out: &mut Vec<u8>, indices: &[u32], index_count: u32) -> Result<(
         .map_err(|_| Invalid("Faces5 stream too large"))?;
     out[size_offset..size_offset + 4].copy_from_slice(&size.to_le_bytes());
 
-    // Two markers: the visible range runs from 0 to the end
-    out.push(2);
-    out.extend(0u32.to_le_bytes());
-    out.extend(index_count.to_le_bytes());
+    let whole = [0, index_count];
+    let markers = if boundaries.is_empty() {
+        &whole
+    } else {
+        boundaries
+    };
+    let marker_count =
+        u8::try_from(markers.len()).map_err(|_| Invalid("too many submeshes for CSGMDL v5"))?;
+    out.push(marker_count);
+    out.extend(markers.iter().copied().flat_map(u32::to_le_bytes));
     return Ok(());
 }

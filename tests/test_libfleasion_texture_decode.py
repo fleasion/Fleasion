@@ -106,3 +106,11 @@ def test_convert_ktx2_etc2_rejects_wrong_uncompressed_length() -> None:
 
     with pytest.raises(texture.TextureError):
         texture.ktx_to_png(bytes(data))
+
+
+@pytest.mark.parametrize('zstd', [False, True])
+def test_convert_ktx2_reads_bc1(*, zstd: bool) -> None:
+    # Pure red in 5:6:5, for every pixel
+    data = _make_etc2_ktx2(131, bytes.fromhex('00f800f800000000'), zstd=zstd)
+
+    assert _png_rgba(texture.ktx_to_png(data)) == b'\xff\x00\x00\xff' * 16

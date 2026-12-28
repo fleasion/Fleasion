@@ -2,6 +2,7 @@
 
 use std::fmt;
 use std::str::FromStr;
+use std::sync::Arc;
 
 #[cfg(feature = "python")]
 use pyo3::prelude::*;
@@ -715,9 +716,9 @@ pub enum Variant {
     Color3uint8(Color3uint8),
     /// A 64-bit integer
     Int64(i64),
-    /// Bytes stored once in the document and shared by every property
-    /// holding them
-    SharedString(Vec<u8>),
+    /// Bytes stored once in a file and shared by every property that holds
+    /// them, as they are here
+    SharedString(Arc<[u8]>),
     /// Compiled Luau bytecode
     Bytecode(Vec<u8>),
     /// A position and rotation, or none
@@ -806,7 +807,7 @@ impl Variant {
             }),
             Format::Color3uint8 => Self::Color3uint8(Color3uint8::default()),
             Format::Int64 => Self::Int64(0),
-            Format::SharedString => Self::SharedString(Vec::new()),
+            Format::SharedString => Self::SharedString(Arc::default()),
             Format::Bytecode => Self::Bytecode(Vec::new()),
             Format::OptionalCFrame => Self::OptionalCFrame(None),
             Format::UniqueId => Self::UniqueId(UniqueId::default()),
