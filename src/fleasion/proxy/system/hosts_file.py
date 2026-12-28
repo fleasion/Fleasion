@@ -1068,9 +1068,7 @@ def add_hosts_entries(
     if prepared is None:
         return False
     existing, lines_to_add = prepared
-    return _commit_hosts_entries(
-        existing, lines_to_add, error_details, removed_hosts=removed_hosts
-    )
+    return _commit_hosts_entries(existing, lines_to_add, error_details, removed_hosts=removed_hosts)
 
 
 def remove_hosts_entries(
