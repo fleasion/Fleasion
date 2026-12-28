@@ -73,6 +73,7 @@ _TRANSLATED_CATALOGS = {
 def test_english_is_default_and_supported_languages_are_available() -> None:
     assert localization.available_languages() == (
         ('en', 'English'),
+        ('ja', '日本語'),
         ('ar', 'العربية'),
         ('es', 'Español'),
         ('pt', 'Português (Brasil)'),
