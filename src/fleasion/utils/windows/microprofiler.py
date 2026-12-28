@@ -100,18 +100,19 @@ def _kernel32() -> _Kernel32:
     kernel32.GetThreadTimes.restype = wintypes.BOOL
     kernel32.GetThreadTimes.argtypes = [
         wintypes.HANDLE,
-        ctypes.POINTER(_FileTime),
-        ctypes.POINTER(_FileTime),
-        ctypes.POINTER(_FileTime),
-        ctypes.POINTER(_FileTime),
+        ctypes.POINTER(wintypes.FILETIME),
+        ctypes.POINTER(wintypes.FILETIME),
+        ctypes.POINTER(wintypes.FILETIME),
+        ctypes.POINTER(wintypes.FILETIME),
     ]
+    # The whole app shares these declarations, so they need the common FILETIME type
     kernel32.GetProcessTimes.restype = wintypes.BOOL
     kernel32.GetProcessTimes.argtypes = [
         wintypes.HANDLE,
-        ctypes.POINTER(_FileTime),
-        ctypes.POINTER(_FileTime),
-        ctypes.POINTER(_FileTime),
-        ctypes.POINTER(_FileTime),
+        ctypes.POINTER(wintypes.FILETIME),
+        ctypes.POINTER(wintypes.FILETIME),
+        ctypes.POINTER(wintypes.FILETIME),
+        ctypes.POINTER(wintypes.FILETIME),
     ]
     kernel32.CloseHandle.restype = wintypes.BOOL
     kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
@@ -138,13 +139,6 @@ def _python_frames() -> Mapping[int, FrameType]:
         vars(sys)['_current_frames'],
     )
     return current_frames()
-
-
-class _FileTime(ctypes.Structure):
-    _fields_ = [
-        ('dwLowDateTime', wintypes.DWORD),
-        ('dwHighDateTime', wintypes.DWORD),
-    ]
 
 
 class _ThreadEntry32(ctypes.Structure):
@@ -175,7 +169,7 @@ class _ProcessMemoryCountersEx(ctypes.Structure):
     ]
 
 
-def _filetime_seconds(filetime: _FileTime) -> float:
+def _filetime_seconds(filetime: wintypes.FILETIME) -> float:
     """Convert a Windows FILETIME to seconds of CPU time."""
     value = (filetime.dwHighDateTime << 32) | filetime.dwLowDateTime
     return value / 10_000_000.0
@@ -213,10 +207,10 @@ def _thread_cpu_seconds(thread_id: int) -> float | None:
         return None
 
     try:
-        creation = _FileTime()
-        exit_time = _FileTime()
-        kernel_time = _FileTime()
-        user_time = _FileTime()
+        creation = wintypes.FILETIME()
+        exit_time = wintypes.FILETIME()
+        kernel_time = wintypes.FILETIME()
+        user_time = wintypes.FILETIME()
         if not kernel32.GetThreadTimes(
             handle,
             ctypes.byref(creation),
@@ -233,10 +227,10 @@ def _thread_cpu_seconds(thread_id: int) -> float | None:
 def _process_cpu_seconds(process_handle: int) -> float | None:
     """Read user+kernel CPU seconds for the current process."""
     kernel32 = _kernel32()
-    creation = _FileTime()
-    exit_time = _FileTime()
-    kernel_time = _FileTime()
-    user_time = _FileTime()
+    creation = wintypes.FILETIME()
+    exit_time = wintypes.FILETIME()
+    kernel_time = wintypes.FILETIME()
+    user_time = wintypes.FILETIME()
     if not kernel32.GetProcessTimes(
         process_handle,
         ctypes.byref(creation),

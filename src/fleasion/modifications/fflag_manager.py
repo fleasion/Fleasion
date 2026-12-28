@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import stat
 import sys
 from pathlib import Path
@@ -23,6 +22,7 @@ if TYPE_CHECKING:
 from fleasion.utils import format_count, log_buffer
 from fleasion.utils.formats.json_types import JsonObject, as_json_object
 
+from .originals import OriginalFile, is_write_refusal
 from .stash_paths import resource_stash_dir
 
 # Preset flag name mapping (mirrors Fishstrap PresetFlags)
@@ -56,6 +56,7 @@ EXTRA_FLAGS: dict[str, str] = {
 
 CLIENT_SETTINGS_REL = Path('ClientSettings') / 'ClientAppSettings.json'
 APPLEBLOX_CLIENT_SETTINGS_REL = Path('MacOS') / 'ClientSettings' / 'ClientAppSettings.json'
+SOBER_CONFIG_BACKUP_REL = Path('sober_config.json')
 
 LOD_LEVELS = ('L0', 'L12', 'L23', 'L34')
 
@@ -149,49 +150,58 @@ def _sober_flag_value(value: str) -> FlagValue:
         return value
 
 
-def _write_client_settings_target(dst: Path, stash: Path, content: bytes) -> None:
-    if dst.exists() and not stash.exists():
-        stash.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(dst, stash)
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    _clear_read_only(dst)
-    dst.write_bytes(content)
+def _claim_unrecorded_settings(original: OriginalFile, own_content: bytes) -> None:
+    """Recognize a settings file that a crash of an older version left behind.
+
+    Those versions kept no record of a file they created, so it would otherwise
+    be taken for the user's own.
+    """
+    live = original.live
+    if not original.recorded and live.is_file() and live.read_bytes() == own_content:
+        original.mark_created()
 
 
-def _write_sober_config(sober_config: Path, stash_config: Path, flags: dict[str, str]) -> None:
-    config_payload: JsonObject = {}
-    if sober_config.exists():
-        if not stash_config.exists():
-            stash_config.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(sober_config, stash_config)
-        try:
-            loaded_value: object = json.loads(sober_config.read_text(encoding='utf-8'))
-            loaded = as_json_object(loaded_value)
-            if loaded is not None:
-                config_payload = loaded
-        except json.JSONDecodeError:
-            config_payload = {}
-    config_payload['fflags'] = {key: _sober_flag_value(value) for key, value in flags.items()}
-    sober_config.parent.mkdir(parents=True, exist_ok=True)
-    restore_read_only = _is_read_only(sober_config)
-    _clear_read_only(sober_config)
+def _read_sober_config(path: Path) -> JsonObject | None:
+    """Return the settings in a Sober config, or None if it is missing or damaged."""
     try:
-        sober_config.write_text(json.dumps(config_payload, indent=2), encoding='utf-8')
+        value: object = json.loads(path.read_text(encoding='utf-8'))
+    except FileNotFoundError, UnicodeDecodeError, json.JSONDecodeError:
+        return None
+    return as_json_object(value)
+
+
+def _write_sober_config(original: OriginalFile, flags: dict[str, str]) -> None:
+    sober_config = original.live
+    config_payload = _read_sober_config(sober_config)
+    if config_payload is None:
+        # Restoring keeps what this file holds, so it can't start out with only flags
+        config_payload = _read_sober_config(original.backup) or {}
+    config_payload['fflags'] = {key: _sober_flag_value(value) for key, value in flags.items()}
+    restore_read_only = _is_read_only(sober_config)
+    try:
+        original.write(json.dumps(config_payload, indent=2).encode('utf-8'))
     finally:
         if restore_read_only:
             _restore_read_only(sober_config)
 
 
-def _merge_bootstrapper_flag_file(target: Path, flags: dict[str, str]) -> bool:
+def _read_flags(path: Path) -> JsonObject:
     try:
-        existing_value: object = json.loads(target.read_text(encoding='utf-8'))
-        existing = as_json_object(existing_value) or {}
+        value: object = json.loads(path.read_text(encoding='utf-8'))
     except UnicodeDecodeError, json.JSONDecodeError:
-        existing = {}
+        return {}
+    return as_json_object(value) or {}
+
+
+def _merge_bootstrapper_flag_file(original: OriginalFile, flags: dict[str, str]) -> bool:
+    target = original.live
+    existing = _read_flags(target)
     merged = {**existing, **flags}
     if merged == existing:
         return False
 
+    # The next normal write would otherwise take the merged file for the original
+    original.record()
     target.parent.mkdir(parents=True, exist_ok=True)
     _clear_read_only(target)
     temporary = target.with_name(f'.{target.name}.fleasion-{os.getpid()}.tmp')
@@ -203,47 +213,45 @@ def _merge_bootstrapper_flag_file(target: Path, flags: dict[str, str]) -> bool:
     return True
 
 
-def _restore_client_settings_target(dst: Path, stash: Path) -> bool:
-    if stash.exists():
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        _clear_read_only(dst)
-        shutil.copy2(stash, dst)
-        _clear_read_only(stash)
-        stash.unlink()
-        return True
-    if dst.exists():
-        _clear_read_only(dst)
-        dst.unlink()
-        return True
-    return False
-
-
-def _restore_sober_config(sober_config: Path, stash_config: Path) -> None:
-    if stash_config.exists():
-        sober_config.parent.mkdir(parents=True, exist_ok=True)
-        _clear_read_only(sober_config)
-        shutil.copy2(stash_config, sober_config)
-        _clear_read_only(stash_config)
-        stash_config.unlink()
-        return
-    if not sober_config.exists():
+def _restore_sober_config(original: OriginalFile) -> None:
+    """Put back the user's flags, keeping the other settings as Sober has them now."""
+    if not original.recorded:
         return
 
-    restore_read_only = _is_read_only(sober_config)
     try:
-        payload_value: object = json.loads(sober_config.read_text(encoding='utf-8'))
-        payload = as_json_object(payload_value) or {}
-    except json.JSONDecodeError:
-        payload = {}
-    if 'fflags' not in payload:
+        current = _read_sober_config(original.live)
+    except OSError:
+        if not original.backup.exists():
+            raise
+        current = None
+    backup = _read_sober_config(original.backup)
+
+    if original.backup.exists() and (current is None or backup is None):
+        original.restore()
         return
-    payload.pop('fflags', None)
+    if current is None:
+        original.forget()
+        return
+
+    before = backup or {}
+    restored = {name: value for name, value in current.items() if name != 'fflags'}
+    if 'fflags' in before:
+        restored['fflags'] = before['fflags']
+
+    # Nothing else changed, so the file can come back exactly as it was
+    if restored == before:
+        original.restore()
+        return
+
+    sober_config = original.live
+    restore_read_only = _is_read_only(sober_config)
     _clear_read_only(sober_config)
     try:
-        sober_config.write_text(json.dumps(payload, indent=2), encoding='utf-8')
+        sober_config.write_text(json.dumps(restored, indent=2), encoding='utf-8')
     finally:
         if restore_read_only:
             _restore_read_only(sober_config)
+    original.forget()
 
 
 class FastFlagManager:
@@ -252,10 +260,32 @@ class FastFlagManager:
     def __init__(self, roblox_dirs: list[Path], stash_dir: Path) -> None:
         self._roblox_dirs = roblox_dirs
         self._stash_dir = stash_dir
+        self._launch_flags: dict[Path, dict[str, str]] = {}
+        """The flags Fleasion last put in each launch settings file it shares."""
 
     def update_roblox_dirs(self, roblox_dirs: list[Path]) -> None:
         """Replace the Roblox resource roots used for subsequent flag operations."""
         self._roblox_dirs = roblox_dirs
+
+    def _sober_originals(self) -> list[tuple[Path, OriginalFile]]:
+        """Return Sober's resource roots with their record of its one shared config."""
+        originals: list[tuple[Path, OriginalFile]] = []
+        for roblox_dir in self._roblox_dirs:
+            sober_config = _sober_config_path_for_resource_dir(roblox_dir)
+            if sober_config is not None:
+                backup = resource_stash_dir(self._stash_dir, roblox_dir) / SOBER_CONFIG_BACKUP_REL
+                originals.append((roblox_dir, OriginalFile.with_backup(sober_config, backup)))
+        return originals
+
+    def _launch_settings_content(self, target: Path, flags: dict[str, str]) -> bytes:
+        """Put ``flags`` among the ones a bootstrapper wrote to its launch settings."""
+        previous = self._launch_flags.get(target, {})
+        kept = {
+            name: value
+            for name, value in (_read_flags(target) if target.is_file() else {}).items()
+            if name not in previous or previous[name] != value
+        }
+        return json.dumps({**kept, **flags}, indent=2).encode('utf-8')
 
     # Public API
 
@@ -339,41 +369,46 @@ class FastFlagManager:
             install_stash = resource_stash_dir(self._stash_dir, roblox_dir)
             wrote_dir = False
             for dst, stash_rel in client_settings_targets_for_resource_dir(roblox_dir):
-                stash = install_stash / stash_rel
+                original = OriginalFile.with_backup(dst, install_stash / stash_rel)
+                launch_target = stash_rel == APPLEBLOX_CLIENT_SETTINGS_REL
                 try:
-                    _write_client_settings_target(dst, stash, content)
-                except PermissionError as exc:
-                    failed += 1
-                    failed_dirs.add(roblox_dir)
-                    log_buffer.log('FastFlags', f'Permission denied writing {dst}: {exc}')
-                else:
-                    wrote_dir = True
-
-            sober_config = _sober_config_path_for_resource_dir(roblox_dir)
-            if sober_config is not None:
-                stash_config = install_stash / 'sober_config.json'
-                try:
-                    _write_sober_config(sober_config, stash_config, flags)
-                except PermissionError as exc:
-                    failed += 1
-                    failed_dirs.add(roblox_dir)
-                    log_buffer.log(
-                        'FastFlags',
-                        f'Permission denied writing Sober config {sober_config}: {exc}',
+                    _claim_unrecorded_settings(original, content)
+                    original.write(
+                        self._launch_settings_content(dst, flags) if launch_target else content
                     )
                 except OSError as exc:
                     failed += 1
-                    log_buffer.log(
-                        'FastFlags',
-                        f'Failed writing Sober config {sober_config}: {exc}',
-                    )
+                    if is_write_refusal(exc):
+                        failed_dirs.add(roblox_dir)
+                    log_buffer.log('FastFlags', f'Failed writing {dst}: {exc}')
+                else:
+                    wrote_dir = True
+                    if launch_target:
+                        self._launch_flags[dst] = flags
 
             if wrote_dir:
                 written_dirs += 1
 
+        # Sober's roots share one config, so only one of them may keep its original
+        sober_originals = self._sober_originals()
+        if sober_originals:
+            roblox_dir, original = next(
+                (item for item in sober_originals if item[1].recorded), sober_originals[0]
+            )
+            try:
+                _write_sober_config(original, flags)
+            except OSError as exc:
+                failed += 1
+                if is_write_refusal(exc):
+                    failed_dirs.add(roblox_dir)
+                log_buffer.log(
+                    'FastFlags',
+                    f'Failed writing Sober config {original.live}: {exc}',
+                )
+
         message = f'Wrote {format_count(len(flags), "flag")} to {format_count(written_dirs, "Roblox dir")}'
         if failed:
-            message += f'; skipped {format_count(failed, "Roblox dir")} due to permission errors'
+            message += f'; skipped {format_count(failed, "Roblox dir")} because of errors'
         log_buffer.log('FastFlags', message)
         return failed_dirs
 
@@ -381,10 +416,9 @@ class FastFlagManager:
         """Merge Fleasion flags into settings rewritten just before a macOS launch.
 
         AppleBlox removes and recreates ``Contents/MacOS/ClientSettings`` during
-        every launch. This intentionally does not stash that transient file:
-        normal Fleasion writes already captured the pre-Fleasion state, and
-        treating AppleBlox's generated launch payload as an original would make
-        Fleasion restore bootstrapper-owned flags later.
+        every launch. A normal Fleasion write usually recorded its original by
+        then. Before the first one, AppleBlox's file is recorded without
+        Fleasion's flags.
         """
         if sys.platform != 'darwin':
             return 0
@@ -406,8 +440,11 @@ class FastFlagManager:
             if not target.is_file():
                 continue
 
+            backup = resource_stash_dir(self._stash_dir, roblox_dir) / APPLEBLOX_CLIENT_SETTINGS_REL
             try:
-                updated = _merge_bootstrapper_flag_file(target, flags)
+                updated = _merge_bootstrapper_flag_file(
+                    OriginalFile.with_backup(target, backup), flags
+                )
             except (PermissionError, OSError) as exc:
                 log_buffer.log(
                     'FastFlags',
@@ -415,6 +452,7 @@ class FastFlagManager:
                     f'{target}: {exc}',
                 )
             else:
+                self._launch_flags[target] = flags
                 updated_count += int(updated)
 
         if updated_count:
@@ -426,7 +464,7 @@ class FastFlagManager:
         return updated_count
 
     def restore(self) -> None:
-        """Restore (or delete) ``ClientAppSettings.json`` in every Roblox dir."""
+        """Undo Fleasion's ``ClientAppSettings.json`` in every Roblox dir."""
         restored = 0
         failed = 0
 
@@ -434,36 +472,30 @@ class FastFlagManager:
             install_stash = resource_stash_dir(self._stash_dir, roblox_dir)
             restored_dir = False
             for dst, stash_rel in client_settings_targets_for_resource_dir(roblox_dir):
-                stash = install_stash / stash_rel
+                original = OriginalFile.with_backup(dst, install_stash / stash_rel)
                 try:
-                    restored_target = _restore_client_settings_target(dst, stash)
-                except PermissionError as exc:
+                    restored_target = original.restore()
+                except OSError as exc:
                     failed += 1
-                    log_buffer.log('FastFlags', f'Permission denied restoring {dst}: {exc}')
+                    log_buffer.log('FastFlags', f'Failed restoring {dst}: {exc}')
                 else:
                     restored_dir = restored_dir or restored_target
+                    self._launch_flags.pop(dst, None)
             if restored_dir:
                 restored += 1
 
-            sober_config = _sober_config_path_for_resource_dir(roblox_dir)
-            if sober_config is not None:
-                stash_config = install_stash / 'sober_config.json'
-                try:
-                    _restore_sober_config(sober_config, stash_config)
-                except PermissionError as exc:
-                    failed += 1
-                    log_buffer.log(
-                        'FastFlags',
-                        f'Permission denied restoring Sober config {sober_config}: {exc}',
-                    )
-                except OSError as exc:
-                    failed += 1
-                    log_buffer.log(
-                        'FastFlags',
-                        f'Failed restoring Sober config {sober_config}: {exc}',
-                    )
+        # Older versions kept a backup per root, and only the first is the original
+        for _roblox_dir, original in reversed(self._sober_originals()):
+            try:
+                _restore_sober_config(original)
+            except OSError as exc:
+                failed += 1
+                log_buffer.log(
+                    'FastFlags',
+                    f'Failed restoring Sober config {original.live}: {exc}',
+                )
 
         message = 'Restored ClientAppSettings.json'
         if failed:
-            message += f' in {format_count(restored, "Roblox dir")}; skipped {format_count(failed, "Roblox dir")} due to permission errors'
+            message += f' in {format_count(restored, "Roblox dir")}; skipped {format_count(failed, "Roblox dir")} because of errors'
         log_buffer.log('FastFlags', message)

@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import ntpath
+import plistlib
 import sys
 import zipfile
 from pathlib import Path
+from xml.parsers.expat import ExpatError
 
 from fleasion.utils.linux.client_keys import LinuxClientKey
 lazy from fleasion.utils import paths
@@ -118,6 +120,25 @@ def target_path_for_resource_dir(
 def content_prefixed_resource_root(resource_dir: Path) -> Path:
     """Return the base to which legacy ``content/...`` helpers may append."""
     return Path(resource_dir)
+
+
+def client_version_of(resource_dir: Path) -> str | None:
+    """The version of the macOS app a resource folder is in, or None if it is in none.
+
+    Other clients get a new folder for each version, so theirs never changes.
+    """
+    if resource_dir.name != 'Resources' or resource_dir.parent.name != 'Contents':
+        return None
+    try:
+        with (resource_dir.parent / 'Info.plist').open('rb') as file:
+            info: object = plistlib.load(file)
+    except OSError, ValueError, ExpatError:
+        return None
+    match info:
+        case {'CFBundleShortVersionString': str() as version, 'CFBundleVersion': str() as build}:
+            return f'{version} ({build})'
+        case _:
+            return None
 
 
 def target_path_candidates_for_current_platform(target_path: str | Path) -> list[str]:

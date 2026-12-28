@@ -170,6 +170,29 @@ def test_launch_guard_reapplies_changed_managed_resource(
     bridge.stop()
 
 
+def test_files_changed_by_a_running_reapply_do_not_ask_for_another(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    managed_file = tmp_path / 'cursor.png'
+    managed_file.write_bytes(b'fleasion')
+    bridge = _make_bridge(_ManagerStub(tmp_path, managed_file), _qapp())
+    _timer(bridge, '_settings_timer').stop()
+    _timer(bridge, '_topology_timer').stop()
+    bridge.__dict__['_launch_guard_deadline'] = float('inf')
+    bridge.__dict__['_managed_signatures'] = _path_signatures(bridge, [managed_file])
+    bridge.__dict__['_managed_reapply_passes'] = 0
+    monkeypatch.setattr(
+        'fleasion.modifications.macos_bootstrapper_bridge.is_roblox_running', _not_running
+    )
+
+    managed_file.write_bytes(b'being written')
+    with cast('threading.Lock', bridge.__dict__['_managed_reapply_lock']):
+        _reconcile_managed_files(bridge)
+
+    assert cast('int', bridge.__dict__['_managed_reapply_passes']) == 0
+    bridge.stop()
+
+
 def test_resource_guard_reseeds_custom_flags_after_reapply(tmp_path: Path) -> None:
     app = _qapp()
     resources = tmp_path / 'Roblox.app' / 'Contents' / 'Resources'

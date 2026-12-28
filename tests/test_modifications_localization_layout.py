@@ -152,6 +152,7 @@ class _FakeModificationManager(QObject):
         self.fast_flags_enabled: bool = False
         self.fast_flags: dict[str, str] = {}
         self.framerate_cap: int | str = 0
+        self.saved_file_unreadable = False
         self.pending_modifications_queue = _PendingQueue()
 
     def reset_framerate_cap(self) -> None:

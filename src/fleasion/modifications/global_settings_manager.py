@@ -31,8 +31,31 @@ def _framerate_element(root: ET.Element | None) -> ET.Element | None:
     return root.find("./Item[@class='UserGameSettings']/Properties/int[@name='FramerateCap']")
 
 
+def _windows_settings_stash_path(stash_dir: Path, roblox_dir: Path) -> Path:
+    destination = resource_stash_dir(stash_dir, roblox_dir) / GLOBAL_SETTINGS_REL
+    legacy = Path(stash_dir) / roblox_dir.parent.name / GLOBAL_SETTINGS_REL
+
+    # Previous Windows builds shared one stash between all users, which held the
+    # settings of the first user who had any
+    if (
+        destination.exists()
+        or not legacy.is_file()
+        or not (roblox_dir / GLOBAL_SETTINGS_REL).is_file()
+    ):
+        return destination
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with contextlib.suppress(OSError):
+        # The recorded cap goes first, since the stash alone proves no ownership
+        if _written_cap_path(legacy).is_file():
+            _written_cap_path(legacy).replace(_written_cap_path(destination))
+        legacy.replace(destination)
+    return destination
+
+
 def _global_settings_stash_path(stash_dir: Path, roblox_dir: Path) -> Path:
-    """Return a collision-free settings stash, migrating legacy Sober data."""
+    """Return a collision-free settings stash, migrating legacy data."""
+    if sys.platform == 'win32':
+        return _windows_settings_stash_path(stash_dir, roblox_dir)
     if not sys.platform.startswith('linux'):
         return Path(stash_dir) / roblox_dir.parent.name / GLOBAL_SETTINGS_REL
 

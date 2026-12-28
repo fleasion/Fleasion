@@ -254,10 +254,15 @@ class MacBootstrapperBridge(QObject):
                 self._launch_guard_timer.stop()
                 return
 
+        # Files change while Fleasion writes them, which is not a bootstrapper's work.
+        # The running pass finds out itself whether another one is needed
+        if self._managed_reapply_lock.locked():
+            return
+
         current = self._path_signatures(self._manager.managed_resource_paths())
         if current != self._managed_signatures:
             self._managed_reapply_passes = max(self._managed_reapply_passes, 2)
-        if self._managed_reapply_passes > 0 and not self._managed_reapply_lock.locked():
+        if self._managed_reapply_passes > 0:
             self._trigger_managed_reapply()
 
     @run_in_thread
@@ -267,14 +272,20 @@ class MacBootstrapperBridge(QObject):
         try:
             with self._settings_signatures_lock:
                 self._internal_reapply_active = True
+            before = self._path_signatures(self._manager.managed_resource_paths())
             self._manager.reapply_all()
             if callable(self._custom_fflag_seed):
                 _invoke_custom_fflag(
                     self._custom_fflag_seed,
                     failure_message='Failed to re-seed custom FastFlags after bootstrapper rewrite',
                 )
-            self._managed_signatures = self._path_signatures(self._manager.managed_resource_paths())
-            self._managed_reapply_passes = max(self._managed_reapply_passes - 1, 0)
+            after = self._path_signatures(self._manager.managed_resource_paths())
+            self._managed_signatures = after
+
+            # Unchanged files are not rewritten, so only a pass that changed nothing
+            # shows that no bootstrapper write slipped in behind it
+            remaining = max(self._managed_reapply_passes - 1, 0)
+            self._managed_reapply_passes = remaining if before == after else max(remaining, 1)
         finally:
             targets = self._settings_targets()
             with self._settings_signatures_lock:

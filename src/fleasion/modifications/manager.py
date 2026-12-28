@@ -19,16 +19,18 @@ import shutil
 import stat
 import sys
 import threading
+import time
 import uuid
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Protocol, Self, TypedDict, cast
+from typing import TYPE_CHECKING, Any, Final, Protocol, Self, TypedDict, cast
 from urllib.error import URLError
 from urllib.parse import urlparse
 lazy import winreg  # pyright: ignore[reportMissingModuleSource]
 
 from PySide6.QtCore import QObject, Signal
 
+from fleasion.config.json_files import load_json_file, set_unreadable_file_aside, write_json
 from fleasion.utils import (
     CONFIG_DIR,
     LOCAL_APPDATA,
@@ -49,15 +51,21 @@ from fleasion.utils.threading import run_in_thread
 lazy from fleasion.utils.linux import desktop as platform_linux
 lazy from fleasion.utils.macos import desktop as platform_macos
 lazy from fleasion.utils.net.http import http_get
+lazy from fleasion.utils.roblox import auth as roblox_auth
 lazy from libfleasion import mesh, texture
 
 from .fflag_manager import (
+    APPLEBLOX_CLIENT_SETTINGS_REL,
+    CLIENT_SETTINGS_REL,
+    SOBER_CONFIG_BACKUP_REL,
     FastFlagManager,
     client_settings_paths_for_resource_dir,
 )
 from .font_utils import (
     CUSTOM_FONT_REL,
     FAMILIES_REL,
+    GENERATED_FAMILIES_MARKER_REL,
+    GENERATED_FONT_MARKER_REL,
     apply_custom_font,
     restore_font_families,
     validate_font_bytes,
@@ -65,14 +73,16 @@ from .font_utils import (
 from .global_settings_manager import (
     GlobalSettingsManager,
 )
+from .originals import OriginalFile, is_write_refusal, recorded_originals
 from .platform_targets import (
     canonical_target_path,
+    client_version_of,
     content_prefixed_resource_root,
     read_current_platform_original_asset,
     read_current_platform_original_directory,
     target_path_for_resource_dir,
 )
-from .stash_paths import resource_stash_dir
+from .stash_paths import migrate_legacy_windows_stashes, resource_stash_dir
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
@@ -82,6 +92,7 @@ if TYPE_CHECKING:
         ModificationEntry as _ModificationEntry,
         NewModificationEntry as _NewModificationEntry,
     )
+    from fleasion.utils.formats.json_types import JsonValue
 
 
 class _ExceptionBoundary:
@@ -110,6 +121,24 @@ class _ExceptionBoundary:
 # Paths
 
 READ_ONLY_STATE_FILE = CONFIG_DIR / 'read_only_modes.json'
+
+_SAVE_LOCK: Final = threading.Lock()
+"""Held while saving, so an older save can't finish after a newer one."""
+
+_READ_ATTEMPTS: Final = 5
+_READ_RETRY_SECONDS: Final = 0.05
+"""How long to wait before reading the saved modifications again, as a lock can be brief."""
+
+_NOT_MODIFICATIONS: Final = frozenset(
+    {
+        CLIENT_SETTINGS_REL,
+        APPLEBLOX_CLIENT_SETTINGS_REL,
+        SOBER_CONFIG_BACKUP_REL,
+        GENERATED_FONT_MARKER_REL,
+        GENERATED_FAMILIES_MARKER_REL,
+    }
+)
+"""Files kept with an install's originals that aren't the original of a modification."""
 
 
 class _GlobalSettings(TypedDict, total=False):
@@ -460,15 +489,19 @@ class PendingModificationsQueue:
     When Roblox exits, all queued changes are applied at once.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, save_fast_flags: Callable[[_FastFlagSettings], None]) -> None:
+        self._save_fast_flags = save_fast_flags
         self._pending_fast_flags: _FastFlagSettings | None = None
         self._pending_framerate_cap: int | None = None
         self._lock = threading.Lock()
 
     def enqueue_fast_flags(self, settings: _FastFlagSettings) -> None:
-        """Queue a fast-flags update to be applied later."""
+        """Save a fast-flags update now, and queue writing it to Roblox."""
         with self._lock:
             self._pending_fast_flags = settings
+
+        # Fleasion may close before Roblox does
+        self._save_fast_flags(settings)
 
     def enqueue_framerate_cap(self, value: int) -> None:
         """Queue a framerate cap update to be applied later."""
@@ -507,6 +540,15 @@ class ModificationManager(QObject):
     apply_finished = Signal(str)  # entry_id
     restore_finished = Signal()
 
+    saved_file_unreadable = False
+    """Whether the saved modifications couldn't be read when Fleasion started."""
+
+    _saved_data_unread = False
+    """Whether the saved file holds modifications that are still to be read."""
+
+    _restores = 0
+    """How often everything was restored, so a reapply can tell that it came before one."""
+
     def __init__(
         self,
         cache_scraper: _CacheScraperLike | None = None,
@@ -527,6 +569,7 @@ class ModificationManager(QObject):
         MOD_CACHE_DIR.mkdir(parents=True, exist_ok=True)
         self._stash_dir.mkdir(parents=True, exist_ok=True)
         self._migrate_legacy_macos_stash()
+        migrate_legacy_windows_stashes(self._stash_dir, self._roblox_dirs)
 
         # Lock that serialises all file-system writes/restores.  Prevents
         # a background apply thread from writing to dst after the main thread
@@ -538,6 +581,7 @@ class ModificationManager(QObject):
         self._read_only_extra_paths: set[Path] = set()
         self._permission_denied_lock = threading.Lock()
         self._permission_denied_dirs: set[Path] = set()
+        self._sign_in_wait_lock = threading.Lock()
 
         # Load persisted data
         self._data: _ModificationData = self._load_json()
@@ -553,7 +597,7 @@ class ModificationManager(QObject):
         self.global_settings_manager = GlobalSettingsManager(self._stash_dir)
 
         # Queue for pending modifications when Roblox is running
-        self.pending_modifications_queue = PendingModificationsQueue()
+        self.pending_modifications_queue = PendingModificationsQueue(self._keep_fast_flags)
 
     @property
     def roblox_dirs(self) -> list[Path]:
@@ -893,25 +937,78 @@ class ModificationManager(QObject):
             data['global_settings']['framerate_cap'] = legacy_framerate
         return data
 
+    def _read_saved(self) -> _ModificationData | None:
+        """Read the saved modifications, or return None when no file is in the way.
+
+        Raises
+        ------
+        OSError
+            If the file can't be read for now, so saving over it would lose it.
+        """
+        try:
+            data = cast('_ModificationData', load_json_file(MODIFICATIONS_JSON))
+            return self._normalize_loaded_data(data)
+        except FileNotFoundError:
+            return None
+        except (ValueError, TypeError, AttributeError) as exc:
+            self.saved_file_unreadable = True
+            log_buffer.log('Modifications', f'The saved modifications are damaged: {exc}')
+            if not set_unreadable_file_aside(MODIFICATIONS_JSON, 'Modifications'):
+                msg = 'The damaged file could not be set aside'
+                raise OSError(msg) from exc
+            return None
+
     def _load_json(self) -> _ModificationData:
-        if MODIFICATIONS_JSON.exists():
-            try:
-                with MODIFICATIONS_JSON.open('r', encoding='utf-8') as fp:
-                    data = cast('_ModificationData', json.load(fp))
-                return self._normalize_loaded_data(data)
-            except json.JSONDecodeError, OSError:
-                pass
-        return {
+        empty: _ModificationData = {
             'entries': [],
             'fast_flags_enabled': False,
             'fast_flags': {},
             'global_settings': {},
         }
+        for attempt in range(_READ_ATTEMPTS):
+            if attempt:
+                time.sleep(_READ_RETRY_SECONDS)
+            try:
+                return self._read_saved() or empty
+            except OSError as exc:
+                log_buffer.log('Modifications', f'Could not read saved modifications: {exc}')
+
+        self.saved_file_unreadable = True
+        self._saved_data_unread = True
+        return empty
+
+    def _merge_unread_data(self) -> None:
+        """Add what the saved file holds to what changed since it couldn't be read."""
+        saved = self._read_saved()
+        self._saved_data_unread = False
+        if saved is None:
+            return
+
+        changed = {entry.get('target_path') for entry in self.entries}
+        self.entries[:0] = [
+            entry for entry in saved['entries'] if entry.get('target_path') not in changed
+        ]
+        self._data['fast_flags_enabled'] = self.fast_flags_enabled or saved.get(
+            'fast_flags_enabled', False
+        )
+        self._data['fast_flags'] = self.fast_flags or saved.get('fast_flags', {})
+        self._data['global_settings'] = self.global_settings or saved['global_settings']
 
     def _save_json(self) -> None:
-        MODIFICATIONS_JSON.parent.mkdir(parents=True, exist_ok=True)
-        with MODIFICATIONS_JSON.open('w', encoding='utf-8') as fp:
-            json.dump(self._data, fp, indent=2)
+        with _SAVE_LOCK:
+            if self._saved_data_unread:
+                try:
+                    self._merge_unread_data()
+                except OSError as exc:
+                    log_buffer.log(
+                        'Modifications', f'Did not save over unread modifications: {exc}'
+                    )
+                    return
+
+            # Other threads may add keys to an entry while it's being written
+            snapshot = {**self._data, 'entries': [dict(entry) for entry in self.entries]}
+            MODIFICATIONS_JSON.parent.mkdir(parents=True, exist_ok=True)
+            write_json(MODIFICATIONS_JSON, cast('JsonValue', snapshot))
 
     def _migrate_target_paths_for_current_platform(self) -> bool:
         """Migrate resolved Linux paths back to portable logical targets."""
@@ -982,7 +1079,9 @@ class ModificationManager(QObject):
         self.entries.append(stored_entry)
         self._save_json()
 
-        run_in_thread(self._process_and_apply_entry)(stored_entry)
+        run_in_thread(self._process_and_apply_entry)(
+            stored_entry, stored_entry.get('_apply_gen', 0)
+        )
         return entry_id
 
     def remove_entry(self, entry_id: str) -> bool:
@@ -990,6 +1089,8 @@ class ModificationManager(QObject):
         entry = self._find_entry(entry_id)
         if entry is None:
             return True
+        # Invalidate any in-flight apply before restoring the original file.
+        entry['_apply_gen'] = entry.get('_apply_gen', 0) + 1
         if not self._try_restore_entry(entry):
             return False
         self._data['entries'] = [e for e in self.entries if e.get('id') != entry_id]
@@ -1005,7 +1106,8 @@ class ModificationManager(QObject):
             return True
         # Invalidate any in-flight apply so its background thread discards
         # its result instead of overwriting the freshly-written new file.
-        entry['_apply_gen'] = entry.get('_apply_gen', 0) + 1
+        apply_gen = entry.get('_apply_gen', 0) + 1
+        entry['_apply_gen'] = apply_gen
         # Only restore if there is an active source to undo.  When
         # source_type is None the entry was previously cleared and the
         # original Roblox file is already sitting at dst — calling
@@ -1017,7 +1119,7 @@ class ModificationManager(QObject):
         entry['status'] = 'pending'
         entry['error_message'] = None
         self._save_json()
-        run_in_thread(self._process_and_apply_entry)(entry)
+        run_in_thread(self._process_and_apply_entry)(entry, apply_gen)
         return True
 
     def clear_entry(self, entry_id: str) -> bool:
@@ -1093,6 +1195,12 @@ class ModificationManager(QObject):
 
     # Processing & applying
 
+    def _apply_cancelled(self, entry: _ModificationEntry, apply_gen: int) -> bool:
+        """Whether the entry was changed, removed or restored since this apply began."""
+        return entry.get('_apply_gen', 0) != apply_gen or all(
+            tracked is not entry for tracked in self.entries
+        )
+
     def _apply_entry_unchecked(self, entry: _ModificationEntry, apply_gen: int) -> None:
         data = self._resolve_source(entry)
         if data is None:
@@ -1104,23 +1212,12 @@ class ModificationManager(QObject):
             if not validate_font_bytes(data):
                 msg = 'Not a valid font file (invalid header)'
                 raise ValueError(msg)
-            with self._fs_lock:
-                self._unlock_managed_files_locked()
-                try:
-                    apply_custom_font(
-                        data,
-                        _font_helper_dirs(self._roblox_dirs),
-                        self._stash_dir,
-                        family_manifest_loader=lambda resource_dir: (
-                            read_current_platform_original_directory(
-                                FAMILIES_REL,
-                                resource_dir=resource_dir,
-                            )
-                        ),
-                    )
-                finally:
-                    self._protect_managed_files_locked()
-            if entry.get('_apply_gen', 0) != apply_gen:
+            self._write_to_installs(
+                _font_helper_dirs(self._roblox_dirs),
+                partial(self._apply_font_for_dir, data),
+                partial(self._apply_cancelled, entry, apply_gen),
+            )
+            if self._apply_cancelled(entry, apply_gen):
                 return
             entry['status'] = 'applied'
             entry['error_message'] = None
@@ -1131,8 +1228,8 @@ class ModificationManager(QObject):
         if target.lower().endswith('.mesh') and self._looks_like_obj(data):
             data = mesh.obj_to_mesh(data)
         data = self._coerce_replacement_for_target(target, data)
-        self._stash_and_write(target, data)
-        if entry.get('_apply_gen', 0) != apply_gen:
+        self._stash_and_write(target, data, partial(self._apply_cancelled, entry, apply_gen))
+        if self._apply_cancelled(entry, apply_gen):
             return
 
         entry['status'] = 'applied'
@@ -1147,7 +1244,7 @@ class ModificationManager(QObject):
         exc: Exception,
     ) -> None:
         entry_id = entry['id']
-        if entry.get('_apply_gen', 0) == apply_gen:
+        if not self._apply_cancelled(entry, apply_gen):
             entry['status'] = 'error'
             entry['error_message'] = str(exc)
             self._save_json()
@@ -1157,10 +1254,13 @@ class ModificationManager(QObject):
             f'Error applying {entry.get("display_name", "?")}: {exc}',
         )
 
-    def _process_and_apply_entry(self, entry: _ModificationEntry) -> None:
-        """Resolve source, convert if needed, stash & write."""
+    def _process_and_apply_entry(self, entry: _ModificationEntry, apply_gen: int) -> None:
+        """Resolve source, convert if needed, stash & write.
+
+        ``apply_gen`` is the entry's generation when this apply was requested,
+        because it can be cancelled before its thread starts.
+        """
         entry_id = entry['id']
-        apply_gen = entry.get('_apply_gen', 0)
         self.apply_started.emit(entry_id)
 
         with _ExceptionBoundary(partial(self._mark_apply_failed, entry, apply_gen)):
@@ -1234,14 +1334,17 @@ class ModificationManager(QObject):
             msg = 'No cache scraper available. Asset ID download requires the proxy to be running.'
             raise RuntimeError(msg)
 
+        # One missing login must not hold up every other modification
         extra_hdrs: dict[str, str] = {}
-        cookie = self._cache_scraper.get_roblosecurity(wait=True)
+        cookie = roblox_auth.get_roblosecurity(include_keychain_browsers=True)
         if cookie:
             extra_hdrs['Cookie'] = f'.ROBLOSECURITY={cookie};'
         data, status = self._cache_scraper.fetch_asset_with_place_id_retry(
             str(asset_id), extra_headers=extra_hdrs or None
         )
         if data is None:
+            if not cookie and sys.platform == 'darwin':
+                self._reapply_assets_after_sign_in(self._cache_scraper)
             if status == 403:
                 msg = 'Asset not found or private. Add .ROBLOSECURITY cookie.'
                 raise PermissionError(msg)
@@ -1250,6 +1353,26 @@ class ModificationManager(QObject):
 
         cache_file.write_bytes(data)
         return data
+
+    @run_in_thread
+    def _reapply_assets_after_sign_in(self, cache_scraper: _CacheScraperLike) -> None:
+        """Wait for a login, then retry the assets that failed without one."""
+        if not self._sign_in_wait_lock.acquire(blocking=False):
+            return
+        try:
+            signed_in = cache_scraper.get_roblosecurity(wait=True) is not None
+        finally:
+            self._sign_in_wait_lock.release()
+        if not signed_in:
+            return
+
+        failed = [
+            (entry, entry.get('_apply_gen', 0))
+            for entry in self.entries
+            if entry.get('source_type') == 'asset_id' and entry.get('status') == 'error'
+        ]
+        for entry, apply_gen in failed:
+            self._process_and_apply_entry(entry, apply_gen)
 
     @staticmethod
     def _looks_like_obj(data: bytes) -> bool:
@@ -1298,54 +1421,91 @@ class ModificationManager(QObject):
 
     # Stash & write / restore
 
-    # Sentinel suffix written alongside the stash directory when the
-    # target file did NOT exist before a mod was applied.  _restore_entry
-    # uses it to distinguish "new file → delete" from "original existed
-    # but stash is gone → leave dst alone".
-    _NEW_FILE_MARKER_SUFFIX = '.fleasion_new'
+    def _original_for_dir(self, target_path: str, roblox_dir: Path) -> OriginalFile:
+        relative = target_path_for_roblox_dir(target_path, roblox_dir)
+        backup = resource_stash_dir(self._stash_dir, roblox_dir) / relative
+        return OriginalFile.with_backup(
+            roblox_dir / relative, backup, client_version_of(roblox_dir)
+        )
 
-    def _stash_and_write_for_dir(
+    def _write_to_installs(
+        self,
+        roblox_dirs: list[Path],
+        write: Callable[[Path], None],
+        cancelled: Callable[[], bool] | None,
+    ) -> None:
+        """Run one write per install, unless it was cancelled while preparing it."""
+        with self._fs_lock:
+            # Undoing a modification takes the same lock, so it can't start in between
+            if cancelled is not None and cancelled():
+                return
+            self._unlock_managed_files_locked()
+            try:
+                refused_dirs: list[Path] = []
+                failures: list[OSError] = []
+                for roblox_dir in roblox_dirs:
+                    try:
+                        write(roblox_dir)
+                    except OSError as exc:
+                        if is_write_refusal(exc):
+                            self._record_permission_denied_dir(roblox_dir)
+                            refused_dirs.append(roblox_dir)
+                        else:
+                            failures.append(exc)
+
+                # One install that can't be changed must not keep the others from it
+                if refused_dirs:
+                    failed_paths = ', '.join(str(path) for path in refused_dirs)
+                    msg = f'Permission denied in Roblox installation(s): {failed_paths}'
+                    raise PermissionError(msg)
+                if failures:
+                    raise failures[0]
+            finally:
+                self._protect_managed_files_locked()
+
+    def _stash_and_write(
         self,
         target_path_rel: str,
         new_bytes: bytes,
-        roblox_dir: Path,
+        cancelled: Callable[[], bool] | None = None,
     ) -> None:
-        target_path = target_path_for_roblox_dir(target_path_rel, roblox_dir)
-        dst = roblox_dir / target_path
-        stash = resource_stash_dir(self._stash_dir, roblox_dir) / target_path
-        marker = stash.with_name(stash.name + self._NEW_FILE_MARKER_SUFFIX)
-
-        if dst.exists() and not stash.exists():
-            stash.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(dst, stash)
-            if marker.exists():
-                marker.unlink(missing_ok=True)
-        elif not dst.exists() and not stash.exists() and not marker.exists():
-            stash.parent.mkdir(parents=True, exist_ok=True)
-            marker.touch()
-
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        _clear_read_only(dst)
-        dst.write_bytes(new_bytes)
-
-    def _stash_and_write(self, target_path_rel: str, new_bytes: bytes) -> None:
         """Stash the original file and write the mod in every Roblox dir."""
-        with self._fs_lock:
-            self._unlock_managed_files_locked()
+        self._write_to_installs(
+            self._roblox_dirs,
+            lambda roblox_dir: self._original_for_dir(target_path_rel, roblox_dir).write(new_bytes),
+            cancelled,
+        )
+
+    def _apply_font_for_dir(self, font_data: bytes, roblox_dir: Path) -> None:
+        apply_custom_font(
+            font_data,
+            [roblox_dir],
+            self._stash_dir,
+            family_manifest_loader=lambda resource_dir: read_current_platform_original_directory(
+                FAMILIES_REL,
+                resource_dir=resource_dir,
+            ),
+        )
+
+    def _restore_target_locked(self, target: str) -> bool:
+        """Restore one target in every install, and report whether any had a record."""
+        restored = False
+        failures: list[OSError] = []
+        for roblox_dir in self._roblox_dirs:
             try:
-                failures: list[tuple[Path, PermissionError]] = []
-                for roblox_dir in self._roblox_dirs:
-                    try:
-                        self._stash_and_write_for_dir(target_path_rel, new_bytes, roblox_dir)
-                    except PermissionError as exc:
-                        self._record_permission_denied_dir(roblox_dir)
-                        failures.append((roblox_dir, exc))
-                if failures:
-                    failed_paths = ', '.join(str(path) for path, _exc in failures)
-                    msg = f'Permission denied in Roblox installation(s): {failed_paths}'
-                    raise PermissionError(msg)
-            finally:
-                self._protect_managed_files_locked()
+                restored = self._original_for_dir(target, roblox_dir).restore() or restored
+            except ValueError as exc:
+                log_buffer.log(
+                    'Modifications',
+                    f'Skipping restore for invalid target path {target!r}: {exc}',
+                )
+            except OSError as exc:
+                failures.append(exc)
+
+        # One protected install must not leave the others modified
+        if failures:
+            raise failures[0]
+        return restored
 
     def _restore_entry(self, entry: _ModificationEntry) -> None:
         """Undo a single entry: restore the stash or delete the mod file."""
@@ -1353,42 +1513,19 @@ class ModificationManager(QObject):
 
         # Font special-case
         if target.lower().endswith(('customfont.ttf',)) or entry.get('_is_font'):
+            failures: list[OSError] = []
             with self._fs_lock:
-                restore_font_families(
-                    _font_helper_dirs(self._roblox_dirs),
-                    self._stash_dir,
-                )
+                for roblox_dir in _font_helper_dirs(self._roblox_dirs):
+                    try:
+                        restore_font_families([roblox_dir], self._stash_dir)
+                    except OSError as exc:
+                        failures.append(exc)
+            if failures:
+                raise failures[0]
             return
 
         with self._fs_lock:
-            for roblox_dir in self._roblox_dirs:
-                try:
-                    target_path = target_path_for_roblox_dir(target, roblox_dir)
-                except ValueError as exc:
-                    log_buffer.log(
-                        'Modifications',
-                        f'Skipping restore for invalid target path {target!r}: {exc}',
-                    )
-                    continue
-                dst = roblox_dir / target_path
-                stash = resource_stash_dir(self._stash_dir, roblox_dir) / target_path
-                marker = stash.with_name(stash.name + self._NEW_FILE_MARKER_SUFFIX)
-                if stash.exists():
-                    dst.parent.mkdir(parents=True, exist_ok=True)
-                    _clear_read_only(dst)
-                    shutil.copy2(stash, dst)
-                    _clear_read_only(stash)
-                    stash.unlink()
-                elif marker.exists():
-                    # Was a brand-new file (no original existed) — delete it
-                    # and clean up the marker.
-                    marker.unlink(missing_ok=True)
-                    if dst.exists():
-                        _clear_read_only(dst)
-                        dst.unlink()
-                # else: no stash and no marker means the entry was previously
-                # cleared (clear_entry already restored dst) or an error
-                # occurred before the write — leave dst untouched.
+            self._restore_target_locked(target)
 
     def restore_orphaned_stash(self, target_path: str) -> bool:
         """Restore an orphaned stash file that has no tracked JSON entry.
@@ -1398,86 +1535,97 @@ class ModificationManager(QObject):
         but has no active modification entry to clear.
         """
         with self._fs_lock:
-            restored = False
-            for roblox_dir in self._roblox_dirs:
-                try:
-                    target_rel = target_path_for_roblox_dir(target_path, roblox_dir)
-                except ValueError as exc:
-                    log_buffer.log(
-                        'Modifications',
-                        f'Cannot restore orphaned stash for invalid target path '
-                        f'{target_path!r}: {exc}',
-                    )
-                    continue
-                dst = roblox_dir / target_rel
-                stash = resource_stash_dir(self._stash_dir, roblox_dir) / target_rel
-                marker = stash.with_name(stash.name + self._NEW_FILE_MARKER_SUFFIX)
-                if stash.exists():
-                    dst.parent.mkdir(parents=True, exist_ok=True)
-                    _clear_read_only(dst)
-                    shutil.copy2(stash, dst)
-                    _clear_read_only(stash)
-                    stash.unlink()
-                    restored = True
-                elif marker.exists():
-                    marker.unlink(missing_ok=True)
-                    if dst.exists():
-                        _clear_read_only(dst)
-                        dst.unlink()
-                    restored = True
-            return restored
+            return self._restore_target_locked(target_path)
 
     # Bulk operations
 
     def restore_all(self) -> None:
         """Restore every applied modification and fast-flags."""
         self.clear_managed_file_read_only()
+        with self._fs_lock:
+            self._restores += 1
 
         try:
             for entry in self.entries:
-                if entry.get('status') == 'applied':
-                    self._run_best_effort(
-                        partial(self._restore_entry, entry),
-                        category='Modifications',
-                        failure_prefix=f'Restore failed for {entry.get("display_name", "?")}',
-                    )
+                # An apply still running would undo the restore
+                entry['_apply_gen'] = entry.get('_apply_gen', 0) + 1
 
-            if self._data.get('fast_flags_enabled'):
+                # Whatever its status, the entry may have changed some installs
                 self._run_best_effort(
-                    self.fflag_manager.restore,
-                    category='FastFlags',
-                    failure_prefix='Restore failed',
+                    partial(self._restore_entry, entry),
+                    category='Modifications',
+                    failure_prefix=f'Restore failed for {entry.get("display_name", "?")}',
                 )
 
-            self._run_best_effort(
-                self.global_settings_manager.restore,
-                category='GlobalSettings',
-                failure_prefix='Restore failed',
-            )
+            for roblox_dir in self._roblox_dirs:
+                self._run_best_effort(
+                    partial(self._restore_leftovers, roblox_dir),
+                    category='Modifications',
+                    failure_prefix=f'Restoring leftovers failed in {roblox_dir}',
+                )
+
+            # Turning FastFlags off can have failed, which leaves them in Roblox
+            with self._fs_lock:
+                self._restore_fast_flags_locked()
         finally:
             self.clear_managed_file_read_only()
 
         self.restore_finished.emit()
         log_buffer.log('Modifications', 'All modifications restored')
 
+    def _restore_leftovers(self, roblox_dir: Path) -> None:
+        """Restore what an install's originals show as modified without an entry for it.
+
+        A crash leaves modifications behind, and the saved entries can be lost.
+        """
+        stash = resource_stash_dir(self._stash_dir, roblox_dir)
+        failures: list[OSError] = []
+        with self._fs_lock:
+            try:
+                restore_font_families([roblox_dir], self._stash_dir)
+            except OSError as exc:
+                failures.append(exc)
+
+            for original in recorded_originals(stash, roblox_dir, client_version_of(roblox_dir)):
+                if original.backup.relative_to(stash) in _NOT_MODIFICATIONS:
+                    continue
+                try:
+                    original.restore()
+                except OSError as exc:
+                    failures.append(exc)
+        if failures:
+            raise failures[0]
+
+    def _restore_fast_flags_locked(self) -> None:
+        """Undo flags and framerate cap, which no write may get in between of."""
+        self._run_best_effort(
+            self.fflag_manager.restore, category='FastFlags', failure_prefix='Restore failed'
+        )
+        self._run_best_effort(
+            self.global_settings_manager.restore,
+            category='GlobalSettings',
+            failure_prefix='Restore failed',
+        )
+
     def reapply_all(self) -> None:
         """Re-apply all entries (crash recovery on startup)."""
-        for entry in self.entries:
-            if entry.get('source_type') and entry.get('source_value'):
-                self._process_and_apply_entry(entry)
+        restores = self._restores
 
-        if self._data.get('fast_flags_enabled') and self._data.get('fast_flags'):
-            with self._fs_lock:
-                self._unlock_managed_files_locked()
-                try:
-                    failed_dirs = self.fflag_manager.write(self._data['fast_flags'])
-                    for roblox_dir in failed_dirs:
-                        self._record_permission_denied_dir(roblox_dir)
-                finally:
-                    self._protect_managed_files_locked()
+        # Entries reset while this runs must not come back
+        pending = [
+            (entry, entry.get('_apply_gen', 0))
+            for entry in self.entries
+            if entry.get('source_type') and entry.get('source_value')
+        ]
+        for entry, apply_gen in pending:
+            self._process_and_apply_entry(entry, apply_gen)
 
-        if self._data.get('fast_flags_enabled'):
-            self.sync_saved_global_settings()
+        with self._fs_lock:
+            # Flags restored while this ran must not come back either
+            if self.fast_flags_enabled and self._restores == restores:
+                if self.fast_flags:
+                    self._write_fast_flags_locked(self.fast_flags)
+                self.sync_saved_global_settings()
 
         log_buffer.log('Modifications', 'Re-applied all modifications (crash recovery)')
 
@@ -1491,15 +1639,13 @@ class ModificationManager(QObject):
     def fast_flags_enabled(self, value: bool) -> None:
         self._data['fast_flags_enabled'] = value
         if not value:
+            self.pending_modifications_queue.clear()
             with self._fs_lock:
                 self._unlock_managed_files_locked()
                 try:
-                    with contextlib.suppress(Exception):
-                        self.fflag_manager.restore()
+                    self._restore_fast_flags_locked()
                 finally:
                     self._protect_managed_files_locked()
-            with contextlib.suppress(Exception):
-                self.global_settings_manager.restore()
         self._save_json()
 
     @property
@@ -1508,6 +1654,10 @@ class ModificationManager(QObject):
 
     @fast_flags.setter
     def fast_flags(self, settings: _FastFlagSettings) -> None:
+        self._keep_fast_flags(settings)
+
+    def _keep_fast_flags(self, settings: _FastFlagSettings) -> None:
+        """Save the chosen fast-flags without writing them to Roblox."""
         self._data['fast_flags'] = cast(
             '_FastFlagSettings',
             {k: v for k, v in settings.items() if k != 'framerate_cap'},
@@ -1582,22 +1732,23 @@ class ModificationManager(QObject):
         self.global_settings_manager.reset_framerate_cap()
 
     def write_fast_flags(self, settings: _FastFlagSettings) -> None:
-        """Update and write fast-flags to disk."""
-        self._data['fast_flags'] = cast(
-            '_FastFlagSettings',
-            {k: v for k, v in settings.items() if k != 'framerate_cap'},
-        )
-        self._data['fast_flags_enabled'] = True
-        self._save_json()
+        """Save fast-flags, and write them to disk while they are enabled.
+
+        A delayed or queued write can arrive after the user turned them off.
+        """
+        self._keep_fast_flags(settings)
         with self._fs_lock:
-            self._unlock_managed_files_locked()
-            try:
-                failed_dirs = self.fflag_manager.write(settings)
-                for roblox_dir in failed_dirs:
-                    self._record_permission_denied_dir(roblox_dir)
-            finally:
-                self._protect_managed_files_locked()
-        self.sync_saved_global_settings()
+            if self.fast_flags_enabled:
+                self._write_fast_flags_locked(settings)
+                self.sync_saved_global_settings()
+
+    def _write_fast_flags_locked(self, settings: _FastFlagSettings) -> None:
+        self._unlock_managed_files_locked()
+        try:
+            for roblox_dir in self.fflag_manager.write(settings):
+                self._record_permission_denied_dir(roblox_dir)
+        finally:
+            self._protect_managed_files_locked()
 
     def reassert_macos_bootstrapper_fast_flags(self) -> int:
         """Restore Fleasion's flags after a bootstrapper rewrites launch settings."""
@@ -1612,7 +1763,9 @@ class ModificationManager(QObject):
     def refresh_roblox_dirs(self, *, reapply_if_changed: bool = False) -> bool:
         """Re-discover Roblox directories (e.g. after an update)."""
         previous = {str(path.resolve()).lower() for path in self._roblox_dirs}
-        self._roblox_dirs = _find_roblox_dirs()
+        roblox_dirs = _find_roblox_dirs()
+        migrate_legacy_windows_stashes(self._stash_dir, roblox_dirs)
+        self._roblox_dirs = roblox_dirs
         self.fflag_manager.update_roblox_dirs(self._roblox_dirs)
         settings_changed = self.global_settings_manager.refresh_roblox_dirs()
         current = {str(path.resolve()).lower() for path in self._roblox_dirs}

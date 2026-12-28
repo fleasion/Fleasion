@@ -38,6 +38,7 @@ from PySide6.QtGui import (
     QFont,
     QFontMetrics,
     QHelpEvent,
+    QHideEvent,
     QIcon,
     QKeyEvent,
     QKeySequence,
@@ -122,11 +123,18 @@ from fleasion.modifications.manager import (
     target_path_for_roblox_dir,
 )
 from fleasion.modifications.platform_targets import (
+    canonical_target_path,
     read_current_platform_original_asset,
     target_path_for_current_platform,
 )
 from fleasion.modifications.stash_paths import resource_stash_dir
-from fleasion.utils import APP_CACHE_DIR, MOD_ORIGINALS_DIR, log_buffer, open_folder
+from fleasion.utils import (
+    APP_CACHE_DIR,
+    MOD_ORIGINALS_DIR,
+    MODIFICATIONS_JSON,
+    log_buffer,
+    open_folder,
+)
 from fleasion.utils.formats.json_types import as_json_object
 from fleasion.utils.net.http import http_get
 from fleasion.utils.paths import FFLAG_CATALOG_CACHE_FILENAME
@@ -172,12 +180,18 @@ lazy from libfleasion import mesh, texture
 
 from .collapsible_section import CollapsibleSection
 from .compact_combo import CompactCellComboBox
-from .fflag_virtual_model import VirtualFastFlagModel
+from .fflag_virtual_model import (
+    BOOLEAN_FLAG_PREFIXES,
+    VirtualFastFlagModel,
+    normalized_flag_value,
+    renamed_flag_value,
+)
 from .file_drop import FileDropLineEdit, local_file_path_example
 from .theme import ThemeManager
+from .unreadable_files import UnreadableFileNotice
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator, Mapping, Sequence
+    from collections.abc import Callable, Collection, Generator, Mapping, Sequence
     from typing import ClassVar, TypeIs
 
     from fleasion.app.roblox_monitor import RobloxExitMonitor
@@ -196,6 +210,7 @@ if TYPE_CHECKING:
     from fleasion.modifications.manager import ModificationManager
     from fleasion.modifications.types import (
         FastFlagSettings as _FastFlagSettings,
+        ModificationEntry as _ModificationEntry,
         NewModificationEntry as _NewModificationEntry,
     )
     from fleasion.proxy.master import ProxyMaster
@@ -351,57 +366,46 @@ SOUNDS = [
     (
         'modifications.builtin.sound.footsteps_plastic',
         target_path_for_current_platform(r'content\sounds\action_footsteps_plastic.mp3'),
-        'bundled:empty.mp3',
     ),
     (
         'modifications.builtin.sound.falling',
         target_path_for_current_platform(r'content\sounds\action_falling.ogg'),
-        'bundled:empty.ogg',
     ),
     (
         'modifications.builtin.sound.get_up',
         target_path_for_current_platform(r'content\sounds\action_get_up.mp3'),
-        'bundled:empty.mp3',
     ),
     (
         'modifications.builtin.sound.jump',
         target_path_for_current_platform(r'content\sounds\action_jump.mp3'),
-        'bundled:empty.mp3',
     ),
     (
         'modifications.builtin.sound.jump_land',
         target_path_for_current_platform(r'content\sounds\action_jump_land.mp3'),
-        'bundled:empty.mp3',
     ),
     (
         'modifications.builtin.sound.swim',
         target_path_for_current_platform(r'content\sounds\action_swim.mp3'),
-        'bundled:empty.mp3',
     ),
     (
         'modifications.builtin.sound.explosion',
         target_path_for_current_platform(r'content\sounds\impact_explosion_03.mp3'),
-        'bundled:empty.mp3',
     ),
     (
         'modifications.builtin.sound.water_impact',
         target_path_for_current_platform(r'content\sounds\impact_water.mp3'),
-        'bundled:empty.mp3',
     ),
     (
         'modifications.builtin.sound.oof',
         target_path_for_current_platform(r'content\sounds\oof.ogg'),
-        'bundled:empty.ogg',
     ),
     (
         'modifications.builtin.sound.ouch',
         target_path_for_current_platform(r'content\sounds\ouch.ogg'),
-        'bundled:empty.ogg',
     ),
     (
         'modifications.builtin.sound.volume_slider',
         target_path_for_current_platform(r'content\sounds\volume_slider.ogg'),
-        'bundled:empty.ogg',
     ),
 ]
 
@@ -555,6 +559,27 @@ def _file_filter_text(identifier: str) -> str:
         'modifications.filter.font_files': tr('modifications.filter.font_files'),
     }
     return filters[identifier]
+
+
+def _target_key(target_path: str) -> str:
+    """One spelling per Roblox file, because users type targets differently than the built-in rows."""
+    try:
+        target = normalise_target_path(target_path)
+    except ValueError:
+        return target_path
+    return canonical_target_path(target).replace('\\', '/').casefold()
+
+
+def _head_variant_name(file_name: str) -> str:
+    return tr('modifications.head_variant', variant=file_name[4:-5].upper())
+
+
+def _uses_boolean_editor(name: str, value: str) -> bool:
+    """Whether a selector with only True and False can hold a flag's value."""
+    return name.startswith(BOOLEAN_FLAG_PREFIXES) and normalized_flag_value(name, value) in {
+        'True',
+        'False',
+    }
 
 
 def _ensure_text_width(widget: QWidget, minimum_width: int = 0) -> None:
@@ -719,8 +744,6 @@ def _style_fastflag_text_editor(editor: QLineEdit) -> None:
 class FastFlagValueDelegate(QStyledItemDelegate):
     """Create boolean selectors only while their cell is being edited."""
 
-    _BOOLEAN_FLAG_PREFIXES = ('FFlag', 'DFFlag')
-
     @override
     def createEditor(
         self,
@@ -734,7 +757,7 @@ class FastFlagValueDelegate(QStyledItemDelegate):
             or name_index.data(Qt.ItemDataRole.DisplayRole)
             or ''
         ).strip()
-        if name.startswith(self._BOOLEAN_FLAG_PREFIXES):
+        if _uses_boolean_editor(name, str(index.data(Qt.ItemDataRole.UserRole) or '')):
             editor = CompactCellComboBox(parent)
             editor.addItem(tr('ui.gui.modifications_tab.true'), 'True')
             editor.addItem(tr('ui.gui.modifications_tab.false'), 'False')
@@ -825,7 +848,6 @@ class ModRowWidget(QWidget):
         *,
         file_filter: str = 'modifications.filter.all_files',
         deletable: bool = False,
-        mute_bundled: str | None = None,
         is_font: bool = False,
         parent: QWidget | None = None,
     ) -> None:
@@ -835,7 +857,6 @@ class ModRowWidget(QWidget):
         self._target_path = target_path
         self._file_filter = file_filter
         self._deletable = deletable
-        self._mute_bundled = mute_bundled
         self._is_font = is_font
         self._entry_id: str | None = None
 
@@ -932,20 +953,31 @@ class ModRowWidget(QWidget):
 
     def _sync_from_manager(self) -> None:
         """Find our entry in the manager (by target_path) and update UI."""
-        for entry in self._manager.entries:
-            if entry.get('target_path') == self._target_path:
-                self._entry_id = entry['id']
-                status = entry.get('status', 'not_set')
-                self._update_status(status, entry.get('error_message', ''))
-                # Populate textbox with the persisted source value.
-                self._set_source_text_silent(self._get_source_display_text())
-                # Even when the JSON says not_set, check for an orphaned stash:
-                # the file may be modified on disk without a tracked entry.
-                if status == 'not_set':
-                    self._check_for_orphaned_stash()
-                return
-        # No entry in JSON at all — still check for an orphaned stash.
-        self._check_for_orphaned_stash()
+        entry = self._saved_entry()
+        if entry is None:
+            # No entry in JSON at all — still check for an orphaned stash.
+            self._check_for_orphaned_stash()
+            return
+
+        self._entry_id = entry['id']
+        status = entry.get('status', 'not_set')
+        self._update_status(status, entry.get('error_message', ''))
+        # Populate textbox with the persisted source value.
+        self._set_source_text_silent(self._source_display_text(entry))
+        # Even when the JSON says not_set, check for an orphaned stash:
+        # the file may be modified on disk without a tracked entry.
+        if status == 'not_set':
+            self._check_for_orphaned_stash()
+
+    def _saved_entry(self) -> _ModificationEntry | None:
+        """The entry of this row's file, preferring one whose target is spelled the same."""
+        same_file = [
+            entry
+            for entry in self._manager.entries
+            if _target_key(entry.get('target_path', '')) == _target_key(self._target_path)
+        ]
+        exact = (entry for entry in same_file if entry.get('target_path') == self._target_path)
+        return next(exact, same_file[0] if same_file else None)
 
     def _check_for_orphaned_stash(self) -> None:
         """Show a warning if a stash file exists but Fleasion has no active record."""
@@ -1007,19 +1039,16 @@ class ModRowWidget(QWidget):
         if self._is_font:
             entry_data['_is_font'] = True
 
+        # Show 'Applying...' only if the apply takes longer than 500 ms. A failed
+        # restore of the old file is reported during the call, which stops this
+        self._pending_timer.start()
+
         if self._entry_id:
             self._manager.update_entry(
                 self._entry_id, source_type=source_type, source_value=source_value
             )
         else:
             self._entry_id = self._manager.add_entry(entry_data)
-
-        # Show 'Applying...' only if the apply takes longer than 500 ms
-        self._pending_timer.start()
-
-    def _on_edit(self) -> None:
-        # Kept as a no-op stub — inline textbox replaced the Edit dialog
-        pass
 
     def _on_reset(self) -> None:
         self._debounce.stop()
@@ -1030,8 +1059,14 @@ class ModRowWidget(QWidget):
             # so _apply_source correctly calls add_entry next time.
             self._entry_id = None
         # Orphaned stash with no JSON entry at all — restore directly
-        elif not self._manager.restore_orphaned_stash(self._target_path):
-            return
+        else:
+            try:
+                restored = self._manager.restore_orphaned_stash(self._target_path)
+            except OSError as exc:
+                self._update_status('error', str(exc))
+                return
+            if not restored:
+                return
         self._set_source_text_silent('')
         self._update_status('not_set')
 
@@ -1058,33 +1093,38 @@ class ModRowWidget(QWidget):
     def target_path(self) -> str:
         return self._target_path
 
+    @property
+    def display_name(self) -> str:
+        return self._display_name
+
+    @property
+    def entry_id(self) -> str | None:
+        return self._entry_id
+
     def apply_raw_source(self, raw_source: str) -> None:
         self._set_source_text_silent(raw_source)
         self._apply_from_text()
 
     def apply_source_external(self, source_type: str, source_value: str) -> None:
         """Called externally (e.g. by 'Apply to All Sky Faces')."""
-        self._apply_source(source_type, source_value)
         display = source_value if source_type in {'local_file', 'asset_id', 'bundled'} else ''
         self._set_source_text_silent(display)
 
+        # Last, because setting the text clears any error
+        self._apply_source(source_type, source_value)
+
     # Inline source editing
 
-    def _get_source_display_text(self) -> str:
-        """Return the textbox display string for the current entry's source."""
-        for entry in self._manager.entries:
-            if entry.get('target_path') == self._target_path:
-                src_type = entry.get('source_type')
-                src_val = entry.get('source_value') or ''
-                if src_type == 'bundled':
-                    # Reverse-map any remove-class bundled value back to the active language.
-                    if src_val == self._resolve_bundled_empty() or src_val == 'bundled:zero':
-                        return tr('replacer.action.remove').casefold()
-                    return src_val
-                if src_type in {'local_file', 'asset_id', 'cdn_url'}:
-                    return src_val
-                return ''
-        return ''
+    def _source_display_text(self, entry: _ModificationEntry) -> str:
+        """Return the textbox display string for an entry's source."""
+        src_type = entry.get('source_type')
+        src_val = entry.get('source_value') or ''
+        if src_type == 'bundled':
+            # Reverse-map any remove-class bundled value back to the active language.
+            if src_val == self._resolve_bundled_empty() or src_val == 'bundled:zero':
+                return tr('replacer.action.remove').casefold()
+            return src_val
+        return src_val if src_type in {'local_file', 'asset_id', 'cdn_url'} else ''
 
     def _set_source_text_silent(self, text: str) -> None:
         """Set textbox text without triggering the apply debounce."""
@@ -1172,8 +1212,8 @@ class ModRowWidget(QWidget):
     def _on_editing_finished(self) -> None:
         """Apply immediately on Return / focus-loss.
 
-        Skip when focus moved to Browse or Mute — those buttons call
-        _apply_from_text themselves after setting the text.
+        Skip when focus moved to Browse, which calls _apply_from_text itself
+        after setting the text.
         """
         if self._browse_btn.hasFocus():
             return
@@ -1195,13 +1235,6 @@ class ModRowWidget(QWidget):
         if path:
             self._set_source_text_silent(path)
             self._apply_from_text()
-
-    def _on_mute(self) -> None:
-        """Apply the bundled silent file for this sound row."""
-        if not self._mute_bundled:
-            return
-        self._set_source_text_silent(self._mute_bundled)
-        self._apply_source('bundled', self._mute_bundled)
 
 
 # ModPreviewDialog
@@ -1316,7 +1349,14 @@ class ModPreviewDialog(QDialog):
         layout = QVBoxLayout()
         layout.setContentsMargins(4, 4, 4, 4)
 
-        data = self._load_data(mode)
+        try:
+            data = self._load_data(mode)
+        except OSError as exc:
+            layout.addWidget(
+                QLabel(tr('ui.gui.prejsons_dialog.could_not_read_file_value', value0=exc))
+            )
+            container.setLayout(layout)
+            return container
         if data is None:
             lower_check = self._target_path.lower()
             if mode == 'original' and lower_check.endswith(('.ttf', '.otf', '.ttc')):
@@ -1446,7 +1486,8 @@ class ModPreviewDialog(QDialog):
             result = read_current_platform_original_asset(self._target_path, roblox_dir)
             if result is None:
                 mod_active = any(
-                    entry.get('target_path') == self._target_path for entry in self._manager.entries
+                    _target_key(entry.get('target_path', '')) == _target_key(self._target_path)
+                    for entry in self._manager.entries
                 )
                 if not mod_active and destination.is_file():
                     result = destination.read_bytes()
@@ -1458,16 +1499,18 @@ class ModPreviewDialog(QDialog):
             tr('ui.gui.modifications_tab.export_original_file'),
             Path(self._target_path).name,
         )
-        if path:
+        if not path:
+            return
+
+        try:
             data = self._load_data('original')
-            if data:
-                export_path = Path(path)
-                export_path.write_bytes(data)
-                self._show_export_complete_message(
-                    tr('modifications.export.complete_title'),
-                    tr('modifications.export.file_exported_to', path=export_path),
-                    [export_path],
-                )
+        except OSError as exc:
+            self._warn_export_failed(
+                tr('ui.gui.prejsons_dialog.could_not_read_file_value', value0=exc)
+            )
+            return
+        if data:
+            self._export_to(Path(path), data)
 
     def _on_export_converted(self) -> None:
         if not self._mod_converted_bytes:
@@ -1480,22 +1523,27 @@ class ModPreviewDialog(QDialog):
             default_name,
         )
         if path:
-            export_path = Path(path)
-            export_path.write_bytes(self._mod_converted_bytes)
-            self._show_export_complete_message(
-                tr('modifications.export.complete_title'),
-                tr('modifications.export.file_exported_to', path=export_path),
-                [export_path],
-            )
+            self._export_to(Path(path), self._mod_converted_bytes)
+
+    def _export_to(self, export_path: Path, data: bytes) -> None:
+        try:
+            export_path.write_bytes(data)
+        except OSError as exc:
+            self._warn_export_failed(tr('ui.gui.prejsons_dialog.could_not_save_value', value0=exc))
+            return
+        self._show_export_complete_message(
+            tr('modifications.export.complete_title'),
+            tr('modifications.export.file_exported_to', path=export_path),
+            [export_path],
+        )
+
+    def _warn_export_failed(self, message: str) -> None:
+        QMessageBox.warning(self, tr('ui.gui.proxy_tab.export_failed'), message)
 
     @staticmethod
     def _open_export_location(paths: list[Path]) -> None:
-        if len(paths) == 1 and paths[0].is_file():
-            explorer = (
-                Path(os.environ.get('WINDIR', r'C:\Windows')) / 'explorer.exe'
-                if sys.platform == 'win32'
-                else Path('explorer.exe')
-            )
+        if sys.platform == 'win32' and len(paths) == 1 and paths[0].is_file():
+            explorer = Path(os.environ.get('WINDIR', r'C:\Windows')) / 'explorer.exe'
             subprocess.Popen(
                 [str(explorer), '/select,', str(paths[0].resolve())],
                 stdin=subprocess.DEVNULL,
@@ -2652,6 +2700,12 @@ class FFlagBrowserDialog(QDialog):
             self.accept()
 
 
+def _leave_keys_to_the_dialog(buttons: QDialogButtonBox) -> None:
+    """Keep a focused button from taking Space, Enter, Tab or the arrows as its own."""
+    for button in buttons.buttons():
+        button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+
+
 class WindowsHotkeyCaptureDialog(QDialog):
     """Capture one physical Windows key, including a bare modifier key."""
 
@@ -2694,6 +2748,7 @@ class WindowsHotkeyCaptureDialog(QDialog):
         cancel_button = _standard_button_or_none(buttons, QDialogButtonBox.StandardButton.Cancel)
         if cancel_button is not None:
             cancel_button.installEventFilter(self)
+        _leave_keys_to_the_dialog(buttons)
         layout.addWidget(buttons)
 
     @staticmethod
@@ -2884,6 +2939,7 @@ class LinuxHotkeyCaptureDialog(QDialog):
         cancel_button = _standard_button_or_none(buttons, QDialogButtonBox.StandardButton.Cancel)
         if cancel_button is not None:
             cancel_button.installEventFilter(self)
+        _leave_keys_to_the_dialog(buttons)
         layout.addWidget(buttons)
         self._service.key_pressed.connect(self._key_pressed)
         self._service.key_released.connect(self._key_released)
@@ -2935,6 +2991,11 @@ class LinuxHotkeyCaptureDialog(QDialog):
             'modifiers': modifiers,
         }
         self.accept()
+
+    @override
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        """Leave every key to the input reader, or Escape and Enter could close the dialog first."""
+        event.accept()
 
     def _key_released(self, code: int) -> None:
         if code != self._pending_modifier:
@@ -3402,7 +3463,6 @@ class CustomFFlagEditor(QWidget):
     _catalog_retry_not_before = 0.0
     _missing_scan_lock = threading.Lock()
     _missing_scan_retry_not_before = 0.0
-    _BOOLEAN_FLAG_PREFIXES = ('FFlag', 'DFFlag')
     _VIRTUAL_THRESHOLD = 10_000
 
     def __init__(
@@ -3937,7 +3997,7 @@ class CustomFFlagEditor(QWidget):
 
     @classmethod
     def _is_boolean_flag(cls, name: str) -> bool:
-        return name.startswith(cls._BOOLEAN_FLAG_PREFIXES)
+        return name.startswith(BOOLEAN_FLAG_PREFIXES)
 
     def _value_from_row(self, row: int) -> str:
         if self._virtual_active:
@@ -3954,14 +4014,7 @@ class CustomFFlagEditor(QWidget):
         self._loading = True
         try:
             value_item = self._table.item(row, 1)
-            # Boolean flag families use canonical True/False values
-            normalized_value = (
-                'True'
-                if str(value).strip().lower() == 'true'
-                else 'False'
-                if self._is_boolean_flag(name)
-                else str(value)
-            )
+            normalized_value = normalized_flag_value(name, value)
             display_value = (
                 tr('ui.gui.modifications_tab.true')
                 if normalized_value == 'True' and self._is_boolean_flag(name)
@@ -4224,7 +4277,7 @@ class CustomFFlagEditor(QWidget):
         if (
             index.column() == 1
             and self._row_kind(index.row()) == _FFLAG_ROW_FLAG
-            and self._is_boolean_flag(self._row_name(index.row()))
+            and _uses_boolean_editor(self._row_name(index.row()), self._value_from_row(index.row()))
         ):
             (self._virtual_table if self._virtual_active else self._table).edit(index)
 
@@ -4236,18 +4289,33 @@ class CustomFFlagEditor(QWidget):
         self._save_table()
 
     def _on_virtual_name_changed(self, previous: str, name: str) -> None:
+        self._copy_flag_settings(previous, name)
+        self._save_table()
+
+    def _copy_flag_settings(self, previous: str, name: str) -> None:
+        """Give a renamed flag the folder, status and keybind of its previous name.
+
+        The previous name keeps them until the renamed flags are saved, which
+        prunes it. Otherwise a disabled flag would be sent to Roblox in between.
+        """
         if self._config is None:
             return
+        settings = self._config.settings
+
         folders = self._folders()
-        changed_folders = False
         for members in folders.values():
-            for index, member in enumerate(members):
-                if member == previous:
-                    members[index] = name
-                    changed_folders = True
-        if changed_folders:
-            self._config.settings.custom_fflag_folders = folders
-        self._save_table()
+            if previous in members and name not in members:
+                members.insert(members.index(previous) + 1, name)
+        if folders != self._folders():
+            settings.custom_fflag_folders = folders
+
+        disabled = self._disabled_flag_names()
+        if previous in disabled:
+            settings.custom_fflag_disabled = sorted(disabled | {name})
+
+        bindings = self._keybinds()
+        if previous in bindings:
+            settings.custom_fflag_keybinds = {**bindings, name: bindings[previous]}
 
     def _on_virtual_status_changed(self, _kind: str, _name: str, _enabled: bool) -> None:
         self._save_hotkey_settings()
@@ -4298,14 +4366,14 @@ class CustomFFlagEditor(QWidget):
                         error_message,
                     )
                     return
-                name_item.setText(name)
-                name_item.setData(_FFLAG_CANONICAL_NAME_ROLE, name)
-                name_item.setToolTip(name)
-            self._set_value_editor(
-                row,
-                self._row_name(row),
-                self._value_from_row(row),
-            )
+                self._copy_flag_settings(previous_name, name)
+                value = renamed_flag_value(previous_name, name, self._value_from_row(row))
+                grouped = any(name in members for members in self._folders().values())
+                with QSignalBlocker(self._table):
+                    name_item.setText(f'    {name}' if grouped else name)
+                    name_item.setData(_FFLAG_CANONICAL_NAME_ROLE, name)
+                    name_item.setToolTip(name)
+                self._set_value_editor(row, name, value)
         self._save_table()
 
     def _save_table(self, *_args: object) -> None:
@@ -4610,42 +4678,50 @@ class CustomFFlagEditor(QWidget):
         )
         self._filter_rows(self._search.text())
 
-    def _delete_selected(self) -> None:
+    def _selected_rows(self) -> list[int]:
+        """The selected rows a search doesn't hide, since Select All includes hidden ones."""
         table = self._virtual_table if self._virtual_active else self._table
-        selection = table.selectionModel()
-        if self._virtual_active:
+        return sorted(
+            row
+            for index in table.selectionModel().selectedRows(0)
+            if not table.isRowHidden(row := index.row())
+        )
+
+    def _delete_selected(self) -> None:
+        if self._virtual_active and not self._virtual_model.is_filtered:
             # Ctrl+A produces a single selection range regardless of row count
-            ranges = selection.selection()
+            ranges = self._virtual_table.selectionModel().selection()
             if ranges.count() == 1 and (
                 ranges.at(0).top() == 0
                 and ranges.at(0).bottom() == self._virtual_model.rowCount() - 1
             ):
                 self._clear_all_flags()
                 return
-        rows = sorted(index.row() for index in selection.selectedRows(0))
+        rows = self._selected_rows()
         if not rows or self._config is None:
             return
-        flags = self._flags_from_table()
         folders = self._folders()
+        removed: set[str] = set()
         for row in rows:
             name = self._row_name(row)
             if self._row_kind(row) == _FFLAG_ROW_FOLDER:
                 folders.pop(name, None)
             else:
-                flags.pop(name, None)
-                for members in folders.values():
-                    with contextlib.suppress(ValueError):
-                        members.remove(name)
-        self._config.settings.custom_fflag_folders = folders
-        self._set_flags(flags)
+                removed.add(name)
+        self._config.settings.custom_fflag_folders = {
+            folder: [name for name in members if name not in removed]
+            for folder, members in folders.items()
+        }
+        self._set_flags(
+            {name: value for name, value in self._flags_from_table().items() if name not in removed}
+        )
 
     def _selected_flag_names(self) -> list[str]:
-        table = self._virtual_table if self._virtual_active else self._table
         return sorted(
             {
-                self._row_name(index.row())
-                for index in table.selectionModel().selectedRows(0)
-                if self._row_kind(index.row()) == _FFLAG_ROW_FLAG and self._row_name(index.row())
+                self._row_name(row)
+                for row in self._selected_rows()
+                if self._row_kind(row) == _FFLAG_ROW_FLAG and self._row_name(row)
             },
             key=str.casefold,
         )
@@ -4772,6 +4848,9 @@ class CustomFFlagEditor(QWidget):
 
 class FFlagSection(QWidget):
     """The complete Fast Flags section content with all controls."""
+
+    presets_reset = Signal()
+    """All presets went back to default, so they should be turned off."""
 
     def __init__(
         self,
@@ -5000,6 +5079,20 @@ class FFlagSection(QWidget):
         if needed_height > 0 and warning.height() != needed_height:
             warning.setFixedHeight(needed_height)
 
+    @override
+    def hideEvent(self, event: QHideEvent) -> None:
+        """Finish recent edits now, because closing the window stops their timers.
+
+        On exit this comes before the original files are restored.
+        """
+        super().hideEvent(event)
+        if self._debounce_timer.isActive():
+            self._debounce_timer.stop()
+            self._write_flags(wait=True)
+        if self._framerate_debounce_timer.isActive():
+            self._framerate_debounce_timer.stop()
+            self._write_framerate_cap(wait=True)
+
     def set_presets_enabled(self, enabled: bool) -> None:
         """Enable the allowlisted/local controls without disabling the proxy editor."""
         self._preset_container.setEnabled(enabled)
@@ -5035,7 +5128,14 @@ class FFlagSection(QWidget):
         self._schedule_write()
         self._write_framerate_cap()
 
-    def _write_framerate_cap(self) -> None:
+    @staticmethod
+    def _run_write(write: Callable[[], None], *, wait: bool) -> None:
+        if wait:
+            write()
+        else:
+            run_in_thread(write)()
+
+    def _write_framerate_cap(self, *, wait: bool = False) -> None:
         """Write the framerate cap to GlobalBasicSettings_13.xml only if FFlagsare enabled."""
         value = self._framerate_cap.value()
         self._manager.framerate_cap = value
@@ -5053,9 +5153,9 @@ class FFlagSection(QWidget):
             # Queue the modification instead of writing immediately
             self._manager.pending_modifications_queue.enqueue_framerate_cap(value)
         elif value:
-            run_in_thread(self._manager.sync_saved_global_settings)()
+            self._run_write(self._manager.sync_saved_global_settings, wait=wait)
         else:
-            run_in_thread(self._manager.reset_framerate_cap)()
+            self._run_write(self._manager.reset_framerate_cap, wait=wait)
 
     def _schedule_write(self, *_args: object) -> None:
         self._debounce_timer.start()
@@ -5078,7 +5178,7 @@ class FFlagSection(QWidget):
             'grass_motion': self._grass_motion.value() or None,
         }
 
-    def _write_flags(self) -> None:
+    def _write_flags(self, *, wait: bool = False) -> None:
         settings = self._gather_settings()
 
         # Check if Roblox Player is running
@@ -5091,7 +5191,7 @@ class FFlagSection(QWidget):
             self._manager.pending_modifications_queue.enqueue_fast_flags(settings)
         else:
             # Write immediately
-            run_in_thread(self._manager.write_fast_flags)(settings)
+            self._run_write(partial(self._manager.write_fast_flags, settings), wait=wait)
 
     def _load_from_manager(self) -> None:
         """Populate controls from the persisted fast-flag settings."""
@@ -5196,8 +5296,7 @@ class FFlagSection(QWidget):
         self._framerate_cap.setValue(0)
         self._manager.framerate_cap = 0
         self._manager.reset_framerate_cap()
-
-        self._manager.fast_flags_enabled = False
+        self.presets_reset.emit()
 
 
 # ModificationsTab — the top-level tab widget
@@ -5212,7 +5311,10 @@ class _ProfilePictureResults(QObject):
     """
 
     username_resolved = Signal(str, str)
-    """A user ID and its username, empty if the lookup failed."""
+    """A user ID and its username, empty if no such user exists."""
+
+    username_failed = Signal(str)
+    """A user ID whose lookup failed, so it's worth another try."""
 
     image_loaded = Signal(str, bytes)
     """A cache key and its image, empty if the download failed."""
@@ -5250,6 +5352,7 @@ class ModificationsTab(QWidget):
         self._pfp_username_inflight: set[str] = set()
         self._pfp_results = results = _ProfilePictureResults()
         results.username_resolved.connect(self._on_pfp_username_resolved)
+        results.username_failed.connect(self._on_pfp_username_failed)
         results.image_loaded.connect(self._on_pfp_image_loaded)
         results.self_id_resolved.connect(self._on_pfp_self_id_resolved)
         results.identity_changed.connect(self.invalidate_profile_picture_preview)
@@ -5258,7 +5361,7 @@ class ModificationsTab(QWidget):
         self._pfp_failed_until: dict[str, float] = {}
         self._pfp_retry_timer = QTimer(self)
         self._pfp_retry_timer.setSingleShot(True)
-        self._pfp_retry_timer.timeout.connect(self._retry_failed_pfp_images)
+        self._pfp_retry_timer.timeout.connect(self._retry_failed_pfp_lookups)
         self._pfp_self_id: str | None = None
         self._pfp_self_id_inflight = False
         self._pfp_self_id_lookup_generation = 0
@@ -5321,6 +5424,12 @@ class ModificationsTab(QWidget):
         outer.addWidget(scroll)
         self._update_container_bg()
 
+        # Saved modifications that couldn't be read
+        self._saved_file_notice = UnreadableFileNotice()
+        self._container_layout.addWidget(self._saved_file_notice)
+        if self._manager.saved_file_unreadable:
+            self._saved_file_notice.explain(MODIFICATIONS_JSON)
+
         # Fast Flags
         self._fflag_toggle = QCheckBox(
             tr('ui.gui.modifications_tab.enable_allowlisted_fastflag_presets')
@@ -5341,6 +5450,7 @@ class ModificationsTab(QWidget):
             hotkey_controller=self._hotkey_controller,
         )
         self._fflag_widget.set_presets_enabled(self._manager.fast_flags_enabled)
+        self._fflag_widget.presets_reset.connect(self._on_presets_reset)
         fflag_section.add_widget(self._fflag_widget)
 
         self._container_layout.addWidget(fflag_section)
@@ -5434,13 +5544,12 @@ class ModificationsTab(QWidget):
 
         # Sounds
         sounds_section = CollapsibleSection(tr('modifications.section.sounds'), expanded=True)
-        for name, path, bundled in SOUNDS:
+        for name, path in SOUNDS:
             row = ModRowWidget(
                 self._manager,
                 _builtin_label(name),
                 path,
                 file_filter=SOUND_FILTER,
-                mute_bundled=bundled,
             )
             sounds_section.add_widget(row)
             self._row_widgets[path] = row
@@ -5478,11 +5587,11 @@ class ModificationsTab(QWidget):
         head_variant_set = set(HEAD_VARIANTS)
         for entry in self._manager.entries:
             target = entry.get('target_path', '')
-            if not target or target in self._row_widgets:
+            if not target or target in self._row_widgets or self._has_row(entry['id']):
                 continue
             fname = Path(target.replace('\\', '/')).name
             if fname in head_variant_set:
-                name = tr('modifications.head_variant', variant=fname[4:-5].upper())
+                name = _head_variant_name(fname)
                 row = ModRowWidget(
                     self._manager,
                     name,
@@ -5513,13 +5622,7 @@ class ModificationsTab(QWidget):
         # Rebuild persisted custom entries
         for entry in self._manager.entries:
             target = entry.get('target_path', '')
-            known_target = (
-                any(target == path for _, path in AVATAR_MESHES)
-                or any(target == path for _, path in SKYBOX_FACES)
-                or any(target == path for _, path in INDOOR_FACES)
-                or any(target == path for _, path, _ in SOUNDS)
-            )
-            if target and target not in self._row_widgets and not known_target:
+            if target and target not in self._row_widgets and not self._has_row(entry['id']):
                 # This is likely a custom entry
                 self._add_custom_row(
                     entry.get('display_name', Path(target).name),
@@ -5541,6 +5644,9 @@ class ModificationsTab(QWidget):
         footer_layout.addStretch()
         footer_layout.addWidget(ClearCacheButton())
         outer.addWidget(footer_widget)
+
+    def _has_row(self, entry_id: str) -> bool:
+        return any(row.entry_id == entry_id for row in self._row_widgets.values())
 
     @override
     def changeEvent(self, a0: QEvent) -> None:
@@ -5732,21 +5838,41 @@ class ModificationsTab(QWidget):
             self._set_pfp_username_text(username_item, cached)
             return
         self._set_pfp_username_text(username_item, '…')
-        if target in self._pfp_username_inflight:
+        waiting_to_retry = self._pfp_username_key(target) in self._pfp_failed_until
+        if target in self._pfp_username_inflight or waiting_to_retry:
             return
         self._pfp_username_inflight.add(target)
         self._pfp_executor.submit(self._resolve_pfp_username_worker, target)
 
+    @staticmethod
+    def _pfp_username_key(target: str) -> str:
+        """The key of a username among the failed lookups."""
+        return f'username:{target}'
+
+    @staticmethod
+    def _fetch_pfp_username(target: str) -> str:
+        """The name of a user ID, empty if no such user exists."""
+        resp = requests.get(f'https://users.roblox.com/v1/users/{target}', timeout=8)
+
+        # Roblox refuses IDs that can't exist, and doesn't find the others
+        if resp.status_code in {400, 404}:
+            return ''
+        resp.raise_for_status()
+        return str(resp.json().get('name') or '')
+
     def _resolve_pfp_username_worker(self, target: str) -> None:
-        username = ''
         try:
-            resp = requests.get(f'https://users.roblox.com/v1/users/{target}', timeout=8)
-            if resp.status_code == 200:
-                data = resp.json()
-                username = str(data.get('name') or '')
+            username = self._fetch_pfp_username(target)
         except requests.RequestException, ValueError, AttributeError:
-            username = ''
+            self._pfp_results.username_failed.emit(target)
+            return
         self._pfp_results.username_resolved.emit(target, username)
+
+    def _on_pfp_username_failed(self, target: str) -> None:
+        self._pfp_username_inflight.discard(target)
+        retry_at = time.monotonic() + self._PFP_RETRY_DELAY_SECONDS
+        self._pfp_failed_until[self._pfp_username_key(target)] = retry_at
+        self._schedule_pfp_preview_retry()
 
     def _on_pfp_username_resolved(self, target: str, username: str) -> None:
         self._pfp_username_inflight.discard(target)
@@ -5836,14 +5962,14 @@ class ModificationsTab(QWidget):
         self._pfp_executor.submit(self._fetch_pfp_image_worker, key, fetch[0], fetch[1])
 
     def _schedule_pfp_preview_retry(self) -> None:
-        """Schedule a single Qt timer for the earliest failed preview retry."""
+        """Schedule a single Qt timer for the earliest failed lookup or preview."""
         if not self._pfp_failed_until:
             self._pfp_retry_timer.stop()
             return
         remaining = min(self._pfp_failed_until.values()) - time.monotonic()
         self._pfp_retry_timer.start(max(1, int(remaining * 1000) + 1))
 
-    def _retry_failed_pfp_images(self) -> None:
+    def _retry_failed_pfp_lookups(self) -> None:
         """Allow expired failures to retry without reopening the tab."""
         now = time.monotonic()
         for key, retry_at in tuple(self._pfp_failed_until.items()):
@@ -5853,6 +5979,9 @@ class ModificationsTab(QWidget):
         if table is not None:
             for row in range(table.rowCount()):
                 self._refresh_pfp_row_icons(row)
+                target_item = table.item(row, self._PFP_COL_TARGET)
+                if target_item is not None:
+                    self._request_pfp_username(row, self._normalize_pfp_target(target_item.text()))
         self._schedule_pfp_preview_retry()
 
     def _fetch_pfp_image_worker(self, key: str, kind: str, source: str) -> None:
@@ -6171,11 +6300,9 @@ class ModificationsTab(QWidget):
 
     def _on_add_head_variant(self) -> None:
         # Filter out already-added variants
-        existing = {r.target_path for r in self._row_widgets.values()}
+        existing = {_target_key(row.target_path) for row in self._row_widgets.values()}
         available = [
-            v
-            for v in HEAD_VARIANTS
-            if target_path_for_current_platform(rf'content\avatar\heads\{v}') not in existing
+            v for v in HEAD_VARIANTS if _target_key(rf'content\avatar\heads\{v}') not in existing
         ]
         if not available:
             QMessageBox.information(
@@ -6196,7 +6323,7 @@ class ModificationsTab(QWidget):
         )
         if ok and item:
             target = target_path_for_current_platform(rf'content\avatar\heads\{item}')
-            name = item.replace('.mesh', '').title()
+            name = _head_variant_name(item)
             row = ModRowWidget(
                 self._manager,
                 name,
@@ -6219,7 +6346,7 @@ class ModificationsTab(QWidget):
             self,
             tr('ui.gui.modifications_tab.select_file_for_all_sky_faces'),
             '',
-            IMAGE_FILTER,
+            _file_filter_text(IMAGE_FILTER),
         )
         if not path:
             # Try asset ID instead
@@ -6241,7 +6368,7 @@ class ModificationsTab(QWidget):
     # Section: Custom Modifications
 
     def _on_add_custom(self) -> None:
-        dlg = _CustomModDialog(self._manager, self)
+        dlg = _CustomModDialog(self._manager, self._row_widgets.values(), self)
         if dlg.exec() == QDialog.DialogCode.Accepted:
             name = dlg.display_name
             target = dlg.target_path
@@ -6284,6 +6411,10 @@ class ModificationsTab(QWidget):
             # Immediately write current settings
             self._fflag_widget.apply_current_settings()
 
+    def _on_presets_reset(self) -> None:
+        # The toggle turns the presets off everywhere, as if the user had unticked it
+        self._fflag_toggle.setChecked(False)
+
     def _on_roblox_player_status_changed(self, is_running: bool) -> None:
         """Apply all queued modifications when Roblox Player exits."""
         if not is_running:
@@ -6318,9 +6449,15 @@ def _relative_target_path_for_resource_file(
 class _CustomModDialog(QDialog):
     """Dialog for adding a custom modification entry."""
 
-    def __init__(self, manager: ModificationManager, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        manager: ModificationManager,
+        rows: Collection[ModRowWidget],
+        parent: QWidget | None = None,
+    ) -> None:
         super().__init__(parent)
         self._manager = manager
+        self._names_by_file = {_target_key(row.target_path): row.display_name for row in rows}
         self.display_name = ''
         self.target_path = ''
         self.raw_source = ''
@@ -6457,6 +6594,16 @@ class _CustomModDialog(QDialog):
             target = normalise_target_path(target).as_posix()
         except ValueError as exc:
             QMessageBox.warning(self, tr('ui.gui.modifications_tab.invalid_target'), str(exc))
+            return
+
+        # Two mods of one file would overwrite each other
+        existing = self._names_by_file.get(_target_key(target))
+        if existing is not None:
+            QMessageBox.warning(
+                self,
+                tr('ui.gui.modifications_tab.invalid_target'),
+                tr('ui.gui.modifications_tab.target_already_has_a_row', value0=existing),
+            )
             return
         self.display_name = name
         self.target_path = target

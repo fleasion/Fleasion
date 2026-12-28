@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import cast
@@ -230,3 +231,47 @@ def test_write_skips_stashing_malformed_xml(tmp_path: Path) -> None:
     assert not stash.exists()
     assert not stash.with_name(f'{stash.name}.fleasion-cap').exists()
     assert settings.read_text(encoding='utf-8') == corrupt_xml
+
+
+def _windows_users(tmp_path: Path) -> list[Path]:
+    dirs = [tmp_path / 'Users' / name / 'AppData' / 'Local' / 'Roblox' for name in ('ada', 'bob')]
+    for roblox_dir in dirs:
+        roblox_dir.mkdir(parents=True)
+    return dirs
+
+
+def test_every_windows_users_cap_is_restored(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sys, 'platform', 'win32')
+    first, second = (path / 'GlobalBasicSettings_13.xml' for path in _windows_users(tmp_path))
+    _write_full_settings(first, 60)
+    _write_full_settings(second, 144)
+    manager = _manager(tmp_path, first.parent)
+    manager.__dict__['_user_roblox_dirs'] = [first.parent, second.parent]
+
+    manager.write(240)
+    assert (_read_cap(manager, first), _read_cap(manager, second)) == (240, 240)
+    manager.restore()
+
+    assert (_read_cap(manager, first), _read_cap(manager, second)) == (60, 144)
+
+
+def test_shared_windows_backup_from_an_older_version_restores_its_owner(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sys, 'platform', 'win32')
+    without_settings, owner = _windows_users(tmp_path)
+    settings = owner / 'GlobalBasicSettings_13.xml'
+    _write_full_settings(settings, 240)
+    manager = _manager(tmp_path, owner)
+    manager.__dict__['_user_roblox_dirs'] = [without_settings, owner]
+    legacy = _stash_dir(manager) / 'Local' / 'GlobalBasicSettings_13.xml'
+    legacy.parent.mkdir(parents=True)
+    _write_full_settings(legacy, 75)
+    legacy.with_name(f'{legacy.name}.fleasion-cap').write_text('240', encoding='utf-8')
+
+    manager.restore()
+
+    assert _read_cap(manager, settings) == 75
+    assert list(legacy.parent.iterdir()) == []

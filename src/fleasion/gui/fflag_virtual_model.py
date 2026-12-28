@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import override
+from typing import Final, override
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QPersistentModelIndex, Qt, Signal
 from PySide6.QtGui import QFont
@@ -12,6 +12,33 @@ from fleasion.localization import tr, tr_count
 
 ROW_KIND_ROLE = int(Qt.ItemDataRole.UserRole) + 20
 CANONICAL_NAME_ROLE = int(Qt.ItemDataRole.UserRole) + 21
+
+BOOLEAN_FLAG_PREFIXES: Final = ('FFlag', 'DFFlag')
+
+
+def normalized_flag_value(name: str, value: str) -> str:
+    """Spell plain booleans of a boolean flag as ``True`` or ``False``.
+
+    Any other value stays as the user wrote it, since Roblox may understand it.
+    """
+    if name.startswith(BOOLEAN_FLAG_PREFIXES):
+        match value.strip().lower():
+            case 'true':
+                return 'True'
+            case 'false' | '':
+                return 'False'
+            case _:
+                pass
+    return value
+
+
+def renamed_flag_value(previous: str, name: str, value: str) -> str:
+    """The value a flag keeps under a new name."""
+    value = normalized_flag_value(name, value)
+    became_boolean = name.startswith(BOOLEAN_FLAG_PREFIXES) and not previous.startswith(
+        BOOLEAN_FLAG_PREFIXES
+    )
+    return 'False' if became_boolean and value != 'True' else value
 
 
 class VirtualFastFlagModel(QAbstractTableModel):
@@ -85,6 +112,10 @@ class VirtualFastFlagModel(QAbstractTableModel):
             ]
         self.endResetModel()
 
+    @property
+    def is_filtered(self) -> bool:
+        return self._matches is not None
+
     def entry_at(self, row: int) -> tuple[str, str, str | None]:
         return self.entries[self._matches[row] if self._matches is not None else row]
 
@@ -153,12 +184,12 @@ class VirtualFastFlagModel(QAbstractTableModel):
                     'ui.gui.modifications_tab.fastflag_folder_count_one',
                     'ui.gui.modifications_tab.fastflag_folder_count_other',
                 )
-            if role == Qt.ItemDataRole.DisplayRole and name.startswith(('FFlag', 'DFFlag')):
-                return (
-                    tr('ui.gui.modifications_tab.true')
-                    if value == 'True'
-                    else tr('ui.gui.modifications_tab.false')
-                )
+            if role == Qt.ItemDataRole.DisplayRole and name.startswith(BOOLEAN_FLAG_PREFIXES):
+                normalized = normalized_flag_value(name, value or '')
+                if normalized == 'True':
+                    return tr('ui.gui.modifications_tab.true')
+                if normalized == 'False':
+                    return tr('ui.gui.modifications_tab.false')
             return value
         if column == 2:
             return tr('ui.gui.modifications_tab.enabled')
@@ -208,11 +239,14 @@ class VirtualFastFlagModel(QAbstractTableModel):
                 self.invalid_name.emit(new_name)
                 return False
             if new_name != name:
-                updated = previous
-                if new_name.startswith(('FFlag', 'DFFlag')):
-                    updated = 'True' if str(previous).strip().lower() == 'true' else 'False'
+                updated = renamed_flag_value(name, new_name, previous or '')
                 self._flags.pop(name)
-                self._flags[new_name] = updated or ''
+                self._flags[new_name] = updated
+                if name in self.disabled_flags:
+                    self.disabled_flags.remove(name)
+                    self.disabled_flags.add(new_name)
+                if name in self.bindings:
+                    self.bindings[new_name] = self.bindings.pop(name)
                 if name in self._grouped:
                     self._grouped.remove(name)
                     self._grouped.add(new_name)
@@ -222,7 +256,7 @@ class VirtualFastFlagModel(QAbstractTableModel):
                 self.name_changed.emit(name, new_name)
             return True
         if column == 1:
-            if role == Qt.ItemDataRole.DisplayRole and name.startswith(('FFlag', 'DFFlag')):
+            if role == Qt.ItemDataRole.DisplayRole and name.startswith(BOOLEAN_FLAG_PREFIXES):
                 return True
             if role not in {
                 Qt.ItemDataRole.EditRole,
@@ -231,8 +265,6 @@ class VirtualFastFlagModel(QAbstractTableModel):
             }:
                 return False
             updated = str(value)
-            if name.startswith(('FFlag', 'DFFlag')):
-                updated = 'True' if updated.strip().lower() == 'true' else 'False'
             if updated != previous:
                 self._flags[name] = updated
                 self.entries[entry_index] = (kind, name, updated)
