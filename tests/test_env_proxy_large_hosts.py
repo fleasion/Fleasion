@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import tracemalloc
 from pathlib import Path
-from typing import TYPE_CHECKING, cast, override
+from typing import override
 
 import pytest
 
@@ -13,10 +13,8 @@ from fleasion.config.types import ProxyMode
 from fleasion.proxy.master import ProxyMaster
 from fleasion.proxy.system import dns, host_os, hosts_file, processes
 from fleasion.proxy.types import ProxyStartError
+from tests.hosts_fakes import deny_reads
 from tests.proxy_fakes import attach_runtime
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
 
 _HOST = 'assetdelivery.roblox.com'
 _ENTRY = f'127.0.0.1 {_HOST} # Fleasion proxy entry\n'
@@ -31,17 +29,6 @@ def hosts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(host_os, 'IS_MACOS', False)
     monkeypatch.setattr(processes, 'other_proxy_owner_alive', lambda: False)
     return path
-
-
-def _deny_reads(monkeypatch: pytest.MonkeyPatch, denied: Path) -> None:
-    real_open = cast('Callable[..., object]', Path.open)
-
-    def deny(self: Path, *args: object, **kwargs: object) -> object:
-        if self == denied:
-            raise PermissionError(13, 'Permission denied')
-        return real_open(self, *args, **kwargs)
-
-    monkeypatch.setattr(Path, 'open', deny)
 
 
 #
@@ -101,7 +88,7 @@ def test_unreadable_hosts_file_is_not_clean(
     hosts: Path, monkeypatch: pytest.MonkeyPatch, content: str
 ) -> None:
     hosts.write_text(content, encoding='utf-8')
-    _deny_reads(monkeypatch, hosts)
+    deny_reads(monkeypatch, hosts)
 
     with pytest.raises(PermissionError):
         hosts_file.has_stale_hosts_entries({_HOST})
@@ -155,22 +142,14 @@ def test_env_proxy_refuses_a_large_file_with_its_own_entries(
 
 
 def test_env_proxy_says_when_it_cannot_check_the_hosts_file(
-    hosts: Path, master: _Master, monkeypatch: pytest.MonkeyPatch
+    hosts: Path, master: _Master, monkeypatch: pytest.MonkeyPatch, logged: list[str]
 ) -> None:
     hosts.write_text(_ENTRY, encoding='utf-8')
-    _deny_reads(monkeypatch, hosts)
-    logged: list[tuple[str, str]] = []
-
-    def log(category: str, message: str) -> None:
-        logged.append((category, message))
-
-    monkeypatch.setattr(hosts_file.log_buffer, 'log', log)
+    deny_reads(monkeypatch, hosts)
 
     assert master.clean_up()
 
-    assert any(
-        category == 'Error' and 'could not be checked' in message for category, message in logged
-    )
+    assert any(line.startswith('[Error]') and 'could not be checked' in line for line in logged)
 
 
 #
@@ -271,7 +250,7 @@ def test_a_repair_that_cannot_be_checked_is_not_a_success(
     hosts.write_text(_BLOCK_LIST + _ENTRY, encoding='utf-8')
 
     def repair(_owner: object) -> bool:
-        _deny_reads(monkeypatch, hosts)
+        deny_reads(monkeypatch, hosts)
         return True
 
     monkeypatch.setattr(hosts_dialogs, 'run_privileged_hosts_cleanup', repair)

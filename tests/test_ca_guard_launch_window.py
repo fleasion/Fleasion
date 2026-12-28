@@ -10,7 +10,6 @@ import pytest
 from fleasion.proxy.runtime import ca_guard
 from fleasion.proxy.runtime.ca_guard import RobloxCaGuard
 from fleasion.proxy.system import host_os, roblox_ca
-from fleasion.utils import log_buffer
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -19,6 +18,7 @@ if TYPE_CHECKING:
 
 
 @pytest.mark.parametrize('ends_healthy', [True, False])
+@pytest.mark.usefixtures('logged')
 def test_roblox_restarts_only_if_the_last_check_is_unhealthy(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ends_healthy: bool
 ) -> None:
@@ -35,9 +35,6 @@ def test_roblox_restarts_only_if_the_last_check_is_unhealthy(
         nonlocal clock
         clock += seconds
 
-    def discard_log(_category: str, _message: str) -> None:
-        pass
-
     def target(_exe: Path) -> tuple[Path, str]:
         return tmp_path / 'cacert.pem', 'pem'
 
@@ -45,7 +42,6 @@ def test_roblox_restarts_only_if_the_last_check_is_unhealthy(
     monkeypatch.setattr(ca_guard.time, 'sleep', sleep)
     monkeypatch.setattr(ca_guard.time, 'monotonic', lambda: clock)
     monkeypatch.setattr(roblox_ca, 'log_cacert_state', inspect)
-    monkeypatch.setattr(log_buffer, 'log', discard_log)
     guard = RobloxCaGuard(lambda: False, lambda: None)
     monkeypatch.setattr(guard, 'target', target)
 

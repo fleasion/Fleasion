@@ -17,19 +17,16 @@ from PySide6.QtWidgets import QApplication, QMessageBox, QPushButton
 from fleasion.app.dialogs.startup import prompt_reset_unreadable_settings
 from fleasion.config import app_config as config_module
 from fleasion.config.app_config import AppConfig
-from fleasion.config.settings_file import SettingsFile
-from fleasion.config.settings_file import SettingsLoadError
+from fleasion.config.settings_file import SettingsFile, SettingsLoadError
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
 
 @pytest.fixture
-def app() -> Iterator[QApplication]:
-    current = QApplication.instance()
-    instance = current if isinstance(current, QApplication) else QApplication([])
-    yield instance
-    instance.processEvents()
+def app(qapp: QApplication) -> Iterator[QApplication]:
+    yield qapp
+    qapp.processEvents()
 
 
 def _choose_dialog_button(label: str) -> None:

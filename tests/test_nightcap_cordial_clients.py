@@ -209,14 +209,15 @@ def test_cordial_cache_clear_preserves_profiles_and_blocks_symlinks(
     monkeypatch.setattr(platform_linux, 'get_selected_linux_client_installation', lambda: installation)
     monkeypatch.setattr(platform_linux, 'is_roblox_running', lambda _installation: False)
     monkeypatch.setattr(platform_linux, 'APP_CACHE_DIR', tmp_path / 'none')
-    messages = platform_linux.delete_cache()
+    deletion = platform_linux.delete_cache()
+    assert deletion.complete
     assert not first_cache.exists()
     assert not second_cache.exists()
     assert not asset_cache.exists()
     assert (first / 'flags.json').read_text() == '{"FFlagSynthetic":true}'
     assert (second / 'cookies').read_text() == 'synthetic'
     assert (external / 'protected').read_text() == 'untouched'
-    assert any('Cordial default Runtime cache' in message for message in messages)
+    assert any('Cordial default Runtime cache' in message for message in deletion.messages)
 
 
 def test_startup_launchers_select_client_before_engine_is_mapped(

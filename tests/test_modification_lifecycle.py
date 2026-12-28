@@ -12,8 +12,8 @@ import pytest
 from PySide6.QtCore import Qt
 
 from fleasion.modifications import manager as modifications_manager
-from fleasion.modifications.global_settings_manager import GlobalSettingsManager
 from fleasion.modifications.manager import ModificationManager
+from tests.modification_fakes import use_config_folder
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -30,20 +30,10 @@ _WAIT_SECONDS = 5.0
 @pytest.fixture
 def config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """The folder a manager keeps its data in, with one install to modify."""
-    folder = tmp_path / 'config'
-    folder.mkdir()
     install = tmp_path / 'install'
     install.mkdir()
-    monkeypatch.setattr(modifications_manager, 'MODIFICATIONS_JSON', folder / 'modifications.json')
-    monkeypatch.setattr(modifications_manager, 'MOD_ORIGINALS_DIR', folder / 'ModOriginals')
-    monkeypatch.setattr(modifications_manager, 'MOD_CACHE_DIR', folder / 'ModCache')
-    monkeypatch.setattr(modifications_manager, 'READ_ONLY_STATE_FILE', folder / 'modes.json')
     monkeypatch.setattr(modifications_manager, '_find_roblox_dirs', lambda: [install])
-    no_dirs: list[Path] = []
-    monkeypatch.setattr(
-        GlobalSettingsManager, '_find_all_user_roblox_dirs', staticmethod(lambda: no_dirs)
-    )
-    return folder
+    return use_config_folder(monkeypatch, tmp_path)
 
 
 def _save(config: Path, **data: object) -> None:

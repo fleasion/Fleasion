@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
-from collections.abc import Callable
 
 import pytest
 
@@ -16,8 +16,8 @@ from PySide6.QtCore import QObject
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from fleasion.app import linux_client_mismatch
-from fleasion.proxy.master import ProxyMaster
 from fleasion.app.tray import SystemTray
+from fleasion.proxy.master import ProxyMaster
 from fleasion.utils.linux import desktop as platform_linux
 from fleasion.utils.linux.client_registry import (
     MOCKTAIL_CLIENT,
@@ -26,12 +26,6 @@ from fleasion.utils.linux.client_registry import (
     LinuxClientInstallation,
 )
 from tests.config_fakes import config_with
-
-
-@pytest.fixture
-def app() -> QApplication:
-    existing = QApplication.instance()
-    return cast('QApplication', existing or QApplication([]))
 
 
 def _installation(client: object, tmp_path: Path) -> LinuxClientInstallation:
@@ -89,8 +83,9 @@ def test_mismatch_warns_if_configured_client_is_not_installed(
     )
 
 
+@pytest.mark.usefixtures('qapp')
 def test_watcher_warns_once_and_ignores_auto_or_disabled_proxy(
-    app: QApplication, monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     config = config_with(linux_client='sober', proxy_features_enabled=True)
     proxy = SimpleNamespace(is_running=True)
@@ -132,8 +127,9 @@ def test_watcher_warns_once_and_ignores_auto_or_disabled_proxy(
     assert scanned == ['sober', 'sober']
 
 
+@pytest.mark.usefixtures('qapp')
 def test_watcher_discards_stale_result_after_selection_change(
-    app: QApplication, monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     config = config_with(linux_client='sober', proxy_features_enabled=True)
     proxy = SimpleNamespace(is_running=True)
@@ -163,7 +159,7 @@ def test_watcher_discards_stale_result_after_selection_change(
 
 
 def test_mismatch_popup_opens_settings_without_changing_client(
-    app: QApplication, monkeypatch: pytest.MonkeyPatch
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     tray = SystemTray.__new__(SystemTray)
     setattr(tray, '_exiting', False)
@@ -193,12 +189,11 @@ def test_mismatch_popup_opens_settings_without_changing_client(
     assert opened == ['settings']
     assert getattr(tray, '_linux_client_mismatch_dialog') is None
     assert config.settings.linux_client == 'sober'
-    app.processEvents()
+    qapp.processEvents()
 
 
-def test_settings_tab_navigation_survives_deferred_dashboard_setup(
-    app: QApplication,
-) -> None:
+@pytest.mark.usefixtures('qapp')
+def test_settings_tab_navigation_survives_deferred_dashboard_setup() -> None:
     from fleasion.gui.dashboard import DashboardWindow
 
     dashboard = DashboardWindow.__new__(DashboardWindow)

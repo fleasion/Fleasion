@@ -14,7 +14,6 @@ import pytest
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QApplication
 
 from fleasion.app import elevation, restart, restart_handoff, tray as tray_module
 from fleasion.app.cli import consume_launch_requests, parse_application_args
@@ -30,6 +29,8 @@ from tests.config_fakes import config_with
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from PySide6.QtWidgets import QApplication
 
     from fleasion.app.dialogs.onboarding.preferences import StartupOptions
     from fleasion.config.app_config import AppConfig
@@ -201,15 +202,15 @@ def test_a_restart_hands_over_the_time_spent_so_far(monkeypatch: pytest.MonkeyPa
 
 
 def test_time_is_saved_while_running_so_a_crash_loses_little(
+    qapp: QApplication,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    app = QApplication.instance() or QApplication([])
     config = config_with(time_wasted_seconds=100)
     tracker = TimeTracker()
     now = [0.0]
     monkeypatch.setattr(time, 'monotonic', lambda: now[0])
     tracker.init(config.state.time_wasted_seconds)
-    timer: QTimer = tracker.save_regularly(config.state, app)
+    timer: QTimer = tracker.save_regularly(config.state, qapp)
 
     now[0] = 600.0
     timer.timeout.emit()

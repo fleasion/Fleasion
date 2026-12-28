@@ -16,20 +16,10 @@ from PySide6.QtWidgets import QApplication, QHeaderView
 from fleasion.config import app_config as manager_module
 from fleasion.gui.dashboard import DashboardWindow
 
-_app: QApplication | None = None
-
-
-def _qapp() -> QApplication:
-    global _app
-    instance = QApplication.instance()
-    _app = cast('QApplication', instance) if instance is not None else QApplication([])
-    return _app
-
 
 def test_replacer_columns_resize_and_persist_without_truncating_cdn_urls(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    app = _qapp()
     config_dir = tmp_path / 'FleasionNT'
     monkeypatch.setattr(manager_module, 'CONFIG_FILE', config_dir / 'settings.json')
     monkeypatch.setattr(manager_module, 'CONFIGS_FOLDER', config_dir / 'configs')
@@ -43,7 +33,7 @@ def test_replacer_columns_resize_and_persist_without_truncating_cdn_urls(
     window = DashboardWindow(config)
     window.resize(1250, 750)
     window.show()
-    app.processEvents()
+    qapp.processEvents()
     try:
         header = window.replacer_tab.tree.header()
         for column in range(4):
@@ -55,7 +45,7 @@ def test_replacer_columns_resize_and_persist_without_truncating_cdn_urls(
 
         header.resizeSection(1, 310)
         header.resizeSection(3, 160)
-        app.processEvents()
+        qapp.processEvents()
         assert config.layout.replacer_column_widths == {
             'profile_name': 310,
             'asset_ids': 160,
@@ -70,14 +60,14 @@ def test_replacer_columns_resize_and_persist_without_truncating_cdn_urls(
     finally:
         window.close()
         window.deleteLater()
-        app.processEvents()
+        qapp.processEvents()
 
     config.file.flush()
     reopened_config = manager_module.AppConfig.load()
     reopened = DashboardWindow(reopened_config)
     reopened.resize(1250, 750)
     reopened.show()
-    app.processEvents()
+    qapp.processEvents()
     try:
         assert reopened.replacer_tab.tree.columnWidth(1) == 310
         assert reopened.replacer_tab.tree.columnWidth(3) == 160
@@ -87,13 +77,12 @@ def test_replacer_columns_resize_and_persist_without_truncating_cdn_urls(
     finally:
         reopened.close()
         reopened.deleteLater()
-        app.processEvents()
+        qapp.processEvents()
 
 
 def test_invalid_saved_replacer_widths_fall_back_to_defaults(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    app = _qapp()
     config_dir = tmp_path / 'FleasionNT'
     monkeypatch.setattr(manager_module, 'CONFIG_FILE', config_dir / 'settings.json')
     monkeypatch.setattr(manager_module, 'CONFIGS_FOLDER', config_dir / 'configs')
@@ -108,7 +97,7 @@ def test_invalid_saved_replacer_widths_fall_back_to_defaults(
     window = DashboardWindow(config)
     window.resize(1250, 750)
     window.show()
-    app.processEvents()
+    qapp.processEvents()
     try:
         assert window.replacer_tab.tree.columnWidth(0) == 85
         assert window.replacer_tab.tree.columnWidth(1) == 220
@@ -118,4 +107,4 @@ def test_invalid_saved_replacer_widths_fall_back_to_defaults(
     finally:
         window.close()
         window.deleteLater()
-        app.processEvents()
+        qapp.processEvents()

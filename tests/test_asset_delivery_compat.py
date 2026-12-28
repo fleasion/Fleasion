@@ -15,8 +15,8 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from tests.proxy_fakes import replacements_from
-
+from fleasion.config.replacement_filters import FilteredRoute, ReplacementFilter
+from fleasion.config.types import ReplacementMode
 from fleasion.proxy.addons.cache_scraper import CacheScraper
 from fleasion.proxy.addons.texture_stripper import TextureStripper
 from fleasion.proxy.assets.delivery import (
@@ -27,13 +27,12 @@ from fleasion.proxy.assets.delivery import (
 )
 from fleasion.proxy.server import FleasionProxy
 from fleasion.proxy.transport.upstream import UpstreamConnectResult
-from fleasion.config.replacement_filters import FilteredRoute, ReplacementFilter
 from fleasion.utils.security.certs import (
     generate_ca,
     generate_host_cert,
     generate_multi_host_cert,
 )
-from fleasion.config.types import ReplacementMode
+from tests.proxy_fakes import RecordingWriter, replacements_from
 
 if TYPE_CHECKING:
     from fleasion.cache.cache_manager import CacheManager
@@ -68,26 +67,6 @@ class _FilteredConfig(_Config):
         return {
             _SOURCE: (FilteredRoute(ReplacementFilter(max_kb=self.max_kb), ReplacementMode.LOCAL, self.local),)
         }
-
-
-class _Writer:
-    def __init__(self) -> None:
-        self.buffer = bytearray()
-
-    def write(self, data: bytes) -> None:
-        self.buffer.extend(data)
-
-    async def drain(self) -> None:
-        return None
-
-    def close(self) -> None:
-        pass
-
-    async def wait_closed(self) -> None:
-        pass
-
-    def is_closing(self) -> bool:
-        return False
 
 
 def test_asset_endpoint_detection_is_exact() -> None:
@@ -241,7 +220,7 @@ def test_proxy_batch_transport_compat(
             explicit_proxy=True,
             port=0,
         )
-        upstream_writes: list[tuple[str, _Writer]] = []
+        upstream_writes: list[tuple[str, RecordingWriter]] = []
 
         async def connect(host: str, **_kwargs: object) -> UpstreamConnectResult:
             reader = asyncio.StreamReader()
@@ -281,7 +260,7 @@ def test_proxy_batch_transport_compat(
                 + b'Connection: close\r\n\r\n' + body
             )
             reader.feed_eof()
-            writer = _Writer()
+            writer = RecordingWriter()
             upstream_writes.append((host, writer))
             return UpstreamConnectResult(
                 reader=reader, writer=cast('asyncio.StreamWriter', writer),
@@ -341,7 +320,7 @@ def test_proxy_batch_transport_compat(
         try:
             response = await fetch(_HOST, request)
             assert response.startswith(b'HTTP/1.1 200 ')
-            forwarded = bytes(upstream_writes[0][1].buffer)
+            forwarded = bytes(upstream_writes[0][1].data)
             if kind in {'gzip_modified', 'zstd_modified'}:
                 assert b'content-encoding:' not in forwarded.lower()
                 assert b'"assetId":123456' in forwarded

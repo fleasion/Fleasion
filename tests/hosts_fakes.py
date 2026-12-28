@@ -1,4 +1,4 @@
-"""Stand-ins for a computer that has trouble writing its hosts file."""
+"""Stand-ins for a computer that has trouble with its hosts file."""
 
 from __future__ import annotations
 
@@ -24,6 +24,18 @@ class _FullDiskFile(io.FileIO):
         if room <= 0:
             raise OSError(errno.ENOSPC, 'No space left on device')
         return super().write(memoryview(data)[:room])
+
+
+def deny_reads(monkeypatch: pytest.MonkeyPatch, denied: Path) -> None:
+    """Refuse to open one file."""
+    real_open = cast('Callable[..., object]', Path.open)
+
+    def deny(self: Path, *args: object, **kwargs: object) -> object:
+        if self == denied:
+            raise PermissionError(13, 'Permission denied', str(self))
+        return real_open(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'open', deny)
 
 
 def fill_disk_at(monkeypatch: pytest.MonkeyPatch, capacity: int) -> None:

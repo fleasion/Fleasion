@@ -87,19 +87,16 @@ def test_watchdog_script_drops_the_reboot_copy_once_it_cleaned_up() -> None:
     assert 'fleasion_hosts_restore.txt' in _watchdog_script()
 
 
-def _beat(
-    monkeypatch: pytest.MonkeyPatch, results: list[bool]
-) -> tuple[list[float], list[int], list[str]]:
+def _beat(monkeypatch: pytest.MonkeyPatch, results: list[bool]) -> tuple[list[float], list[int]]:
     """Run one heartbeat per result.
 
     Returns
     -------
-    tuple[list[float], list[int], list[str]]
-        The waits, the number of heartbeats before each notice, and the log.
+    tuple[list[float], list[int]]
+        The waits, and the number of heartbeats before each notice.
     """
     waits: list[float] = []
     notices: list[int] = []
-    logged: list[str] = []
     answers = iter(results)
 
     class Stop(threading.Event):
@@ -107,24 +104,21 @@ def _beat(
             waits.append(timeout or 0)
             return len(waits) > len(results)
 
-    def log(_category: str, message: str) -> None:
-        logged.append(message)
-
     monkeypatch.setattr(host_os, 'IS_MACOS', True)
     monkeypatch.setattr(
         hosts_watchdog.macos_proxy_helper, 'helper_heartbeat', lambda: next(answers)
     )
-    monkeypatch.setattr(hosts_watchdog.log_buffer, 'log', log)
 
     heartbeat = hosts_watchdog.Heartbeat(lambda: notices.append(len(waits)))
     heartbeat._run(Stop())  # pyright: ignore[reportPrivateUsage]
-    return waits, notices, logged
+    return waits, notices
 
 
+@pytest.mark.usefixtures('logged')
 def test_missed_macos_heartbeat_is_retried_before_the_lease_runs_out(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    waits, _, _ = _beat(monkeypatch, [True, False, True, True])
+    waits, _ = _beat(monkeypatch, [True, False, True, True])
 
     interval = hosts_watchdog.WATCHDOG_INTERVAL
     assert waits[0] == waits[1] == waits[3] == interval
@@ -133,14 +127,14 @@ def test_missed_macos_heartbeat_is_retried_before_the_lease_runs_out(
 
 
 def test_a_lost_macos_helper_is_reported_once_until_it_recovers(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, logged: list[str]
 ) -> None:
     down = [False] * 5
-    _, notices, logged = _beat(monkeypatch, [True, *down, True, False, False, True, *down])
+    _, notices = _beat(monkeypatch, [True, *down, True, False, False, True, *down])
 
     # Two failures in a row are not enough for a notice
     assert notices == [4, 13]
-    assert sum('answers again' in message for message in logged) == 2
+    assert sum('answers again' in line for line in logged) == 2
 
 
 def test_no_notice_when_the_proxy_stops_during_a_heartbeat(

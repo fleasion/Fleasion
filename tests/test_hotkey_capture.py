@@ -44,40 +44,34 @@ class _Service(QObject):
     wheel_scrolled = Signal(int, int)
 
 
-@pytest.fixture
-def app() -> QApplication:
-    instance = QApplication.instance()
-    return cast('QApplication', instance) if instance is not None else QApplication([])
-
-
-def _show(app: QApplication, dialog: QDialog) -> None:
+def _show(qapp: QApplication, dialog: QDialog) -> None:
     dialog.show()
     dialog.activateWindow()
     assert QTest.qWaitForWindowActive(dialog)
-    app.processEvents()
+    qapp.processEvents()
 
 
 def _type(
-    app: QApplication, dialog: QDialog, key: Qt.Key, scan_code: int, virtual_key: int, text: str
+    qapp: QApplication, dialog: QDialog, key: Qt.Key, scan_code: int, virtual_key: int, text: str
 ) -> None:
     """Send a key to whatever has the focus, as the platform does."""
     for kind in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease):
-        receiver = app.focusWidget() or dialog
+        receiver = qapp.focusWidget() or dialog
         event = QKeyEvent(
             kind, key, Qt.KeyboardModifier.NoModifier, scan_code, virtual_key, 0, text
         )
         QApplication.sendEvent(receiver, event)
-        app.processEvents()
+        qapp.processEvents()
 
 
 @_KEYS
 def test_the_windows_dialog_captures_navigation_keys(
-    app: QApplication, key: Qt.Key, scan_code: int, virtual_key: int, text: str
+    qapp: QApplication, key: Qt.Key, scan_code: int, virtual_key: int, text: str
 ) -> None:
     dialog = WindowsHotkeyCaptureDialog('FFlagTest')
-    _show(app, dialog)
+    _show(qapp, dialog)
 
-    _type(app, dialog, key, scan_code, virtual_key, text)
+    _type(qapp, dialog, key, scan_code, virtual_key, text)
 
     assert not dialog.clear_requested
     assert dialog.result() == QDialog.DialogCode.Accepted
@@ -87,14 +81,14 @@ def test_the_windows_dialog_captures_navigation_keys(
 
 @_KEYS
 def test_navigation_keys_leave_the_linux_dialog_to_the_input_reader(
-    app: QApplication, key: Qt.Key, scan_code: int, virtual_key: int, text: str
+    qapp: QApplication, key: Qt.Key, scan_code: int, virtual_key: int, text: str
 ) -> None:
     service = _Service()
     dialog = LinuxHotkeyCaptureDialog('FFlagTest', cast('LinuxHotkeyService', service))
-    _show(app, dialog)
+    _show(qapp, dialog)
 
     # Qt can deliver the key before the reader's thread does
-    _type(app, dialog, key, scan_code, virtual_key, text)
+    _type(qapp, dialog, key, scan_code, virtual_key, text)
     assert dialog.isVisible()
 
     service.key_pressed.emit(57, 0)
@@ -103,9 +97,9 @@ def test_navigation_keys_leave_the_linux_dialog_to_the_input_reader(
     assert dialog.binding == {'platform': 'linux_evdev', 'scan_code': 57, 'modifiers': 0}
 
 
-def test_the_buttons_still_work_with_the_mouse(app: QApplication) -> None:
+def test_the_buttons_still_work_with_the_mouse(qapp: QApplication) -> None:
     dialog = WindowsHotkeyCaptureDialog('FFlagTest')
-    _show(app, dialog)
+    _show(qapp, dialog)
     clear = next(
         button for button in dialog.findChildren(QPushButton) if button.text() == 'Clear Keybind'
     )

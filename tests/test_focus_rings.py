@@ -20,15 +20,13 @@ if TYPE_CHECKING:
 
 
 @pytest.fixture
-def rings() -> Iterator[QApplication]:
-    existing = QApplication.instance()
-    app = existing if isinstance(existing, QApplication) else QApplication([])
+def rings(qapp: QApplication) -> Iterator[QApplication]:
     tracker = FocusRings()
-    tracker.install(app)
+    tracker.install(qapp)
     try:
-        yield app
+        yield qapp
     finally:
-        tracker.remove(app)
+        tracker.remove(qapp)
 
 
 def _dialog() -> tuple[QDialog, QListWidget, QPushButton, QPushButton]:

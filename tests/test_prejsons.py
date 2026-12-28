@@ -4,21 +4,19 @@ from __future__ import annotations
 
 import json
 import threading
-import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from PySide6.QtWidgets import QApplication
 
 from fleasion.gui import add_dump_dialog, prejsons_dialog
 from fleasion.prejsons import catalog as catalog_module, custom_dumps, roblox, scrapes
 from fleasion.prejsons.catalog import CATALOG_URL, Catalog, load_catalog
+from tests.waiting import process_events_until
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
-
+    from PySide6.QtWidgets import QApplication
 ORIGINALS = f'https://raw.githubusercontent.com/fleasion/scrape-arsenal/{"a" * 40}/originals.json'
 REPLACEMENTS = f'https://raw.githubusercontent.com/fleasion/scrape-arsenal/{"a" * 40}/replacements.json'
 
@@ -164,18 +162,9 @@ def test_icons_skip_ids_that_would_fail_the_request(web: Web) -> None:
     assert roblox.fetch_icon_urls([-5, 1, 2, 10**22]) == {1: 'https://icons.test/1'}
 
 
-def _wait_until(condition: Callable[[], bool]) -> None:
-    deadline = time.monotonic() + 5
-    while not condition():
-        assert time.monotonic() < deadline, 'Timed out'
-        QApplication.processEvents()
-        time.sleep(0.005)
-
-
 def test_window_shows_the_catalogue(
-    web: Web, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    qapp: QApplication, web: Web, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    app = QApplication.instance() or QApplication([])
     for cache in ('_universe_ids', '_details_cache', '_thumb_bytes_cache'):
         monkeypatch.setattr(prejsons_dialog, cache, {})
     monkeypatch.setattr(prejsons_dialog, '_default_thumb_bytes_cache', [b'default'])
@@ -204,7 +193,7 @@ def test_window_shows_the_catalogue(
 
     # A dump added while the list loads would show twice
     assert not vars(dialog)['_add_card'].isEnabled()
-    _wait_until(lambda: bool(cards) and not workers)
+    process_events_until(lambda: bool(cards) and not workers)
 
     assert [card.game_name for card in cards] == ['Arsenal!', 'Roblox', 'Arsenal!']
     assert cards[0].credit_label.text().endswith('Sky, Leah')
@@ -217,12 +206,12 @@ def test_window_shows_the_catalogue(
     assert not any('/universe' in url for url in web.requests)
 
     cards[0].assets_btn.click()
-    _wait_until(lambda: bool(opened))
+    process_events_until(lambda: bool(opened))
     assert opened == [({'Guns': [1, 2]}, 'Arsenal (Assets)')]
 
-    _wait_until(lambda: not workers)
+    process_events_until(lambda: not workers)
     dialog.deleteLater()
-    app.processEvents()
+    qapp.processEvents()
 
 
 # Custom dumps
@@ -323,9 +312,8 @@ def test_a_dump_that_cannot_be_saved_leaves_no_copies(
 
 
 def test_the_import_window_fetches_in_the_background(
-    web: Web, monkeypatch: pytest.MonkeyPatch
+    qapp: QApplication, web: Web, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    app = QApplication.instance() or QApplication([])
     web.pages['https://dumps.test/dump.json'] = b'{"name": "Mine"}'
     release = threading.Event()
     threads: list[threading.Thread] = []
@@ -355,20 +343,20 @@ def test_the_import_window_fetches_in_the_background(
     assert not dialog.import_btn.isEnabled()
     assert not dialog.location_edit.isEnabled()
     release.set()
-    _wait_until(lambda: len(warnings) == 2)
+    process_events_until(lambda: len(warnings) == 2)
     assert '404' in warnings[1]
     assert dialog.import_btn.isEnabled()
 
     dialog.location_edit.setText('https://dumps.test/dump.json')
     dialog.import_btn.click()
-    _wait_until(lambda: bool(imported))
+    process_events_until(lambda: bool(imported))
     assert [game['name'] for game, _path in imported[0]] == ['Mine']
     assert not dialog.isVisible()
     assert threading.current_thread() not in threads
 
     # Quitting by a signal, which closes no windows, gives up too
     dialog = add_dump_dialog.AddDumpDialog()
-    app.aboutToQuit.emit()
+    qapp.aboutToQuit.emit()
     assert vars(dialog)['_stopped'].is_set()
     dialog.deleteLater()
 
@@ -379,12 +367,12 @@ def test_the_import_window_fetches_in_the_background(
     dialog.location_edit.setText('https://dumps.test/dump.json')
     dialog.show()
     dialog.import_btn.click()
-    _wait_until(lambda: len(threads) == 3)
+    process_events_until(lambda: len(threads) == 3)
     dialog.reject()
     release.set()
     jobs = vars(dialog)['_jobs']
-    _wait_until(lambda: not vars(jobs)['_running'])
+    process_events_until(lambda: not vars(jobs)['_running'])
     assert len(imported) == 1
     assert len(custom_dumps.load_custom_dumps()) == 1
     dialog.deleteLater()
-    app.processEvents()
+    qapp.processEvents()

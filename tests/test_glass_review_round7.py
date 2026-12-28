@@ -11,15 +11,14 @@ import pytest
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
-from PySide6.QtWidgets import QApplication
+from libfleasion.animation import Rig
 
-from tests.config_fakes import current_maps
 from fleasion.config import app_config as app_config_module
 from fleasion.gui import conflicts
 from fleasion.proxy.addons.texture_stripper import TextureStripper, batch_request
 from fleasion.proxy.replacement_index import ReplacementIndex
 from fleasion.utils.formats.json_types import JsonValue
-from libfleasion.animation import Rig
+from tests.config_fakes import current_maps
 
 if TYPE_CHECKING:
     from fleasion.config.types import ReplacementMaps
@@ -30,12 +29,6 @@ def config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> app_config_module
     monkeypatch.setattr(app_config_module, 'CONFIG_FILE', tmp_path / 'settings.json')
     monkeypatch.setattr(app_config_module, 'CONFIGS_FOLDER', tmp_path / 'configs')
     return app_config_module.AppConfig.load()
-
-
-@pytest.fixture
-def app() -> QApplication:
-    instance = QApplication.instance()
-    return instance if isinstance(instance, QApplication) else QApplication([])
 
 
 def _enable(config: app_config_module.AppConfig, name: str, key: str, *, mode: str = 'id') -> None:

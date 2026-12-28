@@ -21,14 +21,12 @@ if TYPE_CHECKING:
 
 
 @pytest.fixture
-def app() -> Iterator[QApplication]:
-    existing = QApplication.instance()
-    application = existing if isinstance(existing, QApplication) else QApplication([])
+def app(qapp: QApplication) -> Iterator[QApplication]:
     try:
-        yield application
+        yield qapp
     finally:
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-        application.processEvents()
+        qapp.processEvents()
 
 
 @pytest.mark.parametrize('image_size', [(1600, 200), (200, 1600)])

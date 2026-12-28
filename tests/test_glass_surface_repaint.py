@@ -20,17 +20,16 @@ from fleasion.gui.theme import ThemeManager
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+
     from PySide6.QtGui import QPaintEvent
 
 
 @pytest.fixture
-def app(monkeypatch: pytest.MonkeyPatch) -> Iterator[QApplication]:
-    existing = QApplication.instance()
-    application = existing if isinstance(existing, QApplication) else QApplication([])
+def app(qapp: QApplication, monkeypatch: pytest.MonkeyPatch) -> Iterator[QApplication]:
     monkeypatch.setattr(state, 'settings', GlassSettings())
     monkeypatch.setattr(state, 'base_palette', None)
     monkeypatch.setattr(state, 'dark', True)
-    yield application
+    yield qapp
 
 
 def _image() -> QImage:

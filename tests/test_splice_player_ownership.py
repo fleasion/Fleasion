@@ -85,13 +85,8 @@ def test_a_joining_player_does_not_wait_for_the_largest_one(
 
 
 def test_a_lookup_that_succeeds_is_not_logged_as_stopped(
-    scans: list[tuple[int, list[bytes]]], monkeypatch: pytest.MonkeyPatch
+    scans: list[tuple[int, list[bytes]]], monkeypatch: pytest.MonkeyPatch, logged: list[str]
 ) -> None:
-    lines: list[str] = []
-
-    def log(_category: str, message: str) -> None:
-        lines.append(message)
-
     def scan(pid: int, *, client_random: Sequence[bytes], **_: object) -> dict[bytes, Secrets]:
         scans.append((pid, list(client_random)))
         return {FIRST: cast('Secrets', {'LABEL': b'secret'})}
@@ -103,9 +98,8 @@ def test_a_lookup_that_succeeds_is_not_logged_as_stopped(
             await asyncio.sleep(0)
 
     monkeypatch.setattr(splice_keys, 'scan_windows', scan)
-    monkeypatch.setattr(splice_keys.log_buffer, 'log', log)
     asyncio.run(look_up())
-    assert [line.endswith('found=1') for line in lines] == [True]
+    assert [line.endswith('found=1') for line in logged] == [True]
 
 
 def test_an_unknown_connection_falls_back_to_the_largest_player(

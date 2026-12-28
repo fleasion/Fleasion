@@ -27,11 +27,9 @@ if TYPE_CHECKING:
 
 
 @pytest.fixture
-def app() -> Iterator[QApplication]:
-    existing = QApplication.instance()
-    application = existing if isinstance(existing, QApplication) else QApplication([])
-    yield application
-    application.processEvents()
+def app(qapp: QApplication) -> Iterator[QApplication]:
+    yield qapp
+    qapp.processEvents()
 
 
 @pytest.fixture

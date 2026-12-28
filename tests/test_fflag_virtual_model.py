@@ -13,17 +13,12 @@ from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox
 
+from fleasion.config.app_config import AppConfig
 from fleasion.gui.modifications_tab import CustomFFlagEditor
 from tests.config_fakes import config_with
-from fleasion.config.app_config import AppConfig
 
 if TYPE_CHECKING:
     from fleasion.proxy.master import ProxyMaster
-
-
-def _app() -> QApplication:
-    instance = QApplication.instance()
-    return cast('QApplication', instance) if instance is not None else QApplication([])
 
 
 def _editor(flags: dict[str, str], *, folders: dict[str, list[str]] | None = None) -> tuple[CustomFFlagEditor, AppConfig]:
@@ -42,9 +37,9 @@ def _editor(flags: dict[str, str], *, folders: dict[str, list[str]] | None = Non
 
 
 def test_virtual_table_keeps_its_viewport_bounded_and_data_editable(
+    qapp: QApplication,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    app = _app()
     flags = {f'DFIntStressFlag{i:06d}': str(i) for i in range(10_050)}
     editor, config = _editor(flags)
     assert editor._virtual_active  # pyright: ignore[reportPrivateUsage]
@@ -54,19 +49,19 @@ def test_virtual_table_keeps_its_viewport_bounded_and_data_editable(
     assert model.rowCount() == 10_050
     assert table.height() <= 420
     editor.show()
-    app.processEvents()
+    qapp.processEvents()
     scroll = table.verticalScrollBar()
     scroll.setValue(scroll.maximum())
-    app.processEvents()
+    qapp.processEvents()
     assert scroll.value() == scroll.maximum()
     assert model.index(10_049, 0).data(Qt.ItemDataRole.DisplayRole) == 'DFIntStressFlag010049'
 
     editor._search.setText('StressFlag000123')  # pyright: ignore[reportPrivateUsage]
-    app.processEvents()
+    qapp.processEvents()
     assert model.rowCount() == 1
     assert model.index(0, 1).data(Qt.ItemDataRole.UserRole) == '123'
     assert model.setData(model.index(0, 1), '456', Qt.ItemDataRole.EditRole)
-    app.processEvents()
+    qapp.processEvents()
     assert config.settings.custom_fflags['DFIntStressFlag000123'] == '456'
 
     assert model.setData(model.index(0, 2), Qt.CheckState.Unchecked, Qt.ItemDataRole.CheckStateRole)
@@ -77,7 +72,7 @@ def test_virtual_table_keeps_its_viewport_bounded_and_data_editable(
     assert 'DFIntStressFlag000123' not in config.settings.custom_fflags
 
     editor._search.clear()  # pyright: ignore[reportPrivateUsage]
-    app.processEvents()
+    qapp.processEvents()
     assert model.rowCount() == 10_050
     editor._sort_rows(1)  # pyright: ignore[reportPrivateUsage]
     assert model.rowCount() == 10_050
@@ -93,10 +88,10 @@ def test_virtual_table_keeps_its_viewport_bounded_and_data_editable(
     editor.close()
 
 
+@pytest.mark.usefixtures('qapp')
 def test_virtual_fastflag_rename_preserves_value_or_converts_boolean(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _app()
     monkeypatch.setattr(CustomFFlagEditor, '_VIRTUAL_THRESHOLD', 1)
     editor, config = _editor({'DFIntSpeed': '360', 'FStringOther': 'hello'})
     try:
@@ -112,9 +107,9 @@ def test_virtual_fastflag_rename_preserves_value_or_converts_boolean(
 
 
 def test_virtual_table_preserves_folder_and_selected_row_actions(
+    qapp: QApplication,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    app = _app()
     monkeypatch.setattr(CustomFFlagEditor, '_VIRTUAL_THRESHOLD', 2)
     editor, config = _editor(
         {'DFIntFirst': '1', 'DFIntSecond': '2', 'DFIntThird': '3'},
@@ -136,22 +131,22 @@ def test_virtual_table_preserves_folder_and_selected_row_actions(
     editor._delete_selected()  # pyright: ignore[reportPrivateUsage]
     assert config.settings.custom_fflags == {'DFIntRenamed': '1', 'DFIntThird': '3'}
     assert config.settings.custom_fflag_folders == {'Folder': ['DFIntRenamed']}
-    app.processEvents()
+    qapp.processEvents()
     editor.close()
 
 
 def test_ctrl_a_delete_clears_full_virtual_selection_without_materializing_rows(
+    qapp: QApplication,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    app = _app()
     flags = {f'DFIntBulk{i:06d}': '1' for i in range(12_000)}
     editor, config = _editor(flags)
     table = editor._virtual_table  # pyright: ignore[reportPrivateUsage]
     editor.show()
     table.setFocus()
-    app.processEvents()
+    qapp.processEvents()
     QTest.keyClick(table, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)
-    app.processEvents()
+    qapp.processEvents()
     ranges = table.selectionModel().selection()
     assert ranges.count() == 1
     assert ranges.at(0).top() == 0
@@ -165,7 +160,7 @@ def test_ctrl_a_delete_clears_full_virtual_selection_without_materializing_rows(
 
     monkeypatch.setattr(QMessageBox, 'question', approve)
     QTest.keyClick(table, Qt.Key.Key_Delete)
-    app.processEvents()
+    qapp.processEvents()
     assert confirmed == [True]
     assert config.settings.custom_fflags == {}
     assert not editor._virtual_active  # pyright: ignore[reportPrivateUsage]
@@ -176,8 +171,7 @@ def test_ctrl_a_delete_clears_full_virtual_selection_without_materializing_rows(
     os.environ.get('FLEASION_STRESS_FFLAGS') != '1',
     reason='Opt-in 956,000-row stress test (FLEASION_STRESS_FFLAGS=1)',
 )
-def test_956000_flags_render_and_scroll_without_allocating_cells() -> None:
-    app = _app()
+def test_956000_flags_render_and_scroll_without_allocating_cells(qapp: QApplication) -> None:
     editor, _config = _editor(
         {f'DFIntStressFlag{i:07d}': str(i) for i in range(956_000)}
     )
@@ -185,10 +179,10 @@ def test_956000_flags_render_and_scroll_without_allocating_cells() -> None:
     assert model.rowCount() == 956_000
     assert editor._table.rowCount() == 0  # pyright: ignore[reportPrivateUsage]
     editor.show()
-    app.processEvents()
+    qapp.processEvents()
     scroll = editor._virtual_table.verticalScrollBar()  # pyright: ignore[reportPrivateUsage]
     scroll.setValue(scroll.maximum())
-    app.processEvents()
+    qapp.processEvents()
     assert scroll.value() == scroll.maximum()
     assert model.index(955_999, 0).data(Qt.ItemDataRole.DisplayRole) == 'DFIntStressFlag0955999'
     editor.close()

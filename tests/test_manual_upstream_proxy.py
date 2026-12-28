@@ -9,8 +9,6 @@ import pytest
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
-from PySide6.QtWidgets import QApplication
-
 from fleasion.app.dialogs.proxy import manual_upstream_unusable
 from fleasion.config.types import UpstreamMode
 from fleasion.gui.settings_tab import SettingsTab
@@ -23,7 +21,7 @@ from tests.config_fakes import config_with
 
 if TYPE_CHECKING:
     from PySide6.QtCore import QTimer
-    from PySide6.QtWidgets import QLineEdit, QSpinBox
+    from PySide6.QtWidgets import QApplication, QLineEdit, QSpinBox
 
 _FIELDS = {
     UpstreamMode.HTTP_CONNECT: 'upstream_http_connect',
@@ -47,7 +45,13 @@ _CASES = [
 @pytest.mark.parametrize('mode', list(_FIELDS))
 @pytest.mark.parametrize(('host', 'port', 'username', 'password', 'kept'), _CASES)
 def test_only_an_unusable_address_resets_a_manual_proxy(
-    mode: UpstreamMode, host: str, port: int, username: str, password: str, kept: bool
+    qapp: QApplication,
+    mode: UpstreamMode,
+    host: str,
+    port: int,
+    username: str,
+    password: str,
+    kept: bool,
 ) -> None:
     field = _FIELDS[mode]
     config = config_with(
@@ -73,7 +77,6 @@ def test_only_an_unusable_address_resets_a_manual_proxy(
     assert (proxy is not None) is kept
 
     # While editing
-    app = QApplication.instance() or QApplication([])
     tab = SettingsTab(config)
     timer = cast('QTimer', vars(tab)['_manual_proxy_timer'])
     assert timer.isActive() is not kept
@@ -82,12 +85,11 @@ def test_only_an_unusable_address_resets_a_manual_proxy(
     assert not timer.isActive()
 
     tab.deleteLater()
-    app.processEvents()
+    qapp.processEvents()
 
 
 @pytest.mark.parametrize('mode', list(_WIDGETS))
-def test_filling_in_the_address_stops_the_reset(mode: UpstreamMode) -> None:
-    app = QApplication.instance() or QApplication([])
+def test_filling_in_the_address_stops_the_reset(qapp: QApplication, mode: UpstreamMode) -> None:
     config = config_with(upstream_transport_mode=mode)
     tab = SettingsTab(config)
     timer = cast('QTimer', vars(tab)['_manual_proxy_timer'])
@@ -105,7 +107,7 @@ def test_filling_in_the_address_stops_the_reset(mode: UpstreamMode) -> None:
     assert timer.isActive()
 
     tab.deleteLater()
-    app.processEvents()
+    qapp.processEvents()
 
 
 def test_other_modes_are_never_reset() -> None:

@@ -9,7 +9,6 @@ import pytest
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
-from config_fakes import config_with
 from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import QDragEnterEvent, QDragMoveEvent, QDropEvent
 from PySide6.QtWidgets import (
@@ -26,6 +25,7 @@ from fleasion.gui import replacer_tab as replacer_module
 from fleasion.gui.replacer_tab import ReplacerTab
 from fleasion.localization import set_language, tr
 from fleasion.widgets.type_filter_popup import CategoryFilterPopup
+from tests.config_fakes import config_with
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -46,16 +46,15 @@ def config() -> AppConfig:
 
 
 @pytest.fixture
-def tab(config: AppConfig) -> Iterator[ReplacerTab]:
-    app = cast('QApplication', QApplication.instance() or QApplication([]))
+def tab(qapp: QApplication, config: AppConfig) -> Iterator[ReplacerTab]:
     tab = ReplacerTab(config)
     tab.resize(900, 700)
     tab.show()
-    app.processEvents()
+    qapp.processEvents()
     yield tab
     tab.close()
     tab.deleteLater()
-    app.processEvents()
+    qapp.processEvents()
 
 
 @pytest.fixture(autouse=True)

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-from typing import cast
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
@@ -15,14 +14,8 @@ from fleasion.gui.cache_viewer.columns import ColumnFilterPopup
 from fleasion.gui.theme import ThemeManager
 
 
-def _qapp() -> QApplication:
-    app = QApplication.instance()
-    return cast('QApplication', app) if app is not None else QApplication([])
-
-
-def test_search_column_popup_paints_opaque_glass_surface() -> None:
+def test_search_column_popup_paints_opaque_glass_surface(qapp: QApplication) -> None:
     """No table text should show through the popup or its embedded container."""
-    app = _qapp()
     ThemeManager.apply_appearance('Glass', 'Dark', 'Ice')
     popup = ColumnFilterPopup()
     try:
@@ -59,11 +52,10 @@ def test_search_column_popup_paints_opaque_glass_surface() -> None:
         popup.close()
         popup.deleteLater()
         ThemeManager.apply_appearance('Fusion', 'Dark', 'Ice')
-        app.processEvents()
+        qapp.processEvents()
 
 
-def test_search_column_popup_keeps_fusion_surface() -> None:
-    app = _qapp()
+def test_search_column_popup_keeps_fusion_surface(qapp: QApplication) -> None:
     ThemeManager.apply_appearance('Fusion', 'Dark', 'Ice')
     popup = ColumnFilterPopup()
     try:
@@ -76,4 +68,4 @@ def test_search_column_popup_keeps_fusion_surface() -> None:
     finally:
         popup.close()
         popup.deleteLater()
-        app.processEvents()
+        qapp.processEvents()

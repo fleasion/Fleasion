@@ -19,8 +19,10 @@ from fleasion.proxy.flow import FlowResponse, ProxyFlow
 
 if TYPE_CHECKING:
     import threading
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable
     from pathlib import Path
+
+    from PySide6.QtWidgets import QWidget
 
     from fleasion.gui.subplace_joiner_tab import SubplaceGameCard
 
@@ -76,18 +78,13 @@ def games(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> JoinedGames:
 
 
 @pytest.fixture
-def new_tab(games: JoinedGames) -> Iterator[Callable[[], _Tab]]:
-    app = QApplication.instance() or QApplication([])
-    tabs: list[_Tab] = []
-
+def new_tab(opened: list[QWidget], games: JoinedGames) -> Callable[[], _Tab]:
     def build() -> _Tab:
-        tabs.append(_Tab(proxy_master=_ProxyMaster(games)))
-        return tabs[-1]
+        tab = _Tab(proxy_master=_ProxyMaster(games))
+        opened.append(tab)
+        return tab
 
-    yield build
-    for widget in tabs:
-        widget.deleteLater()
-    app.processEvents()
+    return build
 
 
 @pytest.fixture

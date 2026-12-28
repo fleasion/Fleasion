@@ -3,33 +3,27 @@
 from __future__ import annotations
 
 import os
-import time
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 import pytest
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 from PySide6.QtCore import QObject
-from PySide6.QtWidgets import QApplication
 
 from fleasion.utils.qt.gui_work import GuiWork
+from tests.waiting import process_events_until
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator
+    from collections.abc import Generator
+
+    from PySide6.QtWidgets import QApplication
 
 
 @pytest.fixture
-def work() -> GuiWork:
-    app = cast('QApplication', QApplication.instance() or QApplication([]))
-    owner = QObject(app)
+def work(qapp: QApplication) -> GuiWork:
+    owner = QObject(qapp)
     return GuiWork(owner)
-
-
-def _run(work: GuiWork, until: Callable[[], bool]) -> None:
-    deadline = time.monotonic() + 5
-    while not until() and time.monotonic() < deadline:
-        QApplication.processEvents()
 
 
 @pytest.mark.parametrize('last_step', [False, True])
@@ -51,7 +45,7 @@ def test_a_step_can_start_other_work(work: GuiWork, *, last_step: bool) -> None:
             ran.append('first went on')
 
     work.start(first())
-    _run(work, lambda: bool(finished))
+    process_events_until(lambda: bool(finished))
 
     assert ran == ['second', 'second ended']
     assert finished == [True]
@@ -70,7 +64,7 @@ def test_a_step_can_cancel_its_own_work(work: GuiWork) -> None:
             ran.append('closed')
 
     work.start(steps())
-    _run(work, lambda: bool(ran))
+    process_events_until(lambda: bool(ran))
 
     assert ran == ['closed']
     assert not work.running

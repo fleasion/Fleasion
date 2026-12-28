@@ -6,11 +6,8 @@ import asyncio
 import time
 from typing import TYPE_CHECKING
 
-import pytest
-
 from libfleasion.keyscan import Secrets
 
-from fleasion.proxy.transport import splice_keys as keys
 from fleasion.proxy.transport.splice_keys import KeyProvider, WalkPolicy
 from fleasion.utils.linux.client_keys import LinuxClientKey
 
@@ -21,13 +18,8 @@ if TYPE_CHECKING:
 
 
 def test_slow_tls_key_diagnostics_separate_queue_and_scan_time(
-    monkeypatch: pytest.MonkeyPatch,
+    logged: list[str],
 ) -> None:
-    messages: list[str] = []
-    def capture(_category: str, message: str) -> None:
-        messages.append(message)
-
-    monkeypatch.setattr(keys.log_buffer, 'log', capture)
     label = 'CLIENT_TRAFFIC_SECRET_0'
     first, second = b'\xaa' * 32, b'\xbb' * 32
 
@@ -51,11 +43,11 @@ def test_slow_tls_key_diagnostics_separate_queue_and_scan_time(
 
     asyncio.run(run())
     queued = [
-        message for message in messages
-        if 'queue_ms=' in message and int(message.split('queue_ms=', 1)[1].split()[0]) >= 400
+        line for line in logged
+        if 'queue_ms=' in line and int(line.split('queue_ms=', 1)[1].split()[0]) >= 400
     ]
     assert queued
-    assert queued[0].startswith('TLS key lookup: client=rosemary ')
+    assert queued[0].startswith('[TLS] TLS key lookup: client=rosemary ')
     fields = dict(field.split('=', 1) for field in queued[0].split() if '=' in field)
     assert int(fields['queue_ms']) >= 400
     assert int(fields['scan_ms']) >= 500

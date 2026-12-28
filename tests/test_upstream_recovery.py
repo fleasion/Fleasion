@@ -10,7 +10,6 @@ from typing import TYPE_CHECKING, cast
 import pytest
 
 from fleasion.proxy.server import FleasionProxy
-from fleasion.proxy.transport import connections as connections_module
 from fleasion.proxy.transport import upstream_pool as upstream_pool_module
 from fleasion.proxy.transport.upstream import (
     AutoConnector,
@@ -255,20 +254,16 @@ def test_a_splice_retries_logs_and_only_warns_about_a_block(
     monkeypatch: pytest.MonkeyPatch,
     failures: int,
     reply: bytes,
+    logged: list[str],
     *,
     denied: bool,
     reported: bool,
 ) -> None:
     warnings: list[str] = []
-    logged: list[str] = []
-
-    def log(_category: str, message: str) -> None:
-        logged.append(message)
 
     def warn(host: str, _error: str) -> None:
         warnings.append(host)
 
-    monkeypatch.setattr(connections_module.log_buffer, 'log', log)
     connector = _FlakyConnector(failures, access_denied=denied)
     writer = _Writer()
 
@@ -281,27 +276,22 @@ def test_a_splice_retries_logs_and_only_warns_about_a_block(
     assert writer.data.startswith(reply)
     assert connector.contexts == [None] * min(failures + 1, 3)
     assert warnings == ([HOST] if reported else [])
-    failed = [message for message in logged if message.startswith('Upstream connect failed')]
+    failed = [line for line in logged if line.startswith('[Proxy] Upstream connect failed')]
     assert len(failed) == (1 if failures > 1 else 0)
 
 
 def test_a_block_is_reported_even_if_the_client_already_left(
     monkeypatch: pytest.MonkeyPatch,
+    logged: list[str],
 ) -> None:
     class _ResetWriter(_Writer):
         async def drain(self) -> None:
             raise ConnectionResetError
 
     warnings: list[str] = []
-    logged: list[str] = []
-
-    def log(_category: str, message: str) -> None:
-        logged.append(message)
 
     def warn(host: str, _error: str) -> None:
         warnings.append(host)
-
-    monkeypatch.setattr(connections_module.log_buffer, 'log', log)
 
     async def run() -> None:
         proxy = _splice_proxy(monkeypatch, _FlakyConnector(3, access_denied=True), warn)
@@ -312,4 +302,4 @@ def test_a_block_is_reported_even_if_the_client_already_left(
     asyncio.run(run())
 
     assert warnings == [HOST]
-    assert any(message.startswith('Upstream connect failed') for message in logged)
+    assert any(line.startswith('[Proxy] Upstream connect failed') for line in logged)

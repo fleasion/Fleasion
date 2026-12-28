@@ -2,10 +2,11 @@ import socket
 from collections.abc import Callable
 from typing import Protocol, cast
 
+import pytest
+
 from fleasion.proxy.startup import upstream_setup
 from fleasion.proxy.system import dns as dns_module
 from fleasion.proxy.transport.upstream import UpstreamEndpoint
-from fleasion.utils import log_buffer
 
 _HTTPS_PORT = 443
 _DNS_A = 1
@@ -29,15 +30,6 @@ class _MonkeyPatch(Protocol):
     ) -> None: ...
 
 
-class _LogBufferStub:
-    def __init__(self, logs: list[tuple[str, str]] | None = None) -> None:
-        self._logs = logs
-
-    def log(self, category: str, message: str) -> None:
-        if self._logs is not None:
-            self._logs.append((category, message))
-
-
 def _resolve_real_endpoints(hosts: set[str]) -> dict[str, list[UpstreamEndpoint]]:
     resolver = cast('_ResolveRealEndpoints', dns_module.resolve_real_endpoints)
     return resolver(hosts)
@@ -53,9 +45,8 @@ def _refresh_real_upstream_endpoints(host: str) -> list[UpstreamEndpoint]:
 
 def test_resolve_real_endpoints_prefers_ipv4_when_os_returns_ipv6_first(
     monkeypatch: _MonkeyPatch,
+    logged: list[str],
 ) -> None:
-    logs: list[tuple[str, str]] = []
-
     def fake_getaddrinfo(host: str, port: int, family: int, socktype: int) -> list[_AddrInfo]:
         assert host == 'assetdelivery.roblox.com'
         assert port == _HTTPS_PORT
@@ -73,7 +64,6 @@ def test_resolve_real_endpoints_prefers_ipv4_when_os_returns_ipv6_first(
         ]
 
     monkeypatch.setattr(socket, 'getaddrinfo', fake_getaddrinfo)
-    monkeypatch.setattr(log_buffer, 'log', _LogBufferStub(logs).log)
 
     endpoints = _resolve_real_endpoints({'assetdelivery.roblox.com'})
 
@@ -83,9 +73,10 @@ def test_resolve_real_endpoints_prefers_ipv4_when_os_returns_ipv6_first(
         '93.184.216.34',
         '2606:2800:220:1:248:1893:25c8:1946',
     ]
-    assert any('93.184.216.34' in message for _category, message in logs)
+    assert any('93.184.216.34' in line for line in logged)
 
 
+@pytest.mark.usefixtures('logged')
 def test_public_dns_fallback_prefers_ipv4_before_ipv6(monkeypatch: _MonkeyPatch) -> None:
     queries: list[tuple[str, str, int]] = []
 
@@ -110,7 +101,6 @@ def test_public_dns_fallback_prefers_ipv4_before_ipv6(monkeypatch: _MonkeyPatch)
     monkeypatch.setattr(socket, 'getaddrinfo', fake_getaddrinfo)
     monkeypatch.setattr(dns_module, '_DNS_FALLBACK_SERVERS', ['dns.test'])
     monkeypatch.setattr(dns_module, '_dns_query_udp', fake_dns_query)
-    monkeypatch.setattr(log_buffer, 'log', _LogBufferStub().log)
 
     endpoints = _resolve_real_endpoints({'assetdelivery.roblox.com'})
 
@@ -126,6 +116,7 @@ def test_public_dns_fallback_prefers_ipv4_before_ipv6(monkeypatch: _MonkeyPatch)
     ]
 
 
+@pytest.mark.usefixtures('logged')
 def test_runtime_endpoint_refresh_collects_candidates_from_all_public_resolvers(
     monkeypatch: _MonkeyPatch,
 ) -> None:
@@ -152,7 +143,6 @@ def test_runtime_endpoint_refresh_collects_candidates_from_all_public_resolvers(
     monkeypatch.setattr(socket, 'getaddrinfo', fake_getaddrinfo)
     monkeypatch.setattr(dns_module, '_DNS_FALLBACK_SERVERS', ['dns-one.test', 'dns-two.test'])
     monkeypatch.setattr(dns_module, '_dns_query_udp', fake_dns_query)
-    monkeypatch.setattr(log_buffer, 'log', _LogBufferStub().log)
 
     endpoints = _refresh_real_upstream_endpoints('assetdelivery.roblox.com')
 

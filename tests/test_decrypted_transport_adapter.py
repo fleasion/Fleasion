@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from tests.proxy_fakes import FakeReplacements
-
 import asyncio
 from pathlib import Path
 from types import SimpleNamespace
@@ -12,9 +10,10 @@ from typing import TYPE_CHECKING, cast
 import pytest
 
 from fleasion.proxy.server import FleasionProxy
-from fleasion.proxy.types import AutoReplaceRule
 from fleasion.proxy.transport.upstream import UpstreamConnectResult
+from fleasion.proxy.types import AutoReplaceRule
 from fleasion.utils.security.certs import generate_ca, generate_multi_host_cert
+from tests.proxy_fakes import FakeReplacements, loopback_session
 
 if TYPE_CHECKING:
     from fleasion.proxy.addons.cache_scraper import CacheScraper
@@ -92,9 +91,6 @@ def test_decrypted_http_session_reuses_existing_replacement_engine(
                 writer.close()
                 await writer.wait_closed()
 
-        upstream_server = await asyncio.start_server(local_upstream, '127.0.0.1', 0)
-        upstream_port = upstream_server.sockets[0].getsockname()[1]
-        assert isinstance(upstream_port, int)
         proxy = _proxy(
             tmp_path,
             intercept_all_hosts=True,
@@ -104,33 +100,7 @@ def test_decrypted_http_session_reuses_existing_replacement_engine(
             ],
         )
 
-        async def serve_decrypted(
-            reader: asyncio.StreamReader, writer: asyncio.StreamWriter
-        ) -> None:
-            upstream_reader, upstream_writer = await asyncio.open_connection(
-                '127.0.0.1', upstream_port
-            )
-            try:
-                await proxy.serve_decrypted_http_session(
-                    reader,
-                    writer,
-                    'apis.roblox.com',
-                    UpstreamConnectResult(
-                        reader=upstream_reader,
-                        writer=upstream_writer,
-                        method='controlled_local_test',
-                        endpoint='127.0.0.1',
-                    ),
-                )
-            finally:
-                writer.close()
-                await writer.wait_closed()
-
-        adapter_server = await asyncio.start_server(serve_decrypted, '127.0.0.1', 0)
-        adapter_port = adapter_server.sockets[0].getsockname()[1]
-        assert isinstance(adapter_port, int)
-        try:
-            reader, writer = await asyncio.open_connection('127.0.0.1', adapter_port)
+        async with loopback_session(proxy, 'apis.roblox.com', local_upstream) as (reader, writer):
             writer.write(
                 b'POST /asset HTTP/1.1\r\n'
                 b'Host: apis.roblox.com\r\n'
@@ -140,21 +110,14 @@ def test_decrypted_http_session_reuses_existing_replacement_engine(
             )
             await writer.drain()
             response = await asyncio.wait_for(reader.read(), timeout=5.0)
-            writer.close()
-            await writer.wait_closed()
-            assert response.startswith(b'HTTP/1.1 200 OK\r\n')
-            assert response.endswith(b'client-original')
-            assert b'\r\ncontent-length: 15\r\n' in response.lower()
-            assert upstream_requests == [b'modified']
-            requests = proxy.inspector.entries()
-            assert len(requests) == 1
-            assert requests[0]['host'] == 'apis.roblox.com'
-        finally:
-            adapter_server.close()
-            upstream_server.close()
-            await adapter_server.wait_closed()
-            await upstream_server.wait_closed()
-            await proxy.stop()
+
+        assert response.startswith(b'HTTP/1.1 200 OK\r\n')
+        assert response.endswith(b'client-original')
+        assert b'\r\ncontent-length: 15\r\n' in response.lower()
+        assert upstream_requests == [b'modified']
+        requests = proxy.inspector.entries()
+        assert len(requests) == 1
+        assert requests[0]['host'] == 'apis.roblox.com'
 
     asyncio.run(run())
 

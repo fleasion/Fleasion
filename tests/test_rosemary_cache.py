@@ -83,8 +83,9 @@ def test_rosemary_clear_cache_deletes_storage_but_keeps_cookies_and_studio(
     assert guest_home is not None
     storage, cookie, studio_settings = _make_cache(guest_home)
     sibling_file = guest_home / 'Library/Application Support/Roblox/RobloxStudio/AutoSaves/work.rbxl'
-    messages = platform_linux.delete_cache()
-    assert 'Storage database deleted successfully' in messages
+    deletion = platform_linux.delete_cache()
+    assert deletion.complete
+    assert 'Storage database deleted successfully' in deletion.messages
     for name in (
         'rbx-storage.db', 'rbx-storage.db-wal', 'rbx-storage.db-shm',
         'rbx-storage.db-journal', 'rbx-storage.id', 'rbx-storage', 'rbx-storage-sc'
@@ -127,8 +128,9 @@ def test_rosemary_clear_cache_refuses_running_studio(
     monkeypatch.setattr(platform_linux, 'running_rosemary_studios', lambda **_kw: (678,))
     called: list[str] = []
     monkeypatch.setattr(platform_linux, 'terminate_roblox', lambda: called.append('terminate'))
-    messages = platform_linux.delete_cache()
-    assert 'Cache deletion aborted' in ' '.join(messages)
+    deletion = platform_linux.delete_cache()
+    assert not deletion.complete
+    assert 'Cache deletion aborted' in ' '.join(deletion.messages)
     assert (storage / 'rbx-storage.db').exists()
     assert called == []
 
@@ -141,7 +143,9 @@ def test_rosemary_clear_cache_refuses_unknown_prefix_and_symlinks(
     config.parent.mkdir(parents=True)
     config.write_text('{not-json')
     assert rosemary_guest_home(installation) is None
-    assert 'Cache deletion aborted' in ' '.join(platform_linux.delete_cache())
+    deletion = platform_linux.delete_cache()
+    assert not deletion.complete
+    assert 'Cache deletion aborted' in ' '.join(deletion.messages)
     config.unlink()
     guest_home = rosemary_guest_home(installation)
     assert guest_home is not None
@@ -152,8 +156,9 @@ def test_rosemary_clear_cache_refuses_unknown_prefix_and_symlinks(
     import shutil
     shutil.rmtree(storage / 'rbx-storage')
     (storage / 'rbx-storage').symlink_to(external, target_is_directory=True)
-    messages = platform_linux.delete_cache()
-    assert any('symbolic link' in message for message in messages)
+    deletion = platform_linux.delete_cache()
+    assert not deletion.complete
+    assert any('symbolic link' in message for message in deletion.messages)
     assert (external / 'untouched').read_text() == 'keep'
     assert cookie.exists()
 
@@ -193,7 +198,7 @@ def test_rosemary_configured_prefix_is_shared_by_cache_and_cookie_discovery(
     )
     assert rosemary_guest_home(installation) == guest_home
 
-    messages = platform_linux.delete_cache()
+    messages = platform_linux.delete_cache().messages
     assert 'Storage database deleted successfully' in messages
     assert not (storage / 'rbx-storage.db').exists()
     assert (guest_home / 'Library/Cookies/com.roblox.RobloxPlayer.cookies.tsv').exists()

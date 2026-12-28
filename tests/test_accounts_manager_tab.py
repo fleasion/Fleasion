@@ -25,9 +25,12 @@ from fleasion.proxy.addons import profile_picture_spoofer
 from fleasion.proxy.addons.profile_picture_spoofer import ProfilePictureSpoofer
 from fleasion.proxy.flow import FlowResponse, ProxyFlow
 from fleasion.utils.roblox import accounts
+from tests.waiting import wait_until
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable
+
+    from PySide6.QtWidgets import QWidget
 
 PLACE, OTHER = '222', '999'
 JOB = '31c26527-4db5-4d36-80c7-b58fa772fc2a'
@@ -133,27 +136,13 @@ def _save(path: Path, *names: str) -> None:
 
 
 @pytest.fixture
-def new_tab() -> Iterator[Callable[[], _Tab]]:
-    app = QApplication.instance() or QApplication([])
-    tabs: list[_Tab] = []
-
+def new_tab(opened: list[QWidget]) -> Callable[[], _Tab]:
     def build() -> _Tab:
-        tabs.append(_Tab())
-        return tabs[-1]
+        tab = _Tab()
+        opened.append(tab)
+        return tab
 
-    yield build
-    for widget in tabs:
-        widget.deleteLater()
-    app.processEvents()
-
-
-def _wait_for(done: Callable[[], bool]) -> bool:
-    deadline = time.monotonic() + 3
-    while time.monotonic() < deadline:
-        if done():
-            return True
-        time.sleep(0.005)
-    return False
+    return build
 
 
 def _answer_dialog(monkeypatch: pytest.MonkeyPatch, username: str, cookie: str) -> None:
@@ -355,7 +344,7 @@ def test_profile_pictures_stop_following_a_removed_account(
     tab.use_profile_pictures(spoofer)
 
     tab.switch_to(0)
-    assert _wait_for(lambda: spoofer.current_user_id() == '1')
+    wait_until(lambda: spoofer.current_user_id() == '1')
     tab.remove(0)
     assert spoofer.current_user_id() is None
 
@@ -368,7 +357,7 @@ def test_profile_pictures_stop_following_a_removed_account(
     assert 'Three' in tab.selected_text()
 
     tab.switch_to(0)
-    assert _wait_for(lambda: spoofer.current_user_id() == '2')
+    wait_until(lambda: spoofer.current_user_id() == '2')
     tab.find_signed_in_user()
     assert spoofer.current_user_id() == '2'
 
@@ -388,7 +377,7 @@ def test_reopening_the_dashboard_keeps_the_picked_account(
     tab.find_signed_in_user()
     assert spoofer.current_user_id() == '1'
     tab.switch_to(1)
-    assert _wait_for(lambda: spoofer.current_user_id() == '2')
+    wait_until(lambda: spoofer.current_user_id() == '2')
 
     # Closing the dashboard deletes the tab, and Roblox keeps its own login
     reopened = new_tab()
@@ -746,7 +735,7 @@ def test_turning_multi_instance_off_stops_a_busy_handle_search(
     tab = new_tab()
     before = set(threading.enumerate())
     tab.toggle_multi_instance(enabled=True)
-    assert _wait_for(lambda: {1, 2} <= set(searched))
+    wait_until(lambda: {1, 2} <= set(searched))
     searching = set(threading.enumerate()) - before
     assert len(searching) == 3
 

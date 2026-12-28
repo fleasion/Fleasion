@@ -142,13 +142,6 @@ def _wait_all_exit(_pids: set[int], _timeout: float) -> set[int]:
     return set[int]()
 
 
-def _log_callback(logs: list[tuple[str, str]]) -> Callable[[str, str], None]:
-    def callback(category: str, message: str) -> None:
-        logs.append((category, message))
-
-    return callback
-
-
 def _make_player_app(path: Path) -> Path:
     resources = path / 'Contents' / 'Resources'
     macos = path / 'Contents' / 'MacOS'
@@ -208,7 +201,7 @@ def test_macos_cache_clear_terminates_managed_rosemary_before_deletion(
 
     monkeypatch.setattr(platform_macos, 'shutdown_managed_rosemary_session', terminate_managed)
     monkeypatch.setattr(platform_macos, 'is_roblox_running', lambda: False)
-    notes = platform_macos.delete_cache()
+    notes = platform_macos.delete_cache().messages
     assert order == ['terminate-managed', 'wait-for-managed-exit']
     assert notes[0] == 'Fleasion-managed Roblox is running, terminating...'
     assert 'Fleasion-managed Roblox terminated successfully' in notes
@@ -236,8 +229,9 @@ def test_macos_cache_clear_aborts_if_managed_guest_cannot_exit(
     monkeypatch.setattr(platform_macos, 'shutdown_managed_rosemary_session', terminate_managed)
     monkeypatch.setattr(platform_macos, 'is_roblox_running',
                         lambda: pytest.fail('Should abort before deleting any cache'))
-    notes = platform_macos.delete_cache()
-    assert notes[-1] == 'Cache deletion aborted'
+    deletion = platform_macos.delete_cache()
+    assert not deletion.complete
+    assert deletion.messages[-1] == 'Cache deletion aborted'
     assert storage.read_bytes() == b'live-storage'
 
 
@@ -254,7 +248,7 @@ def test_macos_cache_clear_proceeds_with_no_managed_guest(
     monkeypatch.setattr(platform_macos, 'APP_CACHE_DIR', cache)
     monkeypatch.setattr(platform_macos, 'active_managed_rosemary_session', lambda: None)
     monkeypatch.setattr(platform_macos, 'is_roblox_running', lambda: False)
-    notes = platform_macos.delete_cache()
+    notes = platform_macos.delete_cache().messages
     assert not storage.exists()
     assert not (cache / 'object').exists()
     assert 'Storage database deleted successfully' in notes
@@ -324,11 +318,11 @@ def test_terminate_roblox_escalates_only_captured_pids(
 
 def test_terminate_roblox_chases_background_replacement(
     monkeypatch: pytest.MonkeyPatch,
+    logged: list[str],
 ) -> None:
     pid_snapshots = iter([[101], [303], [], []])
     signals: list[tuple[int, object]] = []
     waits = iter([set[int](), set[int]()])
-    logs: list[tuple[str, str]] = []
 
     monkeypatch.setattr(platform_macos, 'ROBLOX_APP_CANDIDATES', ())
     monkeypatch.setattr(platform_macos, '_process_pids', _pid_snapshot_callback(pid_snapshots))
@@ -342,21 +336,20 @@ def test_terminate_roblox_chases_background_replacement(
     monkeypatch.setattr(platform_macos.time, 'sleep', _no_sleep)
     ticks = iter([0.0, 0.0, 0.0, 0.1, 4.0, 4.0])
     monkeypatch.setattr(platform_macos.time, 'monotonic', lambda: next(ticks, 4.0))
-    monkeypatch.setattr(platform_macos.log_buffer, 'log', _log_callback(logs))
 
     assert platform_macos.terminate_roblox() is True
     assert signals == [
         (101, platform_macos.signal.SIGTERM),
         (303, platform_macos.signal.SIGTERM),
     ]
-    assert any('replacement/background Player process(es)' in message for _, message in logs)
+    assert any('replacement/background Player process(es)' in line for line in logged)
 
 
 def test_terminate_roblox_skips_sigkill_when_pid_identity_changes(
     monkeypatch: pytest.MonkeyPatch,
+    logged: list[str],
 ) -> None:
     signals: list[tuple[int, object]] = []
-    logs: list[tuple[str, str]] = []
     identity_reads = iter(['Mon Aug 31 17:00:00 2026 /Applications/Roblox.app/RobloxPlayer',
                            'Mon Aug 31 17:00:02 2026 /usr/bin/unrelated'])
 
@@ -375,30 +368,28 @@ def test_terminate_roblox_skips_sigkill_when_pid_identity_changes(
     monkeypatch.setattr(platform_macos.time, 'sleep', _no_sleep)
     ticks = iter([0.0, 0.0, 4.0, 4.0])
     monkeypatch.setattr(platform_macos.time, 'monotonic', lambda: next(ticks, 4.0))
-    monkeypatch.setattr(platform_macos.log_buffer, 'log', _log_callback(logs))
 
     assert platform_macos.terminate_roblox() is True
     assert signals == [(505, platform_macos.signal.SIGTERM)]
-    assert any('numeric PID was reused by a different process' in message for _, message in logs)
+    assert any('numeric PID was reused by a different process' in line for line in logged)
 
 
 def test_terminate_roblox_reports_pid_that_survives_sigkill(
     monkeypatch: pytest.MonkeyPatch,
+    logged: list[str],
 ) -> None:
     signals: list[tuple[int, object]] = []
     waits = iter([{404}, {404}])
-    logs: list[tuple[str, str]] = []
 
     monkeypatch.setattr(platform_macos, 'ROBLOX_APP_CANDIDATES', ())
     monkeypatch.setattr(platform_macos, '_process_pids', _pid_snapshot_callback(iter([[404]])))
     monkeypatch.setattr(platform_macos, '_process_identity', _identity_callback({404: 'start-d'}))
     monkeypatch.setattr(platform_macos, '_signal_process', _signal_callback(signals))
     monkeypatch.setattr(platform_macos, '_wait_for_pids_exit', _wait_callback(waits))
-    monkeypatch.setattr(platform_macos.log_buffer, 'log', _log_callback(logs))
 
     assert platform_macos.terminate_roblox() is False
     assert signals[-1] == (404, platform_macos.signal.SIGKILL)
-    assert any('remained alive after SIGKILL: 404' in message for _, message in logs)
+    assert any('remained alive after SIGKILL: 404' in line for line in logged)
 
 
 def test_discovers_froststrap_versions_and_appleblox_custom_path(
@@ -573,7 +564,7 @@ def test_incremental_uri_parser_waits_for_complete_argument_block() -> None:
 
 
 def test_uri_interceptor_kills_known_pid_before_handoff(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, logged: list[str]
 ) -> None:
     app = tmp_path / 'Custom Roblox.app'
     _make_player_app(app)
@@ -586,7 +577,6 @@ def test_uri_interceptor_kills_known_pid_before_handoff(
     )
     calls: list[tuple[int, int]] = []
     handoffs: list[tuple[platform_macos.MacOSRobloxPlayerLaunch, str]] = []
-    logs: list[tuple[object, ...]] = []
     interceptor = platform_macos.MacOSRobloxUriInterceptor(
         is_armed=_always_true,
         on_intercepted=lambda received_launch, target: handoffs.append((received_launch, target)),
@@ -598,11 +588,6 @@ def test_uri_interceptor_kills_known_pid_before_handoff(
             raise ProcessLookupError
 
     monkeypatch.setattr(platform_macos.os, 'kill', fake_kill)
-
-    def record_log(*args: object) -> None:
-        logs.append(args)
-
-    monkeypatch.setattr(platform_macos.log_buffer, 'log', record_log)
     monkeypatch.setattr(
         platform_macos,
         '_first_process_pid',
@@ -614,7 +599,7 @@ def test_uri_interceptor_kills_known_pid_before_handoff(
 
     assert calls[0] == (123, platform_macos.signal.SIGKILL)
     assert handoffs == [(launch, target)]
-    assert all(target not in ' '.join(map(str, entry)) for entry in logs)
+    assert all(target not in line for line in logged)
 
 
 @pytest.mark.skipif(

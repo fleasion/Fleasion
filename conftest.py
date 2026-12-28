@@ -8,9 +8,12 @@ import threading
 from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path, PurePath
 from tempfile import TemporaryDirectory
-from typing import Final, Protocol, cast
+from typing import TYPE_CHECKING, Final, Protocol, cast
 
 import pytest
+
+if TYPE_CHECKING:
+    from PySide6.QtWidgets import QApplication, QWidget
 
 _THREADED_ASYNCIO_MARKER = 'threaded_asyncio'
 
@@ -216,6 +219,42 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     )
 
 
+@pytest.fixture(scope='session')
+def qapp() -> QApplication:
+    """The one Qt application of the test run, drawn off the screen."""
+    os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+    from PySide6.QtWidgets import QApplication  # ruff: ignore[import-outside-top-level]
+
+    return cast('QApplication', QApplication.instance() or QApplication([]))
+
+
+@pytest.fixture
+def opened(qapp: QApplication, monkeypatch: pytest.MonkeyPatch) -> Iterator[list[QWidget]]:
+    """Widgets to close and delete after the test, for fixtures that build them."""
+    # Closing a widget may still need what the test replaced
+    del monkeypatch
+    widgets: list[QWidget] = []
+    yield widgets
+    for widget in widgets:
+        widget.close()
+        widget.deleteLater()
+    qapp.processEvents()
+
+
+@pytest.fixture
+def logged(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """What the test logs, as ``[category] message``, kept out of the log file."""
+    from fleasion.utils.logging import log_buffer  # ruff: ignore[import-outside-top-level]
+
+    lines: list[str] = []
+
+    def log(category: str, message: str) -> None:
+        lines.append(f'[{category}] {message}')
+
+    monkeypatch.setattr(log_buffer, 'log', log)
+    return lines
+
+
 @pytest.fixture(autouse=True)  # ruff: ignore[pytest-fixture-autouse]
 def _finish_qt_deletions() -> Iterator[None]:  # pyright: ignore[reportUnusedFunction]
     """Dispatch Qt deferred destruction after each test and its fixtures finish."""
@@ -223,10 +262,14 @@ def _finish_qt_deletions() -> Iterator[None]:  # pyright: ignore[reportUnusedFun
     # Most tests never import Qt; do not initialize it just for teardown
     if 'PySide6.QtWidgets' not in sys.modules:
         return
-    from PySide6.QtCore import QCoreApplication, QEvent  # ruff: ignore[import-outside-top-level]
-    from PySide6.QtWidgets import QApplication  # ruff: ignore[import-outside-top-level]
+    from PySide6.QtCore import QCoreApplication, QEvent, Qt  # ruff: ignore[import-outside-top-level]
+    from PySide6.QtTest import QTest  # ruff: ignore[import-outside-top-level]
+    from PySide6.QtWidgets import QApplication, QWidget  # ruff: ignore[import-outside-top-level]
 
     if isinstance(QApplication.instance(), QApplication):
+        # Qt believes a key used with a test's key press is held until the next event
+        if QApplication.keyboardModifiers() != Qt.KeyboardModifier.NoModifier:
+            QTest.keyRelease(QWidget(), Qt.Key.Key_Shift)
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
         # Collected on another thread, leftover widgets crash Qt

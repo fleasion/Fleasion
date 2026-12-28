@@ -13,9 +13,8 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QIcon, QPalette
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon, QWidget
 
+from fleasion.app import qt_runtime as qt_runtime_module, tray as tray_module
 from fleasion.app.dialogs import proxy as dialogs_proxy_module
-from fleasion.app import qt_runtime as qt_runtime_module
-from fleasion.app import tray as tray_module
 from fleasion.app.tray import SystemTray
 from fleasion.localization import tr
 from fleasion.metadata import APP_METADATA
@@ -165,11 +164,11 @@ class _TrayIconStub:
 
 def test_linux_gui_dependency_check_reports_install_command(
     monkeypatch: pytest.MonkeyPatch,
+    logged: list[str],
 ) -> None:
     from fleasion.utils.linux import desktop as platform_linux
 
     critical_calls: list[tuple[object, ...]] = []
-    log_calls: list[tuple[str, str]] = []
     monkeypatch.setattr(qt_runtime_module.sys, 'platform', 'linux')
 
     def missing_packages() -> list[str]:
@@ -178,26 +177,19 @@ def test_linux_gui_dependency_check_reports_install_command(
     def critical(*args: object) -> None:
         critical_calls.append(args)
 
-    def log(category: str, message: str) -> None:
-        log_calls.append((category, message))
-
     monkeypatch.setattr(platform_linux, 'missing_linux_gui_packages', missing_packages)
     monkeypatch.setattr(qt_runtime_module.QMessageBox, 'critical', critical)
-    monkeypatch.setattr(qt_runtime_module.log_buffer, 'log', log)
 
     assert _check_linux_gui_dependencies() is False
     critical_message = cast('str', critical_calls[0][2])
     assert 'sudo pacman -S --needed qt6-base' in critical_message
     assert 'Required package:\n  • qt6-base' in critical_message
-    assert log_calls == [
+    assert logged == [
         (
-            'Linux GUI',
-            (
-                'A required Arch Linux GUI package is missing.\n'
-                '  Package: qt6-base\n'
-                '  Impact: Fleasion cannot reliably publish its system tray icon.\n'
-                '  Install: sudo pacman -S --needed qt6-base'
-            ),
+            '[Linux GUI] A required Arch Linux GUI package is missing.\n'
+            '  Package: qt6-base\n'
+            '  Impact: Fleasion cannot reliably publish its system tray icon.\n'
+            '  Install: sudo pacman -S --needed qt6-base'
         )
     ]
 
@@ -238,8 +230,7 @@ def test_xfce_desktop_detection(monkeypatch: pytest.MonkeyPatch) -> None:
     assert _is_xfce_desktop() is False
 
 
-def test_xfce_notification_uses_an_opaque_surface() -> None:
-    app = QApplication.instance() or QApplication([])
+def test_xfce_notification_uses_an_opaque_surface(qapp: QApplication) -> None:
     notification = _xfce_notification(
         'Fleasion',
         'Fleasion is still running in the system tray.',
@@ -254,7 +245,7 @@ def test_xfce_notification_uses_an_opaque_surface() -> None:
     assert notification.palette().color(QPalette.ColorRole.Window).alpha() == 255
 
     notification.close()
-    app.processEvents()
+    qapp.processEvents()
 
 
 def test_dashboard_close_uses_styled_notification_on_xfce(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -298,8 +289,7 @@ def test_lost_macos_helper_is_shown_as_a_notification(monkeypatch: pytest.Monkey
     assert shown == [(APP_METADATA.name, tr('tray.macos_helper_lost'))] * 2
 
 
-def test_lost_macos_helper_reaches_the_main_thread() -> None:
-    app = QApplication.instance() or QApplication([])
+def test_lost_macos_helper_reaches_the_main_thread(qapp: QApplication) -> None:
     invoker = dialogs_proxy_module.ProxyErrorInvoker()
     threads: list[threading.Thread] = []
     invoker.helper_lost.connect(lambda: threads.append(threading.current_thread()))
@@ -307,7 +297,7 @@ def test_lost_macos_helper_reaches_the_main_thread() -> None:
     worker = threading.Thread(target=invoker.helper_lost.emit)
     worker.start()
     worker.join()
-    app.processEvents()
+    qapp.processEvents()
 
     assert threads == [threading.main_thread()]
 
@@ -326,15 +316,16 @@ def test_dashboard_toggle_shows_hidden_window() -> None:
 
 @pytest.mark.parametrize('maximized', [True, False])
 @pytest.mark.parametrize('opened_by', ['toggle', 'menu'])
-def test_opening_a_minimised_dashboard_restores_it(maximized: bool, opened_by: str) -> None:
-    app = QApplication.instance() or QApplication([])
+def test_opening_a_minimised_dashboard_restores_it(
+    qapp: QApplication, maximized: bool, opened_by: str
+) -> None:
     dashboard = QWidget()
     if maximized:
         dashboard.showMaximized()
     else:
         dashboard.show()
     dashboard.setWindowState(dashboard.windowState() | Qt.WindowState.WindowMinimized)
-    app.processEvents()
+    qapp.processEvents()
     system_tray = SystemTray.__new__(SystemTray)
     system_tray.__dict__['dashboard_window'] = dashboard
 
@@ -342,7 +333,7 @@ def test_opening_a_minimised_dashboard_restores_it(maximized: bool, opened_by: s
         _toggle_dashboard(system_tray)
     else:
         _show_replacer_config(system_tray)
-    app.processEvents()
+    qapp.processEvents()
 
     assert dashboard.isVisible()
     assert not dashboard.isMinimized()
@@ -350,8 +341,9 @@ def test_opening_a_minimised_dashboard_restores_it(maximized: bool, opened_by: s
     dashboard.close()
 
 
-def test_show_logs_raises_and_activates_new_window(monkeypatch: pytest.MonkeyPatch) -> None:
-    app = QApplication.instance() or QApplication([])
+def test_show_logs_raises_and_activates_new_window(
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
     calls: list[str] = []
 
     class _RecordingLogsWindow(tray_module.LogsWindow):
@@ -373,19 +365,18 @@ def test_show_logs_raises_and_activates_new_window(monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(tray_module, 'LogsWindow', _RecordingLogsWindow)
 
     _show_logs(system_tray)
-    app.processEvents()
+    qapp.processEvents()
 
     assert calls[:3] == ['show', 'raise', 'activate']
     assert len(system_tray.open_windows) == 1
     assert system_tray.open_windows[0].isVisible()
 
     system_tray.open_windows[0].close()
-    app.processEvents()
+    qapp.processEvents()
     assert system_tray.open_windows == []
 
 
-def test_show_about_reuses_the_open_window() -> None:
-    app = QApplication.instance() or QApplication([])
+def test_show_about_reuses_the_open_window(qapp: QApplication) -> None:
     system_tray = SystemTray.__new__(SystemTray)
     system_tray.open_windows = []
     system_tray.__dict__['_apply_always_on_top_to_window'] = _noop_window
@@ -403,7 +394,7 @@ def test_show_about_reuses_the_open_window() -> None:
 
     window.close()
     window.deleteLater()
-    app.processEvents()
+    qapp.processEvents()
 
 
 def test_show_dashboard_enables_foreground_mode_before_showing_existing_window() -> None:

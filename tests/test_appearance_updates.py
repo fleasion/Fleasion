@@ -25,13 +25,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from tests.config_fakes import config_with
 from fleasion.appearance.colors import contrast
 from fleasion.gui import glass
 from fleasion.gui.settings_tab import SettingsTab
 from fleasion.gui.theme import ThemeManager
 from fleasion.widgets.menu_items import MenuItemDelegate
 from fleasion.widgets.spacing import CONTROL_HEIGHT
+from tests.config_fakes import config_with
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -40,16 +40,14 @@ if TYPE_CHECKING:
 
 
 @pytest.fixture
-def app() -> Iterator[QApplication]:
-    instance = QApplication.instance()
-    application = instance if isinstance(instance, QApplication) else QApplication([])
+def app(qapp: QApplication) -> Iterator[QApplication]:
     ThemeManager.apply_theme('Light')
-    original = application.styleSheet()
-    yield application
+    original = qapp.styleSheet()
+    yield qapp
     ThemeManager.apply_theme('Light')
-    application.setStyleSheet(original)
+    qapp.setStyleSheet(original)
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-    application.processEvents()
+    qapp.processEvents()
 
 
 def _unexpected_setup(*_args: object) -> None:

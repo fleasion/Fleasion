@@ -6,8 +6,6 @@ No Roblox client, game account, or process secrets are involved.
 
 from __future__ import annotations
 
-from tests.proxy_fakes import FakeReplacements
-
 import asyncio
 from pathlib import Path
 from types import SimpleNamespace
@@ -20,11 +18,10 @@ from h2.events import DataReceived, RequestReceived, StreamEnded, StreamReset
 
 from fleasion.proxy.flow import ProxyFlow
 from fleasion.proxy.server import FleasionProxy
-from fleasion.proxy.types import AutoReplaceRule, ModuleInterceptor
 from fleasion.proxy.transport.upstream import UpstreamConnectResult
+from fleasion.proxy.types import AutoReplaceRule, Direction, InterceptAction, ModuleInterceptor
 from fleasion.utils.security.certs import generate_ca, generate_multi_host_cert
-from fleasion.utils.logging import log_buffer
-from fleasion.proxy.types import Direction, InterceptAction
+from tests.proxy_fakes import FakeReplacements
 
 if TYPE_CHECKING:
     from fleasion.proxy.addons.cache_scraper import CacheScraper
@@ -465,16 +462,9 @@ def test_cdn_local_mesh_replacement_and_scraping_parity(tmp_path: Path, protocol
 @pytest.mark.parametrize('protocol', ['http/1.1', 'h2'])
 def test_cdn_local_serve_logs_omit_signed_query_parameters(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     protocol: str,
+    logged: list[str],
 ) -> None:
-    messages: list[str] = []
-
-    def capture(_category: str, message: str) -> None:
-        messages.append(message)
-
-    monkeypatch.setattr(log_buffer, 'log', capture)
-
     async def run() -> None:
         payload = b'synthetic-content'
         replacement = tmp_path / 'replacement.mesh'
@@ -497,7 +487,7 @@ def test_cdn_local_serve_logs_omit_signed_query_parameters(
         assert calls.cdn[0][1] == path
 
     asyncio.run(run())
-    local_logs = [message for message in messages if 'CDN local serve ' in message]
+    local_logs = [line for line in logged if 'CDN local serve ' in line]
     assert len(local_logs) == 2
     assert all('path=/v1/bytes/fixture ' in message for message in local_logs)
     assert all(

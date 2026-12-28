@@ -37,21 +37,16 @@ def test_toast_without_an_icon_has_no_image() -> None:
 
 @pytest.mark.parametrize('error', [None, OSError('refused'), ImportError('blocked')])
 def test_failed_toast_is_logged_and_reported(
-    monkeypatch: pytest.MonkeyPatch, error: Exception | None
+    monkeypatch: pytest.MonkeyPatch, error: Exception | None, logged: list[str]
 ) -> None:
     shown: list[tuple[object, ...]] = []
-    logged: list[str] = []
 
     def show(*args: object) -> None:
         if error is not None:
             raise error
         shown.append(args)
 
-    def log(_category: str, message: str) -> None:
-        logged.append(message)
-
     monkeypatch.setitem(tray_module.__dict__, 'show_toast', show)
-    monkeypatch.setattr(tray_module.log_buffer, 'log', log)
     tray = cast('SystemTray', SimpleNamespace(_ensure_notification_app_id=lambda: 'App'))
     result = SystemTray._show_windows_notification(tray, 'Title', 'Text', None)  # pyright: ignore[reportPrivateUsage]
     assert result is (error is None)

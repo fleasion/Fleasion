@@ -8,16 +8,15 @@ import pytest
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 from PySide6.QtCore import QItemSelectionModel, Qt
-from PySide6.QtWidgets import QApplication
 
 from fleasion.gui.proxy_tab import ProxyTrafficTab
 from fleasion.proxy.types import Direction
 
 if TYPE_CHECKING:
+    from PySide6.QtWidgets import QApplication
+
     from fleasion.gui.proxy_tab import ProxyTrafficSource
     from fleasion.proxy.types import ProxyRequestLogEntry
-
-_app: QApplication | None = None
 
 
 class _Inspector:
@@ -68,14 +67,14 @@ class _TrafficSource:
         return _Inspector(self.entries)
 
 
-def test_unchanged_poll_keeps_items_and_changed_poll_updates_selected_entry() -> None:
-    global _app
-    _app = cast('QApplication | None', QApplication.instance()) or QApplication([])
+def test_unchanged_poll_keeps_items_and_changed_poll_updates_selected_entry(
+    qapp: QApplication,
+) -> None:
     source = _TrafficSource()
     tab = ProxyTrafficTab(None, cast('ProxyTrafficSource', source))
     try:
         tab.show()
-        _app.processEvents()
+        qapp.processEvents()
         table = tab.ui.trafficTable
         table.selectRow(0)
         item = table.item(0, 0)
@@ -100,12 +99,10 @@ def test_unchanged_poll_keeps_items_and_changed_poll_updates_selected_entry() ->
     finally:
         tab.close()
         tab.deleteLater()
-        _app.processEvents()
+        qapp.processEvents()
 
 
-def test_hidden_tab_defers_render_but_shows_latest_traffic_immediately() -> None:
-    global _app
-    _app = cast('QApplication | None', QApplication.instance()) or QApplication([])
+def test_hidden_tab_defers_render_but_shows_latest_traffic_immediately(qapp: QApplication) -> None:
     source = _TrafficSource()
     tab = ProxyTrafficTab(None, cast('ProxyTrafficSource', source))
     try:
@@ -114,19 +111,17 @@ def test_hidden_tab_defers_render_but_shows_latest_traffic_immediately() -> None
         tab._refresh_traffic()  # pyright: ignore[reportPrivateUsage]
         assert tab.ui.trafficTable.rowCount() == 0
         tab.show()
-        _app.processEvents()
+        qapp.processEvents()
         assert tab.ui.trafficTable.rowCount() == 1
         status = tab.ui.trafficTable.item(0, 5)
         assert status is not None and status.text() == '200'
     finally:
         tab.close()
         tab.deleteLater()
-        _app.processEvents()
+        qapp.processEvents()
 
 
-def test_growing_mutable_response_updates_the_visible_size() -> None:
-    global _app
-    _app = cast('QApplication | None', QApplication.instance()) or QApplication([])
+def test_growing_mutable_response_updates_the_visible_size(qapp: QApplication) -> None:
     source = _TrafficSource()
     response = bytearray(b'first')
     source.entries[0]['response_raw'] = response
@@ -134,7 +129,7 @@ def test_growing_mutable_response_updates_the_visible_size() -> None:
     tab = ProxyTrafficTab(None, cast('ProxyTrafficSource', source))
     try:
         tab.show()
-        _app.processEvents()
+        qapp.processEvents()
         response.extend(b' second')
         source.entries[0]['size'] = len(response)
         tab._refresh_traffic()  # pyright: ignore[reportPrivateUsage]
@@ -143,12 +138,10 @@ def test_growing_mutable_response_updates_the_visible_size() -> None:
     finally:
         tab.close()
         tab.deleteLater()
-        _app.processEvents()
+        qapp.processEvents()
 
 
-def test_hidden_poll_skips_snapshot_unless_preservation_is_enabled() -> None:
-    global _app
-    _app = cast('QApplication | None', QApplication.instance()) or QApplication([])
+def test_hidden_poll_skips_snapshot_unless_preservation_is_enabled(qapp: QApplication) -> None:
     source = _TrafficSource()
     tab = ProxyTrafficTab(None, cast('ProxyTrafficSource', source))
     try:
@@ -161,23 +154,21 @@ def test_hidden_poll_skips_snapshot_unless_preservation_is_enabled() -> None:
         tab._preserve_enabled = False  # pyright: ignore[reportPrivateUsage]
         source.entries[0]['status'] = 201
         tab.show()
-        _app.processEvents()
+        qapp.processEvents()
         status = tab.ui.trafficTable.item(0, 5)
         assert status is not None and status.text() == '201'
     finally:
         tab.close()
         tab.deleteLater()
-        _app.processEvents()
+        qapp.processEvents()
 
 
-def test_hidden_traffic_update_preserves_selected_request_edits() -> None:
-    global _app
-    _app = cast('QApplication | None', QApplication.instance()) or QApplication([])
+def test_hidden_traffic_update_preserves_selected_request_edits(qapp: QApplication) -> None:
     source = _TrafficSource()
     tab = ProxyTrafficTab(None, cast('ProxyTrafficSource', source))
     try:
         tab.show()
-        _app.processEvents()
+        qapp.processEvents()
         tab.ui.trafficTable.selectRow(0)
         tab.ui.requestText.setPlainText('edited request')
         tab.hide()
@@ -186,7 +177,7 @@ def test_hidden_traffic_update_preserves_selected_request_edits() -> None:
         source.entries[0]['response_raw'] = b'HTTP/1.1 200 OK\r\n\r\n'
         tab._refresh_traffic()  # pyright: ignore[reportPrivateUsage]
         tab.show()
-        _app.processEvents()
+        qapp.processEvents()
         assert tab.ui.trafficTable.currentRow() == 0
         assert tab.ui.requestText.toPlainText() == 'edited request'
         assert tab.ui.responseText.toPlainText() == '200'
@@ -194,12 +185,12 @@ def test_hidden_traffic_update_preserves_selected_request_edits() -> None:
     finally:
         tab.close()
         tab.deleteLater()
-        _app.processEvents()
+        qapp.processEvents()
 
 
-def test_changed_row_updates_without_rebuilding_other_sorted_selected_rows() -> None:
-    global _app
-    _app = cast('QApplication | None', QApplication.instance()) or QApplication([])
+def test_changed_row_updates_without_rebuilding_other_sorted_selected_rows(
+    qapp: QApplication,
+) -> None:
     source = _TrafficSource()
     source.entries.extend([source.entries[0].copy(), source.entries[0].copy()])
     for index, entry in enumerate(source.entries):
@@ -208,7 +199,7 @@ def test_changed_row_updates_without_rebuilding_other_sorted_selected_rows() -> 
     tab = ProxyTrafficTab(None, cast('ProxyTrafficSource', source))
     try:
         tab.show()
-        _app.processEvents()
+        qapp.processEvents()
         table = tab.ui.trafficTable
         table.sortItems(3, Qt.SortOrder.DescendingOrder)
         tab._refresh_traffic()  # pyright: ignore[reportPrivateUsage]
@@ -239,12 +230,10 @@ def test_changed_row_updates_without_rebuilding_other_sorted_selected_rows() -> 
     finally:
         tab.close()
         tab.deleteLater()
-        _app.processEvents()
+        qapp.processEvents()
 
 
-def test_incremental_sorted_rows_match_full_rebuild() -> None:
-    global _app
-    _app = cast('QApplication | None', QApplication.instance()) or QApplication([])
+def test_incremental_sorted_rows_match_full_rebuild(qapp: QApplication) -> None:
     source = _TrafficSource()
     source.entries.extend(source.entries[0].copy() for _ in range(4))
     for index, entry in enumerate(source.entries):
@@ -256,7 +245,7 @@ def test_incremental_sorted_rows_match_full_rebuild() -> None:
     try:
         incremental.show()
         rebuilt.show()
-        _app.processEvents()
+        qapp.processEvents()
         for tab in (incremental, rebuilt):
             tab.ui.trafficTable.sortItems(5, Qt.SortOrder.DescendingOrder)
             tab.ui.highlightEdit.setText('host-2')
@@ -284,12 +273,10 @@ def test_incremental_sorted_rows_match_full_rebuild() -> None:
         for tab in (incremental, rebuilt):
             tab.close()
             tab.deleteLater()
-        _app.processEvents()
+        qapp.processEvents()
 
 
-def test_changed_sort_key_restores_source_order_for_equal_values() -> None:
-    global _app
-    _app = cast('QApplication | None', QApplication.instance()) or QApplication([])
+def test_changed_sort_key_restores_source_order_for_equal_values(qapp: QApplication) -> None:
     source = _TrafficSource()
     source.entries.extend(source.entries[0].copy() for _ in range(2))
     for index, entry in enumerate(source.entries):
@@ -298,7 +285,7 @@ def test_changed_sort_key_restores_source_order_for_equal_values() -> None:
     tab = ProxyTrafficTab(None, cast('ProxyTrafficSource', source))
     try:
         tab.show()
-        _app.processEvents()
+        qapp.processEvents()
         tab.ui.trafficTable.sortItems(5, Qt.SortOrder.AscendingOrder)
         source.entries[1]['status'] = 200
         tab._refresh_traffic()  # pyright: ignore[reportPrivateUsage]
@@ -312,12 +299,10 @@ def test_changed_sort_key_restores_source_order_for_equal_values() -> None:
     finally:
         tab.close()
         tab.deleteLater()
-        _app.processEvents()
+        qapp.processEvents()
 
 
-def test_poll_after_sort_change_restores_source_order_for_equal_values() -> None:
-    global _app
-    _app = cast('QApplication | None', QApplication.instance()) or QApplication([])
+def test_poll_after_sort_change_restores_source_order_for_equal_values(qapp: QApplication) -> None:
     source = _TrafficSource()
     source.entries.extend(source.entries[0].copy() for _ in range(2))
     for index, entry in enumerate(source.entries):
@@ -327,7 +312,7 @@ def test_poll_after_sort_change_restores_source_order_for_equal_values() -> None
     tab = ProxyTrafficTab(None, cast('ProxyTrafficSource', source))
     try:
         tab.show()
-        _app.processEvents()
+        qapp.processEvents()
         table = tab.ui.trafficTable
         table.sortItems(3, Qt.SortOrder.DescendingOrder)
         table.sortItems(5, Qt.SortOrder.AscendingOrder)
@@ -341,13 +326,13 @@ def test_poll_after_sort_change_restores_source_order_for_equal_values() -> None
     finally:
         tab.close()
         tab.deleteLater()
-        _app.processEvents()
+        qapp.processEvents()
 
 
 @pytest.mark.parametrize('order', [Qt.SortOrder.AscendingOrder, Qt.SortOrder.DescendingOrder])
-def test_incremental_row_add_and_evict_match_full_rebuild(order: Qt.SortOrder) -> None:
-    global _app
-    _app = cast('QApplication | None', QApplication.instance()) or QApplication([])
+def test_incremental_row_add_and_evict_match_full_rebuild(
+    qapp: QApplication, order: Qt.SortOrder
+) -> None:
     source = _TrafficSource()
     source.entries.extend(source.entries[0].copy() for _ in range(4))
     for index, entry in enumerate(source.entries):
@@ -359,7 +344,7 @@ def test_incremental_row_add_and_evict_match_full_rebuild(order: Qt.SortOrder) -
         for tab in (incremental, rebuilt):
             tab.show()
             tab.ui.trafficTable.sortItems(0, order)
-        _app.processEvents()
+        qapp.processEvents()
         for tab in (incremental, rebuilt):
             tab._refresh_traffic()  # pyright: ignore[reportPrivateUsage]
 
@@ -404,12 +389,10 @@ def test_incremental_row_add_and_evict_match_full_rebuild(order: Qt.SortOrder) -
         for tab in (incremental, rebuilt):
             tab.close()
             tab.deleteLater()
-        _app.processEvents()
+        qapp.processEvents()
 
 
-def test_evicted_current_row_clears_the_request_and_response() -> None:
-    global _app
-    _app = cast('QApplication | None', QApplication.instance()) or QApplication([])
+def test_evicted_current_row_clears_the_request_and_response(qapp: QApplication) -> None:
     source = _TrafficSource()
     second = source.entries[0].copy()
     second['id'] = 2
@@ -417,7 +400,7 @@ def test_evicted_current_row_clears_the_request_and_response() -> None:
     tab = ProxyTrafficTab(None, cast('ProxyTrafficSource', source))
     try:
         tab.show()
-        _app.processEvents()
+        qapp.processEvents()
         tab.ui.trafficTable.selectRow(0)
         tab.ui.requestText.setPlainText('edited request')
         source.entries.pop(0)
@@ -428,12 +411,12 @@ def test_evicted_current_row_clears_the_request_and_response() -> None:
     finally:
         tab.close()
         tab.deleteLater()
-        _app.processEvents()
+        qapp.processEvents()
 
 
-def test_zero_ms_sorts_after_missing_duration_and_refreshes_equal_sort_keys() -> None:
-    global _app
-    _app = cast('QApplication | None', QApplication.instance()) or QApplication([])
+def test_zero_ms_sorts_after_missing_duration_and_refreshes_equal_sort_keys(
+    qapp: QApplication,
+) -> None:
     source = _TrafficSource()
     source.entries[0]['ms'] = 0
     missing = source.entries[0].copy()
@@ -447,7 +430,7 @@ def test_zero_ms_sorts_after_missing_duration_and_refreshes_equal_sort_keys() ->
     tab = ProxyTrafficTab(None, cast('ProxyTrafficSource', source))
     try:
         tab.show()
-        _app.processEvents()
+        qapp.processEvents()
         table = tab.ui.trafficTable
         table.sortItems(7, Qt.SortOrder.AscendingOrder)
         tab._refresh_traffic()  # pyright: ignore[reportPrivateUsage]
@@ -467,13 +450,13 @@ def test_zero_ms_sorts_after_missing_duration_and_refreshes_equal_sort_keys() ->
     finally:
         tab.close()
         tab.deleteLater()
-        _app.processEvents()
+        qapp.processEvents()
 
 
 @pytest.mark.parametrize('order', [Qt.SortOrder.AscendingOrder, Qt.SortOrder.DescendingOrder])
-def test_live_number_sort_keeps_batch_insertions_and_edits_together(order: Qt.SortOrder) -> None:
-    global _app
-    _app = cast('QApplication | None', QApplication.instance()) or QApplication([])
+def test_live_number_sort_keeps_batch_insertions_and_edits_together(
+    qapp: QApplication, order: Qt.SortOrder
+) -> None:
     source = _TrafficSource()
     tab = ProxyTrafficTab(None, cast('ProxyTrafficSource', source))
     try:
@@ -503,4 +486,4 @@ def test_live_number_sort_keeps_batch_insertions_and_edits_together(order: Qt.So
     finally:
         tab.close()
         tab.deleteLater()
-        _app.processEvents()
+        qapp.processEvents()

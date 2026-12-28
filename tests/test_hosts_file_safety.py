@@ -9,9 +9,8 @@ from typing import Never, cast
 
 import pytest
 
-from fleasion.proxy.system import dns, host_os
-from fleasion.proxy.system import hosts_file as hosts_file_module
-from tests.hosts_fakes import fill_disk_at
+from fleasion.proxy.system import dns, host_os, hosts_file as hosts_file_module
+from tests.hosts_fakes import deny_reads, fill_disk_at
 
 _HOST = 'assetdelivery.roblox.com'
 _ENTRY = f'127.0.0.1 {_HOST} # Fleasion proxy entry\n'
@@ -32,22 +31,11 @@ def _do_nothing() -> None:
     return None
 
 
-def _deny_reads(monkeypatch: pytest.MonkeyPatch, denied: Path) -> None:
-    real_read_text = cast('Callable[..., str]', Path.read_text)
-
-    def read_text(self: Path, *args: object, **kwargs: object) -> str:
-        if self == denied:
-            raise PermissionError(13, 'Permission denied', str(self))
-        return real_read_text(self, *args, **kwargs)
-
-    monkeypatch.setattr(Path, 'read_text', read_text)
-
-
 def test_unreadable_hosts_file_is_not_reported_as_clean(
     hosts_file: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     hosts_file.write_text(_ENTRY, encoding='utf-8')
-    _deny_reads(monkeypatch, hosts_file)
+    deny_reads(monkeypatch, hosts_file)
     details: dict[str, object] = {}
 
     assert not hosts_file_module.remove_hosts_entries({_HOST}, details)
@@ -99,19 +87,15 @@ def test_hosts_edit_on_a_full_disk_keeps_the_old_content(
 
 
 def test_conflict_on_a_line_that_is_not_utf8_can_be_logged(
-    hosts_file: Path, monkeypatch: pytest.MonkeyPatch
+    hosts_file: Path, logged: list[str]
 ) -> None:
     hosts_file.write_bytes(f'203.0.113.9 {_HOST} # caf'.encode() + b'\xe9\n')
-    logged: list[str] = []
-
-    def log(_category: str, message: str) -> None:
-        # The log file is UTF-8, so a message it cannot encode would raise
-        logged.append(message.encode('utf-8').decode('utf-8'))
-
-    monkeypatch.setattr(hosts_file_module.log_buffer, 'log', log)
 
     assert not hosts_file_module.add_hosts_entries({_HOST})
-    assert any(_HOST in message for message in logged)
+    assert any(_HOST in line for line in logged)
+
+    # The log file is UTF-8, so a line it cannot encode would raise
+    assert '\n'.join(logged).encode()
 
 
 @pytest.mark.skipif(sys.platform == 'win32', reason='POSIX file modes')
@@ -174,7 +158,7 @@ def test_reboot_copy_is_not_scheduled_when_the_hosts_file_cannot_be_read(
     hosts_file: Path, monkeypatch: pytest.MonkeyPatch, pending_renames: list[tuple[str, str]]
 ) -> None:
     hosts_file.write_text('127.0.0.1 localhost\n' + _ENTRY, encoding='utf-8')
-    _deny_reads(monkeypatch, hosts_file)
+    deny_reads(monkeypatch, hosts_file)
 
     hosts_file_module.schedule_hosts_cleanup_on_reboot()
 

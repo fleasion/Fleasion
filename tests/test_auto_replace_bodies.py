@@ -13,7 +13,6 @@ import pytest
 from fleasion.proxy.inspection.auto_replace import apply_body_rules, checked_rule
 from fleasion.proxy.server import FleasionProxy
 from fleasion.proxy.types import AutoReplaceType, Direction
-from fleasion.utils import log_buffer
 from tests.proxy_fakes import loopback_exchange
 
 if TYPE_CHECKING:
@@ -51,17 +50,6 @@ def test_regex_still_matches_text_outside_ascii() -> None:
         _regex('caf.', 'th\xe9'), Direction.RESPONSE, _HOST, '/', 'caf\xe9'.encode()
     )
     assert (body, changed) == ('th\xe9'.encode(), True)
-
-
-@pytest.fixture
-def logged(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    messages: list[str] = []
-
-    def log(_category: str, message: str) -> None:
-        messages.append(message)
-
-    monkeypatch.setattr(log_buffer, 'log', log)
-    return messages
 
 
 def test_slow_regex_rules_share_one_time_limit_and_are_logged_once(logged: list[str]) -> None:
@@ -122,7 +110,7 @@ def test_invalid_regex_rules_are_reported_in_python_terms(
     )
 
     assert result == (b'ba', False)
-    assert logged == [f'Rule {match!r} -> {replacement!r} failed: {error.value}']
+    assert logged == [f'[AutoReplace] Rule {match!r} -> {replacement!r} failed: {error.value}']
 
 
 @pytest.mark.usefixtures('logged')

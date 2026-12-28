@@ -6,10 +6,9 @@ from typing import Never, cast
 
 import pytest
 
-from tests.proxy_fakes import attach_runtime
 from fleasion.proxy import master as proxy_master
-from fleasion.proxy.system import host_os
-from fleasion.proxy.system import hosts_file as hosts_file_module
+from fleasion.proxy.system import host_os, hosts_file as hosts_file_module
+from tests.proxy_fakes import attach_runtime
 
 type ErrorDetails = dict[str, object]
 
@@ -41,13 +40,6 @@ def _remove_hosts_entries(hosts: set[str], details: ErrorDetails | None = None) 
         hosts_file_module.__dict__['remove_hosts_entries'],
     )
     return callback(hosts, details)
-
-
-def _record_log(values: list[tuple[str, str]]) -> Callable[[str, str], None]:
-    def record(category: str, message: str) -> None:
-        values.append((category, message))
-
-    return record
 
 
 def _fail_read_text(*_args: object, **_kwargs: object) -> Never:
@@ -91,18 +83,17 @@ def test_windows_hosts_writer_creates_missing_immediate_parent(
     assert hosts_file.read_text(encoding='utf-8') == '127.0.0.1 assetdelivery.roblox.com\n'
 
 
+@pytest.mark.usefixtures('logged')
 def test_windows_hosts_entries_include_ipv4_and_ipv6_loopback(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     hosts_file = tmp_path / 'hosts'
     hosts_file.write_text('127.0.0.1 localhost\n', encoding='utf-8')
-    logs: list[tuple[str, str]] = []
 
     monkeypatch.setattr(hosts_file_module, 'HOSTS_FILE', hosts_file)
     monkeypatch.setattr(host_os, 'IS_WINDOWS', True)
     monkeypatch.setattr(host_os, 'IS_MACOS', False)
     monkeypatch.setattr(hosts_file_module, '_HOSTS_ACTIVE_LOOPBACK_IPS', None)
-    monkeypatch.setattr(proxy_master.log_buffer, 'log', _record_log(logs))
 
     assert _add_hosts_entries({'assetdelivery.roblox.com'})
     content = hosts_file.read_text(encoding='utf-8')

@@ -22,20 +22,14 @@ if TYPE_CHECKING:
 
 
 @pytest.fixture
-def app() -> QApplication:
-    instance = QApplication.instance()
-    return instance if isinstance(instance, QApplication) else QApplication([])
-
-
-@pytest.fixture
-def palette(app: QApplication) -> Iterator[command_palette.CommandPalette]:
+def palette(qapp: QApplication) -> Iterator[command_palette.CommandPalette]:
     parent = QWidget()
     parent.resize(800, 600)
     widget = command_palette.CommandPalette(parent, list)
     yield widget
     widget.close()
     parent.deleteLater()
-    app.processEvents()
+    qapp.processEvents()
 
 
 @pytest.fixture
@@ -59,23 +53,23 @@ def _platform(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
 
 def test_palette_appears_without_opacity_warnings_on_wayland(
     monkeypatch: pytest.MonkeyPatch,
-    app: QApplication,
+    qapp: QApplication,
     palette: command_palette.CommandPalette,
     warnings: list[str],
 ) -> None:
     _platform(monkeypatch, 'wayland')
 
     palette.popup()
-    app.processEvents()
+    qapp.processEvents()
 
     assert palette.isVisible()
     assert palette._fade is None  # pyright: ignore[reportPrivateUsage]
     assert not [message for message in warnings if 'window opacity' in message]
 
 
+@pytest.mark.usefixtures('qapp')
 def test_palette_fades_in_where_window_opacity_works(
     monkeypatch: pytest.MonkeyPatch,
-    app: QApplication,
     palette: command_palette.CommandPalette,
     warnings: list[str],
 ) -> None:

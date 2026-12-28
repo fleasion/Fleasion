@@ -15,17 +15,19 @@ import requests
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
-from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QPushButton
+from PySide6.QtWidgets import QInputDialog, QMenu, QPushButton
 
 from fleasion.gui import rando_stuff_tab, subplace_joiner_tab as module
 from fleasion.gui.subplace_joiner_tab import SubplaceJoinerTab
 from fleasion.gui.unreadable_files import UnreadableFileNotice
+from tests.waiting import process_events_until
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable
     from pathlib import Path
 
     from PySide6.QtGui import QAction
+    from PySide6.QtWidgets import QWidget
 
 ROOT = 1
 
@@ -102,33 +104,18 @@ def settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 @pytest.fixture
-def new_tab() -> Iterator[Callable[[], _Tab]]:
-    app = QApplication.instance() or QApplication([])
-    tabs: list[_Tab] = []
-
+def new_tab(opened: list[QWidget]) -> Callable[[], _Tab]:
     def build() -> _Tab:
-        tabs.append(_Tab())
-        return tabs[-1]
+        tab = _Tab()
+        opened.append(tab)
+        return tab
 
-    yield build
-    for widget in tabs:
-        widget.deleteLater()
-    app.processEvents()
+    return build
 
 
 @pytest.fixture
 def tab(new_tab: Callable[[], _Tab]) -> _Tab:
     return new_tab()
-
-
-def _wait_for(done: Callable[[], bool]) -> bool:
-    deadline = time.monotonic() + 3
-    while time.monotonic() < deadline:
-        QApplication.processEvents()
-        if done():
-            return True
-        time.sleep(0.005)
-    return False
 
 
 #
@@ -241,7 +228,7 @@ def test_signed_out_users_still_get_place_names(
     monkeypatch.setattr(tab, '_resolve_place_name', public_name)
     names: list[str] = []
     tab.place_name('5', names.append)
-    assert _wait_for(lambda: names == ['Public'])
+    process_events_until(lambda: names == ['Public'])
 
 
 #
@@ -276,13 +263,13 @@ def test_joining_a_subplace_does_not_wait_for_roblox(
     assert time.monotonic() - started < 0.5
     assert launched == []
 
-    assert _wait_for(lambda: bool(launched))
+    process_events_until(lambda: bool(launched))
     assert launched == ['roblox://experiences/start?placeId=5']
 
     # Once it launched, another place can be joined
-    assert _wait_for(lambda: not tab.joining())
+    process_events_until(lambda: not tab.joining())
     tab.join(6)
-    assert _wait_for(lambda: len(launched) == 2 and not tab.joining())
+    process_events_until(lambda: len(launched) == 2 and not tab.joining())
 
 
 def test_a_new_instance_is_launched_with_a_ticket(
@@ -306,7 +293,7 @@ def test_a_new_instance_is_launched_with_a_ticket(
 
     tab.join(5)
 
-    assert _wait_for(lambda: bool(launched) and not tab.joining())
+    process_events_until(lambda: bool(launched) and not tab.joining())
     assert closed == [True]
     assert 'the-ticket' in launched[0]
 

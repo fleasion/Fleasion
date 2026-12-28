@@ -14,22 +14,22 @@ from PySide6.QtCore import QCoreApplication, QEvent
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication, QComboBox, QMenu
 
-from tests.config_fakes import config_with
+from fleasion.app.tray import SystemTray
 from fleasion.appearance import COLOR_MODES, DEFAULT_ACCENT, DEFAULT_COLOR_MODE, STYLES
 from fleasion.appearance.colors import contrast
 from fleasion.appearance.palettes import theme_colors
-from fleasion.app.tray import SystemTray
 from fleasion.config import app_config as app_config_module
 from fleasion.config.migrations import migrate
 from fleasion.config.settings import Settings
 from fleasion.gui import glass
+from fleasion.gui.appearance_controls import AccentSwatch, choice_label
+from fleasion.gui.dashboard import DashboardWindow
 from fleasion.gui.glass import style as glass_style
 from fleasion.gui.glass.state import state
 from fleasion.gui.settings_tab import SettingsTab
 from fleasion.gui.theme import ThemeManager
-from fleasion.gui.dashboard import DashboardWindow
-from fleasion.gui.appearance_controls import AccentSwatch, choice_label
 from fleasion.localization import tr
+from tests.config_fakes import config_with
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -47,16 +47,14 @@ def config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> app_config_module
 
 
 @pytest.fixture
-def app() -> Iterator[QApplication]:
-    instance = QApplication.instance()
-    application = instance if isinstance(instance, QApplication) else QApplication([])
+def app(qapp: QApplication) -> Iterator[QApplication]:
     ThemeManager.apply_theme('Light')
-    original = QPalette(application.palette())
-    yield application
+    original = QPalette(qapp.palette())
+    yield qapp
     ThemeManager.apply_theme('Light')
-    application.setPalette(original)
+    qapp.setPalette(original)
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-    application.processEvents()
+    qapp.processEvents()
 
 
 def _upgraded(stored: JsonObject) -> Settings:

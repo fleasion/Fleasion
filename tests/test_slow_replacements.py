@@ -17,7 +17,7 @@ from fleasion.proxy.server import FleasionProxy
 from fleasion.proxy.session.daemon_executor import DaemonExecutor
 from fleasion.proxy.session.features.asset_batch import AssetBatches
 from fleasion.proxy.transport.upstream import UpstreamConnectResult
-from tests.proxy_fakes import StaticReplacements
+from tests.proxy_fakes import StaticReplacements, loopback_session
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -80,31 +80,16 @@ async def _request(
     proxy: FleasionProxy,
     host: str,
     request: bytes,
-    meanwhile: Callable[[asyncio.StreamWriter], Awaitable[None]],
+    meanwhile: Callable[[], Awaitable[None]],
 ) -> tuple[bytes, bytes]:
     """Send a request through the proxy, and return its response after the test's own steps."""
 
-    async def client_side(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        upstream = await asyncio.open_connection('127.0.0.1', upstream_port)
-        await proxy.serve_decrypted_http_session(
-            reader, writer, host, UpstreamConnectResult(*upstream, 'test', 'local')
-        )
-        writer.close()
-
-    upstream_server = await asyncio.start_server(_answer_batch, '127.0.0.1', 0)
-    upstream_port = upstream_server.sockets[0].getsockname()[1]
-    async with (
-        upstream_server,
-        await asyncio.start_server(client_side, '127.0.0.1', 0) as server,
-    ):
-        reader, writer = await asyncio.open_connection(*server.sockets[0].getsockname()[:2])
+    async with loopback_session(proxy, host, _answer_batch) as (reader, writer):
         writer.write(request)
-        await meanwhile(writer)
+        await meanwhile()
         head = await asyncio.wait_for(read_head(reader), 5)
-        if head is None:
-            return b'', b''
+        assert head is not None
         body = await asyncio.wait_for(read_body(reader, head.headers), 5)
-        writer.close()
         return head.first_line, body.payload
 
 
@@ -126,7 +111,7 @@ def test_other_traffic_moves_while_a_batch_waits_for_a_download(
     download = _SlowDownload(monkeypatch)
     proxy = _proxy(_MESH_RULE)
 
-    async def meanwhile(_writer: asyncio.StreamWriter) -> None:
+    async def meanwhile() -> None:
         # The proxy's only event loop has to get here before the download is over
         assert await asyncio.to_thread(download.started.wait, 5)
         assert not download.finish.is_set()
@@ -138,10 +123,7 @@ def test_other_traffic_moves_while_a_batch_waits_for_a_download(
         await asyncio.wait_for(event.wait(), 5)
 
     async def run() -> bytes:
-        try:
-            return (await _request(proxy, _API, _batch_request([_MESH]), meanwhile))[1]
-        finally:
-            await proxy.stop()
+        return (await _request(proxy, _API, _batch_request([_MESH]), meanwhile))[1]
 
     location = json.loads(asyncio.run(run()))[0]['location']
     assert '/__fleasion__/' in location
@@ -159,16 +141,13 @@ def test_other_traffic_moves_while_a_response_waits_for_a_download(
         'assetId': 1111, 'assetType': 'TexturePack', 'requestedBuildType': 'color'
     }  # fmt: skip
 
-    async def meanwhile(_writer: asyncio.StreamWriter) -> None:
+    async def meanwhile() -> None:
         assert await asyncio.to_thread(download.started.wait, 5)
         assert not download.finish.is_set()
         download.finish.set()
 
     async def run() -> bytes:
-        try:
-            return (await _request(proxy, _API, _batch_request([entry]), meanwhile))[1]
-        finally:
-            await proxy.stop()
+        return (await _request(proxy, _API, _batch_request([entry]), meanwhile))[1]
 
     assert '/__fleasion__/' in json.loads(asyncio.run(run()))[0]['location']
 
@@ -180,17 +159,14 @@ def test_other_traffic_moves_while_an_old_slot_url_is_rebuilt(
     proxy = _proxy(({}, set(), {'1111:0': _URL}, {}))
     path = synthetic_cdn_path(1111, 0, 63)
 
-    async def meanwhile(_writer: asyncio.StreamWriter) -> None:
+    async def meanwhile() -> None:
         assert await asyncio.to_thread(download.started.wait, 5)
         assert not download.finish.is_set()
         download.finish.set()
 
     async def run() -> tuple[bytes, bytes]:
         request = f'GET {path} HTTP/1.1\r\nHost: {_CDN}\r\nConnection: close\r\n\r\n'.encode()
-        try:
-            return await _request(proxy, _CDN, request, meanwhile)
-        finally:
-            await proxy.stop()
+        return await _request(proxy, _CDN, request, meanwhile)
 
     first_line, body = asyncio.run(run())
     assert b' 200 ' in first_line
@@ -271,7 +247,7 @@ def test_a_file_that_is_ready_is_served_while_downloads_use_every_thread(
     finish = threading.Event()
     busy.submit(finish.wait, 10)
 
-    async def meanwhile(_writer: asyncio.StreamWriter) -> None:
+    async def meanwhile() -> None:
         pass
 
     async def run() -> tuple[bytes, bytes]:
@@ -280,7 +256,6 @@ def test_a_file_that_is_ready_is_served_while_downloads_use_every_thread(
             return await _request(proxy, _CDN, request, meanwhile)
         finally:
             finish.set()
-            await proxy.stop()
 
     first_line, body = asyncio.run(run())
     assert b' 200 ' in first_line

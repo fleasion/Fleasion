@@ -13,6 +13,7 @@ from fleasion.proxy.http.reader import read_body, read_head
 from fleasion.proxy.server import FleasionProxy
 from fleasion.proxy.transport.upstream import UpstreamConnectResult
 from fleasion.proxy.types import AutoReplaceType, Direction, InterceptAction
+from tests.proxy_fakes import loopback_session
 
 if TYPE_CHECKING:
     from fleasion.proxy.addons.cache_scraper import CacheScraper
@@ -61,13 +62,6 @@ def _upload(
             received.set_result((head, await read_body(reader, head.headers)))
             writer.close()
 
-        async def client_side(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-            up_reader, up_writer = await asyncio.open_connection('127.0.0.1', upstream_port)
-            await proxy.serve_decrypted_http_session(
-                reader, writer, _HOST, UpstreamConnectResult(up_reader, up_writer, 'test', 'local')
-            )
-            writer.close()
-
         async def forward() -> None:
             while not proxy.inspector.held():
                 await asyncio.sleep(0.01)
@@ -81,23 +75,12 @@ def _upload(
                 entry['id'], Direction.REQUEST, InterceptAction.FORWARD, shown
             )
 
-        upstream_server = await asyncio.start_server(upstream, '127.0.0.1', 0)
-        upstream_port = upstream_server.sockets[0].getsockname()[1]
-        async with (
-            upstream_server,
-            await asyncio.start_server(client_side, '127.0.0.1', 0) as server,
-        ):
-            try:
-                _, writer = await asyncio.open_connection(*server.sockets[0].getsockname()[:2])
-                head = f'POST /upload HTTP/1.1\r\nHost: {_HOST}\r\n'.encode()
-                writer.write(head + framing + b'\r\n\r\n' + wire)
-                if hold:
-                    await asyncio.wait_for(forward(), timeout=2)
-                result = await asyncio.wait_for(received, timeout=2)
-                writer.close()
-            finally:
-                await proxy.stop()
-        return result
+        async with loopback_session(proxy, _HOST, upstream) as (_, writer):
+            head = f'POST /upload HTTP/1.1\r\nHost: {_HOST}\r\n'.encode()
+            writer.write(head + framing + b'\r\n\r\n' + wire)
+            if hold:
+                await asyncio.wait_for(forward(), timeout=2)
+            return await asyncio.wait_for(received, timeout=2)
 
     # A body that never arrives must fail the test instead of hanging it
     return asyncio.run(asyncio.wait_for(run(), timeout=5))

@@ -15,12 +15,14 @@ from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
 
 from fleasion.gui.proxy_tab import AutoReplaceRulesDialog, ProxyTrafficTab
 from fleasion.proxy.inspection.preview import PREVIEW_CAPTURE_CAP, capture_preview
-from fleasion.proxy.inspection.traffic import TrafficInspector
 from fleasion.proxy.types import Direction, InterceptAction
+from tests.proxy_tab_fakes import FakeProxy
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable
     from pathlib import Path
+
+    from PySide6.QtWidgets import QWidget
 
     from fleasion.gui.proxy_tab import ProxyTrafficSource
     from fleasion.proxy.types import AutoReplaceRule, ProxyRequestLogEntry
@@ -28,51 +30,16 @@ if TYPE_CHECKING:
 _BINARY = bytes(range(256)) * 4
 
 
-class _Proxy:
-    """Stands in for ``ProxyMaster``, keeping what a replay would send."""
-
-    def __init__(self) -> None:
-        self.inspector = TrafficInspector()
-        self.rules: list[AutoReplaceRule] = []
-        self.sent: list[tuple[int, bytes]] = []
-        self.is_running = True
-
-    def get_auto_replace_rules(self) -> list[AutoReplaceRule]:
-        return self.rules
-
-    def set_auto_replace_rules(self, rules: list[AutoReplaceRule]) -> None:
-        self.rules = rules
-
-    @staticmethod
-    def get_env_proxy_intercept_match() -> str:
-        return ''
-
-    @staticmethod
-    def get_env_proxy_intercept_all() -> bool:
-        return False
-
-    def replay_env_proxy_request(self, entry_id: int, edited_text: str | None = None) -> bool:
-        from fleasion.proxy.inspection.preview import (  # ruff: ignore[import-outside-top-level]
-            rebuild_edited_message,
-        )
-
-        entry = self.inspector.find(entry_id)
-        if entry is None or not self.is_running:
-            return False
-        raw = entry['request_raw'] if edited_text is None else rebuild_edited_message(edited_text)
-        self.sent.append((entry_id, bytes(raw or b'')))
-        return True
-
-    def record(self, raw: bytes, path: str = '/upload') -> ProxyRequestLogEntry:
-        entry = self.inspector.record('example.com', 443, 'POST', path, intercepted=True)
-        entry['request_raw'] = capture_preview(raw, b'')
-        return entry
-
-
 def _post(body: bytes, *headers: bytes) -> bytes:
     lines = [b'POST /upload HTTP/1.1', b'host: example.com', *headers]
     lines.append(b'content-length: ' + str(len(body)).encode())
     return b'\r\n'.join(lines) + b'\r\n\r\n' + body
+
+
+def _record(proxy: FakeProxy, raw: bytes, path: str = '/upload') -> ProxyRequestLogEntry:
+    entry = proxy.inspector.record('example.com', 443, 'POST', path, intercepted=True)
+    entry['request_raw'] = capture_preview(raw, b'')
+    return entry
 
 
 @pytest.fixture
@@ -87,27 +54,22 @@ def warnings(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
 
 @pytest.fixture
-def proxy() -> _Proxy:
-    return _Proxy()
+def proxy() -> FakeProxy:
+    return FakeProxy()
 
 
 @pytest.fixture
-def open_tab(proxy: _Proxy) -> Iterator[Callable[[], ProxyTrafficTab]]:
-    app = cast('QApplication', QApplication.instance() or QApplication([]))
-    tabs: list[ProxyTrafficTab] = []
-
+def open_tab(
+    qapp: QApplication, opened: list[QWidget], proxy: FakeProxy
+) -> Callable[[], ProxyTrafficTab]:
     def build() -> ProxyTrafficTab:
         tab = ProxyTrafficTab(None, cast('ProxyTrafficSource', proxy))
-        tabs.append(tab)
+        opened.append(tab)
         tab.show()
-        app.processEvents()
+        qapp.processEvents()
         return tab
 
-    yield build
-    for tab in tabs:
-        tab.close()
-        tab.deleteLater()
-    app.processEvents()
+    return build
 
 
 #
@@ -117,11 +79,11 @@ def open_tab(proxy: _Proxy) -> Iterator[Callable[[], ProxyTrafficTab]]:
 
 @pytest.mark.parametrize('action', list(InterceptAction))
 def test_forward_and_drop_selected_act_on_every_selected_row(
-    proxy: _Proxy, open_tab: Callable[[], ProxyTrafficTab], action: InterceptAction
+    proxy: FakeProxy, open_tab: Callable[[], ProxyTrafficTab], action: InterceptAction
 ) -> None:
     raw = _post(_BINARY)
     held = [
-        proxy.inspector.hold(proxy.record(raw, f'/{index}'), Direction.REQUEST, raw)
+        proxy.inspector.hold(_record(proxy, raw, f'/{index}'), Direction.REQUEST, raw)
         for index in range(3)
     ]
     tab = open_tab()
@@ -141,11 +103,11 @@ def test_forward_and_drop_selected_act_on_every_selected_row(
 
 
 def test_forwarding_selected_rows_keeps_the_edit_in_the_text_box(
-    proxy: _Proxy, open_tab: Callable[[], ProxyTrafficTab]
+    proxy: FakeProxy, open_tab: Callable[[], ProxyTrafficTab]
 ) -> None:
     raw = _post(b'hello')
     held = [
-        proxy.inspector.hold(proxy.record(raw, f'/{index}'), Direction.REQUEST, raw)
+        proxy.inspector.hold(_record(proxy, raw, f'/{index}'), Direction.REQUEST, raw)
         for index in range(2)
     ]
     tab = open_tab()
@@ -177,9 +139,9 @@ def test_forwarding_selected_rows_keeps_the_edit_in_the_text_box(
     ids=['binary', 'compressed', 'compact json', 'chunked'],
 )
 def test_replaying_an_unedited_request_sends_its_exact_bytes(
-    proxy: _Proxy, open_tab: Callable[[], ProxyTrafficTab], raw: bytes
+    proxy: FakeProxy, open_tab: Callable[[], ProxyTrafficTab], raw: bytes
 ) -> None:
-    entry = proxy.record(raw)
+    entry = _record(proxy, raw)
     tab = open_tab()
     tab.ui.trafficTable.selectRow(0)
 
@@ -189,9 +151,9 @@ def test_replaying_an_unedited_request_sends_its_exact_bytes(
 
 
 def test_replaying_with_an_edited_header_keeps_a_binary_body(
-    proxy: _Proxy, open_tab: Callable[[], ProxyTrafficTab]
+    proxy: FakeProxy, open_tab: Callable[[], ProxyTrafficTab]
 ) -> None:
-    proxy.record(_post(_BINARY))
+    _record(proxy, _post(_BINARY))
     tab = open_tab()
     tab.ui.trafficTable.selectRow(0)
     text = tab.ui.requestText.toPlainText()
@@ -208,9 +170,9 @@ def test_replaying_with_an_edited_header_keeps_a_binary_body(
 
 
 def test_replaying_a_request_the_log_shortened_is_refused(
-    proxy: _Proxy, open_tab: Callable[[], ProxyTrafficTab], warnings: list[str]
+    proxy: FakeProxy, open_tab: Callable[[], ProxyTrafficTab], warnings: list[str]
 ) -> None:
-    proxy.record(_post(bytes(PREVIEW_CAPTURE_CAP + 1)))
+    _record(proxy, _post(bytes(PREVIEW_CAPTURE_CAP + 1)))
     tab = open_tab()
     tab.ui.trafficTable.selectRow(0)
 
@@ -221,7 +183,7 @@ def test_replaying_a_request_the_log_shortened_is_refused(
 
 
 def test_replaying_a_tunnel_row_is_refused(
-    proxy: _Proxy, open_tab: Callable[[], ProxyTrafficTab], warnings: list[str]
+    proxy: FakeProxy, open_tab: Callable[[], ProxyTrafficTab], warnings: list[str]
 ) -> None:
     proxy.inspector.record('example.com', 443, 'CONNECT', '', intercepted=False)
     tab = open_tab()
@@ -234,10 +196,10 @@ def test_replaying_a_tunnel_row_is_refused(
 
 
 def test_replaying_while_the_proxy_is_off_says_so_and_keeps_the_row(
-    proxy: _Proxy, open_tab: Callable[[], ProxyTrafficTab], warnings: list[str]
+    proxy: FakeProxy, open_tab: Callable[[], ProxyTrafficTab], warnings: list[str]
 ) -> None:
     raw = _post(b'hello')
-    entry = proxy.record(raw)
+    entry = _record(proxy, raw)
     proxy.is_running = False
     tab = open_tab()
     tab.ui.trafficTable.selectRow(0)
@@ -255,9 +217,11 @@ def test_replaying_while_the_proxy_is_off_says_so_and_keeps_the_row(
 
 
 def _import(
-    proxy: _Proxy, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, rules: list[dict[str, object]]
+    proxy: FakeProxy,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    rules: list[dict[str, object]],
 ) -> AutoReplaceRulesDialog:
-    _ = QApplication.instance() or QApplication([])
     path = tmp_path / 'rules.json'
     path.write_text(json.dumps({'rules': rules}), encoding='utf-8')
 
@@ -272,7 +236,7 @@ def _import(
 
 
 def test_an_imported_rule_with_a_number_is_stored_as_text(
-    proxy: _Proxy, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    proxy: FakeProxy, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     dialog = _import(proxy, monkeypatch, tmp_path, [{'match': 123, 'replacement': 4.5}])
 
@@ -285,7 +249,7 @@ def test_an_imported_rule_with_a_number_is_stored_as_text(
 
 
 def test_an_invalid_imported_rule_is_refused_and_keeps_the_current_rules(
-    proxy: _Proxy, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, warnings: list[str]
+    proxy: FakeProxy, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, warnings: list[str]
 ) -> None:
     current: AutoReplaceRule = {'match': 'keep'}
     proxy.rules = [current]

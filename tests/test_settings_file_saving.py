@@ -15,28 +15,19 @@ from PySide6.QtWidgets import QApplication
 from fleasion.config import settings_file as settings_file_module
 from fleasion.config.migrations import SETTINGS_VERSION, VERSION_KEY
 from fleasion.config.settings_file import SettingsFile
+from tests.waiting import process_events_until
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     from fleasion.utils.formats.json_types import JsonValue
 
+pytestmark = pytest.mark.usefixtures('qapp')
+
 
 def _saved(path: Path, **values: object) -> Path:
     path.write_text(json.dumps({VERSION_KEY: SETTINGS_VERSION, **values}), encoding='utf-8')
     return path
-
-
-def _wait_for(condition: object, timeout: float = 3.0) -> None:
-    # Saves handed to the GUI thread arrive through its event loop
-    app = QApplication.instance() or QApplication([])
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        app.processEvents()
-        if callable(condition) and condition():
-            return
-        time.sleep(0.02)
-    pytest.fail('timed out waiting for the settings file')
 
 
 @pytest.fixture
@@ -54,7 +45,7 @@ def test_a_setting_changed_on_a_worker_thread_is_saved(tmp_path: Path) -> None:
     worker.start()
     worker.join()
 
-    _wait_for(lambda: json.loads(path.read_text()).get('always_on_top') is True)
+    process_events_until(lambda: json.loads(path.read_text()).get('always_on_top') is True)
     assert not file.has_pending_save
 
 
@@ -81,7 +72,7 @@ def test_the_save_thread_never_merges_edits_itself(
     monkeypatch.setattr(SettingsFile, '_merge_edits_made_elsewhere', recording_merge)
     file.settings.close_to_tray = False
 
-    _wait_for(lambda: not file.has_pending_save)
+    process_events_until(lambda: not file.has_pending_save)
     assert [name for name in merged_on if name != threading.main_thread().name] == []
 
 
@@ -103,9 +94,9 @@ def test_a_failed_background_save_stays_pending_and_retries(
     monkeypatch.setattr(settings_file_module, 'write_json', write_once_failing)
     file.settings.close_to_tray = False
 
-    _wait_for(lambda: not failures)
+    process_events_until(lambda: not failures)
     assert file.has_pending_save
-    _wait_for(lambda: not file.has_pending_save)
+    process_events_until(lambda: not file.has_pending_save)
     assert json.loads(path.read_text())['close_to_tray'] is False
 
 
@@ -129,7 +120,7 @@ def test_a_flush_writes_once_and_cancels_the_pending_save(
     file.state.custom_fflags_warning_accepted = True
     file.flush()
     time.sleep(0.2)
-    _wait_for(lambda: True)
+    QApplication.processEvents()
 
     assert len(writes) == 1
     saved = json.loads(path.read_text())
@@ -150,7 +141,7 @@ def test_a_save_keeps_settings_another_program_changed_meanwhile(tmp_path: Path)
     edited['setting_from_a_newer_build'] = 'kept'
     path.write_text(json.dumps(edited))
 
-    _wait_for(lambda: not file.has_pending_save)
+    process_events_until(lambda: not file.has_pending_save)
     saved = json.loads(path.read_text())
     assert saved['custom_fflags'] == {'A': '2'}
     assert file.settings.custom_fflags == {'A': '2'}

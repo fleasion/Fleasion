@@ -30,13 +30,6 @@ if TYPE_CHECKING:
     pass
 
 
-@pytest.fixture
-def app() -> QApplication:
-    """Provide the existing Qt application, or create one for the test."""
-    existing = QApplication.instance()
-    return existing if isinstance(existing, QApplication) else QApplication([])
-
-
 def _no_refresh(self: FFlagBrowserDialog, force: bool = False) -> None:
     del self, force
 
@@ -54,7 +47,7 @@ def _browser_controls(
 
 
 def test_linux_client_source_only_and_content_widths(
-    app: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     client = ClientBinary('sober', 'Sober', tmp_path / 'libroblox.so')
     monkeypatch.setattr(modifications_tab, 'detect_client_binary', lambda: client)
@@ -85,7 +78,7 @@ def test_linux_client_source_only_and_content_widths(
         dialog._apply_flags(example_flags)  # pyright: ignore[reportPrivateUsage]
         dialog.resize(1150, 700)
         dialog.show()
-        app.processEvents()
+        qapp.processEvents()
         assert (
             source.width()
             == max(
@@ -109,8 +102,9 @@ def test_linux_client_source_only_and_content_widths(
         dialog.close()
 
 
+@pytest.mark.usefixtures('qapp')
 def test_source_selection_restores_across_dialog_instances(
-    app: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     client = ClientBinary('sober', 'Sober', tmp_path / 'libroblox.so')
     monkeypatch.setattr(modifications_tab, 'detect_client_binary', lambda: client)
@@ -148,7 +142,7 @@ def test_source_selection_restores_across_dialog_instances(
 
 
 def test_saved_client_mode_initializes_windows_header_and_choose_button(
-    app: QApplication, monkeypatch: pytest.MonkeyPatch
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(FFlagBrowserDialog, '_refresh', _no_refresh)
     monkeypatch.setattr(
@@ -162,7 +156,7 @@ def test_saved_client_mode_initializes_windows_header_and_choose_button(
         heading = dialog._table.horizontalHeaderItem(1)  # pyright: ignore[reportPrivateUsage]
         assert heading is not None and heading.text() == 'Initial value'
         dialog.show()
-        app.processEvents()
+        qapp.processEvents()
         assert dialog._choose_exe_button.isVisible()  # pyright: ignore[reportPrivateUsage]
         assert preference.layout.fflag_browser_source == 'client'
     finally:
@@ -170,7 +164,7 @@ def test_saved_client_mode_initializes_windows_header_and_choose_button(
 
 
 def test_option_width_recalculates_after_family_change_and_client_switch(
-    app: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     current = [ClientBinary('sober', 'Sober', tmp_path / 'libroblox.so')]
     monkeypatch.setattr(modifications_tab, 'detect_client_binary', lambda: current[0])
@@ -181,7 +175,7 @@ def test_option_width_recalculates_after_family_change_and_client_switch(
         dialog._apply_flags({'DFFlagOne': None, 'FFlagTwo': None})  # pyright: ignore[reportPrivateUsage]
         dialog.resize(1150, 650)
         dialog.show()
-        app.processEvents()
+        qapp.processEvents()
 
         def widest(combo: QComboBox) -> int:
             return max(
@@ -195,12 +189,12 @@ def test_option_width_recalculates_after_family_change_and_client_switch(
             f'DFStringExample{i}': None for i in range(12345)
         }
         dialog._apply_flags(many_flags)  # pyright: ignore[reportPrivateUsage]
-        app.processEvents()
+        qapp.processEvents()
         assert family.width() == widest(family) + 40
         assert family.width() > smaller
         current[0] = ClientBinary('nightcap', 'Nightcap', tmp_path / 'nightcap.so')
         source.setCurrentIndex(1)
-        app.processEvents()
+        qapp.processEvents()
         assert source.itemText(1) == 'Client - Nightcap'
         assert source.width() == widest(source) + 40
         assert search.width() > 400
@@ -209,7 +203,7 @@ def test_option_width_recalculates_after_family_change_and_client_switch(
 
 
 def test_glass_theme_compact_dropdowns_fit_the_full_longest_option(
-    app: QApplication, monkeypatch: pytest.MonkeyPatch
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(FFlagBrowserDialog, '_refresh', _no_refresh)
     dialog = FFlagBrowserDialog()
@@ -221,7 +215,7 @@ def test_glass_theme_compact_dropdowns_fit_the_full_longest_option(
         ThemeManager.apply_appearance('Glass', 'Dark', 'Ice')
         dialog.resize(1150, 700)
         dialog.show()
-        app.processEvents()
+        qapp.processEvents()
         source, family, search = _browser_controls(dialog)
         for combo in (source, family):
             option = QStyleOptionComboBox()
@@ -248,7 +242,7 @@ def test_glass_theme_compact_dropdowns_fit_the_full_longest_option(
 
 
 def test_source_label_tracks_newly_selected_client(
-    app: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     current = [ClientBinary('sober', 'Sober', tmp_path / 'sober.so')]
     monkeypatch.setattr(modifications_tab, 'detect_client_binary', lambda: current[0])
@@ -262,14 +256,14 @@ def test_source_label_tracks_newly_selected_client(
         assert source.itemText(1) == 'Client - Sober'
         current[0] = ClientBinary('nightcap', 'Nightcap', tmp_path / 'nightcap.so')
         source.setCurrentIndex(1)
-        app.processEvents()
+        qapp.processEvents()
         assert source.itemText(1) == 'Client - Nightcap'
     finally:
         dialog.close()
 
 
 def test_windows_client_uses_existing_local_exe_scanner_not_a_third_source(
-    app: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(FFlagBrowserDialog, '_refresh', _no_refresh)
     monkeypatch.setattr(
@@ -283,20 +277,21 @@ def test_windows_client_uses_existing_local_exe_scanner_not_a_third_source(
         assert source.itemData(1) == 'windows'
         dialog._local_exe = tmp_path / 'RobloxPlayerBeta.exe'  # pyright: ignore[reportPrivateUsage]
         source.setCurrentIndex(1)
-        app.processEvents()
+        qapp.processEvents()
         heading = dialog._table.horizontalHeaderItem(1)  # pyright: ignore[reportPrivateUsage]
         assert heading is not None
         assert heading.text() == 'Initial value'
         assert dialog._choose_exe_button.isVisible() is False  # pyright: ignore[reportPrivateUsage]
         dialog.show()
-        app.processEvents()
+        qapp.processEvents()
         assert dialog._choose_exe_button.isVisible()  # pyright: ignore[reportPrivateUsage]
     finally:
         dialog.close()
 
 
+@pytest.mark.usefixtures('qapp')
 def test_macos_client_label_is_short_not_internal_scanner_name(
-    app: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     client = ClientBinary('macos', 'Roblox for macOS', tmp_path / 'RobloxPlayer')
     monkeypatch.setattr(modifications_tab, 'detect_client_binary', lambda: client)
@@ -312,8 +307,9 @@ def test_macos_client_label_is_short_not_internal_scanner_name(
         dialog.close()
 
 
+@pytest.mark.usefixtures('qapp')
 def test_bootstrapper_warning_does_not_take_up_a_second_row(
-    app: QApplication, monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     def no_initial_load(_section: FFlagSection) -> None:
         return None

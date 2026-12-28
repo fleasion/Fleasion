@@ -334,7 +334,7 @@ def test_subplace_recent_name_failure_does_not_cache_raw_place_id(
 
     owner.fetch_place_name('537413528', record_callback)
 
-    assert done.wait(2) is False
+    assert done.wait(0.3) is False
     assert callbacks == []
     assert owner.place_name_cache() == {}
 

@@ -24,9 +24,9 @@ from PySide6.QtWidgets import (
     QScrollBar,
     QStyle,
     QStyleOptionSlider,
-    QTabWidget,
     QTableWidget,
     QTableWidgetItem,
+    QTabWidget,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
@@ -41,20 +41,18 @@ if TYPE_CHECKING:
 
 
 @pytest.fixture
-def app() -> Iterator[QApplication]:
-    existing = QApplication.instance()
-    application = existing if isinstance(existing, QApplication) else QApplication([])
+def app(qapp: QApplication) -> Iterator[QApplication]:
     original_theme = ThemeManager._current_theme  # pyright: ignore[reportPrivateUsage]
     original_effective = ThemeManager._effective_theme  # pyright: ignore[reportPrivateUsage]
-    original_sheet = application.styleSheet()
+    original_sheet = qapp.styleSheet()
     try:
-        yield application
+        yield qapp
     finally:
         ThemeManager.apply_theme('Light')
         ThemeManager.apply_theme(original_theme)
         ThemeManager._effective_theme = original_effective  # pyright: ignore[reportPrivateUsage]
-        application.setStyleSheet(original_sheet)
-        application.processEvents()
+        qapp.setStyleSheet(original_sheet)
+        qapp.processEvents()
 
 
 @pytest.mark.parametrize('theme_before_widgets', [True, False])

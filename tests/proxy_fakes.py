@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import itertools
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
@@ -16,7 +17,7 @@ from fleasion.proxy.transport.upstream import UpstreamConnectResult
 from fleasion.utils.linux.client_keys import LinuxClientKey
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import AsyncGenerator, Awaitable, Callable
 
     from fleasion.config.replacements import FilteredReplacements
     from fleasion.config.types import ReplacementMaps
@@ -24,6 +25,8 @@ if TYPE_CHECKING:
     from fleasion.proxy.master import ProxyMaster
     from fleasion.proxy.server import FleasionProxy
     from fleasion.utils.linux.client_registry import LinuxClientInstallation
+
+    type StreamHandler = Callable[[asyncio.StreamReader, asyncio.StreamWriter], Awaitable[None]]
 
 
 def linux_session(
@@ -44,6 +47,29 @@ def linux_session(
     session.hosts_keylog_active = hosts_keylog_active
     session.native_keylog_armed = native_keylog_armed
     return session
+
+
+class RecordingWriter:
+    """Stands in for the writer to an upstream server, keeping what it is sent."""
+
+    def __init__(self) -> None:
+        self.data = bytearray()
+
+    def write(self, data: bytes) -> None:
+        self.data.extend(data)
+
+    async def drain(self) -> None:
+        pass
+
+    def close(self) -> None:
+        pass
+
+    async def wait_closed(self) -> None:
+        pass
+
+    @staticmethod
+    def is_closing() -> bool:
+        return False
 
 
 class DisabledFeature:
@@ -186,6 +212,40 @@ class FakeReplacements(ConfigReplacements):
 #
 
 
+@asynccontextmanager
+async def loopback_session(
+    proxy: FleasionProxy, host: str, upstream: StreamHandler
+) -> AsyncGenerator[tuple[asyncio.StreamReader, asyncio.StreamWriter]]:
+    """The client's end of a real session, in which ``upstream`` answers as Roblox.
+
+    The proxy is stopped afterwards.
+    """
+
+    async def serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        up_reader, up_writer = await asyncio.open_connection('127.0.0.1', upstream_port)
+        try:
+            await proxy.serve_decrypted_http_session(
+                reader, writer, host, UpstreamConnectResult(up_reader, up_writer, 'test', 'local')
+            )
+        finally:
+            up_writer.close()
+            writer.close()
+
+    upstream_server = await asyncio.start_server(upstream, '127.0.0.1', 0)
+    upstream_port = upstream_server.sockets[0].getsockname()[1]
+    async with upstream_server, await asyncio.start_server(serve, '127.0.0.1', 0) as server:
+        reader, writer = await asyncio.open_connection(*server.sockets[0].getsockname()[:2])
+        try:
+            yield reader, writer
+        finally:
+            writer.close()
+            await proxy.stop()
+
+            # The servers wait for connections a failed test left open
+            server.close_clients()
+            upstream_server.close_clients()
+
+
 async def loopback_exchange(
     proxy: FleasionProxy, host: str, request: bytes, response: bytes
 ) -> bytes:
@@ -201,24 +261,6 @@ async def loopback_exchange(
         await writer.drain()
         writer.close()
 
-    async def client_side(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        up_reader, up_writer = await asyncio.open_connection('127.0.0.1', upstream_port)
-        await proxy.serve_decrypted_http_session(
-            reader, writer, host, UpstreamConnectResult(up_reader, up_writer, 'test', 'local')
-        )
-        writer.close()
-
-    upstream_server = await asyncio.start_server(upstream, '127.0.0.1', 0)
-    upstream_port = upstream_server.sockets[0].getsockname()[1]
-    async with (
-        upstream_server,
-        await asyncio.start_server(client_side, '127.0.0.1', 0) as server,
-    ):
-        try:
-            reader, writer = await asyncio.open_connection(*server.sockets[0].getsockname()[:2])
-            writer.write(request)
-            received = await asyncio.wait_for(reader.read(), timeout=5)
-            writer.close()
-        finally:
-            await proxy.stop()
-    return received
+    async with loopback_session(proxy, host, upstream) as (reader, writer):
+        writer.write(request)
+        return await asyncio.wait_for(reader.read(), timeout=5)

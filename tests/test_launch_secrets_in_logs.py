@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import pytest
 
+from fleasion.utils.linux import desktop as platform_linux
 from fleasion.utils.macos import desktop as macos
 from fleasion.utils.macos.rosemary import diagnostics
 from tests.windows_desktop import load_windows_desktop
@@ -146,6 +148,34 @@ def test_macos_env_proxy_relaunch_failure_does_not_log_the_ticket(
     text = '\n'.join(logs)
     assert 'relaunch failed' in text
     assert SECRET not in text
+
+
+#
+# Linux
+#
+
+
+@pytest.mark.skipif(sys.platform == 'win32', reason='Linux clients')
+@pytest.mark.parametrize(
+    'link',
+    [
+        f'roblox://experiences/start?placeId=1&linkCode={SECRET}',
+        f'ROBLOX://experiences/start?placeId=1&accessCode={SECRET}',
+        f'Roblox-Player:1+gameinfo:{SECRET}',
+        f'HTTPS://www.roblox.com/games/1?privateServerLinkCode={SECRET}',
+    ],
+)
+def test_linux_launch_failure_does_not_log_the_link(
+    monkeypatch: pytest.MonkeyPatch, link: str
+) -> None:
+    logs = _record(monkeypatch, platform_linux)
+    monkeypatch.setattr(platform_linux, 'get_selected_linux_client_installation', lambda: None)
+    monkeypatch.setattr(platform_linux.shutil, 'which', _ignore)
+
+    assert not platform_linux.launch_as_standard_user(link)
+
+    assert logs
+    assert SECRET not in '\n'.join(logs)
 
 
 #

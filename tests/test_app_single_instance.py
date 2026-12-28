@@ -10,32 +10,36 @@ import pytest
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 from PySide6.QtCore import QByteArray, QEvent, QSharedMemory, QUrl
-from PySide6.QtWidgets import QApplication, QComboBox
+from PySide6.QtWidgets import QComboBox
 
-from tests.proxy_fakes import linux_session
 from fleasion import __version__
-from fleasion.app import kill_other_fleasion_instances
-from fleasion.app import compatibility as compatibility_module
-from fleasion.app import core as core_module
-from fleasion.app.dialogs import hosts as dialogs_hosts_module
-from fleasion.app.dialogs import permissions as dialogs_permissions_module
-from fleasion.app.dialogs import proxy as dialogs_proxy_module
-from fleasion.app.dialogs import startup as dialogs_startup_module
-from fleasion.app import elevation as elevation_module
-from fleasion.app import repairs as repairs_module
-from fleasion.app import restart as restart_module
-from fleasion.app import restart_handoff as restart_handoff_module
-from fleasion.app import roblox_launch as roblox_launch_module
-from fleasion.app import single_instance as single_instance_module
-from fleasion.app import process_control as process_control_module
-from fleasion.app import roblox_monitor as roblox_monitor_module
-from fleasion.proxy.system import hosts_file, processes
-from fleasion.utils.macos import proxy_helper as macos_proxy_helper
+from fleasion.app import (
+    compatibility as compatibility_module,
+    core as core_module,
+    elevation as elevation_module,
+    kill_other_fleasion_instances,
+    process_control as process_control_module,
+    repairs as repairs_module,
+    restart as restart_module,
+    restart_handoff as restart_handoff_module,
+    roblox_launch as roblox_launch_module,
+    roblox_monitor as roblox_monitor_module,
+    single_instance as single_instance_module,
+)
+from fleasion.app.dialogs import (
+    hosts as dialogs_hosts_module,
+    permissions as dialogs_permissions_module,
+    proxy as dialogs_proxy_module,
+    startup as dialogs_startup_module,
+)
 from fleasion.config.settings import Settings
 from fleasion.config.types import ProxyMode
+from fleasion.proxy.system import host_os, hosts_file, processes
+from fleasion.utils.cache_deletion import CacheDeletion
 from fleasion.utils.linux.client_keys import LinuxClientKey
-from fleasion.proxy.system import host_os
+from fleasion.utils.macos import proxy_helper as macos_proxy_helper
 from tests.config_fakes import config_with
+from tests.proxy_fakes import linux_session
 
 
 class _ArgsCallback[ResultT](Protocol):
@@ -48,26 +52,6 @@ class _KwargsCallback[ResultT](Protocol):
 
 class _ArgsKwargsCallback[ResultT](Protocol):
     def __call__(self, *args: object, **kwargs: object) -> ResultT: ...
-
-
-class _ParentPathsKwargsCallback[ResultT](Protocol):
-    def __call__(self, parent: object, paths: list[Path], **kwargs: object) -> ResultT: ...
-
-
-class _EnabledConfigKwargsCallback[ResultT](Protocol):
-    def __call__(self, enabled: bool, config_dir: Path, **kwargs: object) -> ResultT: ...
-
-
-class _ValuesKwargsCallback[ResultT](Protocol):
-    def __call__(self, values: list[Path], **kwargs: object) -> ResultT: ...
-
-
-class _CleanupTokenKwargsCallback[ResultT](Protocol):
-    def __call__(self, token: str, /, **kwargs: object) -> ResultT: ...
-
-
-class _HandoffKwargsCallback[ResultT](Protocol):
-    def __call__(self, handoff_token: str, child_pid: int, **kwargs: object) -> ResultT: ...
 
 
 class _VisibleOwner(Protocol):
@@ -440,36 +424,6 @@ def _kwargs_callback[ResultT](
 def _args_kwargs_callback[ResultT](
     callback: _ArgsKwargsCallback[ResultT],
 ) -> _ArgsKwargsCallback[ResultT]:
-    return callback
-
-
-def _parent_paths_kwargs_callback[ResultT](
-    callback: _ParentPathsKwargsCallback[ResultT],
-) -> _ParentPathsKwargsCallback[ResultT]:
-    return callback
-
-
-def _enabled_config_kwargs_callback[ResultT](
-    callback: _EnabledConfigKwargsCallback[ResultT],
-) -> _EnabledConfigKwargsCallback[ResultT]:
-    return callback
-
-
-def _values_kwargs_callback[ResultT](
-    callback: _ValuesKwargsCallback[ResultT],
-) -> _ValuesKwargsCallback[ResultT]:
-    return callback
-
-
-def _cleanup_token_kwargs_callback[ResultT](
-    callback: _CleanupTokenKwargsCallback[ResultT],
-) -> _CleanupTokenKwargsCallback[ResultT]:
-    return callback
-
-
-def _handoff_kwargs_callback[ResultT](
-    callback: _HandoffKwargsCallback[ResultT],
-) -> _HandoffKwargsCallback[ResultT]:
     return callback
 
 
@@ -888,12 +842,11 @@ def test_windows_ca_permission_failure_offers_acl_and_retries_proxy(
     retries: list[bool | None] = []
     monkeypatch.setattr(dialogs_proxy_module.sys, 'platform', 'win32')
     monkeypatch.setattr(dialogs_proxy_module, 'visible_parent_widget', lambda: 'parent')
-    monkeypatch.setattr(
-        dialogs_proxy_module, 'show_roblox_permission_failure',
-        _parent_paths_kwargs_callback(
-            lambda parent, paths, **kwargs: offered.append((parent, paths, kwargs))
-        ),
-    )
+
+    def offer(parent: object, paths: list[Path], **kwargs: object) -> None:
+        offered.append((parent, paths, kwargs))
+
+    monkeypatch.setattr(dialogs_proxy_module, 'show_roblox_permission_failure', offer)
 
     invoker = _ProxyErrorInvoker()
     invoker.retry_proxy.connect(lambda: retries.append(True))
@@ -1020,6 +973,7 @@ def test_permission_repair_poll_times_out_and_cleans_state(
     assert len(warnings) == 1
 
 
+@pytest.mark.usefixtures('logged')
 def test_repair_autostart_once_syncs_only_from_admin(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -1030,10 +984,6 @@ def test_repair_autostart_once_syncs_only_from_admin(
     monkeypatch.setattr(
         repairs_module.SettingsFile, 'read_preferences',
         staticmethod(lambda _path: Settings(proxy_mode=ProxyMode.ENV)),
-    )
-    monkeypatch.setattr(
-        repairs_module, 'log_buffer',
-        type('Log', (), {'log': staticmethod(_args_callback(lambda *args: None))})(),
     )
     monkeypatch.setattr(repairs_module, 'CONFIG_DIR', tmp_path)
 
@@ -1046,15 +996,11 @@ def test_repair_autostart_once_syncs_only_from_admin(
         _str_callback(lambda sid: 'TestDomain\\OriginalUser' if sid == 'S-1-5-21-1234' else ''),
     )
 
-    monkeypatch.setattr(
-        autostart,
-        'sync_autostart',
-        _enabled_config_kwargs_callback(
-            lambda enabled, config_dir, **kwargs: (
-                calls.append((enabled, config_dir, kwargs)) or True
-            )
-        ),
-    )
+    def sync(enabled: bool, config_dir: Path, **kwargs: object) -> bool:
+        calls.append((enabled, config_dir, kwargs))
+        return True
+
+    monkeypatch.setattr(autostart, 'sync_autostart', sync)
 
     assert _repair_autostart_once('S-1-5-21-1234') == 0
     assert calls == [
@@ -1069,6 +1015,7 @@ def test_repair_autostart_once_syncs_only_from_admin(
     ]
 
 
+@pytest.mark.usefixtures('logged')
 def test_repair_autostart_once_can_remove_legacy_task(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -1080,23 +1027,15 @@ def test_repair_autostart_once_can_remove_legacy_task(
         repairs_module.SettingsFile, 'read_preferences',
         staticmethod(lambda _path: Settings(proxy_mode=ProxyMode.ENV)),
     )
-    monkeypatch.setattr(
-        repairs_module, 'log_buffer',
-        type('Log', (), {'log': staticmethod(_args_callback(lambda *args: None))})(),
-    )
     monkeypatch.setattr(repairs_module, 'CONFIG_DIR', tmp_path)
 
     from fleasion.utils.integration import autostart
 
-    monkeypatch.setattr(
-        autostart,
-        'sync_autostart',
-        _enabled_config_kwargs_callback(
-            lambda enabled, config_dir, **kwargs: (
-                calls.append((enabled, config_dir, kwargs)) or True
-            )
-        ),
-    )
+    def sync(enabled: bool, config_dir: Path, **kwargs: object) -> bool:
+        calls.append((enabled, config_dir, kwargs))
+        return True
+
+    monkeypatch.setattr(autostart, 'sync_autostart', sync)
 
     assert _repair_autostart_once(enabled=False) == 0
     assert calls == [
@@ -1198,16 +1137,13 @@ def test_roblox_permission_prompt_requests_targeted_elevation(
     assert relaunches == [{'extra_args': '--repair-roblox-permissions', 'parent_hwnd': None}]
 
 
+@pytest.mark.usefixtures('logged')
 def test_repair_roblox_permissions_once_writes_result_and_clears_pending(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setattr(repairs_module.sys, 'platform', 'win32')
     monkeypatch.setattr(repairs_module, 'is_admin', lambda: True)
     monkeypatch.setattr(repairs_module, 'CONFIG_DIR', tmp_path)
-    monkeypatch.setattr(
-        repairs_module, 'log_buffer',
-        type('Log', (), {'log': staticmethod(_args_callback(lambda *args: None))})(),
-    )
 
     from fleasion.utils.windows import permissions as windows_permissions
 
@@ -1215,17 +1151,12 @@ def test_repair_roblox_permissions_once_writes_result_and_clears_pending(
     monkeypatch.setattr(
         windows_permissions, 'read_pending_repair', _path_callback(lambda _path: paths)
     )
-    monkeypatch.setattr(
-        windows_permissions,
-        'grant_current_user_modify_access',
-        _values_kwargs_callback(
-            lambda values, **kwargs: {
-                'ok': kwargs.get('user_sid') == 'S-1-5-21-1234',
-                'granted': [str(values[0])],
-                'failed': [],
-            }
-        ),
-    )
+
+    def grant(values: list[Path], **kwargs: object) -> dict[str, object]:
+        allowed = kwargs.get('user_sid') == 'S-1-5-21-1234'
+        return {'ok': allowed, 'granted': [str(values[0])], 'failed': []}
+
+    monkeypatch.setattr(windows_permissions, 'grant_current_user_modify_access', grant)
     results: list[object] = []
     monkeypatch.setattr(
         windows_permissions,
@@ -1244,16 +1175,13 @@ def test_repair_roblox_permissions_once_writes_result_and_clears_pending(
     assert cleared == [tmp_path]
 
 
+@pytest.mark.usefixtures('logged')
 def test_repair_windows_firewall_once_writes_result_and_clears_pending(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setattr(repairs_module.sys, 'platform', 'win32')
     monkeypatch.setattr(repairs_module, 'is_admin', lambda: True)
     monkeypatch.setattr(repairs_module, 'CONFIG_DIR', tmp_path)
-    monkeypatch.setattr(
-        repairs_module, 'log_buffer',
-        type('Log', (), {'log': staticmethod(_args_callback(lambda *args: None))})(),
-    )
 
     from fleasion.utils.windows import firewall as windows_firewall
 
@@ -1372,7 +1300,6 @@ def test_privileged_hosts_cleanup_classifies_still_active_timeout(
 
 
 def test_elevated_hosts_cleanup_reports_write_failure(monkeypatch: pytest.MonkeyPatch) -> None:
-
     monkeypatch.setattr(repairs_module, 'is_admin', lambda: True)
 
     def _remove(_hosts: object, *, error_details: dict[str, object]) -> bool:
@@ -1387,7 +1314,6 @@ def test_elevated_hosts_cleanup_reports_write_failure(monkeypatch: pytest.Monkey
 def test_elevated_hosts_cleanup_reports_unexpected_exception(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-
     monkeypatch.setattr(repairs_module, 'is_admin', lambda: True)
     monkeypatch.setattr(
         hosts_file, 'remove_hosts_entries',
@@ -1400,7 +1326,6 @@ def test_elevated_hosts_cleanup_reports_unexpected_exception(
 
 
 def test_stale_env_hosts_dialog_runs_privileged_repair(monkeypatch: pytest.MonkeyPatch) -> None:
-
     # A live Fleasion instance in the developer's session must not redirect
     # this isolated dialog test into the unrelated proxy-owner guard.
     monkeypatch.setattr(processes, 'other_proxy_owner_alive', lambda: False)
@@ -1480,6 +1405,7 @@ def test_stale_env_hosts_dialog_runs_privileged_repair(monkeypatch: pytest.Monke
     assert owner.visible is False
 
 
+@pytest.mark.usefixtures('logged')
 def test_windows_upstream_dialog_requests_targeted_firewall_repair(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -1494,18 +1420,6 @@ def test_windows_upstream_dialog_requests_targeted_firewall_repair(
         _kwargs_callback(lambda **kwargs: relaunches.append(kwargs) or True),
     )
     monkeypatch.setattr(dialogs_permissions_module.QTimer, 'singleShot', _args_callback(lambda *_args: None))
-    monkeypatch.setattr(
-        dialogs_permissions_module, 'log_buffer',
-        type(
-            'Log',
-            (),
-            {
-                'log': staticmethod(
-                    _args_callback(lambda *args: calls.append(cast('tuple[object, object]', args)))
-                )
-            },
-        )(),
-    )
 
     class _MessageBox:
         class Icon:
@@ -1580,6 +1494,7 @@ def test_windows_upstream_dialog_requests_targeted_firewall_repair(
     assert relaunches == [{'extra_args': '--repair-firewall', 'parent_hwnd': None}]
 
 
+@pytest.mark.usefixtures('logged')
 def test_windows_upstream_dialog_escalates_when_firewall_rules_already_exist(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1593,18 +1508,6 @@ def test_windows_upstream_dialog_escalates_when_firewall_rules_already_exist(
         webbrowser,
         'open',
         _str_callback(lambda url: opened.append(url)),
-    )
-    monkeypatch.setattr(
-        dialogs_permissions_module, 'log_buffer',
-        type(
-            'Log',
-            (),
-            {
-                'log': staticmethod(
-                    _args_callback(lambda *args: calls.append(cast('tuple[object, object]', args)))
-                )
-            },
-        )(),
     )
 
     class _MessageBox:
@@ -1669,8 +1572,8 @@ def test_windows_upstream_dialog_escalates_when_firewall_rules_already_exist(
     assert opened == ['https://discord.gg/hXyhKehEZF']
 
 
+@pytest.mark.usefixtures('qapp')
 def test_env_proxy_studio_launch_is_completely_untouched(monkeypatch: pytest.MonkeyPatch) -> None:
-    qt_app = QApplication.instance() or QApplication([])
     config = config_with(
         proxy_mode=ProxyMode.ENV,
         proxy_features_enabled=True,
@@ -1693,13 +1596,12 @@ def test_env_proxy_studio_launch_is_completely_untouched(monkeypatch: pytest.Mon
 
     assert notifications == []
     assert _monitor_studio_was_running(monitor) is True
-    assert qt_app is not None
 
 
+@pytest.mark.usefixtures('qapp')
 def test_windows_desktop_player_launch_uses_env_lifecycle(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    qt_app = QApplication.instance() or QApplication([])
     config = config_with(
         proxy_mode=ProxyMode.ENV,
         proxy_features_enabled=True,
@@ -1748,9 +1650,9 @@ def test_windows_desktop_player_launch_uses_env_lifecycle(
 
     assert lifecycle_calls == [player_exe]
     assert _monitor_suppresses_next_player_exit_cache_delete(monitor) is False
-    assert qt_app is not None
 
 
+@pytest.mark.usefixtures('qapp')
 @pytest.mark.parametrize(
     'scenario',
     [
@@ -1765,7 +1667,6 @@ def test_windows_auto_cache_clear_on_real_player_exit(
     from fleasion.proxy.runtime import env_lifecycle as lifecycle_module
     from fleasion.proxy.runtime.env_lifecycle import EnvProxyLifecycleController
 
-    qt_app = QApplication.instance() or QApplication([])
     config = config_with(
         proxy_mode=ProxyMode.HOSTS if scenario == 'hosts' else ProxyMode.ENV,
         proxy_features_enabled=True,
@@ -1814,9 +1715,9 @@ def test_windows_auto_cache_clear_on_real_player_exit(
         while pending:
             pending.pop(0)()
 
-    def delete_cache(*, terminate_running: bool = True) -> list[str]:
+    def delete_cache(*, terminate_running: bool = True) -> CacheDeletion:
         deletions.append(terminate_running)
-        return []
+        return CacheDeletion([], complete=True)
 
     monkeypatch.setattr(roblox_monitor_module, 'run_in_thread', queue_thread)
     monkeypatch.setattr(roblox_monitor_module, 'delete_cache', delete_cache)
@@ -1890,13 +1791,12 @@ def test_windows_auto_cache_clear_on_real_player_exit(
     drain_workers()
     assert deletions == ([] if scenario in {'disabled', 'disabled-during-gap'} else [False])
     assert not lifecycle.owns_player
-    assert qt_app is not None
 
 
+@pytest.mark.usefixtures('qapp')
 def test_linux_browser_sober_launch_is_always_adopted_without_relaunch(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    qt_app = QApplication.instance() or QApplication([])
     config = config_with(
         proxy_mode=ProxyMode.ENV,
         proxy_features_enabled=True,
@@ -1935,7 +1835,6 @@ def test_linux_browser_sober_launch_is_always_adopted_without_relaunch(
     _check_roblox_status_locked(monitor)
 
     assert lifecycle_calls == [('adopt', Path('org.vinegarhq.Sober'))]
-    assert qt_app is not None
 
 
 def test_linux_auto_cache_clear_waits_and_never_requests_player_termination(
@@ -1948,9 +1847,11 @@ def test_linux_auto_cache_clear_waits_and_never_requests_player_termination(
     def wait(delay: float) -> None:
         events.append(('settle', delay))
 
-    def clear_cache(*, terminate_running: bool = True) -> list[str]:
+    def clear_cache(*, terminate_running: bool = True) -> CacheDeletion:
         events.append(('clear', terminate_running))
-        return ['Sober started or is still running; automatic cache deletion skipped']
+        return CacheDeletion(
+            ['Sober started or is still running; automatic cache deletion skipped'], complete=False
+        )
 
     monkeypatch.setattr(roblox_monitor_module.time, 'sleep', wait)
     monkeypatch.setattr(roblox_monitor_module, 'delete_cache', clear_cache)
@@ -1958,12 +1859,12 @@ def test_linux_auto_cache_clear_waits_and_never_requests_player_termination(
     assert events == [('settle', 1.5), ('clear', False)]
 
 
+@pytest.mark.usefixtures('qapp')
 def test_linux_auto_replays_new_sober_after_rosemary_with_original_uri(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from fleasion.utils.linux.launch.sober_replay import SoberLaunchSnapshot
 
-    qt_app = QApplication.instance() or QApplication([])
     config = config_with(
         proxy_mode=ProxyMode.ENV, proxy_features_enabled=True,
         linux_client='auto', auto_delete_cache_on_exit=True,
@@ -2053,7 +1954,6 @@ def test_linux_auto_replays_new_sober_after_rosemary_with_original_uri(
     _check_roblox_status_locked(monitor)
     assert ('adopt', Path('org.vinegarhq.Sober')) in calls
     assert calls.count(('replay', snapshot)) == 1
-    assert qt_app is not None
 
 
 def test_linux_auto_does_not_relaunch_preexisting_sober(
@@ -2102,10 +2002,10 @@ def test_linux_auto_does_not_relaunch_preexisting_sober(
     assert calls == ['stop', 'start']
 
 
+@pytest.mark.usefixtures('qapp')
 def test_linux_auto_rebinds_proxy_after_sober_launch_without_killing_player(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    qt_app = QApplication.instance() or QApplication([])
     config = config_with(
         proxy_mode=ProxyMode.ENV,
         proxy_features_enabled=True,
@@ -2188,7 +2088,6 @@ def test_linux_auto_rebinds_proxy_after_sober_launch_without_killing_player(
     # The already-running Sober predates its new Flatpak proxy override
     # It is not falsely claimed as Env-proxied, and exit cache is untouched
     assert ('cache',) not in calls
-    assert qt_app is not None
     calls.clear()
     _check_roblox_status_locked(monitor)
     assert calls == []
@@ -2504,7 +2403,7 @@ def test_restart_handoff_does_not_reclaim_if_application_exit_is_unconfirmed(
     )
     monkeypatch.setattr(
         restart_handoff_module, 'cleanup_restart_handoff',
-        _cleanup_token_kwargs_callback(lambda _token, **_kwargs: None),
+        _args_kwargs_callback(lambda *_args, **_kwargs: None),
     )
 
     with pytest.raises(compatibility_module.RestartHandoffUncertain):
@@ -2640,17 +2539,14 @@ def test_verified_restart_uses_protocol_args_without_kill_others(
         launches.append((launch, kwargs))
         return _Process()
 
+    def run_parent(handoff_token: str, child_pid: int, **_kwargs: object) -> bool:
+        handoffs.append((handoff_token, child_pid))
+        return True
+
     monkeypatch.setattr(restart_handoff_module, 'CONFIG_DIR', tmp_path)
     monkeypatch.setattr(restart_module.secrets, 'token_hex', _int_callback(lambda _bytes: token))
     monkeypatch.setattr(restart_module.subprocess, 'Popen', popen)
-    monkeypatch.setattr(
-        restart_module, 'run_restart_handoff_parent',
-        _handoff_kwargs_callback(
-            lambda handoff_token, child_pid, **_kwargs: (
-                handoffs.append((handoff_token, child_pid)) or True
-            )
-        ),
-    )
+    monkeypatch.setattr(restart_module, 'run_restart_handoff_parent', run_parent)
     monkeypatch.setattr(restart_module.sys, 'frozen', True, raising=False)
     monkeypatch.setattr(restart_module.sys, 'platform', 'linux')
     monkeypatch.setattr(
@@ -2935,13 +2831,12 @@ def test_macos_env_to_hosts_installs_helper_before_live_switch(
     assert events == ['ensure_helper', 'restart_proxy', 'notify']
 
 
+@pytest.mark.usefixtures('qapp')
 def test_macos_env_to_hosts_cancelled_helper_install_never_enters_restart(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from fleasion.gui import settings_tab
 
-    if QApplication.instance() is None:
-        QApplication([])
     events: list[object] = []
     tray = SimpleNamespace(
         proxy_master=SimpleNamespace(
@@ -3216,11 +3111,10 @@ def test_windows_hosts_to_env_live_switch_rearms_gdk_after_proxy_restart(
     ]
 
 
+@pytest.mark.usefixtures('qapp')
 def test_macos_uri_watcher_handoff_passes_target_to_special_lifecycle(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    qt_app = QApplication.instance() or QApplication([])
-
     monkeypatch.setattr(core_module.sys, 'platform', 'darwin')
     config = config_with(
         proxy_mode=ProxyMode.ENV,
@@ -3264,7 +3158,6 @@ def test_macos_uri_watcher_handoff_passes_target_to_special_lifecycle(
     _handle_macos_uri_interception(monitor, launch, target)
 
     assert lifecycle_calls == [(Path(launch.executable_path), target)]
-    assert qt_app is not None
 
 
 def test_linux_hosts_nix_snippet_default_includes_profile_api_host() -> None:

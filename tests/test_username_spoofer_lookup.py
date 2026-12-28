@@ -15,8 +15,8 @@ from fleasion.proxy.addons import username_spoofer
 from fleasion.proxy.addons.username_spoofer import UsernameSpoofer
 from fleasion.proxy.http.reader import read_body, read_head
 from fleasion.proxy.server import FleasionProxy
-from fleasion.proxy.transport.upstream import UpstreamConnectResult
 from fleasion.utils.roblox import auth as roblox_auth
+from tests.proxy_fakes import loopback_session
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -125,38 +125,18 @@ def test_other_traffic_moves_while_a_join_waits_for_the_lookup(
             await writer.drain()
             writer.close()
 
-        async def client_side(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-            up_reader, up_writer = await asyncio.open_connection('127.0.0.1', upstream_port)
-            await proxy.serve_decrypted_http_session(
-                reader,
-                writer,
-                _JOIN_HOST,
-                UpstreamConnectResult(up_reader, up_writer, 'test', 'local'),
+        async with loopback_session(proxy, _JOIN_HOST, upstream) as (reader, writer):
+            writer.write(
+                f'POST /v1/join-game HTTP/1.1\r\nHost: {_JOIN_HOST}\r\n'
+                'Content-Length: 2\r\nConnection: close\r\n\r\n{}'.encode()
             )
-            writer.close()
 
-        upstream_server = await asyncio.start_server(upstream, '127.0.0.1', 0)
-        upstream_port = upstream_server.sockets[0].getsockname()[1]
-        async with (
-            upstream_server,
-            await asyncio.start_server(client_side, '127.0.0.1', 0) as server,
-        ):
-            try:
-                reader, writer = await asyncio.open_connection(*server.sockets[0].getsockname()[:2])
-                writer.write(
-                    f'POST /v1/join-game HTTP/1.1\r\nHost: {_JOIN_HOST}\r\n'
-                    'Content-Length: 2\r\nConnection: close\r\n\r\n{}'.encode()
-                )
-
-                # The proxy's only event loop has to get here before the lookup is over
-                assert await asyncio.to_thread(looking_up.wait, 5)
-                answer.set()
-                head = await asyncio.wait_for(read_head(reader), 5)
-                assert head is not None
-                body = await read_body(reader, head.headers)
-                writer.close()
-            finally:
-                await proxy.stop()
+            # The proxy's only event loop has to get here before the lookup is over
+            assert await asyncio.to_thread(looking_up.wait, 5)
+            answer.set()
+            head = await asyncio.wait_for(read_head(reader), 5)
+            assert head is not None
+            body = await read_body(reader, head.headers)
         return body.payload
 
     assert json.loads(asyncio.run(run()))['joinScript']['CreatorId'] == 5

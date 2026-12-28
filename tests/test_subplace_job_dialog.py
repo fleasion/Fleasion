@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 import threading
-import time
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
@@ -19,9 +18,10 @@ from PySide6.QtWidgets import QApplication, QComboBox, QWidget
 
 from fleasion.gui import subplace_joiner_tab as module
 from fleasion.gui.subplace_joiner_tab import JobIdDialog, SubplaceJoinerTab
+from tests.waiting import process_events_until
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Iterator
 
 
 class _Roblox:
@@ -58,22 +58,11 @@ def roblox(monkeypatch: pytest.MonkeyPatch) -> _Roblox:
 
 
 @pytest.fixture
-def window() -> Iterator[QWidget]:
-    app = QApplication.instance() or QApplication([])
+def window(qapp: QApplication) -> Iterator[QWidget]:
     widget = QWidget()
     yield widget
     widget.deleteLater()
-    app.processEvents()
-
-
-def _wait_for(done: Callable[[], bool]) -> bool:
-    deadline = time.monotonic() + 3
-    while time.monotonic() < deadline:
-        QApplication.processEvents()
-        if done():
-            return True
-        time.sleep(0.005)
-    return False
+    qapp.processEvents()
 
 
 def _jobs(dialog: JobIdDialog) -> list[str]:
@@ -93,7 +82,7 @@ def test_servers_without_a_ping_are_sorted_last(roblox: _Roblox, window: QWidget
         0, None, {'id': 'unknown', 'ping': None}, {'id': 'missing'}, {'id': 'far', 'ping': 200},
         {'id': 'near', 'ping': 20},
     )
-    assert _wait_for(lambda: len(_jobs(dialog)) == 4)
+    process_events_until(lambda: len(_jobs(dialog)) == 4)
 
     _sort_by(dialog, 'ping_asc')
     assert _jobs(dialog) == ['near', 'far', 'unknown', 'missing']
@@ -109,7 +98,7 @@ def test_changing_the_order_while_a_page_loads_starts_from_its_first_page(
 
     # The page of the old order arrives last
     roblox.answer(1, 'second-desc', {'id': 'full', 'playing': 9})
-    assert _wait_for(lambda: _jobs(dialog) == ['full'])
+    process_events_until(lambda: _jobs(dialog) == ['full'])
     roblox.answer(0, 'second-asc', {'id': 'empty', 'playing': 1})
     QTest.qWait(100)
 
@@ -122,7 +111,7 @@ def test_changing_the_order_while_a_page_loads_starts_from_its_first_page(
 def test_sorting_by_ping_loads_more_of_the_same_order(roblox: _Roblox, window: QWidget) -> None:
     dialog = JobIdDialog(1, parent=window)
     roblox.answer(0, 'second-asc', {'id': 'empty', 'playing': 1})
-    assert _wait_for(lambda: _jobs(dialog) == ['empty'])
+    process_events_until(lambda: _jobs(dialog) == ['empty'])
     _sort_by(dialog, 'ping_asc')
     dialog._load_more_btn.click()  # pyright: ignore[reportPrivateUsage]
     roblox.answer(1, None)

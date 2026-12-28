@@ -28,7 +28,9 @@ from fleasion.proxy.addons.custom_fflags import CustomFFlagModifier
 from tests.config_fakes import config_with
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable
+
+    from PySide6.QtWidgets import QWidget
 
     from fleasion.config.app_config import AppConfig
     from fleasion.config.types import HotkeyBinding
@@ -41,10 +43,9 @@ _BINDING: HotkeyBinding = {'platform': 'linux_evdev', 'scan_code': 30, 'modifier
 
 
 @pytest.fixture
-def make_editor(monkeypatch: pytest.MonkeyPatch) -> Iterator[EditorFactory]:
-    app = QApplication.instance() or QApplication([])
-    editors: list[CustomFFlagEditor] = []
-
+def make_editor(
+    qapp: QApplication, opened: list[QWidget], monkeypatch: pytest.MonkeyPatch
+) -> EditorFactory:
     def build(
         flags: dict[str, str], *, large: bool, **settings: object
     ) -> tuple[CustomFFlagEditor, AppConfig]:
@@ -53,20 +54,16 @@ def make_editor(monkeypatch: pytest.MonkeyPatch) -> Iterator[EditorFactory]:
         config = config_with(custom_fflags=flags, **settings)
         proxy = cast('ProxyMaster', SimpleNamespace(refresh_custom_fflag_interception=lambda: None))
         editor = CustomFFlagEditor(config, proxy)
-        editors.append(editor)
+        opened.append(editor)
         assert editor._virtual_active is large
 
         # Bindings stay saved, but no test may read the real input devices
         monkeypatch.setattr(editor, '_sync_hotkeys', lambda: None)
         editor.show()
-        app.processEvents()
+        qapp.processEvents()
         return editor, config
 
-    yield build
-    for editor in editors:
-        editor.close()
-        editor.deleteLater()
-    app.processEvents()
+    return build
 
 
 def _table(editor: CustomFFlagEditor) -> QTableView:

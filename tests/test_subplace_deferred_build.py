@@ -22,26 +22,20 @@ if TYPE_CHECKING:
 
 
 @pytest.fixture
-def app() -> QApplication:
-    instance = QApplication.instance()
-    return instance if isinstance(instance, QApplication) else QApplication([])
-
-
-@pytest.fixture
-def page(app: QApplication) -> Iterator[QWidget]:
+def page(qapp: QApplication) -> Iterator[QWidget]:
     widget = QWidget()
     QVBoxLayout(widget).addWidget(QLabel('Visible sibling'))
     widget.resize(900, 600)
     widget.show()
-    app.processEvents()
+    qapp.processEvents()
     yield widget
     widget.close()
     widget.deleteLater()
-    app.processEvents()
+    qapp.processEvents()
 
 
 def test_render_during_deferred_build_does_not_lay_out_missing_results(
-    monkeypatch: pytest.MonkeyPatch, app: QApplication, page: QWidget
+    monkeypatch: pytest.MonkeyPatch, qapp: QApplication, page: QWidget
 ) -> None:
     errors: list[BaseException] = []
 
@@ -65,6 +59,6 @@ def test_render_during_deferred_build_does_not_lay_out_missing_results(
     # Give the resize debounce time to fire
     deadline = QDeadlineTimer(200)
     while not deadline.hasExpired():
-        app.processEvents()
+        qapp.processEvents()
 
     assert errors == []

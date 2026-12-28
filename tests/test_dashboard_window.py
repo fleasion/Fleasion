@@ -12,7 +12,6 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 from PySide6.QtCore import QRect, Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
 
 from fleasion.cache import cache_manager as cache_module
 from fleasion.config import app_config as config_module
@@ -24,14 +23,10 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
 
+    from PySide6.QtWidgets import QApplication
+
     from fleasion.config.app_config import AppConfig
     from fleasion.proxy.master import ProxyMaster
-
-
-@pytest.fixture
-def app() -> QApplication:
-    instance = QApplication.instance()
-    return instance if isinstance(instance, QApplication) else QApplication([])
 
 
 @pytest.fixture
@@ -43,7 +38,7 @@ def config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AppConfig:
 
 @pytest.fixture
 def window(
-    app: QApplication, config: AppConfig, monkeypatch: pytest.MonkeyPatch
+    qapp: QApplication, config: AppConfig, monkeypatch: pytest.MonkeyPatch
 ) -> Iterator[DashboardWindow]:
     def skip_preload(_work: GuiWork, _steps: object) -> None:
         pass
@@ -57,7 +52,7 @@ def window(
     yield dashboard
     dashboard.close()
     dashboard.deleteLater()
-    app.processEvents()
+    qapp.processEvents()
 
 
 def _put_cursor_on_screen(monkeypatch: pytest.MonkeyPatch, width: int, height: int) -> None:
@@ -69,6 +64,7 @@ def _put_cursor_on_screen(monkeypatch: pytest.MonkeyPatch, width: int, height: i
     monkeypatch.setattr(dashboard_module.QApplication, 'screenAt', screen_at)
 
 
+@pytest.mark.usefixtures('qapp')
 @pytest.mark.parametrize(
     ('available', 'size', 'minimum'),
     [
@@ -78,14 +74,12 @@ def _put_cursor_on_screen(monkeypatch: pytest.MonkeyPatch, width: int, height: i
     ],
 )
 def test_default_size_fits_the_screen_it_opens_on(
-    app: QApplication,
     config: AppConfig,
     monkeypatch: pytest.MonkeyPatch,
     available: tuple[int, int],
     size: tuple[int, int],
     minimum: tuple[int, int],
 ) -> None:
-    del app
     _put_cursor_on_screen(monkeypatch, *available)
     window = DashboardWindow(config)
     try:
@@ -97,7 +91,7 @@ def test_default_size_fits_the_screen_it_opens_on(
 
 
 def test_saved_geometry_wins_over_the_default_size(
-    app: QApplication, config: AppConfig, monkeypatch: pytest.MonkeyPatch
+    qapp: QApplication, config: AppConfig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _put_cursor_on_screen(monkeypatch, 1920, 1032)
     first = DashboardWindow(config)
@@ -105,7 +99,7 @@ def test_saved_geometry_wins_over_the_default_size(
     first.resize(700, 610)
     first.close()
     first.deleteLater()
-    app.processEvents()
+    qapp.processEvents()
     saved = config.layout.window_geometry
     assert saved
 
@@ -131,13 +125,13 @@ def test_proxy_gate_covers_the_replacer_rules(window: DashboardWindow) -> None:
 
 
 def test_undo_and_redo_shortcuts_reach_the_replacer(
-    app: QApplication, window: DashboardWindow
+    qapp: QApplication, window: DashboardWindow
 ) -> None:
     tree = window.replacer_tab.tree
     window.show()
     window.activateWindow()
     tree.setFocus()
-    app.processEvents()
+    qapp.processEvents()
 
     first = tree.topLevelItem(0)
     assert first is not None
@@ -153,33 +147,33 @@ def test_undo_and_redo_shortcuts_reach_the_replacer(
 
 
 def test_replacer_shortcuts_do_nothing_on_other_tabs(
-    app: QApplication, window: DashboardWindow
+    qapp: QApplication, window: DashboardWindow
 ) -> None:
     tree = window.replacer_tab.tree
     settings = window._tab_indices['settings']  # pyright: ignore[reportPrivateUsage]
     window.show()
     window.activateWindow()
-    app.processEvents()
+    qapp.processEvents()
 
     tree.selectAll()
     window.tab_widget.setTabEnabled(settings, True)  # ruff: ignore[boolean-positional-value-in-call]
     window.tab_widget.setCurrentIndex(settings)
-    app.processEvents()
+    qapp.processEvents()
     QTest.keyClick(window.tab_widget, Qt.Key.Key_Delete)
     assert tree.topLevelItemCount() == 2
 
     window.tab_widget.setCurrentIndex(0)
-    app.processEvents()
+    qapp.processEvents()
     QTest.keyClick(window.tab_widget, Qt.Key.Key_Delete)
     assert tree.topLevelItemCount() == 0
 
 
-def test_undo_and_redo_reach_an_empty_config(app: QApplication, window: DashboardWindow) -> None:
+def test_undo_and_redo_reach_an_empty_config(qapp: QApplication, window: DashboardWindow) -> None:
     replacer = window.replacer_tab
     window.show()
     window.activateWindow()
     replacer.tree.setFocus()
-    app.processEvents()
+    qapp.processEvents()
 
     replacer.tree.selectAll()
     QTest.keyClick(replacer.tree, Qt.Key.Key_Delete)

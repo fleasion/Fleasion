@@ -15,7 +15,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 from PySide6.QtCore import QCoreApplication, QEvent
 from PySide6.QtGui import QFontDatabase, QFontMetrics
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QMessageBox
 
 from fleasion.cache.asset_content import AssetContent
 from fleasion.cache.cache_manager import CacheManager
@@ -28,16 +28,14 @@ from fleasion.gui.cache_viewer.tab import CacheViewerTab
 from fleasion.utils.qt import jobs
 from fleasion.widgets.preview.font_viewer import FontViewerWidget
 from fleasion.widgets.preview.panel import PreviewPanel
+from tests.waiting import process_events_until
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Iterator
 
     from fleasion.cache.export import Exports
 
-
-@pytest.fixture(autouse=True)
-def app() -> QApplication:
-    return cast('QApplication', QApplication.instance() or QApplication([]))
+pytestmark = pytest.mark.usefixtures('qapp')
 
 
 @pytest.fixture(autouse=True)
@@ -53,13 +51,6 @@ def errors(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
 def _delete_later() -> None:
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-
-
-def _wait_until(done: Callable[[], bool]) -> None:
-    deadline = time.monotonic() + 5
-    while not done() and time.monotonic() < deadline:
-        QApplication.processEvents()
-    assert done()
 
 
 #
@@ -180,7 +171,7 @@ def slow_network() -> Iterator[threading.Event]:
     threading.Timer(5, answered.set).start()
     yield answered
     answered.set()
-    _wait_until(lambda: not jobs._unfinished)  # pyright: ignore[reportPrivateUsage]
+    process_events_until(lambda: not jobs._unfinished)  # pyright: ignore[reportPrivateUsage]
 
 
 def test_closing_a_preview_does_not_wait_for_its_download(slow_network: threading.Event) -> None:
@@ -288,7 +279,7 @@ def scraper(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[CacheVi
 
     monkeypatch.setattr(NameResolver, 'start', stay_offline)
     tab = CacheViewerTab(CacheManager())
-    _wait_until(lambda: tab.initial_population_ready)
+    process_events_until(lambda: tab.initial_population_ready)
     yield tab
     tab.close()
     tab.deleteLater()
@@ -310,7 +301,7 @@ def test_a_hidden_scraper_lists_the_cache_once_per_change_off_the_gui_thread(
     manager.store_asset('77', 1, b'\x89PNG\r\n\x1a\n' + bytes(32))
     for _ in range(3):
         scraper._check_for_updates()  # pyright: ignore[reportPrivateUsage]
-        _wait_until(lambda: '77' in scraper._asset_info)  # pyright: ignore[reportPrivateUsage]
+        process_events_until(lambda: '77' in scraper._asset_info)  # pyright: ignore[reportPrivateUsage]
     assert len(listing_threads) == 1
     assert listing_threads[0] is not threading.main_thread()
 

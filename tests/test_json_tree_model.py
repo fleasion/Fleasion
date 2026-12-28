@@ -17,7 +17,6 @@ from PySide6.QtCore import (
     Qt,
 )
 from PySide6.QtTest import QAbstractItemModelTester, QTest
-from PySide6.QtWidgets import QApplication
 
 from fleasion.gui.json_tree_view import JsonSelectionModel
 from fleasion.gui.json_viewer import JsonTreeViewer
@@ -27,6 +26,8 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
 
     from fleasion.utils.formats.json_types import JsonValue
+
+pytestmark = pytest.mark.usefixtures('qapp')
 
 SEARCH_TIMEOUT_MS = 5000
 DOCUMENT: JsonValue = {
@@ -83,7 +84,6 @@ class _Viewer(JsonTreeViewer):
 
 @pytest.fixture
 def viewer() -> Iterator[_Viewer]:
-    _application = QApplication.instance() or QApplication([])
     dialog = _Viewer(DOCUMENT)
     yield dialog
     dialog.close()
@@ -123,7 +123,6 @@ def test_document_need_not_be_an_object(data: JsonValue, texts: list[str]) -> No
 
 
 def test_opening_makes_only_the_rows_in_view(monkeypatch: pytest.MonkeyPatch) -> None:
-    _application = QApplication.instance() or QApplication([])
     made = 0
     make = JsonNode.__init__
 

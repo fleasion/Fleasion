@@ -10,8 +10,6 @@ import pytest
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
-from PySide6.QtWidgets import QApplication
-
 from fleasion.config import profiles as profiles_module
 from fleasion.config.folder_watcher import ConfigFolderWatcher
 from fleasion.config.profiles import ConfigProfiles, ConfigUnreadableError
@@ -183,8 +181,8 @@ def test_an_unlistable_folder_keeps_its_configs_and_which_are_enabled(
 #
 
 
+@pytest.mark.usefixtures('qapp')
 def test_a_config_saved_by_deleting_and_recreating_it_stays_enabled(tmp_path: Path) -> None:
-    app = QApplication.instance() or QApplication([])
     path = _config_file(tmp_path, 'Mine', _RULE)
     _config_file(tmp_path, 'Other')
     profiles = ConfigProfiles(
@@ -200,16 +198,15 @@ def test_a_config_saved_by_deleting_and_recreating_it_stays_enabled(tmp_path: Pa
     finally:
         watcher.stop()
 
-    assert app is not None
     assert profiles.enabled == ['Mine', 'Other']
     assert profiles.shown == 'Mine'
     assert profiles.rules('Mine') == [_RULE, _RULE]
 
 
+@pytest.mark.usefixtures('qapp')
 def test_a_config_deleted_during_another_check_is_noticed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    app = QApplication.instance() or QApplication([])
     path = _config_file(tmp_path, 'Mine', _RULE)
     _config_file(tmp_path, 'Other')
     profiles = ConfigProfiles(
@@ -230,7 +227,6 @@ def test_a_config_deleted_during_another_check_is_noticed(
         assert len(delays) == 1
     finally:
         watcher.stop()
-    assert app is not None
 
 
 #

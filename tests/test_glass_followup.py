@@ -2,20 +2,21 @@
 
 from __future__ import annotations
 
+import pytest
+
 from fleasion.gui.glass import style
 from fleasion.gui.glass.state import GlassSettings
 
 
+@pytest.mark.usefixtures('qapp')
 def test_glass_keeps_keyboard_focus_indicators() -> None:
     from PySide6.QtCore import QRect
     from PySide6.QtGui import QImage, QPainter
-    from PySide6.QtWidgets import QApplication, QStyle, QStyleOptionButton
+    from PySide6.QtWidgets import QStyle, QStyleOptionButton
 
     from fleasion.gui.glass.primitives import GlassPresentation
     from fleasion.gui.theme import ThemeManager
 
-    instance = QApplication.instance()
-    _application = instance if isinstance(instance, QApplication) else QApplication([])
     ThemeManager.apply_appearance('Glass', 'Dark', 'Ice')
     stylesheet = style.stylesheet(GlassSettings())
     assert '* { outline: 0; }' not in stylesheet

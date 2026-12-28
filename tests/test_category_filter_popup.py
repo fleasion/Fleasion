@@ -2,6 +2,8 @@ import os
 import subprocess
 import sys
 
+import pytest
+
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 from typing import cast
@@ -10,13 +12,8 @@ from PySide6.QtCore import QPoint, QRect, QSize, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from fleasion.widgets.type_filter_popup import CategoryFilterPopup
 from fleasion.gui.theme import ThemeManager
-
-
-def _qapp() -> QApplication:
-    app = QApplication.instance()
-    return cast('QApplication', app) if app is not None else QApplication([])
+from fleasion.widgets.type_filter_popup import CategoryFilterPopup
 
 
 def _natural_content_size(popup: CategoryFilterPopup) -> QSize:
@@ -37,8 +34,9 @@ assert not any(name == 'OpenGL' or name.startswith('OpenGL.') for name in loaded
     subprocess.run([sys.executable, '-c', script], check=True)
 
 
-def test_category_filter_popup_recalculates_outer_and_inner_geometry_on_reopen() -> None:
-    app = _qapp()
+def test_category_filter_popup_recalculates_outer_and_inner_geometry_on_reopen(
+    qapp: QApplication,
+) -> None:
     popup = CategoryFilterPopup(active_filters={24, 41})
     available = QRect(0, 0, 900, 650)
     try:
@@ -62,11 +60,10 @@ def test_category_filter_popup_recalculates_outer_and_inner_geometry_on_reopen()
     finally:
         popup.close()
         popup.deleteLater()
-        app.processEvents()
+        qapp.processEvents()
 
 
-def test_category_filter_popup_paints_background_in_glass() -> None:
-    app = _qapp()
+def test_category_filter_popup_paints_background_in_glass(qapp: QApplication) -> None:
     ThemeManager.apply_appearance('Glass', 'Dark', 'Ice')
     popup = CategoryFilterPopup()
     try:
@@ -82,11 +79,11 @@ def test_category_filter_popup_paints_background_in_glass() -> None:
         popup.close()
         popup.deleteLater()
         ThemeManager.apply_appearance('Fusion', 'Dark', 'Ice')
-        app.processEvents()
+        qapp.processEvents()
 
 
+@pytest.mark.usefixtures('qapp')
 def test_category_filter_popup_constrains_height_and_scrolls() -> None:
-    app = _qapp()
     popup = CategoryFilterPopup(active_filters={24, 41})
     natural_height = _natural_content_size(popup).height()
 
@@ -97,4 +94,3 @@ def test_category_filter_popup_constrains_height_and_scrolls() -> None:
     assert popup.scroll_area.verticalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAsNeeded
     assert popup.checkboxes[24].isChecked()
     assert popup.checkboxes[41].isChecked()
-    assert app is not None

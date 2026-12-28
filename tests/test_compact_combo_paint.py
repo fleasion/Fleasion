@@ -31,10 +31,11 @@ if TYPE_CHECKING:
     [('Fusion', 'Dark'), ('Fusion', 'Light'), ('Glass', 'Dark'), ('Glass', 'Light')],
 )
 def test_compact_combo_covers_underlying_table_cell_when_popup_takes_focus(
-    combo_type: Callable[[QWidget], QComboBox], style: AppearanceStyle, mode: ColorMode
+    qapp: QApplication,
+    combo_type: Callable[[QWidget], QComboBox],
+    style: AppearanceStyle,
+    mode: ColorMode,
 ) -> None:
-    application = QApplication.instance()
-    app = application if isinstance(application, QApplication) else QApplication([])
     ThemeManager.apply_appearance(style, mode, 'Ice')
 
     root = QWidget()
@@ -55,7 +56,7 @@ def test_compact_combo_covers_underlying_table_cell_when_popup_takes_focus(
     try:
         root.show()
         editor.setFocus()
-        app.processEvents()
+        qapp.processEvents()
         assert background_at_editor_center() == editor.palette().alternateBase().color()
 
         # The menu takes keyboard focus away; the old editor painted no
@@ -63,14 +64,14 @@ def test_compact_combo_covers_underlying_table_cell_when_popup_takes_focus(
         root.setFocus()
         editor.clearFocus()
         editor.setAttribute(Qt.WidgetAttribute.WA_UnderMouse, False)
-        app.sendEvent(editor, QEvent(QEvent.Type.Leave))
-        app.processEvents()
+        qapp.sendEvent(editor, QEvent(QEvent.Type.Leave))
+        qapp.processEvents()
         assert not editor.hasFocus()
         assert not editor.underMouse()
         assert background_at_editor_center() == editor.palette().base().color()
 
         editor.showPopup()
-        app.processEvents()
+        qapp.processEvents()
         assert background_at_editor_center() == editor.palette().base().color()
     finally:
         editor.hidePopup()

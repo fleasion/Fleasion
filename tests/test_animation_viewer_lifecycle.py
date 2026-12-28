@@ -2,22 +2,13 @@
 
 from __future__ import annotations
 
-import os
-
 import pytest
-from libfleasion import animation, mesh, rbx
 from PySide6.QtWidgets import QApplication
 
 from fleasion.widgets.preview.scene import MeshScene, RigScene
 from fleasion.widgets.scene import viewport as viewport_module
 from fleasion.widgets.scene.viewport import SceneMesh, SceneViewport
-
-
-@pytest.fixture
-def app() -> QApplication:
-    os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
-    instance = QApplication.instance()
-    return instance if isinstance(instance, QApplication) else QApplication([])
+from libfleasion import animation, mesh, rbx
 
 
 def _cube() -> mesh.Geometry:
@@ -38,10 +29,8 @@ def _walk() -> bytes:
     return document.to_rbxm()
 
 
-def test_release_display_lists_deletes_every_cached_list(
-    app: QApplication, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    del app
+@pytest.mark.usefixtures('qapp')
+def test_release_display_lists_deletes_every_cached_list(monkeypatch: pytest.MonkeyPatch) -> None:
     deleted: list[tuple[int, int]] = []
 
     def delete_lists(display_list: int, count: int) -> None:
@@ -62,8 +51,8 @@ def test_release_display_lists_deletes_every_cached_list(
     assert not lists
 
 
-def test_a_new_scene_keeps_rig_meshes_and_drops_the_rest(app: QApplication) -> None:
-    del app
+@pytest.mark.usefixtures('qapp')
+def test_a_new_scene_keeps_rig_meshes_and_drops_the_rest() -> None:
     viewport = SceneViewport()
     mesh_scene = MeshScene(_cube())
     rig_scene = RigScene(animation.Playback.read(_walk()))
@@ -82,7 +71,7 @@ def test_a_new_scene_keeps_rig_meshes_and_drops_the_rest(app: QApplication) -> N
     assert list(again.meshes) == list(rig_scene.meshes)
 
 
-def test_a_slow_scene_load_keeps_the_scene_on_show(app: QApplication) -> None:
+def test_a_slow_scene_load_keeps_the_scene_on_show(qapp: QApplication) -> None:
     from PySide6.QtCore import QCoreApplication, QEvent
 
     from fleasion.cache.asset_content import AssetContent
@@ -114,6 +103,6 @@ def test_a_slow_scene_load_keeps_the_scene_on_show(app: QApplication) -> None:
     finally:
         # The decodes end and report back before the panel goes, as in the app
         panel.shutdown()
-        app.processEvents()
+        qapp.processEvents()
         panel.deleteLater()
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)

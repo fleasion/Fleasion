@@ -22,6 +22,7 @@ from fleasion.gui.preserved_traffic import TrafficFile
 from fleasion.gui.proxy_tab import ProxyTrafficTab
 from fleasion.proxy.inspection.traffic import TrafficInspector
 from fleasion.utils.paths import PROXY_TRAFFIC_FILE
+from tests.proxy_tab_fakes import FakeProxy
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -31,28 +32,6 @@ if TYPE_CHECKING:
     from fleasion.proxy.types import ProxyRequestLogEntry
 
 _LOGIN = b'_|WARNING:-DO-NOT-SHARE-THIS.--Sharing-this-lets-someone-log-in.|_SECRET0123'
-
-
-class _Proxy:
-    """Stands in for ``ProxyMaster``."""
-
-    def __init__(self) -> None:
-        self.inspector = TrafficInspector()
-        self.is_running = True
-        self.replayed: list[int] = []
-
-    @staticmethod
-    def get_env_proxy_intercept_match() -> str:
-        return ''
-
-    @staticmethod
-    def get_env_proxy_intercept_all() -> bool:
-        return False
-
-    def replay_env_proxy_request(self, entry_id: int, edited_text: str | None = None) -> bool:
-        assert edited_text is None
-        self.replayed.append(entry_id)
-        return True
 
 
 def _record(
@@ -74,13 +53,12 @@ def _record(
 
 
 @pytest.fixture
-def proxy() -> _Proxy:
-    return _Proxy()
+def proxy() -> FakeProxy:
+    return FakeProxy()
 
 
 @pytest.fixture
-def open_tab(proxy: _Proxy) -> Iterator[Callable[[], ProxyTrafficTab]]:
-    app = cast('QApplication', QApplication.instance() or QApplication([]))
+def open_tab(qapp: QApplication, proxy: FakeProxy) -> Iterator[Callable[[], ProxyTrafficTab]]:
     tabs: list[ProxyTrafficTab] = []
 
     def build() -> ProxyTrafficTab:
@@ -95,7 +73,7 @@ def open_tab(proxy: _Proxy) -> Iterator[Callable[[], ProxyTrafficTab]]:
     for tab in tabs:
         tab.close()
         tab.deleteLater()
-    app.processEvents()
+    qapp.processEvents()
     PROXY_TRAFFIC_FILE.unlink(missing_ok=True)
 
 
@@ -137,7 +115,7 @@ def _shown_hosts(tab: ProxyTrafficTab) -> list[str]:
 
 
 def test_saved_traffic_holds_no_login(
-    proxy: _Proxy, open_tab: Callable[[], ProxyTrafficTab]
+    proxy: FakeProxy, open_tab: Callable[[], ProxyTrafficTab]
 ) -> None:
     _record(proxy.inspector, body=b'{"cookie":"' + _LOGIN + b'"}')
     _record(proxy.inspector, 'auth.roblox.com', '/v2/login', b'{"password":"hunter2"}')
@@ -152,7 +130,7 @@ def test_saved_traffic_holds_no_login(
 
 
 def test_live_rows_keep_their_headers(
-    proxy: _Proxy, open_tab: Callable[[], ProxyTrafficTab]
+    proxy: FakeProxy, open_tab: Callable[[], ProxyTrafficTab]
 ) -> None:
     entry = _record(proxy.inspector)
 
@@ -177,8 +155,8 @@ def test_a_file_from_an_older_version_is_cleaned(open_tab: Callable[[], ProxyTra
     assert b'SECRET0123' not in _messages()
 
 
-def test_a_file_left_over_while_preserve_is_off_is_deleted(proxy: _Proxy) -> None:
-    _ = QApplication.instance() or QApplication([])
+@pytest.mark.usefixtures('qapp')
+def test_a_file_left_over_while_preserve_is_off_is_deleted(proxy: FakeProxy) -> None:
     PROXY_TRAFFIC_FILE.parent.mkdir(parents=True, exist_ok=True)
     PROXY_TRAFFIC_FILE.write_text('{"entries": []}', encoding='utf-8')
 
@@ -260,7 +238,7 @@ def test_the_file_is_readable_only_by_its_owner(tmp_path: Path) -> None:
     ids=['cut off', 'not text', 'wrong shape', 'bad body', 'bad fields'],
 )
 def test_a_damaged_file_does_not_stop_the_tab(
-    proxy: _Proxy, open_tab: Callable[[], ProxyTrafficTab], content: bytes
+    proxy: FakeProxy, open_tab: Callable[[], ProxyTrafficTab], content: bytes
 ) -> None:
     PROXY_TRAFFIC_FILE.parent.mkdir(parents=True, exist_ok=True)
     PROXY_TRAFFIC_FILE.write_bytes(content)
@@ -282,7 +260,7 @@ def test_a_damaged_row_leaves_the_others(tmp_path: Path) -> None:
 
 
 def test_a_file_that_cannot_be_read_right_now_is_not_replaced(
-    proxy: _Proxy, open_tab: Callable[[], ProxyTrafficTab], monkeypatch: pytest.MonkeyPatch
+    proxy: FakeProxy, open_tab: Callable[[], ProxyTrafficTab], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     PROXY_TRAFFIC_FILE.parent.mkdir(parents=True, exist_ok=True)
     PROXY_TRAFFIC_FILE.write_text('{"entries": []}', encoding='utf-8')
@@ -323,7 +301,7 @@ def test_the_oldest_rows_are_dropped_once_the_file_is_full(
 
 
 def test_reopening_the_dashboard_does_not_repeat_live_rows(
-    proxy: _Proxy, open_tab: Callable[[], ProxyTrafficTab]
+    proxy: FakeProxy, open_tab: Callable[[], ProxyTrafficTab]
 ) -> None:
     _record(proxy.inspector, 'one.example')
     _record(proxy.inspector, 'two.example')
@@ -343,7 +321,7 @@ def test_reopening_the_dashboard_does_not_repeat_live_rows(
 
 
 def test_saving_does_not_run_on_the_gui_thread(
-    proxy: _Proxy, open_tab: Callable[[], ProxyTrafficTab]
+    proxy: FakeProxy, open_tab: Callable[[], ProxyTrafficTab]
 ) -> None:
     tab = open_tab()
     PROXY_TRAFFIC_FILE.unlink(missing_ok=True)
@@ -368,7 +346,7 @@ def test_a_save_still_running_cannot_bring_cleared_traffic_back(tmp_path: Path) 
 
 
 def test_quitting_saves_rows_the_timer_has_not_reached(
-    proxy: _Proxy, open_tab: Callable[[], ProxyTrafficTab]
+    proxy: FakeProxy, open_tab: Callable[[], ProxyTrafficTab]
 ) -> None:
     tab = open_tab()
     _record(proxy.inspector)
@@ -384,9 +362,9 @@ def test_quitting_saves_rows_the_timer_has_not_reached(
 
 
 def test_replaying_a_preserved_row_sends_it_as_a_new_live_row(
-    proxy: _Proxy, open_tab: Callable[[], ProxyTrafficTab]
+    proxy: FakeProxy, open_tab: Callable[[], ProxyTrafficTab]
 ) -> None:
-    old = _Proxy()
+    old = FakeProxy()
     _record(old.inspector, path='/saved')
     TrafficFile(PROXY_TRAFFIC_FILE).save(old.inspector.entries(), 0)
     tab = open_tab()
@@ -395,6 +373,6 @@ def test_replaying_a_preserved_row_sends_it_as_a_new_live_row(
     tab._replay_selected()  # pyright: ignore[reportPrivateUsage]
 
     (live,) = proxy.inspector.entries()
-    assert proxy.replayed == [live['id']]
+    assert [entry_id for entry_id, _raw in proxy.sent] == [live['id']]
     assert (live['host'], live['path']) == ('example.com', '/saved')
     assert (live['request_raw'] or b'').endswith(b'\r\n\r\nhello')

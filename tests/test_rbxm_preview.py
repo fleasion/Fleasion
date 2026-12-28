@@ -1,9 +1,8 @@
 from __future__ import annotations
 
 import gc
-import time
-from typing import TYPE_CHECKING
 
+import pytest
 from PySide6.QtCore import QPoint
 from PySide6.QtGui import QAction
 from PySide6.QtTest import QTest
@@ -21,16 +20,13 @@ from PySide6.QtWidgets import (
 from fleasion.widgets.preview import rbxm_tree
 from fleasion.widgets.preview.rbxm_tree import RbxmPreviewWidget
 from libfleasion import rbx
-
-if TYPE_CHECKING:
-    import pytest
+from tests.waiting import process_events_until
 
 
 def test_preview_preserves_service_flags_and_validates_property_types(
+    qapp: QApplication,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv('QT_QPA_PLATFORM', 'offscreen')
-    app = QApplication.instance() or QApplication([])
     document = rbx.Document()
     document.create('HttpService').is_service = True
     preview = RbxmPreviewWidget()
@@ -59,15 +55,12 @@ def test_preview_preserves_service_flags_and_validates_property_types(
         assert restored.roots[0].properties['Frame'].format is rbx.Format.CFrame
     finally:
         preview.close()
-        app.processEvents()
+        qapp.processEvents()
 
 
 def _settle(preview: RbxmPreviewWidget) -> None:
     """Let a search that is running finish."""
-    deadline = time.monotonic() + 5
-    while getattr(preview, '_search').running:
-        assert time.monotonic() < deadline
-        QApplication.processEvents()
+    process_events_until(lambda: not getattr(preview, '_search').running)
 
 
 def _cell(preview: RbxmPreviewWidget, name: str, column: int) -> QTableWidgetItem:
@@ -82,10 +75,9 @@ def _cell(preview: RbxmPreviewWidget, name: str, column: int) -> QTableWidgetIte
 
 
 def test_editing_keeps_whole_values_and_existing_properties(
+    qapp: QApplication,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv('QT_QPA_PLATFORM', 'offscreen')
-    app = QApplication.instance() or QApplication([])
     document = rbx.Document()
     part = document.create('Part')
     keypoints = [rbx.NumberSequenceKeypoint(index / 59, index) for index in range(60)]
@@ -117,12 +109,12 @@ def test_editing_keeps_whole_values_and_existing_properties(
 
         # Applying a value unchanged is no edit
         cell.setText(editor.text())
-        app.processEvents()
+        qapp.processEvents()
         assert not preview.is_modified()
 
         # A rename onto a property the instance has is refused
         _cell(preview, 'A', 0).setText('Z')
-        app.processEvents()
+        qapp.processEvents()
         assert warnings
         assert instance.get_property('A') == rbx.Property('first')
         assert instance.get_property('Z') == rbx.Property('last')
@@ -135,9 +127,8 @@ def test_editing_keeps_whole_values_and_existing_properties(
         preview.close()
 
 
-def test_searching_bolds_and_steps_through_matches(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv('QT_QPA_PLATFORM', 'offscreen')
-    _app = QApplication.instance() or QApplication([])
+@pytest.mark.usefixtures('qapp')
+def test_searching_bolds_and_steps_through_matches() -> None:
     document = rbx.Document()
     model = document.create('Model')
     model.set_property('Name', 'Outer')
@@ -220,12 +211,10 @@ def _name(preview: RbxmPreviewWidget, *path: int) -> str:
     return name.to_text()
 
 
+@pytest.mark.usefixtures('qapp')
 def test_deleting_matches_keeps_search_and_editing_working(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv('QT_QPA_PLATFORM', 'offscreen')
-    _app = QApplication.instance() or QApplication([])
-
     def agree(*_args: object) -> QMessageBox.StandardButton:
         return QMessageBox.StandardButton.Yes
 
@@ -244,7 +233,11 @@ def test_deleting_matches_keeps_search_and_editing_working(
         assert root is not None
         delete(root.child(0))
         gc.collect()
-        assert [item.text(0) for item in getattr(preview, '_matches')] == ['part1', 'part2', 'part3']
+        assert [item.text(0) for item in getattr(preview, '_matches')] == [
+            'part1',
+            'part2',
+            'part3',
+        ]
         current = getattr(preview.tree, 'currentItem')
         preview.next_btn.click()
         assert current().text(0) == 'part2'
@@ -269,9 +262,7 @@ def test_deleting_matches_keeps_search_and_editing_working(
         preview.close()
 
 
-def test_a_search_that_ends_does_not_interrupt_the_user(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv('QT_QPA_PLATFORM', 'offscreen')
-    app = QApplication.instance() or QApplication([])
+def test_a_search_that_ends_does_not_interrupt_the_user(qapp: QApplication) -> None:
     preview = RbxmPreviewWidget()
     preview.show()
     preview.activateWindow()
@@ -283,7 +274,7 @@ def test_a_search_that_ends_does_not_interrupt_the_user(monkeypatch: pytest.Monk
 
         # A value being typed stays, as does its instance
         preview.tree.setCurrentItem(_child(folder, 3))
-        app.processEvents()
+        qapp.processEvents()
         preview.search_input.setText('part250')
         preview.properties_table.setFocus()
         preview.properties_table.editItem(_cell(preview, 'Note', 1))
@@ -295,7 +286,7 @@ def test_a_search_that_ends_does_not_interrupt_the_user(monkeypatch: pytest.Monk
         assert _child(folder, 250).font(0).bold()
         preview.properties_table.commitData(editor)
         preview.properties_table.closeEditor(editor, QAbstractItemDelegate.EndEditHint.NoHint)
-        app.processEvents()
+        qapp.processEvents()
         assert preview.document is not None
         note = preview.document.roots[0].children[3].get_property('Note')
         assert note is not None and note.to_text() == '777'
@@ -321,10 +312,9 @@ def test_a_search_that_ends_does_not_interrupt_the_user(monkeypatch: pytest.Monk
 
 
 def test_menu_actions_are_for_the_instance_they_were_opened_on(
+    qapp: QApplication,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv('QT_QPA_PLATFORM', 'offscreen')
-    app = QApplication.instance() or QApplication([])
     preview = RbxmPreviewWidget()
     preview.show()
     try:
@@ -332,7 +322,7 @@ def test_menu_actions_are_for_the_instance_they_were_opened_on(
         folder = preview.tree.topLevelItem(0)
         assert folder is not None
         preview.tree.setCurrentItem(_child(folder, 3))
-        app.processEvents()
+        qapp.processEvents()
 
         # The selection moves while the menu is open
         class Menu(QMenu):

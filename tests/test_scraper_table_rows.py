@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 import threading
-import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import cast
@@ -39,6 +38,9 @@ from fleasion.gui.cache_viewer.tab import CacheViewerTab
 from fleasion.gui.cache_viewer.table import AssetTable
 from fleasion.utils.roblox.asset_types import AssetType
 from fleasion.utils.roblox.web import AssetMetadata
+from tests.waiting import process_events_until
+
+pytestmark = pytest.mark.usefixtures('qapp')
 
 
 def _skip_resolver(_resolver: NameResolver) -> None:
@@ -96,17 +98,9 @@ class Scraper:
     def row(self, asset_id: str) -> int:
         return self.ids().index(asset_id)
 
-    def wait(self, condition: Callable[[], bool]) -> None:
-        deadline = time.monotonic() + 5
-        while not condition():
-            assert time.monotonic() < deadline
-            QApplication.processEvents()
-            time.sleep(0.001)
-
 
 @pytest.fixture
 def make(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[int], Scraper]]:
-    _app = QApplication.instance() or QApplication([])
     monkeypatch.setattr(cache_module, 'SCRAPER_CACHE_DIR', tmp_path / 'ScraperCache')
     monkeypatch.setattr(cache_module, 'EXPORTS_DIR', tmp_path / 'Exports')
     monkeypatch.setattr(NameResolver, '_run', _skip_resolver)
@@ -120,7 +114,7 @@ def make(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[
         made.append(scraper)
 
         # Like the dashboard's, the tab first lists the cache while hidden
-        scraper.wait(lambda: scraper.tab.initial_population_ready)
+        process_events_until(lambda: scraper.tab.initial_population_ready)
         scraper.tab.show()
         QApplication.processEvents()
         return scraper
@@ -165,7 +159,7 @@ def test_rows_wait_while_the_tab_is_hidden(make: Callable[[int], Scraper]) -> No
     scraper.check()
 
     # The resolver still hears of the asset, from a listing in the background
-    scraper.wait(lambda: '20' in getattr(scraper.tab, '_asset_info'))
+    process_events_until(lambda: '20' in getattr(scraper.tab, '_asset_info'))
     assert '20' not in scraper.ids()
     assert '21' in scraper.tab.stats_total_label.text()
 
@@ -343,12 +337,12 @@ def test_searching_lists_matches_without_the_blacklisted(make: Callable[[int], S
     getattr(scraper.tab, '_apply_blacklist')(['11'])
     assert '11' not in scraper.ids()
     scraper.tab.search_box.setText('hash001')
-    scraper.wait(lambda: len(scraper.ids()) < 39)
+    process_events_until(lambda: len(scraper.ids()) < 39)
     assert scraper.ids() == [str(number) for number in (19, 18, 17, 16, 15, 14, 13, 12, 10)]
     assert scraper.items()['12'] is kept
 
     scraper.tab.search_box.clear()
-    scraper.wait(lambda: len(scraper.ids()) == 39)
+    process_events_until(lambda: len(scraper.ids()) == 39)
     assert scraper.ids() == [str(number) for number in range(39, -1, -1) if number != 11]
 
     # One taken off the blacklist comes back, in its place
@@ -476,7 +470,7 @@ def test_corrected_types_reach_their_rows_in_a_table_sorted_by_type(
     for number in range(40):
         scraper.store(_entry(number, AssetType.Image))
     scraper.check()
-    scraper.wait(lambda: 'Audio' in _texts(scraper, Column.TYPE).values())
+    process_events_until(lambda: 'Audio' in _texts(scraper, Column.TYPE).values())
     names = ('Mesh', 'Audio', 'Image')
     assert _texts(scraper, Column.TYPE) == {str(n): names[n % 3] for n in range(40)}
     assert list(_texts(scraper, Column.TYPE).values()) == sorted(
@@ -502,13 +496,12 @@ def test_images_stored_as_meshes_are_listed_as_images(
     scraper.store(_entry(1, AssetType.Mesh))
     scraper.check()
 
-    scraper.wait(lambda: _texts(scraper, Column.TYPE) == {'1': 'Image'})
+    process_events_until(lambda: _texts(scraper, Column.TYPE) == {'1': 'Image'})
 
 
 def test_names_resolved_during_the_first_listing_are_shown(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _app = QApplication.instance() or QApplication([])
     monkeypatch.setattr(cache_module, 'SCRAPER_CACHE_DIR', tmp_path / 'ScraperCache')
     monkeypatch.setattr(cache_module, 'EXPORTS_DIR', tmp_path / 'Exports')
     cache = cache_module.CacheManager()
@@ -540,7 +533,6 @@ def test_names_resolved_during_the_first_listing_are_shown(
 def test_a_tab_shown_at_once_still_fills_in_steps(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    app = QApplication.instance() or QApplication([])
     monkeypatch.setattr(cache_module, 'SCRAPER_CACHE_DIR', tmp_path / 'ScraperCache')
     monkeypatch.setattr(cache_module, 'EXPORTS_DIR', tmp_path / 'Exports')
     monkeypatch.setattr(NameResolver, '_run', _skip_resolver)
@@ -550,12 +542,9 @@ def test_a_tab_shown_at_once_still_fills_in_steps(
     tab = CacheViewerTab(cache)
     population = getattr(tab, '_table_population')
     check = cast('Callable[[], None]', getattr(tab, '_check_for_updates'))
-    deadline = time.monotonic() + 10
     try:
         tab.show()
-        while not population.running:
-            assert time.monotonic() < deadline
-            app.processEvents()
+        process_events_until(lambda: population.running)
         assert tab.table.record_at(1999) is None
 
         # An asset stored meanwhile is noticed at the next check
@@ -563,9 +552,7 @@ def test_a_tab_shown_at_once_still_fills_in_steps(
         cache.revision += 1
         check()
         assert population.running
-        while not tab.initial_population_ready:
-            assert time.monotonic() < deadline
-            app.processEvents()
+        process_events_until(lambda: tab.initial_population_ready, seconds=10)
         assert tab.table.rowCount() == 2000
         check()
         assert tab.table.rowCount() == 2001
@@ -605,11 +592,11 @@ def test_results_of_an_older_search_are_dropped(
     monkeypatch.setattr(tab_module, 'matches_search', slow_match)
     scraper.tab.search_box.setText('slow')
     searches = getattr(scraper.tab, '_searches')
-    scraper.wait(lambda: bool(getattr(searches, '_running')))
+    process_events_until(lambda: bool(getattr(searches, '_running')))
     scraper.tab.search_box.clear()
     getattr(scraper.tab, '_refresh_assets')()
     release.set()
-    scraper.wait(lambda: not getattr(searches, '_running'))
+    process_events_until(lambda: not getattr(searches, '_running'))
     assert len(scraper.ids()) == 40
 
 
@@ -639,7 +626,7 @@ def test_deleting_the_selected_assets(
     scraper.check()
     scraper.table.selectRow(scraper.row('3'))
     getattr(scraper.tab, '_delete_selected')()
-    scraper.wait(lambda: bool(told))
+    process_events_until(lambda: bool(told))
     assert '3' not in scraper.ids()
     assert len(scraper.ids()) == 4
 
@@ -679,7 +666,7 @@ def test_deleting_the_cache_waits_for_exports_without_blocking(
     monkeypatch.setattr(earlier, 'show_complete', lambda *_args: None)  # pyright: ignore[reportUnknownLambdaType, reportUnknownArgumentType]
     assets = [asset for _name, asset in _all(scraper)]
     earlier.export_as(assets, ExportFormat.AUDIO)
-    scraper.wait(lambda: bool(exported))
+    process_events_until(lambda: bool(exported))
     earlier.detach()
 
     button = getattr(scraper.tab, '_delete_db_btn')
@@ -687,7 +674,7 @@ def test_deleting_the_cache_waits_for_exports_without_blocking(
     assert not button.isEnabled()
     assert len(scraper.ids()) == 5
     release.set()
-    scraper.wait(lambda: bool(told))
+    process_events_until(lambda: bool(told))
     assert len(exported) == 1
     assert button.isEnabled()
     assert scraper.ids() == []
@@ -701,7 +688,6 @@ def _all(scraper: Scraper) -> list[tuple[str, AssetRecord]]:
 
 
 def test_columns_are_kept_in_the_layout(tmp_path: Path) -> None:
-    _app = QApplication.instance() or QApplication([])
     layout = Layout(scraper_column_visibility={'url': True, 'cached_at': False})
     cache = cast('cache_module.CacheManager', None)
     names = NameResolver(cache, enabled=lambda: True)

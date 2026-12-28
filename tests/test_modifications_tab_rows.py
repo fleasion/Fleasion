@@ -7,7 +7,6 @@ import io
 import json
 import os
 import sys
-import time
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
@@ -33,27 +32,23 @@ from fleasion.gui import modifications_tab
 from fleasion.gui.modifications_tab import ModificationsTab, ModPreviewDialog, ModRowWidget
 from fleasion.gui.unreadable_files import UnreadableFileNotice
 from fleasion.modifications import manager as modifications_manager
-from fleasion.modifications.global_settings_manager import GlobalSettingsManager
 from fleasion.modifications.manager import ModificationManager
+from tests.modification_fakes import use_config_folder
+from tests.waiting import process_events_until
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable
 
     from fleasion.app.roblox_monitor import RobloxExitMonitor
 
     type ManagerFactory = Callable[..., ModificationManager]
     type TabFactory = Callable[..., ModificationsTab]
 
+pytestmark = pytest.mark.usefixtures('qapp')
+
 _BUILTIN_OOF = r'content\sounds\oof.ogg'
 _TYPED_OOF = 'content/sounds/oof.ogg'
 _FLAGS_REL = Path('ClientSettings') / 'ClientAppSettings.json'
-_WAIT_SECONDS = 5.0
-
-
-@pytest.fixture
-def app() -> QApplication:
-    instance = QApplication.instance()
-    return cast('QApplication', instance) if instance is not None else QApplication([])
 
 
 @pytest.fixture
@@ -64,23 +59,11 @@ def install(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
-def make_manager(
-    tmp_path: Path, install: Path, monkeypatch: pytest.MonkeyPatch, app: QApplication
-) -> ManagerFactory:
+def make_manager(tmp_path: Path, install: Path, monkeypatch: pytest.MonkeyPatch) -> ManagerFactory:
     """Build real managers over one temporary install, saved data and originals."""
-    del app
-    config = tmp_path / 'config'
-    config.mkdir()
-    monkeypatch.setattr(modifications_manager, 'MODIFICATIONS_JSON', config / 'modifications.json')
-    monkeypatch.setattr(modifications_manager, 'MOD_ORIGINALS_DIR', config / 'ModOriginals')
+    config = use_config_folder(monkeypatch, tmp_path)
     monkeypatch.setattr(modifications_tab, 'MOD_ORIGINALS_DIR', config / 'ModOriginals')
-    monkeypatch.setattr(modifications_manager, 'MOD_CACHE_DIR', config / 'ModCache')
-    monkeypatch.setattr(modifications_manager, 'READ_ONLY_STATE_FILE', config / 'modes.json')
     monkeypatch.setattr(modifications_manager, '_find_roblox_dirs', lambda: [install])
-    no_dirs: list[Path] = []
-    monkeypatch.setattr(
-        GlobalSettingsManager, '_find_all_user_roblox_dirs', staticmethod(lambda: no_dirs)
-    )
 
     def build(**data: object) -> ModificationManager:
         saved: dict[str, object] = {'entries': [], 'fast_flags': {}, 'global_settings': {}, **data}
@@ -91,21 +74,15 @@ def make_manager(
 
 
 @pytest.fixture
-def make_tab(app: QApplication) -> Iterator[TabFactory]:
-    tabs: list[ModificationsTab] = []
-
+def make_tab(opened: list[QWidget]) -> TabFactory:
     def build(
         manager: ModificationManager, monitor: RobloxExitMonitor | None = None
     ) -> ModificationsTab:
         tab = ModificationsTab(manager, monitor)
-        tabs.append(tab)
+        opened.append(tab)
         return tab
 
-    yield build
-    for tab in tabs:
-        tab.close()
-        tab.deleteLater()
-    app.processEvents()
+    return build
 
 
 def _entry(source: Path, target: str, **extra: object) -> dict[str, object]:
@@ -120,16 +97,6 @@ def _entry(source: Path, target: str, **extra: object) -> dict[str, object]:
     }
 
 
-def _wait_until(app: QApplication, condition: Callable[[], bool]) -> bool:
-    deadline = time.monotonic() + _WAIT_SECONDS
-    while time.monotonic() < deadline:
-        app.processEvents()
-        if condition():
-            return True
-        time.sleep(0.005)
-    return False
-
-
 def _saved(tmp_path: Path) -> dict[str, object]:
     return json.loads((tmp_path / 'config' / 'modifications.json').read_text(encoding='utf-8'))
 
@@ -140,7 +107,10 @@ def _saved(tmp_path: Path) -> dict[str, object]:
 
 
 def test_a_failed_restore_stays_an_error_that_can_be_reset(
-    tmp_path: Path, make_manager: ManagerFactory, monkeypatch: pytest.MonkeyPatch, app: QApplication
+    tmp_path: Path,
+    make_manager: ManagerFactory,
+    monkeypatch: pytest.MonkeyPatch,
+    qapp: QApplication,
 ) -> None:
     source = tmp_path / 'new.ogg'
     source.write_bytes(b'new')
@@ -156,7 +126,7 @@ def test_a_failed_restore_stays_an_error_that_can_be_reset(
     row.apply_raw_source(str(source))
 
     assert not row._pending_timer.isActive()
-    app.processEvents()
+    qapp.processEvents()
     assert 'in use' in row._source_edit.toolTip()
     assert not row._reset_btn.isHidden()
 
@@ -452,12 +422,12 @@ class _RunningPlayer(QObject):
         return True
 
 
-def _expand(app: QApplication, section: QWidget) -> None:
+def _expand(qapp: QApplication, section: QWidget) -> None:
     """Show the content of a collapsed section."""
     content = section.parentWidget()
     assert content is not None
     content.setVisible(True)
-    app.processEvents()
+    qapp.processEvents()
     assert section.isVisible()
 
 
@@ -470,13 +440,13 @@ def test_an_edit_made_just_before_closing_is_kept(
     tmp_path: Path,
     make_manager: ManagerFactory,
     make_tab: TabFactory,
-    app: QApplication,
+    qapp: QApplication,
 ) -> None:
     manager = make_manager(fast_flags_enabled=True)
     tab = make_tab(manager)
     tab.show()
     section = tab._fflag_widget
-    _expand(app, section)
+    _expand(qapp, section)
 
     section._grey_sky.setChecked(True)
     section._framerate_cap.setValue(144)
@@ -499,14 +469,14 @@ def test_an_edit_made_just_before_closing_waits_for_roblox(
     tmp_path: Path,
     make_manager: ManagerFactory,
     make_tab: TabFactory,
-    app: QApplication,
+    qapp: QApplication,
 ) -> None:
     manager = make_manager(fast_flags_enabled=True)
     monitor = _RunningPlayer()
     tab = make_tab(manager, cast('RobloxExitMonitor', monitor))
     tab.show()
     section = tab._fflag_widget
-    _expand(app, section)
+    _expand(qapp, section)
 
     section._grey_sky.setChecked(True)
     tab.close()
@@ -553,7 +523,7 @@ def _answer_lookups(
 
 @pytest.mark.parametrize('failure', [requests.ConnectionError('offline'), 429, 503])
 def test_a_username_lookup_that_failed_is_tried_again(
-    app: QApplication, monkeypatch: pytest.MonkeyPatch, failure: int | Exception
+    monkeypatch: pytest.MonkeyPatch, failure: int | Exception
 ) -> None:
     calls = _answer_lookups(monkeypatch, failure, 200)
     tab = _pfp_tab('123')
@@ -561,22 +531,20 @@ def test_a_username_lookup_that_failed_is_tried_again(
     assert username is not None
 
     tab._request_pfp_username(0, '123')
-    assert _wait_until(app, lambda: username.text() == 'Alice')
+    process_events_until(lambda: username.text() == 'Alice')
     assert len(calls) == 2
     tab.close()
     tab.deleteLater()
 
 
-def test_a_username_that_does_not_exist_is_looked_up_once(
-    app: QApplication, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_username_that_does_not_exist_is_looked_up_once(monkeypatch: pytest.MonkeyPatch) -> None:
     calls = _answer_lookups(monkeypatch, 404)
     tab = _pfp_tab('123')
     username = tab._pfp_table.item(0, tab._PFP_COL_USERNAME)
     assert username is not None
 
     tab._request_pfp_username(0, '123')
-    assert _wait_until(app, lambda: username.text() == '(not found)')
+    process_events_until(lambda: username.text() == '(not found)')
     tab._request_pfp_username(0, '123')
     assert username.text() == '(not found)'
     assert len(calls) == 1

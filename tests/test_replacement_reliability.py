@@ -14,30 +14,30 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from tests.proxy_fakes import attach_runtime, cdn_route, replacements_from
-from fleasion.config.types import ProxyDebugMode
-from fleasion.proxy.options import RuntimeOptions
-from fleasion.proxy.addons.texture_stripper import removals, routes, textures
+from fleasion.config.replacement_filters import FilteredRoute, ReplacementFilter
+from fleasion.config.types import ProxyDebugMode, ReplacementMode
 from fleasion.proxy.addons.texture_stripper import (
     REMOVED_ASSET_ERROR,
+    AnimCandidate,
+    RouteAction,
     TextureStripper,
     is_synthetic_cdn_request,
+    removals,
+    routes,
     synthetic_cdn_path,
+    textures,
 )
+from fleasion.proxy.options import RuntimeOptions
 from fleasion.proxy.server import FleasionProxy
 from fleasion.proxy.transport.upstream import UpstreamConnectResult
-from fleasion.utils import log_buffer
-from fleasion.config.replacement_filters import FilteredRoute, ReplacementFilter
 from fleasion.utils.security.certs import generate_ca, generate_host_cert, generate_multi_host_cert
-from fleasion.proxy.addons.texture_stripper import AnimCandidate
-from fleasion.proxy.addons.texture_stripper import RouteAction
-from fleasion.config.types import ReplacementMode
+from tests.proxy_fakes import RecordingWriter, attach_runtime, cdn_route, replacements_from
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from fleasion.proxy.addons.cache_scraper import CacheScraper
     from fleasion.config.types import ReplacementMaps
+    from fleasion.proxy.addons.cache_scraper import CacheScraper
 
 _ASSET_HOST = 'assetdelivery.roblox.com'
 _CDN_HOST = 'fts.rbxcdn.com'
@@ -60,21 +60,6 @@ class _Config:
 
     def get_all_replacements(self) -> ReplacementMaps:
         return {}, self.removals, self.cdn, self.local
-
-
-class _Log:
-    def __init__(self) -> None:
-        self.lines: list[str] = []
-
-    def log(self, category: str, message: str) -> None:
-        self.lines.append(f'[{category}] {message}')
-
-
-@pytest.fixture
-def log(monkeypatch: pytest.MonkeyPatch) -> _Log:
-    recorder = _Log()
-    monkeypatch.setattr(log_buffer, 'log', recorder.log)
-    return recorder
 
 
 def _stripper(config: _Config) -> TextureStripper:
@@ -211,26 +196,6 @@ def test_direct_response_without_location_is_untouched() -> None:
     ) == (None, None)
 
 
-class _Writer:
-    def __init__(self) -> None:
-        self.data = bytearray()
-
-    def write(self, data: bytes) -> None:
-        self.data.extend(data)
-
-    async def drain(self) -> None:
-        pass
-
-    def close(self) -> None:
-        pass
-
-    async def wait_closed(self) -> None:
-        pass
-
-    def is_closing(self) -> bool:
-        return False
-
-
 class _Harness:
     """A live proxy whose assetdelivery upstream answers with one canned response."""
 
@@ -246,7 +211,7 @@ class _Harness:
             port=0,
         )
         self.upstream = upstream
-        self.upstream_writes: list[_Writer] = []
+        self.upstream_writes: list[RecordingWriter] = []
         self.port = 0
 
     async def _connect(self, host: str, **_kwargs: object) -> UpstreamConnectResult:
@@ -254,7 +219,7 @@ class _Harness:
         reader = asyncio.StreamReader()
         reader.feed_data(self.upstream)
         reader.feed_eof()
-        writer = _Writer()
+        writer = RecordingWriter()
         self.upstream_writes.append(writer)
         return UpstreamConnectResult(
             reader=reader,
@@ -451,7 +416,7 @@ def _http_body(response: bytes) -> tuple[str, bytes]:
     return head.decode().lower(), body
 
 
-@pytest.mark.usefixtures('log')
+@pytest.mark.usefixtures('logged')
 def test_proxy_holds_rule_targets_back_from_the_prewarm(tmp_path: Path) -> None:
     stream, upstream = _upstream_prewarm(1000010, 1000012)
     harness = _Harness(tmp_path, _stripper(_Config(removals={1000010})), upstream)
@@ -497,7 +462,7 @@ def test_proxy_forwards_the_prewarm_untouched_without_rules(tmp_path: Path) -> N
 # Batch removals
 
 
-@pytest.mark.usefixtures('log')
+@pytest.mark.usefixtures('logged')
 def test_removed_batch_entries_receive_permanent_errors() -> None:
     config = _Config(removals={10, 11})
     stripper = _stripper(config)
@@ -536,29 +501,29 @@ def _numbers(line: str) -> list[int]:
 
 
 def test_removal_logs_list_ids_once_then_summarize(
-    monkeypatch: pytest.MonkeyPatch, log: _Log
+    monkeypatch: pytest.MonkeyPatch, logged: list[str]
 ) -> None:
     clock = [1000.0]
     monkeypatch.setattr(removals.time, 'monotonic', lambda: clock[0])
     stripper = _stripper(_Config())
     stripper.removal_log.log(list(range(1, 11)))
     # The count, then at most eight IDs and how many were left out
-    assert _numbers(log.lines[0]) == [10, 1, 2, 3, 4, 5, 6, 7, 8, 2]
+    assert _numbers(logged[0]) == [10, 1, 2, 3, 4, 5, 6, 7, 8, 2]
     for _ in range(5):
         stripper.removal_log.log([1, 2, 3])
-    assert len(log.lines) == 2
-    assert _numbers(log.lines[1])[0] == 3
+    assert len(logged) == 2
+    assert _numbers(logged[1])[0] == 3
 
     # Further repeats wait for the next summary
     for _ in range(5):
         stripper.removal_log.log([1, 2, 3])
-    assert len(log.lines) == 2
+    assert len(logged) == 2
     clock[0] += 61
     stripper.removal_log.log([4, 99], unbatched=True)
-    assert len(log.lines) == 4
-    assert _numbers(log.lines[2]) == [1, 99]
-    assert 'unbatched' in log.lines[2]
-    assert _numbers(log.lines[3])[0] == 28
+    assert len(logged) == 4
+    assert _numbers(logged[2]) == [1, 99]
+    assert 'unbatched' in logged[2]
+    assert _numbers(logged[3])[0] == 28
 
 
 @pytest.mark.parametrize(

@@ -10,19 +10,18 @@ import pytest
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtWidgets import QWidget
 
 from fleasion.widgets.state_motion import HOVER, PRESS, animating, level, peek
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
+pytestmark = pytest.mark.usefixtures('qapp')
+
 
 @pytest.fixture
 def widget() -> Iterator[QWidget]:
-    existing = QApplication.instance()
-    if not isinstance(existing, QApplication):
-        QApplication([])
     target = QWidget()
     try:
         yield target

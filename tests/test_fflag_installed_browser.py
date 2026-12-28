@@ -6,10 +6,9 @@ import os
 from pathlib import Path
 
 import pytest
+from PySide6.QtWidgets import QApplication
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
-
-from PySide6.QtWidgets import QApplication
 
 from fleasion.gui import modifications_tab
 from fleasion.gui.modifications_tab import FFlagBrowserDialog
@@ -18,13 +17,6 @@ from fleasion.modifications.fflag_static import (
     StaticFlagCatalog,
     StaticRecord,
 )
-
-
-@pytest.fixture
-def app() -> QApplication:
-    """Reuse a single QApplication and avoid the public catalog network worker."""
-    instance = QApplication.instance()
-    return instance if isinstance(instance, QApplication) else QApplication([])
 
 
 @pytest.fixture
@@ -63,7 +55,7 @@ def _prevent_public_refresh(self: FFlagBrowserDialog, force: bool = False) -> No
 
 
 def test_installed_source_exists_and_uses_selected_client(
-    app: QApplication,
+    qapp: QApplication,
     client: ClientBinary,
     catalog: StaticFlagCatalog,
     monkeypatch: pytest.MonkeyPatch,
@@ -90,13 +82,13 @@ def test_installed_source_exists_and_uses_selected_client(
         assert header.text() == 'Initial value'
         assert dialog._source_mode.currentData() == 'installed'  # pyright: ignore[reportPrivateUsage]
         assert not dialog._choose_exe_button.isVisible()  # pyright: ignore[reportPrivateUsage]
-        app.processEvents()
+        qapp.processEvents()
     finally:
         dialog.close()
 
 
 def test_installed_outdated_thread_result_is_ignored_after_source_switch(
-    app: QApplication,
+    qapp: QApplication,
     client: ClientBinary,
     catalog: StaticFlagCatalog,
     monkeypatch: pytest.MonkeyPatch,
@@ -115,13 +107,13 @@ def test_installed_outdated_thread_result_is_ignored_after_source_switch(
         assert dialog._flags == {}  # pyright: ignore[reportPrivateUsage]
         dialog._source_mode.setCurrentIndex(1)  # pyright: ignore[reportPrivateUsage]
         assert dialog._installed_catalog is None  # pyright: ignore[reportPrivateUsage]
-        app.processEvents()
+        qapp.processEvents()
     finally:
         dialog.close()
 
 
 def test_installed_cache_reuse_and_requalification_without_rescan(
-    app: QApplication,
+    qapp: QApplication,
     client: ClientBinary,
     catalog: StaticFlagCatalog,
     monkeypatch: pytest.MonkeyPatch,
@@ -159,13 +151,13 @@ def test_installed_cache_reuse_and_requalification_without_rescan(
         assert current.flags == catalog.flags
         assert not called
         assert current.verified == catalog.verified
-        app.processEvents()
+        qapp.processEvents()
     finally:
         dialog.close()
 
 
 def test_offline_installed_scan_uses_native_types_without_tracker(
-    app: QApplication,
+    qapp: QApplication,
     client: ClientBinary,
     catalog: StaticFlagCatalog,
     monkeypatch: pytest.MonkeyPatch,
@@ -202,6 +194,6 @@ def test_offline_installed_scan_uses_native_types_without_tracker(
         assert saved == [catalog]
         assert 'DFFlagVerifiedFromElf' in result.verified
         assert result.flags['DFFlagVerifiedFromElf'] is None
-        app.processEvents()
+        qapp.processEvents()
     finally:
         dialog.close()

@@ -14,17 +14,9 @@ from fleasion.config.app_config import AppConfig
 from fleasion.gui.dashboard import DashboardWindow
 from fleasion.localization import DEFAULT_LANGUAGE, available_languages, get_language, set_language
 
-_app: QApplication | None = None
 _TRANSLATED_LANGUAGES: list[str] = [
     code for code, _name in available_languages() if code != DEFAULT_LANGUAGE
 ]
-
-
-def _qapp() -> QApplication:
-    global _app
-    app = QApplication.instance()
-    _app = cast('QApplication', app) if app is not None else QApplication([])
-    return _app
 
 
 def _window(app_config: AppConfig) -> DashboardWindow:
@@ -34,9 +26,8 @@ def _window(app_config: AppConfig) -> DashboardWindow:
 
 @pytest.mark.parametrize('language', _TRANSLATED_LANGUAGES)
 def test_translated_replacer_controls_do_not_clip_text(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, language: str
+    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, language: str
 ) -> None:
-    app = _qapp()
     config_dir = Path(tmp_path) / 'FleasionNT'
     configs_dir = config_dir / 'configs'
     monkeypatch.setattr(manager_module, 'CONFIG_FILE', config_dir / 'settings.json')
@@ -49,7 +40,7 @@ def test_translated_replacer_controls_do_not_clip_text(
         window = _window(AppConfig.load())
         window.resize(900, 750)
         window.show()
-        app.processEvents()
+        qapp.processEvents()
 
         clipped: list[tuple[str, str, int, int]] = []
         for label in window.findChildren(QLabel):
@@ -77,4 +68,4 @@ def test_translated_replacer_controls_do_not_clip_text(
             window.close()
             window.deleteLater()
         set_language(previous_language)
-        app.processEvents()
+        qapp.processEvents()

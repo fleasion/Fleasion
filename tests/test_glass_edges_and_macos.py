@@ -13,12 +13,6 @@ from PySide6.QtWidgets import QApplication, QDialog, QPushButton, QWidget
 from fleasion.gui.glass import chrome
 
 
-@pytest.fixture
-def app() -> QApplication:
-    instance = QApplication.instance()
-    return instance if isinstance(instance, QApplication) else QApplication([])
-
-
 class _ResizeHandle:
     def __init__(self, succeeds: bool = True) -> None:
         self.edges: list[Qt.Edge] = []
@@ -41,7 +35,7 @@ class _ResizeHandle:
     ],
 )
 def test_child_widget_edge_press_starts_system_resize(
-    app: QApplication,
+    qapp: QApplication,
     monkeypatch: pytest.MonkeyPatch,
     position: QPoint,
     expected: Qt.Edge,
@@ -79,10 +73,10 @@ def test_child_widget_edge_press_starts_system_resize(
     finally:
         resizer.detach()
         window.deleteLater()
-        app.processEvents()
+        qapp.processEvents()
 
 
-def test_edge_hover_and_dynamic_child_attributes_are_restored(app: QApplication) -> None:
+def test_edge_hover_and_dynamic_child_attributes_are_restored(qapp: QApplication) -> None:
     window = QDialog()
     window.resize(200, 150)
     child = QWidget(window)
@@ -109,11 +103,11 @@ def test_edge_hover_and_dynamic_child_attributes_are_restored(app: QApplication)
     finally:
         resizer.detach()
         window.deleteLater()
-        app.processEvents()
+        qapp.processEvents()
 
 
 def test_resizer_does_not_consume_normal_or_failed_clicks(
-    app: QApplication,
+    qapp: QApplication,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     window = QDialog()
@@ -144,4 +138,4 @@ def test_resizer_does_not_consume_normal_or_failed_clicks(
     finally:
         resizer.detach()
         window.deleteLater()
-        app.processEvents()
+        qapp.processEvents()

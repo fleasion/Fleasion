@@ -15,9 +15,8 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from tests.proxy_fakes import cdn_route, replacements_from
-
 from fleasion.proxy.addons.texture_stripper import (
+    AnimCandidate,
     TextureStripper,
     is_synthetic_cdn_request,
     reset_live_routes,
@@ -26,7 +25,7 @@ from fleasion.proxy.addons.texture_stripper import (
 from fleasion.proxy.server import FleasionProxy
 from fleasion.proxy.transport.upstream import UpstreamConnectResult
 from fleasion.utils.security.certs import generate_ca, generate_host_cert, generate_multi_host_cert
-from fleasion.proxy.addons.texture_stripper import AnimCandidate
+from tests.proxy_fakes import RecordingWriter, cdn_route, replacements_from
 
 if TYPE_CHECKING:
     from fleasion.config.types import ReplacementMaps
@@ -52,26 +51,6 @@ def _batch_location(entry: dict[str, object], version: str) -> str:
         return cast('str', entry['location'])
     entries = cast('list[dict[str, object]]', entry['locations'])
     return cast('str', entries[0]['location'])
-
-
-class _Writer:
-    def __init__(self) -> None:
-        self.data = bytearray()
-
-    def write(self, data: bytes) -> None:
-        self.data.extend(data)
-
-    async def drain(self) -> None:
-        pass
-
-    def close(self) -> None:
-        pass
-
-    async def wait_closed(self) -> None:
-        pass
-
-    def is_closing(self) -> bool:
-        return False
 
 
 @pytest.mark.parametrize('version', ['v1', 'v2'])
@@ -171,7 +150,7 @@ def test_synthetic_url_live_https_get_head_range_and_stale(
             explicit_proxy=True,
             port=0,
         )
-        upstream_writes: list[tuple[str, _Writer]] = []
+        upstream_writes: list[tuple[str, RecordingWriter]] = []
 
         async def connect(host: str, **_kwargs: object) -> UpstreamConnectResult:
             reader = asyncio.StreamReader()
@@ -200,7 +179,7 @@ def test_synthetic_url_live_https_get_head_range_and_stale(
                 + body
             )
             reader.feed_eof()
-            writer = _Writer()
+            writer = RecordingWriter()
             upstream_writes.append((host, writer))
             return UpstreamConnectResult(
                 reader=reader,

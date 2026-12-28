@@ -6,7 +6,7 @@ import os
 import subprocess
 import sys
 import threading
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 import pytest
 
@@ -56,9 +56,7 @@ def test_importing_the_window_fetches_nothing() -> None:
 
 
 @pytest.fixture
-def dialog(monkeypatch: pytest.MonkeyPatch) -> Iterator[PreJsonsDialog]:
-    app = cast('QApplication', QApplication.instance() or QApplication([]))
-
+def dialog(qapp: QApplication, monkeypatch: pytest.MonkeyPatch) -> Iterator[PreJsonsDialog]:
     def start_load(_dialog: PreJsonsDialog) -> None: ...
 
     monkeypatch.setattr(PreJsonsDialog, '_start_load', start_load)
@@ -70,11 +68,11 @@ def dialog(monkeypatch: pytest.MonkeyPatch) -> Iterator[PreJsonsDialog]:
         vars(dialog)['_cards'].append(card)
     dialog._place_all()  # pyright: ignore[reportPrivateUsage]
     dialog.show()
-    app.processEvents()
+    qapp.processEvents()
     yield dialog
     dialog.close()
     dialog.deleteLater()
-    app.processEvents()
+    qapp.processEvents()
 
 
 def _placed(dialog: PreJsonsDialog) -> list[str]:
@@ -98,10 +96,10 @@ def test_a_resize_keeps_the_search(dialog: PreJsonsDialog) -> None:
     assert _placed(dialog) == ['Arcade']
 
 
+@pytest.mark.usefixtures('qapp')
 def test_opening_the_window_fetches_the_default_thumbnail(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _ = QApplication.instance() or QApplication([])
     fetched = threading.Event()
 
     def start_load(_dialog: PreJsonsDialog) -> None: ...

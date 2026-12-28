@@ -34,12 +34,6 @@ if TYPE_CHECKING:
     from fleasion.proxy.runtime.env_lifecycle import EnvProxyLifecycleController
 
 
-@pytest.fixture
-def app() -> QApplication:
-    instance = QApplication.instance()
-    return instance if isinstance(instance, QApplication) else QApplication([])
-
-
 #
 # Tray exit
 #
@@ -109,8 +103,8 @@ def _noop() -> None:
     pass
 
 
-def test_top_buttons_open_what_the_tray_menu_does(app: QApplication) -> None:
-    del app
+@pytest.mark.usefixtures('qapp')
+def test_top_buttons_open_what_the_tray_menu_does() -> None:
     calls: list[str] = []
     tray = SimpleNamespace(
         proxy_master=SimpleNamespace(cache_scraper=SimpleNamespace(enabled=False)),
@@ -129,13 +123,13 @@ def test_top_buttons_open_what_the_tray_menu_does(app: QApplication) -> None:
         tab.deleteLater()
 
 
-def test_proxy_section_starts_collapsed_with_its_toggle_in_the_header(app: QApplication) -> None:
+def test_proxy_section_starts_collapsed_with_its_toggle_in_the_header(qapp: QApplication) -> None:
     config = config_with(proxy_features_enabled=False)
     tab = SettingsTab(config)
     # Tall enough that no section is scrolled out of view
     tab.resize(1000, 3000)
     tab.show()
-    app.processEvents()
+    qapp.processEvents()
     try:
         toggle = tab._proxy_features_chk  # pyright: ignore[reportPrivateUsage]
         combo = tab._proxy_mode_combo  # pyright: ignore[reportPrivateUsage]
@@ -158,8 +152,8 @@ def test_proxy_section_starts_collapsed_with_its_toggle_in_the_header(app: QAppl
         tab.deleteLater()
 
 
-def test_saving_a_proxy_port_keeps_a_username_being_typed(app: QApplication) -> None:
-    del app
+@pytest.mark.usefixtures('qapp')
+def test_saving_a_proxy_port_keeps_a_username_being_typed() -> None:
     config = config_with(upstream_http_connect_username='saved')
     tab = SettingsTab(config)
     try:
@@ -174,10 +168,8 @@ def test_saving_a_proxy_port_keeps_a_username_being_typed(app: QApplication) -> 
         tab.deleteLater()
 
 
-def test_failed_hosts_switch_puts_the_mode_combo_back(
-    app: QApplication, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    del app
+@pytest.mark.usefixtures('qapp')
+def test_failed_hosts_switch_puts_the_mode_combo_back(monkeypatch: pytest.MonkeyPatch) -> None:
     config = config_with(proxy_mode=ProxyMode.ENV, proxy_features_enabled=True, run_on_boot=False)
     tray = SimpleNamespace(
         proxy_master=SimpleNamespace(
@@ -228,10 +220,8 @@ def test_choosing_a_macos_sign_in_source_writes_it_before_waking_waiters(
     assert seen_on_disk == ['Chrome', '']
 
 
-def test_autostart_repair_is_told_the_proxy_mode_in_use(
-    app: QApplication, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    del app
+@pytest.mark.usefixtures('qapp')
+def test_autostart_repair_is_told_the_proxy_mode_in_use(monkeypatch: pytest.MonkeyPatch) -> None:
     launched: list[str] = []
 
     def accept_repair(dialog: QMessageBox) -> int:

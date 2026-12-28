@@ -9,25 +9,19 @@ from PySide6.QtWidgets import QApplication, QWidget
 from fleasion.gui.proxy_gate import ProxyGate
 
 
-def _qapp() -> QApplication:
-    app = QApplication.instance()
-    return cast('QApplication', app) if app is not None else QApplication([])
-
-
 def _overlay(gate: ProxyGate) -> QWidget:
     return cast('QWidget', gate.__dict__['_overlay'])
 
 
-def test_proxy_gate_dismisses_for_session_without_proxy() -> None:
-    app = _qapp()
+def test_proxy_gate_dismisses_for_session_without_proxy(qapp: QApplication) -> None:
     content = QWidget()
     gate = ProxyGate(content, compact=True)
     gate.resize(320, 160)
     gate.show()
-    app.processEvents()
+    qapp.processEvents()
 
     gate.set_proxy_enabled(False)
-    app.processEvents()
+    qapp.processEvents()
 
     assert not content.isEnabled()
     assert _overlay(gate).isVisible()
@@ -41,4 +35,3 @@ def test_proxy_gate_dismisses_for_session_without_proxy() -> None:
 
     assert content.isEnabled()
     assert not _overlay(gate).isVisible()
-    assert app is not None

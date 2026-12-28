@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 import pytest
 
@@ -32,6 +32,8 @@ from fleasion.widgets.scene.view import SceneView
 if TYPE_CHECKING:
     from fleasion.widgets.scene.movement_keys import MovementKey
 
+pytestmark = pytest.mark.usefixtures('qapp')
+
 _MOVES: tuple[MovementKey, ...] = (
     KEY_FORWARD,
     KEY_LEFT,
@@ -42,11 +44,6 @@ _MOVES: tuple[MovementKey, ...] = (
     KEY_UP,
     KEY_DOWN,
 )
-
-
-@pytest.fixture(autouse=True)
-def _app() -> QApplication:
-    return cast('QApplication', QApplication.instance() or QApplication([]))
 
 
 #

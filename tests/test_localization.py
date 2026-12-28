@@ -13,7 +13,6 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QWidget
 
-from tests.config_fakes import config_with
 from fleasion import localization
 from fleasion.config import app_config as manager_module
 from fleasion.translations.ar import ARABIC
@@ -32,6 +31,7 @@ from fleasion.translations.sv import SWEDISH
 from fleasion.translations.tr import TURKISH
 from fleasion.translations.vi import VIETNAMESE
 from fleasion.translations.zh import CHINESE
+from tests.config_fakes import config_with
 
 
 def _register_language(
@@ -156,28 +156,26 @@ def test_translation_lookup_formats_and_counts_in_every_language() -> None:
             localization.set_language('en')
 
 
-def test_right_to_left_language_mirrors_qt_layout() -> None:
+def test_right_to_left_language_mirrors_qt_layout(qapp: QApplication) -> None:
     """A right-to-left language mirrors new windows without changing an LTR session for good."""
     previous_language = localization.get_language()
-    instance = QApplication.instance()
-    app = instance if isinstance(instance, QApplication) else QApplication([])
-    previous_direction = app.layoutDirection()
+    previous_direction = qapp.layoutDirection()
     try:
         localization.set_language('ar')
         assert localization.is_right_to_left()
-        localization.apply_language_direction(app)
-        assert app.layoutDirection() == Qt.LayoutDirection.RightToLeft
+        localization.apply_language_direction(qapp)
+        assert qapp.layoutDirection() == Qt.LayoutDirection.RightToLeft
         window = QWidget()
         assert window.layoutDirection() == Qt.LayoutDirection.RightToLeft
         window.close()
 
         localization.set_language('en')
-        localization.apply_language_direction(app)
+        localization.apply_language_direction(qapp)
         assert not localization.is_right_to_left()
-        assert app.layoutDirection() == Qt.LayoutDirection.LeftToRight
+        assert qapp.layoutDirection() == Qt.LayoutDirection.LeftToRight
     finally:
         localization.set_language(previous_language)
-        app.setLayoutDirection(previous_direction)
+        qapp.setLayoutDirection(previous_direction)
 
 
 def test_profile_error_actions_are_localized() -> None:

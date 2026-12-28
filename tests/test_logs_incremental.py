@@ -1,11 +1,9 @@
 from __future__ import annotations
 
 import os
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
-
-from PySide6.QtWidgets import QApplication
 
 from fleasion.gui import logs
 from fleasion.utils import logging as fleasion_logging
@@ -14,15 +12,12 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     import pytest
-
-_app: QApplication | None = None
+    from PySide6.QtWidgets import QApplication
 
 
 def test_log_viewer_appends_new_entries_without_replacing_existing_text(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    global _app
-    _app = cast('QApplication | None', QApplication.instance()) or QApplication([])
     monkeypatch.setattr(fleasion_logging, 'LOGS_DIR', tmp_path)
     monkeypatch.setattr(fleasion_logging, 'LOG_FILE', tmp_path / 'fleasion.log')
     buffer = fleasion_logging.LogBuffer()
@@ -66,4 +61,4 @@ def test_log_viewer_appends_new_entries_without_replacing_existing_text(
     finally:
         window.close()
         window.deleteLater()
-        _app.processEvents()
+        qapp.processEvents()

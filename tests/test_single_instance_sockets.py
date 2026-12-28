@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING, cast
 
 from PySide6.QtCore import QCoreApplication, QEvent
 from PySide6.QtNetwork import QLocalSocket
-from PySide6.QtWidgets import QApplication
 
 from fleasion.app import single_instance
 
@@ -16,6 +15,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     import pytest
+    from PySide6.QtWidgets import QApplication
 
     from fleasion.app.tray import SystemTray
 
@@ -31,8 +31,9 @@ def _process_until(condition: Callable[[], bool]) -> bool:
     return condition()
 
 
-def test_finished_launch_requests_free_their_sockets(monkeypatch: pytest.MonkeyPatch) -> None:
-    app = cast('QApplication', QApplication.instance() or QApplication([]))
+def test_finished_launch_requests_free_their_sockets(
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
     name = f'fleasion-test-{uuid.uuid4().hex}'
     exits: list[None] = []
 
@@ -41,7 +42,7 @@ def test_finished_launch_requests_free_their_sockets(monkeypatch: pytest.MonkeyP
             exits.append(None)
 
     monkeypatch.setattr(single_instance, '_SINGLE_INSTANCE_CONTROL_SERVER', name)
-    server = single_instance.start_single_instance_control_server(app, cast('SystemTray', _Tray()))
+    server = single_instance.start_single_instance_control_server(qapp, cast('SystemTray', _Tray()))
     assert server is not None
 
     try:

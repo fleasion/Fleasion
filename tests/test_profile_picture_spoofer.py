@@ -11,8 +11,6 @@ import pytest
 import requests
 
 from fleasion.config.settings import ProfilePicture
-from fleasion.proxy.flow import ProxyFlow
-from fleasion.proxy.http.local_file import serve_local_file
 from fleasion.proxy.addons import profile_picture_spoofer as pfp_module
 from fleasion.proxy.addons.profile_picture_spoofer import (
     PFP_ROUTE_HOST,
@@ -25,6 +23,9 @@ from fleasion.proxy.addons.profile_picture_spoofer import (
     normalize_entries,
     normalize_target,
 )
+from fleasion.proxy.flow import ProxyFlow
+from fleasion.proxy.http.local_file import serve_local_file
+from tests.waiting import wait_until
 
 if TYPE_CHECKING:
     pass
@@ -276,7 +277,6 @@ def test_switch_account_ignores_old_lookup_after_newer_selection(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import threading
-    import time
 
     old_entered = threading.Event()
     release_old = threading.Event()
@@ -298,10 +298,7 @@ def test_switch_account_ignores_old_lookup_after_newer_selection(
         assert old_entered.wait(2)
         spoofer.select_account_cookie('B')
         assert new_complete.wait(2)
-        for _ in range(50):
-            if spoofer.current_user_id() == '2':
-                break
-            time.sleep(0.005)
+        wait_until(lambda: spoofer.current_user_id() == '2')
     finally:
         release_old.set()
     assert spoofer.current_user_id() == '2'
@@ -311,7 +308,6 @@ def test_selection_invalidates_previous_id_and_notifies_gui(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import threading
-    import time
 
     entered = threading.Event()
     release = threading.Event()
@@ -336,11 +332,7 @@ def test_selection_invalidates_previous_id_and_notifies_gui(
         assert transitions == [None]
     finally:
         release.set()
-    for _ in range(1000):
-        if spoofer.current_user_id() == '2':
-            break
-        time.sleep(0.001)
-    assert spoofer.current_user_id() == '2'
+    wait_until(lambda: spoofer.current_user_id() == '2')
     assert transitions == [None, '2']
     spoofer.remove_identity_listener(listener)
 
@@ -416,16 +408,8 @@ def test_spoofer_only_rewrites_real_thumbnails_host() -> None:
 
 
 def test_thumbnails_logging_does_not_expose_signed_image_urls(
-    monkeypatch: pytest.MonkeyPatch,
+    logged: list[str],
 ) -> None:
-    from fleasion.proxy.addons import profile_picture_spoofer as module
-
-    seen: list[str] = []
-
-    def record(_category: str, message: str) -> None:
-        seen.append(message)
-
-    monkeypatch.setattr(module.log_buffer, 'log', record)
     spoofer = _spoofer({'enabled': True, 'target': '5', 'image_url': REMOTE})
     flow = _flow(
         AVATAR_URL,
@@ -440,9 +424,9 @@ def test_thumbnails_logging_does_not_expose_signed_image_urls(
     )
     spoofer.response(flow)
     assert _image_urls(flow) == [REMOTE]
-    assert seen
-    assert all('PRIVATE-SIGNED-VALUE' not in message for message in seen)
-    assert any('image_host=tr.rbxcdn.com' in message for message in seen)
+    assert logged
+    assert all('PRIVATE-SIGNED-VALUE' not in line for line in logged)
+    assert any('image_host=tr.rbxcdn.com' in line for line in logged)
 
 
 def test_local_image_size_limit_applies_at_registration_and_after_growth(

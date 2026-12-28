@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import threading
-import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast, override
@@ -19,6 +18,7 @@ from fleasion.proxy.types import ProxyStartError
 from fleasion.utils import log_buffer
 from fleasion.utils.linux import proxy_helper as linux_proxy_helper
 from tests.proxy_fakes import attach_runtime
+from tests.waiting import wait_until
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -28,15 +28,6 @@ if TYPE_CHECKING:
 
 _HOST = 'gamejoin.roblox.com'
 _TIMEOUT = 5.0
-
-
-def _wait_until(condition: Callable[[], bool]) -> bool:
-    deadline = time.monotonic() + _TIMEOUT
-    while time.monotonic() < deadline:
-        if condition():
-            return True
-        time.sleep(0.01)
-    return condition()
 
 
 class _Master(proxy_master.ProxyMaster):
@@ -243,7 +234,7 @@ def test_stop_abandons_a_startup_that_is_still_preparing(
     assert not master.is_running
 
     master.may_prepare.release()
-    assert _wait_until(lambda: not master.worker_alive())
+    wait_until(lambda: not master.worker_alive())
     assert master.listening == []
     assert not master.is_running
 
@@ -259,7 +250,7 @@ def test_stop_abandons_a_startup_that_waits_for_the_network(
 
     master.stop()
 
-    assert _wait_until(lambda: not master.worker_alive())
+    wait_until(lambda: not master.worker_alive())
     assert not master.is_running
 
 
@@ -283,7 +274,7 @@ def test_start_right_after_stop_runs_once_the_old_worker_is_gone(
     assert master.listening == master.created
 
     master.stop()
-    assert _wait_until(lambda: not master.worker_alive())
+    wait_until(lambda: not master.worker_alive())
     assert master.listening == []
 
 
@@ -304,7 +295,7 @@ def test_two_quick_starts_share_one_worker(make_master: Callable[..., _Master]) 
     assert len(master.created) == 1
 
     master.stop()
-    assert _wait_until(lambda: not master.worker_alive())
+    wait_until(lambda: not master.worker_alive())
 
 
 def test_stop_before_the_worker_took_over_leaves_nothing_running(
@@ -320,7 +311,7 @@ def test_stop_before_the_worker_took_over_leaves_nothing_running(
     master.stop()
     master.may_prepare.release(2)
 
-    assert _wait_until(lambda: not master.worker_alive())
+    wait_until(lambda: not master.worker_alive())
     assert not master.is_running
     assert master.listening == []
 
@@ -361,7 +352,7 @@ def test_stop_during_the_relay_probe_stops_the_linux_helper(
 
     master.stop()
 
-    assert _wait_until(lambda: not master.worker_alive())
+    wait_until(lambda: not master.worker_alive())
     assert stopped == [True]
     assert master.listening == []
     assert not master.is_running
@@ -385,7 +376,7 @@ def test_stop_wins_over_a_worker_that_takes_over_meanwhile(
     master.stop()
     master.may_prepare.release()
 
-    assert _wait_until(lambda: not master.worker_alive())
+    wait_until(lambda: not master.worker_alive())
     assert master.created == []
     assert not master.is_running
 
@@ -396,7 +387,7 @@ def test_stop_just_before_serving_ends_the_startup(make_master: Callable[..., _M
     master.may_prepare.release()
     master.start()
 
-    assert _wait_until(lambda: not master.worker_alive())
+    wait_until(lambda: not master.worker_alive())
     assert not master._active_env_proxy_mode  # pyright: ignore[reportPrivateUsage]
     assert master.listening == []
     assert not master.is_running
@@ -417,7 +408,7 @@ def test_stop_during_the_hosts_setup_removes_all_of_it(
     master.start()
 
     assert armed.wait(_TIMEOUT)
-    assert _wait_until(lambda: not master.worker_alive())
+    wait_until(lambda: not master.worker_alive())
     assert system.left_behind == set()
     assert not processes.PROXY_OWNER_PID_FILE.exists()
     assert not master.is_running
@@ -442,7 +433,7 @@ def test_stop_just_before_the_hosts_setup_leaves_nothing(
     master.may_prepare.release()
     master.start()
 
-    assert _wait_until(lambda: not master.worker_alive())
+    wait_until(lambda: not master.worker_alive())
     assert system.left_behind == set()
     assert not master.wait_for_hosts_proxy_ready(timeout=0)
     assert not master.is_running
@@ -462,7 +453,7 @@ def test_hosts_entries_that_cannot_be_verified_are_removed_and_reported(
     master.may_prepare.release()
     master.start()
 
-    assert _wait_until(lambda: not master.worker_alive())
+    wait_until(lambda: not master.worker_alive())
     assert errors == [ProxyStartError.HOSTS_FILE_TOO_LARGE]
     assert system.left_behind == set()
     assert not master.is_running
@@ -482,7 +473,7 @@ def test_a_listener_that_ends_by_itself_stops_the_linux_helper(
     assert loop is not None
     asyncio.run_coroutine_threadsafe(master.created[0].stop(), loop).result(_TIMEOUT)
 
-    assert _wait_until(lambda: not master.worker_alive())
+    wait_until(lambda: not master.worker_alive())
     assert system.left_behind == set()
     assert system.helper_stops == 1
     assert not master.is_running

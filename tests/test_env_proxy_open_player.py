@@ -12,16 +12,17 @@ import pytest
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
-from PySide6.QtWidgets import QApplication
-
 from fleasion.app import roblox_monitor as monitor_module
 from fleasion.app.roblox_monitor import RobloxExitMonitor
 from fleasion.config.types import ProxyMode
+from fleasion.utils.cache_deletion import CacheDeletion
 from fleasion.utils.windows.env_proxy_players import EnvProxyPlayers, PlayerProcesses
 from tests.config_fakes import config_with
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
+
+    from PySide6.QtWidgets import QApplication
 
     from fleasion.proxy.master import ProxyMaster
     from fleasion.proxy.runtime.env_lifecycle import EnvProxyLifecycleController
@@ -58,9 +59,9 @@ class _Windows:
     def is_roblox_gdk_exe_path(self, _exe_path: Path) -> bool:
         return False
 
-    def delete_cache(self, *, terminate_running: bool = True) -> list[str]:
+    def delete_cache(self, *, terminate_running: bool = True) -> CacheDeletion:
         self.cleared.append(terminate_running)
-        return []
+        return CacheDeletion([], complete=True)
 
     def log(self, _category: str, message: str) -> None:
         self.logged.append(message)
@@ -102,8 +103,7 @@ def _no_wait(_seconds: float) -> None:
 
 
 @pytest.fixture
-def windows(monkeypatch: pytest.MonkeyPatch) -> Iterator[_Windows]:
-    app = QApplication.instance() or QApplication([])
+def windows(qapp: QApplication, monkeypatch: pytest.MonkeyPatch) -> Iterator[_Windows]:
     windows = _Windows()
     monkeypatch.setattr(monitor_module, 'sys', SimpleNamespace(platform='win32'))
     monkeypatch.setattr(monitor_module, '_platform_windows', windows)
@@ -115,7 +115,7 @@ def windows(monkeypatch: pytest.MonkeyPatch) -> Iterator[_Windows]:
     monkeypatch.setattr(monitor_module, 'run_in_thread', _run_now)
     monkeypatch.setattr(monitor_module.time, 'sleep', _no_wait)
     yield windows
-    app.processEvents()
+    qapp.processEvents()
 
 
 def _ignore_running(_running: bool) -> None:

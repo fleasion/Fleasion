@@ -19,6 +19,7 @@ from fleasion.cache.export import Exports
 from fleasion.cache.export_formats import ExportFormat
 from fleasion.cache.loader import AssetLoaderThread
 from fleasion.utils.roblox import web
+from tests.waiting import wait_until
 
 try:
     import resource
@@ -150,15 +151,6 @@ def _refuse_index_writes(patch: pytest.MonkeyPatch, index_file: Path) -> None:
     patch.setattr(Path, 'replace', fake_replace)
 
 
-def _wait_for_ids(expected: set[str]) -> bool:
-    deadline = time.monotonic() + _WAIT_SECONDS
-    while time.monotonic() < deadline:
-        if _reloaded_ids() == expected:
-            return True
-        time.sleep(0.02)
-    return False
-
-
 def _store(manager: CacheManager) -> None:
     assert manager.store_asset('3', 3, OGG)
 
@@ -194,7 +186,7 @@ def test_a_failed_index_write_is_tried_again(
         time.sleep(0.7)
     assert _reloaded_ids() == {'1', '2'}
 
-    assert _wait_for_ids(expected)
+    wait_until(lambda: _reloaded_ids() == expected)
 
 
 def test_flushing_writes_what_is_pending_and_tells_whether_it_worked(
@@ -333,11 +325,11 @@ def test_clearing_copes_with_assets_stored_meanwhile(manager: CacheManager) -> N
 
 
 def test_deletions_reach_the_scraper(manager: CacheManager) -> None:
-    forgotten: list[list[tuple[str, int]]] = []
+    forgotten: list[list[str]] = []
 
     class _Scraper:
-        def forget_assets(self, assets: list[tuple[str, int]]) -> None:
-            forgotten.append(assets)
+        def forget_assets(self, asset_ids: list[str]) -> None:
+            forgotten.append(asset_ids)
 
     manager.set_scraper(cast('CacheScraper', _Scraper()))
     for asset_id in ('1', '2', '3'):
@@ -346,7 +338,7 @@ def test_deletions_reach_the_scraper(manager: CacheManager) -> None:
     assert manager.delete_assets_batch([('1', 3), ('2', 3)]) == (2, 0)
     assert manager.delete_asset('3', 3)
 
-    assert forgotten == [[('1', 3), ('2', 3)], [('3', 3)]]
+    assert forgotten == [['1', '2'], ['3']]
 
 
 #

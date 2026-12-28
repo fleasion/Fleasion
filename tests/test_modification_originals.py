@@ -22,9 +22,9 @@ from fleasion.modifications.font_utils import (
     apply_custom_font,
     restore_font_families,
 )
-from fleasion.modifications.global_settings_manager import GlobalSettingsManager
 from fleasion.modifications.manager import ModificationManager
 from fleasion.modifications.stash_paths import resource_stash_dir
+from tests.modification_fakes import use_config_folder
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -43,16 +43,7 @@ _MANIFEST = b'{"name": "Arial", "faces": [{"name": "Bold", "assetId": "rbxasset:
 @pytest.fixture
 def make_manager(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ManagerFactory:
     """Build real managers over temporary installs, saved data and originals."""
-    config = tmp_path / 'config'
-    config.mkdir()
-    monkeypatch.setattr(modifications_manager, 'MODIFICATIONS_JSON', config / 'modifications.json')
-    monkeypatch.setattr(modifications_manager, 'MOD_ORIGINALS_DIR', config / 'ModOriginals')
-    monkeypatch.setattr(modifications_manager, 'MOD_CACHE_DIR', config / 'ModCache')
-    monkeypatch.setattr(modifications_manager, 'READ_ONLY_STATE_FILE', config / 'modes.json')
-    no_dirs: list[Path] = []
-    monkeypatch.setattr(
-        GlobalSettingsManager, '_find_all_user_roblox_dirs', staticmethod(lambda: no_dirs)
-    )
+    config = use_config_folder(monkeypatch, tmp_path)
 
     def build(
         *installs: Path,

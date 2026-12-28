@@ -21,6 +21,8 @@ from fleasion.utils.linux import proxy_helper
 if TYPE_CHECKING:
     from pathlib import Path
 
+pytestmark = pytest.mark.usefixtures('qapp')
+
 _TIMEOUT = 5.0
 
 
@@ -56,8 +58,6 @@ class _Helper:
 
 @pytest.fixture
 def helper(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> _Helper:
-    if QApplication.instance() is None:
-        QApplication([])
     helper = _Helper()
     monkeypatch.setattr(proxy_helper, 'HELPER_UPDATE_DECLINED_FILE', tmp_path / 'declined')
     monkeypatch.setattr(proxy_helper, 'installed_helper_needs_update', lambda: helper.outdated)
