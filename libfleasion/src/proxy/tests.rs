@@ -58,9 +58,15 @@ fn relays_connect_tunnel_end_to_end() {
 
     let mut resp = [0u8; 64];
     let n = client.read(&mut resp).expect("read CONNECT resp");
-    assert!(std::str::from_utf8(&resp[..n]).unwrap_or("").starts_with("HTTP/1.1 200"));
+    assert!(
+        std::str::from_utf8(&resp[..n])
+            .unwrap_or("")
+            .starts_with("HTTP/1.1 200")
+    );
 
-    client.write_all(b"ping-from-rust-proxy").expect("send payload");
+    client
+        .write_all(b"ping-from-rust-proxy")
+        .expect("send payload");
     let mut echoed = [0u8; 64];
     let en = client.read(&mut echoed).expect("read echoed");
     assert_eq!(&echoed[..en], b"ping-from-rust-proxy");

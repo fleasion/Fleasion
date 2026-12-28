@@ -87,8 +87,8 @@ impl PyRustProxyServer {
     #[new]
     #[pyo3(signature = (bind_addr = "127.0.0.1:0"))]
     fn new(bind_addr: &str) -> PyResult<Self> {
-        let server = RustProxyServer::start(bind_addr)
-            .map_err(|err| PyOSError::new_err(err.to_string()))?;
+        let server =
+            RustProxyServer::start(bind_addr).map_err(|err| PyOSError::new_err(err.to_string()))?;
         let port = server.port();
         return Ok(Self {
             inner: Mutex::new(Some(server)),
@@ -133,7 +133,6 @@ impl PyRustProxyServer {
 pub mod proxy {
     #[pymodule_export]
     use super::{
-        PyHostMatcher, PyHttpHead, PyRustProxyServer, py_extract_connect_target,
-        py_parse_http_head,
+        PyHostMatcher, PyHttpHead, PyRustProxyServer, py_extract_connect_target, py_parse_http_head,
     };
 }
