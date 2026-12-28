@@ -386,3 +386,77 @@ def test_ownership_moves_to_a_proxied_player_that_is_still_running(
     assert desktop.get_roblox_process_identity() == (1001, str(windows.exe))
     assert desktop.env_proxy_players.was_started(1001)
     assert not desktop.env_proxy_players.was_started(1002)
+
+
+def test_children_created_during_relaunch_are_not_restarted(
+    windows: _Windows, monitor: _Monitor, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def close_with_children(pid: int, *_args: object, **_kwargs: object) -> bool:
+        if pid == 11188:
+            windows.players |= {13772: pid, 1100: pid}
+        return windows.close(pid)
+
+    monkeypatch.setattr(desktop, '_force_close_process_immediately', close_with_children)
+    windows.players[11188] = 1
+    for _ in range(4):
+        monitor.tick()
+    assert windows.closed == [11188]
+    assert windows.players == {13772: 11188, 1100: 11188, 1001: 1}
+
+
+def test_lower_child_pid_does_not_win_over_parent(
+    windows: _Windows, monitor: _Monitor
+) -> None:
+    windows.players |= {1100: 11188, 11188: 1}
+    monitor.tick()
+    monitor.tick()
+    assert windows.closed == [11188]
+
+
+def test_selected_player_disappears_during_preparation(
+    windows: _Windows, monitor: _Monitor, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    windows.players[10] = 1
+    monitor.tick()
+    windows.players[20] = 1
+
+    def replace_before_query() -> list[dict[str, object]]:
+        del windows.players[20]
+        windows.players[30] = 1001
+        return windows.processes()
+
+    monkeypatch.setattr(desktop, '_query_roblox_player_processes', replace_before_query)
+    monitor.tick()
+    monitor.tick()
+    assert windows.closed == [10]
+    assert windows.players == {1001: 1, 30: 1001}
+
+
+def test_deeplink_retry_waits_for_actual_successor(
+    windows: _Windows, monitor: _Monitor, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    windows.players[10] = 1
+    queries = 0
+
+    def query() -> list[dict[str, object]]:
+        nonlocal queries
+        queries += 1
+        if queries == 2:
+            windows.players[20] = 1
+        if queries == 3:
+            windows.players[30] = 10
+        return windows.processes()
+
+    def close(pid: int, *_args: object, **_kwargs: object) -> bool:
+        if pid == 10:
+            del windows.players[pid]
+            return False
+        return windows.close(pid)
+
+    monkeypatch.setattr(desktop, '_query_roblox_player_processes', query)
+    monkeypatch.setattr(desktop, '_force_close_process_immediately', close)
+    monitor.tick()
+    assert windows.closed == [30]
+    assert windows.players == {20: 1, 1001: 1}
+    monitor.tick()
+    assert windows.closed == [30, 20]

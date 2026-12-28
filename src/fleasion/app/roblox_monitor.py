@@ -66,6 +66,7 @@ from fleasion.utils.linux.launch.sober_replay import (
     capture_sober_launch,
     replay_sober_launch,
 )
+from fleasion.utils.windows.env_proxy_players import monitor_player_pid
 lazy from fleasion.utils.linux import desktop as platform_linux
 
 if sys.platform == 'darwin':
@@ -501,7 +502,9 @@ class RobloxExitMonitor(QObject):
                     elif self.env_lifecycle is not None:
                         # The lifecycle's bounded relaunch window classifies sampled exits
                         # An unsampled handoff must not suppress the next genuine exit
-                        run_in_thread(self._proxy_new_windows_players)(exe_path)
+                        run_in_thread(self._proxy_new_windows_players)(
+                            exe_path, platform_windows.env_proxy_players.find_new()
+                        )
                 elif (
                     self.app_config.settings.proxy_mode is ProxyMode.ENV
                     and self._proxy_master is not None
@@ -550,9 +553,13 @@ class RobloxExitMonitor(QObject):
         if too_late == new_pids:
             return
         log_buffer.log('Launcher', 'Another Roblox Player started; routing it through Env Proxy')
-        run_in_thread(self._proxy_new_windows_players)(get_roblox_player_exe_path())
+        run_in_thread(self._proxy_new_windows_players)(
+            get_roblox_player_exe_path(), new_pids - too_late
+        )
 
-    def _proxy_new_windows_players(self, exe_path: Path | None) -> None:
+    def _proxy_new_windows_players(
+        self, exe_path: Path | None, candidates: set[int] | None = None
+    ) -> None:
         """Relaunch one new Player through Env Proxy, trying each only once."""
         if (
             sys.platform != 'win32'
@@ -563,8 +570,20 @@ class RobloxExitMonitor(QObject):
             return
         players = _platform_windows.env_proxy_players
         new_pids = players.find_new()
-        if not new_pids or self.env_lifecycle.handle_player_launch(exe_path):
+        if candidates is not None:
+            new_pids.intersection_update(candidates)
+        if not new_pids:
             return
+
+        # Do not let a later process scan substitute a different Player during preparation
+        target = min(new_pids)
+        if len(new_pids) > 1:
+            # When a launcher and its child are already visible, start with the launcher
+            roots = {pid for pid in new_pids if players.parent_pid(pid) not in new_pids}
+            target = min(roots, default=target)
+        with monitor_player_pid.set(target):
+            if self.env_lifecycle.handle_player_launch(exe_path):
+                return
 
         # A failure before any Player was tried would stop the others as well
         if new_pids <= players.find_new():

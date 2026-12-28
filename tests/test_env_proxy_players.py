@@ -109,3 +109,27 @@ def test_adopting_takes_over_only_running_players(pc: _Processes) -> None:
     assert pc.players.running_started() == [11, 21]
     assert pc.players.running_owned() == (21, str(EXE))
     assert pc.players.find_new() == set()
+
+
+def test_children_of_replaced_player_survive_the_next_scan(pc: _Processes) -> None:
+    pc.parents[11188] = 1
+    pc.relaunch(11188, 50001)
+    pc.parents |= {13772: 11188, 1100: 11188, 99: 13772, 77: 1}
+    assert pc.players.find_new() == {77}
+    assert pc.players.find_new() == {77}
+    assert pc.players.running_started() == [50001]
+
+
+def test_retired_parent_expires_after_one_snapshot(pc: _Processes) -> None:
+    pc.parents[10] = 1
+    pc.relaunch(10, 11)
+    assert not pc.players.find_new()
+    pc.parents[20] = 10
+    assert pc.players.find_new() == {20}
+
+
+def test_reused_retired_pid_does_not_hide_a_new_launch(pc: _Processes) -> None:
+    pc.parents[10] = 1
+    pc.relaunch(10, 11)
+    pc.parents |= {10: 1, 20: 10}
+    assert pc.players.find_new() == {10, 20}
