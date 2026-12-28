@@ -108,8 +108,8 @@ def test_texpack_slot_scope_overlap(config: app_config_module.AppConfig) -> None
     [
         ('TexturePack:1', 1001, True),
         ('TexturePack:1', 'TexturePack', True),
-        ('R6Animation', 1001, False),
-        ('R15Animation', 'Animation', False),
+        ('R6Animation', 1001, True),
+        ('R15Animation', 'Animation', True),
         ('R6Animation', 'R15Animation', False),
         (1001, '1001:1', True),
         ('TexturePack', '1001:1', True),

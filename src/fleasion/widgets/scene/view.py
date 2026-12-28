@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import partial
 from typing import TYPE_CHECKING
 
 from PySide6.QtWidgets import QHBoxLayout, QMenu, QMessageBox, QPushButton, QVBoxLayout, QWidget
@@ -35,6 +36,7 @@ class SceneView(QWidget):
         auto_rotate = self.options_menu.addAction(tr('ui.cache.scene.auto_rotate'))
         auto_rotate.setCheckable(True)
         auto_rotate.toggled.connect(self.viewport.set_auto_rotate)
+        self.viewport.flight_started.connect(partial(auto_rotate.setChecked, False))  # ruff: ignore[boolean-positional-value-in-call] - Qt API
         wireframe = self.options_menu.addAction(tr('ui.cache.scene.wireframe'))
         wireframe.setCheckable(True)
         wireframe.setChecked(self.viewport.show_wireframe)
@@ -73,6 +75,7 @@ class SceneView(QWidget):
         message.setWindowTitle(tr('ui.cache.scene.camera_controls'))
         message.setText(tr('ui.cache.scene.h3_orbit_mode_default_h3_ul_li'))
         message.exec()
+        message.deleteLater()
 
     def _set_grid(self, enabled: bool) -> None:
         self.viewport.set_grid(enabled)

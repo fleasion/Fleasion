@@ -242,11 +242,11 @@ DEFAULT_COLOR_MODE: Final[ColorMode] = 'Dark' if sys.platform == 'win32' else 'S
 
 
 def color_mode(value: object) -> ColorMode:
-    """Validate a saved theme name, falling back to System."""
+    """Validate a saved theme name, falling back to the default."""
     for mode in COLOR_MODES:
         if mode == value:
             return mode
-    return 'System'
+    return DEFAULT_COLOR_MODE
 
 
 def theme_label(name: str) -> str | None:

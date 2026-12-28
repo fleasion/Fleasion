@@ -1,6 +1,7 @@
 """Keyboard helpers for OpenGL FPS camera controls."""
 
-from typing import TYPE_CHECKING, Literal
+import sys
+from typing import TYPE_CHECKING, Final, Literal
 
 from PySide6.QtCore import Qt
 
@@ -32,18 +33,37 @@ WASD_MOVEMENT_KEYS = frozenset(
 )
 VERTICAL_MOVEMENT_KEYS = frozenset((KEY_UP, KEY_DOWN))
 
-# Qt reports platform-native scan codes. Windows and Linux/Wayland usually expose
-# evdev/set-1 style values, while Linux/X11 commonly reports XKB keycodes (+8).
-_SCAN_CODES_BY_MOVEMENT_KEY: dict[MovementKey, frozenset[int]] = {
-    KEY_FORWARD: frozenset((0x11, 25)),
-    KEY_LEFT: frozenset((0x1E, 38)),
-    KEY_BACKWARD: frozenset((0x1F, 39)),
-    KEY_RIGHT: frozenset((0x20, 40)),
-    KEY_SLOW: frozenset((0x10, 24)),
-    KEY_FAST: frozenset((0x12, 26)),
-    KEY_UP: frozenset((0x39, 65)),
-    KEY_DOWN: frozenset((0x2A, 50)),
+# Scan codes name a key's place, so the controls stay put on any keyboard layout.
+# Each platform numbers them its own way, and the numbers mean other keys elsewhere
+_WINDOWS_SCAN_CODES: Final[dict[int, MovementKey]] = {
+    0x11: KEY_FORWARD,
+    0x1E: KEY_LEFT,
+    0x1F: KEY_BACKWARD,
+    0x20: KEY_RIGHT,
+    0x10: KEY_SLOW,
+    0x12: KEY_FAST,
+    0x39: KEY_UP,
+    0x2A: KEY_DOWN,
+    0x36: KEY_DOWN,
 }
+
+_XKB_SCAN_CODES: Final[dict[int, MovementKey]] = {
+    25: KEY_FORWARD,
+    38: KEY_LEFT,
+    39: KEY_BACKWARD,
+    40: KEY_RIGHT,
+    24: KEY_SLOW,
+    26: KEY_FAST,
+    65: KEY_UP,
+    50: KEY_DOWN,
+    62: KEY_DOWN,
+}
+
+_MOVEMENT_KEY_BY_SCAN_CODE: Final[dict[str, dict[int, MovementKey]]] = {
+    'win32': _WINDOWS_SCAN_CODES,
+    'linux': _XKB_SCAN_CODES,
+}
+"""The scan codes of each platform that has them. macOS reports none, so its keys go by name."""
 
 _MOVEMENT_KEY_BY_QT_KEY: dict[int, MovementKey] = {
     int(Qt.Key.Key_W): KEY_FORWARD,
@@ -62,11 +82,13 @@ def movement_key_from_scan_and_qt_key(
     qt_key: int,
 ) -> MovementKey | None:
     """Return the normalized FPS movement key for a Qt key event."""
-    for movement_key, scan_codes in _SCAN_CODES_BY_MOVEMENT_KEY.items():
-        if scan_code in scan_codes:
-            return movement_key
+    scan_codes = _MOVEMENT_KEY_BY_SCAN_CODE.get(sys.platform)
 
-    return _MOVEMENT_KEY_BY_QT_KEY.get(qt_key)
+    # A key's name differs between layouts, so it only counts when its place is unknown,
+    # as for a synthetic key press
+    if scan_codes is None or not scan_code:
+        return _MOVEMENT_KEY_BY_QT_KEY.get(qt_key)
+    return scan_codes.get(scan_code)
 
 
 def movement_key_from_event(event: QKeyEvent) -> MovementKey | None:

@@ -1,7 +1,6 @@
 """Font viewer widget for previewing TrueType and OpenType fonts."""
 
-import tempfile
-from pathlib import Path
+from functools import partial
 from typing import Final
 
 from PySide6.QtGui import QFont, QFontDatabase
@@ -28,6 +27,12 @@ SIZE_TICK: Final = 4
 """Points between the size slider's ticks, so both ends and the default sit on one."""
 
 
+def _unload_fonts(font_ids: list[int], *_args: object) -> None:
+    """Take fonts away from the app, once each, as Qt gives a free ID to the next font."""
+    while font_ids:
+        QFontDatabase.removeApplicationFont(font_ids.pop())
+
+
 class FontViewerWidget(QWidget):
     """Widget for previewing font files (TTF, OTF, TTC)."""
 
@@ -42,7 +47,7 @@ class FontViewerWidget(QWidget):
         super().__init__(parent)
         self.font_data = font_data
         self.font_id = -1
-        self.font_family = 'Unknown'
+        self.font_family = tr('app.common.unknown')
 
         self._load_font()
         self._setup_ui()
@@ -51,25 +56,10 @@ class FontViewerWidget(QWidget):
         """Load font from bytes and register with Qt."""
         log_buffer.log('FontViewer', f'Loading font ({len(self.font_data)} bytes)')
 
-        # Determine extension based on magic bytes
-        ext = '.ttf'
-        if self.font_data.startswith(b'OTTO'):
-            ext = '.otf'
-        elif self.font_data.startswith(b'ttcf'):
-            ext = '.ttc'
-
-        # Write to temporary file so Qt can load it
-        temp_dir = Path(tempfile.gettempdir()) / 'fleasion_fonts'
-        temp_file = temp_dir / f'preview_font{ext}'
-        try:
-            temp_dir.mkdir(exist_ok=True)
-            temp_file.write_bytes(self.font_data)
-        except OSError as exc:
-            log_buffer.log('FontViewer', f'Font load error: {exc}')
-            return
-
-        # Register font with Qt
-        self.font_id = QFontDatabase.addApplicationFont(str(temp_file))
+        # Registered until the viewer goes away, or every preview would leave a font behind
+        self.font_id = QFontDatabase.addApplicationFontFromData(self.font_data)
+        self._loaded = [self.font_id] if self.font_id >= 0 else []
+        self.destroyed.connect(partial(_unload_fonts, self._loaded))
 
         if self.font_id >= 0:
             families = QFontDatabase.applicationFontFamilies(self.font_id)
@@ -80,6 +70,11 @@ class FontViewerWidget(QWidget):
                 log_buffer.log('FontViewer', 'Font loaded but no family names found')
         else:
             log_buffer.log('FontViewer', 'Failed to load font')
+
+    def unload(self) -> None:
+        """Take the font away from the app, once the viewer is off the screen."""
+        _unload_fonts(self._loaded)
+        self.font_id = -1
 
     def _setup_ui(self) -> None:
         """Setup the UI."""

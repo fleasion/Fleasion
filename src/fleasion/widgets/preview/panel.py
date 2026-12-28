@@ -154,6 +154,7 @@ class PreviewPanel(QWidget):
         self._font_page = QScrollArea()
         self._font_page.setFrameShape(QFrame.Shape.NoFrame)
         self._font_page.setWidgetResizable(True)
+        self._font_viewer: FontViewerWidget | None = None
 
         self.texture_pack = TexturePackPage()
         self.texture_pack.can_export_slots = export_slots
@@ -268,11 +269,13 @@ class PreviewPanel(QWidget):
         self.title_label.setText(tr('ui.cache.cache_viewer.preview'))
 
     def shutdown(self) -> None:
-        """Stop playback and wait for running jobs, before the panel goes away."""
+        """Stop playback and drop running jobs, before the panel goes away.
+
+        A download under way isn't waited for, as a slow network would freeze the app.
+        """
         self._begin()
         self._remove_audio()
-        self._jobs.wait()
-        self.texture_pack.wait()
+        self._remove_font()
         if self._scene is not None:
             self._scene.viewport.release_display_lists()
 
@@ -342,9 +345,7 @@ class PreviewPanel(QWidget):
         if page is not self._audio_page:
             self._remove_audio()
         if page is not self._font_page:
-            old = cast('QWidget | None', self._font_page.takeWidget())
-            if old is not None:
-                old.deleteLater()
+            self._remove_font()
         if self._scene is not None and page is not self._scene:
             self._scene.clear()
         self.stack.setCurrentWidget(page)
@@ -478,9 +479,22 @@ class PreviewPanel(QWidget):
 
     def _show_font(self, asset: PreviewAsset) -> None:
         log_buffer.log('Preview', f'Loading font ({len(asset.data)} bytes)')
+
+        # Unloaded first, as Qt finds fonts by family and can pick an old one of the same name
+        self._remove_font()
         viewer = FontViewerWidget(asset.data, self)
         self._show_page(self._font_page)
         self._font_page.setWidget(_centered(viewer))
+        self._font_viewer = viewer
+
+    def _remove_font(self) -> None:
+        viewer = self._font_viewer
+        self._font_viewer = None
+        if viewer is not None:
+            viewer.unload()
+        page = cast('QWidget | None', self._font_page.takeWidget())
+        if page is not None:
+            page.deleteLater()
 
     def _show_texture_pack(self, asset: PreviewAsset) -> None:
         source = self._texture_source

@@ -38,6 +38,7 @@ from fleasion.gui.page_margins import PageMargins
 from fleasion.gui.theme import ThemeManager
 from fleasion.localization import available_languages, get_language, tr
 from fleasion.metadata import APP_METADATA
+from fleasion.proxy.startup.upstream_setup import is_proxy_address
 from fleasion.utils import CONFIG_DIR, log_buffer, run_in_thread
 from fleasion.utils.integration.autostart import sync_autostart
 from fleasion.utils.integration.shortcuts import sync_desktop_integration
@@ -170,19 +171,17 @@ class SettingsTab(QWidget):
         self._config = app_config
         self._settings = app_config.settings
         self._tray = system_tray
-        self._manual_proxy_credentials_timer = QTimer(self)
-        self._manual_proxy_credentials_timer.setSingleShot(True)
-        self._manual_proxy_credentials_timer.setInterval(10_000)
-        self._manual_proxy_credentials_timer.timeout.connect(
-            self._revert_manual_proxy_without_credentials
-        )
+        self._manual_proxy_timer = QTimer(self)
+        self._manual_proxy_timer.setSingleShot(True)
+        self._manual_proxy_timer.setInterval(10_000)
+        self._manual_proxy_timer.timeout.connect(self._revert_unusable_manual_proxy)
         if not defer_setup:
             for _ in self.build_ui():
                 pass
 
     def build_ui(self) -> Generator[None]:
         yield from self._build_ui()
-        self._sync_manual_proxy_credentials_timer()
+        self._sync_manual_proxy_timer()
 
     # UI construction
 
@@ -503,7 +502,7 @@ class SettingsTab(QWidget):
         self._settings.follow(
             self._upstream_mode_combo,
             'upstream_transport_mode',
-            slot=self._sync_manual_proxy_credentials_timer,
+            slot=self._sync_manual_proxy_timer,
         )
         self._upstream_mode_combo.activated.connect(self._on_upstream_mode_changed)
         mode_row.addWidget(self._upstream_mode_combo)
@@ -589,13 +588,10 @@ class SettingsTab(QWidget):
             bind_text(edit, self._settings, field)
         bind_value(self._http_proxy_port, self._settings, 'upstream_http_connect_port')
         bind_value(self._socks5_port, self._settings, 'upstream_socks5_port')
-        for edit in (
-            self._http_proxy_user,
-            self._http_proxy_pass,
-            self._socks5_user,
-            self._socks5_pass,
-        ):
-            edit.editingFinished.connect(self._sync_manual_proxy_credentials_timer)
+        for edit in (self._http_proxy_host, self._socks5_host):
+            edit.editingFinished.connect(self._sync_manual_proxy_timer)
+        for port in (self._http_proxy_port, self._socks5_port):
+            port.valueChanged.connect(self._sync_manual_proxy_timer)
 
         limits_row = QHBoxLayout()
         limits_row.setContentsMargins(0, 0, 0, 0)
@@ -844,7 +840,7 @@ class SettingsTab(QWidget):
         self._config.settings.upstream_transport_mode = cast(
             'UpstreamMode', self._upstream_mode_combo.currentData()
         )
-        self._sync_manual_proxy_credentials_timer()
+        self._sync_manual_proxy_timer()
 
     def _browse_rosemary_path(
         self, setting_name: str, edit: QLineEdit, folder: bool, _checked: bool = False
@@ -1026,22 +1022,23 @@ class SettingsTab(QWidget):
         if self._tray is not None:
             self._tray.notify_proxy_mode_changed()
 
-    def _selected_manual_proxy_has_credentials(self) -> bool:
+    def _selected_manual_proxy_is_usable(self) -> bool:
+        """Check the address on screen, which may not be saved yet."""
         mode = self._upstream_mode_combo.currentData()
         if mode == UpstreamMode.HTTP_CONNECT:
-            return bool(self._http_proxy_user.text().strip() or self._http_proxy_pass.text())
+            return is_proxy_address(self._http_proxy_host.text(), self._http_proxy_port.value())
         if mode == UpstreamMode.SOCKS5:
-            return bool(self._socks5_user.text().strip() or self._socks5_pass.text())
+            return is_proxy_address(self._socks5_host.text(), self._socks5_port.value())
         return True
 
-    def _sync_manual_proxy_credentials_timer(self) -> None:
-        if self._selected_manual_proxy_has_credentials():
-            self._manual_proxy_credentials_timer.stop()
+    def _sync_manual_proxy_timer(self) -> None:
+        if self._selected_manual_proxy_is_usable():
+            self._manual_proxy_timer.stop()
         else:
-            self._manual_proxy_credentials_timer.start()
+            self._manual_proxy_timer.start()
 
-    def _revert_manual_proxy_without_credentials(self) -> None:
-        if self._selected_manual_proxy_has_credentials():
+    def _revert_unusable_manual_proxy(self) -> None:
+        if self._selected_manual_proxy_is_usable():
             return
         self._config.settings.upstream_transport_mode = UpstreamMode.AUTO
         proxy_master = self._tray.proxy_master if self._tray else None

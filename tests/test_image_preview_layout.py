@@ -109,6 +109,8 @@ def test_copyable_preview_copies_the_full_size_image(
         def exec(self, _position: object) -> object:
             return self._action
 
+        def deleteLater(self) -> None: ...  # noqa: N802 - mirrors QMenu
+
     def copy(pixmap: QPixmap) -> None:
         copied.append((pixmap.width(), pixmap.height()))
 

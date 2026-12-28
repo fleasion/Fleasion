@@ -137,7 +137,7 @@ class TexturePackPage(QScrollArea):
         self._jobs.advance()
 
     def wait(self) -> None:
-        """Stop loading, and wait for the downloads under way, as on shutdown."""
+        """Stop loading, and wait for the downloads under way."""
         self._jobs.wait()
 
     def clear(self) -> None:

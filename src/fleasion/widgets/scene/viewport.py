@@ -49,6 +49,9 @@ type Color = tuple[float, float, float, float]
 _MAX_TICK_SECONDS = 0.1
 _STALLED_TICK_SECONDS = 0.016
 
+_AXIS_INDICATOR_RECT = (10, 10, 80, 80)
+"""Where the axis indicator goes, from the bottom left: its x, y, width and height."""
+
 # Modifiers that turn the down key into a shortcut instead of a descent
 _SHORTCUT_MODIFIERS = (
     Qt.KeyboardModifier.ControlModifier
@@ -128,6 +131,9 @@ class SceneViewport(OffscreenOpenGLWidget):
 
     ticked = Signal(float)
     """Emitted on every tick while the viewport is shown, with the seconds since the last."""
+
+    flight_started = Signal()
+    """Emitted when the camera leaves its orbit, which also ends auto-rotation."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -362,7 +368,7 @@ class SceneViewport(OffscreenOpenGLWidget):
         GL.glBlendFunc(GL.GL_CONSTANT_ALPHA, GL.GL_ONE_MINUS_CONSTANT_ALPHA)
         with suppress(OpenGLError):
             # Some drivers refuse lines thinner than a pixel
-            GL.glLineWidth(0.5)
+            GL.glLineWidth(0.5 * self.devicePixelRatioF())
         for draw in draws:
             self._draw(draw, wireframe=True)
         GL.glPolygonMode(GL.GL_FRONT_AND_BACK, GL.GL_FILL)
@@ -437,7 +443,7 @@ class SceneViewport(OffscreenOpenGLWidget):
         GL.glDisable(GL.GL_LIGHTING)
         GL.glEnable(GL.GL_BLEND)
         GL.glBlendFunc(GL.GL_SRC_ALPHA, GL.GL_ONE_MINUS_SRC_ALPHA)
-        GL.glLineWidth(1.0)
+        GL.glLineWidth(self.devicePixelRatioF())
         GL.glCallList(grid)
         GL.glPopAttrib()
 
@@ -472,7 +478,8 @@ class SceneViewport(OffscreenOpenGLWidget):
 
         # The true framebuffer viewport, so high-DPI screens restore correctly
         viewport = GL.glGetIntegerv(GL.GL_VIEWPORT)
-        GL.glViewport(10, 10, 80, 80)
+        ratio = self.devicePixelRatioF()
+        GL.glViewport(*(round(value * ratio) for value in _AXIS_INDICATOR_RECT))
         GL.glMatrixMode(GL.GL_PROJECTION)
         GL.glPushMatrix()
         GL.glLoadIdentity()
@@ -484,7 +491,7 @@ class SceneViewport(OffscreenOpenGLWidget):
 
         GL.glDisable(GL.GL_LIGHTING)
         GL.glDisable(GL.GL_DEPTH_TEST)
-        GL.glLineWidth(2.0)
+        GL.glLineWidth(2.0 * ratio)
         GL.glBegin(GL.GL_LINES)
         for color, end in (
             ((1.0, 0.2, 0.2), (1.5, 0.0, 0.0)),
@@ -531,6 +538,7 @@ class SceneViewport(OffscreenOpenGLWidget):
         if self.camera.mode is CameraMode.ORBIT:
             if movement_key in WASD_MOVEMENT_KEYS:
                 self.camera.fly()
+                self.flight_started.emit()
             elif movement_key in VERTICAL_MOVEMENT_KEYS:
                 return
         if movement_key is not None:
@@ -653,8 +661,8 @@ class SceneViewport(OffscreenOpenGLWidget):
             if skip_reason is not None:
                 return skip_reason
             pixel = GL.glReadPixels(
-                max(0, self.width() // 2),
-                max(0, self.height() // 2),
+                self._gl_render_size[0] // 2,
+                self._gl_render_size[1] // 2,
                 1,
                 1,
                 GL.GL_RGBA,

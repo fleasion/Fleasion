@@ -119,8 +119,8 @@ def test_defaults_validation_and_persistence(config: app_config_module.AppConfig
     )
     config = config_with(appearance_style=['bad'], color_mode=42, accent_color={'bad': True})
     assert (config.settings.appearance_style, config.settings.color_mode, config.settings.accent_color) == (
-        'Fusion',
-        'System',
+        'Glass',
+        DEFAULT_COLOR_MODE,
         'Theme',
     )
 
