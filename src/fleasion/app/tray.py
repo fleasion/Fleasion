@@ -66,11 +66,13 @@ from fleasion.utils import (
     CONFIG_DIR,
     LOGS_DIR,
     get_icon_path,
+    is_roblox_running,
     log_buffer,
     open_folder,
     run_in_thread,
 )
 from fleasion.utils.linux.client_registry import LINUX_CLIENTS_BY_KEY
+from fleasion.utils.playtime import PLAYTIME
 
 if TYPE_CHECKING:
     from fleasion.app.macos_menu_bridge import MacOSMenuBridge
@@ -288,6 +290,10 @@ class SystemTray:
         self.mod_manager = mod_manager
         self.roblox_monitor = roblox_monitor
         proxy_master.joined_games.save = SubplaceJoinerTab.save_recent_place_id
+        proxy_master.joined_games.track = PLAYTIME.start
+        self._playtime_timer = QTimer()
+        self._playtime_timer.timeout.connect(lambda: PLAYTIME.tick(running=is_roblox_running()))
+        self._playtime_timer.start(5_000)
 
         self.custom_fflag_hotkeys: CustomFFlagHotkeyController | None = None
         hotkey_controller: CustomFFlagHotkeyController | None = None

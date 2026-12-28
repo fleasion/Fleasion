@@ -16,6 +16,7 @@ from fleasion.gui import subplace_joiner_tab as module
 from fleasion.gui.subplace_joiner_tab import SubplaceJoinerTab
 from fleasion.proxy.addons import JoinedGames
 from fleasion.proxy.flow import FlowResponse, ProxyFlow
+from fleasion.utils import playtime
 
 if TYPE_CHECKING:
     import threading
@@ -59,6 +60,9 @@ class _Tab(SubplaceJoinerTab):
 
     def list_places(self, *place_ids: int) -> None:
         self._card_by_place_id = dict.fromkeys(place_ids, cast('SubplaceGameCard', None))
+
+    def add_cards(self, root: int, *place_ids: int) -> None:
+        self._add_new_cards([(f'Place {i}', None, None, i, root) for i in place_ids])
 
     def listed_places(self) -> list[int]:
         return list(self._card_by_place_id)
@@ -283,3 +287,28 @@ def test_unreadable_settings_are_not_overwritten(games: JoinedGames, tmp_path: P
     games.save = SubplaceJoinerTab.save_recent_place_id
     _join(games, {'placeId': PLACE})
     assert settings.read_text() == '{broken'
+
+
+def test_every_join_let_in_is_tracked(games: JoinedGames) -> None:
+    tracked: list[tuple[str, str]] = []
+    games.track = lambda place, universe: tracked.append((place, universe))
+    _join(games, {'placeId': PLACE}, status=0, joinScript={'UniverseId': 1})
+    assert tracked == []
+    _join(games, {'placeId': PLACE}, joinScript={'UniverseId': 1})
+    # A teleport inside the game is tracked too, though it is not listed
+    _join(games, {'placeId': 111, 'isTeleport': True}, joinScript={'UniverseId': 1})
+    assert tracked == [(str(PLACE), '1'), ('111', '1')]
+
+
+def test_subplace_joined_from_its_card_shares_its_games_row(
+    tab: _Tab, games: JoinedGames, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(playtime, 'CONFIG_DIR', tmp_path)
+    tracker = playtime.Playtime()
+    monkeypatch.setattr(module, 'PLAYTIME', tracker)
+    games.track = tracker.start
+    tab.add_cards(PLACE, OTHER, PLACE)
+    tab.arm(OTHER)
+    _join(games, {'placeId': OTHER}, joinScript={'UniverseId': 1})
+    rows = tracker.games([str(PLACE)])
+    assert [row['places'] for row in rows] == [[str(PLACE), str(OTHER)]]

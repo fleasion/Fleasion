@@ -69,6 +69,7 @@ class JoinedGames:
         self.unlisted = ''
         self.listener: Callable[[JoinedPlace], bool] | None = None
         self.save: Callable[[str], None] | None = None
+        self.track: Callable[[str, str], None] | None = None
 
         # Places being teleported to, noted before another feature marks a join as a teleport
         self._teleports: set[str] = set()
@@ -96,8 +97,11 @@ class JoinedGames:
         joined = JoinedPlace(place_id, teleported=place_id in self._teleports)
         self._teleports.discard(place_id)
 
-        # A teleport inside a game already joined, such as from its lobby to a match
         universe_id = str(_join_script(data).get('UniverseId') or '')
+        if self.track is not None:
+            self.track(place_id, universe_id)
+
+        # A teleport inside a game already joined, such as from its lobby to a match
         if joined.teleported and universe_id in self._universes:
             return
         if universe_id:
