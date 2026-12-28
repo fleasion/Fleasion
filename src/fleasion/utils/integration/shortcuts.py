@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, cast
 
 from fleasion.metadata import APP_METADATA
+from fleasion.utils.formats.json_types import as_object_dict
 from fleasion.utils.logging import log_buffer
 from fleasion.utils.paths import USER_HOME, get_icon_path
 from fleasion.version import macos_bundle_version
@@ -36,6 +37,7 @@ WINDOWS_START_MENU_SHORTCUT_PATH = (
 )
 MACOS_APPLICATION_PATH = USER_HOME / 'Applications' / f'{APP_METADATA.name}.app'
 _MACOS_MARKER_NAME = '.fleasion-managed-launcher'
+_MACOS_LAUNCHER_ID = 'com.fleasion.launcher'
 _DESCRIPTION = 'Roblox asset interceptor and replacer'
 
 if TYPE_CHECKING:
@@ -197,15 +199,28 @@ def _register_macos_application(app_path: Path) -> None:
             check=False,
             shell=False,
         )
-    except OSError as exc:
+    except (OSError, subprocess.SubprocessError) as exc:
         _log(f'Failed to register macOS launcher app with Launch Services: {exc}')
+
+
+def _is_managed_macos_app(contents: Path) -> bool:
+    """Whether Fleasion generated this app, rather than the user installing it."""
+    if (contents / _MACOS_MARKER_NAME).exists():
+        return True
+
+    # An interrupted sync can leave the generated app without its marker
+    try:
+        info: object = plistlib.loads((contents / 'Info.plist').read_bytes())
+    except OSError, ValueError, plistlib.InvalidFileException:
+        return False
+    properties = as_object_dict(info)
+    return properties is not None and properties.get('CFBundleIdentifier') == _MACOS_LAUNCHER_ID
 
 
 def _remove_macos_app() -> bool:
     if not MACOS_APPLICATION_PATH.exists():
         return True
-    marker = MACOS_APPLICATION_PATH / 'Contents' / _MACOS_MARKER_NAME
-    if not marker.exists():
+    if not _is_managed_macos_app(MACOS_APPLICATION_PATH / 'Contents'):
         _log(f'Refusing to remove unmarked macOS app: {MACOS_APPLICATION_PATH}')
         return True
     try:
@@ -225,6 +240,9 @@ def _write_macos_app_bundle(
     macos_dir.mkdir(parents=True, exist_ok=True)
     resources.mkdir(parents=True, exist_ok=True)
 
+    # Written first, so a sync that fails later still knows the app is ours
+    marker.write_text('Managed by Fleasion desktop integration.\n', encoding='utf-8')
+
     executable = macos_dir / APP_METADATA.name
     executable.write_text(_macos_launcher_script(command, working_dir, env), encoding='utf-8')
     executable.chmod(0o755)
@@ -240,7 +258,7 @@ def _write_macos_app_bundle(
         'CFBundleDevelopmentRegion': 'en',
         'CFBundleDisplayName': APP_METADATA.name,
         'CFBundleExecutable': APP_METADATA.name,
-        'CFBundleIdentifier': 'com.fleasion.launcher',
+        'CFBundleIdentifier': _MACOS_LAUNCHER_ID,
         'CFBundleInfoDictionaryVersion': '6.0',
         'CFBundleName': APP_METADATA.name,
         'CFBundlePackageType': 'APPL',
@@ -255,7 +273,6 @@ def _write_macos_app_bundle(
     with (contents / 'Info.plist').open('wb') as plist_file:
         plistlib.dump(info, plist_file)
     _register_macos_application(MACOS_APPLICATION_PATH)
-    marker.write_text('Managed by Fleasion desktop integration.\n', encoding='utf-8')
 
 
 def _create_macos_app() -> bool:
@@ -264,9 +281,8 @@ def _create_macos_app() -> bool:
     # roblox:// here would launch a second Fleasion instance from the browser.
     command, working_dir, env = _launch_command()
     contents = MACOS_APPLICATION_PATH / 'Contents'
-    marker = contents / _MACOS_MARKER_NAME
 
-    if MACOS_APPLICATION_PATH.exists() and not marker.exists():
+    if MACOS_APPLICATION_PATH.exists() and not _is_managed_macos_app(contents):
         if getattr(sys, 'frozen', False):
             try:
                 if Path(sys.executable).resolve().is_relative_to(MACOS_APPLICATION_PATH.resolve()):

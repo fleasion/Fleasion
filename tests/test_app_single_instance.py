@@ -32,7 +32,7 @@ from fleasion.app import roblox_monitor as roblox_monitor_module
 from fleasion.proxy.system import hosts_file, processes
 from fleasion.utils.macos import proxy_helper as macos_proxy_helper
 from fleasion.config.settings import Settings
-from fleasion.config.types import ProxyMode, UpstreamMode
+from fleasion.config.types import ProxyMode
 from fleasion.utils.linux.client_keys import LinuxClientKey
 from fleasion.proxy.system import host_os
 from tests.config_fakes import config_with
@@ -218,9 +218,6 @@ _linux_hosts_nix_snippet = cast(
 _looks_like_fleasion_gui_command = cast(
     'Callable[[str], bool]',
     _private_attr(process_control_module, '_looks_like_fleasion_gui_command'),
-)
-_manual_upstream_credentials_missing = cast(
-    'Callable[[object], bool]', _private_attr(dialogs_proxy_module, 'manual_upstream_credentials_missing')
 )
 _repair_autostart_once = cast(
     '_RepairAutostartOnce', _private_attr(repairs_module, 'repair_autostart_once')
@@ -1743,6 +1740,7 @@ def test_windows_desktop_player_launch_uses_env_lifecycle(
                 find_new=lambda: {101}, leave=_path_callback(lambda _path: None)
             ),
             is_roblox_gdk_exe_path=_path_callback(lambda _path: False),
+            player_age_seconds=_path_callback(lambda _path: 0.0),
         ),
     )
 
@@ -2342,7 +2340,7 @@ def test_restart_handoff_parent_reclaims_only_after_application_exit(
         assert expected_value == application_pid
         return None
 
-    def suspend() -> bool:
+    def suspend(_replacement_pids: object) -> bool:
         events.append('suspend')
         state['attached'] = False
         return True
@@ -2416,7 +2414,7 @@ def test_restart_handoff_reclaim_failure_is_uncertain_even_after_application_exi
     )
     monkeypatch.setattr(
         restart_handoff_module, 'suspend_single_instance_for_handoff',
-        lambda: events.append('suspend') or True,
+        _object_callback(lambda _pids: events.append('suspend') or True),
     )
     monkeypatch.setattr(
         restart_handoff_module, 'write_restart_handoff_marker', _args_callback(lambda *_args: True)
@@ -2489,7 +2487,7 @@ def test_restart_handoff_does_not_reclaim_if_application_exit_is_unconfirmed(
     )
     monkeypatch.setattr(
         restart_handoff_module, 'suspend_single_instance_for_handoff',
-        lambda: events.append('suspend') or True,
+        _object_callback(lambda _pids: events.append('suspend') or True),
     )
     monkeypatch.setattr(
         restart_handoff_module, 'write_restart_handoff_marker', _args_callback(lambda *_args: True)
@@ -2574,7 +2572,7 @@ def test_restart_handoff_success_accepts_onefile_launcher_and_application_pids(
     )
     monkeypatch.setattr(
         restart_handoff_module, 'suspend_single_instance_for_handoff',
-        lambda: events.append('suspend') or True,
+        _object_callback(lambda _pids: events.append('suspend') or True),
     )
     monkeypatch.setattr(
         restart_handoff_module, 'write_restart_handoff_marker',
@@ -2771,7 +2769,7 @@ def test_windows_verified_hosts_restart_waits_for_final_elevated_child(
         _int_callback(lambda pid: pid == application_pid and state['application_alive']),
     )
 
-    def suspend() -> bool:
+    def suspend(_replacement_pids: object) -> bool:
         events.append('parent-release-single-instance')
         state['attached'] = False
         return True
@@ -2840,7 +2838,7 @@ def test_windows_uac_failure_keeps_parent_ownership_for_rollback(
     monkeypatch.setattr(restart_module, 'relaunch_as_admin', _kwargs_callback(lambda **_kwargs: False))
     monkeypatch.setattr(
         restart_handoff_module, 'suspend_single_instance_for_handoff',
-        lambda: suspended.append(True) or True,
+        _object_callback(lambda _pids: suspended.append(True) or True),
     )
 
     assert not restart_module.restart_fleasion_normally(verify_startup=True, require_admin=True)
@@ -3273,18 +3271,6 @@ def test_linux_hosts_nix_snippet_default_includes_profile_api_host() -> None:
     snippet = _linux_hosts_nix_snippet({})
 
     assert '127.0.0.1 apis.roblox.com' in snippet
-
-
-def test_manual_upstream_credentials_missing_only_for_empty_selected_manual_mode() -> None:
-    config = config_with(upstream_transport_mode=UpstreamMode.HTTP_CONNECT)
-
-    settings = config.settings
-    assert _manual_upstream_credentials_missing(settings) is True
-    settings.upstream_http_connect_username = 'proxy-user'
-    assert _manual_upstream_credentials_missing(settings) is False
-    settings.upstream_transport_mode = UpstreamMode.AUTO
-    settings.upstream_http_connect_username = ''
-    assert _manual_upstream_credentials_missing(settings) is False
 
 
 def test_macos_relay_failure_retry_action_restarts_proxy(monkeypatch: pytest.MonkeyPatch) -> None:

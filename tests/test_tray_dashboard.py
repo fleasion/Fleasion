@@ -1,4 +1,5 @@
 import os
+import threading
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
@@ -16,6 +17,8 @@ from fleasion.app.dialogs import proxy as dialogs_proxy_module
 from fleasion.app import qt_runtime as qt_runtime_module
 from fleasion.app import tray as tray_module
 from fleasion.app.tray import SystemTray
+from fleasion.localization import tr
+from fleasion.metadata import APP_METADATA
 from fleasion.utils.macos import desktop as platform_macos
 from tests.config_fakes import config_with
 
@@ -123,6 +126,9 @@ class _DashboardStub:
 
     def isVisible(self) -> bool:
         return self.visible
+
+    def isMinimized(self) -> bool:
+        return False
 
     def hide(self) -> None:
         self.visible = False
@@ -276,6 +282,36 @@ def test_dashboard_close_uses_styled_notification_on_xfce(monkeypatch: pytest.Mo
     assert [call[0] for call in calls] == ['xfce']
 
 
+def test_lost_macos_helper_is_shown_as_a_notification(monkeypatch: pytest.MonkeyPatch) -> None:
+    system_tray = SystemTray.__new__(SystemTray)
+    shown: list[tuple[str, str]] = []
+
+    def queue(title: str, message: str) -> None:
+        shown.append((title, message))
+
+    system_tray.__dict__['_macos_menu_bridge'] = SimpleNamespace(queue_notification=queue)
+    monkeypatch.setattr(tray_module.sys, 'platform', 'darwin')
+
+    system_tray.notify_helper_lost()
+    system_tray.notify_helper_lost()
+
+    assert shown == [(APP_METADATA.name, tr('tray.macos_helper_lost'))] * 2
+
+
+def test_lost_macos_helper_reaches_the_main_thread() -> None:
+    app = QApplication.instance() or QApplication([])
+    invoker = dialogs_proxy_module.ProxyErrorInvoker()
+    threads: list[threading.Thread] = []
+    invoker.helper_lost.connect(lambda: threads.append(threading.current_thread()))
+
+    worker = threading.Thread(target=invoker.helper_lost.emit)
+    worker.start()
+    worker.join()
+    app.processEvents()
+
+    assert threads == [threading.main_thread()]
+
+
 def test_dashboard_toggle_shows_hidden_window() -> None:
     system_tray = SystemTray.__new__(SystemTray)
     dashboard = _DashboardStub(visible=False)
@@ -286,6 +322,32 @@ def test_dashboard_toggle_shows_hidden_window() -> None:
     _toggle_dashboard(system_tray)
 
     assert show_calls == [True]
+
+
+@pytest.mark.parametrize('maximized', [True, False])
+@pytest.mark.parametrize('opened_by', ['toggle', 'menu'])
+def test_opening_a_minimised_dashboard_restores_it(maximized: bool, opened_by: str) -> None:
+    app = QApplication.instance() or QApplication([])
+    dashboard = QWidget()
+    if maximized:
+        dashboard.showMaximized()
+    else:
+        dashboard.show()
+    dashboard.setWindowState(dashboard.windowState() | Qt.WindowState.WindowMinimized)
+    app.processEvents()
+    system_tray = SystemTray.__new__(SystemTray)
+    system_tray.__dict__['dashboard_window'] = dashboard
+
+    if opened_by == 'toggle':
+        _toggle_dashboard(system_tray)
+    else:
+        _show_replacer_config(system_tray)
+    app.processEvents()
+
+    assert dashboard.isVisible()
+    assert not dashboard.isMinimized()
+    assert dashboard.isMaximized() is maximized
+    dashboard.close()
 
 
 def test_show_logs_raises_and_activates_new_window(monkeypatch: pytest.MonkeyPatch) -> None:

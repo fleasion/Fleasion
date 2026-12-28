@@ -19,6 +19,7 @@ from fleasion.app.process_control import (
 )
 from fleasion.app.single_instance import (
     SINGLE_INSTANCE_KEY,
+    claim_single_instance,
     single_instance_state,
     start_single_instance_control_server,
 )
@@ -28,7 +29,7 @@ from fleasion.utils import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Collection
     from pathlib import Path
 
 
@@ -246,8 +247,11 @@ def join_restart_handoff(token: str, parent_pid: int) -> bool:
     return wait_for_restart_release(token, parent_pid)
 
 
-def suspend_single_instance_for_handoff() -> bool:
+def suspend_single_instance_for_handoff(replacement_pids: Collection[int]) -> bool:
     """Temporarily transfer the single-instance slot while keeping the proxy alive."""
+    # A copy started beside another one never got the lock, which may be free by now
+    if single_instance_state.shared_memory is None:
+        claim_single_instance(replacement_pids)
     shared_memory = single_instance_state.shared_memory
     if shared_memory is None or not shared_memory.isAttached():
         log_buffer.log(
@@ -363,11 +367,11 @@ def run_restart_handoff_parent(
 ) -> bool:
     """Parent-side prepared -> release -> ready restart state machine.
 
-    ``launcher_pid`` is diagnostic only. PyInstaller one-file creates a
-    bootloader parent plus a Python application child, so protocol identity is
-    the random token and ``prepared`` supplies the actual application PID.
+    ``launcher_pid`` never identifies the replacement. PyInstaller one-file
+    creates a bootloader parent plus a Python application child, so protocol
+    identity is the random token and ``prepared`` supplies the actual
+    application PID.
     """
-    del launcher_pid
     parent_pid = os.getpid()
     ownership_released = False
     handoff_succeeded = False
@@ -382,7 +386,8 @@ def run_restart_handoff_parent(
             return False
         application_pid = prepared_pid
 
-        if not suspend_single_instance_for_handoff():
+        # A one-file build has a second process around the application itself
+        if not suspend_single_instance_for_handoff({launcher_pid, application_pid}):
             return False
         ownership_released = True
 
@@ -402,6 +407,7 @@ def run_restart_handoff_parent(
             return False
 
         handoff_succeeded = True
+        single_instance_state.handed_over = True
         return True
     finally:
         if not handoff_succeeded:

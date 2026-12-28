@@ -11,7 +11,7 @@ import subprocess
 import sys
 from typing import TYPE_CHECKING, cast
 
-from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QObject, QTimer
+from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QObject, Qt, QTimer
 from PySide6.QtGui import QAction, QIcon, QPixmap
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
@@ -295,7 +295,13 @@ def run_macos_menu_agent() -> None:
     def render(nodes: object, target: QMenu) -> None:
         if not isinstance(nodes, list):
             return
+        # Clearing removes the entries but keeps the submenus behind them
         target.clear()
+        for submenu in target.findChildren(
+            QMenu, options=Qt.FindChildOption.FindDirectChildrenOnly
+        ):
+            submenu.deleteLater()
+
         for node in nodes:
             if not isinstance(node, dict):
                 continue

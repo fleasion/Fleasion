@@ -21,7 +21,7 @@ import winreg  # pyright: ignore[reportMissingModuleSource]
 from collections.abc import Callable, Iterator
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol, TypedDict, cast
+from typing import TYPE_CHECKING, Final, Protocol, TypedDict, cast
 from urllib.parse import parse_qs, unquote, urlparse
 
 from defusedxml import ElementTree as DefusedElementTree
@@ -2404,6 +2404,10 @@ def _close_handle(handle: object) -> None:
         _windll().kernel32.CloseHandle(raw)
 
 
+_PRIVATE_LAUNCH_KEYS: Final = frozenset({'linkCode', 'accessCode'})
+"""Launch values that let anyone who reads them join a private server."""
+
+
 def _is_roblox_launch_uri(target_str: str) -> bool:
     """Return True when target looks like a Roblox protocol URI."""
     lowered = target_str.lower()
@@ -2639,15 +2643,20 @@ def _extract_launch_metadata(target_str: str) -> dict[str, str]:
 
 
 def _format_launch_metadata(metadata: dict[str, str]) -> str:
-    """Format launch metadata for concise logs."""
+    """Format launch metadata for concise logs, without private server codes."""
     if not metadata:
         return 'no identifiers parsed'
     ordered = ('placeId', 'gameId', 'linkCode', 'accessCode')
-    parts = [f'{key}={metadata[key]}' for key in ordered if key in metadata]
-    for key, value in metadata.items():
-        if key not in ordered:
-            parts.append(f'{key}={value}')
-    return ', '.join(parts)
+    return ', '.join(
+        f'{key}={"present" if key in _PRIVATE_LAUNCH_KEYS else metadata[key]}'
+        for key in ordered
+        if key in metadata
+    )
+
+
+def _launch_error_for_log(exc: OSError) -> str:
+    """Describe a launch error without its file name, which is the whole launch link."""
+    return f'{type(exc).__name__}: {exc.strerror or "unknown error"}'
 
 
 def _launch_roblox_uri_direct(target_str: str) -> bool:
@@ -2874,7 +2883,9 @@ def _launch_roblox_uri_as_standard_user(target_str: str) -> bool:
     try:
         _startfile(target_str)
     except OSError as exc:
-        log_buffer.log('Launcher', f'Protocol launch via os.startfile failed: {exc}')
+        log_buffer.log(
+            'Launcher', f'Protocol launch via os.startfile failed: {_launch_error_for_log(exc)}'
+        )
     else:
         log_buffer.log(
             'Launcher',

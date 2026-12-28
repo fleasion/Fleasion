@@ -82,6 +82,8 @@ else:
     _platform_windows = None
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from fleasion.config.app_config import AppConfig
     from fleasion.modifications import ModificationManager
     from fleasion.proxy.master import ProxyMaster
@@ -121,6 +123,7 @@ class RobloxExitMonitor(QObject):
         adopted_running = bool(env_lifecycle and env_lifecycle.owns_player)
         self.was_running = False
         self._player_was_running = False
+        self._checked_players_before = False
 
         if adopted_running:
             self.mark_player_running_at_startup()
@@ -341,10 +344,30 @@ class RobloxExitMonitor(QObject):
         """Run after the watcher has already SIGKILLed the original Player."""
         if self.env_lifecycle is None:
             return
-        self._suppress_next_player_exit_cache_delete = True
+        lifecycle = self.env_lifecycle
         with self._macos_plain_launch_lock:
             self._macos_plain_launches.pop(int(launch.pid), None)
-        self.env_lifecycle.handle_intercepted_player_launch(Path(launch.executable_path), target)
+        self._relaunch_keeping_cache(
+            lambda: lifecycle.handle_intercepted_player_launch(Path(launch.executable_path), target)
+        )
+
+    def _relaunch_keeping_cache(self, relaunch: Callable[[], bool]) -> None:
+        """Replace the running Player without its exit clearing the cache."""
+        self._suppress_next_player_exit_cache_delete = True
+        try:
+            relaunch()
+        finally:
+            # The checks can miss a short gap, and what they missed must not
+            # excuse the next real exit
+            with self._status_lock:
+                self._suppress_next_player_exit_cache_delete = False
+
+    def _relaunch_through_stud(self, lifecycle: EnvProxyLifecycleController) -> None:
+        """Restart Stud's Player through its own launcher in the background."""
+        exe_path = get_roblox_player_exe_path()
+        run_in_thread(self._relaunch_keeping_cache)(
+            lambda: lifecycle.handle_player_launch(exe_path)
+        )
 
     def _schedule_macos_plain_launch_fallback(self, exe_path: Path) -> None:
         """Keep ordinary Dock/Finder launches on the existing Env Proxy path."""
@@ -383,8 +406,8 @@ class RobloxExitMonitor(QObject):
                 return
             if not self._macos_uri_interception_armed():
                 return
-            self._suppress_next_player_exit_cache_delete = True
-            self.env_lifecycle.handle_player_launch(pending_exe)
+            lifecycle = self.env_lifecycle
+            self._relaunch_keeping_cache(lambda: lifecycle.handle_player_launch(pending_exe))
 
         threading.Thread(
             target=_fallback,
@@ -423,10 +446,7 @@ class RobloxExitMonitor(QObject):
                         ):
                             if time.monotonic() >= self._stud_relaunch_suppress_until:
                                 self._stud_relaunch_suppress_until = time.monotonic() + 20.0
-                                self._suppress_next_player_exit_cache_delete = True
-                                run_in_thread(self.env_lifecycle.handle_player_launch)(
-                                    get_roblox_player_exe_path()
-                                )
+                                self._relaunch_through_stud(self.env_lifecycle)
                             else:
                                 log_buffer.log(
                                     'Launcher',
@@ -539,23 +559,51 @@ class RobloxExitMonitor(QObject):
         if not new_pids or self.env_lifecycle.operation_in_progress:
             return
 
-        # Starting Fleasion, or finishing another launch, must not restart a
-        # Player that has had time to join a game
-        settings = self.app_config.settings
-        proxied = settings.proxy_mode is ProxyMode.ENV and settings.proxy_features_enabled
-        too_late = {
-            pid
-            for pid in new_pids
-            if not proxied
-            or _platform_windows.player_age_seconds(pid) > _ADDITIONAL_PLAYER_RELAUNCH_SECONDS
-        }
-        players.leave(too_late)
+        if not self._env_proxy_enabled():
+            players.leave(new_pids)
+            return
+
+        # Finishing another launch must not restart a Player that waited for it
+        too_late = self._leave_players_in_a_game(new_pids)
         if too_late == new_pids:
             return
         log_buffer.log('Launcher', 'Another Roblox Player started; routing it through Env Proxy')
         run_in_thread(self._proxy_new_windows_players)(
             get_roblox_player_exe_path(), new_pids - too_late
         )
+
+    def _env_proxy_enabled(self) -> bool:
+        settings = self.app_config.settings
+        return settings.proxy_mode is ProxyMode.ENV and settings.proxy_features_enabled
+
+    def _leave_players_in_a_game(self, new_pids: set[int]) -> set[int]:
+        """Leave alone, and return, the Players that have had time to join a game."""
+        if _platform_windows is None:
+            return set()
+        too_late = {
+            pid
+            for pid in new_pids
+            if _platform_windows.player_age_seconds(pid) > _ADDITIONAL_PLAYER_RELAUNCH_SECONDS
+        }
+        _platform_windows.env_proxy_players.leave(too_late)
+        return too_late
+
+    def _leave_players_open_before_fleasion(self) -> None:
+        """Keep the first check from taking a Player that is in a game for a new launch."""
+        if (
+            sys.platform != 'win32'
+            or _platform_windows is None
+            or self.env_lifecycle is None
+            or not self._env_proxy_enabled()
+        ):
+            return
+        new_pids = _platform_windows.env_proxy_players.find_new()
+        if self._leave_players_in_a_game(new_pids):
+            log_buffer.log(
+                'Launcher',
+                'Roblox was already open when Fleasion started; it does not go through '
+                'Fleasion until it is reopened',
+            )
 
     def _proxy_new_windows_players(
         self, exe_path: Path | None, candidates: set[int] | None = None
@@ -825,10 +873,9 @@ class RobloxExitMonitor(QObject):
         ):
             if time.monotonic() >= self._stud_relaunch_suppress_until:
                 self._stud_relaunch_suppress_until = time.monotonic() + 20.0
-                self._suppress_next_player_exit_cache_delete = True
                 self._player_was_running = True
                 self.was_running = True
-                run_in_thread(lifecycle.handle_player_launch)(get_roblox_player_exe_path())
+                self._relaunch_through_stud(lifecycle)
             return False
 
         # A preexisting process cannot inherit a newly armed Flatpak override
@@ -885,8 +932,13 @@ class RobloxExitMonitor(QObject):
                 if not intentional_player_exit:
                     self.env_lifecycle.note_unexpected_player_exit()
 
+        first_check = not self._checked_players_before
+        self._checked_players_before = True
+
         # Roblox Player: launch detection - check CA cert on new launch
         if not self._player_was_running and is_running:
+            if first_check:
+                self._leave_players_open_before_fleasion()
             self._handle_player_launch_detected()
         elif is_running:
             self._handle_additional_windows_player()
@@ -1025,15 +1077,10 @@ class RobloxExitMonitor(QObject):
 
     def _delete_cache_background(self) -> None:
         """Delete cache only after a stable exit, without closing a replacement Player."""
-        if sys.platform.startswith('linux'):
-            # A short Sober launcher-to-engine handoff is not a real logout
-            # The automatic path must never terminate a newly launched client
+        # Sober's launcher hands over to its engine, which looks like an exit for a moment
+        if sys.platform != 'win32':
             time.sleep(1.5)
-            messages = delete_cache(terminate_running=False)
-        elif sys.platform == 'win32':
-            # A new Player may have started since the monitor sampled the exit
-            messages = delete_cache(terminate_running=False)
-        else:
-            messages = delete_cache()
-        for msg in messages:
+
+        # A Player opened since the exit was noticed has to keep running with its cache
+        for msg in delete_cache(terminate_running=False):
             log_buffer.log('Cache', msg)

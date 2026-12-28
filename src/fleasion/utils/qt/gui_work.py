@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from inspect import GEN_RUNNING, getgeneratorstate
 from time import perf_counter
 from typing import TYPE_CHECKING
 
@@ -38,7 +39,9 @@ class GuiWork(QObject):
     def cancel(self) -> None:
         self._timer.stop()
         steps, self._steps = self._steps, None
-        if steps is not None:
+
+        # A step can cancel its own work, but a generator can't close while it runs
+        if steps is not None and getgeneratorstate(steps) != GEN_RUNNING:
             steps.close()
 
     def _advance(self) -> None:
@@ -47,13 +50,19 @@ class GuiWork(QObject):
             return
         deadline = perf_counter() + 0.004
         try:
-            while perf_counter() < deadline:
+            while self._steps is steps and perf_counter() < deadline:
                 next(steps)
         except StopIteration:
-            self._steps = None
-            self.finished.emit()
+            # The last step may have started new work
+            if self._steps is steps:
+                self._steps = None
+                self.finished.emit()
         except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception]
-            self.cancel()
+            if self._steps is steps:
+                self.cancel()
             log_buffer.log('GUI', f'Stepwise GUI work failed: {exc}')
         else:
-            self._timer.start(1)
+            if self._steps is steps:
+                self._timer.start(1)
+            else:
+                steps.close()

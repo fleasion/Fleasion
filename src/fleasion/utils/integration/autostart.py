@@ -14,6 +14,7 @@ import html
 import json
 import os
 import plistlib
+import re
 import shutil
 import subprocess
 import sys
@@ -25,6 +26,7 @@ from typing import TYPE_CHECKING, NotRequired, Protocol, TypedDict, cast
 
 from fleasion.config.types import ProxyMode
 from fleasion.localization import tr
+from fleasion.proxy.system import host_os
 from fleasion.utils.formats.json_types import as_object_dict
 from fleasion.utils.logging import log_buffer
 from fleasion.utils.paths import USER_HOME
@@ -202,7 +204,7 @@ _legacy_task_cleanup_started = False
 
 
 # Bump this whenever an autostart format changes to force reconciliation on next launch.
-_TASK_FORMAT_VERSION = 9
+_TASK_FORMAT_VERSION = 10
 
 
 def _windows_run_command(launch_info: LaunchInfo) -> str:
@@ -338,9 +340,17 @@ def _desktop_exec_quote(value: str) -> str:
     """Quote a single Exec token for a .desktop entry."""
     if not value:
         return '""'
-    if all(ch.isalnum() or ch in '._-/:=@' for ch in value):
+    # A lone percent sign starts a field code
+    value = value.replace('%', '%%')
+    if all(ch.isalnum() or ch in '._-/:=@%' for ch in value):
         return value
-    return '"' + value.replace('\\', '\\\\').replace('"', '\\"') + '"'
+    quoted = re.sub(r'(["`$\\])', r'\\\1', value)
+    return _desktop_string(f'"{quoted}"')
+
+
+def _desktop_string(value: str) -> str:
+    """Escape a value for a .desktop entry, which reads backslashes before anything else."""
+    return value.replace('\\', '\\\\')
 
 
 def _desktop_exec_join(parts: list[str]) -> str:
@@ -424,8 +434,8 @@ def _task_exists() -> bool:
 
 def _delete_task() -> bool:
     if sys.platform == 'darwin':
-        with contextlib.suppress(OSError, subprocess.SubprocessError):
-            _run_command(['launchctl', 'unload', str(LAUNCH_AGENT_PATH)], timeout=10)
+        # Unloading the agent would close Fleasion if it was started at login.
+        # Without the file, macOS has nothing to start at the next login
         with contextlib.suppress(OSError):
             LAUNCH_AGENT_PATH.unlink(missing_ok=True)
         return not LAUNCH_AGENT_PATH.exists()
@@ -674,7 +684,7 @@ def _linux_autostart_content(launch_info: LaunchInfo) -> str:
         'Type=Application\n'
         'Name=Fleasion\n'
         f'Exec={command}\n'
-        f'Path={working_dir}\n'
+        f'Path={_desktop_string(working_dir)}\n'
         'Terminal=false\n'
         'X-GNOME-Autostart-enabled=true\n'
     )
@@ -737,9 +747,10 @@ def _windows_task_xml(launch_info: LaunchInfo, windows_user_id: str) -> str:
 def _create_windows_task_for_user(launch_info: LaunchInfo, windows_user_id: str) -> bool:
     """Create an interactive scheduled task for an explicitly selected user."""
     xml = _windows_task_xml(launch_info, windows_user_id)
+    folder = host_os.SYSTEM_TEMP_DIR if host_os.is_admin() else None
     try:
         with tempfile.NamedTemporaryFile(
-            mode='w', suffix='.xml', encoding='utf-16', delete=False
+            mode='w', suffix='.xml', encoding='utf-16', dir=folder, delete=False
         ) as stream:
             stream.write(xml)
             tmp_path = Path(stream.name)

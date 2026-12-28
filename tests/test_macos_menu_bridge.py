@@ -14,9 +14,11 @@ from typing import cast
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
-from PySide6.QtCore import QTimer
+import pytest
+from PySide6.QtCore import QEvent, QTimer
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
+from fleasion.app import macos_menu_bridge
 from fleasion.app.macos_menu_bridge import MacOSMenuBridge
 from fleasion.app.tray import SystemTray
 
@@ -164,3 +166,53 @@ def test_macos_menu_agent_does_not_count_as_gui_process() -> None:
     command = '/Applications/Fleasion.app/Contents/MacOS/Fleasion-v2.4.2 --macos-menu-agent'
     assert not _looks_like_fleasion_gui_command(command)
     assert _looks_like_fleasion_gui_command(command.replace(' --macos-menu-agent', ''))
+
+
+def test_refreshing_the_menu_frees_the_old_submenus(monkeypatch: pytest.MonkeyPatch) -> None:
+    app = QApplication.instance() or QApplication([])
+    snapshot: dict[str, object] = {
+        'menu': [
+            {'kind': 'action', 'id': 'exit', 'text': 'Exit'},
+            {
+                'kind': 'menu',
+                'text': 'Configs',
+                'children': [{'kind': 'menu', 'text': 'More', 'children': []}],
+            },
+        ]
+    }
+    menus: list[QMenu] = []
+    submenu_counts: list[int] = []
+
+    def answer(*_args: object) -> dict[str, object]:
+        return snapshot
+
+    class _Tray(QSystemTrayIcon):
+        def setContextMenu(self, menu: QMenu) -> None:
+            menus.append(menu)
+            super().setContextMenu(menu)
+
+    class _App:
+        def __init__(self, _args: list[str]) -> None:
+            pass
+
+        def setQuitOnLastWindowClosed(self, _quit: bool) -> None:
+            pass
+
+        def exec(self) -> None:
+            for _ in range(3):
+                menus[0].aboutToShow.emit()
+                app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+                submenu_counts.append(len(menus[0].findChildren(QMenu)))
+
+    monkeypatch.setattr(macos_menu_bridge, 'QApplication', _App)
+    monkeypatch.setattr(macos_menu_bridge, 'QSystemTrayIcon', _Tray)
+    monkeypatch.setattr(macos_menu_bridge, '_request', answer)
+    monkeypatch.setattr(macos_menu_bridge.sys, 'platform', 'darwin')
+    monkeypatch.setenv(macos_menu_bridge._NAME_ENV, 'test')
+    monkeypatch.setenv(macos_menu_bridge._TOKEN_ENV, 'test')
+    monkeypatch.setenv(macos_menu_bridge._PARENT_ENV, '1234')
+
+    macos_menu_bridge.run_macos_menu_agent()
+
+    assert submenu_counts == [2, 2, 2]
+    assert [action.text() for action in menus[0].actions()] == ['Exit', 'Configs']
