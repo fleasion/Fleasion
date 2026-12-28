@@ -106,7 +106,7 @@ fn random(body: &[u8]) -> Result<[u8; RANDOM_SIZE], TlsError> {
 pub struct ClientHello {
     pub random: [u8; RANDOM_SIZE],
     /// The DNS host name from SNI, in lowercase without a trailing dot, or
-    /// `None` without an ASCII one
+    /// `None` without an ASCII one or when it is empty
     pub server_name: Option<String>,
 }
 
@@ -153,7 +153,8 @@ fn server_name(hello: &[u8]) -> Option<String> {
                 return None;
             }
             let name = String::from_utf8_lossy(name).to_ascii_lowercase();
-            return Some(name.trim_end_matches('.').to_owned());
+            let name = name.trim_end_matches('.');
+            return (!name.is_empty()).then(|| name.to_owned());
         }
         offset = start + size;
     }

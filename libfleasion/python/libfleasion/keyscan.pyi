@@ -236,7 +236,8 @@ def scan_rosemary(
     Returns
     -------
     _SecretMap
-        The secrets found, empty on other platforms.
+        The secrets found, empty once the player has quit and on other
+        platforms.
 
     Raises
     ------
@@ -260,7 +261,8 @@ def rosemary_memory_ready(pid: int) -> bool:
     Returns
     -------
     bool
-        Whether the process has inspectable private memory. False off macOS.
+        Whether the process has inspectable private memory. False once it has
+        quit, and off macOS.
 
     Raises
     ------
@@ -436,6 +438,7 @@ def read_keylog(path: str | PathLike[str]) -> _SecretMap:
     Returns
     -------
     _SecretMap
-        The secrets by client random. Empty for a symlink, a file over 8 MiB
-        or an unreadable file; a line that is not ASCII ends the read.
+        The secrets by client random, from the last 1 MiB of a larger file.
+        Empty for a symlink or an unreadable file; a line that is not ASCII
+        ends the read.
     """

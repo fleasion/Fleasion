@@ -46,6 +46,7 @@ mod scanners;
 mod tests;
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -65,7 +66,9 @@ pub use platform::{
 };
 pub use scanners::android::AndroidScanner;
 pub use scanners::rosemary::RosemaryScanner;
-pub use scanners::sober::{SkippedArena, SkippedMemory, SoberProcess, SoberScan, SoberScanner};
+pub use scanners::sober::{
+    SkippedArena, SkippedMemory, SoberHeaps, SoberProcess, SoberScan, SoberScanner,
+};
 pub use scanners::windows::WindowsScanner;
 
 /// The size of a TLS client random
@@ -291,7 +294,7 @@ impl StopToken {
 }
 
 /// The secrets recovered for one connection
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Secrets {
     /// TLS 1.3 handshake and application traffic secrets
     Tls13 {
@@ -325,6 +328,14 @@ impl Secrets {
             ],
             Self::Tls12 { master } => vec![("CLIENT_RANDOM", master)],
         }
+    }
+}
+
+impl fmt::Debug for Secrets {
+    /// The labels only: the secrets themselves never appear in debug output
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let labels: Vec<&str> = self.labelled().iter().map(|(label, _)| *label).collect();
+        f.debug_struct("Secrets").field("labels", &labels).finish()
     }
 }
 

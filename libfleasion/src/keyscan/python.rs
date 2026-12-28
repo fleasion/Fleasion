@@ -2,6 +2,7 @@
 //! and the `libfleasion.keyscan` module
 
 use std::collections::{BTreeMap, HashMap};
+use std::fmt;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
@@ -20,8 +21,14 @@ use crate::python::enums::{EnumClass, PyEnum, py_enum};
 /// `CLIENT_TRAFFIC_SECRET_0`. A scan finds all five TLS 1.3 secrets or a
 /// TLS 1.2 master secret under `CLIENT_RANDOM`; a key log may hold fewer
 #[pyclass(name = "Secrets", module = "libfleasion.keyscan", frozen, eq)]
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct PySecrets(BTreeMap<String, Vec<u8>>);
+
+impl fmt::Debug for PySecrets {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.__repr__())
+    }
+}
 
 #[pymethods]
 impl PySecrets {

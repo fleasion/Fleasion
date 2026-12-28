@@ -3,12 +3,16 @@
 use std::io;
 use std::mem::size_of;
 
+use super::platform::mach_error;
 use super::{Memory, Region};
 
 const VM_REGION_BASIC_INFO_64: i32 = 9;
 const VM_PROT_READ: i32 = 1;
 const VM_PROT_WRITE: i32 = 2;
 const MAX_REGIONS: usize = 65_536;
+
+/// How much is copied at a time to get up to an unreadable page
+const PAGE_SIZE: usize = 4096;
 
 // Darwin packs vm_region_basic_info_data_64_t to four-byte alignment
 #[repr(C, packed(4))]
@@ -46,6 +50,17 @@ unsafe extern "C" {
         outsize: *mut u64,
     ) -> i32;
     fn mach_port_deallocate(task: u32, name: u32) -> i32;
+    fn getpgid(pid: i32) -> i32;
+}
+
+/// Whether a process has quit, including one its parent has yet to reap.
+/// Unlike `kill`, `getpgid` does not find such a zombie
+fn has_quit(pid: i32) -> bool {
+    const ESRCH: i32 = 3;
+
+    // SAFETY: getpgid takes a plain value
+    let group = unsafe { getpgid(pid) };
+    return group == -1 && io::Error::last_os_error().raw_os_error() == Some(ESRCH);
 }
 
 fn private_writable(info: &BasicInfo64) -> bool {
@@ -56,6 +71,7 @@ fn private_writable(info: &BasicInfo64) -> bool {
 /// A live, separately launched process that has opted into debugging access
 #[derive(Debug)]
 pub struct DarwinProcess {
+    pid: i32,
     task: u32,
 }
 
@@ -66,14 +82,15 @@ impl DarwinProcess {
         // SAFETY: The kernel validates the PID and writes an owned Mach port on success
         let result = unsafe { task_for_pid(mach_task_self_, pid, &raw mut task) };
         if result != 0 || task == 0 {
-            return Err(io::Error::new(
+            let refused = io::Error::new(
                 io::ErrorKind::PermissionDenied,
                 format!(
                     "Cannot inspect managed Rosemary process {pid}: task_for_pid returned {result}; check its get-task-allow signature"
                 ),
-            ));
+            );
+            return Err(mach_error(pid, has_quit(pid), refused));
         }
-        Ok(Self { task })
+        Ok(Self { pid, task })
     }
 
     /// All private read-write mappings, including the guest's heap allocations
@@ -107,9 +124,10 @@ impl DarwinProcess {
                 return Ok(regions);
             }
             if result != 0 {
-                return Err(io::Error::other(format!(
+                let refused = io::Error::other(format!(
                     "mach_vm_region failed while inspecting Rosemary: kernel status {result}"
-                )));
+                ));
+                return Err(mach_error(self.pid, has_quit(self.pid), refused));
             }
             if count != size_of::<BasicInfo64>() as u32 / 4 || size == 0 {
                 return Err(io::Error::new(
@@ -131,11 +149,10 @@ impl DarwinProcess {
     }
 }
 
-impl Memory for DarwinProcess {
-    fn read(&self, address: u64, buffer: &mut [u8]) -> usize {
-        if buffer.is_empty() {
-            return 0;
-        }
+impl DarwinProcess {
+    /// Copy all of `buffer` from `address`, or nothing when any of it cannot
+    /// be read
+    fn copy(&self, address: u64, buffer: &mut [u8]) -> usize {
         let mut copied = 0u64;
         // SAFETY: Destination points to an initialized writable buffer and the kernel
         // validates the requested remote address and bounds
@@ -152,6 +169,33 @@ impl Memory for DarwinProcess {
             return 0;
         }
         usize::try_from(copied).unwrap_or(0).min(buffer.len())
+    }
+}
+
+impl Memory for DarwinProcess {
+    fn read(&self, address: u64, buffer: &mut [u8]) -> usize {
+        if buffer.is_empty() {
+            return 0;
+        }
+        let copied = self.copy(address, buffer);
+        if copied > 0 || buffer.len() <= PAGE_SIZE {
+            return copied;
+        }
+
+        // Part of the range cannot be read, so get as far as that part
+        let mut total = 0;
+        for page in buffer.chunks_mut(PAGE_SIZE) {
+            let copied = self.copy(address + total as u64, page);
+            total += copied;
+            if copied < page.len() {
+                break;
+            }
+        }
+        return total;
+    }
+
+    fn has_quit(&self) -> bool {
+        return has_quit(self.pid);
     }
 }
 

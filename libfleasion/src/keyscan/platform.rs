@@ -14,6 +14,47 @@ static ROSEMARY: RosemaryScanner = RosemaryScanner::new(4 * 1024 * 1024, 256 * 1
 static ANDROID: AndroidScanner = AndroidScanner::new(4 * 1024 * 1024);
 static SOBER: SoberScanner = SoberScanner::new(1024 * 1024, 512 * 1024, 4096);
 
+/// Whether a page is in RAM, from its `QueryWorkingSetEx` attributes
+///
+/// Windows takes pages out of a minimised player's working set but leaves
+/// them in RAM, on its standby and modified lists. An entry whose valid bit
+/// is clear has the page's location in bits 22 and 23, as `phnt` documents
+/// `MEMORY_WORKING_SET_EX_BLOCK`. Versions of Windows that do not report a
+/// location leave them zero.
+#[cfg(any(windows, test))]
+pub(super) const fn page_in_ram(attributes: usize) -> bool {
+    const VALID: usize = 1;
+    const LOCATION_SHIFT: usize = 22;
+    const LOCATION_MASK: usize = 0b11;
+    const LOCATION_RESIDENT: usize = 1;
+
+    return attributes & VALID != 0
+        || attributes >> LOCATION_SHIFT & LOCATION_MASK == LOCATION_RESIDENT;
+}
+
+/// Why Mach refused to inspect a process. Mach gives the same status for one
+/// that has quit as for one it does not let us inspect, so `quit` tells them
+/// apart, and a process that quit is [`io::ErrorKind::NotFound`]
+#[cfg(any(target_os = "macos", test))]
+pub(super) fn mach_error(pid: i32, quit: bool, refused: io::Error) -> io::Error {
+    if quit {
+        return io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("Rosemary process {pid} has quit"),
+        );
+    }
+    return refused;
+}
+
+/// The result for a process, or an empty one when it has quit
+#[cfg(any(target_os = "macos", test))]
+pub(super) fn empty_if_quit<T: Default>(result: io::Result<T>) -> io::Result<T> {
+    return match result {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(T::default()),
+        result => result,
+    };
+}
+
 /// Scan the Windows player with this PID. Empty off Windows, or when the
 /// process cannot be opened
 pub fn scan_windows(pid: u32, lookup: &Lookup) -> SecretMap {
@@ -118,9 +159,12 @@ pub fn scan_rosemary(pid: u32, lookup: &Lookup) -> io::Result<SecretMap> {
     {
         use super::darwin::DarwinProcess;
 
-        let process = DarwinProcess::open(pid)?;
-        let regions = process.private_regions()?;
-        return Ok(ROSEMARY.scan(&process, pid, &regions, None, lookup));
+        let scan = || {
+            let process = DarwinProcess::open(pid)?;
+            let regions = process.private_regions()?;
+            return Ok(ROSEMARY.scan(&process, pid, &regions, None, lookup));
+        };
+        return empty_if_quit(scan());
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
@@ -129,12 +173,14 @@ pub fn scan_rosemary(pid: u32, lookup: &Lookup) -> io::Result<SecretMap> {
     }
 }
 
-/// Verify that a managed macOS Rosemary process permits reading its guest heap
+/// Verify that a managed macOS Rosemary process permits reading its guest
+/// heap. False once it has quit
 pub fn rosemary_memory_ready(pid: u32) -> io::Result<bool> {
     #[cfg(target_os = "macos")]
     {
-        let process = super::darwin::DarwinProcess::open(pid)?;
-        return Ok(!process.private_regions()?.is_empty());
+        let regions =
+            super::darwin::DarwinProcess::open(pid).and_then(|process| process.private_regions());
+        return Ok(!empty_if_quit(regions)?.is_empty());
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -194,6 +240,7 @@ mod win32 {
 
     use windows_sys::Win32::Foundation::{
         CloseHandle, ERROR_INSUFFICIENT_BUFFER, HANDLE, HMODULE, INVALID_HANDLE_VALUE, NO_ERROR,
+        STILL_ACTIVE,
     };
     use windows_sys::Win32::NetworkManagement::IpHelper::{
         GetExtendedTcpTable, MIB_TCP6ROW_OWNER_PID, MIB_TCPROW_OWNER_PID,
@@ -214,7 +261,7 @@ mod win32 {
         PSAPI_WORKING_SET_EX_INFORMATION, QueryWorkingSetEx,
     };
     use windows_sys::Win32::System::Threading::{
-        OpenProcess, PROCESS_QUERY_INFORMATION, PROCESS_VM_READ,
+        GetExitCodeProcess, OpenProcess, PROCESS_QUERY_INFORMATION, PROCESS_VM_READ,
     };
 
     use crate::keyscan::{Memory, ModuleBounds, Region};
@@ -242,10 +289,6 @@ mod win32 {
 
     /// The page size `QueryWorkingSetEx` reports in
     const PAGE_SIZE: u64 = 4096;
-
-    /// A working set entry's valid bit: the page is in the process's
-    /// working set
-    const PAGE_VALID: usize = 1;
 
     /// A process opened to query and read memory, closed on drop
     pub struct Process {
@@ -391,12 +434,19 @@ mod win32 {
             if ok == 0 {
                 return None;
             }
-            let valid = entries.iter().map(|entry| {
+            let in_ram = entries.iter().map(|entry| {
                 // SAFETY: every variant of the union is a plain usize
                 let flags = unsafe { entry.VirtualAttributes.Flags };
-                return flags & PAGE_VALID != 0;
+                return super::page_in_ram(flags);
             });
-            return Some(window.page_runs(PAGE_SIZE, valid));
+            return Some(window.page_runs(PAGE_SIZE, in_ram));
+        }
+
+        fn has_quit(&self) -> bool {
+            let mut code = 0;
+            // SAFETY: `code` is valid for the exit code
+            let known = unsafe { GetExitCodeProcess(self.handle, &raw mut code) } != 0;
+            return known && code != STILL_ACTIVE as u32;
         }
     }
 

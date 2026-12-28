@@ -30,6 +30,12 @@ pub trait Memory {
         let _ = window;
         return None;
     }
+
+    /// Whether the process has quit, as far as a read that gave nothing can
+    /// tell, so that nothing more of it can be read
+    fn has_quit(&self) -> bool {
+        return false;
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -40,6 +46,7 @@ mod linux {
     use std::fs::File;
     use std::io;
     use std::os::unix::fs::FileExt;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     use super::Memory;
     use crate::keyscan::Region;
@@ -56,6 +63,8 @@ mod linux {
         file: Option<File>,
         pagemap: Option<File>,
         vm_readv: bool,
+        /// Set once a read finds the process gone
+        quit: AtomicBool,
     }
 
     impl ProcMemory {
@@ -74,6 +83,7 @@ mod linux {
                 file,
                 pagemap: File::open(format!("/proc/{pid}/pagemap")).ok(),
                 vm_readv,
+                quit: AtomicBool::new(false),
             });
         }
 
@@ -86,20 +96,23 @@ mod linux {
                 file: None,
                 pagemap: None,
                 vm_readv: true,
+                quit: AtomicBool::new(false),
             }
         }
 
-        fn read_file(file: &File, address: u64, buffer: &mut [u8]) -> usize {
+        /// Read until `buffer` is full, the file ends or a read fails
+        fn read_file(file: &File, address: u64, buffer: &mut [u8]) -> io::Result<usize> {
             let mut total = 0;
             while total < buffer.len() {
                 match file.read_at(&mut buffer[total..], address + total as u64) {
                     Ok(0) => break,
                     Ok(read) => total += read,
                     Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
-                    Err(_) => break,
+                    Err(_) if total > 0 => break,
+                    Err(error) => return Err(error),
                 }
             }
-            return total;
+            return Ok(total);
         }
 
         fn read_vm(&self, address: u64, buffer: &mut [u8]) -> usize {
@@ -116,6 +129,9 @@ mod linux {
             let read = unsafe {
                 libc::process_vm_readv(self.pid, &raw const local, 1, &raw const remote, 1, 0)
             };
+            if read < 0 && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) {
+                self.quit.store(true, Ordering::Relaxed);
+            }
             return usize::try_from(read).unwrap_or(0).min(buffer.len());
         }
     }
@@ -126,9 +142,15 @@ mod linux {
                 return 0;
             }
             if let Some(file) = &self.file {
-                let read = Self::read_file(file, address, buffer);
-                if read > 0 {
-                    return read;
+                match Self::read_file(file, address, buffer) {
+                    // The file ends only when the process has: a page that
+                    // can't be read is an error
+                    Ok(0) => {
+                        self.quit.store(true, Ordering::Relaxed);
+                        return 0;
+                    }
+                    Ok(read) => return read,
+                    Err(_) => {}
                 }
             }
             if self.vm_readv {
@@ -144,7 +166,7 @@ mod linux {
             let first = window.start / page_size;
             let pages = usize::try_from(window.end().div_ceil(page_size) - first).ok()?;
             let mut entries = vec![0; pages * 8];
-            if Self::read_file(pagemap, first * 8, &mut entries) != entries.len() {
+            if Self::read_file(pagemap, first * 8, &mut entries).ok()? != entries.len() {
                 return None;
             }
             let present = entries
@@ -153,6 +175,10 @@ mod linux {
                 .iter()
                 .map(|&entry| u64::from_ne_bytes(entry) & PAGE_PRESENT != 0);
             return Some(window.page_runs(page_size, present));
+        }
+
+        fn has_quit(&self) -> bool {
+            return self.quit.load(Ordering::Relaxed);
         }
     }
 }

@@ -80,8 +80,7 @@ impl WindowsScanner {
         return search.into_found();
     }
 
-    /// Read one piece and check every candidate in it, remembering where
-    /// each valid connection was
+    /// Read one piece and check every candidate in it
     fn visit(
         &self,
         search: &Search<'_>,
@@ -91,12 +90,24 @@ impl WindowsScanner {
         module: ModuleBounds,
     ) {
         let start = piece.window.start;
-        let read = search.read(
-            buffer,
-            start,
-            piece.read_length(start, piece.window.size, search.overlap()),
-        );
-        for position in search.needles.positions(&buffer[..read]) {
+        let length = piece.read_length(start, piece.window.size, search.overlap());
+        search.read_parts(buffer, start, length, |chunk, start| {
+            self.check(search, chunk, start, piece, pid, module);
+        });
+    }
+
+    /// Check every candidate in `chunk`, read from `start`, remembering
+    /// where each valid connection was
+    fn check(
+        &self,
+        search: &Search<'_>,
+        chunk: &[u8],
+        start: u64,
+        piece: Piece,
+        pid: u32,
+        module: ModuleBounds,
+    ) {
+        for position in search.needles.positions(chunk) {
             let Some(address) = (start + position as u64).checked_sub(search.field_offset) else {
                 continue;
             };

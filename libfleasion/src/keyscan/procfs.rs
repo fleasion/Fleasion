@@ -8,7 +8,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use super::{ModuleBounds, Region};
-use crate::keyscan::scanners::sober::SoberProcess;
+use crate::keyscan::scanners::sober::{SoberHeaps, SoberProcess};
 
 /// The name mimalloc gives its arenas, on kernels that can name anonymous
 /// memory. On others they are unnamed
@@ -32,6 +32,15 @@ const RSS_SLACK_KIB: u64 = 256;
 const FALLBACK_MIN_RSS_KIB: u64 = 1024;
 const FALLBACK_SMALL_MAPPING_MAX: u64 = 8 * 1024 * 1024;
 const FALLBACK_MAX_VIRTUAL_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+
+/// What Linux adds to the path of a file that was deleted or replaced while
+/// a process still runs or maps it, as a package update does
+const DELETED_MARK: &str = " (deleted)";
+
+/// A path from `/proc` without the mark of a deleted file
+pub fn without_deleted_mark(path: &str) -> &str {
+    path.strip_suffix(DELETED_MARK).unwrap_or(path)
+}
 
 /// One line of `/proc/<pid>/maps`, which `smaps` also uses as each
 /// mapping's header
@@ -128,7 +137,9 @@ fn private_heaps(maps: &[MapsEntry], executable: &str) -> Vec<Region> {
         .filter(|entry| {
             entry.pathname.is_empty()
                 || entry.pathname == MIMALLOC_ARENA
-                || entry.pathname.to_lowercase().ends_with(executable)
+                || without_deleted_mark(&entry.pathname)
+                    .to_lowercase()
+                    .ends_with(executable)
         })
         .map(MapsEntry::region)
         .collect()
@@ -224,32 +235,40 @@ pub fn sober_maps_regions(maps: &[MapsEntry]) -> Vec<Region> {
         .collect()
 }
 
-/// Whole Sober heaps for a targeted retry: large resident arenas, then
-/// small sparse mappings, within a total budget
+/// Every Sober heap with anything resident, sorted by how a targeted retry
+/// reads it: large resident arenas whole, then small mappings whole, within
+/// a total budget, and only what is resident of the rest
 ///
 /// Resident size is a total, not a prefix, so a connection may lie past
 /// what the fast scan read. Android reserves sparse mappings, where one
 /// resident page of a small mapping can hold a connection.
-pub fn sober_fallback_regions(smaps: &[(MapsEntry, u64)]) -> Vec<Region> {
-    let mut regions = sober_smaps_regions(smaps, true, FALLBACK_MIN_RSS_KIB);
-    let large: Vec<u64> = regions.iter().map(|region| region.start).collect();
-    regions.extend(
-        sober_smaps_regions(smaps, true, 1)
-            .into_iter()
-            .filter(|region| {
-                !large.contains(&region.start) && region.size <= FALLBACK_SMALL_MAPPING_MAX
-            }),
-    );
-
-    let mut total = 0;
-    regions.retain(|region| {
-        if total + region.size > FALLBACK_MAX_VIRTUAL_BYTES {
-            return false;
+pub fn sober_heaps(smaps: &[(MapsEntry, u64)]) -> SoberHeaps {
+    let (mut large, mut small, mut sparse) = (Vec::new(), Vec::new(), Vec::new());
+    for (entry, rss) in smaps {
+        if !entry.sober_heap() || *rss == 0 {
+            continue;
         }
-        total += region.size;
-        return true;
-    });
-    return regions;
+        let kind = if *rss >= FALLBACK_MIN_RSS_KIB {
+            &mut large
+        } else if entry.size() <= FALLBACK_SMALL_MAPPING_MAX {
+            &mut small
+        } else {
+            &mut sparse
+        };
+        kind.push(entry.region());
+    }
+
+    let mut whole = Vec::new();
+    let mut total = 0;
+    for region in large.into_iter().chain(small) {
+        if total + region.size > FALLBACK_MAX_VIRTUAL_BYTES {
+            sparse.push(region);
+        } else {
+            total += region.size;
+            whole.push(region);
+        }
+    }
+    return SoberHeaps { whole, sparse };
 }
 
 /// Resident KiB of each named private arena that Sober scans skip
@@ -330,8 +349,8 @@ impl SoberProcess for ProcDir {
         return regions;
     }
 
-    fn fallback_regions(&self) -> Vec<Region> {
-        sober_fallback_regions(&self.smaps())
+    fn heaps(&self) -> SoberHeaps {
+        sober_heaps(&self.smaps())
     }
 
     fn skipped_anon_rss(&self) -> Vec<(String, u64)> {

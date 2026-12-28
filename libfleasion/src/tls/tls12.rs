@@ -1,5 +1,7 @@
 //! TLS 1.2 AEAD records keyed from a known session master secret
 
+use std::fmt;
+
 #[cfg(feature = "python")]
 use pyo3::prelude::*;
 
@@ -61,7 +63,7 @@ fn prf(hash: HashAlgorithm, secret: &[u8], label: &[u8], seed: &[u8], length: us
     feature = "python",
     pyclass(module = "libfleasion.tls", frozen, eq, get_all)
 )]
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Tls12Keys {
     /// The key the client encrypts with
     pub client_key: Vec<u8>,
@@ -71,6 +73,19 @@ pub struct Tls12Keys {
     pub client_iv: Vec<u8>,
     /// The server's 4-byte fixed write IV
     pub server_iv: Vec<u8>,
+}
+
+impl fmt::Debug for Tls12Keys {
+    /// The lengths only: the keys themselves never appear in debug output
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let length = |bytes: &[u8]| format!("<{} bytes>", bytes.len());
+        f.debug_struct("Tls12Keys")
+            .field("client_key", &length(&self.client_key))
+            .field("server_key", &length(&self.server_key))
+            .field("client_iv", &length(&self.client_iv))
+            .field("server_iv", &length(&self.server_iv))
+            .finish()
+    }
 }
 
 /// Both sides' write keys and fixed write IVs, from a 48-byte master secret

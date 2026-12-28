@@ -95,7 +95,7 @@ def _fake_addons(
     def direct_asset_action(_path: str, _replacements: object) -> None:
         return None
 
-    def mark_v3(_batch_id: str) -> None:
+    def note_batch(_batch_id: str) -> None:
         pass
 
     def discard_batch(_batch_id: str) -> None:
@@ -116,7 +116,9 @@ def _fake_addons(
             process_solidmodel_response=process_solid_model,
             rewrite_direct_asset_id=rewrite_direct_asset_id,
             direct_asset_action=direct_asset_action,
-            routes=SimpleNamespace(mark_v3=mark_v3),
+            routes=SimpleNamespace(
+                mark_v3=note_batch, begin_preparation=note_batch, end_preparation=note_batch
+            ),
             discard_batch=discard_batch,
             take_removed_response_items=take_removed_response_items,
         ),

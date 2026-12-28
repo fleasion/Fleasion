@@ -156,6 +156,12 @@ fn oversized_plaintext_is_rejected() {
         keys.encrypt(&vec![0; MAX_PLAINTEXT], CONTENT_APPLICATION, 1)
             .is_err()
     );
+    for padding in [usize::MAX, usize::MAX - 1] {
+        assert!(matches!(
+            keys.encrypt(b"xx", CONTENT_APPLICATION, padding),
+            Err(TlsError::Record(_))
+        ));
+    }
 }
 
 // Framing
@@ -382,6 +388,21 @@ fn tls12_keys_have_suite_lengths_and_differ_by_direction() {
 }
 
 #[test]
+fn tls12_keys_never_appear_in_debug_output() {
+    let keys = Tls12Keys {
+        client_key: vec![201; 16],
+        server_key: vec![202; 16],
+        client_iv: vec![203; 4],
+        server_iv: vec![204; 4],
+    };
+    let shown = format!("{keys:?}");
+    assert!(shown.contains("client_key"), "{shown}");
+    for byte in 201..=204 {
+        assert!(!shown.contains(&byte.to_string()), "{shown}");
+    }
+}
+
+#[test]
 fn tls12_records_round_trip_and_reject_tampering() {
     let Tls12Keys {
         client_key: key,
@@ -487,6 +508,16 @@ fn client_hello_gives_its_random_and_normalized_server_name() {
             .server_name,
         None
     );
+    // An empty name, or only the root's dot, names no host
+    for name in ["", ".", "..."] {
+        assert_eq!(
+            ClientHello::parse(&client_hello([7; 32], &sni(name)))
+                .expect("valid")
+                .server_name,
+            None,
+            "{name:?}"
+        );
+    }
     // Truncated extensions end the walk instead of reading past the body
     let truncated = client_hello([7; 32], &sni("roblox.com"));
     assert_eq!(

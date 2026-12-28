@@ -275,6 +275,13 @@ def test_keylog_reads_only_well_formed_lines(tmp_path: Path) -> None:
     assert keyscan.read_keylog(tmp_path / 'missing.log') == {}
 
 
+def test_large_keylogs_give_their_newest_secrets(tmp_path: Path) -> None:
+    path = tmp_path / 'keys.log'
+    old, new = (f'CLIENT_RANDOM {seed * 32} {"11" * 48}\n' for seed in ('aa', 'bb'))
+    path.write_text(f'{old}{"# padding" * 1024 * 1024}\n{new}', encoding='ascii')
+    assert set(keyscan.read_keylog(path)) == {b'\xbb' * 32}
+
+
 def test_secrets_are_looked_up_by_label_and_never_shown() -> None:
     secrets = keyscan.Secrets({'CLIENT_RANDOM': b'\x01' * 48})
     assert secrets.get('CLIENT_RANDOM') == b'\x01' * 48

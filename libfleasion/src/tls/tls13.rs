@@ -184,7 +184,7 @@ impl RecordCipher for TrafficKeys {
         content_type: u8,
         padding: usize,
     ) -> Result<Vec<u8>, TlsError> {
-        if content.len() + padding > MAX_PLAINTEXT {
+        if content.len().saturating_add(padding) > MAX_PLAINTEXT {
             return Err(TlsError::Record(
                 "TLS plaintext exceeds the record size limit",
             ));
