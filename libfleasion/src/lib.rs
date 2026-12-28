@@ -23,6 +23,7 @@ pub mod compression;
 pub mod csg;
 pub mod keyscan;
 pub mod mesh;
+pub mod proxy;
 pub mod rbx;
 pub mod source;
 pub mod spring;
@@ -65,6 +66,9 @@ mod _native {
 
     #[pymodule_export]
     use crate::mesh::python::mesh;
+
+    #[pymodule_export]
+    use crate::proxy::python::proxy;
 
     #[pymodule_export]
     use crate::rbx::python::rbx;

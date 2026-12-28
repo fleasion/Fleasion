@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from libfleasion.proxy import HostMatcher
+
 from fleasion.proxy.roblox_hosts import INTERCEPT_HOSTS
 
 if TYPE_CHECKING:
@@ -32,11 +34,13 @@ class InterceptScope:
     ) -> None:
         self.hosts: frozenset[str] = frozenset(hosts) if hosts is not None else INTERCEPT_HOSTS
         """Fleasion's own feature hosts, decrypted whatever the Proxy tab says."""
+        self._host_matcher = HostMatcher(list(self.hosts))
 
         self.all_hosts = all_hosts
         """Whether hosts outside Fleasion's features are decrypted and logged too."""
 
         self._excluded_hosts = frozenset[str]()
+        self._excluded_matcher = HostMatcher([])
         self.excluded_hosts = excluded_hosts
 
     @property
@@ -47,16 +51,17 @@ class InterceptScope:
     @excluded_hosts.setter
     def excluded_hosts(self, hosts: Iterable[str]) -> None:
         self._excluded_hosts = frozenset(normalize_host(host) for host in hosts if host.strip())
+        self._excluded_matcher = HostMatcher(list(self._excluded_hosts))
 
     def is_excluded(self, host: str) -> bool:
         """Whether *host* must stay an undecrypted tunnel."""
-        return host in self._excluded_hosts
+        return self._excluded_matcher.matches(normalize_host(host))
 
     def should_intercept(self, host: str, port: int) -> bool:
         """Whether an explicit-proxy CONNECT to *host* should be decrypted."""
         host = normalize_host(host)
         return (
             port == 443
-            and host not in self._excluded_hosts
-            and (self.all_hosts or host in self.hosts)
+            and not self._excluded_matcher.matches(host)
+            and (self.all_hosts or self._host_matcher.matches(host))
         )
