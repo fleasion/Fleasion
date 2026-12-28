@@ -13,6 +13,7 @@ try:
     import pwd
 except ModuleNotFoundError:  # pragma: no cover - exercised by Windows collection
     pwd = None
+import re
 import select
 import shlex
 import shutil
@@ -23,7 +24,7 @@ import tempfile
 import time
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, TypedDict, Unpack, overload
+from typing import TYPE_CHECKING, Final, Literal, TypedDict, Unpack, overload
 
 from fleasion.localization import tr
 from fleasion.metadata import APP_METADATA
@@ -242,6 +243,8 @@ LINUX_DEPRECATED_DESKTOP_ENTRY_PATHS = (
     LINUX_APPLICATIONS_DIR / 'fleasion-read-only.desktop',
     LINUX_APPLICATIONS_DIR / 'fleasion-proxy.desktop',
 )
+# Characters an Exec argument may only hold inside double quotes
+_DESKTOP_EXEC_RESERVED: Final = frozenset(' \t\n"\'\\><~|&;$*?#()`')
 OS_RELEASE_PATH = Path('/etc/os-release')
 ARCH_LINUX_IDS = frozenset(
     {
@@ -1411,9 +1414,11 @@ def _open_with_desktop_handler(target: str, label: str) -> bool:
 
 def _launch_target_for_log(target: str) -> str:
     """Return a useful label without exposing URI credentials or tickets."""
-    if target.startswith(('roblox:', 'roblox-player:')):
+    # Schemes may be written in any case
+    scheme = target.partition(':')[0].casefold()
+    if scheme in {'roblox', 'roblox-player'}:
         return 'Roblox URI'
-    if target.startswith(('http://', 'https://')):
+    if scheme in {'http', 'https'}:
         return 'URL'
     return target
 
@@ -1776,13 +1781,18 @@ def rosemary_proxy_environment() -> dict[str, str]:
 
 
 def _installation_for_client_key(key: str) -> LinuxClientInstallation | None:
-    """Build a deterministic installation for scoped override cleanup."""
+    """Return the installation Env Proxy is armed for."""
     try:
         client = get_linux_client(key)
     except ValueError:
         return None
-    if client.runtime in {LinuxClientRuntime.ROSEMARY, LinuxClientRuntime.NATIVE}:
-        return next((item for item in linux_client_installations() if item.key == key), None)
+
+    # Only Sober is always a Flatpak, so the others are looked up as installed
+    if client.key is not LinuxClientKey.SOBER:
+        installed = next((item for item in linux_client_installations() if item.key == key), None)
+        if installed is not None or client.runtime is not LinuxClientRuntime.FLATPAK:
+            return installed
+
     flatpak = shutil.which('flatpak')
     return LinuxClientInstallation(
         client=client,
@@ -2032,25 +2042,31 @@ def clear_linux_client_env_proxy_override(  # ruff: ignore[too-many-return-state
     *, client_key: str | None = None
 ) -> bool:
     """Clear only the exact client environment names managed by Fleasion."""
-    key = client_key or _active_linux_proxy_client_key or _read_linux_proxy_override_state()
-    installation = _installation_for_client_key(key) if key is not None else None
-    if (
-        key is None
-        or key in ROSEMARY_CLIENT_KEYS
-        or (installation is not None and installation.client.runtime is LinuxClientRuntime.NATIVE)
-    ):
-        if key in ROSEMARY_CLIENT_KEYS:
-            if not _clear_rosemary_launcher_overrides():
-                return False
-            globals()['_active_rosemary_proxy_url'] = None
-        elif installation is not None and installation.client.runtime is LinuxClientRuntime.NATIVE:
-            globals()['_active_native_proxy_url'] = None
-        if key is not None and _active_linux_proxy_client_key == key:
+    persisted_key = _read_linux_proxy_override_state()
+    key = client_key or _active_linux_proxy_client_key or persisted_key
+    if key is None:
+        return True
+    if key in ROSEMARY_CLIENT_KEYS:
+        if not _clear_rosemary_launcher_overrides():
+            return False
+        globals()['_active_rosemary_proxy_url'] = None
+        if _active_linux_proxy_client_key == key:
             _set_active_linux_proxy_client_key(None)
         return True
-    if installation is None:
+    try:
+        client = get_linux_client(key)
+    except ValueError:
         return False
-    names = installation.client.proxy_environment_names
+
+    # What was armed decides what to clear, as the client may be uninstalled by now
+    native_armed = _active_linux_proxy_client_key == key and _active_native_proxy_url is not None
+    if native_armed:
+        globals()['_active_native_proxy_url'] = None
+        _set_active_linux_proxy_client_key(None)
+    if client.runtime is LinuxClientRuntime.NATIVE or (native_armed and persisted_key != key):
+        return True
+
+    names = client.proxy_environment_names
     restoration: str | None = None
     if key == LinuxClientKey.SOBER:
         try:
@@ -2062,7 +2078,7 @@ def clear_linux_client_env_proxy_override(  # ruff: ignore[too-many-return-state
     if not flatpak:
         log_buffer.log(
             'Launcher',
-            f'Cannot disarm {installation.display_name} Env Proxy: flatpak command not found',
+            f'Cannot disarm {client.display_name} Env Proxy: flatpak command not found',
         )
         return False
     try:
@@ -2073,21 +2089,20 @@ def clear_linux_client_env_proxy_override(  # ruff: ignore[too-many-return-state
                 '--user',
                 *(f'--unset-env={name}' for name in names),
                 *([restoration] if restoration is not None else []),
-                installation.app_id,
+                client.app_id,
             ],
             capture_output=True,
             text=True,
             timeout=10,
         )
     except (OSError, subprocess.SubprocessError) as exc:
-        log_buffer.log('Launcher', f'Could not disarm {installation.display_name} Env Proxy: {exc}')
+        log_buffer.log('Launcher', f'Could not disarm {client.display_name} Env Proxy: {exc}')
         return False
     if result.returncode != 0:
         detail = (result.stderr or result.stdout).strip()
         log_buffer.log(
             'Launcher',
-            f'Could not disarm {installation.display_name} Env Proxy'
-            + (f': {detail}' if detail else ''),
+            f'Could not disarm {client.display_name} Env Proxy' + (f': {detail}' if detail else ''),
         )
         return False
     if key == LinuxClientKey.SOBER and not sober_bootstrap_keys.clear(
@@ -2099,7 +2114,7 @@ def clear_linux_client_env_proxy_override(  # ruff: ignore[too-many-return-state
         _set_active_linux_proxy_client_key(None)
     if _read_linux_proxy_override_state() == key:
         _write_linux_proxy_override_state(None)
-    log_buffer.log('Launcher', f'Disarmed {installation.display_name} Env Proxy')
+    log_buffer.log('Launcher', f'Disarmed {client.display_name} Env Proxy')
     return True
 
 
@@ -2389,6 +2404,20 @@ def _write_executable_script(path: Path, content: str) -> None:
     path.chmod(0o755)
 
 
+def _desktop_entry_string(value: str) -> str:
+    """Escape a value the way every string in a desktop entry is written."""
+    return value.replace('\\', '\\\\')
+
+
+def _desktop_entry_program(path: Path) -> str:
+    """Return a program path as an Exec value, which has quoting rules unlike a shell's."""
+    text = str(path).replace('%', '%%')
+    if _DESKTOP_EXEC_RESERVED.isdisjoint(text):
+        return text
+    quoted = re.sub(r'(["`$\\])', r'\\\1', text)
+    return _desktop_entry_string(f'"{quoted}"')
+
+
 def install_desktop_entries() -> DesktopInstallResult:
     """Install the Linux desktop launcher.
 
@@ -2410,20 +2439,24 @@ def install_desktop_entries() -> DesktopInstallResult:
 
     launcher = f"""#!/bin/sh
 set -eu
-export FLEASION_USER_HOME="{USER_HOME}"
+export FLEASION_USER_HOME={shlex.quote(str(USER_HOME))}
 {pythonpath}{f'cd {working_dir_literal}' if working_dir is not None else ':'}
 exec {command_literal} "$@"
 """
     _write_executable_script(LINUX_LAUNCHER_PATH, launcher)
 
     icon_path = installed_icon or get_icon_path()
-    icon_line = f'Icon={icon_path}\n' if icon_path is not None else 'Icon=fleasion\n'
+    icon_line = (
+        f'Icon={_desktop_entry_string(str(icon_path))}\n'
+        if icon_path is not None
+        else 'Icon=fleasion\n'
+    )
     desktop_entry = (
         '[Desktop Entry]\n'
         'Type=Application\n'
         f'Name={APP_METADATA.name}\n'
         'Comment=Roblox asset interceptor and replacer for Sober\n'
-        f'Exec={shlex.quote(str(LINUX_LAUNCHER_PATH))}\n'
+        f'Exec={_desktop_entry_program(LINUX_LAUNCHER_PATH)}\n'
         f'{icon_line}'
         'Terminal=false\n'
         'Categories=Game;Utility;\n'

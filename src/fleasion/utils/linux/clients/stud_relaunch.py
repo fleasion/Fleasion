@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from fleasion.utils.linux.client_registry import RosemarySession, read_rosemary_session
+from fleasion.utils.linux.proc_table import parent_pid, process_executable
 from fleasion.utils.logging import log_buffer
 
 from .stud import STUD_APP_ID
@@ -22,14 +23,6 @@ _STUD_NAMES = frozenset({'stud', 'stud-ui'})
 _MAX_ANCESTORS = 8
 
 
-def _parent_pid(proc: Path) -> int | None:
-    try:
-        fields = (proc / 'stat').read_text(encoding='utf-8').rsplit(')', 1)[1].split()
-        return int(fields[1]) if len(fields) > 1 else None
-    except OSError, IndexError, ValueError:
-        return None
-
-
 def stud_launcher_pid(  # ruff: ignore[too-many-return-statements]
     session: RosemarySession, *, proc_root: Path = Path('/proc')
 ) -> int | None:
@@ -39,7 +32,7 @@ def stud_launcher_pid(  # ruff: ignore[too-many-return-statements]
     pid = session.pid
     visited = {pid}
     for _ in range(_MAX_ANCESTORS):
-        parent = _parent_pid(proc_root / str(pid))
+        parent = parent_pid(proc_root / str(pid))
         if parent is None or parent <= 1 or parent in visited:
             return None
         visited.add(parent)
@@ -47,9 +40,8 @@ def stud_launcher_pid(  # ruff: ignore[too-many-return-statements]
         try:
             if proc.stat().st_uid != os.getuid():
                 return None
-            exe = (proc / 'exe').resolve(strict=True)
             command = (proc / 'cmdline').read_bytes().split(b'\0')
-            name = exe.name
+            name = process_executable(proc).name
         except OSError:
             return None
         if name in _STUD_NAMES:

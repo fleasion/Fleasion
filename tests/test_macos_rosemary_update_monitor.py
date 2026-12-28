@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import signal
+import subprocess
+import sys
+import threading
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
@@ -60,7 +64,7 @@ def test_installer_is_scoped_to_our_runtime_and_exact_roblox_app(
 
     def fake_ps(cmd: list[str], **_kwargs: object) -> SimpleNamespace:
         calls.append(cmd)
-        if '-axo' in cmd:
+        if '-axwwo' in cmd:
             return SimpleNamespace(returncode=0, stdout=output)
         if '-p' in cmd:
             return (SimpleNamespace(returncode=1, stdout='') if killed else SimpleNamespace(returncode=0, stdout=owned + '\n'))
@@ -75,6 +79,39 @@ def test_installer_is_scoped_to_our_runtime_and_exact_roblox_app(
     assert any('-p' in cmd for cmd in calls)
 
 
+@pytest.mark.skipif(sys.platform == 'win32', reason='Needs /bin/ps')
+@pytest.mark.parametrize('folder', ['Application Support', "Mac's files", 'plain'])
+def test_real_installer_process_is_found_and_stopped_from_any_folder(
+    tmp_path: Path, folder: str
+) -> None:
+    runtime = tmp_path / folder / 'rosemary/bin/rosemary'
+    app = tmp_path / 'Roblox.app'
+    installer = app / 'Contents/MacOS/RobloxPlayerInstaller.app/Contents/MacOS/RobloxPlayerInstaller'
+
+    # The shell runs the script named "run", under the runtime's own name
+    (tmp_path / 'run').write_text('read -r _\n', encoding='utf-8')
+    process = subprocess.Popen(
+        [str(runtime), 'run', str(installer), '-VersionGuid', 'version-example'],
+        executable='/bin/sh',
+        cwd=tmp_path,
+        stdin=subprocess.PIPE,
+    )
+    try:
+        assert monitor.managed_installer_running(runtime, app)
+        assert not monitor.managed_installer_running(runtime, tmp_path / 'Other.app')
+        assert not monitor.managed_installer_running(tmp_path / 'rosemary', app)
+
+        # Stopping it waits until the process is gone, which needs its parent to reap it
+        reaper = threading.Thread(target=process.wait)
+        reaper.start()
+        monitor.terminate_managed_installers(runtime, app)
+        reaper.join(timeout=5)
+        assert process.returncode == -signal.SIGTERM
+    finally:
+        process.kill()
+        process.communicate()
+
+
 def test_pid_identity_mismatch_never_kills_another_process(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -85,7 +122,7 @@ def test_pid_identity_mismatch_never_kills_another_process(
     def fake_ps(cmd: list[str], **_kwargs: object) -> SimpleNamespace:
         return SimpleNamespace(
             returncode=0,
-            stdout=f'1000 {command}' if '-axo' in cmd else 'a-reused-process',
+            stdout=f'1000 {command}' if '-axwwo' in cmd else 'a-reused-process',
         )
     monkeypatch.setattr(monitor.subprocess, 'run', fake_ps)
     monkeypatch.setattr(

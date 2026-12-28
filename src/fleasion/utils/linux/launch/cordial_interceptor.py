@@ -169,6 +169,7 @@ class CordialLaunchInterceptor:
         self._proxy_url = proxy_url
         self._proxy_environment = proxy_environment
         self._executable = executable
+        self._armed_executable: Path | None = None
         self._on_replay = on_replay
         self._proc_root = proc_root
         self._stop = threading.Event()
@@ -213,14 +214,26 @@ class CordialLaunchInterceptor:
                 proc_root=self._proc_root,
             )
 
+    def _poll_when_armed(self, previously_armed: bool) -> bool:
+        """Look for new engines while the proxy is ready for this Cordial."""
+        if not self._is_armed():
+            return False
+        executable = self._executable()
+        if not previously_armed or executable != self._armed_executable:
+            # A game opened before the proxy was ready may already be in play
+            self._armed_executable = executable
+            self._seen = {
+                (s.pid, s.start_ticks) for s in running_cordial_players(proc_root=self._proc_root)
+            }
+            return True
+        self._poll_once()
+        return True
+
     def _run(self) -> None:
-        while not self._stop.is_set():
+        armed = False
+        while not self._stop.wait(_POLL_SECONDS if armed else _INACTIVE_POLL_SECONDS):
             try:
-                armed = self._is_armed()
-                if self._stop.wait(_POLL_SECONDS if armed else _INACTIVE_POLL_SECONDS):
-                    return
-                if armed:
-                    self._poll_once()
+                armed = self._poll_when_armed(armed)
             except (OSError, RuntimeError, ValueError) as exc:
                 log_buffer.log('Launcher', f'Cordial watcher failed: {type(exc).__name__}: {exc}')
 

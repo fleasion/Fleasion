@@ -138,9 +138,16 @@ def verify_access(session: RosemarySession) -> None:
     if not session.running:
         msg = 'Managed Rosemary exited before its memory could be inspected'
         raise OSError(msg)
-    if not rosemary_memory_ready(session.process.pid):
-        msg = 'Managed Rosemary has no inspectable private memory'
-        raise OSError(msg)
+    if rosemary_memory_ready(session.process.pid):
+        return
+
+    # It may also have quit after the first check
+    msg = (
+        'Managed Rosemary has no inspectable private memory'
+        if session.running
+        else 'Managed Rosemary exited before its memory could be inspected'
+    )
+    raise OSError(msg)
 
 
 def scan_active(

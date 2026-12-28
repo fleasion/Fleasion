@@ -99,6 +99,20 @@ def test_access_probe_refuses_uninspectable_process(monkeypatch: pytest.MonkeyPa
         memory.verify_access(session)
 
 
+def test_access_probe_names_an_exit_that_happens_during_the_probe(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = SimpleNamespace(running=True, process=SimpleNamespace(pid=2363))
+
+    def exit_during_probe(_pid: int) -> bool:
+        session.running = False
+        return False
+
+    monkeypatch.setattr(memory, 'rosemary_memory_ready', exit_during_probe)
+    with pytest.raises(OSError, match='exited before its memory'):
+        memory.verify_access(session)  # type: ignore[arg-type]
+
+
 def test_shutdown_only_terminates_owned_managed_process(monkeypatch: pytest.MonkeyPatch) -> None:
     class Session:
         def __init__(self) -> None:

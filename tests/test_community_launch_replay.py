@@ -275,19 +275,83 @@ def test_native_cordial_watcher_handles_new_engine_only_and_never_flatpak(
         tmp_path, pid=592, name='cordial-run', comm='Main',
         argv=('cordial-run', '--profile', 'New'), mapped=True,
     )
-    watcher._poll_once()  # pyright: ignore[reportPrivateUsage]
-    assert called == []
+    was_armed = watcher._poll_when_armed(False)  # pyright: ignore[reportPrivateUsage]
+    assert not was_armed
+
+    # The proxy became ready while a game was already open
     armed[0] = True
-    watcher._poll_once()  # pyright: ignore[reportPrivateUsage]
-    assert called == [592]
+    was_armed = watcher._poll_when_armed(was_armed)  # pyright: ignore[reportPrivateUsage]
+    was_armed = watcher._poll_when_armed(was_armed)  # pyright: ignore[reportPrivateUsage]
+    assert called == []
+
     _proc(
         tmp_path, pid=593, name='cordial-run', comm='Main',
         argv=('cordial-run', '--profile', 'Flatpak'), mapped=True,
         cgroup='0::/app-flatpak-io.github.luohoa97.Cordial-500.scope',
     )
-    watcher._poll_once()  # pyright: ignore[reportPrivateUsage]
-    assert called == [592]
+    _proc(
+        tmp_path, pid=594, name='cordial-run', comm='Main',
+        argv=('cordial-run', '--profile', 'Armed'), mapped=True,
+    )
+    was_armed = watcher._poll_when_armed(was_armed)  # pyright: ignore[reportPrivateUsage]
+    watcher._poll_when_armed(was_armed)  # pyright: ignore[reportPrivateUsage]
+    assert called == [594]
     watcher.stop()
+
+
+def test_native_cordial_games_open_before_a_switch_are_left_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    proc, binary = _proc(
+        tmp_path, pid=691, name='cordial-run', comm='Main',
+        argv=('cordial-run', '--profile', 'Early'), mapped=True,
+    )
+    called: list[int] = []
+
+    def replay(snapshot: cordial_replay.CordialLaunchSnapshot, **_kwargs: object) -> bool:
+        called.append(snapshot.session.pid)
+        return True
+
+    monkeypatch.setattr(cordial_replay, 'replay_cordial_launch', replay)
+    armed = True
+    executable: Path | None = None
+    watcher = cordial_replay.CordialLaunchInterceptor(
+        is_armed=lambda: armed, proxy_url=lambda: _PROXY,
+        proxy_environment=lambda: {}, executable=lambda: executable, proc_root=proc,
+    )
+
+    def poll(previously_armed: bool) -> bool:
+        return watcher._poll_when_armed(previously_armed)  # pyright: ignore[reportPrivateUsage]
+
+    # Its engine is only known once Auto has settled on Cordial
+    was_armed = poll(False)
+    _proc(
+        tmp_path, pid=692, name='cordial-run', comm='Main',
+        argv=('cordial-run', '--profile', 'P2'), mapped=True,
+    )
+    executable = binary
+    was_armed = poll(was_armed)
+    was_armed = poll(was_armed)
+    assert called == []
+
+    # Opened while the proxy was off for a moment
+    armed = False
+    was_armed = poll(was_armed)
+    _proc(
+        tmp_path, pid=693, name='cordial-run', comm='Main',
+        argv=('cordial-run', '--profile', 'P3'), mapped=True,
+    )
+    armed = True
+    was_armed = poll(was_armed)
+    was_armed = poll(was_armed)
+    assert called == []
+
+    _proc(
+        tmp_path, pid=694, name='cordial-run', comm='Main',
+        argv=('cordial-run', '--profile', 'P4'), mapped=True,
+    )
+    poll(was_armed)
+    assert called == [694]
 
 
 def test_native_cordial_never_replays_unselected_executable(

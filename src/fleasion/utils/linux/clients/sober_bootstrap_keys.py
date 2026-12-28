@@ -69,14 +69,12 @@ def reusable_preconfigured_keylog(path: Path, state_path: Path) -> bool:
         return False
     try:
         directory = path.parent.lstat()
-        entry = path.lstat()
     except OSError:
         return False
     return (
         stat.S_ISDIR(directory.st_mode)
         and directory.st_uid == os.getuid()
         and directory.st_mode & 0o077 == 0
-        and entry.st_size <= 8 * 1024 * 1024
     )
 
 
@@ -109,8 +107,14 @@ def _create_private_file(path: Path) -> int:
 
 
 def arm(path: Path, state_path: Path, previous: KeylogOverrideState) -> bool:
-    """Create an empty 0600 key log and a crash-recovery ownership record."""
-    if path.exists() or path.is_symlink() or state_path.exists() or state_path.is_symlink():
+    """Prepare a 0600 key log and a crash-recovery ownership record."""
+    if path.is_symlink() or state_path.exists() or state_path.is_symlink():
+        return False
+
+    # A Sober left open recreates the file. When the user has no key log
+    # setting of their own, nothing else could have written to this path
+    leftover = path.exists()
+    if leftover and (previous['previous_present'] or not _valid_owned_file(path)):
         return False
     if not _private_parent(path) or not _private_parent(state_path, strict=False):
         return False
@@ -119,7 +123,11 @@ def arm(path: Path, state_path: Path, previous: KeylogOverrideState) -> bool:
         with os.fdopen(state_fd, 'w', encoding='utf-8') as destination:
             json.dump(previous, destination)
             destination.write('\n')
-        key_fd = _create_private_file(path)
+        key_fd = (
+            os.open(path, os.O_WRONLY | os.O_CLOEXEC | os.O_NOFOLLOW)
+            if leftover
+            else _create_private_file(path)
+        )
         try:
             os.fchmod(key_fd, 0o600)
         finally:

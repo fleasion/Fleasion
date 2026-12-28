@@ -190,7 +190,8 @@ def available_update(latest: VerifiedUpdate, *, config_dir: Path | None = None) 
             latest.pin == selected.pin
             and installer.installed_binary(selected.pin, config_dir=config_dir) is None
         )
-    return latest.pin.source_commit != selected_build(config_dir=config_dir).source_commit
+    # The same commit can be built again, and republishing one build changes nothing
+    return latest.pin != selected_build(config_dir=config_dir)
 
 
 def select_installed_update(latest: VerifiedUpdate, *, config_dir: Path | None = None) -> None:

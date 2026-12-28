@@ -214,3 +214,31 @@ def test_updated_fleasion_bundle_cannot_be_downgraded_by_old_signed_selection(
 
     new = updates.verify_document(_signed(signing_key, generation=2100, sha='c' * 40))
     assert updates.available_update(new, config_dir=tmp_path)
+
+
+def test_rebuilt_runtime_of_the_same_commit_is_offered(
+    signing_key: Ed25519PrivateKey, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def installed(*_args: object, **_kwargs: object) -> Path:
+        return tmp_path / 'rosemary'
+
+    monkeypatch.setattr(installer, 'PINNED_RELEASE_GENERATION', 0)
+    monkeypatch.setattr(installer, 'installed_binary', installed)
+    current = updates.verify_document(_signed(signing_key, generation=1300))
+    updates.select_installed_update(current, config_dir=tmp_path)
+
+    # Publishing the same files again only raises the generation
+    republished = updates.verify_document(_signed(signing_key, generation=1301))
+    assert not updates.available_update(republished, config_dir=tmp_path)
+
+    rebuilt = updates.verify_document(
+        _signed(
+            signing_key,
+            generation=1302,
+            changes={
+                'archive_sha256': {'arm64': 'e' * 64, 'x86_64': 'f' * 64},
+                'manifest_sha256': {'arm64': '1' * 64, 'x86_64': '2' * 64},
+            },
+        )
+    )
+    assert updates.available_update(rebuilt, config_dir=tmp_path)

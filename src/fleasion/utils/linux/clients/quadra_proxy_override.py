@@ -83,8 +83,14 @@ def _read_state(path: Path, settings_path: Path) -> dict[str, object] | None:
         and prior_length >= 0
         and state.get('prior_style') in {'missing', 'empty_array', 'tables'}
     )
+    prior_matches = state.get('prior_matches', {})
     entries_valid = (
-        isinstance(values, dict)
+        isinstance(prior_matches, dict)
+        and all(
+            isinstance(count, int) and count >= 0
+            for count in cast('dict[object, object]', prior_matches).values()
+        )
+        and isinstance(values, dict)
         and set(applied) == set(_MANAGED_NAMES)
         and all(isinstance(value, str) for value in applied.values())
     )
@@ -112,9 +118,24 @@ def _write(path: Path, contents: str, *, mode: int) -> None:
         temporary.unlink(missing_ok=True)
 
 
+def _matching_entries(entries: list[dict[str, object]], name: str, value: str) -> list[int]:
+    """Return where an enabled variable with exactly this value is listed."""
+    return [
+        index
+        for index, entry in enumerate(entries)
+        if entry.get('name') == name
+        and entry.get('value') == value
+        and entry.get('enabled') is True
+    ]
+
+
 def _restore(settings_path: Path, state_path: Path) -> bool:
     state = _read_state(state_path, settings_path)
     if state is None:
+        return True
+    if not settings_path.exists() and not settings_path.is_symlink():
+        # The proxy entries were deleted along with the settings
+        state_path.unlink()
         return True
     document = _read_settings(settings_path)
     variables: object = cast('MutableMapping[str, object]', document).get('environment_variables')
@@ -129,17 +150,19 @@ def _restore(settings_path: Path, state_path: Path) -> bool:
         raise TypeError(msg)
     entries = cast('list[dict[str, object]]', variables)
     prior_length = cast('int', state['prior_length'])
+
     # Never remove pre-existing entries, even when they have matching names/values.
-    for index in range(len(entries) - 1, prior_length - 1, -1):
-        entry = entries[index]
-        name = entry.get('name')
-        if (
-            isinstance(name, str)
-            and name in applied
-            and entry.get('value') == applied[name]
-            and entry.get('enabled') is True
-        ):
-            entries.pop(index)
+    # Positions can't tell them apart, since Quadra may have moved or removed some
+    prior_matches = cast('dict[str, int]', state.get('prior_matches', {}))
+    added: list[int] = []
+    for name, value in applied.items():
+        matches = _matching_entries(entries, name, value)
+        # Records written by older versions hold no counts
+        kept = prior_matches.get(name, sum(index < prior_length for index in matches))
+        added += matches[kept:]
+    for index in sorted(added, reverse=True):
+        entries.pop(index)
+
     if not entries and prior_length == 0:
         if state['prior_style'] == 'missing':
             cast('MutableMapping[str, object]', document).pop('environment_variables', None)
@@ -205,6 +228,9 @@ def _arm(proxy_url: str, settings_path: Path, state_path: Path) -> None:
         'settings_path': str(settings_path),
         'prior_length': len(entries),
         'prior_style': prior_style,
+        'prior_matches': {
+            name: len(_matching_entries(entries, name, value)) for name, value in applied.items()
+        },
         'applied': applied,
     }
     for name, value in applied.items():

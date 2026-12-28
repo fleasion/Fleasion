@@ -14,12 +14,22 @@ import threading
 import time
 from pathlib import Path
 
-__all__ = ['ProcEntry', 'proc_entries', 'process_pids_by_name']
+__all__ = [
+    'ProcEntry',
+    'parent_pid',
+    'proc_entries',
+    'process_executable',
+    'process_pids_by_name',
+    'runs_executable',
+]
 
 # Shorter than the 500 ms Roblox status poll, so every poll sees fresh processes
 _TABLE_TTL_SECONDS = 0.25
 _CMDLINE_HEAD_BYTES = 512
 _SYSTEM_PROC_ROOT = Path('/proc')
+
+# Linux adds this to the link once an update replaced or removed the file
+_DELETED_MARK = ' (deleted)'
 
 _UNREAD = object()
 
@@ -125,3 +135,28 @@ def process_pids_by_name(name: str, *, proc_root: Path = _SYSTEM_PROC_ROOT) -> l
     characters, so longer names never match.
     """
     return [entry.pid for entry in proc_entries(proc_root) if entry.comm() == name]
+
+
+def parent_pid(process: Path) -> int | None:
+    """Return the PID that started a process, or None once it is gone."""
+    try:
+        fields = (process / 'stat').read_text(encoding='utf-8').rsplit(')', 1)[1].split()
+        return int(fields[1]) if len(fields) > 1 else None
+    except OSError, IndexError, ValueError:
+        return None
+
+
+def process_executable(process: Path) -> Path:
+    """Return the path a process was started from, even if its file was replaced since."""
+    return Path(str((process / 'exe').readlink()).removesuffix(_DELETED_MARK))
+
+
+def runs_executable(process: Path, executable: Path) -> bool:
+    """Tell whether a process runs an installed program, or the version an update replaced."""
+    link = process / 'exe'
+    started_from = process_executable(process)
+    if link.readlink() == started_from:
+        return link.samefile(executable)
+
+    # The link still opens the old file, so only its path can be compared
+    return started_from == executable.resolve()

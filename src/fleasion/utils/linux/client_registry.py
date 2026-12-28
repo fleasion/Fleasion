@@ -40,7 +40,7 @@ from .clients.stud import (
     stud_data_root_for_bundle,
 )
 from .flatpak_cli import flatpak_app_installed
-from .proc_table import ProcEntry, proc_entries
+from .proc_table import ProcEntry, proc_entries, process_executable, runs_executable
 
 if TYPE_CHECKING:
     from collections.abc import (
@@ -254,9 +254,12 @@ class LinuxClientInstallation:
                 # Stud owns updates, its prefix and its running Rosemary child
                 return [*self.stud_command, uri] if uri else [*self.stud_command, '--roblox']
             # gtk-launch may activate the desktop handler through D-Bus, where
-            # Fleasion's per-launch proxy variables are not inherited.
+            # Fleasion's per-launch proxy variables are not inherited. Quadra
+            # and Nutmeg also get them from their own settings, so Nutmeg can
+            # still use it when there is nothing to start directly
+            startable = self.executable is not None and self.app_bundle is not None
             if self.quadra_launcher or (
-                self.desktop_launcher and not require_inherited_environment
+                self.desktop_launcher and not (require_inherited_environment and startable)
             ):
                 launcher = shutil.which('gtk-launch')
                 if launcher is not None and self.desktop_launcher:
@@ -609,10 +612,9 @@ def read_mocktail_session(  # ruff: ignore[too-many-return-statements]
             return None
         if process.stat().st_uid != os.getuid():
             return None
-        linked_exe = (process / 'exe').readlink()
-        if linked_exe.name != 'mocktail':
+        if process_executable(process).name != 'mocktail':
             return None
-        if executable is not None and not linked_exe.samefile(executable):
+        if executable is not None and not runs_executable(process, executable):
             return None
         if flatpak_id is not None:
             cgroup = (process / 'cgroup').read_text(encoding='utf-8', errors='replace')
@@ -673,10 +675,9 @@ def running_community_launchers(
             continue
         proc = entry.path
         try:  # ruff: ignore[too-many-statements-in-try-clause]
-            exe = proc / 'exe'
-            if exe.readlink().name != binary_name:
+            if process_executable(proc).name != binary_name:
                 continue
-            if executable is not None and not exe.samefile(executable):
+            if executable is not None and not runs_executable(proc, executable):
                 continue
             cmdline = (proc / 'cmdline').read_bytes().split(b'\0')
             if not cmdline or Path(os.fsdecode(cmdline[0])).name != binary_name:
@@ -708,10 +709,9 @@ def running_cordial_players(
             continue
         process = entry.path
         try:  # ruff: ignore[too-many-statements-in-try-clause]
-            exe = (process / 'exe').readlink()
-            if exe.name != 'cordial-run':
+            if process_executable(process).name != 'cordial-run':
                 continue
-            if executable is not None and not (process / 'exe').samefile(executable):
+            if executable is not None and not runs_executable(process, executable):
                 continue
             argv = (process / 'cmdline').read_bytes().split(b'\0')
             if not argv or Path(os.fsdecode(argv[0])).name != 'cordial-run':
@@ -773,7 +773,7 @@ def _running_sober_sessions(*, proc_root: Path, launcher: bool | None) -> tuple[
             if f'{SOBER_CLIENT.cgroup_marker}-' not in cgroup:
                 continue
             # Flatpak /app paths exist inside Sober's mount namespace, not ours
-            if comm == 'sober' and (process / 'exe').readlink().name != 'sober':
+            if comm == 'sober' and process_executable(process).name != 'sober':
                 continue
             stat_text = (process / 'stat').read_text(encoding='utf-8')
             fields = stat_text.rsplit(')', 1)[1].split()

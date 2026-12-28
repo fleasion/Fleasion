@@ -23,6 +23,7 @@ from fleasion.utils.linux.client_registry import (
     running_cordial_players,
     running_mocktail_players,
 )
+from fleasion.utils.linux.proc_table import parent_pid, process_executable
 from fleasion.utils.logging import log_buffer
 
 _MAX_ARGUMENT_BYTES = 64 * 1024
@@ -55,7 +56,15 @@ def _sessions(
         'mocktail', proc_root=proc_root, flatpak_id=installation.app_id
     )
     engines = running_mocktail_players(proc_root=proc_root, flatpak_id=installation.app_id)
-    return tuple({(s.pid, s.start_ticks): s for s in (*launchers, *engines)}.values())
+
+    # A running engine keeps children of the same program, which share its arguments
+    return tuple(
+        {
+            (session.pid, session.start_ticks): session
+            for session in (*launchers, *engines)
+            if not _started_by_nightcap(proc_root / str(session.pid), installation.app_id)
+        }.values()
+    )
 
 
 def _scope(process: Path, app_id: str) -> str | None:
@@ -71,6 +80,18 @@ def _scope(process: Path, app_id: str) -> str | None:
         if component.startswith(prefix) and component.endswith('.scope')
     }
     return next(iter(scopes)) if len(scopes) == 1 else None
+
+
+def _started_by_nightcap(process: Path, app_id: str) -> bool:
+    """Tell whether a process is a child of another one in the same Nightcap instance."""
+    parent = process.parent / str(parent_pid(process))
+    try:
+        if process_executable(parent).name != 'mocktail':
+            return False
+    except OSError:
+        return False
+    scope = _scope(process, app_id)
+    return scope is not None and scope == _scope(parent, app_id)
 
 
 def flatpak_community_scopes(
@@ -110,7 +131,7 @@ def _capture_session(  # ruff: ignore[too-many-return-statements]
     if scope is None:
         return None
     try:  # ruff: ignore[too-many-statements-in-try-clause]
-        if proc.stat().st_uid != os.getuid() or (proc / 'exe').readlink().name != binary:
+        if proc.stat().st_uid != os.getuid() or process_executable(proc).name != binary:
             return None
         raw = (proc / 'cmdline').read_bytes()
         if not raw.endswith(b'\0') or not 0 < len(raw) <= _MAX_ARGUMENT_BYTES:

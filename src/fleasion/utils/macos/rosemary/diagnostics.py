@@ -22,7 +22,7 @@ _MAX_LINE_LENGTH = 360
 
 # Never persist the raw subprocess output: Rosemary can echo -protocolString
 # and that argument can contain a one-use Roblox authentication ticket
-_SENSITIVE_URI = re.compile(r'(?i)(?:roblox-player:1\+|roblox://)[^\s"\'<>]*')
+_SENSITIVE_URI = re.compile(r'(?i)(?<![\w.])roblox(?:-player)?:[^\s"\'<>]+')
 _WEB_URI = re.compile(r'(?i)https?://[^\s"\'<>]+')
 _AUTH_VALUE = re.compile(
     r'(?i)(?:(?:\.ROBLOSECURITY|rbx-authentication-ticket|x-csrf-token|'
@@ -40,11 +40,16 @@ _OPAQUE = re.compile(r'(?<![\w])[A-Za-z0-9_+./=-]{40,}(?![\w])')
 _CONTROL = re.compile(r'[\x00-\x08\x0b-\x1f\x7f]')
 
 
+def redact_launch_links(text: str) -> str:
+    """Replace every Roblox launch link, which can hold a login ticket or a server code."""
+    return _SENSITIVE_URI.sub('<Roblox launch URI redacted>', text)
+
+
 def sanitize_output(raw: bytes) -> list[str]:
     """Keep useful error text without disclosing launch URIs or credentials."""
     lines: list[str] = []
     for raw_line in raw.decode('utf-8', errors='replace').splitlines()[-_MAX_DIAGNOSTIC_LINES:]:
-        clean = _SENSITIVE_URI.sub('<Roblox launch URI redacted>', raw_line)
+        clean = redact_launch_links(raw_line)
         clean = _WEB_URI.sub('<URL redacted>', clean)
         clean = _JSON_CREDENTIAL.sub('<JSON credential redacted>', clean)
         clean = _SENSITIVE_HEADER.sub('<sensitive header redacted>', clean)
