@@ -135,10 +135,18 @@ _FILENAME_LOOKALIKES: Final = str.maketrans(
 )
 """Look-alikes for the characters Windows refuses in file names."""
 
+_MAX_FILE_NAME_BYTES: Final = 200
+"""How much of a name a file keeps, which leaves room for a suffix in the 255 bytes file systems allow."""
+
 
 def safe_filename(name: str) -> str:
     """A name usable as a file name everywhere, with look-alikes for the characters Windows refuses."""
-    return name.translate(_FILENAME_LOOKALIKES)
+    return within_bytes(name.translate(_FILENAME_LOOKALIKES), _MAX_FILE_NAME_BYTES)
+
+
+def within_bytes(text: str, limit: int) -> str:
+    """The start of a text that fits in a number of UTF-8 bytes, without splitting a character."""
+    return text.encode(errors='ignore')[:limit].decode(errors='ignore')
 
 
 type SearchColumn = tuple[str, bool]

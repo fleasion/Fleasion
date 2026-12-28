@@ -185,7 +185,7 @@ class AddDumpDialog(QDialog):
         place_id = self.place_id_edit.text().strip()
         if not name and not place_id:
             return None
-        dump: dict[str, object] = {'name': name or f'Place {place_id}'}
+        dump: dict[str, object] = {'name': name or tr('prejsons.place_name', place_id=place_id)}
         with contextlib.suppress(ValueError):
             dump['placeId'] = int(place_id)
         for key, edit in (

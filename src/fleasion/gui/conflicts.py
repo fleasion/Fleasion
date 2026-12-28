@@ -180,12 +180,8 @@ def find_conflicts(source: RuleSource) -> list[Conflict]:
     for config, order, rule in source.iter_enabled_rules():
         for key, mode in replacement_rule_claims(rule):
             asset = str(key)
-            # Only report keys that actually participate in proxy routing.
-            # In process_batch_request, virtual rig keys are appended to
-            # all_keys, but only winning_keys (or synthetic slot removals)
-            # can become a local/CDN/ID route. Virtual keys also do not match
-            # _should_remove. Report them if the proxy implements routing later.
-            if asset in VIRTUAL_ANIMATION_KEYS or _request_scope(asset) is None:
+            # Only report keys that can match a request in the proxy
+            if _request_scope(asset) is None:
                 continue
             # The proxy overwrites within each mode, retaining other mode maps
             bucket = [
@@ -353,4 +349,6 @@ class ConflictBadge(QPushButton):
 
     def show_dialog(self) -> None:
         self.refresh(force=True)
-        ConflictsDialog(self.window(), self.conflicts).exec()
+        dialog = ConflictsDialog(self.window(), self.conflicts)
+        dialog.exec()
+        dialog.deleteLater()

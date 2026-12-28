@@ -18,7 +18,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import dataclass
 from enum import StrEnum
-from http import HTTPMethod
+from http import HTTPMethod, HTTPStatus
 from threading import Lock
 from typing import (
     TYPE_CHECKING,
@@ -148,11 +148,23 @@ class _StoreAssetRequest:
     metadata: dict[str, object]
 
 
+@dataclass(frozen=True, slots=True)
+class _CopyRequest:
+    """An asset to save from another one that Roblox serves from the same URL."""
+
+    source_id: AssetId
+    dest_id: AssetId
+    asset_type: int
+    url: str
+
+
 @dataclass(slots=True)
 class _CreatorPlaceScanState:
     attempted: set[str]
     place_ids: list[int]
     seen: set[int]
+    interrupted: bool = False
+    """Whether a page is missing for a reason that may pass, so there may be more places."""
 
 
 if TYPE_CHECKING:
@@ -204,12 +216,15 @@ class CacheScraper:
         self.cache_logs: dict[AssetId, CacheLogEntry] = {}
         # base CDN URL (no query) -> list[asset_id]  (1:many - same replacement ID -> same CDN URL)
         self._url_to_asset: dict[str, list[AssetId]] = {}
-        # TexturePack sub-asset lookup: sub_asset_id -> (parent_pack_id, map_index)
+        # Assets marked cached whose files are not saved yet, by ID, with the copies
+        # that wait for them. A mark is taken back when the save fails
+        self._saving: dict[str, list[_CopyRequest]] = {}
+        # TexturePack sub-asset lookup: sub_asset_id -> every (parent_pack_id, map_index)
         # map_index 0=Color/Albedo, 1=Normal, 2=ORM (Roughness+Metalness combined)
         # Populated when a TexturePack XML is successfully fetched and cached.
         # Lets the replacer resolve a sub-asset ID directly to the correct
         # texture slot without the user needing to know the parent pack ID.
-        self._texpack_subasset_lookup: dict[int, tuple[int, int]] = {}
+        self._texpack_subasset_lookup: dict[int, tuple[tuple[int, int], ...]] = {}
 
         # Per-slot raw KTX2 store for research/export.  One CDN URL may be
         # referenced by more than one TexturePack/slot, so keep every logical
@@ -276,6 +291,7 @@ class CacheScraper:
             self._executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix='cache_api')
             self.cache_logs.clear()
             self._url_to_asset.clear()
+            self._saving.clear()
             self._texpack_subasset_lookup.clear()
             self._url_to_texpack_slot.clear()
             self._texpack_vslot_channel.clear()
@@ -286,6 +302,44 @@ class CacheScraper:
         old_executor.shutdown(wait=False, cancel_futures=True)
         self.cache_manager.clear_memory_cache()
         log_buffer.log('Cache', 'Reset in-memory cache state and cancelled stale work')
+
+    # Which assets are cached
+
+    def _mark_cached(self, asset_id: AssetId) -> None:
+        """Count a tracked asset as cached from the moment its save is queued, with the lock held."""
+        self.cache_logs[asset_id]['cached'] = True
+        self._saving.setdefault(str(asset_id), [])
+
+    def _unmark_cached(self, asset_id: str) -> None:
+        """Have the next download of an asset captured, with the lock held."""
+        # Batches name assets by numbers or by text
+        keys: tuple[AssetId, ...] = (asset_id, int(asset_id)) if asset_id.isdigit() else (asset_id,)
+        for key in keys:
+            if (info := self.cache_logs.get(key)) is not None:
+                info.pop('cached', None)
+
+    def _finish_saving(self, asset_id: str, *, stored: bool, generation: int | None) -> None:
+        """Start the copies that waited for an asset, or give them all up if it was not saved."""
+        with self._lock:
+            if generation is not None and generation != self._work_generation:
+                return
+            waiting = self._saving.pop(asset_id, [])
+            if not stored:
+                self._unmark_cached(asset_id)
+                abandoned, waiting = waiting, []
+                while abandoned:
+                    dest_id = str(abandoned.pop().dest_id)
+                    self._unmark_cached(dest_id)
+                    abandoned.extend(self._saving.pop(dest_id, []))
+
+        for copy in waiting:
+            self._submit_background(self._copy_cached_asset, copy, generation=generation)
+
+    def forget_assets(self, assets: Iterable[tuple[str, int]]) -> None:
+        """Capture deleted assets, given by ID and type, again the next time they are downloaded."""
+        with self._lock:
+            for asset_id, _asset_type in assets:
+                self._unmark_cached(asset_id)
 
     # Called from server MITM thread for assetdelivery batch responses
 
@@ -308,7 +362,7 @@ class CacheScraper:
         # Late joiners: newly tracked assets whose CDN URL already has a
         # cached sibling from a previous batch.  The Roblox client won't
         # re-fetch the CDN URL, so we must copy the content ourselves.
-        to_copy: list[tuple[AssetId, AssetId, int, str]] = []  # source, dest, type, URL
+        to_copy: list[_CopyRequest] = []
         # Both supported JSON decoders produce dictionaries with string keys
         texpack_request_slots = request_slot_map(
             cast('JsonArray', req_items), infer_repeated_assets=True
@@ -407,11 +461,11 @@ class CacheScraper:
                         if revision != cache_revision:
                             cached_sibling = _first_cached_sibling(url_list, self.cache_logs)
                             indexed_siblings[base_url] = (cached_sibling, cache_revision)
-                    if cached_sibling is not None:
-                        if 'cached' not in self.cache_logs[asset_id]:
-                            cache_revision += 1
-                        self.cache_logs[asset_id]['cached'] = True
-                        to_copy.append((cached_sibling, asset_id, asset_type, location))
+                    # An asset cached from another URL needs no copy
+                    if cached_sibling is not None and 'cached' not in self.cache_logs[asset_id]:
+                        cache_revision += 1
+                        self._mark_cached(asset_id)
+                        to_copy.append(_CopyRequest(cached_sibling, asset_id, asset_type, location))
 
                     url_list.append(asset_id)
                     if indexed is not None:
@@ -421,15 +475,8 @@ class CacheScraper:
                     tracked += 1
 
         # Submit copy tasks outside the lock
-        for source_id, dest_id, asset_type, url in to_copy:
-            self._submit_background(
-                self._copy_cached_asset,
-                source_id,
-                dest_id,
-                asset_type,
-                url,
-                generation=generation,
-            )
+        for copy in to_copy:
+            self._submit_background(self._copy_cached_asset, copy, generation=generation)
 
         if tracked > 0:
             log_buffer.log('Cache', f'Tracking {format_count(tracked, "asset")} for caching')
@@ -473,7 +520,7 @@ class CacheScraper:
                 for aid in asset_ids:
                     info = self.cache_logs.get(aid)
                     if info and 'cached' not in info:
-                        info['cached'] = True
+                        self._mark_cached(aid)
                         pending.append((aid, info.get('assetTypeId', 0)))
         if not pending and not tp_slot_metas_early:
             return
@@ -852,10 +899,11 @@ class CacheScraper:
         )
 
     # Creator place-ID cache (class-level, shared across threads)
-    _creator_place_cache: ClassVar[dict[int, list[int] | int]] = {}
-    # Fast-path: creator_id -> last place_id that successfully downloaded an asset.
+    # Users and groups are numbered separately, so the type is part of the key
+    _creator_place_cache: ClassVar[dict[tuple[int, int | None], list[int]]] = {}
+    # Fast-path: creator -> last place_id that successfully downloaded an asset.
     # Avoids re-iterating the full games list for the same creator.
-    _creator_last_success: ClassVar[dict[int, int]] = {}
+    _creator_last_success: ClassVar[dict[tuple[int, int | None], int]] = {}
 
     @staticmethod
     def _creator_info_from_payload(raw: bytes) -> tuple[int | None, int | None]:
@@ -916,20 +964,23 @@ class CacheScraper:
         host: str,
         base_path: str,
         max_pages: int,
-        place_ids: list[int],
-        seen: set[int],
+        state: _CreatorPlaceScanState,
     ) -> None:
         cursor = ''
         for _page in range(max_pages):
             path = base_path + (f'&cursor={cursor}' if cursor else '')
-            raw = self._https_get(host, path, extra_headers={'Accept': 'application/json'})
+            raw, status = self._https_get(
+                host, path, extra_headers={'Accept': 'application/json'}, return_status=True
+            )
             if not raw:
+                if status is None or status == HTTPStatus.TOO_MANY_REQUESTS or status >= 500:
+                    state.interrupted = True
                 return
             page_ids, cursor = self._place_page_from_payload(raw)
             for place_id in page_ids:
-                if place_id not in seen:
-                    place_ids.append(place_id)
-                    seen.add(place_id)
+                if place_id not in state.seen:
+                    state.place_ids.append(place_id)
+                    state.seen.add(place_id)
             if not cursor:
                 return
 
@@ -949,8 +1000,7 @@ class CacheScraper:
                 'games.roblox.com',
                 base_path,
                 max_pages,
-                state.place_ids,
-                state.seen,
+                state,
             )
 
     def _fetch_place_ids_for_creator(self, creator_id: int, creator_type: int | None) -> list[int]:
@@ -959,26 +1009,28 @@ class CacheScraper:
         Uses games.roblox.com which is public and needs no auth.
         Returns a list of rootPlace.id values (may be empty).
         """
-        if creator_id in self._creator_place_cache:
-            cached = self._creator_place_cache[creator_id]
-            return cached if isinstance(cached, list) else ([cached] if cached else [])
+        creator = (creator_id, creator_type)
+        cached = self._creator_place_cache.get(creator)
+        if cached is not None:
+            return cached
         if creator_type not in {1, 2}:
-            self._creator_place_cache[creator_id] = []
             return []
 
         state = _CreatorPlaceScanState(attempted=set(), place_ids=[], seen=set())
         try:
             for limit in CREATOR_GAME_PAGE_LIMITS:
                 found_before_limit = len(state.place_ids)
+                state.interrupted = False
                 self._scan_creator_game_limit(creator_id, creator_type, limit, state)
                 if len(state.place_ids) > found_before_limit:
                     break
         except (AttributeError, TypeError, ValueError) as exc:
             log_buffer.log('Cache', f'Place ID lookup failed for creator {creator_id}: {exc}')
-            self._creator_place_cache[creator_id] = []
             return []
 
-        self._creator_place_cache[creator_id] = state.place_ids
+        # What a failed request left out is asked for again next time
+        if not state.interrupted:
+            self._creator_place_cache[creator] = state.place_ids
         if state.place_ids:
             log_buffer.log(
                 'Cache',
@@ -1025,7 +1077,7 @@ class CacheScraper:
 
         # Fast-path: if we previously succeeded with a place ID for this creator,
         # try it first before iterating the full list.
-        last_success = self._creator_last_success.get(creator_id)
+        last_success = self._creator_last_success.get((creator_id, creator_type))
         if last_success is not None and last_success in place_ids:
             log_buffer.log('Cache', f'Trying cached place {last_success} for asset {asset_id}')
             retry_hdrs = {**hdrs, 'Roblox-Place-Id': str(last_success)}
@@ -1059,7 +1111,7 @@ class CacheScraper:
                     'Cache',
                     f'Successfully downloaded privated asset {asset_id} (place {place_id})',
                 )
-                self._creator_last_success[creator_id] = place_id
+                self._creator_last_success[creator_id, creator_type] = place_id
                 return data, status
 
         log_buffer.log('Cache', f'All {len(place_ids)} place IDs failed for asset {asset_id}')
@@ -1095,13 +1147,14 @@ class CacheScraper:
         self,
         request: _FetchUpdateRequest,
         generation: int | None,
-    ) -> bool:
+    ) -> bool | None:
+        """Save a texture as a PNG and tell whether that worked, or None if it has none to save."""
         if request.asset_type not in {1, 13} or not request.inner_content:
-            return False
+            return None
         try:
             png_bytes = texture.ktx_to_png(request.inner_content)
         except texture.TextureError:
-            return False
+            return None
 
         request.metadata['content_length'] = len(png_bytes)
         success = self._store_asset_if_current(
@@ -1114,7 +1167,7 @@ class CacheScraper:
         )
         if success:
             log_buffer.log('Cache', f'KTX→PNG (local): {request.asset_id}')
-        return True
+        return success
 
     @staticmethod
     def _api_conversion_description(asset_type: int, content: bytes) -> str | None:
@@ -1130,10 +1183,11 @@ class CacheScraper:
         request: _FetchUpdateRequest,
         content: bytes,
         generation: int | None,
-    ) -> bool:
+    ) -> bool | None:
+        """Save what the API converted and tell whether that worked, or None if it is unusable."""
         description = self._api_conversion_description(request.asset_type, content)
         if description is None:
-            return False
+            return None
 
         request.metadata['content_length'] = len(content)
         success = self._store_asset_if_current(
@@ -1164,15 +1218,15 @@ class CacheScraper:
                         content,
                         generation=generation,
                     )
-        return True
+        return success
 
     def _store_raw_fallback(
         self,
         request: _FetchUpdateRequest,
         generation: int | None,
-    ) -> None:
+    ) -> bool:
         if request.original_content is None:
-            return
+            return False
         request.metadata['content_length'] = len(request.original_content)
         success = self._store_asset_if_current(
             generation,
@@ -1185,32 +1239,37 @@ class CacheScraper:
         if success:
             type_name = self.cache_manager.get_asset_type_name(request.asset_type)
             log_buffer.log('Cache', f'Cached {type_name} (raw fallback): {request.asset_id}')
+        return success
 
     def _fetch_and_update_cache_unchecked(
         self,
         request: _FetchUpdateRequest,
         generation: int | None,
-    ) -> None:
+    ) -> bool:
         if not self._generation_is_current(generation):
-            return
-        if self._try_local_texture_conversion(request, generation):
-            return
+            return False
+        stored = self._try_local_texture_conversion(request, generation)
+        if stored is not None:
+            return stored
 
         api_content = self._fetch_from_api(request.asset_id)
-        if api_content and self._store_api_conversion(request, api_content, generation):
-            return
-        self._store_raw_fallback(request, generation)
+        if api_content:
+            stored = self._store_api_conversion(request, api_content, generation)
+        return self._store_raw_fallback(request, generation) if stored is None else stored
 
     def _fetch_and_update_cache(
         self,
         request: _FetchUpdateRequest,
         generation: int | None = None,
     ) -> None:
+        restored = False
+
         def restore_original(_exc: Exception) -> None:
+            nonlocal restored
             if request.original_content is None or not self._generation_is_current(generation):
                 return
             with contextlib.suppress(Exception):
-                self._store_asset_if_current(
+                restored = self._store_asset_if_current(
                     generation,
                     asset_id=request.asset_id,
                     asset_type=request.asset_type,
@@ -1219,17 +1278,18 @@ class CacheScraper:
                     metadata=request.metadata,
                 )
 
-        _best_effort(
+        stored = _best_effort(
             lambda: self._fetch_and_update_cache_unchecked(request, generation),
             category='Cache',
             failure_prefix=f'Background conversion error for {request.asset_id}',
-            fallback=None,
+            fallback=False,
             on_error=restore_original,
         )
+        self._finish_saving(request.asset_id, stored=stored or restored, generation=generation)
 
     @property
-    def texpack_subasset_lookup(self) -> dict[int, tuple[int, int]]:
-        """TexturePack map asset IDs to their pack ID and Fleasion global index."""
+    def texpack_subasset_lookup(self) -> dict[int, tuple[tuple[int, int], ...]]:
+        """TexturePack map asset IDs to the packs using them, by pack ID and Fleasion global index."""
         return self._texpack_subasset_lookup
 
     def _populate_texpack_subasset_lookup(
@@ -1263,7 +1323,10 @@ class CacheScraper:
                 with self._lock:
                     if generation is not None and generation != self._work_generation:
                         return
-                    self._texpack_subasset_lookup[sub_id] = (parent_id, global_index)
+                    uses = self._texpack_subasset_lookup.get(sub_id, ())
+                    use = (parent_id, global_index)
+                    if use not in uses:
+                        self._texpack_subasset_lookup[sub_id] = (*uses, use)
                 added += 1
             if channel is not None:
                 with self._lock:
@@ -1458,7 +1521,7 @@ class CacheScraper:
         request: _StoreAssetRequest,
         generation: int | None = None,
     ) -> None:
-        def store() -> None:
+        def store() -> bool:
             success = self._store_asset_if_current(
                 generation,
                 asset_id=request.asset_id,
@@ -1473,60 +1536,75 @@ class CacheScraper:
                     'Cache',
                     f'Cached {type_name}: {request.asset_id} ({len(request.data)} bytes)',
                 )
+            return success
 
-        _best_effort(
+        stored = _best_effort(
             store,
             category='Cache',
             failure_prefix=f'Cache store error for {request.asset_id}',
-            fallback=None,
+            fallback=False,
         )
+        self._finish_saving(request.asset_id, stored=stored, generation=generation)
 
     def _copy_cached_asset_unchecked(
-        self,
-        source_id: AssetId,
-        dest_id: AssetId,
-        asset_type: int,
-        url: str,
-        generation: int | None,
-    ) -> None:
+        self, copy: _CopyRequest, source_type: int, generation: int | None
+    ) -> bool:
         if not self._generation_is_current(generation):
-            return
-        data = self.cache_manager.get_asset(str(source_id), asset_type)
-        if not data or not self._generation_is_current(generation):
-            return
+            return False
+        source_id, dest_id = str(copy.source_id), str(copy.dest_id)
+
+        # Packs sharing a map each have a manifest of their own, which only the API tells
+        if copy.asset_type == 63:
+            return self._fetch_and_update_cache_unchecked(
+                _FetchUpdateRequest(
+                    asset_id=dest_id,
+                    asset_type=copy.asset_type,
+                    url=copy.url,
+                    metadata={'url': copy.url.split('?', maxsplit=1)[0]},
+                    original_content=None,
+                    inner_content=None,
+                ),
+                generation,
+            )
+
+        # A pack's cached file is its manifest, not what the URL serves
+        data = None if source_type == 63 else self.cache_manager.get_asset(source_id, source_type)
+        if not data:
+            return False
         success = self._store_asset_if_current(
             generation,
-            asset_id=str(dest_id),
-            asset_type=asset_type,
+            asset_id=dest_id,
+            asset_type=copy.asset_type,
             data=data,
-            url=url,
-            metadata={'replicated_from': str(source_id)},
+            url=copy.url,
+            metadata={'replicated_from': source_id},
         )
         if success:
-            type_name = self.cache_manager.get_asset_type_name(asset_type)
+            type_name = self.cache_manager.get_asset_type_name(copy.asset_type)
             log_buffer.log('Cache', f'Replicated {type_name}: {dest_id} (from {source_id})')
+        return success
 
-    def _copy_cached_asset(
-        self,
-        source_id: AssetId,
-        dest_id: AssetId,
-        asset_type: int,
-        url: str,
-        generation: int | None = None,
-    ) -> None:
+    def _copy_cached_asset(self, copy: _CopyRequest, generation: int | None = None) -> None:
         """Copy an already-cached asset to a new asset ID (cross-batch replication)."""
-        _best_effort(
-            lambda: self._copy_cached_asset_unchecked(
-                source_id,
-                dest_id,
-                asset_type,
-                url,
-                generation,
-            ),
+        with self._lock:
+            if generation is not None and generation != self._work_generation:
+                return
+
+            # The source may still be downloading its conversion, or be a copy itself
+            waiting = self._saving.get(str(copy.source_id))
+            if waiting is not None:
+                waiting.append(copy)
+                return
+            source = self.cache_logs.get(copy.source_id)
+            source_type = copy.asset_type if source is None else source['assetTypeId']
+
+        stored = _best_effort(
+            lambda: self._copy_cached_asset_unchecked(copy, source_type, generation),
             category='Cache',
-            failure_prefix=f'Replication error {source_id}->{dest_id}',
-            fallback=None,
+            failure_prefix=f'Replication error {copy.source_id}->{copy.dest_id}',
+            fallback=False,
         )
+        self._finish_saving(str(copy.dest_id), stored=stored, generation=generation)
 
     def _store_asset_if_current(
         self,

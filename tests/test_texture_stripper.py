@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import pytest
 
-from tests.proxy_fakes import replacements_from, use_replacements
+from tests.proxy_fakes import cdn_route, replacements_from, use_replacements
 
 from fleasion.cache import conversions
 from fleasion.proxy.assets import texpack_slots
@@ -182,7 +182,7 @@ def test_local_replacement_takes_priority_over_type_removal(
 
 def test_whole_texturepack_id_replacement_swaps_parent_without_downloading_xml() -> None:
     class _Scraper:
-        texpack_subasset_lookup: dict[int, tuple[int, int]] = {}
+        texpack_subasset_lookup: dict[int, tuple[tuple[int, int], ...]] = {}
 
         @staticmethod
         def fetch_asset_with_place_id_retry(*_args: object, **_kwargs: object) -> Never:
@@ -384,7 +384,6 @@ def test_texturepack_fidelity_decodes_slot_and_quality() -> None:
 
 
 def test_texturepack_partial_batch_uses_fidelity_before_occurrence_order() -> None:
-    stripper = _make_stripper(_Config())
     requests: list[_JsonValue] = [
         _texpack_request(
             88088208586015,
@@ -398,19 +397,18 @@ def test_texturepack_partial_batch_uses_fidelity_before_occurrence_order() -> No
         ),
     ]
 
-    assert stripper.request_slot_map(requests, {88088208586015}) == {
+    assert texpack_slots.request_slot_map(requests, {88088208586015}) == {
         0: 2,
         1: 1,
     }
 
 
 def test_slot_inference_handles_non_texture_batches_and_repeated_implicit_packs() -> None:
-    stripper = _make_stripper(_Config())
     ordinary: list[_JsonValue] = [
         {'assetId': 1, 'assetType': 'MeshPart'},
         {'assetId': 2, 'assetType': 'Audio'},
     ]
-    assert stripper.request_slot_map(ordinary) == {}
+    assert texpack_slots.request_slot_map(ordinary) == {}
     assert _infer_slots(ordinary) == {}
 
     repeated: list[_JsonValue] = [
@@ -519,7 +517,7 @@ def test_disabling_config_invalidates_queued_local_route(tmp_path: Path) -> None
     config.replacements_generation += 1
 
     assert not stripper.has_pending()
-    assert stripper.check_cdn_request('fts.rbxcdn.com', '/old-content') is None
+    assert cdn_route(stripper, 'fts.rbxcdn.com', '/old-content') is None
 
 
 def test_discard_batch_cleans_orphans_without_touching_other_batches(tmp_path: Path) -> None:
@@ -569,7 +567,7 @@ def test_reset_rejects_response_from_old_batch(tmp_path: Path) -> None:
     stripper.process_batch_response(body, response, {}, 'old-batch')
 
     assert not stripper.has_pending()
-    assert stripper.check_cdn_request('fts.rbxcdn.com', '/stale-content') is None
+    assert cdn_route(stripper, 'fts.rbxcdn.com', '/stale-content') is None
 
 
 def test_replacement_precheck_stops_and_backs_off_after_network_failure(
@@ -829,7 +827,7 @@ def test_unavailable_asset_with_local_replacement_is_served_locally(tmp_path: Pa
     assert errors[0]['code'] == 403
 
     path = location.removeprefix('https://fts.rbxcdn.com')
-    assert stripper.check_cdn_request('fts.rbxcdn.com', path) == ('local', str(replacement))
+    assert cdn_route(stripper, 'fts.rbxcdn.com', path) == ('local', str(replacement))
     assert not stripper.has_pending()
 
 
@@ -841,7 +839,7 @@ def test_unavailable_asset_with_cdn_replacement_is_redirected() -> None:
     assert rewritten is not None
     location = cast('str', cast('list[_JsonObject]', json.loads(rewritten))[0]['location'])
     path = location.removeprefix('https://fts.rbxcdn.com')
-    assert stripper.check_cdn_request('fts.rbxcdn.com', path) == (
+    assert cdn_route(stripper, 'fts.rbxcdn.com', path) == (
         'cdn',
         'https://example.com/gothic.ogg',
     )
@@ -871,7 +869,7 @@ def test_unavailable_asset_with_v2_location_list_uses_proxy_route(tmp_path: Path
     locations = cast('list[_JsonObject]', items[0]['locations'])
     location = cast('str', locations[0]['location'])
     assert location.startswith('https://fts.rbxcdn.com/__fleasion__/asset/')
-    assert stripper.check_cdn_request('fts.rbxcdn.com', location.removeprefix('https://fts.rbxcdn.com')) == (
+    assert cdn_route(stripper, 'fts.rbxcdn.com', location.removeprefix('https://fts.rbxcdn.com')) == (
         'local', str(replacement)
     )
 
@@ -912,7 +910,7 @@ def test_unavailable_asset_v3_envelope_roundtrip_preserves_metadata(tmp_path: Pa
     assert data['nonce'] == 'response-preserved'
     items = cast('list[dict[str, object]]', data['assets'])
     location = cast('str', items[0]['location'])
-    assert stripper.check_cdn_request('fts.rbxcdn.com', location.removeprefix('https://fts.rbxcdn.com')) == (
+    assert cdn_route(stripper, 'fts.rbxcdn.com', location.removeprefix('https://fts.rbxcdn.com')) == (
         'local', str(replacement)
     )
 

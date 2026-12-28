@@ -10,8 +10,9 @@ from __future__ import annotations
 
 import os
 import re
+import uuid
 from pathlib import Path
-from threading import Thread
+from threading import Lock, Thread
 from typing import TYPE_CHECKING, Literal
 from urllib.parse import parse_qsl, urlparse
 
@@ -25,7 +26,6 @@ from fleasion.proxy.assets.delivery import (
     is_direct_asset_path,
 )
 from fleasion.proxy.assets.prewarm import filter_prewarm_stream
-from fleasion.proxy.assets.texpack_slots import request_slot_map
 from fleasion.utils import format_count, log_buffer
 from fleasion.utils.formats import fast_json
 from fleasion.utils.formats.json_types import as_json_object
@@ -103,6 +103,7 @@ class TextureStripper:
         self.orm = textures.OrmCompositor(self.precheck.local_copy, self._cache_manager)
 
         # Routes are dropped once the replacement maps are rebuilt
+        self._sync_lock = Lock()
         self._seen = replacements.current()
         self._seen_generation = replacements.generation
 
@@ -153,13 +154,16 @@ class TextureStripper:
 
     def _sync_replacements(self) -> ReplacementSnapshot:
         """The current maps, dropping every route once they were rebuilt."""
-        generation = self.replacements.generation
-        snapshot = self.replacements.current()
-        if snapshot is not self._seen:
-            self.reset_routes('replacement configuration changed')
-            self._seen = snapshot
-        self._seen_generation = generation
-        return snapshot
+        # Two batches noticing the same rebuild must not both reset, as the later
+        # reset would drop what the earlier batch has queued since
+        with self._sync_lock:
+            generation = self.replacements.generation
+            snapshot = self.replacements.current()
+            if snapshot is not self._seen:
+                self.reset_routes('replacement configuration changed')
+                self._seen = snapshot
+            self._seen_generation = generation
+            return snapshot
 
     def _sync_routes(self) -> None:
         """Drop every route once the maps were rebuilt, without reading config files.
@@ -186,12 +190,6 @@ class TextureStripper:
     def precheck_anim_rigs(self) -> None:
         """Create rig-converted copies of every animation replacement ahead of use."""
         self.animations.preconvert(self.precheck.animation_paths())
-
-    def request_slot_map(
-        self, items: JsonArray, slot_target_ids: set[int] | None = None
-    ) -> dict[int, int]:
-        """TexturePack slot of each batch request entry, by index."""
-        return request_slot_map(items, slot_target_ids)
 
     def route_slot_replacement(
         self,
@@ -327,17 +325,17 @@ class TextureStripper:
         request_items = _decode_list(req_body) or []
 
         # Rules are read again, since the request was rewritten from a snapshot
-        replacements, _, cdn, local = self._sync_replacements().maps
-        orm, normal = textures.channel_overrides(replacements, cdn, local)
-        slot_targets = {
-            int(key.split(':', 1)[0])
-            for key in (*cdn, *local)
-            if isinstance(key, str) and ':' in key and key.split(':', 1)[0].isdigit()
-        }
-        slots = self.request_slot_map(request_items, slot_targets)
-        response = BatchResponse(
-            self, batch_id, items, request_items, slots, local, cdn, orm, normal
-        )
+        snapshot = self._sync_replacements()
+        sent = self.routes.take_sent(batch_id)
+        response = BatchResponse(self, batch_id, items, request_items, sent)
+
+        # Conversions are slow, so they come before the lock every download takes
+        if unrouted := response.unrouted_slots():
+            rules = self._batch_rules(snapshot.maps, snapshot.filtered)
+            for index, asset_id, slot, type_id in unrouted:
+                route = self._slot_route(rules, asset_id, slot, type_id)
+                if route is not None:
+                    response.recovered[index] = route
 
         with self.routes.lock:
             locations_before = self._response_locations(items)
@@ -385,6 +383,9 @@ class TextureStripper:
     def check_cdn_request(self, host: str, path: str) -> CdnMatch | None:
         """Return the route action and its value for a CDN request, or ``None``.
 
+        This never waits. A synthetic URL without a route may have expired, which
+        :meth:`resolve_expired_route` can fix.
+
         ``RouteAction.ANIM_RIG`` means: let the upstream CDN request proceed normally so the
         session can read the original response bytes, detect the rig, then
         serve the rig-matched local replacement file instead.
@@ -405,16 +406,15 @@ class TextureStripper:
         # replacement-config change (which clears the routes above) can't
         # break a thumbnail Roblox already received
         pfp_file = lookup_local_image(host, path)
-        if pfp_file is not None:
-            return RouteAction.LOCAL, pfp_file
-        resolved = self._resolve_stale_synthetic(host, path)
-        return as_cdn_match(resolved) if resolved is not None else None
+        return (RouteAction.LOCAL, pfp_file) if pfp_file is not None else None
 
     @staticmethod
     def _log_cdn_match(base_url: str, match: CdnMatch) -> None:
         match match:
-            case (RouteAction.ANIM_RIG, (path, _rig)):
-                action, target = 'anim_rig', Path(path)
+            case (RouteAction.ANIM_RIG, candidates):
+                if candidates[0].path is None:
+                    return
+                action, target = 'anim_rig', Path(candidates[0].path)
             case (RouteAction.LOCAL | RouteAction.SOLID | RouteAction.SOLID_V3 as action, path):
                 target = Path(path)
             case _:
@@ -432,8 +432,10 @@ class TextureStripper:
             f'target={textures.file_label(str(target))} exists={exists} bytes={size}',
         )
 
-    def _resolve_stale_synthetic(self, host: str, path: str) -> PendingValue | None:
+    def resolve_expired_route(self, host: str, path: str) -> CdnMatch | None:
         """Rebuild a synthetic route that outlived its table entry from current rules.
+
+        This may take a download, so it does not belong on the event loop.
 
         Roblox keeps batch locations in a persistent redirect cache, so it can
         request a synthetic URL after a config change or proxy restart cleared
@@ -445,11 +447,13 @@ class TextureStripper:
         if parsed is None:
             return None
         asset_id, map_index, type_id = parsed
-        maps = self.replacements.current().maps
+        snapshot = self.replacements.current()
         resolved = (
-            self._resolve_stale_asset(asset_id, type_id, maps)
+            self._resolve_stale_asset(asset_id, type_id, snapshot.maps)
             if map_index is None
-            else self._resolve_stale_slot(asset_id, map_index, type_id, maps)
+            else self._slot_route(
+                self._batch_rules(snapshot.maps, snapshot.filtered), asset_id, map_index, type_id
+            )
         )
         if resolved is None:
             return None
@@ -459,7 +463,7 @@ class TextureStripper:
             'Replacer',
             f'Re-resolved expired replacement route for {asset_id}{slot} ({resolved[0]})',
         )
-        return resolved
+        return as_cdn_match(resolved)
 
     def _resolve_stale_asset(
         self, asset_id: int, type_id: int | None, maps: ReplacementMaps
@@ -477,42 +481,17 @@ class TextureStripper:
                 break
         return RouteAction.CDN, _DIRECT_ASSET_FALLBACK_URL.format(asset_id=asset_id)
 
-    def _resolve_stale_slot(
-        self, asset_id: int, map_index: int, type_id: int | None, maps: ReplacementMaps
+    def _slot_route(
+        self, rules: BatchRules, asset_id: AssetKey, slot: int, type_id: AssetKey | None
     ) -> PendingValue | None:
-        """Rebuild a TexturePack slot route the way batch responses choose it."""
-        replacements, _, cdn_replacements, local_replacements = maps
-
-        # The ORM slot serves a composite when its channels are overridden
-        if map_index == 2:
-            orm, normal = textures.channel_overrides(
-                replacements, cdn_replacements, local_replacements
-            )
-            channels, normal_source = textures.channels_for_pack(asset_id, orm, normal)
-            composite = (
-                self.orm.build(asset_id, channels, normal_source=normal_source)
-                if channels
-                else None
-            )
-            if composite:
-                return RouteAction.LOCAL, composite
-
-        # Same specificity as batch responses: exact slot, asset, wildcard slot, type
-        keys: list[AssetKey] = [
-            f'{asset_id}:{map_index}',
-            asset_id,
-            f'{textures.WILDCARD_PACK}:{map_index}',
-            *(() if type_id is None else (type_id,)),
-        ]
-        local_key = next((k for k in keys if k in local_replacements), None)
-        if local_key is not None:
-            return RouteAction.LOCAL, textures.convert_texpack_local(
-                local_replacements[local_key], map_index=map_index
-            )
-        cdn_key = next((k for k in keys if k in cdn_replacements), None)
-        if cdn_key is not None:
-            return RouteAction.CDN, cdn_replacements[cdn_key]
-        return None
+        """Route a single TexturePack slot exactly as a batch request for it would."""
+        batch_id = uuid.uuid4().hex
+        self.routes.register_batch(batch_id)
+        try:
+            key = BatchRequest(self, batch_id, [], rules).route_slot(asset_id, slot, type_id)
+            return self.routes.take_pending(key)
+        finally:
+            self.routes.discard_batch(batch_id)
 
     @staticmethod
     def choose_filtered_route(
@@ -539,7 +518,8 @@ class TextureStripper:
         prefer_v3: bool = False,
     ) -> bytes:
         """Inject a replacement OBJ into a SolidModel CDN response."""
-        self.routes.take_solid_injection(cdn_url, obj_path_str)
+        if not self._synthetic_cdn_enabled:
+            self.routes.take_solid_injection(cdn_url, obj_path_str)
         try:
             modified = meshes.inject_obj_into_solidmodel(
                 resp_body, Path(obj_path_str), prefer_v3=prefer_v3

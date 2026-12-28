@@ -21,8 +21,8 @@ from libfleasion import texture
 
 
 def _clear_creator_caches() -> None:
-    place_cache = cast('dict[int, list[int] | int]', CacheScraper.__dict__['_creator_place_cache'])
-    last_success = cast('dict[int, int]', CacheScraper.__dict__['_creator_last_success'])
+    place_cache = cast('dict[object, list[int]]', CacheScraper.__dict__['_creator_place_cache'])
+    last_success = cast('dict[object, int]', CacheScraper.__dict__['_creator_last_success'])
     place_cache.clear()
     last_success.clear()
 
@@ -144,10 +144,14 @@ def test_shared_url_index_notices_sibling_cached_through_another_url(
     if initial_sibling:
         scraper.cache_logs['8']['cached'] = True
     scraper.cache_logs['99'] = {'location': second_url, 'assetTypeId': 1, 'cached': True}
-    copies: list[tuple[object, ...]] = []
+    copies: list[cache_scraper_module._CopyRequest] = []  # pyright: ignore[reportPrivateUsage]
 
-    def record_copy(_func: object, *args: object, **_kwargs: object) -> None:
-        copies.append(args)
+    def record_copy(
+        _func: object,
+        copy: cache_scraper_module._CopyRequest,  # pyright: ignore[reportPrivateUsage]
+        **_kwargs: object,
+    ) -> None:
+        copies.append(copy)
 
     _set_submit_background(scraper, record_copy)
     requests = [{'assetId': asset_id} for asset_id in ('10', '1', '11')]
@@ -159,7 +163,7 @@ def test_shared_url_index_notices_sibling_cached_through_another_url(
         scraper.process_batch_response(json.dumps(requests).encode(), json.dumps(responses).encode())
         expected = [('8', '10')] if initial_sibling else []
         expected.extend([('99', '1'), ('1', '11')])
-        assert [copy[:2] for copy in copies] == expected
+        assert [(copy.source_id, copy.dest_id) for copy in copies] == expected
         assert _url_to_asset(scraper)[first_url] == [str(i) for i in range(1, 9)] + ['10', '11']
     finally:
         _executor(scraper).shutdown(wait=False, cancel_futures=True)
@@ -184,14 +188,14 @@ def test_user_place_lookup_uses_supported_limits_and_falls_back() -> None:
 
     def fake_https_get(
         host: str, path: str, extra_headers: dict[str, str] | None = None, **_kwargs: object
-    ) -> bytes | None:
+    ) -> tuple[bytes | None, int]:
         calls.append((host, path, extra_headers))
         assert host == 'games.roblox.com'
         assert 'limit=100' not in path
         if 'limit=50' in path:
-            return None
+            return None, 400
         if 'limit=25' in path:
-            return json.dumps(
+            games = json.dumps(
                 {
                     'data': [
                         {'rootPlace': {'id': 155615604}},
@@ -200,6 +204,7 @@ def test_user_place_lookup_uses_supported_limits_and_falls_back() -> None:
                     'nextPageCursor': None,
                 }
             ).encode()
+            return games, 200
         msg = f'unexpected path: {path}'
         raise AssertionError(msg)
 
@@ -220,14 +225,14 @@ def test_user_place_lookup_finds_prison_life_places_with_limit_50() -> None:
 
     def fake_https_get(
         host: str, path: str, extra_headers: dict[str, str] | None = None, **_kwargs: object
-    ) -> bytes:
+    ) -> tuple[bytes, int]:
         del host, extra_headers
         calls.append(path)
         assert 'limit=100' not in path
         if 'limit=50' not in path:
             msg = f'unexpected fallback after successful limit=50: {path}'
             raise AssertionError(msg)
-        return json.dumps(
+        games = json.dumps(
             {
                 'data': [
                     {'name': '[Closed] Prison Life v2.0 Beta', 'rootPlace': {'id': 454002598}},
@@ -237,6 +242,7 @@ def test_user_place_lookup_finds_prison_life_places_with_limit_50() -> None:
                 'nextPageCursor': None,
             }
         ).encode()
+        return games, 200
 
     _set_https_get(scraper, fake_https_get)
 

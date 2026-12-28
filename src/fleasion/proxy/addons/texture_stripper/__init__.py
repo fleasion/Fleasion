@@ -12,12 +12,21 @@ one part of the work:
 from __future__ import annotations
 
 from .removals import REMOVED_ASSET_ERROR
-from .routes import ANY_RIG, AnimRoute, CdnMatch, RequiredRig, RouteAction, reset_live_routes
+from .routes import (
+    ANY_RIG,
+    AnimCandidate,
+    AnimRoute,
+    CdnMatch,
+    RequiredRig,
+    RouteAction,
+    reset_live_routes,
+)
 from .stripper import DirectAction, TextureStripper
 from .synthetic import is_synthetic_cdn_request, synthetic_cdn_path
 
 __all__ = [
     'ANY_RIG',
+    'AnimCandidate',
     'REMOVED_ASSET_ERROR',
     'AnimRoute',
     'CdnMatch',

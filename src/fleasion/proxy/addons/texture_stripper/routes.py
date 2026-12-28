@@ -10,19 +10,21 @@ the route and serves the replacement.
 from __future__ import annotations
 
 from collections import OrderedDict
+from dataclasses import dataclass, field
 from enum import StrEnum
 from threading import Lock
-from typing import TYPE_CHECKING, Final, Literal
+from typing import TYPE_CHECKING, Final, Literal, NamedTuple
 from weakref import WeakSet
 
 from libfleasion.animation import Rig
 
+from fleasion.config.replacement_filters import ALWAYS
 from fleasion.utils import log_buffer
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Mapping
 
-    from fleasion.config.replacement_filters import FilteredRoute
+    from fleasion.config.replacement_filters import FilteredRoute, ReplacementFilter
     from fleasion.utils.formats.json_types import JsonValue
 
 
@@ -56,11 +58,24 @@ class RouteAction(StrEnum):
 
 type PendingValue = tuple[RouteAction, str]
 type RequiredRig = frozenset[Rig]
-type AnimRoute = tuple[str, RequiredRig]
 type FilteredRoutes = tuple[FilteredRoute, ...]
 
 ANY_RIG: Final[RequiredRig] = frozenset(Rig)
 """Rigs for an animation replacement that applies whatever rig the original targets."""
+
+
+class AnimCandidate(NamedTuple):
+    """What one rule does with an original animation it covers."""
+
+    path: str | None
+    """The local file to serve, or ``None`` to remove the animation."""
+
+    rigs: RequiredRig = ANY_RIG
+    filters: ReplacementFilter = ALWAYS
+
+
+type AnimRoute = tuple[AnimCandidate, ...]
+
 type FileAction = Literal[
     RouteAction.LOCAL, RouteAction.CDN, RouteAction.SOLID, RouteAction.SOLID_V3
 ]
@@ -86,6 +101,18 @@ def as_cdn_match(value: PendingValue) -> CdnMatch | None:
 
 
 type RemovedRequest = tuple[JsonValue, JsonValue]
+
+
+@dataclass(frozen=True, slots=True)
+class SentBatch:
+    """What rewriting a batch request found out about the entries it sent, by index."""
+
+    slots: Mapping[int, int] = field(default_factory=dict[int, int])
+    """TexturePack slot of each entry that has one."""
+
+    original_ids: Mapping[int, JsonValue] = field(default_factory=dict[int, 'JsonValue'])
+    """The asset IDs that ID rules swapped."""
+
 
 SYNTHETIC_ROUTE_LIMIT: Final = 8192
 
@@ -157,9 +184,11 @@ class RouteTable:
         # Committed per synthetic URL, oldest first
         self.synthetic: OrderedDict[str, PendingValue] = OrderedDict()
 
-        # Batches in flight
+        # Batches in flight, the first ones still being rewritten
+        self.preparing: set[str] = set()
         self.batch_generations: dict[str, int] = {}
         self.removed_requests: dict[str, list[RemovedRequest]] = {}
+        self.sent_batches: dict[str, SentBatch] = {}
         self.v3_batches: set[str] = set()
         _live_tables.add(self)
 
@@ -193,6 +222,7 @@ class RouteTable:
                 self.synthetic,
                 self.batch_generations,
                 self.removed_requests,
+                self.sent_batches,
             ):
                 routes.clear()
             self.solid_force_v3.clear()
@@ -203,6 +233,15 @@ class RouteTable:
             summary = ', '.join(f'{name}={count}' for name, count in counts.items())
             log_buffer.log('Replacer', f'Cleared stale routes ({reason}): {summary}')
         return counts
+
+    def begin_preparation(self, batch_id: str) -> None:
+        """Count a batch as pending before its routes are known."""
+        with self.lock:
+            self.preparing.add(batch_id)
+
+    def end_preparation(self, batch_id: str) -> None:
+        with self.lock:
+            self.preparing.discard(batch_id)
 
     def register_batch(self, batch_id: str) -> int:
         """Start queueing routes for a batch under the current generation."""
@@ -219,10 +258,12 @@ class RouteTable:
         """Drop a batch's unresolved routes once it completes or fails."""
         prefix = f'{batch_id}_'
         with self.lock:
+            self.preparing.discard(batch_id)
             self.batch_generations.pop(batch_id, None)
             self.removed_requests.pop(batch_id, None)
+            self.sent_batches.pop(batch_id, None)
             self.v3_batches.discard(batch_id)
-            for routes in (self.pending, self.anim_pending):
+            for routes in (self.pending, self.filtered_pending, self.anim_pending):
                 for key in tuple(routes):
                     if key.startswith(prefix):
                         del routes[key]
@@ -262,6 +303,16 @@ class RouteTable:
             if batch_id in self.batch_generations:
                 self.removed_requests[batch_id] = removed
 
+    def record_sent(self, batch_id: str, sent: SentBatch) -> None:
+        """Remember what is known of a batch's outbound entries for its response."""
+        with self.lock:
+            if batch_id in self.batch_generations:
+                self.sent_batches[batch_id] = sent
+
+    def take_sent(self, batch_id: str) -> SentBatch:
+        with self.lock:
+            return self.sent_batches.pop(batch_id, None) or SentBatch()
+
     def mark_v3(self, batch_id: str) -> None:
         with self.lock:
             self.v3_batches.add(batch_id)
@@ -276,11 +327,16 @@ class RouteTable:
 
     def has_pending(self) -> bool:
         with self.lock:
-            return bool(self.pending or self.filtered_pending)
+            return bool(self.pending or self.filtered_pending or self.preparing)
 
     #
     # Committing from batch responses
     #
+
+    def take_pending(self, request_key: str) -> PendingValue | None:
+        """Take a queued route, for a caller that serves it without a batch response."""
+        with self.lock:
+            return self.pending.pop(request_key, None)
 
     def pending_key_locked(self, candidates: Iterable[str]) -> str:
         """Return the first candidate key that has a queued route, or ``''``."""
@@ -329,6 +385,8 @@ class RouteTable:
         _trim_oldest(self.cdn_redirects, STICKY_ROUTE_LIMIT)
         _trim_oldest(self.filtered_cdn_routes, STICKY_ROUTE_LIMIT)
         _trim_oldest(self.anim_rig_local, STICKY_ROUTE_LIMIT)
+        _trim_oldest(self.solid_injections, STICKY_ROUTE_LIMIT)
+        self.solid_force_v3.intersection_update(self.solid_injections)
 
     #
     # Lookups from CDN requests
@@ -376,16 +434,18 @@ class RouteTable:
                 return RouteAction.CDN, redirect
 
             # Injections stay until the SolidModel response consumes them
-            if base_url in self.solid_injections:
+            injection = _take(self.solid_injections, base_url, sticky=True)
+            if injection is not None:
                 action = (
                     RouteAction.SOLID_V3 if base_url in self.solid_force_v3 else RouteAction.SOLID
                 )
-                return action, self.solid_injections[base_url]
+                return action, injection
         return None
 
     def take_solid_injection(self, cdn_url: str, obj_path: str) -> None:
         """Consume one SolidModel injection once its response was rewritten.
 
+        Only for routes that last for one request, as described in :meth:`take`.
         Only this CDN URL is consumed. Removing every URL mapped to the same OBJ
         left the other SolidModels sharing that replacement unreplaced.
         """

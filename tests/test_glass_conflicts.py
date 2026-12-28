@@ -2,12 +2,21 @@
 
 from __future__ import annotations
 
+import os
 from typing import TYPE_CHECKING, Any
 
-from fleasion.gui.conflicts import find_conflicts, rule_mode
+os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+
+from PySide6.QtCore import QCoreApplication, QEvent
+from PySide6.QtWidgets import QApplication
+from shiboken6 import isValid
+
+from fleasion.gui.conflicts import ConflictBadge, ConflictsDialog, find_conflicts, rule_mode
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+
+    import pytest
 
 
 class _FakeConfigs:
@@ -79,3 +88,18 @@ def test_disabled_rules_are_ignored() -> None:
 def test_same_config_twice_is_not_a_conflict() -> None:
     source = _FakeConfigs({'a': [_rule([1001], with_id=2002), _rule([1001], with_id=2003)]})
     assert find_conflicts(source) == []
+
+
+def test_the_conflicts_dialog_is_deleted_once_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+    _app = QApplication.instance() or QApplication([])
+    opened: list[ConflictsDialog] = []
+
+    def note(dialog: ConflictsDialog) -> None:
+        opened.append(dialog)
+
+    monkeypatch.setattr(ConflictsDialog, 'exec', note)
+    badge = ConflictBadge(_FakeConfigs({}))
+    badge.show_dialog()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    assert len(opened) == 1
+    assert not isValid(opened[0])

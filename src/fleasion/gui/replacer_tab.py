@@ -69,7 +69,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from fleasion.config.profiles import ConfigProfiles
+from fleasion.config.profiles import ConfigProfiles, ConfigUnreadableError
 from fleasion.config.replacement_filters import ReplacementFilter, describe as describe_filters
 from fleasion.config.rules import is_group_rule, is_profile_rule, is_rule_entry as _is_rule_entry
 from fleasion.gui.page_margins import PageMargins
@@ -250,6 +250,9 @@ _GROUP_GUIDE_STEP_PX = 15
 _CONFIG_MENU_ROW_HEIGHT_PX = 28
 _CONFIG_MENU_OPEN_RELEASE_GRACE_SEC = 0.25
 _CONFIG_MENU_BUTTON_POPUP_EXTRA_WIDTH_PX = 24
+_REPLACEMENT_FIELDS = ('with_id', 'cdn_url', 'local_path', 'remove')
+"""What a rule replaces an asset with. ``remove`` comes from old configs."""
+_ASSET_URI_PREFIX = 'rbxassetid://'
 _ID_SPLIT_RE = re.compile(r'[,\s;]+')
 
 
@@ -488,6 +491,8 @@ class ReplacerRulesTree(QTreeWidget):
 
     @override
     def dragMoveEvent(self, event: QDragMoveEvent) -> None:
+        # Works out the drop indicator's position, which dropEvent reads too
+        super().dragMoveEvent(event)
         target = self.itemAt(event.position().toPoint())
         if self._owner.is_valid_item_drop(target, self.dropIndicatorPosition()):
             event.acceptProposedAction()
@@ -771,7 +776,7 @@ class ReplacerTab(QWidget):
         self._asset_types_popup: type_filter_popup.CategoryFilterPopup | None = None
         self._asset_types_popup_last_closed = 0.0
         self._dialog_asset_types_popup_last_closed = 0.0
-        self._dialog_asset_types_popup: QMenu | None = None
+        self._dialog_asset_types_popups: dict[QDialog, type_filter_popup.CategoryFilterPopup] = {}
         self._prejsons_dialog: QDialog | None = None
         self._group_depth_by_path: dict[tuple[int, ...], int] = {}
         self._refreshing_tree = False
@@ -790,7 +795,23 @@ class ReplacerTab(QWidget):
 
     @_replacement_rules.setter
     def _replacement_rules(self, rules: _RuleList) -> None:
-        self.profiles.set_rules(self.profiles.shown, [require_json_value(rule) for rule in rules])
+        self._write_rules(self.profiles.shown, rules)
+
+    def _write_rules(self, config: str, rules: _RuleList) -> bool:
+        """Save a config's rules, or tell the user when its file can't be read."""
+        try:
+            self.profiles.set_rules(config, [require_json_value(rule) for rule in rules])
+        except ConfigUnreadableError as exc:
+            self._show_unreadable_config(exc)
+            return False
+        return True
+
+    def _show_unreadable_config(self, exc: ConfigUnreadableError) -> None:
+        QMessageBox.warning(
+            self,
+            tr('ui.gui.replacer_config.error'),
+            tr('ui.gui.replacer_config.config_unreadable', file=exc.path.name),
+        )
 
     def _reset_popup_widgets_after_style_change(self) -> None:
         """Replace cached widget-action popups when their owning Qt theme changes."""
@@ -829,11 +850,11 @@ class ReplacerTab(QWidget):
             old_asset_types.deleteLater()
         self._asset_types_popup_last_closed = 0.0
 
-        if (dialog_popup := self._dialog_asset_types_popup) is not None:
-            self._dialog_asset_types_popup = None
+        for dialog_popup in self._dialog_asset_types_popups.values():
             dialog_popup.close()
             dialog_popup.deleteLater()
-            self._dialog_asset_types_popup_last_closed = 0.0
+        self._dialog_asset_types_popups.clear()
+        self._dialog_asset_types_popup_last_closed = 0.0
 
     def set_proxy_features_enabled(self, enabled: bool) -> None:
         self._top_proxy_gate.set_proxy_enabled(enabled)
@@ -1158,6 +1179,7 @@ class ReplacerTab(QWidget):
         msg.setTextFormat(Qt.TextFormat.RichText)
         msg.setText(tr('ui.gui.replacer_config.b_all_keybinds_b_br_ctrl_z'))
         msg.exec()
+        msg.deleteLater()
 
     def open_prejsons_browser(self) -> None:
         """Open the PreJsons browser dialog."""
@@ -1287,15 +1309,6 @@ class ReplacerTab(QWidget):
             children = []
             parent['children'] = children
         return children
-
-    def _set_entry_at_path(
-        self, entries: _RuleList, path: tuple[int, ...], entry: _RuleEntry
-    ) -> bool:
-        parent_entries = self._entries_at_parent_path(entries, path[:-1])
-        if parent_entries is None or not path or path[-1] >= len(parent_entries):
-            return False
-        parent_entries[path[-1]] = entry
-        return True
 
     def _remove_paths(
         self, entries: _RuleList, paths: set[tuple[int, ...]], prefix: tuple[int, ...] = ()
@@ -1758,7 +1771,13 @@ class ReplacerTab(QWidget):
                         tr('ui.gui.replacer_config.invalid_name'),
                         tr('ui.gui.replacer_config.config_names_cannot_contain'),
                     )
-                elif not self.profiles.duplicate(current, name):
+                    return
+                try:
+                    duplicated = self.profiles.duplicate(current, name)
+                except ConfigUnreadableError as exc:
+                    self._show_unreadable_config(exc)
+                    return
+                if not duplicated:
                     QMessageBox.warning(
                         self,
                         tr('ui.gui.replacer_config.invalid_name'),
@@ -1823,23 +1842,25 @@ class ReplacerTab(QWidget):
                     self._refresh_combo()
                     self._refresh_tree()
 
-    def _save_with_undo(self, rules: _RuleList) -> None:
-        """Save rules with undo tracking."""
+    def _save_with_undo(self, rules: _RuleList) -> bool:
+        """Save rules with undo tracking, and return whether they were saved."""
+        if not self._write_rules(self.profiles.shown, rules):
+            return False
         self.undo_manager.save_state(rules, copy_state=False)
-        self._replacement_rules = rules
+        return True
 
     def undo(self) -> None:
         """Perform undo."""
         # An empty list is a state like any other
-        if (prev := self.undo_manager.undo()) is not None:
-            self._replacement_rules = prev
+        prev = self.undo_manager.undo()
+        if prev is not None and self._write_rules(self.profiles.shown, prev):
             self._refresh_tree()
             log_buffer.log('Config', 'Undo performed')
 
     def redo(self) -> None:
         """Perform redo."""
-        if (next_state := self.undo_manager.redo()) is not None:
-            self._replacement_rules = next_state
+        next_state = self.undo_manager.redo()
+        if next_state is not None and self._write_rules(self.profiles.shown, next_state):
             self._refresh_tree()
             log_buffer.log('Config', 'Redo performed')
 
@@ -1928,6 +1949,7 @@ class ReplacerTab(QWidget):
 
         if menu.actions():
             menu.exec(self.tree.mapToGlobal(pos))
+        menu.deleteLater()
 
     def _selected_entry_paths(self) -> list[tuple[int, ...]]:
         paths: list[tuple[int, ...]] = []
@@ -1966,7 +1988,8 @@ class ReplacerTab(QWidget):
         rule = self._entry_at_path(rules, path)
         if self._is_profile(rule):
             rule['enabled'] = not rule.get('enabled', True)
-            self._save_with_undo(rules)
+            if not self._save_with_undo(rules):
+                return
             self._refresh_tree()
 
     def _rename_profile(self, path: tuple[int, ...]) -> None:
@@ -1975,7 +1998,7 @@ class ReplacerTab(QWidget):
         rule = self._entry_at_path(rules, path)
         if not self._is_profile(rule):
             return
-        old_name = rule.get('name', f'Profile {path[-1] + 1}')
+        old_name = rule.get('name') or tr('replacer.profile.default_name', index=path[-1] + 1)
         name, ok = QInputDialog.getText(
             self,
             tr('ui.gui.replacer_config.rename'),
@@ -1988,7 +2011,8 @@ class ReplacerTab(QWidget):
             if not self._is_profile(rule_copy):
                 return
             rule_copy['name'] = name.strip()
-            self._save_with_undo(rules_copy)
+            if not self._save_with_undo(rules_copy):
+                return
             self._refresh_tree()
 
     def _rename_group(self, path: tuple[int, ...]) -> None:
@@ -1997,7 +2021,7 @@ class ReplacerTab(QWidget):
         group = self._entry_at_path(rules, path)
         if not self._is_group(group):
             return
-        old_name = group.get('name', 'Group')
+        old_name = group.get('name') or tr('replacer.group.label')
         name, ok = QInputDialog.getText(
             self,
             tr('ui.gui.replacer_config.rename'),
@@ -2010,7 +2034,8 @@ class ReplacerTab(QWidget):
             if not self._is_group(group_copy):
                 return
             group_copy['name'] = name.strip()
-            self._save_with_undo(rules_copy)
+            if not self._save_with_undo(rules_copy):
+                return
             self._refresh_tree()
 
     def _set_group_profiles_enabled(self, path: tuple[int, ...], enabled: bool) -> None:
@@ -2027,7 +2052,8 @@ class ReplacerTab(QWidget):
                 changed += 1
 
         if changed:
-            self._save_with_undo(rules)
+            if not self._save_with_undo(rules):
+                return
             self._refresh_tree()
             action = 'Enabled' if enabled else 'Disabled'
             log_buffer.log(
@@ -2093,12 +2119,12 @@ class ReplacerTab(QWidget):
             },
         )
 
-        self._save_with_undo(rules)
-        self._refresh_tree()
-        log_buffer.log(
-            'Config',
-            f'Created group: {name.strip()} ({format_count(children, "profile")})',
-        )
+        if self._save_with_undo(rules):
+            self._refresh_tree()
+            log_buffer.log(
+                'Config',
+                f'Created group: {name.strip()} ({format_count(children, "profile")})',
+            )
 
     def _edit_asset_ids(self, path: tuple[int, ...]) -> None:
         """Edit asset IDs for a profile."""
@@ -2110,7 +2136,10 @@ class ReplacerTab(QWidget):
         name = rule.get('name') or tr('replacer.profile.default_name', index=path[-1] + 1)
         ids = rule.get('replace_ids', [])
 
+        # The dialog leaves the tab usable, so another config can be shown when it saves
+        config = self.profiles.shown
         dialog = QDialog(self)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         dialog.setWindowTitle(tr('ui.gui.replacer_config.asset_ids_value', value0=name))
         dialog.resize(400, 350)
 
@@ -2133,27 +2162,31 @@ class ReplacerTab(QWidget):
         text_edit.setPlainText('\n'.join(str(i) for i in ids))
         layout.addWidget(text_edit)
 
-        def save_ids() -> None:
+        def save_ids() -> bool:
             content = text_edit.toPlainText().strip()
             # Use robust ID parser to avoid deleting valid string-based asset types
             new_ids = self._parse_ids(content.replace('\n', ','))
-            rules_copy = deepcopy(self._replacement_rules)
-            rule_copy = self._entry_at_path(rules_copy, path)
-            if not self._is_profile(rule_copy):
-                return
-            rule_copy['replace_ids'] = new_ids
-            self._save_with_undo(rules_copy)
-            self._refresh_tree()
-            count_label.setText(
-                tr(
-                    'ui.gui.replacer_config.total_value',
-                    value0=tr_count(
-                        new_ids,
-                        'count.asset_id.one',
-                        'count.asset_id.other',
-                    ),
+            rules_copy = deepcopy(list(self.profiles.rules(config)))
+            rule_copy = self._find_opened_profile(rules_copy, path, rule)
+            if rule_copy is None:
+                QMessageBox.warning(
+                    dialog,
+                    tr('ui.gui.replacer_config.error'),
+                    tr('ui.gui.replacer_config.profile_changed_since_opened', name=name),
                 )
-            )
+                return False
+
+            rule_copy['replace_ids'] = new_ids
+            if config != self.profiles.shown:
+                return self._write_rules(config, rules_copy)
+            if not self._save_with_undo(rules_copy):
+                return False
+            self._refresh_tree()
+            return True
+
+        def save_and_close() -> None:
+            if save_ids():
+                dialog.accept()
 
         def copy_all() -> None:
             QApplication.clipboard().setText(', '.join(str(i) for i in ids))
@@ -2164,7 +2197,7 @@ class ReplacerTab(QWidget):
         btn_layout.addWidget(copy_btn)
 
         save_btn = QPushButton(tr('ui.gui.replacer_config.save_and_close'))
-        save_btn.clicked.connect(lambda: (save_ids(), dialog.accept()))
+        save_btn.clicked.connect(save_and_close)
         btn_layout.addWidget(save_btn)
 
         # Add Asset Types menu to Edit Asset IDs
@@ -2212,15 +2245,11 @@ class ReplacerTab(QWidget):
                     if (asset_type := AssetType.from_name(item)) is not None:
                         active_filters.add(int(asset_type))
 
-            popup = getattr(self, '_dialog_asset_types_popup', None)
-            if popup is not None:
-                try:
-                    if popup.isVisible():
-                        popup.close()
-                        self._dialog_asset_types_popup_last_closed = time.monotonic()
-                        return
-                except RuntimeError:
-                    popup = None
+            popup = self._dialog_asset_types_popups.get(dialog)
+            if popup is not None and popup.isVisible():
+                popup.close()
+                self._dialog_asset_types_popup_last_closed = time.monotonic()
+                return
 
             if popup is None:
                 popup = type_filter_popup.CategoryFilterPopup(
@@ -2228,7 +2257,7 @@ class ReplacerTab(QWidget):
                 )
                 popup.filters_changed.connect(on_filters_changed)
                 popup.aboutToHide.connect(self._mark_dialog_asset_types_popup_closed)
-                self._dialog_asset_types_popup = popup
+                self._dialog_asset_types_popups[dialog] = popup
             else:
                 popup.set_active_filters(active_filters)
 
@@ -2242,6 +2271,11 @@ class ReplacerTab(QWidget):
         types_btn.clicked.connect(show_dialog_types_popup)
         btn_layout.addWidget(types_btn)
 
+        def forget_types_popup() -> None:
+            self._dialog_asset_types_popups.pop(dialog, None)
+
+        dialog.finished.connect(forget_types_popup)
+
         cancel_btn = QPushButton(tr('ui.gui.replacer_config.cancel'))
         cancel_btn.clicked.connect(dialog.reject)
         btn_layout.addWidget(cancel_btn)
@@ -2249,6 +2283,20 @@ class ReplacerTab(QWidget):
         layout.addLayout(btn_layout)
         dialog.setLayout(layout)
         dialog.show()
+
+    def _find_opened_profile(
+        self, rules: _RuleList, path: tuple[int, ...], opened: _ProfileRule
+    ) -> _ProfileRule | None:
+        """Find a profile that was opened from *path*, even if it has moved since."""
+        candidates = [self._entry_at_path(rules, path), *self._iter_profiles(rules)]
+        for entry in candidates:
+            if (
+                self._is_profile(entry)
+                and entry.get('name') == opened.get('name')
+                and entry.get('replace_ids') == opened.get('replace_ids')
+            ):
+                return entry
+        return None
 
     def _edit_replacement(self, path: tuple[int, ...]) -> None:
         """Edit replacement value for a profile."""
@@ -2328,7 +2376,9 @@ class ReplacerTab(QWidget):
         layout.addLayout(btn_layout)
         dialog.setLayout(layout)
 
-        if not dialog.exec():
+        accepted = dialog.exec()
+        dialog.deleteLater()
+        if not accepted:
             return
 
         new_value = line_edit.text().strip(' \t"\'')
@@ -2359,9 +2409,8 @@ class ReplacerTab(QWidget):
         if not self._is_profile(rule_copy):
             return
         # Clear old mode fields
-        rule_copy.pop('with_id', None)
-        rule_copy.pop('cdn_url', None)
-        rule_copy.pop('local_path', None)
+        for field in _REPLACEMENT_FIELDS:
+            rule_copy.pop(field, None)
         # Set new mode and value
         rule_copy['mode'] = new_mode
         if 'with_id' in extra:
@@ -2370,7 +2419,8 @@ class ReplacerTab(QWidget):
             rule_copy['cdn_url'] = extra['cdn_url']
         if 'local_path' in extra:
             rule_copy['local_path'] = extra['local_path']
-        self._save_with_undo(rules_copy)
+        if not self._save_with_undo(rules_copy):
+            return
         self._refresh_tree()
 
     def _edit_filters(self, path: tuple[int, ...]) -> None:
@@ -2420,7 +2470,9 @@ class ReplacerTab(QWidget):
         btn_layout.addWidget(cancel_btn)
         layout.addLayout(btn_layout)
 
-        if not dialog.exec():
+        accepted = dialog.exec()
+        dialog.deleteLater()
+        if not accepted:
             return
         filters = ReplacementFilter.from_config(
             {key: spin.value() for key, spin in spin_boxes.items()}
@@ -2433,14 +2485,15 @@ class ReplacerTab(QWidget):
             rule_copy.pop('filters', None)
         else:
             rule_copy['filters'] = filters.to_config()
-        self._save_with_undo(rules_copy)
+        if not self._save_with_undo(rules_copy):
+            return
         self._refresh_tree()
 
     def _parse_ids(self, text: str) -> list[int | str]:
         """Parse IDs from text."""
         ids: list[int | str] = []
         for raw_part in _ID_SPLIT_RE.split(text):
-            part = raw_part.strip()
+            part = raw_part.strip().removeprefix(_ASSET_URI_PREFIX)
             if not part:
                 continue
             # "parentId:mapIndex" or "TexturePack:N" — keep as-is
@@ -2578,6 +2631,8 @@ class ReplacerTab(QWidget):
             # URL = CDN mode
             return 'cdn', {'cdn_url': value}
 
+        value = value.removeprefix(_ASSET_URI_PREFIX)
+
         # Check if it's a file path (contains path separators or drive letter)
         if '\\' in value or '/' in value or (len(value) > 2 and value[1] == ':'):
             return 'local', {'local_path': value}
@@ -2610,7 +2665,10 @@ class ReplacerTab(QWidget):
         mode, extra = self._detect_mode(replacement)
 
         rule: _ProfileRule = {
-            'name': self.name_entry.text().strip() or f'Profile {self._profile_count() + 1}',
+            'name': (
+                self.name_entry.text().strip()
+                or tr('replacer.profile.default_name', index=self._profile_count() + 1)
+            ),
             'replace_ids': ids,
             'mode': mode,
             'enabled': True,
@@ -2679,7 +2737,8 @@ class ReplacerTab(QWidget):
         if rule := self._get_rule_from_entries():
             rules = deepcopy(self._replacement_rules)
             rules.append(rule)
-            self._save_with_undo(rules)
+            if not self._save_with_undo(rules):
+                return
             self._refresh_tree()
             self._clear_entries()
             mode = rule.get('mode', 'id').upper()
@@ -2732,8 +2791,13 @@ class ReplacerTab(QWidget):
             if not self._is_profile(current_rule):
                 return
             rule['enabled'] = current_rule.get('enabled', True)
-            self._set_entry_at_path(rules, path, rule)
-            self._save_with_undo(rules)
+
+            # Keep what the form doesn't show, such as filters
+            for field in _REPLACEMENT_FIELDS:
+                current_rule.pop(field, None)
+            current_rule.update(rule)
+            if not self._save_with_undo(rules):
+                return
             self._refresh_tree()
             self._clear_entries()
 
@@ -2770,7 +2834,8 @@ class ReplacerTab(QWidget):
         rules = self._remove_paths(deepcopy(current_rules), set(paths))
 
         if deleted_names:
-            self._save_with_undo(rules)
+            if not self._save_with_undo(rules):
+                return
             self._refresh_tree()
             log_buffer.log(
                 'Config',
@@ -2792,7 +2857,8 @@ class ReplacerTab(QWidget):
                 enabled_count += 1
 
         if enabled_count > 0:
-            self._save_with_undo(rules)
+            if not self._save_with_undo(rules):
+                return
             self._refresh_tree()
             log_buffer.log('Config', f'Enabled {format_count(enabled_count, "profile")}')
 
@@ -2811,7 +2877,8 @@ class ReplacerTab(QWidget):
                 disabled_count += 1
 
         if disabled_count > 0:
-            self._save_with_undo(rules)
+            if not self._save_with_undo(rules):
+                return
             self._refresh_tree()
             log_buffer.log('Config', f'Disabled {format_count(disabled_count, "profile")}')
 
@@ -3089,7 +3156,8 @@ class ReplacerTab(QWidget):
         else:
             target_entries.extend(moving_entries)
 
-        self._save_with_undo(rules)
+        if not self._save_with_undo(rules):
+            return False
         self._refresh_tree()
         log_buffer.log('Config', f'Moved {format_count(moving_entries, "item")}')
         return True

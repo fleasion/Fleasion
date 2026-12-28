@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from tests.proxy_fakes import replacements_from
+from tests.proxy_fakes import cdn_route, replacements_from
 
 from fleasion.proxy.addons.texture_stripper import (
     TextureStripper,
@@ -26,7 +26,7 @@ from fleasion.proxy.addons.texture_stripper import (
 from fleasion.proxy.server import FleasionProxy
 from fleasion.proxy.transport.upstream import UpstreamConnectResult
 from fleasion.utils.security.certs import generate_ca, generate_host_cert, generate_multi_host_cert
-from fleasion.proxy.addons.texture_stripper import ANY_RIG
+from fleasion.proxy.addons.texture_stripper import AnimCandidate
 
 if TYPE_CHECKING:
     from fleasion.config.types import ReplacementMaps
@@ -110,17 +110,17 @@ def test_identical_original_hash_has_isolated_persistent_routes(
     assert urls[0] != urls[1]
     assert all(urlsplit(url).hostname == _CDN_HOST for url in urls)
     assert all(is_synthetic_cdn_request(_CDN_HOST, urlsplit(url).path) for url in urls)
-    assert stripper.check_cdn_request(_CDN_HOST, '/shared-original-hash') is None
+    assert cdn_route(stripper, _CDN_HOST, '/shared-original-hash') is None
     for _repeat in range(3):
         for url, path in zip(urls, (first, second), strict=True):
-            assert stripper.check_cdn_request(_CDN_HOST, urlsplit(url).path) == (
+            assert cdn_route(stripper, _CDN_HOST, urlsplit(url).path) == (
                 'local',
                 str(path),
             )
     # Expired routes re-resolve per asset from the self-describing path
     stripper.reset_routes()
     for url, path in zip(urls, (first, second), strict=True):
-        assert stripper.check_cdn_request(_CDN_HOST, urlsplit(url).path) == (
+        assert cdn_route(stripper, _CDN_HOST, urlsplit(url).path) == (
             'local',
             str(path),
         )
@@ -138,11 +138,11 @@ def test_sticky_mode_disabled_keeps_original_response(
     original = json.dumps([{'requestId': 'A', 'location': _SHARED_URL}]).encode()
     stripper.process_batch_request(request, {}, 'disabled')
     assert stripper.process_batch_response(request, original, {}, 'disabled') is None
-    assert stripper.check_cdn_request(_CDN_HOST, '/shared-original-hash') == (
+    assert cdn_route(stripper, _CDN_HOST, '/shared-original-hash') == (
         'local',
         str(replacement),
     )
-    assert stripper.check_cdn_request(_CDN_HOST, '/shared-original-hash') is None
+    assert cdn_route(stripper, _CDN_HOST, '/shared-original-hash') is None
 
 
 @pytest.mark.parametrize('version', ['v1', 'v2'])
@@ -304,8 +304,8 @@ def test_animation_rig_detection_keeps_upstream_route(
     original = json.dumps([{'requestId': 'A', 'location': _SHARED_URL}]).encode()
     stripper.process_batch_request(request, {}, 'animation')
     assert stripper.process_batch_response(request, original, {}, 'animation') is None
-    action = stripper.check_cdn_request(_CDN_HOST, '/shared-original-hash')
-    assert action == ('anim_rig', (str(replacement), ANY_RIG))
+    action = cdn_route(stripper, _CDN_HOST, '/shared-original-hash')
+    assert action == ('anim_rig', (AnimCandidate(str(replacement)),))
 
 
 def test_multi_format_v2_response_stays_original(
@@ -333,11 +333,11 @@ def test_multi_format_v2_response_stays_original(
     ).encode()
     stripper.process_batch_request(request, {}, 'multi')
     assert stripper.process_batch_response(request, original, {}, 'multi') is None
-    assert stripper.check_cdn_request(_CDN_HOST, '/shared-original-hash') == (
+    assert cdn_route(stripper, _CDN_HOST, '/shared-original-hash') == (
         'local',
         str(replacement),
     )
-    assert stripper.check_cdn_request(_CDN_HOST, '/alternative-hash') == (
+    assert cdn_route(stripper, _CDN_HOST, '/alternative-hash') == (
         'local',
         str(replacement),
     )
@@ -359,16 +359,16 @@ def test_configuration_change_revokes_live_synthetic_routes(
     path = urlsplit(
         _batch_location(cast('list[dict[str, object]]', json.loads(modified))[0], 'v1')
     ).path
-    assert stripper.check_cdn_request(_CDN_HOST, path) == ('local', str(replacement))
+    assert cdn_route(stripper, _CDN_HOST, path) == ('local', str(replacement))
     config.replacements_generation = 1
     config.local = {}
 
     # A removed rule sends the client to the direct endpoint for the original
-    assert stripper.check_cdn_request(_CDN_HOST, path) == (
+    assert cdn_route(stripper, _CDN_HOST, path) == (
         'cdn',
         'https://assetdelivery.roblox.com/v1/asset?id=111',
     )
-    assert stripper.check_cdn_request(_CDN_HOST, '/shared-original-hash') is None
+    assert cdn_route(stripper, _CDN_HOST, '/shared-original-hash') is None
 
 
 def _issue_location(stripper: TextureStripper, config: _Config, asset_id: int, batch: str) -> str:
@@ -402,9 +402,9 @@ def test_sticky_routes_bound_memory_and_re_resolve_when_evicted(
 
     # Evicted routes are rebuilt for their own asset, not a neighbour's
     for asset_id, path in urls.items():
-        assert stripper.check_cdn_request(_CDN_HOST, path) == ('local', str(files[asset_id]))
+        assert cdn_route(stripper, _CDN_HOST, path) == ('local', str(files[asset_id]))
     assert len(synthetic) <= 2
-    assert stripper.check_cdn_request(_CDN_HOST, '/shared-original-hash') is None
+    assert cdn_route(stripper, _CDN_HOST, '/shared-original-hash') is None
 
 
 def test_repeated_batches_reuse_location_until_replacement_changes(
@@ -476,9 +476,9 @@ def test_sticky_cdn_redirect_route_survives_repeated_requests(
     path = urlsplit(_batch_location(item, 'v1')).path
     assert path.startswith('/__fleasion__/asset/')
     for _ in range(4):
-        assert stripper.check_cdn_request(_CDN_HOST, path) == ('cdn', destination)
+        assert cdn_route(stripper, _CDN_HOST, path) == ('cdn', destination)
     stripper.reset_routes()
-    assert stripper.check_cdn_request(_CDN_HOST, path) == ('cdn', destination)
+    assert cdn_route(stripper, _CDN_HOST, path) == ('cdn', destination)
 
 
 def test_ambiguous_v1_v2_location_payload_is_not_rewritten(
@@ -501,7 +501,7 @@ def test_ambiguous_v1_v2_location_payload_is_not_rewritten(
     ).encode()
     stripper.process_batch_request(request, {}, 'ambiguous')
     assert stripper.process_batch_response(request, original, {}, 'ambiguous') is None
-    assert stripper.check_cdn_request(_CDN_HOST, '/shared-original-hash') == (
+    assert cdn_route(stripper, _CDN_HOST, '/shared-original-hash') == (
         'local',
         str(replacement),
     )

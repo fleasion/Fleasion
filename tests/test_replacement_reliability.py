@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from tests.proxy_fakes import attach_runtime, replacements_from
+from tests.proxy_fakes import attach_runtime, cdn_route, replacements_from
 from fleasion.config.types import ProxyDebugMode
 from fleasion.proxy.options import RuntimeOptions
 from fleasion.proxy.addons.texture_stripper import removals, routes, textures
@@ -29,7 +29,7 @@ from fleasion.proxy.transport.upstream import UpstreamConnectResult
 from fleasion.utils import log_buffer
 from fleasion.config.replacement_filters import FilteredRoute, ReplacementFilter
 from fleasion.utils.security.certs import generate_ca, generate_host_cert, generate_multi_host_cert
-from fleasion.proxy.addons.texture_stripper import ANY_RIG
+from fleasion.proxy.addons.texture_stripper import AnimCandidate
 from fleasion.proxy.addons.texture_stripper import RouteAction
 from fleasion.config.types import ReplacementMode
 
@@ -112,8 +112,8 @@ def test_stale_path_without_rule_falls_back_to_direct_endpoint() -> None:
     path = synthetic_cdn_path(555, None, 3)
     assert is_synthetic_cdn_request(_CDN_HOST, path)
     expected = ('cdn', 'https://assetdelivery.roblox.com/v1/asset?id=555')
-    assert stripper.check_cdn_request(_CDN_HOST, path) == expected
-    assert stripper.check_cdn_request(_CDN_HOST, path) == expected
+    assert cdn_route(stripper, _CDN_HOST, path) == expected
+    assert cdn_route(stripper, _CDN_HOST, path) == expected
 
 
 def test_stale_path_prefers_current_cdn_rule_and_type_rule(tmp_path: Path) -> None:
@@ -121,11 +121,11 @@ def test_stale_path_prefers_current_cdn_rule_and_type_rule(tmp_path: Path) -> No
     sound.write_bytes(b'OGG')
     config = _Config(cdn={555: 'https://example.net/a.ogg'}, local={3: str(sound)})
     stripper = _stripper(config)
-    assert stripper.check_cdn_request(_CDN_HOST, synthetic_cdn_path(555, None, 3)) == (
+    assert cdn_route(stripper, _CDN_HOST, synthetic_cdn_path(555, None, 3)) == (
         'cdn',
         'https://example.net/a.ogg',
     )
-    assert stripper.check_cdn_request(_CDN_HOST, synthetic_cdn_path(777, None, 3)) == (
+    assert cdn_route(stripper, _CDN_HOST, synthetic_cdn_path(777, None, 3)) == (
         'local',
         str(sound),
     )
@@ -133,7 +133,7 @@ def test_stale_path_prefers_current_cdn_rule_and_type_rule(tmp_path: Path) -> No
 
 def test_stale_legacy_token_stays_unresolved() -> None:
     stripper = _stripper(_Config())
-    assert stripper.check_cdn_request(_CDN_HOST, '/__fleasion__/asset/' + '0' * 32) is None
+    assert cdn_route(stripper, _CDN_HOST, '/__fleasion__/asset/' + '0' * 32) is None
 
 
 # Direct asset endpoints
@@ -171,7 +171,7 @@ def test_direct_redirect_location_points_at_durable_route(tmp_path: Path) -> Non
     assert 'hidden' not in location
     path = urlsplit(location).path
     for _ in range(3):
-        assert stripper.check_cdn_request(_CDN_HOST, path) == ('local', str(local))
+        assert cdn_route(stripper, _CDN_HOST, path) == ('local', str(local))
 
 
 @pytest.mark.parametrize('plural', [False, True])
@@ -196,7 +196,7 @@ def test_direct_json_location_is_rewritten(plural: bool) -> None:
         assert entries[0]['assetFormat'] == 'source'
     else:
         url = cast('str', rewritten['location'])
-    assert stripper.check_cdn_request(_CDN_HOST, urlsplit(url).path) == ('cdn', destination)
+    assert cdn_route(stripper, _CDN_HOST, urlsplit(url).path) == ('cdn', destination)
 
 
 def test_direct_response_without_location_is_untouched() -> None:
@@ -335,7 +335,7 @@ def test_proxy_removes_and_reroutes_direct_asset_requests(tmp_path: Path) -> Non
             path = urlsplit(location).path
             assert is_synthetic_cdn_request(_CDN_HOST, path)
             for _ in range(2):
-                assert stripper.check_cdn_request(_CDN_HOST, path) == ('cdn', destination)
+                assert cdn_route(stripper, _CDN_HOST, path) == ('cdn', destination)
         finally:
             await harness.proxy.stop()
 
@@ -618,8 +618,8 @@ def test_filtered_route_survives_repeat_requests_only_with_durable_routes(
         {'assetId': 1234, 'assetType': 'Audio'},
         [{'requestId': 'a', 'location': _ORIGINAL}],
     )
-    assert stripper.check_cdn_request(_CDN_HOST, '/original-hash') == ('filtered', (short,))
-    repeat = stripper.check_cdn_request(_CDN_HOST, '/original-hash')
+    assert cdn_route(stripper, _CDN_HOST, '/original-hash') == ('filtered', (short,))
+    repeat = cdn_route(stripper, _CDN_HOST, '/original-hash')
     assert repeat == (('filtered', (short,)) if durable else None)
 
 
@@ -636,9 +636,9 @@ def test_rig_detected_animation_route_survives_repeat_requests(tmp_path: Path) -
         [{'requestId': 'a', 'location': _ORIGINAL}],
     )
     for _ in range(3):
-        assert stripper.check_cdn_request(_CDN_HOST, '/original-hash') == (
+        assert cdn_route(stripper, _CDN_HOST, '/original-hash') == (
             'anim_rig',
-            (str(animation), ANY_RIG),
+            (AnimCandidate(str(animation)),),
         )
 
 
@@ -660,7 +660,7 @@ def test_multi_format_route_survives_repeat_requests(tmp_path: Path) -> None:
     )
     for _ in range(3):
         for path in ('/original-hash', '/ktx2-hash'):
-            assert stripper.check_cdn_request(_CDN_HOST, path) == ('local', str(texture))
+            assert cdn_route(stripper, _CDN_HOST, path) == ('local', str(texture))
 
 
 def test_sticky_original_routes_are_bounded(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -681,8 +681,25 @@ def test_sticky_original_routes_are_bounded(monkeypatch: pytest.MonkeyPatch, tmp
             {'assetId': 111, 'assetType': 'Image'},
             [{'requestId': 'a', 'locations': locations}],
         )
-    assert stripper.check_cdn_request(_CDN_HOST, '/source-0') is None
-    assert stripper.check_cdn_request(_CDN_HOST, '/ktx2-3') == ('local', str(texture))
+    assert cdn_route(stripper, _CDN_HOST, '/source-0') is None
+    assert cdn_route(stripper, _CDN_HOST, '/ktx2-3') == ('local', str(texture))
+
+
+def test_kept_solidmodel_routes_are_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(routes, 'STICKY_ROUTE_LIMIT', 2)
+    config = _Config(local={111: 'model.obj'})
+    stripper = _stripper(config)
+    stripper.set_synthetic_cdn_default(True)
+    for index in range(4):
+        _route_original(
+            stripper,
+            config,
+            {'assetId': 111, 'assetType': 'SolidModel'},
+            [{'requestId': 'a', 'location': f'https://{_CDN_HOST}/{index}'}],
+        )
+    kept = [cdn_route(stripper, _CDN_HOST, f'/{index}') is not None for index in range(4)]
+    assert kept == [False, False, True, True]
+    assert len(stripper.routes.solid_force_v3) == 2
 
 
 # TexturePack slots
@@ -693,22 +710,22 @@ def test_stale_texturepack_slot_is_rebuilt_from_current_rules(tmp_path: Path) ->
     texture.write_bytes(b'PNG')
     stripper = _stripper(_Config(local={'555:1': str(texture)}))
     expected = textures.convert_texpack_local(str(texture), map_index=1)
-    assert stripper.check_cdn_request(_CDN_HOST, synthetic_cdn_path(555, 1, 63)) == (
+    assert cdn_route(stripper, _CDN_HOST, synthetic_cdn_path(555, 1, 63)) == (
         'local',
         expected,
     )
 
     # A slot the rules no longer cover has no original to fall back to
-    assert stripper.check_cdn_request(_CDN_HOST, synthetic_cdn_path(555, 0, 63)) is None
+    assert cdn_route(stripper, _CDN_HOST, synthetic_cdn_path(555, 0, 63)) is None
 
 
 def test_stale_texturepack_slot_prefers_local_over_cdn(tmp_path: Path) -> None:
-    texture = tmp_path / 'wildcard.png'
+    texture = tmp_path / 'slot.png'
     texture.write_bytes(b'PNG')
     config = _Config(
-        cdn={'555:3': 'https://example.net/roughness.png'},
-        local={'TexturePack:3': str(texture)},
+        cdn={'555:1': 'https://example.net/normal.png'},
+        local={'555:1': str(texture)},
     )
-    action = _stripper(config).check_cdn_request(_CDN_HOST, synthetic_cdn_path(555, 3, 63))
+    action = cdn_route(_stripper(config), _CDN_HOST, synthetic_cdn_path(555, 1, 63))
     assert action is not None
     assert action[0] == 'local'

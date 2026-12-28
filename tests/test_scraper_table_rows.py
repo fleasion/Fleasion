@@ -164,9 +164,9 @@ def test_rows_wait_while_the_tab_is_hidden(make: Callable[[int], Scraper]) -> No
     scraper.store(_entry(20))
     scraper.check()
 
-    # The resolver still hears of the asset
+    # The resolver still hears of the asset, from a listing in the background
+    scraper.wait(lambda: '20' in getattr(scraper.tab, '_asset_info'))
     assert '20' not in scraper.ids()
-    assert '20' in getattr(scraper.tab, '_asset_info')
     assert '21' in scraper.tab.stats_total_label.text()
 
     scraper.tab.show()
@@ -488,6 +488,21 @@ def test_corrected_types_reach_their_rows_in_a_table_sorted_by_type(
     scraper.check()
     QTest.qWait(150)
     assert len(probed) == 40
+
+
+def test_images_stored_as_meshes_are_listed_as_images(
+    make: Callable[[int], Scraper], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scraper = make(0)
+
+    def probe(_asset_id: str, _asset_type: int) -> AssetContent:
+        return AssetContent.IMAGE
+
+    monkeypatch.setattr(scraper.cache, 'probe_content', probe)
+    scraper.store(_entry(1, AssetType.Mesh))
+    scraper.check()
+
+    scraper.wait(lambda: _texts(scraper, Column.TYPE) == {'1': 'Image'})
 
 
 def test_names_resolved_during_the_first_listing_are_shown(

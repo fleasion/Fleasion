@@ -7,15 +7,17 @@ import hashlib
 import json
 import shutil
 import threading
+import time
 import zlib
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Final, Protocol, cast
+from typing import TYPE_CHECKING, Final, Protocol, TypeGuard, cast
 
 lazy import requests
 lazy from libfleasion.asset import AssetKind, classify
 
+from fleasion.config.json_files import set_unreadable_file_aside
 from fleasion.utils import log_buffer
 from fleasion.utils.paths import EXPORTS_DIR, SCRAPER_CACHE_DIR
 from fleasion.utils.roblox.asset_types import AssetType
@@ -23,12 +25,14 @@ from fleasion.utils.roblox.auth import get_roblosecurity
 lazy from libfleasion import animation, compression, csg, mesh, rbx, texture
 
 from .asset_content import AssetContent, content_of, document_kind, payload_override
+from .atomic_files import replacing
 from .export_formats import (
     CONVERSIONS,
     ExportFormat,
     convert_document,
     document_formats,
 )
+from .records import within_bytes
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -57,6 +61,8 @@ class _CacheScraper(Protocol):
         self, asset_id: str, *, extra_headers: dict[str, str] | None = None
     ) -> tuple[bytes | None, int | None]: ...
 
+    def forget_assets(self, assets: Sequence[tuple[str, int]]) -> None: ...
+
 
 # Use orjson if available (2-3x faster), fallback to json
 try:
@@ -80,14 +86,27 @@ except ImportError:
         return json.loads(data)
 
 
-_PROBED_TYPES: Final = frozenset({AssetType.Image, AssetType.Mesh, AssetType.Decal})
+PROBED_TYPES: Final = frozenset({AssetType.Image, AssetType.Mesh, AssetType.Decal})
 """The types whose payloads are probed for another content, as Roblox's metadata gets them wrong."""
+
+_MAX_NAME_BYTES: Final = 150
+"""How much of an asset's name its export keeps. File systems allow 255 bytes in all."""
 
 _FIXED_EXTENSIONS: Final[Mapping[int, str]] = {
     AssetType.SolidModel: '.bin',
     AssetType.FontFamily: '.json',
 }
 """The extensions some types' bytes are written with, whatever they look like."""
+
+_READ_ATTEMPTS: Final = 5
+_READ_RETRY_SECONDS: Final = 0.05
+"""How long to wait before reading the index again, as a lock on it can be brief."""
+
+_SAVE_DELAY_SECONDS: Final = 0.5
+"""How long to collect changes before writing the index, as every write holds all of it."""
+
+_SAVE_RETRY_SECONDS: Final = 10.0
+"""How long to wait before a failed index write is tried again."""
 
 _LEGACY_CONTENTS: Final[Mapping[str, AssetContent]] = {
     'Image': AssetContent.IMAGE,
@@ -118,6 +137,13 @@ def _migrated(index: CacheIndex) -> CacheIndex:
         if content is not None and 'content' not in entry:
             entry['content'] = content.value
     return index
+
+
+def _is_index(value: object) -> TypeGuard[CacheIndex]:
+    """Whether decoded JSON has the shape of a cache index."""
+    return isinstance(value, dict) and isinstance(
+        cast('dict[str, object]', value).get('assets'), dict
+    )
 
 
 def _never() -> bool:
@@ -172,6 +198,8 @@ class CacheManager:
         self.export_dir = EXPORTS_DIR
         self.index_file = self.cache_dir / 'index.json'
         self.app_config = app_config
+
+        # Held for changes to the index and for its writes, so the newest one lands last
         self._lock = threading.Lock()
 
         # Cache scraper for asset downloads (optional, set by ProxyMaster)
@@ -181,8 +209,8 @@ class CacheManager:
         """Goes up each time an asset is stored, changed or deleted, to tell when to list them again."""
 
         # Debounced index writes: reduce disk I/O by batching writes
-        # Instead of writing on every store_asset(), we schedule a write 500ms in the future
-        # If another write comes in before 500ms, we cancel the pending one and reschedule
+        # Instead of writing on every store_asset(), we schedule a write in the near future
+        # If another change comes in before it, we cancel the pending one and reschedule
         self._index_dirty = False
         self._index_commit_timer: threading.Timer | None = None
 
@@ -200,24 +228,62 @@ class CacheManager:
         self.export_dir.mkdir(parents=True, exist_ok=True)
 
         # Load or create index
+        self._index_unread = False
         self.index: CacheIndex = self._load_index()
+
+        # The write reads the old index first, so its assets show up as soon as it can be
+        if self._index_unread:
+            self._schedule_index_commit()
 
     def set_scraper(self, scraper: _CacheScraper) -> None:
         """Set the cache scraper for private asset downloads."""
         self._cache_scraper = scraper
 
+    def _read_index(self) -> CacheIndex | None:
+        """Read the saved index, or return None when no file is in the way.
+
+        Raises
+        ------
+        OSError
+            If the file can't be read for now, so saving over it would lose it.
+        """
+        try:
+            index = json_loads(self.index_file.read_bytes())
+            if _is_index(index):
+                return _migrated(index)
+            reason = 'it is not a cache index'
+        except FileNotFoundError:
+            return None
+        except ValueError as exc:
+            reason = str(exc)
+
+        log_buffer.log('Scraper', f'The cache index is damaged: {reason}')
+        if not set_unreadable_file_aside(self.index_file, 'Scraper'):
+            msg = 'The damaged index could not be set aside'
+            raise OSError(msg)
+        return None
+
     def _load_index(self) -> CacheIndex:
         """Load cache index from disk."""
-        if self.index_file.exists():
+        empty: CacheIndex = {'assets': {}, 'version': '1.0'}
+        for attempt in range(_READ_ATTEMPTS):
+            if attempt:
+                time.sleep(_READ_RETRY_SECONDS)
             try:
-                with self.index_file.open('r', encoding='utf-8') as f:
-                    return _migrated(cast('CacheIndex', json_loads(f.read())))
-            except (
-                ValueError,
-                OSError,
-            ):  # ValueError for orjson, JSONDecodeError for json
-                pass
-        return {'assets': {}, 'version': '1.0'}
+                return self._read_index() or empty
+            except OSError as exc:
+                log_buffer.log('Scraper', f'Could not read the cache index: {exc}')
+
+        self._index_unread = True
+        return empty
+
+    def _merge_unread_index(self) -> None:
+        """Add the assets of an index that couldn't be read to those stored since."""
+        saved = self._read_index()
+        self._index_unread = False
+        if saved is not None:
+            self.index['assets'] = {**saved['assets'], **self.index['assets']}
+            self.revision += 1
 
     def update_asset_timestamps(self, timestamps: Mapping[str, str]) -> None:
         with self._lock:
@@ -228,41 +294,59 @@ class CacheManager:
             self._schedule_index_commit()
 
     def save_index(self) -> None:
-        self._save_index()
+        with self._lock:
+            self._save_index_locked()
+
+    def flush_index(self) -> bool:
+        """Write a pending or failed index now, and return whether all of it is saved."""
+        with self._lock:
+            return not self._index_dirty or self._save_index_locked()
 
     def detect_extension(self, data: bytes, asset_type: int) -> str:
         return self._detect_extension(data, asset_type)
 
-    def _save_index(self) -> None:
-        """Save cache index to disk (called by debounced timer)."""
+    def _write_index(self) -> bool:
+        """Write the index to disk, and return whether that worked."""
         try:
-            with self.index_file.open('w', encoding='utf-8') as f:
-                f.write(json_dumps(self.index, indent=2))
+            if self._index_unread:
+                self._merge_unread_index()
+            with replacing(self.index_file) as file:
+                file.write_text(json_dumps(self.index, indent=2), encoding='utf-8')
         except OSError as e:
             log_buffer.log('Scraper', f'Failed to save cache index: {e}')
+            return False
+        return True
 
-    def _schedule_index_commit(self) -> None:
-        """Count a change to the index, and schedule its write with debouncing (500ms delay).
+    def _save_index_locked(self) -> bool:
+        """Write the index now, or again later if that fails."""
+        saved = self._write_index()
+        if saved:
+            self._index_dirty = False
+            self._cancel_index_timer()
+        else:
+            self._save_index_in(_SAVE_RETRY_SECONDS)
+        return saved
 
-        If _index_dirty is already True and a timer is pending, cancel it and reschedule.
-        This reduces disk writes from 1000+ per scraping to ~20 when caching thousands of assets.
-        """
-        self.revision += 1
+    def _cancel_index_timer(self) -> None:
         if self._index_commit_timer is not None:
             self._index_commit_timer.cancel()
+            self._index_commit_timer = None
 
+    def _save_index_in(self, seconds: float) -> None:
+        self._cancel_index_timer()
         self._index_dirty = True
-        self._index_commit_timer = threading.Timer(0.5, self._flush_index)
+        self._index_commit_timer = threading.Timer(seconds, self.flush_index)
         self._index_commit_timer.daemon = True
         self._index_commit_timer.start()
 
-    def _flush_index(self) -> None:
-        """Internal method called by timer to actually write the index."""
-        with self._lock:
-            if self._index_dirty:
-                self._save_index()
-                self._index_dirty = False
-            self._index_commit_timer = None
+    def _schedule_index_commit(self) -> None:
+        """Count a change to the index, and schedule its write with debouncing.
+
+        A write that is already pending is put off, which reduces disk writes from
+        1000+ per scraping to ~20 when caching thousands of assets.
+        """
+        self.revision += 1
+        self._save_index_in(_SAVE_DELAY_SECONDS)
 
     def get_asset_type_name(self, type_id: int) -> str:
         """Get asset type name from ID, or ``Unknown(<id>)`` for an ID this does not know."""
@@ -526,7 +610,7 @@ class CacheManager:
         Only Images, Meshes and Decals are probed. Rust reads only the start of
         the file, whether or not it is stored compressed.
         """
-        if asset_type not in _PROBED_TYPES:
+        if asset_type not in PROBED_TYPES:
             return None
         asset_path = self.get_asset_path(asset_id, asset_type)
         if not asset_path.exists():
@@ -673,7 +757,7 @@ class CacheManager:
                     char if char.isalnum() or char in {' ', '-', '_'} else '_'
                     for char in resolved_name
                 )
-                filename_parts.append(sanitized_name[:100])
+                filename_parts.append(within_bytes(sanitized_name[:100], _MAX_NAME_BYTES))
             if 'id' in naming_options and asset_id:
                 filename_parts.append(asset_id)
             if 'hash' in naming_options and hash_val:
@@ -1032,7 +1116,16 @@ class CacheManager:
             if asset_key in self.index['assets']:
                 del self.index['assets'][asset_key]
                 self.revision += 1
-                self._save_index()
+                self._save_index_locked()
+        self._forget_deleted([(asset_id, asset_type)])
+
+    def _forget_deleted(self, assets: list[tuple[str, int]]) -> None:
+        """Drop what memory holds of deleted assets, so they can be captured again."""
+        with self._asset_cache_lock:
+            for asset_id, asset_type in assets:
+                self._asset_cache.pop(f'{asset_type}_{asset_id}', None)
+        if self._cache_scraper is not None:
+            self._cache_scraper.forget_assets(assets)
 
     def delete_asset(self, asset_id: str, asset_type: int) -> bool:
         """
@@ -1068,11 +1161,8 @@ class CacheManager:
                 self.index['assets'].pop(f'{asset_type}_{asset_id}', None)
                 self.revision += 1
             if deleted_count > 0:
-                self._save_index()
-
-        with self._asset_cache_lock:
-            for asset_id, asset_type in assets:
-                self._asset_cache.pop(f'{asset_type}_{asset_id}', None)
+                self._save_index_locked()
+        self._forget_deleted(assets)
 
     def delete_assets_batch(self, assets: list[tuple[str, int]]) -> tuple[int, int]:
         """
@@ -1116,7 +1206,7 @@ class CacheManager:
         count = 0
         assets_to_delete = [
             (asset_info['id'], asset_info['type'])
-            for asset_info in self.index['assets'].values()
+            for asset_info in list(self.index['assets'].values())
             if asset_type is None or asset_info['type'] == asset_type
         ]
 

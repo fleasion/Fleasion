@@ -16,12 +16,14 @@ from typing import TYPE_CHECKING, Final
 
 lazy from libfleasion.asset import classify
 
+from fleasion.cache.atomic_files import replacing
 from fleasion.proxy.assets.texpack_slots import normalize_asset_id
 from fleasion.utils import APP_CACHE_DIR, format_count, log_buffer
 from fleasion.utils.animation.rig import VIRTUAL_ANIMATION_RIGS
 from fleasion.utils.roblox.asset_types import ANIMATION_TYPES, AssetType
 
 from . import scraper as scraper_api
+from .boundary import BEST_EFFORT_ERRORS
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping
@@ -100,32 +102,56 @@ class ReplacementPrecheck:
         return local
 
     def local_copy(self, asset_id: int) -> str | None:
-        """Return a local copy of an asset, downloading it when there is none yet."""
+        """Return a local copy of an asset, downloading it when there is none yet.
+
+        An asset that could not be downloaded is left alone for a while, as
+        every batch asks for it again.
+        """
         known = self.predownloaded.get(asset_id)
         if known is not None:
             return known
 
         # Otherwise download it once into the predownload folder
         path = self.predownload_dir / f'{asset_id}.dat'
-        path.parent.mkdir(parents=True, exist_ok=True)
+        if path.exists():
+            return str(path)
         scraper = self._scraper()
-        if not path.exists() and scraper is not None:
-            log_buffer.log('Replacer', f'Downloading asset {asset_id} for local conversion...')
-            data, _status = scraper_api.fetch_asset(
-                scraper, asset_id, extra_headers=scraper_api.auth_headers(scraper)
-            )
-            if data:
-                path.write_bytes(data)
-        return str(path) if path.exists() else None
+        if scraper is None or self._is_cooling_down(asset_id):
+            return None
+        log_buffer.log('Replacer', f'Downloading asset {asset_id} for local conversion...')
+        data, status = scraper_api.fetch_asset(
+            scraper, asset_id, extra_headers=scraper_api.auth_headers(scraper)
+        )
+        if not data:
+            self._retry_download_later(asset_id, status)
+            return None
+        return str(path) if self._save(asset_id, path, data) else None
+
+    @staticmethod
+    def _save(asset_id: int, path: Path, data: bytes) -> bool:
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with replacing(path) as partial:
+                partial.write_bytes(data)
+        except OSError as exc:
+            log_buffer.log('Replacer', f'Failed to save asset {asset_id}: {exc}')
+            return False
+        return True
+
+    def _is_known(self, target_id: int) -> bool:
+        """Whether a target was found public, or still has its local copy."""
+        if target_id in self.checked_public:
+            return True
+        local = self.predownloaded.get(target_id)
+        return local is not None and Path(local).exists()
 
     def needs_check(self, replacement_ids: Iterable[int]) -> bool:
         """Whether any target has not been checked and is not cooling down."""
         now = time.monotonic()
         with self._lock:
             return any(
-                target not in self.predownloaded
-                and target not in self.checked_public
-                and target not in self.in_progress
+                target not in self.in_progress
+                and not self._is_known(target)
                 and self.retry_after.get(target, 0.0) <= now
                 for target in replacement_ids
             )
@@ -158,16 +184,14 @@ class ReplacementPrecheck:
             return
 
         log_buffer.log('Replacer', f'Pre-checking {format_count(targets, "replacement asset")}...')
-        self.predownload_dir.mkdir(parents=True, exist_ok=True)
-        headers = scraper_api.auth_headers(scraper, wait=True)
         tally = _PrecheckTally()
-        ordered = sorted(targets)
-        for index, target_id in enumerate(ordered):
-            if not self._check_target(scraper, target_id, replacements, headers, tally):
-                tally.network_deferred.update(ordered[index:])
-                break
-
-        retry_seconds = self._release_targets(targets, tally.network_deferred)
+        try:
+            self._check_targets(scraper, sorted(targets), replacements, tally)
+        except BEST_EFFORT_ERRORS as exc:
+            log_buffer.log('Replacer', f'Replacement precheck could not start: {exc}')
+            tally.network_deferred.update(targets)
+        finally:
+            retry_seconds = self._release_targets(targets, tally.network_deferred)
         if tally.network_deferred:
             log_buffer.log(
                 'Replacer',
@@ -181,8 +205,30 @@ class ReplacementPrecheck:
             f'(pre-downloaded), {tally.failed} failed',
         )
 
+    def _check_targets(
+        self,
+        scraper: CacheScraperLike,
+        targets: list[int],
+        replacements: Mapping[AssetKey, int],
+        tally: _PrecheckTally,
+    ) -> None:
+        """Check each target, putting off the rest once the network fails."""
+        self.predownload_dir.mkdir(parents=True, exist_ok=True)
+        headers = scraper_api.auth_headers(scraper, wait=True)
+        for index, target_id in enumerate(targets):
+            try:
+                reached = self._check_target(scraper, target_id, replacements, headers, tally)
+            except BEST_EFFORT_ERRORS as exc:
+                log_buffer.log('Replacer', f'Checking replacement asset {target_id} failed: {exc}')
+                tally.failed += 1
+                self._retry_later(target_id, _HTTP_RETRY_SECONDS)
+                continue
+            if not reached:
+                tally.network_deferred.update(targets[index:])
+                return
+
     def _claim_targets(self, replacement_ids: Iterable[int]) -> set[int]:
-        """Take the targets that are neither being checked nor cooling down.
+        """Take the unknown targets that are neither being checked nor cooling down.
 
         A failed target used to become unknown again at once, so the first
         asset batch could restart every startup probe while the network was
@@ -195,6 +241,7 @@ class ReplacementPrecheck:
                 for target in replacement_ids
                 if int(target) not in self.in_progress
                 and self.retry_after.get(int(target), 0.0) <= now
+                and not self._is_known(int(target))
             }
             self.in_progress.update(targets)
         return targets
@@ -220,6 +267,16 @@ class ReplacementPrecheck:
     def _retry_later(self, target_id: int, seconds: float) -> None:
         with self._lock:
             self.retry_after[target_id] = time.monotonic() + seconds
+
+    def _retry_download_later(self, target_id: int, status: int | None) -> None:
+        """Pause a failed download, for longer if the server answered it."""
+        self._retry_later(
+            target_id, _NETWORK_RETRY_BASE_SECONDS if status is None else _HTTP_RETRY_SECONDS
+        )
+
+    def _is_cooling_down(self, target_id: int) -> bool:
+        with self._lock:
+            return self.retry_after.get(target_id, 0.0) > time.monotonic()
 
     def _check_target(
         self,
@@ -272,11 +329,7 @@ class ReplacementPrecheck:
         )
         if not needs_rig_conversion:
             self.predownloaded.pop(target_id, None)
-            self.checked_public.add(target_id)
-            return
-        try:
-            local_path.write_bytes(data)
-        except OSError:
+        if not needs_rig_conversion or not self._save(target_id, local_path, data):
             self.checked_public.add(target_id)
             return
         self.predownloaded[target_id] = str(local_path)
@@ -308,14 +361,9 @@ class ReplacementPrecheck:
                 f'Could not pre-download private asset {target_id} (status {status})',
             )
             tally.failed += 1
-            self._retry_later(
-                target_id, _NETWORK_RETRY_BASE_SECONDS if status is None else _HTTP_RETRY_SECONDS
-            )
+            self._retry_download_later(target_id, status)
             return status is not None
-        try:
-            local_path.write_bytes(data)
-        except OSError as exc:
-            log_buffer.log('Replacer', f'Failed to save pre-download for {target_id}: {exc}')
+        if not self._save(target_id, local_path, data):
             tally.failed += 1
             return True
         self.predownloaded[target_id] = str(local_path)
@@ -414,7 +462,8 @@ class ReplacementPrecheck:
             ):
                 paths[local_path] = None
 
-        for replacement_id, path_value in self.predownloaded.items():
+        # The precheck may add to these meanwhile, as the lookups below take a while
+        for replacement_id, path_value in list(self.predownloaded.items()):
             local_path = str(path_value)
             if local_path in paths:
                 continue

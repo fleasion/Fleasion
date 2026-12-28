@@ -8,9 +8,9 @@ from typing import TYPE_CHECKING, Final
 
 from PySide6.QtCore import QObject, Signal
 
+from fleasion.cache.cache_manager import PROBED_TYPES
 from fleasion.utils import log_buffer
 from fleasion.utils.qt.jobs import JOB_ERRORS, Jobs
-from fleasion.utils.roblox.asset_types import AssetType
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
@@ -25,8 +25,6 @@ type _Version = tuple[str, int, str]
 
 _BATCH: Final = 128
 """How many payloads are read between corrections."""
-
-_PROBED_TYPES: Final = frozenset({AssetType.Image, AssetType.Decal})
 
 
 class TypeProber(QObject):
@@ -46,7 +44,7 @@ class TypeProber(QObject):
         versions = [
             (asset['id'], asset['type'], asset.get('hash', ''))
             for asset in assets
-            if asset['type'] in _PROBED_TYPES and 'content' not in asset
+            if asset['type'] in PROBED_TYPES and 'content' not in asset
         ]
         new = [version for version in versions if version not in self._probed]
         self._probed.update(new)

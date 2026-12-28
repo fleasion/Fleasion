@@ -354,6 +354,38 @@ def test_startup_identity_never_overwrites_explicit_selection() -> None:
     assert spoofer.current_user_id() == '2'
 
 
+def test_startup_identity_is_adopted_again_once_the_selection_is_forgotten(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import threading
+
+    answer, answered = threading.Event(), threading.Event()
+
+    def resolve(_cookie: str) -> str | None:
+        answer.wait(2)
+        answered.set()
+        return '2'
+
+    monkeypatch.setattr(pfp_module, '_selected_account_user_id', resolve)
+    spoofer = _spoofer({'enabled': True, 'target': 'me', 'image_url': REMOTE})
+    seen: list[str | None] = []
+    spoofer.select_account_cookie('selected')
+    spoofer.add_identity_listener(lambda: seen.append(spoofer.current_user_id()))
+
+    assert not spoofer.forget_selection('another account')
+    assert spoofer.forget_selection('selected')
+    spoofer.adopt_initial_account('1')
+    assert seen == [None, '1']
+
+    # The forgotten account's own lookup may still be on its way
+    answer.set()
+    assert answered.wait(2)
+    for thread in threading.enumerate():
+        if thread.name == 'FleasionPfpSelectedAccount':
+            thread.join(2)
+    assert spoofer.current_user_id() == '1'
+
+
 def test_failed_selected_cookie_lookup_leaves_me_unresolved(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

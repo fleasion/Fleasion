@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 
 from libfleasion.animation import Rig
 
+from fleasion.cache.atomic_files import replacing
 from fleasion.utils import APP_CACHE_DIR, format_count, log_buffer
 from fleasion.utils.animation.rig import PLAYER_RIGS
 from fleasion.utils.derived import derived_path
@@ -74,11 +75,10 @@ class AnimationRigs:
         """Return a cached converted copy, creating it on first use."""
         path = Path(local_path)
 
-        # Copies are named after the source's metadata, so an edited file gets
-        # a new copy, and curve copies after the converter's version too
-        tag = (
-            f'{target_rig}_curve{animation.CURVES_VERSION.decode()}' if curves else str(target_rig)
-        )
+        # Copies are named after the source's metadata and the converter's version,
+        # so an edited file or a better conversion gets a new copy
+        version = animation.CURVES_VERSION if curves else animation.RIG_VERSION
+        tag = f'{target_rig}{"_curve" if curves else "_"}{version.decode()}'
         try:
             out_path = derived_path(self.cache_dir, path, tag=tag, suffix='.rbxmx')
         except OSError:
@@ -95,10 +95,11 @@ class AnimationRigs:
 
         kind = 'CurveAnimation ' if curves else ''
         try:
-            if curves:
-                animation.to_curves(path, rig=target_rig, out=out_path)
-            else:
-                animation.convert_rig(path, target_rig, out=out_path)
+            with replacing(out_path) as partial:
+                if curves:
+                    animation.to_curves(path, rig=target_rig, out=partial)
+                else:
+                    animation.convert_rig(path, target_rig, out=partial)
         except BEST_EFFORT_ERRORS as exc:
             label = 'CurveAnim conversion' if curves else 'Conversion'
             log_buffer.log('AnimConv', f'{label} failed for {path.name} -> {target_rig}: {exc}')

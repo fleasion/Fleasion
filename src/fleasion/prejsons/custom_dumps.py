@@ -80,7 +80,9 @@ def _normalize_entry(entry: dict[str, object]) -> GameEntry | None:
         return str(next((entry[key] for key in keys if entry.get(key)), ''))
 
     place_id = _number(entry.get('placeId') or entry.get('place_id') or entry.get('id'))
-    name = first('name', 'game') or (f'Place {place_id}' if place_id else '')
+    name = first('name', 'game') or (
+        tr('prejsons.place_name', place_id=place_id) if place_id else ''
+    )
     if not name:
         return None
     return {

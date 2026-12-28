@@ -110,11 +110,7 @@ class Exporter(QObject):
 
         def failed(error: str) -> None:
             self._progress.discard(progress)
-            QMessageBox.critical(
-                self._parent,
-                tr('ui.cache.cache_viewer.error'),
-                f'{tr("ui.cache.cache_viewer.failed_to_export_asset")}\n\n{error}',
-            )
+            self._show_export_error(error)
 
         export_queue().run(progress, export, finished, failed)
 
@@ -164,7 +160,11 @@ class Exporter(QObject):
         )
         if not path:
             return
-        total = write_game_dump(dump, Path(path))
+        try:
+            total = write_game_dump(dump, Path(path))
+        except OSError as exc:
+            self._show_export_error(str(exc))
+            return
         self.show_complete(
             tr('cache.export.complete_title'),
             tr(
@@ -198,7 +198,11 @@ class Exporter(QObject):
         if not destination:
             return
         directory = Path(destination)
-        copies = copy_slot_files(found, directory)
+        try:
+            copies = copy_slot_files(found, directory)
+        except OSError as exc:
+            self._show_export_error(str(exc))
+            return
         self.show_complete(
             tr('cache.export.complete_title'),
             tr(
@@ -261,6 +265,14 @@ class Exporter(QObject):
 
     # Telling the user
 
+    def _show_export_error(self, error: str) -> None:
+        log_buffer.log('Scraper', f'Export failed: {error}')
+        QMessageBox.critical(
+            self._parent,
+            tr('ui.cache.cache_viewer.error'),
+            f'{tr("ui.cache.cache_viewer.failed_to_export_asset")}\n\n{error}',
+        )
+
     def show_complete(self, title: str, message: str, paths: Sequence[Path]) -> None:
         """Say an export finished, with a button that opens where it went."""
         box = QMessageBox(self._parent)
@@ -272,5 +284,6 @@ class Exporter(QObject):
         )
         box.addButton(QMessageBox.StandardButton.Ok)
         box.exec()
+        box.deleteLater()
         if box.clickedButton() == open_button:
             self.exports.reveal(paths)

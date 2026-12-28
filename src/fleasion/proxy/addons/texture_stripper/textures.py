@@ -15,6 +15,7 @@ from urllib.parse import urlparse
 
 from libfleasion.texture import MipmapMode, TextureMap
 
+from fleasion.cache.atomic_files import replacing
 from fleasion.proxy.assets.texpack_slots import AssetKey, normalize_asset_id, slot_label
 from fleasion.utils import APP_CACHE_DIR, log_buffer
 lazy from fleasion.cache import conversions
@@ -117,8 +118,8 @@ def blank_ktx2_path() -> str | None:
     if path.exists():
         return str(path)
     try:
-        with dynamic_boundary:
-            texture.RgbaImage(1, 1, b'\xff' * 4).to_ktx2(out=path)
+        with dynamic_boundary, replacing(path) as partial:
+            texture.RgbaImage(1, 1, b'\xff' * 4).to_ktx2(out=partial)
     except BEST_EFFORT_ERRORS as exc:
         log_buffer.log('TexPack', f'Failed to create blank placeholder KTX2: {exc}')
         return None
@@ -310,9 +311,7 @@ class OrmCompositor:
                 resolved[channel] = value
                 continue
             cached = _remote_cache_path(value, 'orm_cdn_cache')
-            if not cached.exists() and not download_remote_file(
-                value, cached, f'ORM channel {channel}'
-            ):
+            if not download_remote_file(value, cached, f'ORM channel {channel}'):
                 log_buffer.log('ORM', f'CDN download failed for channel {channel} — using original')
                 continue
             resolved[channel] = str(cached)
@@ -339,12 +338,10 @@ class OrmCompositor:
 
         # A URL is downloaded once into its own cache
         cached = _remote_cache_path(source, 'orm_normal_cache')
-        if not cached.exists() and not download_remote_file(
-            source, cached, 'TexturePack Normal map'
-        ):
+        if not download_remote_file(source, cached, 'TexturePack Normal map'):
             log_buffer.log('ORM', 'Normal CDN download failed — using captured Normal baseline')
             return None
-        return str(cached) if cached.exists() else source
+        return str(cached)
 
 
 def _remote_cache_path(url: str, folder: str) -> Path:
