@@ -793,6 +793,7 @@ class ProxyMaster:
                 'Keeping existing intercept routes unchanged because their upstream '
                 f'endpoints are unavailable: {", ".join(sorted(missing_retained_hosts))}',
             )
+            return
         added_endpoints = dns.resolve_real_endpoints(added_hosts) if added_hosts else {}
         real_endpoints.update(added_endpoints)
         upstream_setup.log_upstream_ip_coverage(desired_hosts, real_endpoints)
@@ -801,7 +802,7 @@ class ProxyMaster:
             if not linux_proxy_helper.update_helper_hosts(desired_hosts):
                 log_buffer.log(
                     'Hosts',
-                    'Failed to request Linux helper username spoofer hosts update',
+                    'Failed to request Linux helper proxy hosts update',
                 )
                 return
             # The helper changes /etc/hosts, but the direct splice listener
@@ -819,18 +820,14 @@ class ProxyMaster:
             )
             return
 
-        if host_os.IS_MACOS and not host_os.is_admin():
-            hosts_updated = hosts_file.add_hosts_entries(desired_hosts)
-        else:
-            hosts_updated = (
-                not removed_hosts or hosts_file.remove_hosts_entries(removed_hosts)
-            ) and (not added_hosts or hosts_file.add_hosts_entries(added_hosts))
-        if not hosts_updated:
-            log_buffer.log('Hosts', 'Failed to update username spoofer hosts entries')
+        # Full cleanup also removes stale entries from older versions. A live
+        # feature toggle must preserve the other routes in the same file.
+        if not hosts_file.add_hosts_entries(desired_hosts, removed_hosts=removed_hosts):
+            log_buffer.log('Hosts', 'Failed to update active proxy hosts entries')
             return
         dns.flush_dns()
         if not hosts_file.verify_hosts_entries(desired_hosts):
-            log_buffer.log('Hosts', 'Failed to verify username spoofer hosts entries')
+            log_buffer.log('Hosts', 'Failed to verify active proxy hosts entries')
             return
 
         upstream_setup.set_proxy_upstream_endpoints(proxy, real_endpoints)

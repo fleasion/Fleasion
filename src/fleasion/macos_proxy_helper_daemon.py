@@ -171,12 +171,20 @@ def _read_token() -> str:
     return token
 
 
-def _line_targets_allowed_host(raw_line: str) -> bool:
-    active = raw_line.split('#', 1)[0].strip()
+def _without_helper_hosts(line: str) -> str:
+    """Keep unrelated aliases when rebuilding the helper's complete route set."""
+    active, separator, comment = line.partition('#')
     parts = active.split()
+    marked = (separator + comment).rstrip() == HOSTS_MARKER
     if len(parts) < 2 or parts[0] != '127.0.0.1':
-        return False
-    return any(host.lower() in ALLOWED_HOSTS for host in parts[1:])
+        return '' if marked else line
+    names = [name for name in parts[1:] if name.lower() not in ALLOWED_HOSTS]
+    if not names:
+        return ''
+    if len(names) == len(parts) - 1:
+        return '' if marked else line
+    suffix = f' #{comment.rstrip()}' if separator and not marked else ''
+    return f'{parts[0]} {" ".join(names)}{suffix}\n'
 
 
 def _parse_entries(content: str) -> dict[str, list[HostsEntry]]:
@@ -246,12 +254,9 @@ def _set_hosts(hosts: Iterable[object]) -> None:
                 msg = f'hosts conflict for {host} at line {line_no}: {raw_line}'
                 raise RuntimeError(msg)
 
-    filtered = [
-        line
-        for line in existing.splitlines(keepends=True)
-        if HOSTS_MARKER not in line and not _line_targets_allowed_host(line)
-    ]
-    content = ''.join(filtered).rstrip('\n')
+    content = ''.join(
+        _without_helper_hosts(line) for line in existing.splitlines(keepends=True)
+    ).rstrip('\n')
     if requested:
         additions = '\n'.join(f'127.0.0.1 {host} {HOSTS_MARKER}' for host in sorted(requested))
         content = (content + '\n' if content else '') + additions
