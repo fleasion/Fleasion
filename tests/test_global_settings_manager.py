@@ -214,3 +214,19 @@ def test_failed_restore_retains_stash_for_retry(
     manager.restore()
     assert _read_cap(manager, settings) == 60
     assert not stash.exists() and not sidecar.exists()
+
+
+def test_write_skips_stashing_malformed_xml(tmp_path: Path) -> None:
+    roblox_dir = tmp_path / 'Library' / 'Roblox'
+    roblox_dir.mkdir(parents=True)
+    settings = roblox_dir / 'GlobalBasicSettings_13.xml'
+    corrupt_xml = '<roblox></roblox>\n<junk/>'
+    settings.write_text(corrupt_xml, encoding='utf-8')
+    manager = _manager(tmp_path, roblox_dir)
+
+    manager.write(240)
+
+    stash = _stash_path(_stash_dir(manager), roblox_dir)
+    assert not stash.exists()
+    assert not stash.with_name(f'{stash.name}.fleasion-cap').exists()
+    assert settings.read_text(encoding='utf-8') == corrupt_xml

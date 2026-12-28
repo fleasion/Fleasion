@@ -244,6 +244,9 @@ class GlobalSettingsManager:
                 log_buffer.log('GlobalSettings', f'XML file not found: {dst}')
                 continue
 
+            if self._read_framerate_cap(dst) is None:
+                continue
+
             # Stash original once
             if not stash.exists():
                 stash.parent.mkdir(parents=True, exist_ok=True)
