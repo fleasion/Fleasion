@@ -1009,9 +1009,31 @@ class ProxyMaster:
             return True
 
         if self._proxy is not None and self._proxy.tls_splice:
-            ok, failures = await self_tests.splice_connect_probe_result(
-                hosts, port, explicit_proxy=explicit_proxy
-            )
+            proxy = self._proxy
+            if host_os.IS_WINDOWS and not explicit_proxy:
+                # Match the probe sockets, ignoring unrelated traffic on the same listener
+                connected: set[int] = set()
+                accepted: set[int] = set()
+                proxy.connections.startup_peer_ports = accepted
+                try:
+                    ok, failures = await self_tests.splice_connect_probe_result(
+                        hosts, port, explicit_proxy=False, connected_ports=connected
+                    )
+                finally:
+                    proxy.connections.startup_peer_ports = None
+                matched = len(connected & accepted)
+                log_buffer.log(
+                    'ProxyDiag',
+                    f'Hosts startup on 127.0.0.1:{port}: TCP connected={len(connected)}, '
+                    f'accepted by Fleasion={matched}, routes={len(hosts)}',
+                )
+                self._loop_fallback.missed_loopback_accept = (
+                    not ok and bool(connected) and matched == 0
+                )
+            else:
+                ok, failures = await self_tests.splice_connect_probe_result(
+                    hosts, port, explicit_proxy=explicit_proxy
+                )
             self._tls_startup_attempts = [
                 {
                     'loopback': '127.0.0.1',
@@ -1783,6 +1805,8 @@ class ProxyMaster:
             return True
 
         if self._proxy is not None and self._proxy.tls_splice:
+            if host_os.IS_WINDOWS and not env_proxy_mode:
+                await self._raise_selector_retry_for_proactor_tls_failure()
             # The splice listener never terminates TLS locally, so synthetic
             # certificate and loopback TLS fallbacks cannot repair this failure
             attempts = list(self._tls_startup_attempts)

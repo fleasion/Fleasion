@@ -47,6 +47,7 @@ class WindowsLoopFallback:
 
     def __init__(self) -> None:
         self.accept_fault = False
+        self.missed_loopback_accept = False
         self.selector_attempted = False
 
     #
@@ -60,11 +61,12 @@ class WindowsLoopFallback:
             asyncio.run(main())
         except RetryWithSelectorError:
             self.selector_attempted = True
-            reason = (
-                f'Proactor accept WinError {WINDOWS_PROACTOR_ACCEPT_WINERROR}'
-                if self.accept_fault
-                else 'Proactor TLS listener failure with healthy blocking TLS'
-            )
+            if self.accept_fault:
+                reason = f'Proactor accept WinError {WINDOWS_PROACTOR_ACCEPT_WINERROR}'
+            elif self.missed_loopback_accept:
+                reason = 'unanswered loopback connections'
+            else:
+                reason = 'Proactor TLS listener failure with healthy blocking TLS'
             log_buffer.log(
                 'Proxy', f'Retrying proxy startup with Windows SelectorEventLoop after {reason}'
             )
@@ -81,11 +83,15 @@ class WindowsLoopFallback:
         """
         if not host_os.IS_WINDOWS or loop is None or not _is_proactor(loop):
             return None
-        if self.selector_attempted or not (self.accept_fault or raw_tls_probe_ok):
+        if self.selector_attempted:
             return None
         if self.accept_fault:
             return f'Windows Proactor accept WinError {WINDOWS_PROACTOR_ACCEPT_WINERROR}'
-        return 'asyncio TLS failed while the blocking raw TLS probe passed'
+        if self.missed_loopback_accept:
+            return 'loopback TCP connected but no probe reached the listener'
+        if raw_tls_probe_ok:
+            return 'asyncio TLS failed while the blocking raw TLS probe passed'
+        return None
 
     #
     # Diagnostics
@@ -110,6 +116,7 @@ class WindowsLoopFallback:
     ) -> None:
         """Log the loop and runtime, and capture accept failures asyncio swallows."""
         self.accept_fault = False
+        self.missed_loopback_accept = False
         mode = ProxyMode.ENV if env_proxy_mode else ProxyMode.HOSTS
         tls_mode = (
             'transport=live_tls_splice; local_tls_max=not_applicable'

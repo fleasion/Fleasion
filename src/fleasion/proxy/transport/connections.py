@@ -88,8 +88,11 @@ class ConnectionHandler:
 
     def __init__(self, proxy: FleasionProxy) -> None:
         self._proxy = proxy
+        self.startup_peer_ports: set[int] | None = None
 
     async def handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        if self.startup_peer_ports is not None and (port := _peer_port(writer)) is not None:
+            self.startup_peer_ports.add(port)
         if not self._proxy.tls_splice:
             if self._proxy.explicit_proxy:
                 await self._serve_connect(reader, writer)
