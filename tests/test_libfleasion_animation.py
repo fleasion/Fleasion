@@ -61,6 +61,14 @@ def test_retargeting_takes_a_rig_and_returns_xml() -> None:
         animation.convert_rig(converted, 'R6')  # pyright: ignore[reportArgumentType]
 
 
+def test_retargeting_leaves_out_parts_the_animation_never_poses() -> None:
+    converted = animation.convert_rig(_sequence(['Right Arm'], [0.0, 1.0]), Rig.R15)
+    keyframes = animation.keyframes(converted)
+    assert len(keyframes) == 2
+    for keyframe in keyframes:
+        assert set(keyframe.poses) == {'RightUpperArm', 'RightLowerArm', 'RightHand'}
+
+
 def test_curves_and_keyframes_convert_both_ways() -> None:
     curves = animation.to_curves(_sequence(['Head'], [0.0, 1.0]))
     classes = {instance.class_name for instance in rbx.Document.read(curves).instances}

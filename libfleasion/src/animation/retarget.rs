@@ -4,11 +4,13 @@
 //! follows Drone's animation converter plugin, R6 to R15 andy_wirus's 6to15
 //! plugin, and the reference rigs come from the former
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use glam::DVec3;
 
-use super::{AnimationError, Rig, add, children, name, of_class};
+use super::curves::{BAKED_RATE, CHECKED_MOMENTS, MAX_EASED_STEPS, MIN_BAKED_STEPS, is_astray};
+use super::easing::{Easing, Motion};
+use super::{AnimationError, MAX_POSES, Rig, add, children, name, number, of_class};
 use crate::rbx::{Document, EnumValue, Instance, Referent, Variant};
 use crate::transform::Transform;
 
@@ -932,28 +934,79 @@ const R15_ORDER: [&str; 15] = [
     "RightFoot",
 ];
 
-/// The R15 part each R6 limb follows, the part to fall back on, and the
-/// offset that lines the R6 limb up with it
-const R6_FROM_R15: [(&str, &str, &str, [f64; 3]); 5] = [
-    (
-        "Right Arm",
-        "RightLowerArm",
-        "RightUpperArm",
-        [0., 0.224, 0.],
-    ),
-    ("Left Arm", "LeftLowerArm", "LeftUpperArm", [0., 0.224, 0.]),
-    (
-        "Right Leg",
-        "RightLowerLeg",
-        "RightUpperLeg",
-        [0., 0.201, 0.],
-    ),
-    ("Left Leg", "LeftLowerLeg", "LeftUpperLeg", [0., 0.201, 0.]),
-    ("Head", "Head", "Head", [0.; 3]),
+/// The R15 part each R6 limb follows, and the offset that lines the R6 limb up
+/// with it
+const R6_FROM_R15: [(&str, &str, [f64; 3]); 5] = [
+    ("Right Arm", "RightLowerArm", [0., 0.224, 0.]),
+    ("Left Arm", "LeftLowerArm", [0., 0.224, 0.]),
+    ("Right Leg", "RightLowerLeg", [0., 0.201, 0.]),
+    ("Left Leg", "LeftLowerLeg", [0., 0.201, 0.]),
+    ("Head", "Head", [0.; 3]),
 ];
 
 /// How far the R6 torso sits below the R15 upper torso it follows
 const TORSO_OFFSET: [f64; 3] = [0., -0.2, 0.];
+
+/// The parts of a source rig that decide where a part of the target rig goes
+struct Sources {
+    /// The target rig's part
+    part: &'static str,
+    /// The source parts it stands for, the one its easing comes from first.
+    /// It is posed only if one of them is
+    own: &'static [&'static str],
+    /// The source parts it hangs from in the target rig but not in the source
+    /// rig, so that it has to make up for how they move
+    carriers: &'static [&'static str],
+}
+
+impl Sources {
+    const fn new(
+        part: &'static str,
+        own: &'static [&'static str],
+        carriers: &'static [&'static str],
+    ) -> Self {
+        return Self {
+            part,
+            own,
+            carriers,
+        };
+    }
+}
+
+/// The parts the R15 torso is made of
+const R15_TORSO: &[&str] = &["UpperTorso", "LowerTorso"];
+
+/// The R15 parts each R6 part follows
+const R6_SOURCES: &[Sources] = &[
+    Sources::new("HumanoidRootPart", &["HumanoidRootPart"], &[]),
+    Sources::new("Torso", R15_TORSO, &[]),
+    Sources::new("Head", &["Head"], R15_TORSO),
+    Sources::new("Left Arm", &["LeftLowerArm", "LeftUpperArm"], R15_TORSO),
+    Sources::new("Right Arm", &["RightLowerArm", "RightUpperArm"], R15_TORSO),
+    Sources::new("Left Leg", &["LeftLowerLeg", "LeftUpperLeg"], R15_TORSO),
+    Sources::new("Right Leg", &["RightLowerLeg", "RightUpperLeg"], R15_TORSO),
+];
+
+/// The R6 part each R15 part follows. Those further down a limb or the torso
+/// keep their rest pose while the first turns the whole of it
+const R15_SOURCES: &[Sources] = &[
+    Sources::new("HumanoidRootPart", &["HumanoidRootPart"], &[]),
+    Sources::new("LowerTorso", &["Torso"], &[]),
+    Sources::new("UpperTorso", &["Torso"], &[]),
+    Sources::new("Head", &["Head"], &[]),
+    Sources::new("LeftUpperArm", &["Left Arm"], &[]),
+    Sources::new("LeftLowerArm", &["Left Arm"], &[]),
+    Sources::new("LeftHand", &["Left Arm"], &[]),
+    Sources::new("RightUpperArm", &["Right Arm"], &[]),
+    Sources::new("RightLowerArm", &["Right Arm"], &[]),
+    Sources::new("RightHand", &["Right Arm"], &[]),
+    Sources::new("LeftUpperLeg", &["Left Leg"], &[]),
+    Sources::new("LeftLowerLeg", &["Left Leg"], &[]),
+    Sources::new("LeftFoot", &["Left Leg"], &[]),
+    Sources::new("RightUpperLeg", &["Right Leg"], &[]),
+    Sources::new("RightLowerLeg", &["Right Leg"], &[]),
+    Sources::new("RightFoot", &["Right Leg"], &[]),
+];
 
 /// The R15 part each R6 part maps onto
 const R15_FROM_R6: [(&str, &str); 6] = [
@@ -965,156 +1018,477 @@ const R15_FROM_R6: [(&str, &str); 6] = [
     ("Right Leg", "RightUpperLeg"),
 ];
 
-/// A pose's transform and the easing it reaches it with
-#[derive(Clone)]
-struct Pose {
-    /// The transform relative to the joint's rest pose
-    frame: Transform,
-    /// The `EasingDirection`, `EasingStyle` and `Weight` values
-    easing: [Variant; 3],
+/// How long before and after a jump the poses around it are keyed, in seconds
+const JUMP_MARGIN: f64 = 0.001;
+
+/// The `EasingDirection`, `EasingStyle` and `Weight` of a pose
+type Properties = [Variant; 3];
+
+/// The properties of a pose that moves on in a line
+fn in_a_line(weight: Variant) -> Properties {
+    let linear = Variant::Enum(EnumValue { value: 0 });
+    return [linear.clone(), linear, weight];
 }
 
-impl Pose {
-    /// An identity pose with linear easing and full weight
-    fn rest() -> Self {
-        return Self {
-            frame: Transform::IDENTITY,
-            easing: [
-                Variant::Enum(EnumValue { value: 0 }),
-                Variant::Enum(EnumValue { value: 0 }),
-                Variant::Float32(1.),
-            ],
-        };
-    }
+/// A pose a keyframe gives a part
+struct Key {
+    /// Which keyframe it is in, in order of time
+    index: usize,
+    /// The keyframe's time, in seconds
+    time: f64,
+    /// The transform relative to the joint's rest pose
+    frame: Transform,
+    /// How the part moves on to its next pose
+    easing: Easing,
+    properties: Properties,
+}
 
-    /// The pose a Pose instance holds, with defaults for missing values
-    fn read(instance: &Instance) -> Self {
-        let frame = match instance.properties.get("CFrame") {
+impl Key {
+    /// The key a Pose instance stands for, with defaults for missing values
+    fn read(pose: &Instance, (index, time): (usize, f64)) -> Self {
+        let frame = match pose.properties.get("CFrame") {
             Some(Variant::CFrame(frame)) => Transform::from(frame),
             _ => Transform::IDENTITY,
         };
-        let property = |property: &str, default: Variant| {
-            instance
-                .properties
-                .get(property)
-                .cloned()
-                .unwrap_or(default)
-        };
+        let mut properties = in_a_line(Variant::Float32(1.));
+        for (value, property) in
+            properties
+                .iter_mut()
+                .zip(["EasingDirection", "EasingStyle", "Weight"])
+        {
+            if let Some(own) = pose.properties.get(property) {
+                *value = own.clone();
+            }
+        }
         return Self {
+            index,
+            time,
             frame,
-            easing: [
-                property("EasingDirection", Variant::Enum(EnumValue { value: 0 })),
-                property("EasingStyle", Variant::Enum(EnumValue { value: 0 })),
-                property("Weight", Variant::Float32(1.)),
-            ],
+            easing: Easing::read(pose),
+            properties,
         };
+    }
+
+    /// Whether two keys hold the same pose, give or take the rounding of a
+    /// document
+    fn is_same(&self, other: &Self) -> bool {
+        return self
+            .frame
+            .components()
+            .iter()
+            .zip(other.frame.components())
+            .all(|(left, right)| (left - right).abs() < 1e-4);
+    }
+
+    /// The movement from this key to the part's next
+    fn motion(&self, next: &Self) -> Motion {
+        return Motion {
+            times: [self.time, next.time],
+            poses: [self.frame, next.frame],
+            easing: self.easing,
+        };
+    }
+
+    /// Whether the part gets anywhere between two times on its way to `next`
+    fn moves(&self, next: &Self, [start, end]: [f64; 2]) -> bool {
+        if self.is_same(next) {
+            return false;
+        }
+        let motion = self.motion(next);
+        let begin = motion.at(start);
+        return CHECKED_MOMENTS
+            .into_iter()
+            .chain([1.])
+            .any(|alpha| is_astray(&begin, &motion.at(start + (end - start) * alpha)));
+    }
+
+    /// Whether the piece of the movement to `next` between two keyframes has
+    /// this key's easing too
+    fn eases(&self, next: &Self, start: usize, end: usize) -> bool {
+        let whole = self.index == start && next.index == end;
+        let jumps_at_a_key = self.easing.step().is_some_and(|step| step.fract() == 0.);
+        return whole || jumps_at_a_key || self.easing.is_linear();
     }
 }
 
-/// Builds a keyframe's new pose tree from the source rig's poses
-type Rebuild = fn(&mut Document, Referent, &BTreeMap<String, Pose>) -> Result<(), AnimationError>;
+/// The poses a sequence's keyframes give each part, by part name and in
+/// order of time. Poses without weight are left out, as the part is then
+/// moving between the poses around them, and a part with no others has none
+type Tracks = BTreeMap<String, Vec<Key>>;
 
-/// Retargets every keyframe of every KeyframeSequence in the document to
-/// the `target` rig. Fails if there are no keyframes, or the target is
-/// unknown
-pub(super) fn retarget(document: &mut Document, target: Rig) -> Result<(), AnimationError> {
-    let rebuild: Rebuild = match target {
-        Rig::R6 => |document, keyframe, poses| add_r6_tree(document, keyframe, &r15_to_r6(poses)),
-        Rig::R15 => |document, keyframe, poses| add_r15_tree(document, keyframe, &r6_to_r15(poses)),
-        Rig::Unknown => return Err(AnimationError::UnknownTarget),
+/// The keys around keyframe `index`: the last one up to it, and the first
+/// after it
+fn around(keys: &[Key], index: usize) -> (Option<&Key>, Option<&Key>) {
+    let after = keys.partition_point(|key| key.index <= index);
+    return (keys[..after].last(), keys.get(after));
+}
+
+/// The pose a part has at `time`, when keyframe `index` is the last one up to
+/// then: that of a key there, or one on the way between those around it.
+/// `None` for a part without keys
+fn sampled(keys: &[Key], index: usize, time: f64) -> Option<Transform> {
+    return match around(keys, index) {
+        (Some(from), Some(to)) if time > from.time => Some(from.motion(to).at(time)),
+        (Some(key), _) | (None, Some(key)) => Some(key.frame),
+        (None, None) => None,
     };
-    let keyframes: Vec<Referent> = of_class(document, "KeyframeSequence")
-        .into_iter()
-        .filter_map(|sequence| document.get(sequence))
-        .flat_map(|sequence| children(document, sequence))
-        .filter(|child| child.class_name == "Keyframe")
-        .map(Instance::referent)
+}
+
+/// Whether a part holds still around keyframe `index`, whatever key it has
+/// there
+fn is_still(keys: &[Key], index: usize) -> bool {
+    let Ok(place) = keys.binary_search_by_key(&index, |key| key.index) else {
+        return true;
+    };
+    let pairs = keys[place.saturating_sub(1)..].windows(2).take(2);
+    return pairs
+        .filter(|pair| pair[0].index == index || pair[1].index == index)
+        .all(|pair| pair[0].is_same(&pair[1]));
+}
+
+/// The keyframes a part following these sources is posed in: those that pose
+/// any of them, but for one that would only cut the curved movement of one
+/// source where the others hold still
+fn posed_keyframes(sources: &[&[Key]]) -> Vec<usize> {
+    let keyed: BTreeSet<usize> = sources
+        .iter()
+        .copied()
+        .flatten()
+        .map(|key| key.index)
         .collect();
-    if keyframes.is_empty() {
-        return Err(AnimationError::NoKeyframes);
+    let is_curved = |keys: &&[Key], index: usize| match around(keys, index) {
+        (Some(from), Some(to)) => {
+            from.index < index && !from.easing.is_linear() && !from.is_same(to)
+        }
+        _ => false,
+    };
+    return keyed
+        .into_iter()
+        .filter(|&index| {
+            let is_cut = sources.iter().any(|keys| is_curved(keys, index));
+            return !is_cut || !sources.iter().all(|keys| is_still(keys, index));
+        })
+        .collect();
+}
+
+/// The keyframes of a sequence, and what they are retargeted to
+struct Retarget {
+    target: Rig,
+    /// When each keyframe is, in order
+    times: Vec<f64>,
+    tracks: Tracks,
+}
+
+impl Retarget {
+    /// The poses of the target rig's parts at `time`, when keyframe `index` is
+    /// the last one up to then. Those not among them rest
+    fn poses(&self, index: usize, time: f64) -> BTreeMap<&'static str, Transform> {
+        let poses: BTreeMap<&str, Transform> = self
+            .tracks
+            .iter()
+            .filter_map(|(part, keys)| Some((part.as_str(), sampled(keys, index, time)?)))
+            .collect();
+        return match self.target {
+            Rig::R6 => r15_to_r6(&poses),
+            _ => r6_to_r15(&poses),
+        };
     }
 
-    for keyframe in keyframes {
-        // The source poses by part, then the keyframe's old pose tree goes
-        let mut poses = BTreeMap::new();
-        let mut old_roots = Vec::new();
-        if let Some(instance) = document.get(keyframe) {
-            for root in children(document, instance).filter(|child| child.class_name == "Pose") {
-                collect_poses(document, root, &mut poses);
-                old_roots.push(root.referent());
+    /// The last keyframe up to `time`
+    fn keyframe_at(&self, time: f64) -> usize {
+        return self
+            .times
+            .partition_point(|keyframe| keyframe.total_cmp(&time).is_le())
+            .saturating_sub(1);
+    }
+
+    /// How a part moves on from keyframe `start`, when it is posed next in
+    /// `end`: its pose's properties, and the times between the two at which it
+    /// needs more poses to follow its sources
+    fn movement(
+        &self,
+        part: &str,
+        sources: &[&[Key]],
+        start: usize,
+        end: Option<usize>,
+    ) -> (Properties, Vec<f32>) {
+        let Some(end) = end else {
+            let last = sources
+                .iter()
+                .find_map(|keys| around(keys, start).0.filter(|key| key.index == start));
+            let properties = last.map_or(in_a_line(Variant::Float32(1.)), |key| {
+                key.properties.clone()
+            });
+            return (properties, Vec::new());
+        };
+
+        // The movements the sources are in, and those that go anywhere before
+        // the next keyframe
+        let times = [self.times[start], self.times[end]];
+        let movements: Vec<(&Key, &Key)> = sources
+            .iter()
+            .filter_map(|keys| {
+                let (from, to) = around(keys, start);
+                return from.zip(to);
+            })
+            .collect();
+        let moving: Vec<(&Key, &Key)> = movements
+            .iter()
+            .copied()
+            .filter(|(from, to)| from.moves(to, times))
+            .collect();
+
+        // The easing of the first, unless a piece of it has another shape
+        let Some(&(from, to)) = moving.first().or(movements.first()) else {
+            return (in_a_line(Variant::Float32(1.)), Vec::new());
+        };
+        let [.., weight] = &from.properties;
+        let line = (Easing::LINEAR, in_a_line(weight.clone()));
+        let own = if from.eases(to, start, end) {
+            (from.easing, from.properties.clone())
+        } else {
+            line.clone()
+        };
+        let is_shared = moving
+            .iter()
+            .all(|(other, next)| other.easing == from.easing && other.eases(next, start, end));
+        if is_shared || times[1].total_cmp(&times[0]).is_le() {
+            return (own.1, Vec::new());
+        }
+
+        // Sources that move in different ways together may still be near it
+        let between = |alpha: f64| times[0] + (times[1] - times[0]) * alpha;
+        let pose = |index: usize, time: f64| {
+            let poses = self.poses(index, time);
+            return poses.get(part).copied().unwrap_or_default();
+        };
+        let (first, last) = (pose(start, times[0]), pose(end, times[1]));
+        let checked = CHECKED_MOMENTS.map(|alpha| {
+            let time = between(alpha);
+            return (alpha, pose(self.keyframe_at(time), time));
+        });
+        for (easing, properties) in [own, line.clone()] {
+            let astray = checked
+                .iter()
+                .any(|(alpha, pose)| is_astray(pose, &first.lerp(&last, easing.progress(*alpha))));
+            if !astray {
+                return (properties, Vec::new());
             }
         }
-        for root in old_roots {
-            document.remove(root);
-        }
-        rebuild(document, keyframe, &poses)?;
+
+        // Lines between poses along the way, and right around each jump
+        let steps = ((times[1] - times[0]) * BAKED_RATE)
+            .ceil()
+            .clamp(MIN_BAKED_STEPS, MAX_EASED_STEPS) as u32;
+        let along = (1..steps).map(|step| between(f64::from(step) / f64::from(steps)));
+        let jumps = moving.iter().filter_map(|(from, to)| {
+            let jump = from.time + (to.time - from.time) * from.easing.step()?;
+            return Some([jump - JUMP_MARGIN, jump + JUMP_MARGIN]);
+        });
+        let samples = along
+            .chain(jumps.flatten())
+            .map(|time| time as f32)
+            .filter(|&time| f64::from(time) > times[0] && f64::from(time) < times[1])
+            .collect();
+        return (line.1, samples);
     }
+}
+
+/// Retargets every keyframe of every KeyframeSequence in the document to
+/// the `target` rig. Fails if there are no keyframes, the target is unknown,
+/// or it takes more than [`MAX_POSES`] poses
+///
+/// A target part is posed in the keyframes that pose any part it follows,
+/// and has no weight in the others, where it moves on to its next pose. Where
+/// no easing follows the source parts, keyframes are added.
+pub(super) fn retarget(document: &mut Document, target: Rig) -> Result<(), AnimationError> {
+    let parts = match target {
+        Rig::R6 => R6_SOURCES,
+        Rig::R15 => R15_SOURCES,
+        Rig::Unknown => return Err(AnimationError::UnknownTarget),
+    };
+    let mut old_roots = Vec::new();
+    let mut keyframe_count = 0;
+    for sequence_referent in of_class(document, "KeyframeSequence") {
+        let Some(sequence) = document.get(sequence_referent) else {
+            continue;
+        };
+        let mut keyframes: Vec<(f64, Referent)> = children(document, sequence)
+            .filter(|child| child.class_name == "Keyframe")
+            .map(|keyframe| {
+                let time = number(keyframe, "Time").unwrap_or_default();
+                return (time, keyframe.referent());
+            })
+            .collect();
+        keyframes.sort_by(|(left, _), (right, _)| left.total_cmp(right));
+
+        // Every pose of the source rig, before any of them goes
+        let mut tracks = Tracks::new();
+        for (index, &(time, keyframe)) in keyframes.iter().enumerate() {
+            for pose in document
+                .get(keyframe)
+                .into_iter()
+                .flat_map(|keyframe| children(document, keyframe))
+                .filter(|child| child.class_name == "Pose")
+            {
+                collect_poses(document, pose, (index, time), &mut tracks);
+                old_roots.push(pose.referent());
+            }
+        }
+        let source = Retarget {
+            target,
+            times: keyframes.iter().map(|&(time, _)| time).collect(),
+            tracks,
+        };
+
+        // The properties of what each keyframe poses, and of the poses at
+        // times between them
+        let mut posed: Vec<BTreeMap<&str, Properties>> = vec![BTreeMap::new(); keyframes.len()];
+        let mut added: BTreeMap<u32, BTreeMap<&str, Properties>> = BTreeMap::new();
+        keyframe_count += keyframes.len();
+        let is_too_large = |added: usize| (keyframe_count + added) * parts.len() > MAX_POSES;
+        if is_too_large(0) {
+            return Err(AnimationError::TooLarge);
+        }
+        for Sources {
+            part,
+            own,
+            carriers,
+        } in parts
+        {
+            let keys = |names: &[&str]| -> Vec<&[Key]> {
+                let tracks = names.iter().filter_map(|&name| source.tracks.get(name));
+                return tracks
+                    .map(Vec::as_slice)
+                    .filter(|keys| !keys.is_empty())
+                    .collect();
+            };
+            let mut followed = keys(own);
+            if followed.is_empty() {
+                continue;
+            }
+            followed.extend(keys(carriers));
+
+            let indices = posed_keyframes(&followed);
+            for (place, &start) in indices.iter().enumerate() {
+                let end = indices.get(place + 1).copied();
+                let (properties, samples) = source.movement(part, &followed, start, end);
+                let [.., weight] = &properties;
+                for time in samples {
+                    // A keyframe may be there already, for other parts
+                    let index = source.keyframe_at(f64::from(time));
+                    let poses = if source.times[index] == f64::from(time) {
+                        &mut posed[index]
+                    } else {
+                        added.entry(time.to_bits()).or_default()
+                    };
+                    poses.insert(part, in_a_line(weight.clone()));
+                }
+                if is_too_large(added.len()) {
+                    return Err(AnimationError::TooLarge);
+                }
+                posed[start].insert(part, properties);
+            }
+        }
+        keyframe_count += added.len();
+
+        for (index, (&(time, keyframe), properties)) in keyframes.iter().zip(&posed).enumerate() {
+            let frames = source.poses(index, time);
+
+            // Facial controls are the same on either rig's head
+            let faces = face_controls(document, keyframe);
+            let head = add_tree(document, keyframe, target, &(frames, properties))?;
+            for face in faces {
+                document.set_parent(face, Some(head))?;
+            }
+        }
+
+        for (time, properties) in &added {
+            let time = f32::from_bits(*time);
+            let instance_properties = [
+                ("Name", Variant::String("Keyframe".to_owned())),
+                ("Time", Variant::Float32(time)),
+            ];
+            let keyframe = add(
+                document,
+                "Keyframe",
+                Some(sequence_referent),
+                instance_properties,
+            )?;
+            let time = f64::from(time);
+            add_tree(
+                document,
+                keyframe,
+                target,
+                &(source.poses(source.keyframe_at(time), time), properties),
+            )?;
+            keyframes.push((time, keyframe));
+        }
+
+        // Keyframes stay in order of time, as an instance goes last under the
+        // parent it is given
+        if !added.is_empty() {
+            keyframes.sort_by(|(left, _), (right, _)| left.total_cmp(right));
+            for &(_, keyframe) in &keyframes {
+                document.set_parent(keyframe, Some(sequence_referent))?;
+            }
+        }
+    }
+    if keyframe_count == 0 {
+        return Err(AnimationError::NoKeyframes);
+    }
+    document.remove_all(old_roots);
     return Ok(());
 }
 
-/// Adds every Pose in a tree to `poses`, by part name
-fn collect_poses(document: &Document, pose: &Instance, poses: &mut BTreeMap<String, Pose>) {
-    poses.insert(name(pose).to_owned(), Pose::read(pose));
+/// The `FaceControls` folders under a keyframe's poses
+fn face_controls(document: &Document, keyframe: Referent) -> Vec<Referent> {
+    return document
+        .descendants(keyframe)
+        .into_iter()
+        .filter_map(|referent| document.get(referent))
+        .filter(|instance| instance.class_name == "Folder" && name(instance) == "FaceControls")
+        .filter(|folder| folder.parent() != Some(keyframe))
+        .map(Instance::referent)
+        .collect();
+}
+
+/// Adds every Pose with weight in a tree to `tracks`, for the keyframe with
+/// this index and time. Of two poses of one part, the later counts
+fn collect_poses(
+    document: &Document,
+    pose: &Instance,
+    keyframe: (usize, f64),
+    tracks: &mut Tracks,
+) {
+    let keys = tracks.entry(name(pose).to_owned()).or_default();
+    if number(pose, "Weight").unwrap_or(1.) > 0. {
+        keys.pop_if(|key| key.index == keyframe.0);
+        keys.push(Key::read(pose, keyframe));
+    }
     for child in children(document, pose).filter(|child| child.class_name == "Pose") {
-        collect_poses(document, child, poses);
+        collect_poses(document, child, keyframe, tracks);
     }
 }
 
 /// The R6 poses that put the R6 rig's parts where these R15 poses put the
 /// R15 rig's
-fn r15_to_r6(poses: &BTreeMap<String, Pose>) -> BTreeMap<&'static str, Pose> {
-    let easing = |part: &str| poses.get(part).map(|pose| pose.easing.clone());
-    let frames: BTreeMap<&str, Transform> = poses
-        .iter()
-        .map(|(part, pose)| (part.as_str(), pose.frame))
-        .collect();
-    let world = r15_world(&frames);
-    let mut converted = BTreeMap::new();
-    if let Some(root_easing) = easing("HumanoidRootPart") {
-        converted.insert(
-            "HumanoidRootPart",
-            Pose {
-                frame: Transform::IDENTITY,
-                easing: root_easing,
-            },
-        );
-    }
+fn r15_to_r6(poses: &BTreeMap<&str, Transform>) -> BTreeMap<&'static str, Transform> {
+    let world = r15_world(poses);
+    let world = |part_name: &str| world.get(part_name).copied().unwrap_or_default();
 
     // The torso is solved first, as the limbs hang from where it lands
-    let mut torso_world = part(&R6_PARTS, "Torso");
-    if let Some(&upper_torso) = world.get("UpperTorso") {
-        let (frame, mapped) = solve_limb(
-            upper_torso,
-            joint(&R6_JOINTS, "Torso"),
-            torso_world,
-            TORSO_OFFSET,
-        );
-        torso_world = mapped;
-        let torso_easing = easing("UpperTorso").or_else(|| easing("LowerTorso"));
-        converted.insert(
-            "Torso",
-            Pose {
-                frame,
-                easing: torso_easing.unwrap_or(Pose::rest().easing),
-            },
-        );
-    }
-
-    for (r6_part, preferred, fallback, offset) in R6_FROM_R15 {
-        let Some((source, &limb_world)) = [preferred, fallback]
-            .into_iter()
-            .find_map(|candidate| world.get_key_value(candidate))
-        else {
-            continue;
-        };
-        let (frame, _) = solve_limb(limb_world, joint(&R6_JOINTS, r6_part), torso_world, offset);
-        converted.insert(
-            r6_part,
-            Pose {
-                frame,
-                easing: easing(source).unwrap_or(Pose::rest().easing),
-            },
-        );
+    let (torso, torso_world) = solve_limb(
+        world("UpperTorso"),
+        joint(&R6_JOINTS, "Torso"),
+        part(&R6_PARTS, "Torso"),
+        TORSO_OFFSET,
+    );
+    let mut converted = BTreeMap::from([("Torso", torso)]);
+    for (r6_part, r15_part, offset) in R6_FROM_R15 {
+        let joint = joint(&R6_JOINTS, r6_part);
+        let (frame, _) = solve_limb(world(r15_part), joint, torso_world, offset);
+        converted.insert(r6_part, frame);
     }
     return converted;
 }
@@ -1153,34 +1527,16 @@ fn solve_limb(
 
 /// The R15 poses that match these R6 poses. The R6 limbs map onto the R15
 /// upper limbs, and the lower limbs, hands and feet stay at rest
-fn r6_to_r15(poses: &BTreeMap<String, Pose>) -> BTreeMap<&'static str, Pose> {
-    let mut converted = BTreeMap::new();
-    if let Some(root) = poses.get("HumanoidRootPart") {
-        converted.insert(
-            "HumanoidRootPart",
-            Pose {
-                frame: Transform::IDENTITY,
-                easing: root.easing.clone(),
-            },
-        );
-    }
-    for (r6_part, r15_part) in R15_FROM_R6 {
-        if let Some(pose) = poses.get(r6_part) {
-            let frame = map_r6_joint(
-                pose.frame,
-                joint(&R6_JOINTS, r6_part),
-                joint(&R15_JOINTS, r15_part),
-            );
-            converted.insert(
-                r15_part,
-                Pose {
-                    frame,
-                    easing: pose.easing.clone(),
-                },
-            );
-        }
-    }
-    return converted;
+fn r6_to_r15(poses: &BTreeMap<&str, Transform>) -> BTreeMap<&'static str, Transform> {
+    return R15_FROM_R6
+        .into_iter()
+        .filter_map(|(r6_part, r15_part)| {
+            let from = joint(&R6_JOINTS, r6_part);
+            let to = joint(&R15_JOINTS, r15_part);
+            let pose = poses.get(r6_part)?;
+            Some((r15_part, map_r6_joint(*pose, from, to)))
+        })
+        .collect();
 }
 
 /// The R15 joint transform matching an R6 joint transform. The R6 limb's
@@ -1203,32 +1559,53 @@ fn map_r6_joint(transform: Transform, from: &Joint, to: &Joint) -> Transform {
     return to.c1.inverse() * posed.inverse() * parent_offset * to.c0;
 }
 
+/// The transforms of a rig's parts, and the properties of those posed
+type Poses<'a> = (
+    BTreeMap<&'static str, Transform>,
+    &'a BTreeMap<&'a str, Properties>,
+);
+
+/// Adds the pose tree of a rig under a keyframe. Returns the head's pose
+fn add_tree(
+    document: &mut Document,
+    keyframe: Referent,
+    rig: Rig,
+    poses: &Poses<'_>,
+) -> Result<Referent, AnimationError> {
+    return match rig {
+        Rig::R6 => add_r6_tree(document, keyframe, poses),
+        _ => add_r15_tree(document, keyframe, poses),
+    };
+}
+
 /// Adds an R6 pose tree under a keyframe: the root, the torso under it, and
-/// the head and limbs under the torso. Parts without a pose rest
+/// the head and limbs under the torso. Returns the
+/// head's pose
 fn add_r6_tree(
     document: &mut Document,
     keyframe: Referent,
-    poses: &BTreeMap<&str, Pose>,
-) -> Result<(), AnimationError> {
+    poses: &Poses<'_>,
+) -> Result<Referent, AnimationError> {
     let root = add_pose(document, keyframe, "HumanoidRootPart", poses)?;
     let torso = add_pose(document, root, "Torso", poses)?;
-    for limb in ["Head", "Left Arm", "Right Arm", "Left Leg", "Right Leg"] {
+    let head = add_pose(document, torso, "Head", poses)?;
+    for limb in ["Left Arm", "Right Arm", "Left Leg", "Right Leg"] {
         add_pose(document, torso, limb, poses)?;
     }
-    return Ok(());
+    return Ok(head);
 }
 
 /// Adds an R15 pose tree under a keyframe, from the root through each limb
-/// to its hand or foot. Parts without a pose rest
+/// to its hand or foot. Returns the head's pose
 fn add_r15_tree(
     document: &mut Document,
     keyframe: Referent,
-    poses: &BTreeMap<&str, Pose>,
-) -> Result<(), AnimationError> {
+    poses: &Poses<'_>,
+) -> Result<Referent, AnimationError> {
     let root = add_pose(document, keyframe, "HumanoidRootPart", poses)?;
     let lower_torso = add_pose(document, root, "LowerTorso", poses)?;
     let upper_torso = add_pose(document, lower_torso, "UpperTorso", poses)?;
-    add_pose(document, upper_torso, "Head", poses)?;
+    let head = add_pose(document, upper_torso, "Head", poses)?;
 
     for side in ["Left", "Right"] {
         let mut parent = upper_torso;
@@ -1240,21 +1617,24 @@ fn add_r15_tree(
             parent = add_pose(document, parent, &format!("{side}{segment}"), poses)?;
         }
     }
-    return Ok(());
+    return Ok(head);
 }
 
-/// Adds the Pose of a part under `parent`, at rest if `poses` has none
+/// Adds the Pose of a part under `parent`, without weight if it isn't posed
 fn add_pose(
     document: &mut Document,
     parent: Referent,
     part_name: &str,
-    poses: &BTreeMap<&str, Pose>,
+    (frames, properties): &Poses<'_>,
 ) -> Result<Referent, AnimationError> {
-    let pose = poses.get(part_name).cloned().unwrap_or_else(Pose::rest);
-    let [direction, style, weight] = pose.easing;
+    let frame = frames.get(part_name).copied().unwrap_or_default();
+    let [direction, style, weight] = properties
+        .get(part_name)
+        .cloned()
+        .unwrap_or_else(|| in_a_line(Variant::Float32(0.)));
     let properties = [
         ("Name", Variant::String(part_name.to_owned())),
-        ("CFrame", pose.frame.into()),
+        ("CFrame", frame.into()),
         ("EasingDirection", direction),
         ("EasingStyle", style),
         ("Weight", weight),

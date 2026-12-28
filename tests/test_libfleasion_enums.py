@@ -32,6 +32,11 @@ def test_enums_are_python_enums(cls: type[enum.Enum]) -> None:
         assert copy.deepcopy(member) is member
 
 
+def test_variant_names_become_screaming_snake_case() -> None:
+    assert {'TEXTURE_PACK', 'KTX2', 'MP3'} <= {kind.name for kind in asset.AssetKind}
+    assert [rig.name for rig in animation.Rig] == ['R6', 'R15', 'UNKNOWN']
+
+
 def test_rust_returns_the_members_themselves() -> None:
     assert animation.detect_rig(b'not an animation') is animation.Rig.UNKNOWN
     assert asset.classify(b'\x89PNG\r\n\x1a\n' + bytes(24)) is asset.AssetKind.PNG

@@ -145,7 +145,7 @@ impl Playback {
         };
         let playback = py.detach(|| {
             let keyframes = super::keyframes(source.as_source())?;
-            let rig = super::rig_of(&keyframes, false);
+            let rig = super::rig_of_keyframes(&keyframes);
             let document = rigs
                 .iter()
                 .find(|(known, _)| *known == rig && rig != Rig::Unknown)
@@ -275,6 +275,7 @@ pub mod animation {
     fn init(module: &Bound<'_, PyModule>) -> PyResult<()> {
         crate::python::enums::add::<super::Rig>(module)?;
         module.add("CURVES_VERSION", crate::animation::CURVES_VERSION)?;
+        module.add("RIG_VERSION", crate::animation::RIG_VERSION)?;
         module.add(
             "AnimationError",
             module.py().get_type::<super::AnimationError>(),
