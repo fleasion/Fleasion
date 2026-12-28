@@ -10,6 +10,7 @@ import pytest
 
 from fleasion.proxy.system import host_os
 from fleasion.utils.integration import autostart
+from tests.desktop_entries import UNUSUAL_FOLDERS, read_entry, split_exec
 
 # pyright: reportPrivateUsage=false
 
@@ -84,45 +85,9 @@ def test_windows_task_file_is_written_to_the_matching_temp_folder(
 #
 
 
-def _parse_exec(value: str) -> list[str]:
-    """Split an Exec value the way a desktop does: string escapes, then quotes, then fields."""
-    text = value.replace('\\\\', '\\')
-    words: list[str] = []
-    word = ''
-    quoted = False
-    started = False
-    characters = iter(text)
-    for character in characters:
-        if character == '"':
-            quoted = not quoted
-            started = True
-        elif quoted and character == '\\':
-            word += next(characters)
-        elif quoted:
-            assert character not in '`$', f'{character} must be escaped inside quotes'
-            word += character
-        elif character == ' ':
-            if started:
-                words.append(word)
-            word, started = '', False
-        else:
-            assert character not in '\t\n\'\\><~|&;$*?#()`', f'{character} must be quoted'
-            word += character
-            started = True
-    assert not quoted
-    if started:
-        words.append(word)
-
-    assert all('%' not in word.replace('%%', '') for word in words)
-    return [word.replace('%%', '%') for word in words]
-
-
 @pytest.mark.skipif(sys.platform == 'win32', reason='Linux desktop entry paths')
 @pytest.mark.parametrize('mode', ['linux-launcher', 'exe', 'python'])
-@pytest.mark.parametrize(
-    'folder',
-    ['plain', 'two words', "it's", 'cash $HOME', 'tick `id`', '100%u', 'quo"te', 'back\\slash'],
-)
+@pytest.mark.parametrize('folder', UNUSUAL_FOLDERS)
 def test_linux_entry_starts_the_right_program_from_any_folder(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, folder: str, mode: str
 ) -> None:
@@ -138,7 +103,6 @@ def test_linux_entry_starts_the_right_program_from_any_folder(
         arguments = ['-m', 'fleasion', '--no-dashboard']
     assert autostart._create_task(info)
 
-    lines = entry.read_text(encoding='utf-8').splitlines()
-    values = dict(line.split('=', 1) for line in lines if '=' in line)
-    assert _parse_exec(values['Exec']) == [str(program), *arguments]
-    assert values['Path'].replace('\\\\', '\\') == str(program.parent)
+    values = read_entry(entry)
+    assert split_exec(values['Exec']) == [str(program), *arguments]
+    assert values['Path'] == str(program.parent)

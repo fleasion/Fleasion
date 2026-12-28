@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import ctypes
 import ctypes.wintypes
-import json
 import os
 import shlex
 import shutil
@@ -23,6 +22,7 @@ from fleasion.utils import (
     CONFIG_DIR,
     log_buffer,
 )
+lazy from fleasion.utils.macos.applescript import applescript_string
 lazy from fleasion.utils.windows import permissions as windows_permissions
 
 if TYPE_CHECKING:
@@ -75,11 +75,12 @@ def relaunch_as_admin_macos(*, extra_args: str, wait_for_completion: bool) -> bo
     if extra_args.strip():
         existing_args.extend(extra_args.strip().split())
 
+    redirect = f' >{_MACOS_ADMIN_LOG} 2>&1'
+    if not wait_for_completion:
+        redirect += ' &'
+
     if getattr(sys, 'frozen', False):
         launch = [sys.executable, *existing_args]
-        redirect = f' >{_MACOS_ADMIN_LOG} 2>&1'
-        if not wait_for_completion:
-            redirect += ' &'
         shell_cmd = (
             f'FLEASION_USER_HOME={shlex.quote(str(Path.home()))} {shlex.join(launch)}{redirect}'
         )
@@ -87,9 +88,6 @@ def relaunch_as_admin_macos(*, extra_args: str, wait_for_completion: bool) -> bo
         project_root = Path(__file__).resolve().parents[3]
         python_exe = Path(sys.executable)
         launch = [str(python_exe), '-m', 'fleasion', *existing_args]
-        redirect = f' >{_MACOS_ADMIN_LOG} 2>&1'
-        if not wait_for_completion:
-            redirect += ' &'
         shell_cmd = (
             f'cd {shlex.quote(str(project_root))} && '
             f'FLEASION_USER_HOME={shlex.quote(str(Path.home()))} '
@@ -97,9 +95,7 @@ def relaunch_as_admin_macos(*, extra_args: str, wait_for_completion: bool) -> bo
             f'{shlex.join(launch)}{redirect}'
         )
 
-    # AppleScript shares JSON's quoting, but rejects its \u escapes
-    quoted_cmd = json.dumps(shell_cmd, ensure_ascii=False)
-    script = f'do shell script {quoted_cmd} with administrator privileges'
+    script = f'do shell script {applescript_string(shell_cmd)} with administrator privileges'
     try:
         result = _run_trusted_text_command(
             [_resolve_executable('osascript'), '-e', script],

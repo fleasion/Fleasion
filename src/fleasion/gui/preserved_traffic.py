@@ -28,6 +28,7 @@ type RowKey = tuple[float, str]
 """When a request was made and to which host, which tells a saved row from a live one."""
 
 MAX_SAVED_ROWS: Final = 4000
+"""Requests kept in the file, as many as the live log holds."""
 
 MAX_SAVED_BYTES: Final = 64 * 1024 * 1024
 """Request and response bytes kept in the file. The oldest rows go first."""

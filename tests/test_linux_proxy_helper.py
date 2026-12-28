@@ -275,7 +275,6 @@ def test_start_helper_combines_helper_update_with_missing_system_ca(
         return {
             'ok': True,
             'helper': str(linux_proxy_helper.INSTALLED_HELPER_PATH),
-            'promptless_rule': None,
             'system_ca': {'ok': True, 'stores': ['update-ca-certificates']},
         }
 
@@ -331,10 +330,7 @@ def test_start_helper_combines_helper_update_with_missing_system_ca(
         is True
     )
 
-    assert cast('_CompletedInstallState', installed)['kwargs'] == {
-        'enable_promptless': True,
-        'ca_cert_path': ca,
-    }
+    assert cast('_CompletedInstallState', installed)['kwargs'] == {'ca_cert_path': ca}
     assert commands[0][1] == str(linux_proxy_helper.INSTALLED_HELPER_PATH)
 
 
@@ -468,7 +464,6 @@ def test_start_helper_installs_persistent_helper_before_launch(
         return {
             'ok': True,
             'helper': str(linux_proxy_helper.INSTALLED_HELPER_PATH),
-            'promptless_rule': None,
         }
 
     def fake_popen(cmd: list[str], **_kwargs: object) -> _Process:
@@ -504,7 +499,7 @@ def test_start_helper_installs_persistent_helper_before_launch(
 
     assert linux_proxy_helper.start_helper({'gamejoin.roblox.com'}, timeout=1.0) is True
 
-    assert cast('_CompletedInstallState', installed)['kwargs'] == {'enable_promptless': True}
+    assert cast('_CompletedInstallState', installed)['kwargs'] == {'ca_cert_path': None}
     assert commands[0][1] == str(linux_proxy_helper.INSTALLED_HELPER_PATH)
 
 

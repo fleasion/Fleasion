@@ -103,7 +103,7 @@ class ProxyTrafficSource(Protocol):
 
     def set_env_proxy_intercept_all(self, enabled: bool) -> None: ...
 
-    def replay_env_proxy_request(self, entry_id: int, edited_text: str | None = None) -> bool: ...
+    def replay_env_proxy_request(self, entry_id: int) -> bool: ...
 
 
 # Stable persistence keys for saved column widths. These intentionally keep the
@@ -121,6 +121,7 @@ _RULES_TABLE_COLUMN_KEYS = (
 
 
 _PRESERVE_SAVE_INTERVAL_MS = 3000
+"""How often Preserve saves traffic that changed."""
 
 _PRESERVE_SAVE_IDLE_FACTOR = 50
 """How many times longer than a save took to wait before the next, so a full log isn't
@@ -406,9 +407,7 @@ class AutoReplaceRulesDialog(QDialog):
         )
 
         self._rules: list[_AutoReplaceRule] = (
-            list(proxy_master.get_auto_replace_rules())
-            if proxy_master is not None and hasattr(proxy_master, 'get_auto_replace_rules')
-            else []
+            list(proxy_master.get_auto_replace_rules()) if proxy_master is not None else []
         )
         self._loading = False
         self._render_rules()
@@ -482,7 +481,7 @@ class AutoReplaceRulesDialog(QDialog):
         self._loading = False
 
     def _save(self) -> None:
-        if self._proxy_master is not None and hasattr(self._proxy_master, 'set_auto_replace_rules'):
+        if self._proxy_master is not None:
             self._proxy_master.set_auto_replace_rules(self._rules)
 
     def _on_direction_changed(self, row: int) -> None:
@@ -742,7 +741,7 @@ class ProxyTrafficTab(QWidget):
         # need to survive polling too).
         self._loaded_request_entry_id: int | None = None
         # What the request box was filled from. Replaying builds on these bytes,
-        # since the text can't stand in for a binary or compressed body.
+        # since the text can't stand in for a binary or compressed body
         self._loaded_request_raw = b''
         self._loaded_request_preview = ''
         # (entry_id, stage) of a held response whose raw editable bytes are
@@ -770,8 +769,8 @@ class ProxyTrafficTab(QWidget):
         self._traffic_id_display_offset = 0
         self._last_saved_preserve_fingerprint: tuple[tuple[object, ...], ...] | None = None
 
-        # A full log takes a moment to read and write, so both run in the background.
-        # Nothing is saved until the load ends, or the save would replace unread rows.
+        # A full log takes a moment to read and write, so both run in the background
+        # Nothing is saved until the load ends, or the save would replace unread rows
         self._preserve_jobs = Jobs(self, limit=1)
         self._preserve_loaded = False
         self._preserve_saving = False
@@ -1239,9 +1238,7 @@ class ProxyTrafficTab(QWidget):
         control the blue highlight - that tracks entries that were ACTUALLY
         paused (``entry['was_intercepted']``), not a live text re-match.
         """
-        if self._proxy_master is not None and hasattr(
-            self._proxy_master, 'set_env_proxy_intercept_match'
-        ):
+        if self._proxy_master is not None:
             self._proxy_master.set_env_proxy_intercept_match(text)
 
     def _on_intercept_all_toggled(self, checked: bool) -> None:
@@ -1249,9 +1246,7 @@ class ProxyTrafficTab(QWidget):
         feature set. Those feature hosts (texture stripper, custom FastFlags,
         username spoofer, etc.) keep working regardless of this toggle.
         """
-        if self._proxy_master is not None and hasattr(
-            self._proxy_master, 'set_env_proxy_intercept_all'
-        ):
+        if self._proxy_master is not None:
             self._proxy_master.set_env_proxy_intercept_all(checked)
 
     def _on_preserve_toggled(self, checked: bool) -> None:

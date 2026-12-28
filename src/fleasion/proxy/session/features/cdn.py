@@ -37,6 +37,7 @@ _BATCH_WAIT_SECONDS = 0.6
 _TRACED_METHODS = frozenset({b'HEAD', b'POST', b'OPTIONS', b'PUT', b'DELETE', b'PATCH'})
 
 _CONTENT_RANGE = re.compile(rb'bytes 0-(\d+)/(\d+)')
+"""A range from the first byte on, with its last byte and the full size."""
 
 
 def _is_whole_file(response: UpstreamResponse) -> bool:

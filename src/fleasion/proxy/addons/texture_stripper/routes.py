@@ -442,7 +442,7 @@ class RouteTable:
                 return action, injection
         return None
 
-    def take_solid_injection(self, cdn_url: str, obj_path: str) -> None:
+    def take_solid_injection(self, cdn_url: str) -> None:
         """Consume one SolidModel injection once its response was rewritten.
 
         Only for routes that last for one request, as described in :meth:`take`.
@@ -450,11 +450,5 @@ class RouteTable:
         left the other SolidModels sharing that replacement unreplaced.
         """
         with self.lock:
-            urls = (
-                [cdn_url]
-                if cdn_url
-                else [url for url, path in self.solid_injections.items() if path == obj_path]
-            )
-            for url in urls:
-                self.solid_injections.pop(url, None)
-                self.solid_force_v3.discard(url)
+            self.solid_injections.pop(cdn_url, None)
+            self.solid_force_v3.discard(cdn_url)

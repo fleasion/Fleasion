@@ -14,7 +14,6 @@ import html
 import json
 import os
 import plistlib
-import re
 import shutil
 import subprocess
 import sys
@@ -28,6 +27,7 @@ from fleasion.config.types import ProxyMode
 from fleasion.localization import tr
 from fleasion.proxy.system import host_os
 from fleasion.utils.formats.json_types import as_object_dict
+from fleasion.utils.linux.desktop_entry import entry_string, exec_argument
 from fleasion.utils.logging import log_buffer
 from fleasion.utils.paths import USER_HOME
 
@@ -334,28 +334,6 @@ def windows_autostart_privilege_hint(proxy_mode: str | None) -> str:
     if proxy_mode == ProxyMode.HOSTS:
         return tr('autostart.windows.hosts_privilege_hint')
     return tr('autostart.windows.env_privilege_hint')
-
-
-def _desktop_exec_quote(value: str) -> str:
-    """Quote a single Exec token for a .desktop entry."""
-    if not value:
-        return '""'
-    # A lone percent sign starts a field code
-    value = value.replace('%', '%%')
-    if all(ch.isalnum() or ch in '._-/:=@%' for ch in value):
-        return value
-    quoted = re.sub(r'(["`$\\])', r'\\\1', value)
-    return _desktop_string(f'"{quoted}"')
-
-
-def _desktop_string(value: str) -> str:
-    """Escape a value for a .desktop entry, which reads backslashes before anything else."""
-    return value.replace('\\', '\\\\')
-
-
-def _desktop_exec_join(parts: list[str]) -> str:
-    """Join Exec tokens using desktop-entry quoting rules."""
-    return ' '.join(_desktop_exec_quote(part) for part in parts)
 
 
 def _linux_installed_launcher() -> Path | None:
@@ -669,22 +647,22 @@ def _linux_autostart_content(launch_info: LaunchInfo) -> str:
     """Build the XDG desktop entry for the current launch mode."""
     if launch_info['mode'] == 'linux-launcher':
         launcher = Path(launch_info['path'])
-        command = _desktop_exec_join([str(launcher), '--no-dashboard'])
+        command = [str(launcher), '--no-dashboard']
         working_dir = str(launcher.parent)
     elif launch_info['mode'] == 'exe':
-        command = _desktop_exec_join([launch_info['path'], '--no-dashboard'])
+        command = [launch_info['path'], '--no-dashboard']
         working_dir = str(Path(launch_info['path']).parent)
     else:
         project = Path(_required_project(launch_info))
-        command = _desktop_exec_join([launch_info['path'], '-m', 'fleasion', '--no-dashboard'])
+        command = [launch_info['path'], '-m', 'fleasion', '--no-dashboard']
         working_dir = str(project)
 
     return (
         '[Desktop Entry]\n'
         'Type=Application\n'
         'Name=Fleasion\n'
-        f'Exec={command}\n'
-        f'Path={_desktop_string(working_dir)}\n'
+        f'Exec={" ".join(map(exec_argument, command))}\n'
+        f'Path={entry_string(working_dir)}\n'
         'Terminal=false\n'
         'X-GNOME-Autostart-enabled=true\n'
     )

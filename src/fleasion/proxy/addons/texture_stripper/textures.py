@@ -15,9 +15,9 @@ from urllib.parse import urlparse
 
 from libfleasion.texture import MipmapMode, TextureMap
 
-from fleasion.cache.atomic_files import replacing
 from fleasion.proxy.assets.texpack_slots import AssetKey, normalize_asset_id, slot_label
 from fleasion.utils import APP_CACHE_DIR, log_buffer
+from fleasion.utils.atomic_files import replacing
 lazy from fleasion.cache import conversions
 lazy from libfleasion import texture
 

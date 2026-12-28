@@ -13,7 +13,6 @@ try:
     import pwd
 except ModuleNotFoundError:  # pragma: no cover - exercised by Windows collection
     pwd = None
-import re
 import select
 import shlex
 import shutil
@@ -24,7 +23,7 @@ import tempfile
 import time
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Final, Literal, TypedDict, Unpack, overload
+from typing import TYPE_CHECKING, Literal, TypedDict, Unpack, overload
 
 from fleasion.localization import tr
 from fleasion.metadata import APP_METADATA
@@ -60,6 +59,7 @@ if TYPE_CHECKING:
 
 import contextlib
 
+from fleasion.utils.cache_deletion import CacheDeletion
 from fleasion.utils.formats.json_types import as_json_object
 from fleasion.utils.linux.client_keys import (
     ROSEMARY_CLIENT_KEYS,
@@ -68,6 +68,7 @@ from fleasion.utils.linux.client_keys import (
     LinuxClientRuntime,
     RosemaryProxyStatus,
 )
+from fleasion.utils.linux.desktop_entry import entry_string, exec_argument
 from fleasion.utils.logging import log_buffer
 from fleasion.utils.paths import (
     APP_CACHE_DIR,
@@ -243,8 +244,6 @@ LINUX_DEPRECATED_DESKTOP_ENTRY_PATHS = (
     LINUX_APPLICATIONS_DIR / 'fleasion-read-only.desktop',
     LINUX_APPLICATIONS_DIR / 'fleasion-proxy.desktop',
 )
-# Characters an Exec argument may only hold inside double quotes
-_DESKTOP_EXEC_RESERVED: Final = frozenset(' \t\n"\'\\><~|&;$*?#()`')
 OS_RELEASE_PATH = Path('/etc/os-release')
 ARCH_LINUX_IDS = frozenset(
     {
@@ -925,20 +924,25 @@ def wait_for_roblox_exit(
     return False
 
 
-def _delete_path(path: Path, messages: list[str], label: str) -> None:
+def _delete_path(path: Path, messages: list[str], label: str) -> bool:
+    """Delete a file or folder, and return whether it is gone."""
     if not path.exists():
         messages.append(f'{label} already deleted')
-        return
+        return True
     try:
         if path.is_dir():
             shutil.rmtree(path)
         else:
             path.unlink()
-        messages.append(f'{label} deleted successfully')
     except PermissionError:
         messages.append(f'Failed to delete {label.lower()}: permission denied')
+        return False
     except OSError as exc:
         messages.append(f'Failed to delete {label.lower()}: {exc}')
+        return False
+
+    messages.append(f'{label} deleted successfully')
+    return True
 
 
 def _clear_cache_directory_contents() -> None:
@@ -952,15 +956,19 @@ def _clear_cache_directory_contents() -> None:
             child.unlink()
 
 
-def _clear_fleasion_obj_cache(messages: list[str]) -> None:
+def _clear_fleasion_obj_cache(messages: list[str]) -> bool:
+    """Clear Fleasion's own cache, and return whether it is empty."""
     try:
         _clear_cache_directory_contents()
     except PermissionError:
         messages.append('Failed to delete obj cache: permission denied')
+        return False
     except OSError as exc:
         messages.append(f'Failed to delete obj cache: {exc}')
-    else:
-        messages.append('Fleasion obj cache deleted successfully')
+        return False
+
+    messages.append('Fleasion obj cache deleted successfully')
+    return True
 
 
 def _rosemary_cache_targets(
@@ -995,16 +1003,21 @@ def _rosemary_cache_targets(
     return tuple(targets)
 
 
-def _clear_rosemary_cache(installation: LinuxClientInstallation, messages: list[str]) -> None:
+def _clear_rosemary_cache(installation: LinuxClientInstallation, messages: list[str]) -> bool:
+    """Delete the guest's Player cache, and return whether all of it is gone."""
     targets = _rosemary_cache_targets(installation)
     if targets is None:
         messages.append('Rosemary guest cache path could not be verified; no Roblox cache deleted')
-        return
+        return False
+
+    complete = True
     for path, label in targets:
         if path.is_symlink():
             messages.append(f'{label} is a symbolic link; deletion skipped')
-            continue
-        _delete_path(path, messages, label)
+            complete = False
+        else:
+            complete &= _delete_path(path, messages, label)
+    return complete
 
 
 def _mocktail_cache_target_is_safe(installation: LinuxClientInstallation, target: Path) -> bool:
@@ -1025,7 +1038,8 @@ def _mocktail_cache_target_is_safe(installation: LinuxClientInstallation, target
 
 def _delete_client_cache_path(
     installation: LinuxClientInstallation, path: Path, messages: list[str], label: str
-) -> None:
+) -> bool:
+    """Delete one of a client's cache paths, and return whether it is gone."""
     if installation.key in {
         MOCKTAIL_CLIENT.key,
         NIGHTCAP_CLIENT.key,
@@ -1034,24 +1048,26 @@ def _delete_client_cache_path(
         messages.append(
             f'{label} is outside a safe {installation.display_name} storage path; deletion skipped'
         )
-        return
-    _delete_path(path, messages, label)
+        return False
+    return _delete_path(path, messages, label)
 
 
 def _clear_cordial_profile_caches(
     installation: LinuxClientInstallation,
     messages: list[str],
-) -> None:
-    """Delete only Roblox cache directories for Cordial's independent profiles."""
+) -> bool:
+    """Delete only the Roblox caches in Cordial's profiles, and return whether they are gone."""
     profiles = installation.paths.data_root / 'profiles'
     if profiles.is_symlink() or not profiles.is_dir():
         messages.append('Cordial profile cache root is unavailable or unsafe; deletion skipped')
-        return
+        return False
     try:
         entries = sorted(profiles.iterdir())
     except OSError:
         messages.append('Cordial profile list could not be read; deletion skipped')
-        return
+        return False
+
+    complete = True
     for profile in entries:
         if (
             profile.is_symlink()
@@ -1067,85 +1083,101 @@ def _clear_cordial_profile_caches(
             (profile / 'data/cache', 'Runtime cache'),
             (profile / 'data/files/appData/rbx-storage', 'Roblox asset cache'),
         ):
-            _delete_client_cache_path(
+            complete &= _delete_client_cache_path(
                 installation, target, messages, f'Cordial {profile.name} {label}'
             )
+    return complete
 
 
-def delete_cache(*, terminate_running: bool = True) -> list[str]:
+def delete_cache(*, terminate_running: bool = True) -> CacheDeletion:
     """Delete selected-client cache, optionally refusing to interrupt a running Player."""
-    messages: list[str] = []
     installation = get_selected_linux_client_installation()
     if installation is None:
-        return [
-            'Selected Linux Roblox client is not installed',
-            'Cache deletion aborted',
-        ]
+        return CacheDeletion(
+            ['Selected Linux Roblox client is not installed', 'Cache deletion aborted'],
+            complete=False,
+        )
     client_name = installation.display_name
     if installation.client.runtime is LinuxClientRuntime.ROSEMARY:
         if running_rosemary_studios(proc_root=PROC_ROOT):
-            return [
-                'Rosemary Studio is running and may share the Player storage database',
-                'Cache deletion aborted; close Studio before clearing Rosemary Player cache',
-            ]
+            return CacheDeletion(
+                [
+                    'Rosemary Studio is running and may share the Player storage database',
+                    'Cache deletion aborted; close Studio before clearing Rosemary Player cache',
+                ],
+                complete=False,
+            )
         if _rosemary_cache_targets(installation) is None:
-            return [
-                'Rosemary guest cache path could not be verified',
-                'Cache deletion aborted; configure the correct Rosemary prefix',
-            ]
+            return CacheDeletion(
+                [
+                    'Rosemary guest cache path could not be verified',
+                    'Cache deletion aborted; configure the correct Rosemary prefix',
+                ],
+                complete=False,
+            )
 
+    messages: list[str] = []
     if is_roblox_running(installation):
         if not terminate_running:
-            return [
-                f'{client_name} started or is still running; automatic cache deletion skipped',
-            ]
+            return CacheDeletion(
+                [f'{client_name} started or is still running; automatic cache deletion skipped'],
+                complete=False,
+            )
         messages.append(f'{client_name} is running, terminating...')
         terminate_roblox(installation)
         if wait_for_roblox_exit(installation=installation):
             messages.append(f'{client_name} terminated successfully')
         else:
             messages.extend([f'{client_name} termination timed out', 'Cache deletion aborted'])
-            return messages
+            return CacheDeletion(messages, complete=False)
     else:
         messages.append(f'{client_name} was closed')
 
+    complete = True
     if installation.client.runtime is LinuxClientRuntime.ROSEMARY:
-        _clear_rosemary_cache(installation, messages)
+        complete &= _clear_rosemary_cache(installation, messages)
     elif installation.key in {MOCKTAIL_CLIENT.key, NIGHTCAP_CLIENT.key}:
         # Mocktail and Nightcap keep Android storage outside appData.
         # Never remove its managed APK payloads, auth cookies or client settings.
         target = installation.paths.data_root / 'rbx-storage'
         if target.is_symlink() or installation.paths.data_root.is_symlink():
             messages.append(f'{client_name} Android storage is a symbolic link; deletion skipped')
+            complete = False
         else:
-            _delete_client_cache_path(
+            complete &= _delete_client_cache_path(
                 installation, target, messages, f'{client_name} Android rbx-storage'
             )
 
     storage_db = installation.paths.storage_db
     storage_folder: Path | None = None
     if storage_db is not None:
-        _delete_client_cache_path(installation, storage_db, messages, 'Storage database')
+        complete &= _delete_client_cache_path(
+            installation, storage_db, messages, 'Storage database'
+        )
         for suffix in ('-wal', '-shm'):
             sidecar = Path(str(storage_db) + suffix)
             if sidecar.exists():
-                _delete_client_cache_path(
+                complete &= _delete_client_cache_path(
                     installation, sidecar, messages, f'Storage database {suffix}'
                 )
 
         storage_folder = storage_db.parent / 'rbx-storage'
-        _delete_client_cache_path(installation, storage_folder, messages, 'Storage folder')
+        complete &= _delete_client_cache_path(
+            installation, storage_folder, messages, 'Storage folder'
+        )
     cache_storage = installation.paths.cache_storage_dir
     if cache_storage is not None and cache_storage != storage_folder:
-        _delete_client_cache_path(installation, cache_storage, messages, 'Cache storage folder')
+        complete &= _delete_client_cache_path(
+            installation, cache_storage, messages, 'Cache storage folder'
+        )
 
     if installation.key == CORDIAL_CLIENT.key:
-        _clear_cordial_profile_caches(installation, messages)
+        complete &= _clear_cordial_profile_caches(installation, messages)
 
     if APP_CACHE_DIR.exists():
-        _clear_fleasion_obj_cache(messages)
+        complete &= _clear_fleasion_obj_cache(messages)
 
-    return messages
+    return CacheDeletion(messages, complete)
 
 
 def find_roblox_resource_dirs(include_studio: bool = True) -> list[Path]:
@@ -2404,20 +2436,6 @@ def _write_executable_script(path: Path, content: str) -> None:
     path.chmod(0o755)
 
 
-def _desktop_entry_string(value: str) -> str:
-    """Escape a value the way every string in a desktop entry is written."""
-    return value.replace('\\', '\\\\')
-
-
-def _desktop_entry_program(path: Path) -> str:
-    """Return a program path as an Exec value, which has quoting rules unlike a shell's."""
-    text = str(path).replace('%', '%%')
-    if _DESKTOP_EXEC_RESERVED.isdisjoint(text):
-        return text
-    quoted = re.sub(r'(["`$\\])', r'\\\1', text)
-    return _desktop_entry_string(f'"{quoted}"')
-
-
 def install_desktop_entries() -> DesktopInstallResult:
     """Install the Linux desktop launcher.
 
@@ -2447,16 +2465,14 @@ exec {command_literal} "$@"
 
     icon_path = installed_icon or get_icon_path()
     icon_line = (
-        f'Icon={_desktop_entry_string(str(icon_path))}\n'
-        if icon_path is not None
-        else 'Icon=fleasion\n'
+        f'Icon={entry_string(str(icon_path))}\n' if icon_path is not None else 'Icon=fleasion\n'
     )
     desktop_entry = (
         '[Desktop Entry]\n'
         'Type=Application\n'
         f'Name={APP_METADATA.name}\n'
         'Comment=Roblox asset interceptor and replacer for Sober\n'
-        f'Exec={_desktop_entry_program(LINUX_LAUNCHER_PATH)}\n'
+        f'Exec={exec_argument(str(LINUX_LAUNCHER_PATH))}\n'
         f'{icon_line}'
         'Terminal=false\n'
         'Categories=Game;Utility;\n'

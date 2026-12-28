@@ -16,6 +16,7 @@ from PySide6.QtWidgets import QApplication
 from fleasion.app import roblox_monitor as monitor_module
 from fleasion.app.roblox_monitor import RobloxExitMonitor
 from fleasion.config.types import ProxyMode
+from fleasion.utils.cache_deletion import CacheDeletion
 from fleasion.utils.linux.client_keys import RosemaryProxyStatus
 from tests.config_fakes import config_with
 
@@ -81,9 +82,9 @@ def cleared(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
     """One entry for every time the cache was cleared."""
     cleared: list[bool] = []
 
-    def delete_cache(*, terminate_running: bool = True) -> list[str]:
+    def delete_cache(*, terminate_running: bool = True) -> CacheDeletion:
         cleared.append(terminate_running)
-        return []
+        return CacheDeletion([], complete=True)
 
     monkeypatch.setattr(monitor_module, 'delete_cache', delete_cache)
     return cleared

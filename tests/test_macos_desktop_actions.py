@@ -3,15 +3,12 @@
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING
 
 import pytest
 
 from fleasion.utils.macos import desktop as macos
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 #
 # Alerts
@@ -104,12 +101,30 @@ def test_automatic_clear_leaves_an_open_player_alone(
     monkeypatch.setattr(macos, 'terminate_roblox', refuse)
     monkeypatch.setattr(macos, 'shutdown_managed_rosemary_session', refuse)
 
-    messages = macos.delete_cache(terminate_running=False)
+    deletion = macos.delete_cache(terminate_running=False)
 
-    assert messages == [
+    assert not deletion.complete
+    assert deletion.messages == [
         'Roblox started or is still running; automatic cache deletion skipped'
     ]
     assert storage.read_bytes() == b'live'
+
+
+def test_clearing_reports_a_file_it_could_not_delete(
+    monkeypatch: pytest.MonkeyPatch, storage: Path
+) -> None:
+    def refuse(_path: Path) -> None:
+        raise PermissionError
+
+    monkeypatch.setattr(macos, 'active_managed_rosemary_session', lambda: None)
+    monkeypatch.setattr(macos, 'is_roblox_running', lambda: False)
+    monkeypatch.setattr(Path, 'unlink', refuse)
+
+    deletion = macos.delete_cache()
+
+    assert not deletion.complete
+    assert 'Failed to delete storage database: permission denied' in deletion.messages
+    assert storage.exists()
 
 
 def test_automatic_clear_deletes_the_cache_of_a_closed_player(
@@ -118,7 +133,8 @@ def test_automatic_clear_deletes_the_cache_of_a_closed_player(
     monkeypatch.setattr(macos, 'active_managed_rosemary_session', lambda: None)
     monkeypatch.setattr(macos, 'is_roblox_running', lambda: False)
 
-    messages = macos.delete_cache(terminate_running=False)
+    deletion = macos.delete_cache(terminate_running=False)
 
-    assert 'Storage database deleted successfully' in messages
+    assert deletion.complete
+    assert 'Storage database deleted successfully' in deletion.messages
     assert not storage.exists()

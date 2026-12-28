@@ -1082,5 +1082,5 @@ class RobloxExitMonitor(QObject):
             time.sleep(1.5)
 
         # A Player opened since the exit was noticed has to keep running with its cache
-        for msg in delete_cache(terminate_running=False):
+        for msg in delete_cache(terminate_running=False).messages:
             log_buffer.log('Cache', msg)

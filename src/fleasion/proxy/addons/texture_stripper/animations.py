@@ -14,9 +14,9 @@ from typing import TYPE_CHECKING
 
 from libfleasion.animation import Rig
 
-from fleasion.cache.atomic_files import replacing
 from fleasion.utils import APP_CACHE_DIR, format_count, log_buffer
 from fleasion.utils.animation.rig import PLAYER_RIGS
+from fleasion.utils.atomic_files import replacing
 from fleasion.utils.derived import derived_path
 lazy from libfleasion import animation
 

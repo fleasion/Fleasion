@@ -84,7 +84,6 @@ from .addons import (
     UsernameSpoofer,
 )
 from .errors import run_isolated
-from .inspection.preview import rebuild_edited_message
 from .inspection.traffic import TrafficInspector
 from .roblox_hosts import (
     ASSET_DELIVERY_HOST,
@@ -600,7 +599,7 @@ class ProxyMaster:
         if self._proxy is not None:
             self._proxy.auto_replace_rules = self.get_auto_replace_rules()
 
-    def replay_env_proxy_request(self, entry_id: int, edited_text: str | None = None) -> bool:
+    def replay_env_proxy_request(self, entry_id: int) -> bool:
         """Resend a captured/edited request fresh, overwriting that SAME
         entry's request/response fields in place - not a new row.
         Fire-and-forget from the GUI's side; the row updates once the
@@ -614,10 +613,7 @@ class ProxyMaster:
         host = entry.get('host')
         if not host:
             return False
-        if edited_text is not None:
-            raw = rebuild_edited_message(edited_text)
-        else:
-            raw = entry.get('request_raw')
+        raw = entry.get('request_raw')
         if not raw:
             return False
         asyncio.run_coroutine_threadsafe(
@@ -1398,8 +1394,7 @@ class ProxyMaster:
             log_buffer.log('Cleanup', 'Clear cache on launch enabled - deleting cache')
 
             def _delete_and_log() -> None:
-                messages = delete_cache()
-                for msg in messages:
+                for msg in delete_cache().messages:
                     log_buffer.log('Cache', msg)
 
             run_in_thread(_delete_and_log)()

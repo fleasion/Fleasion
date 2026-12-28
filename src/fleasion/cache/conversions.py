@@ -16,11 +16,10 @@ from typing import TYPE_CHECKING, Final
 lazy from libfleasion.asset import AssetKind, classify
 
 from fleasion.utils import APP_CACHE_DIR, log_buffer
+from fleasion.utils.atomic_files import replacing
 from fleasion.utils.derived import derived_path
 from fleasion.utils.paths import CONVERTED_MESHES_DIR
 lazy from libfleasion import csg, mesh, rbx, texture
-
-from .atomic_files import replacing
 
 if TYPE_CHECKING:
     from collections.abc import Mapping

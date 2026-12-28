@@ -19,13 +19,13 @@ lazy from libfleasion.asset import AssetKind, classify
 
 from fleasion.config.json_files import set_unreadable_file_aside
 from fleasion.utils import log_buffer
+from fleasion.utils.atomic_files import replacing
 from fleasion.utils.paths import EXPORTS_DIR, SCRAPER_CACHE_DIR
 from fleasion.utils.roblox.asset_types import AssetType
 from fleasion.utils.roblox.auth import get_roblosecurity
 lazy from libfleasion import animation, compression, csg, mesh, rbx, texture
 
 from .asset_content import AssetContent, content_of, document_kind, payload_override
-from .atomic_files import replacing
 from .export_formats import (
     CONVERSIONS,
     ExportFormat,
@@ -35,7 +35,7 @@ from .export_formats import (
 from .records import within_bytes
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping, Sequence
+    from collections.abc import Callable, Iterable, Mapping, Sequence
     from pathlib import Path
 
     from .types import AssetEntry, CacheIndex, CacheStats
@@ -61,7 +61,7 @@ class _CacheScraper(Protocol):
         self, asset_id: str, *, extra_headers: dict[str, str] | None = None
     ) -> tuple[bytes | None, int | None]: ...
 
-    def forget_assets(self, assets: Sequence[tuple[str, int]]) -> None: ...
+    def forget_assets(self, asset_ids: Iterable[str]) -> None: ...
 
 
 # Use orjson if available (2-3x faster), fallback to json
@@ -301,9 +301,6 @@ class CacheManager:
         """Write a pending or failed index now, and return whether all of it is saved."""
         with self._lock:
             return not self._index_dirty or self._save_index_locked()
-
-    def detect_extension(self, data: bytes, asset_type: int) -> str:
-        return self._detect_extension(data, asset_type)
 
     def _write_index(self) -> bool:
         """Write the index to disk, and return whether that worked."""
@@ -1125,7 +1122,7 @@ class CacheManager:
             for asset_id, asset_type in assets:
                 self._asset_cache.pop(f'{asset_type}_{asset_id}', None)
         if self._cache_scraper is not None:
-            self._cache_scraper.forget_assets(assets)
+            self._cache_scraper.forget_assets([asset_id for asset_id, _ in assets])
 
     def delete_asset(self, asset_id: str, asset_type: int) -> bool:
         """

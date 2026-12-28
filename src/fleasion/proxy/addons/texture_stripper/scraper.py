@@ -9,8 +9,8 @@ from http.client import HTTPException
 from threading import BoundedSemaphore, Lock, Thread
 from typing import TYPE_CHECKING, Final, Literal, Protocol, overload
 
-from fleasion.cache.atomic_files import replacing
 from fleasion.utils import APP_CACHE_DIR, log_buffer
+from fleasion.utils.atomic_files import replacing
 from fleasion.utils.net.http import http_download_to
 
 from .boundary import dynamic_boundary

@@ -60,7 +60,9 @@ HOSTS_FILE: Path = (
 )
 _HOSTS_MARKER = '# Fleasion proxy entry'
 _HOSTS_FILE_REPAIR_THRESHOLD_BYTES = 512 * 1024
+
 _SEARCH_BLOCK_BYTES: Final = 1024 * 1024
+"""How much of the hosts file is searched at a time."""
 
 # Registry key used by Windows to replace files on next reboot
 _PENDING_RENAME_KEY = r'SYSTEM\CurrentControlSet\Control\Session Manager'
@@ -1183,28 +1185,12 @@ def remove_hosts_entries(
             require_safe_size=False,
         )
 
-    def _record_error(exc: OSError) -> None:
-        if error_details is None:
-            return
-        err_text = str(exc)
-        all_attempts_exhausted = 'all strategies exhausted' in err_text.lower()
-        error_details.clear()
-        error_details.update(
-            {
-                'hosts_path': str(HOSTS_FILE),
-                'hosts_directory': str(HOSTS_FILE.parent),
-                'error': err_text,
-                'all_attempts_exhausted': all_attempts_exhausted,
-                'notify_user': isinstance(exc, PermissionError) or all_attempts_exhausted,
-            }
-        )
-
     try:
         existing = _read_hosts_text()
     except FileNotFoundError:
         existing = ''
     except OSError as exc:
-        _record_error(exc)
+        _record_hosts_error(error_details, exc)
         log_buffer.log('Hosts', f'Cannot check the hosts file for Fleasion entries: {exc}')
         return False
 
@@ -1219,7 +1205,7 @@ def remove_hosts_entries(
         try:
             _write_hosts_file(''.join(filtered))
         except OSError as exc:
-            _record_error(exc)
+            _record_hosts_error(error_details, exc)
             log_buffer.log('Hosts', f'Failed to clean hosts file: {exc}')
             return False
         log_buffer.log('Hosts', 'Removed proxy hosts entries')

@@ -76,7 +76,6 @@ class _ParsedArgs(argparse.Namespace):
     cleanup_hosts: bool
     source_helper: str | None
     source_helper_needs_dispatch_flag: bool
-    enable_promptless: bool
     require_system_ca: bool
     ca_cert: str | None
     backend_host: str
@@ -156,7 +155,6 @@ POLKIT_POLICY_PATH = Path('/usr/share/polkit-1/actions') / f'{POLKIT_ACTION_NAME
 LEGACY_POLKIT_POLICY_PATH = (
     Path('/usr/local/share/polkit-1/actions') / f'{POLKIT_ACTION_NAMESPACE}.policy'
 )
-POLKIT_PROMPTLESS_RULE_PATH = Path('/etc/polkit-1/rules.d/49-fleasion-proxy-helper.rules')
 
 
 def _host_subprocess_env() -> dict[str, str]:
@@ -280,21 +278,6 @@ def _polkit_policy_xml() -> str:
 """
 
 
-def _polkit_promptless_rule() -> str:
-    return f"""polkit.addRule(function(action, subject) {{
-    if (action.id == "{POLKIT_RUN_ACTION_ID}" &&
-        subject.local && subject.active &&
-        (subject.isInGroup("sudo") || subject.isInGroup("wheel"))) {{
-        return polkit.Result.YES;
-    }}
-}});
-"""
-
-
-if TYPE_CHECKING:
-    _ = _polkit_promptless_rule
-
-
 def _install_root_file(target: Path, content: bytes, mode: int) -> None:
     """Replace a file in one step, so a crash leaves the old one or the new one.
 
@@ -367,18 +350,15 @@ def _install_helper_files(
         'helper_metadata': metadata,
         'policy': str(POLKIT_POLICY_PATH),
         'legacy_policy': str(LEGACY_POLKIT_POLICY_PATH),
-        'promptless_rule': None,
     }
 
 
 def _install_privileged_helper(
     source_helper: str | None,
     *,
-    enable_promptless: bool = False,
     source_helper_needs_dispatch_flag: bool = False,
     ca_cert: str | None = None,
 ) -> JsonObject:
-    del enable_promptless
     source = Path(source_helper or '').resolve(strict=False)
     if not source.is_file() or source.is_symlink():
         return {'ok': False, 'error': f'helper source is not a real file: {source}'}
@@ -1509,6 +1489,7 @@ def main() -> None:
     parser.add_argument('--cleanup-hosts', action='store_true')
     parser.add_argument('--source-helper')
     parser.add_argument('--source-helper-needs-dispatch-flag', action='store_true')
+    # Does nothing, but released apps pass it
     parser.add_argument('--enable-promptless', action='store_true')
     parser.add_argument('--require-system-ca', action='store_true')
     parser.add_argument('--ca-cert')
@@ -1559,7 +1540,6 @@ def main() -> None:
         _repair_user_files(args.config_dir)
         details = _install_privileged_helper(
             args.source_helper,
-            enable_promptless=args.enable_promptless,
             source_helper_needs_dispatch_flag=args.source_helper_needs_dispatch_flag,
             ca_cert=args.ca_cert,
         )

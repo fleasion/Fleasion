@@ -197,9 +197,7 @@ def run_application() -> None:
             )
             sys.exit(1)
 
-        result = linux_proxy_helper.install_privileged_helper(
-            enable_promptless=args.linux_helper_promptless
-        )
+        result = linux_proxy_helper.install_privileged_helper()
         if not result.get('ok'):
             print(
                 f'Failed to install Linux privileged helper: {result.get("error") or result}',
@@ -208,8 +206,6 @@ def run_application() -> None:
             sys.exit(1)
         print(f'Installed Linux privileged helper: {result["helper"]}')
         print(f'Installed Polkit policy: {result["policy"]}')
-        if result.get('promptless_rule'):
-            print(f'Installed promptless Polkit rule: {result["promptless_rule"]}')
         sys.exit(0)
 
     suppress_dashboard = args.no_dashboard

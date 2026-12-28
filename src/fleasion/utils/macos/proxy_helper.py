@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, cast
 
 from fleasion.utils.formats.json_types import as_object_dict
 from fleasion.utils.logging import log_buffer
+from fleasion.utils.macos.applescript import applescript_string
 from fleasion.utils.paths import (
     CONFIG_DIR,
     MACOS_PROXY_BACKEND_PORT,
@@ -588,9 +589,7 @@ if [ "$bootstrap_status" -ne 0 ] \
 fi
 exit 0
 """.strip()
-    # AppleScript shares JSON's quoting, but rejects its \u escapes
-    quoted_cmd = json.dumps(shell_cmd, ensure_ascii=False)
-    apple_script = f'do shell script {quoted_cmd} with administrator privileges'
+    apple_script = f'do shell script {applescript_string(shell_cmd)} with administrator privileges'
 
     log_buffer.log(
         'ProxyHelper',

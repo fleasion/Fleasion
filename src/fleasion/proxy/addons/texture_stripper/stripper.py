@@ -514,12 +514,12 @@ class TextureStripper:
         self,
         resp_body: bytes,
         obj_path_str: str,
-        cdn_url: str = '',
-        prefer_v3: bool = False,
+        cdn_url: str,
+        prefer_v3: bool,
     ) -> bytes:
         """Inject a replacement OBJ into a SolidModel CDN response."""
         if not self._synthetic_cdn_enabled:
-            self.routes.take_solid_injection(cdn_url, obj_path_str)
+            self.routes.take_solid_injection(cdn_url)
         try:
             modified = meshes.inject_obj_into_solidmodel(
                 resp_body, Path(obj_path_str), prefer_v3=prefer_v3

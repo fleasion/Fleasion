@@ -71,6 +71,7 @@ from PySide6.QtWidgets import (
 
 from fleasion.config.profiles import ConfigProfiles, ConfigUnreadableError
 from fleasion.config.replacement_filters import ReplacementFilter, describe as describe_filters
+from fleasion.config.replacements import VIRTUAL_ANIMATION_KEYS
 from fleasion.config.rules import is_group_rule, is_profile_rule, is_rule_entry as _is_rule_entry
 from fleasion.gui.page_margins import PageMargins
 from fleasion.localization import tr, tr_count
@@ -1843,10 +1844,11 @@ class ReplacerTab(QWidget):
                     self._refresh_tree()
 
     def _save_with_undo(self, rules: _RuleList) -> bool:
-        """Save rules with undo tracking, and return whether they were saved."""
+        """Save rules with undo tracking and show them, and return whether they were saved."""
         if not self._write_rules(self.profiles.shown, rules):
             return False
         self.undo_manager.save_state(rules, copy_state=False)
+        self._refresh_tree()
         return True
 
     def undo(self) -> None:
@@ -1988,9 +1990,7 @@ class ReplacerTab(QWidget):
         rule = self._entry_at_path(rules, path)
         if self._is_profile(rule):
             rule['enabled'] = not rule.get('enabled', True)
-            if not self._save_with_undo(rules):
-                return
-            self._refresh_tree()
+            self._save_with_undo(rules)
 
     def _rename_profile(self, path: tuple[int, ...]) -> None:
         """Rename a profile."""
@@ -2011,9 +2011,7 @@ class ReplacerTab(QWidget):
             if not self._is_profile(rule_copy):
                 return
             rule_copy['name'] = name.strip()
-            if not self._save_with_undo(rules_copy):
-                return
-            self._refresh_tree()
+            self._save_with_undo(rules_copy)
 
     def _rename_group(self, path: tuple[int, ...]) -> None:
         """Rename a group."""
@@ -2034,9 +2032,7 @@ class ReplacerTab(QWidget):
             if not self._is_group(group_copy):
                 return
             group_copy['name'] = name.strip()
-            if not self._save_with_undo(rules_copy):
-                return
-            self._refresh_tree()
+            self._save_with_undo(rules_copy)
 
     def _set_group_profiles_enabled(self, path: tuple[int, ...], enabled: bool) -> None:
         """Set every descendant profile in a group to the same enabled state."""
@@ -2054,7 +2050,6 @@ class ReplacerTab(QWidget):
         if changed:
             if not self._save_with_undo(rules):
                 return
-            self._refresh_tree()
             action = 'Enabled' if enabled else 'Disabled'
             log_buffer.log(
                 'Config',
@@ -2120,7 +2115,6 @@ class ReplacerTab(QWidget):
         )
 
         if self._save_with_undo(rules):
-            self._refresh_tree()
             log_buffer.log(
                 'Config',
                 f'Created group: {name.strip()} ({format_count(children, "profile")})',
@@ -2179,10 +2173,7 @@ class ReplacerTab(QWidget):
             rule_copy['replace_ids'] = new_ids
             if config != self.profiles.shown:
                 return self._write_rules(config, rules_copy)
-            if not self._save_with_undo(rules_copy):
-                return False
-            self._refresh_tree()
-            return True
+            return self._save_with_undo(rules_copy)
 
         def save_and_close() -> None:
             if save_ids():
@@ -2213,12 +2204,12 @@ class ReplacerTab(QWidget):
                         new_ids.append(item)
                     else:
                         is_mapped = (
-                            item in virtual_anim_types or AssetType.from_name(item) is not None
+                            item in VIRTUAL_ANIMATION_KEYS or AssetType.from_name(item) is not None
                         )
                         if not is_mapped:
                             new_ids.append(item)
                 for tid in filters:
-                    if tid in virtual_anim_types:
+                    if tid in VIRTUAL_ANIMATION_KEYS:
                         new_ids.append(tid)
                     elif isinstance(tid, int) and (asset_type := AssetType.of(tid)) is not None:
                         new_ids.append(asset_type.name)
@@ -2231,15 +2222,13 @@ class ReplacerTab(QWidget):
             if time.monotonic() - self._dialog_asset_types_popup_last_closed < 0.25:
                 return
 
-            virtual_anim_types = {'R6Animation', 'R15Animation', 'NonPlayerAnimation'}
-
             content = text_edit.toPlainText().strip()
             current_ids = self._parse_ids(content.replace('\n', ','))
 
             active_filters: set[int | str] = set()
             for item in current_ids:
                 if isinstance(item, str):
-                    if item in virtual_anim_types:
+                    if item in VIRTUAL_ANIMATION_KEYS:
                         active_filters.add(item)
                         continue
                     if (asset_type := AssetType.from_name(item)) is not None:
@@ -2419,9 +2408,7 @@ class ReplacerTab(QWidget):
             rule_copy['cdn_url'] = extra['cdn_url']
         if 'local_path' in extra:
             rule_copy['local_path'] = extra['local_path']
-        if not self._save_with_undo(rules_copy):
-            return
-        self._refresh_tree()
+        self._save_with_undo(rules_copy)
 
     def _edit_filters(self, path: tuple[int, ...]) -> None:
         """Limit a local/CDN rule by the original asset's audio length and size."""
@@ -2485,9 +2472,7 @@ class ReplacerTab(QWidget):
             rule_copy.pop('filters', None)
         else:
             rule_copy['filters'] = filters.to_config()
-        if not self._save_with_undo(rules_copy):
-            return
-        self._refresh_tree()
+        self._save_with_undo(rules_copy)
 
     def _parse_ids(self, text: str) -> list[int | str]:
         """Parse IDs from text."""
@@ -2534,8 +2519,6 @@ class ReplacerTab(QWidget):
             self._asset_types_popup_last_closed = time.monotonic()
             return
 
-        virtual_anim_types = {'R6Animation', 'R15Animation', 'NonPlayerAnimation'}
-
         # Parse current text to update active filters
         current_text = self.replace_entry.text()
         current_ids = self._parse_ids(current_text)
@@ -2543,7 +2526,7 @@ class ReplacerTab(QWidget):
         active_filters: set[int | str] = set()
         for item in current_ids:
             if isinstance(item, str):
-                if item in virtual_anim_types:
+                if item in VIRTUAL_ANIMATION_KEYS:
                     active_filters.add(item)
                     continue
                 # Reverse lookup the asset type integer from name
@@ -2583,8 +2566,6 @@ class ReplacerTab(QWidget):
 
     def _on_asset_types_changed(self, filters: set[int | str]) -> None:
         """Handle asset types selection change."""
-        virtual_anim_types = {'R6Animation', 'R15Animation', 'NonPlayerAnimation'}
-
         current_text = self.replace_entry.text().strip()
         current_ids = self._parse_ids(current_text)
 
@@ -2594,13 +2575,13 @@ class ReplacerTab(QWidget):
                 new_ids.append(item)
             else:
                 # Virtual anim type strings count as mapped, so they get removed and re-added cleanly
-                is_mapped = item in virtual_anim_types or AssetType.from_name(item) is not None
+                is_mapped = item in VIRTUAL_ANIMATION_KEYS or AssetType.from_name(item) is not None
                 if not is_mapped:
                     new_ids.append(item)
 
         # Add the string representations of the selected filters
         for tid in filters:
-            if tid in virtual_anim_types:
+            if tid in VIRTUAL_ANIMATION_KEYS:
                 new_ids.append(tid)
             elif isinstance(tid, int) and (asset_type := AssetType.of(tid)) is not None:
                 new_ids.append(asset_type.name)
@@ -2739,7 +2720,6 @@ class ReplacerTab(QWidget):
             rules.append(rule)
             if not self._save_with_undo(rules):
                 return
-            self._refresh_tree()
             self._clear_entries()
             mode = rule.get('mode', 'id').upper()
             log_buffer.log('Config', f'Added profile: {rule.get("name", "")} ({mode})')
@@ -2798,7 +2778,6 @@ class ReplacerTab(QWidget):
             current_rule.update(rule)
             if not self._save_with_undo(rules):
                 return
-            self._refresh_tree()
             self._clear_entries()
 
     def _delete_selected(self) -> None:
@@ -2836,7 +2815,6 @@ class ReplacerTab(QWidget):
         if deleted_names:
             if not self._save_with_undo(rules):
                 return
-            self._refresh_tree()
             log_buffer.log(
                 'Config',
                 f'Deleted {format_count(deleted_names, "item")}: {", ".join(deleted_names)}',
@@ -2859,7 +2837,6 @@ class ReplacerTab(QWidget):
         if enabled_count > 0:
             if not self._save_with_undo(rules):
                 return
-            self._refresh_tree()
             log_buffer.log('Config', f'Enabled {format_count(enabled_count, "profile")}')
 
     def _disable_selected(self) -> None:
@@ -2879,7 +2856,6 @@ class ReplacerTab(QWidget):
         if disabled_count > 0:
             if not self._save_with_undo(rules):
                 return
-            self._refresh_tree()
             log_buffer.log('Config', f'Disabled {format_count(disabled_count, "profile")}')
 
     def _iter_tree_items(self) -> Iterator[QTreeWidgetItem]:
@@ -3158,6 +3134,5 @@ class ReplacerTab(QWidget):
 
         if not self._save_with_undo(rules):
             return False
-        self._refresh_tree()
         log_buffer.log('Config', f'Moved {format_count(moving_entries, "item")}')
         return True

@@ -14,6 +14,7 @@ ROW_KIND_ROLE = int(Qt.ItemDataRole.UserRole) + 20
 CANONICAL_NAME_ROLE = int(Qt.ItemDataRole.UserRole) + 21
 
 BOOLEAN_FLAG_PREFIXES: Final = ('FFlag', 'DFFlag')
+"""How the names of flags that are either true or false start."""
 
 
 def normalized_flag_value(name: str, value: str) -> str:

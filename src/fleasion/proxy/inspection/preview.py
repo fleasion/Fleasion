@@ -119,7 +119,7 @@ def _original_framing(original: bytes) -> tuple[list[bytes], bytes]:
     return lines, body
 
 
-def rebuild_edited_message(text: str, original: bytes = b'', preview: str | None = None) -> bytes:
+def rebuild_edited_message(text: str, original: bytes, preview: str | None) -> bytes:
     """Turn a hand-edited preview back into a self-consistent HTTP message.
 
     Qt text boxes only produce ``\\n`` line endings, so header lines are

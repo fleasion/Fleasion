@@ -171,8 +171,10 @@ _SETTINGS_FILE = 'subplace_joiner_settings.json'
 _ARMED_JOIN_SECONDS = 300.0
 _SEARCH_RETRY_SECONDS = 0.5
 _MAX_SEARCH_RETRY_SECONDS = 8.0
-_MAX_TIMESTAMP_TRIES = 8
 _MAX_RECENT_PLACES = 50
+
+_MAX_TIMESTAMP_TRIES = 8
+"""How often to ask Roblox for a place's dates while it is too busy to answer."""
 
 # Connecting normally takes milliseconds, so give up early and try again
 _SEARCH_TIMEOUT = (3.0, 10.0)

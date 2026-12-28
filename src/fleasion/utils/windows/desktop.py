@@ -27,6 +27,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 from defusedxml import ElementTree as DefusedElementTree
 from defusedxml.common import DefusedXmlException
 
+from fleasion.utils.cache_deletion import CacheDeletion
 from fleasion.utils.logging import log_buffer
 from fleasion.utils.paths import (
     APP_CACHE_DIR,
@@ -2092,16 +2093,15 @@ def _check_cache_cleanup_idle(automatic: bool) -> None:
 
 def _delete_db_file(
     db_path: Path, messages: list[str], label: str = 'Storage database', *, automatic: bool = False
-) -> None:
-    """Delete a single rbx-storage.db file, attempting win32 unlock on PermissionError."""
+) -> bool:
+    """Delete a rbx-storage.db file, unlocking it if needed, and return whether it is gone."""
     if not db_path.exists():
         messages.append(f'{label} not found')
-        return
+        return True
     try:
         _check_cache_cleanup_idle(automatic)
         _clear_read_only(db_path)
         db_path.unlink()
-        messages.append(f'{label} deleted successfully')
     except PermissionError:
         _check_cache_cleanup_idle(automatic)
         messages.append(f'{label}: Permission denied - attempting to unlock...')
@@ -2113,43 +2113,55 @@ def _delete_db_file(
             messages.append(f'{label}: Failed to unlock: {exc}')
         else:
             messages.append(f'{label}: unlocked and deleted successfully')
+            return True
+        return False
     except OSError as exc:
         messages.append(f'{label}: Failed: {exc}')
+        return False
+
+    messages.append(f'{label} deleted successfully')
+    return True
 
 
 def _delete_cache_file(
     path: Path, messages: list[str], label: str, *, automatic: bool = False
-) -> None:
+) -> bool:
+    """Delete a cache file, and return whether it is gone."""
     if not path.exists():
-        return
+        return True
     try:
         _check_cache_cleanup_idle(automatic)
         _clear_read_only(path)
         path.unlink()
-        messages.append(f'{label} deleted successfully')
     except OSError as exc:
         messages.append(f'{label}: Failed: {exc}')
+        return False
+
+    messages.append(f'{label} deleted successfully')
+    return True
 
 
 def _delete_storage_family(
     db_path: Path, messages: list[str], suffix: str = '', *, automatic: bool = False
-) -> None:
-    """Delete one complete Roblox RbxStorage database and file-cache family."""
+) -> bool:
+    """Delete a Roblox RbxStorage database and its file cache, and return whether all is gone."""
     label_suffix = f' ({suffix})' if suffix else ''
     _check_cache_cleanup_idle(automatic)
-    _delete_db_file(db_path, messages, f'Storage database{label_suffix}', automatic=automatic)
+    complete = _delete_db_file(
+        db_path, messages, f'Storage database{label_suffix}', automatic=automatic
+    )
     for companion_suffix, companion_label in (
         ('-wal', 'Storage database WAL'),
         ('-shm', 'Storage database shared memory'),
         ('-journal', 'Storage database journal'),
     ):
-        _delete_cache_file(
+        complete &= _delete_cache_file(
             Path(f'{db_path}{companion_suffix}'),
             messages,
             f'{companion_label}{label_suffix}',
             automatic=automatic,
         )
-    _delete_cache_file(
+    complete &= _delete_cache_file(
         db_path.parent / 'rbx-storage.id',
         messages,
         f'Storage identifier{label_suffix}',
@@ -2171,6 +2183,8 @@ def _delete_storage_family(
             messages.append(f'{folder_label}{label_suffix} deleted successfully')
         except OSError as exc:
             messages.append(f'Failed to delete {folder_label.lower()}{label_suffix}: {exc}')
+            complete = False
+    return complete
 
 
 _CACHE_STORAGE_SUCCESS_LABELS = {
@@ -2270,31 +2284,34 @@ def _reset_live_replacement_routes() -> dict[str, int]:
     return reset_live_routes('cache clear')
 
 
-def delete_cache(*, terminate_running: bool = True) -> list[str]:
+def delete_cache(*, terminate_running: bool = True) -> CacheDeletion:
     """Serialize cache deletion, optionally refusing to interrupt a running Player."""
     with _cache_cleanup_lock:
         return _delete_cache_locked(terminate_running=terminate_running)
 
 
-def _delete_cache_locked(*, terminate_running: bool) -> list[str]:
+def _delete_cache_locked(*, terminate_running: bool) -> CacheDeletion:
     messages: list[str] = []
 
     if is_roblox_running():
         if not terminate_running:
-            return ['Roblox started or is still running; automatic cache deletion skipped']
+            return CacheDeletion(
+                ['Roblox started or is still running; automatic cache deletion skipped'],
+                complete=False,
+            )
         messages.append('Roblox is running, terminating...')
         if not terminate_roblox():
             messages.extend(
                 ['Roblox termination failed (taskkill did not succeed)', 'Cache deletion aborted']
             )
-            return messages
+            return CacheDeletion(messages, complete=False)
         if wait_for_roblox_exit():
             messages.append('Roblox terminated successfully')
         else:
             messages.extend(
                 ['Roblox termination timed out (process still running)', 'Cache deletion aborted']
             )
-            return messages
+            return CacheDeletion(messages, complete=False)
     else:
         messages.append('Roblox was closed')
 
@@ -2304,13 +2321,15 @@ def _delete_cache_locked(*, terminate_running: bool) -> list[str]:
             # Confirm that the sampled exit persists before touching the cache
             time.sleep(_CACHE_CLEANUP_SETTLE_SECONDS)
             _check_cache_cleanup_idle(automatic)
-        _delete_closed_player_cache(messages, automatic=automatic)
+        complete = _delete_closed_player_cache(messages, automatic=automatic)
     except _AutomaticCacheCleanupInterruptedError:
         messages.append('Roblox started during automatic cache deletion; remaining cleanup skipped')
-    return _summarize_cache_messages(messages)
+        complete = False
+    return CacheDeletion(_summarize_cache_messages(messages), complete)
 
 
-def _delete_closed_player_cache(messages: list[str], *, automatic: bool) -> None:
+def _delete_closed_player_cache(messages: list[str], *, automatic: bool) -> bool:
+    """Delete the caches of a closed Player, and return whether all of them are gone."""
     # Routes are request-derived state, not reusable cache.  Clear them before
     # deleting disk data so an old batch response cannot immediately repopulate
     # Roblox's fresh cache with a disabled config's replacement.
@@ -2323,9 +2342,11 @@ def _delete_closed_player_cache(messages: list[str], *, automatic: bool) -> None
         messages.append('Fleasion replacement routes cleared successfully')
 
     # Delete the complete standard and Microsoft Store/GDK cache families.
-    _delete_storage_family(Path(STORAGE_DB), messages, automatic=automatic)
+    complete = _delete_storage_family(Path(STORAGE_DB), messages, automatic=automatic)
     if Path(STORAGE_DB_GDK) != Path(STORAGE_DB) and Path(STORAGE_DB_GDK).parent.exists():
-        _delete_storage_family(Path(STORAGE_DB_GDK), messages, 'GDK', automatic=automatic)
+        complete &= _delete_storage_family(
+            Path(STORAGE_DB_GDK), messages, 'GDK', automatic=automatic
+        )
 
     # Delete Fleasion APP_CACHE_DIR (preserve predownloaded assets only)
     _check_cache_cleanup_idle(automatic)
@@ -2334,10 +2355,13 @@ def _delete_closed_player_cache(messages: list[str], *, automatic: bool) -> None
             _delete_app_cache_contents(APP_CACHE_DIR, automatic=automatic)
         except PermissionError:
             messages.append('Failed to delete obj cache: Permission denied')
+            complete = False
         except OSError as e:
             messages.append(f'Failed to delete obj cache: {e}')
+            complete = False
         else:
             messages.append('Fleasion obj cache deleted successfully')
+    return complete
 
 
 def _is_process_elevated() -> bool:

@@ -54,11 +54,6 @@ class HelperMetadata(TypedDict):
     source_helper_needs_dispatch_flag: bool
 
 
-class InstallHelperKwargs(TypedDict, total=False):
-    enable_promptless: bool
-    ca_cert_path: Path
-
-
 def _string_list(value: object) -> list[str]:
     if not isinstance(value, list):
         return []
@@ -414,7 +409,6 @@ def update_helper_hosts(hosts: set[str]) -> bool:
 
 def install_privileged_helper(
     *,
-    enable_promptless: bool = False,
     timeout: float = 120.0,
     ca_cert_path: Path | None = None,
 ) -> JsonObject:
@@ -435,8 +429,6 @@ def install_privileged_helper(
     ]
     if needs_helper_flag:
         cmd.append('--source-helper-needs-dispatch-flag')
-    if enable_promptless:
-        cmd.append('--enable-promptless')
     if ca_cert_path is not None:
         cmd.extend(['--ca-cert', str(ca_cert_path)])
 
@@ -487,11 +479,7 @@ def _installed_helper_is_current_after_install() -> bool:
     return True
 
 
-def ensure_privileged_helper_installed(
-    *,
-    enable_promptless: bool = True,
-    ca_cert_path: Path | None = None,
-) -> bool:
+def ensure_privileged_helper_installed(*, ca_cert_path: Path | None = None) -> bool:
     """Ensure runtime launches use Fleasion's installed Polkit action."""
     trusted_helper = _is_trusted_installed_helper()
     current_policy = _installed_policy_is_current()
@@ -526,10 +514,7 @@ def ensure_privileged_helper_installed(
             'ProxyHelper',
             'Installing Fleasion Linux privileged helper for persistent proxy permissions',
         )
-    install_kwargs: InstallHelperKwargs = {'enable_promptless': enable_promptless}
-    if ca_cert_path is not None:
-        install_kwargs['ca_cert_path'] = ca_cert_path
-    details = install_privileged_helper(**install_kwargs)
+    details = install_privileged_helper(ca_cert_path=ca_cert_path)
     if not details.get('ok'):
         error = details.get('error') or details
         log_buffer.log(
@@ -563,9 +548,7 @@ def ensure_privileged_helper_installed(
                 f'Installed CA into Linux system trust store during helper install{f" ({stores})" if stores else ""}',
             )
 
-    if details.get('promptless_rule'):
-        log_buffer.log('ProxyHelper', 'Installed promptless Polkit rule for Fleasion proxy helper')
-    elif trusted_helper and current_policy and not current_metadata:
+    if trusted_helper and current_policy and not current_metadata:
         log_buffer.log('ProxyHelper', 'Updated Fleasion proxy helper for this app build')
     else:
         log_buffer.log('ProxyHelper', 'Installed Fleasion proxy helper Polkit action')
@@ -604,10 +587,7 @@ def _prepare_helper_start(
         and not linux_system_ca_is_current(ca_cert_path)
     )
     helper_install_ca = ca_cert_path if needs_system_ca_install else None
-    if not ensure_privileged_helper_installed(
-        enable_promptless=True,
-        ca_cert_path=helper_install_ca,
-    ):
+    if not ensure_privileged_helper_installed(ca_cert_path=helper_install_ca):
         _set_last_start_error(error='privileged helper install failed')
         return None
     if (

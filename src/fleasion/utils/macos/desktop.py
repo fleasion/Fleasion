@@ -21,8 +21,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, cast
 from urllib.parse import urlsplit
 
+from fleasion.utils.cache_deletion import CacheDeletion
 from fleasion.utils.formats.json_types import as_json_object
 from fleasion.utils.logging import log_buffer
+from fleasion.utils.macos.applescript import applescript_string
 from fleasion.utils.paths import (
     APP_CACHE_DIR,
     FFLAG_CATALOG_CACHE_FILENAME,
@@ -1185,20 +1187,25 @@ def wait_for_roblox_exit(timeout: float = 10.0) -> bool:
     return False
 
 
-def _delete_path(path: Path, messages: list[str], label: str) -> None:
+def _delete_path(path: Path, messages: list[str], label: str) -> bool:
+    """Delete a file or folder, and return whether it is gone."""
     if not path.exists():
         messages.append(f'{label} not found')
-        return
+        return True
     try:
         if path.is_dir():
             shutil.rmtree(path)
         else:
             path.unlink()
-        messages.append(f'{label} deleted successfully')
     except PermissionError:
         messages.append(f'Failed to delete {label.lower()}: permission denied')
+        return False
     except OSError as exc:
         messages.append(f'Failed to delete {label.lower()}: {exc}')
+        return False
+
+    messages.append(f'{label} deleted successfully')
+    return True
 
 
 def _delete_app_cache_contents() -> None:
@@ -1240,40 +1247,45 @@ def _close_players_before_cache_clear(messages: list[str]) -> bool:
     return True
 
 
-def delete_cache(*, terminate_running: bool = True) -> list[str]:
+def delete_cache(*, terminate_running: bool = True) -> CacheDeletion:
     """Delete Roblox and Fleasion caches, optionally refusing to close an open Player."""
     messages: list[str] = []
     if terminate_running:
         if not _close_players_before_cache_clear(messages):
-            return messages
+            return CacheDeletion(messages, complete=False)
     elif active_managed_rosemary_session() is not None or is_roblox_running():
-        return ['Roblox started or is still running; automatic cache deletion skipped']
+        return CacheDeletion(
+            ['Roblox started or is still running; automatic cache deletion skipped'],
+            complete=False,
+        )
     else:
         messages.append('Roblox was closed')
 
-    _delete_path(STORAGE_DB, messages, 'Storage database')
+    complete = _delete_path(STORAGE_DB, messages, 'Storage database')
     for suffix in ('-wal', '-shm'):
         sidecar = Path(str(STORAGE_DB) + suffix)
         if sidecar.exists():
-            _delete_path(sidecar, messages, f'Storage database {suffix}')
+            complete &= _delete_path(sidecar, messages, f'Storage database {suffix}')
 
     if STORAGE_DB_GDK.parent.exists():
-        _delete_path(STORAGE_DB_GDK, messages, 'Storage database (GDK)')
+        complete &= _delete_path(STORAGE_DB_GDK, messages, 'Storage database (GDK)')
 
     storage_folder = STORAGE_DB.parent / 'rbx-storage'
-    _delete_path(storage_folder, messages, 'Storage folder')
+    complete &= _delete_path(storage_folder, messages, 'Storage folder')
 
     if APP_CACHE_DIR.exists():
         try:
             _delete_app_cache_contents()
         except PermissionError:
             messages.append('Failed to delete obj cache: permission denied')
+            complete = False
         except OSError as exc:
             messages.append(f'Failed to delete obj cache: {exc}')
+            complete = False
         else:
             messages.append('Fleasion obj cache deleted successfully')
 
-    return messages
+    return CacheDeletion(messages, complete)
 
 
 def find_appleblox_mod_backup_resource_dirs() -> list[Path]:
@@ -1675,10 +1687,7 @@ def open_folder(path: Path) -> None:
 def show_message_box(title: str, message: str, icon: int = 0x40) -> None:
     """Show a simple macOS alert."""
     del icon
-    # AppleScript shares JSON's quoting, but rejects its \u escapes
-    quoted_title = json.dumps(title, ensure_ascii=False)
-    quoted_message = json.dumps(message, ensure_ascii=False)
-    script = f'display alert {quoted_title} message {quoted_message}'
+    script = f'display alert {applescript_string(title)} message {applescript_string(message)}'
     try:
         shown = _run_binary_command(['osascript', '-e', script], timeout=10).returncode == 0
     except OSError, subprocess.SubprocessError:

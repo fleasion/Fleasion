@@ -335,10 +335,10 @@ class CacheScraper:
         for copy in waiting:
             self._submit_background(self._copy_cached_asset, copy, generation=generation)
 
-    def forget_assets(self, assets: Iterable[tuple[str, int]]) -> None:
-        """Capture deleted assets, given by ID and type, again the next time they are downloaded."""
+    def forget_assets(self, asset_ids: Iterable[str]) -> None:
+        """Capture deleted assets again the next time they are downloaded."""
         with self._lock:
-            for asset_id, _asset_type in assets:
+            for asset_id in asset_ids:
                 self._unmark_cached(asset_id)
 
     # Called from server MITM thread for assetdelivery batch responses

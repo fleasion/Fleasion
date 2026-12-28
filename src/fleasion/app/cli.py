@@ -37,7 +37,6 @@ class ApplicationArguments(argparse.Namespace):
     fleasion_gdk_debugger: bool
     microprofile: bool
     install_linux_privileged_helper: bool
-    linux_helper_promptless: bool
 
 
 def parse_application_args(arguments: Sequence[str] | None = None) -> ApplicationArguments:
@@ -92,11 +91,6 @@ def parse_application_args(arguments: Sequence[str] | None = None) -> Applicatio
         '--install-linux-privileged-helper',
         action='store_true',
         help='Install the root-owned Linux proxy helper and Polkit policy, then exit',
-    )
-    parser.add_argument(
-        '--linux-helper-promptless',
-        action='store_true',
-        help=('Allow active sudo/wheel users to run the Linux proxy helper without future prompts'),
     )
 
     parsed = ApplicationArguments()

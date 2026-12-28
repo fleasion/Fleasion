@@ -39,8 +39,18 @@ def _remaining_encoding(payload: bytes, plain: bytes, headers: Headers) -> bytes
 
 
 async def _replace_body(
-    rules: Sequence[AutoReplaceRule], direction: Direction, host: str, path: str, body: bytes
+    rules: Sequence[AutoReplaceRule],
+    direction: Direction,
+    host: str,
+    path: str,
+    body: bytes,
+    *,
+    encoding: bytes | None,
 ) -> tuple[bytes, bool]:
+    """Run the body rules, except on a body with an encoding that remains."""
+    if encoding is not None:
+        return body, False
+
     # A slow regex rule only holds up its own message when it runs in a thread
     if body and has_regex_rule(rules, direction, host, path):
         return await asyncio.to_thread(apply_body_rules, rules, direction, host, path, body)
@@ -63,10 +73,8 @@ class AutoReplace(SessionFeature):
         )
         plain = decompress_body(exchange.body.payload, headers)
         encoding = _remaining_encoding(exchange.body.payload, plain, headers)
-        body, body_changed = (
-            await _replace_body(rules, Direction.REQUEST, host, path, plain)
-            if encoding is None
-            else (plain, False)
+        body, body_changed = await _replace_body(
+            rules, Direction.REQUEST, host, path, plain, encoding=encoding
         )
         if not (query_changed or header_changed or body_changed):
             return Verdict.FORWARD
@@ -106,14 +114,12 @@ class AutoReplace(SessionFeature):
             else decompress_body(response.payload, response.headers)
         )
         encoding = _remaining_encoding(response.body.payload, plain, response.headers)
-        replaced, body_changed = (
-            await _replace_body(rules, Direction.RESPONSE, host, path, plain)
-            if encoding is None
-            else (plain, False)
+        body, body_changed = await _replace_body(
+            rules, Direction.RESPONSE, host, path, plain, encoding=encoding
         )
         if not (header_changed or body_changed):
             return
 
         # Either change sends the body plain, since its encoding header is dropped
-        response.replace_payload(replaced if body_changed else plain)
+        response.replace_payload(body)
         response.content_encoding = None

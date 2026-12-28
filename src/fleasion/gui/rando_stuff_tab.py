@@ -974,10 +974,6 @@ class RandoStuffTab(QWidget):
                 ids.append(normalized)
         return ids
 
-    def _is_subplace_blacklisted(self, place_id: object) -> bool:
-        normalized = self._normalize_numeric_id(place_id)
-        return normalized is not None and normalized in self._subplace_blacklisted_ids
-
     def _apply_account_manager_subplace_teleport(self, body: dict[str, object]) -> bool:
         body_place_id = self._normalize_numeric_id(body.get('placeId'))
         with self._lock:
@@ -2819,10 +2815,6 @@ class RandoStuffTab(QWidget):
             lambda exc: log_buffer.log('multiinstance', f'close_singleton_event error: {exc}'),
         )
         self._account_switched = False
-
-    def get_roblox_exe(self) -> str | None:
-        """Return the path to the platform Roblox Player executable, or None if not found."""
-        return _find_roblox_exe()
 
     # R6 <-> R15 Animation Converter
 

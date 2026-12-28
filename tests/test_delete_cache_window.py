@@ -10,6 +10,7 @@ pytest.importorskip('PySide6')
 
 from PySide6.QtWidgets import QApplication, QDialog, QTextEdit
 
+from fleasion.utils.cache_deletion import CacheDeletion
 from fleasion.gui import delete_cache as delete_cache_module
 from fleasion.gui.delete_cache import DeleteCacheWindow
 from fleasion.localization import tr
@@ -34,7 +35,15 @@ def _no_wait(_seconds: float) -> None:
     return None
 
 
-def _raise_locked() -> list[str]:
+def _delete_everything() -> CacheDeletion:
+    return CacheDeletion(['Storage folder deleted successfully'], complete=True)
+
+
+def _leave_something() -> CacheDeletion:
+    return CacheDeletion(['Storage folder could not be deleted'], complete=False)
+
+
+def _raise_locked() -> CacheDeletion:
     msg = 'storage is locked'
     raise PermissionError(msg)
 
@@ -113,25 +122,15 @@ def test_delete_cache_window_keepalive_waits_for_worker_and_dialog(
 @pytest.mark.parametrize(
     ('delete', 'cleared'),
     [
-        (lambda: ['Roblox was closed', 'Storage folder deleted successfully'], True),
-        (lambda: ['Roblox was closed', 'Storage folder not found'], True),
-        (
-            lambda: [
-                'Storage folder: Permission denied - attempting to unlock...',
-                'Storage folder: unlocked and deleted successfully',
-            ],
-            True,
-        ),
-        (lambda: ['Roblox termination timed out', 'Cache deletion aborted'], False),
-        (lambda: ['Failed to delete storage folder: permission denied'], False),
-        (lambda: ['Storage database is a symbolic link; deletion skipped'], False),
+        (_delete_everything, True),
+        (_leave_something, False),
         (_raise_locked, False),
     ],
 )
 def test_done_is_only_claimed_when_the_cache_was_cleared(
     qt_app: QApplication,
     monkeypatch: pytest.MonkeyPatch,
-    delete: Callable[[], list[str]],
+    delete: Callable[[], CacheDeletion],
     cleared: bool,
 ) -> None:
     monkeypatch.setattr(delete_cache_module, 'delete_cache', delete)

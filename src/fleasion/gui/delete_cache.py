@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import threading
 import time
-from typing import ClassVar, Final
+from typing import ClassVar
 
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QFontDatabase
@@ -13,14 +13,6 @@ from PySide6.QtWidgets import QDialog, QLabel, QPushButton, QTextEdit, QVBoxLayo
 from fleasion.localization import tr
 from fleasion.utils import delete_cache, log_buffer
 from fleasion.widgets.text import style_text
-
-_FAILURE_WORDS: Final = ('aborted', 'failed', 'skipped', 'no roblox cache deleted')
-"""What the reported steps say when something was left undeleted."""
-
-
-def _left_something(messages: list[str]) -> bool:
-    """Whether any reported step didn't delete what it should have."""
-    return any(word in message.casefold() for message in messages for word in _FAILURE_WORDS)
 
 
 class DeleteCacheWindow(QDialog):
@@ -116,12 +108,12 @@ class DeleteCacheWindow(QDialog):
         def perform() -> None:
             cleared = False
             try:
-                messages = delete_cache()
-                for msg in messages:
+                deletion = delete_cache()
+                for msg in deletion.messages:
                     log_buffer.log('Cache', msg)
                     self.log_signal.emit(msg)
                     time.sleep(0.25)
-                cleared = not _left_something(messages)
+                cleared = deletion.complete
             except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception]
                 log_buffer.log('Cache', f'Cache deletion failed: {type(exc).__name__}: {exc}')
                 self.log_signal.emit(str(exc))
