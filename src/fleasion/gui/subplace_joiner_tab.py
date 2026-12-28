@@ -323,7 +323,7 @@ class _Invoker(QObject):
 # GameCardWidget (inline, PySide6)
 
 
-_SUBPLACE_CARD_W = 210
+_SUBPLACE_CARD_W = 286
 _SUBPLACE_CARD_H = 324
 
 
