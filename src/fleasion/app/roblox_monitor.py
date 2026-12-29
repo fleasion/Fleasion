@@ -125,6 +125,9 @@ class RobloxExitMonitor(QObject):
         self._player_was_running = False
         self._checked_players_before = False
 
+        # Players open before Fleasion that the user wants reopened, one at a time
+        self._reopen_pids: set[int] = set()
+
         if adopted_running:
             self.mark_player_running_at_startup()
         self._suppress_next_player_exit_cache_delete = False
@@ -580,16 +583,19 @@ class RobloxExitMonitor(QObject):
         """Leave alone, and return, the Players that have had time to join a game."""
         if _platform_windows is None:
             return set()
+
+        # Windows reuses the PIDs of closed Players
+        self._reopen_pids &= new_pids
         too_late = {
             pid
-            for pid in new_pids
+            for pid in new_pids - self._reopen_pids
             if _platform_windows.player_age_seconds(pid) > _ADDITIONAL_PLAYER_RELAUNCH_SECONDS
         }
         _platform_windows.env_proxy_players.leave(too_late)
         return too_late
 
-    def _leave_players_open_before_fleasion(self) -> None:
-        """Keep the first check from taking a Player that is in a game for a new launch."""
+    def _sort_players_open_before_fleasion(self) -> None:
+        """Reopen the Players that are in a game already, or leave them alone."""
         if (
             sys.platform != 'win32'
             or _platform_windows is None
@@ -598,7 +604,9 @@ class RobloxExitMonitor(QObject):
         ):
             return
         new_pids = _platform_windows.env_proxy_players.find_new()
-        if self._leave_players_in_a_game(new_pids):
+        if self.app_config.settings.close_scraped_games_on_open:
+            self._reopen_pids = new_pids
+        elif self._leave_players_in_a_game(new_pids):
             log_buffer.log(
                 'Launcher',
                 'Roblox was already open when Fleasion started; it does not go through '
@@ -937,8 +945,8 @@ class RobloxExitMonitor(QObject):
 
         # Roblox Player: launch detection - check CA cert on new launch
         if not self._player_was_running and is_running:
-            if first_check and not self.app_config.settings.close_scraped_games_on_open:
-                self._leave_players_open_before_fleasion()
+            if first_check:
+                self._sort_players_open_before_fleasion()
             self._handle_player_launch_detected()
         elif is_running:
             self._handle_additional_windows_player()

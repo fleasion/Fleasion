@@ -165,6 +165,18 @@ def test_player_open_before_fleasion_is_restarted_when_the_user_wants_that(
     assert windows.notices == []
 
 
+def test_every_open_player_is_restarted_when_the_user_wants_that(windows: _Windows) -> None:
+    windows.ages |= {10: 3600.0, 20: 3500.0, 30: 3400.0}
+    monitor = _start_fleasion(windows, closes_on_open=True)
+    _check(monitor, times=5)
+    assert windows.closed == [10, 20, 30]
+
+    # Only those that were open already, not one that is found late
+    windows.ages[40] = 60.0
+    _check(monitor, times=2)
+    assert windows.closed == [10, 20, 30]
+
+
 def test_player_that_just_started_is_still_proxied(windows: _Windows) -> None:
     windows.ages[10] = 4.0
     _check(_start_fleasion(windows), times=3)
