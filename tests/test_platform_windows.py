@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Never, Protocol, TypedDict, cast
 import pytest
 
 from fleasion.utils.cache_deletion import CacheDeletion
-from fleasion.utils.windows import env_proxy_players
+from fleasion.utils.windows import env_proxy_players, player_elevation
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -381,7 +381,13 @@ def _load_platform_windows(
 
     monkeypatch.setattr(ctypes, 'WINFUNCTYPE', ctypes.CFUNCTYPE, raising=False)
     monkeypatch.setitem(sys.modules, 'fleasion', types.ModuleType('fleasion'))
-    monkeypatch.setitem(sys.modules, 'fleasion.utils', types.ModuleType('fleasion.utils'))
+
+    # The process IDs here aren't real, so nobody can say whether they are elevated
+    monkeypatch.setattr(player_elevation, 'player_elevated', dict[int, bool]().get)
+
+    utils = types.ModuleType('fleasion.utils')
+    monkeypatch.setattr(utils, 'player_elevation', player_elevation, raising=False)
+    monkeypatch.setitem(sys.modules, 'fleasion.utils', utils)
     monkeypatch.setitem(sys.modules, 'fleasion.utils.paths', paths)
     monkeypatch.setitem(sys.modules, 'fleasion.utils.logging', logging)
     monkeypatch.setitem(sys.modules, 'fleasion.utils.roblox.install_dirs', roblox_dirs)
