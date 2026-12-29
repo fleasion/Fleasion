@@ -13,7 +13,9 @@ from functools import partial
 from typing import TYPE_CHECKING, cast
 from urllib.parse import urlsplit
 
+from fleasion.proxy.startup.route_checks import compare_route
 from fleasion.proxy.transport.tls import PROXY_TLS_MAX_VERSION
+from fleasion.proxy.transport.tunnel import observe_tunnel
 from fleasion.utils import format_count, log_buffer
 
 if TYPE_CHECKING:
@@ -151,7 +153,8 @@ _launch_check = _LaunchCheck()
 
 def _check_env_route(
     address: tuple[str, int], host: str, context: ssl.SSLContext, pid: int
-) -> None:
+) -> str | None:
+    failed_address = None
     start = time.monotonic()
     stage = 'local TCP'
     try:
@@ -159,7 +162,7 @@ def _check_env_route(
     except OSError as exc:
         result = f'{stage} failed: {exc}'
     else:
-        with raw as connection:
+        with raw as connection, observe_tunnel(connection) as progress:
             stage = 'CONNECT'
             try:
                 _establish_connect(connection, host)
@@ -168,10 +171,14 @@ def _check_env_route(
                     result = f'verified {client.version()}'
             except (OSError, ValueError) as exc:
                 result = f'{stage} failed: {type(exc).__name__}: {exc}'
+                if stage == 'TLS':
+                    failed_address = progress.address
+            result += progress.summary()
     log_buffer.log(
         'ProxyDiag',
         f'Env diagnostic after PID {pid}: {host} {result} ({time.monotonic() - start:.2f}s)',
     )
+    return failed_address
 
 
 def diagnose_env_launch(proxy_url: str, pid: int, cancel: threading.Event | None) -> None:
@@ -193,10 +200,19 @@ def diagnose_env_launch(proxy_url: str, pid: int, cancel: threading.Event | None
     except OSError as exc:
         log_buffer.log('ProxyDiag', f'Env diagnostic unavailable: {exc}')
         return
+    controls: list[tuple[str, str]] = []
     for target in ('clientsettingscdn.roblox.com', 'assetdelivery.roblox.com'):
         if cancel is not None and cancel.is_set():
             break
-        _check_env_route((host, port), target, context, pid)
+        address = _check_env_route((host, port), target, context, pid)
+        if address:
+            controls.append((target, address))
+    for target, address in controls:
+        if cancel and cancel.is_set():
+            return
+        compare_route(target, address, context, pid, cancel)
+    if controls and not (cancel and cancel.is_set()):
+        log_buffer.log('ProxyDiag', f'Env checks complete for PID {pid}')
 
 
 def _run_splice_connect_probe_sync(

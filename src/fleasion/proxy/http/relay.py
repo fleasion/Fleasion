@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 
 from .reader import (
@@ -120,19 +121,36 @@ async def _relay_chunks(reader: asyncio.StreamReader, writer: ByteSink) -> int:
 #
 
 
+@dataclass(slots=True)
+class StreamProgress:
+    """Byte counts for a diagnostic stream, never its contents."""
+
+    received: int = 0
+    drained: int = 0
+    stopped: str = ''
+
+
 async def copy_stream(
     reader: asyncio.StreamReader,
     writer: asyncio.StreamWriter,
     log_entry: ProxyRequestLogEntry | None = None,
     started: float = 0.0,
+    *,
+    progress: StreamProgress | None = None,
 ) -> None:
     """Copy bytes one way until the reader closes, tallying them onto *log_entry*."""
     while True:
         data = await reader.read(BODY_READ_CHUNK)
         if not data:
+            if progress is not None:
+                progress.stopped = 'EOF'
             return
+        if progress is not None:
+            progress.received += len(data)
         writer.write(data)
         await writer.drain()
+        if progress is not None:
+            progress.drained += len(data)
 
         if log_entry is not None:
             log_entry['size'] = log_entry.get('size', 0) + len(data)

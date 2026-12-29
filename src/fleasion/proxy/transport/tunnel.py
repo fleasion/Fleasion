@@ -5,16 +5,17 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import socket
+import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from fleasion.proxy.errors import describe_exception
-from fleasion.proxy.http.relay import copy_stream
+from fleasion.proxy.http.relay import StreamProgress, copy_stream
 from fleasion.utils import log_buffer
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Generator, Iterable
 
     from fleasion.proxy.types import ProxyRequestLogEntry
 
@@ -41,6 +42,62 @@ class TunnelConnectResult:
     writer: asyncio.StreamWriter | None
     endpoint: str | None = None
     error: str | None = None
+    address: str | None = None
+
+
+@dataclass(slots=True)
+class TunnelProgress:
+    """Summarize the ordinary CONNECT tunnel used by our own diagnostic."""
+
+    endpoint: str | None = None
+    address: str | None = None
+    loop: str = ''
+    upload: StreamProgress = field(default_factory=StreamProgress)
+    download: StreamProgress = field(default_factory=StreamProgress)
+
+    def summary(self) -> str:
+        if self.endpoint is None:
+            return ''
+
+        def counts(stream: StreamProgress) -> str:
+            detail = f' ({stream.stopped})' if stream.stopped else ''
+            return f'{stream.received}/{stream.drained}{detail}'
+
+        return (
+            f'; plain tunnel via {self.endpoint} ({self.loop}), bytes read/drained: '
+            f'to server={counts(self.upload)}, to client={counts(self.download)}'
+        )
+
+
+# Only the local probe registers a socket, before sending CONNECT. The
+# listener and the blocking probe run on different threads
+_probes: dict[tuple[object, object], TunnelProgress] = {}
+_probe_lock = threading.Lock()
+
+
+@contextlib.contextmanager
+def observe_tunnel(connection: socket.socket) -> Generator[TunnelProgress]:
+    progress = TunnelProgress()
+    try:
+        key = (connection.getsockname(), connection.getpeername())
+    except OSError:
+        yield progress
+        return
+    with _probe_lock:
+        _probes[key] = progress
+    try:
+        yield progress
+    finally:
+        with _probe_lock:
+            _probes.pop(key, None)
+
+
+def _probe_for(writer: asyncio.StreamWriter) -> TunnelProgress | None:
+    if not _probes:
+        return None
+    key = (writer.get_extra_info('peername'), writer.get_extra_info('sockname'))
+    with _probe_lock:
+        return _probes.get(key)
 
 
 def _elapsed_ms(started: float) -> int:
@@ -140,7 +197,7 @@ async def open_tunnel(
             )
             continue
         return TunnelConnectResult(
-            reader=reader, writer=writer, endpoint=f'{family_name} {address}'
+            reader=reader, writer=writer, endpoint=f'{family_name} {address}', address=address
         )
 
     return TunnelConnectResult(
@@ -189,6 +246,11 @@ async def serve_tunnel(
         client_writer.close()
         return
     upstream_reader, upstream_writer = result.reader, result.writer
+    probe = _probe_for(client_writer)
+    if probe is not None:
+        probe.address = result.address
+        probe.loop = type(asyncio.get_running_loop()).__name__
+        probe.endpoint = result.endpoint or 'unknown'
 
     # Roblox can close the socket while the answer is in flight during a failed launch
     client_writer.write(_ESTABLISHED)
@@ -204,10 +266,14 @@ async def serve_tunnel(
         writer: asyncio.StreamWriter,
         entry: ProxyRequestLogEntry | None = None,
     ) -> None:
+        progress = None
+        if probe is not None:
+            progress = probe.upload if reader is client_reader else probe.download
         try:
-            await copy_stream(reader, writer, entry, started)
-        except _CLIENT_GONE:
-            pass
+            await copy_stream(reader, writer, entry, started, progress=progress)
+        except _CLIENT_GONE as exc:
+            if progress is not None:
+                progress.stopped = type(exc).__name__
         finally:
             with contextlib.suppress(Exception):
                 writer.close()
