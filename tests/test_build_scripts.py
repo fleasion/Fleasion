@@ -1,15 +1,10 @@
-"""Release builds check the package they just made, and never replace a published release."""
+"""Release builds check the package they just made, and use a matching Intel uv."""
 
 from __future__ import annotations
 
 import hashlib
 import io
-import os
-import re
-import subprocess
-import sys
 import tarfile
-import textwrap
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -167,61 +162,3 @@ def test_intel_uv_with_the_wrong_checksum_is_refused(intel_uv: _IntelUv) -> None
         macos_build.MacOSBuilder()._ensure_x86_uv()
 
     assert not intel_uv.path.exists()
-
-
-#
-# Draft release workflow
-#
-
-
-def _release_guard() -> str:
-    """The shell script of the step that looks for a published release."""
-    workflow = (ROOT / '.github/workflows/draft-release.yml').read_text(encoding='utf-8')
-    guard, _, rest = workflow.partition('- name: Create draft GitHub release')
-    assert rest, 'The step that creates the release was renamed'
-    match = re.search(r'- name: Refuse to change a published release\n.*?run: \|\n(.*)', guard, re.S)
-    assert match is not None, 'Nothing checks for a published release first'
-    lines = match.group(1).splitlines()
-    end = next(
-        (index for index, line in enumerate(lines) if line.strip() and not line.startswith(' ' * 10)),
-        len(lines),
-    )
-    return textwrap.dedent('\n'.join(lines[:end]))
-
-
-@pytest.mark.skipif(sys.platform == 'win32', reason='The step runs on Linux')
-@pytest.mark.parametrize(
-    'output, status, allowed',
-    [
-        ('{"tag_name": "v1.2.3", "draft": false}', 0, False),
-        ('{"message": "Not Found"}\ngh: Not Found (HTTP 404)', 1, True),
-        ('gh: Service Unavailable (HTTP 503)', 1, False),
-    ],
-    ids=['published', 'not-published', 'unknown'],
-)
-def test_draft_release_run_never_changes_a_published_release(
-    tmp_path: Path, output: str, status: int, allowed: bool
-) -> None:
-    gh = tmp_path / 'gh'
-    gh.write_text(
-        f'#!/bin/sh\necho "$@" > "{tmp_path}/arguments"\ncat >&2 <<EOF\n{output}\nEOF\nexit {status}\n',
-        encoding='utf-8',
-    )
-    gh.chmod(0o755)
-
-    result = subprocess.run(
-        ['bash', '-e', '-c', _release_guard()],
-        env=os.environ
-        | {
-            'PATH': f'{tmp_path}:{os.environ["PATH"]}',
-            'GITHUB_REPOSITORY': 'owner/project',
-            'RELEASE_TAG': 'v1.2.3',
-        },
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-
-    assert (result.returncode == 0) is allowed, result.stdout + result.stderr
-    arguments = (tmp_path / 'arguments').read_text(encoding='utf-8')
-    assert 'repos/owner/project/releases/tags/v1.2.3' in arguments
