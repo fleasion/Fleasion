@@ -255,8 +255,9 @@ class LinuxClientInstallation:
                 return [*self.stud_command, uri] if uri else [*self.stud_command, '--roblox']
             # gtk-launch may activate the desktop handler through D-Bus, where
             # Fleasion's per-launch proxy variables are not inherited. Quadra
-            # and Nutmeg also get them from their own settings, so Nutmeg can
-            # still use it when there is nothing to start directly
+            # and Nutmeg also get them from their launch wrapper, so Nutmeg can
+            # still use it when there is nothing to start directly. Quadra
+            # always does, as it applies its own settings and mods
             startable = self.executable is not None and self.app_bundle is not None
             if self.quadra_launcher or (
                 self.desktop_launcher and not (require_inherited_environment and startable)

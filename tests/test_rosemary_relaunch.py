@@ -105,6 +105,13 @@ def test_implicit_quadra_relaunch_replaces_real_process_and_preserves_environmen
         monkeypatch.setattr(platform_linux, '_active_rosemary_proxy_url', PROXY)
         monkeypatch.setattr(rosemary_launch_interceptor.subprocess, 'Popen', spawn)
         assert platform_linux.running_rosemary_proxy_status(PROXY) == 'missing'
+
+        # Quadra would take the restart for a crash
+        monkeypatch.setattr(platform_linux, 'process_has_ancestor', lambda _process, name: name == 'quadra')
+        assert not platform_linux.relaunch_rosemary_with_proxy_env(PROXY, threading.Event(), exe)
+        assert original.poll() is None
+        monkeypatch.setattr(platform_linux, 'process_has_ancestor', lambda _process, _name: False)
+
         assert platform_linux.relaunch_rosemary_with_proxy_env(
             PROXY, threading.Event(), exe, before_launch=prepare,
         )

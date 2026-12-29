@@ -19,6 +19,7 @@ __all__ = [
     'parent_pid',
     'proc_entries',
     'process_executable',
+    'process_has_ancestor',
     'process_pids_by_name',
     'runs_executable',
 ]
@@ -26,6 +27,10 @@ __all__ = [
 # Shorter than the 500 ms Roblox status poll, so every poll sees fresh processes
 _TABLE_TTL_SECONDS = 0.25
 _CMDLINE_HEAD_BYTES = 512
+
+_MAX_ANCESTORS = 8
+"""How far to follow the parents of a process."""
+
 _SYSTEM_PROC_ROOT = Path('/proc')
 
 # Linux adds this to the link once an update replaced or removed the file
@@ -144,6 +149,21 @@ def parent_pid(process: Path) -> int | None:
         return int(fields[1]) if len(fields) > 1 else None
     except OSError, IndexError, ValueError:
         return None
+
+
+def process_has_ancestor(process: Path, name: str) -> bool:
+    """Whether one of the processes that led to this one has the given name."""
+    for _ in range(_MAX_ANCESTORS):
+        parent = parent_pid(process)
+        if parent is None or parent <= 1:
+            return False
+        process = process.with_name(str(parent))
+        try:
+            if (process / 'comm').read_text(encoding='utf-8').strip() == name:
+                return True
+        except OSError, UnicodeError:
+            return False
+    return False
 
 
 def process_executable(process: Path) -> Path:

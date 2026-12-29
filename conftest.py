@@ -286,3 +286,13 @@ def _no_real_accounts(  # pyright: ignore[reportUnusedFunction]
     unchecked = accounts.LoginCheck(accounts.LoginStatus.UNCHECKED)
     empty = accounts.AccountPool(lambda: (), lambda _cookie: unchecked)
     monkeypatch.setattr(accounts, 'pool', empty)
+
+
+@pytest.fixture(autouse=True)  # ruff: ignore[pytest-fixture-autouse]
+def _forget_launch_wrappers() -> Iterator[None]:  # pyright: ignore[reportUnusedFunction]
+    """Undo what arming Env Proxy for Quadra or Nutmeg leaves behind until Fleasion closes."""
+    yield
+    launch_wrapper = sys.modules.get('fleasion.utils.linux.clients.launch_wrapper')
+    if launch_wrapper is not None:
+        launch_wrapper.proxy_file.withdraw()
+        launch_wrapper.pending.clear()

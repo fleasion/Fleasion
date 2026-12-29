@@ -64,8 +64,27 @@ clients. Rosemary continues to start through Nutmeg or any other normal
 launcher. While Env Proxy is active, Fleasion watches for **new** Rosemary
 Player processes, captures their exact argv (including one-time join URLs)
 and inherited environment, and replays them with Fleasion's proxy settings.
-It does not modify Nutmeg or require switching launchers. Studio, helper
+It does not require switching launchers. Studio, helper
 processes and Players already open when Fleasion starts are not interrupted.
+
+Quadra and Nutmeg can run a **launch wrapper** around Roblox, and Fleasion adds
+itself to it. The wrapper never changes and holds no proxy address. It reads a
+file in `$XDG_RUNTIME_DIR` that Fleasion keeps locked while Env Proxy is active,
+and starts Roblox as it is when that file is missing or no longer
+locked. A crash or a killed Fleasion therefore leaves nothing behind. The
+variables reach Roblox alone, through `ROSEMARY_ENVIRON`.
+
+Quadra reads its settings once and later saves all of them, so Fleasion waits
+until it is closed before it adds the wrapper, and shows a notice. The wrapper can
+be turned off in **Settings**, which also removes it.
+
+Without the wrapper, a Player from Nutmeg or a browser is replayed as above. One
+that Quadra started keeps running without the proxy, because Quadra takes a
+replay for a crash, and turns off mods it hasn't seen working yet when Roblox
+crashes early.
+
+Versions up to 2.5.1 added proxy variables to the settings of both launchers. Any
+that are still there are removed when Fleasion starts.
 
 Nutmeg monitors startup for five seconds. For positively identified Nutmeg
 launches, Fleasion suspends the original Player until that grace period

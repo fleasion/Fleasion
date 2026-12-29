@@ -121,6 +121,7 @@ from fleasion.widgets.style import ButtonOrderStyle
 lazy from fleasion.app.dialogs.macos_rosemary_notice import show_macos_rosemary_notice
 lazy from fleasion.app.dialogs.onboarding import prompt_first_time_setup
 lazy from fleasion.app.dialogs.player_elevation import show_player_warning
+lazy from fleasion.app.launch_wrappers import LaunchWrapperUpdates
 lazy from fleasion.app.macos_menu_bridge import MacOSMenuBridge
 lazy from fleasion.gui.macos_rosemary_updates import start_rosemary_update_check
 lazy from fleasion.modifications.macos_bootstrapper_bridge import MacBootstrapperBridge
@@ -784,6 +785,13 @@ def run_application() -> None:
 
     if sys.platform == 'win32':
         QTimer.singleShot(500, _check_roblox_permission_failures)
+
+    if sys.platform.startswith('linux'):
+        launch_wrappers = LaunchWrapperUpdates(app_config.settings, tray.notify_reopen_launcher)
+        launch_wrapper_timer = QTimer(app)
+        launch_wrapper_timer.timeout.connect(launch_wrappers.apply)
+        launch_wrapper_timer.start(1000)
+
     admin_prompt_shown = False
 
     def _request_admin_once() -> None:

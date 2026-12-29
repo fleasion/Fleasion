@@ -1,8 +1,9 @@
-"""Quadra's Rosemary configuration and Fleasion's reversible proxy integration."""
+"""Finding and starting Quadra without touching its settings, and undoing what 2.5.1 did."""
 
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import tomllib
 from pathlib import Path
@@ -11,7 +12,7 @@ from typing import cast
 import pytest
 
 from fleasion.utils.linux import desktop as platform_linux
-from fleasion.utils.linux.clients import quadra_proxy_override
+from fleasion.utils.linux.clients import launch_wrapper, quadra_proxy_override
 from fleasion.utils.linux.client_registry import (
     QUADRA_CLIENT,
     LinuxClientInstallation,
@@ -19,6 +20,7 @@ from fleasion.utils.linux.client_registry import (
     rosemary_guest_home,
 )
 from fleasion.utils.linux.client_keys import LinuxClientKey
+from tests.launcher_fakes import add_old_quadra_entries
 
 PROXY_A = 'http://127.0.0.1:58443'
 PROXY_B = 'http://127.0.0.1:58444'
@@ -97,8 +99,7 @@ def test_quadras_environment_variables_roundtrip(tmp_path: Path) -> None:
     state = tmp_path / 'fleasion/quadra-override.json'
     _write_settings(config)
     original = _settings(config)
-    assert quadra_proxy_override.arm(PROXY_A, config, state)
-    assert state.stat().st_mode & 0o777 == 0o600
+    add_old_quadra_entries(PROXY_A, config, state)
     current = _variables(config)
     assert len(current) == 12
     by_name = {str(entry['name']): entry for entry in current if entry['enabled'] is True}
@@ -121,7 +122,7 @@ def test_empty_array_quadras_default_settings_are_restored(tmp_path: Path) -> No
     config.parent.mkdir()
     config.write_text("runner = 'Quadra'\nenvironment_variables = []\n")
     original = _settings(config)
-    assert quadra_proxy_override.arm(PROXY_A, config, state)
+    add_old_quadra_entries(PROXY_A, config, state)
     assert len(_variables(config)) == 9
     assert quadra_proxy_override.clear(config, state)
     assert _settings(config) == original
@@ -134,17 +135,16 @@ def test_missing_environment_variables_are_restored(tmp_path: Path) -> None:
     config.parent.mkdir()
     config.write_text("runner = 'Quadra'\n")
     original = _settings(config)
-    assert quadra_proxy_override.arm(PROXY_A, config, state)
+    add_old_quadra_entries(PROXY_A, config, state)
     assert len(_variables(config)) == 9
     assert quadra_proxy_override.clear(config, state)
     assert _settings(config) == original
 
-def test_quadras_rearm_and_user_changes_survive(tmp_path: Path) -> None:
+def test_user_changes_to_old_entries_survive(tmp_path: Path) -> None:
     config = tmp_path / 'config.toml'
     state = tmp_path / 'state.json'
     _write_settings(config)
-    assert quadra_proxy_override.arm(PROXY_A, config, state)
-    assert quadra_proxy_override.arm(PROXY_B, config, state)
+    add_old_quadra_entries(PROXY_B, config, state)
     assert any(row['value'] == PROXY_B for row in _variables(config))
     source = config.read_text()
     # A replacement value manually adjusted by the user is no longer owned by Fleasion.
@@ -158,22 +158,31 @@ def test_quadras_rearm_and_user_changes_survive(tmp_path: Path) -> None:
     assert not state.exists()
 
 
-def test_quadras_invalid_state_and_symlinks_fail_closed(tmp_path: Path) -> None:
+def test_old_entries_stay_when_the_files_cannot_be_trusted(tmp_path: Path) -> None:
     config = tmp_path / 'config.toml'
     state = tmp_path / 'state.json'
-    config.write_text('this is invalid TOML = [')
-    assert not quadra_proxy_override.arm(PROXY_A, config, state)
-    assert not state.exists()
     _write_settings(config)
-    state.write_text(json.dumps({'invalid': True}))
-    assert not quadra_proxy_override.arm(PROXY_A, config, state)
+    add_old_quadra_entries(PROXY_A, config, state)
+    written, record = config.read_text(), state.read_text()
+
+    config.write_text('this is invalid TOML = [')
     assert not quadra_proxy_override.clear(config, state)
+    assert config.read_text() == 'this is invalid TOML = ['
+
+    config.write_text(written)
+    state.write_text(json.dumps({'invalid': True}))
+    assert not quadra_proxy_override.clear(config, state)
+
     state.unlink()
-    config_link = tmp_path / 'link.toml'
-    config_link.symlink_to(config)
-    assert not quadra_proxy_override.arm(PROXY_A, config_link, state)
     state.symlink_to(config)
-    assert not quadra_proxy_override.arm(PROXY_A, config, state)
+    assert not quadra_proxy_override.clear(config, state)
+
+    state.unlink()
+    link = tmp_path / 'link.toml'
+    link.symlink_to(config)
+    state.write_text(record.replace(str(config), str(link)))
+    assert not quadra_proxy_override.clear(link, state)
+    assert config.read_text() == written
 
 
 @pytest.mark.parametrize(('bundle_name', 'other_bundle_valid'), [
@@ -216,62 +225,88 @@ def test_quadra_auto_detection_and_handler(
     )
 
 
-def test_quadra_env_proxy_arms_quadra_without_writing_nutmeg(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize('has_old_entries', [False, True])
+def test_env_proxy_never_writes_quadras_settings(
+    has_old_entries: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     bundle, rosemary = _make_quadra_home(tmp_path)
     config = tmp_path / '.config/quadra/config.toml'
     state = tmp_path / 'fleasion/quadra-state.json'
     nutmeg_config = tmp_path / '.config/nutmeg/config.json'
-    nutmeg_state = tmp_path / 'fleasion/nutmeg-state.json'
     installation = LinuxClientInstallation(
         QUADRA_CLIENT, QUADRA_CLIENT.paths(home=tmp_path),
         rosemary, bundle, desktop_launcher=True,
     )
-    def installation_for_key(_key: str) -> LinuxClientInstallation:
-        return installation
-
-    monkeypatch.setattr(platform_linux, '_installation_for_client_key', installation_for_key)
+    monkeypatch.setattr(platform_linux, '_installation_for_client_key', {
+        LinuxClientKey.QUADRA: installation,
+    }.get)
     monkeypatch.setattr(platform_linux, 'get_selected_linux_client_installation', lambda: installation)
     monkeypatch.setattr(platform_linux, 'QUADRA_CONFIG_PATH', config)
     monkeypatch.setattr(platform_linux, 'QUADRA_PROXY_OVERRIDE_STATE', state)
     monkeypatch.setattr(platform_linux, 'NUTMEG_CONFIG_PATH', nutmeg_config)
-    monkeypatch.setattr(platform_linux, 'NUTMEG_PROXY_OVERRIDE_STATE', nutmeg_state)
+    monkeypatch.setattr(platform_linux, 'NUTMEG_PROXY_OVERRIDE_STATE', tmp_path / 'nutmeg.json')
     monkeypatch.setattr(platform_linux, '_active_linux_proxy_client_key', None)
     monkeypatch.setattr(platform_linux, '_active_rosemary_proxy_url', None)
-    original = _settings(config)
+    original, modified = _settings(config), config.stat().st_mtime_ns
+    if has_old_entries:
+        add_old_quadra_entries(PROXY_B, config, state)
+
     assert platform_linux.set_linux_client_env_proxy_override(PROXY_A, client_key=LinuxClientKey.QUADRA)
-    assert _variables(config)[-1]['name'] == 'ROSEMARY_ENVIRON'
     assert platform_linux._active_rosemary_proxy_url == PROXY_A  # pyright: ignore[reportPrivateUsage]
-    assert not nutmeg_config.exists()
+    assert _settings(config) == original
     assert platform_linux.clear_linux_client_env_proxy_override(client_key=LinuxClientKey.QUADRA)
+
     assert _settings(config) == original
+    assert has_old_entries or config.stat().st_mtime_ns == modified
     assert not state.exists()
+    assert not nutmeg_config.exists()
 
 
-def test_quadras_recovery_after_partial_settings_write(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    config = tmp_path / 'quadra/config.toml'
-    state = tmp_path / 'state.json'
-    config.parent.mkdir()
-    config.write_text("runner = 'Quadra'\nenvironment_variables = []\n")
+def test_entries_that_quadra_wrote_back_are_removed(tmp_path: Path) -> None:
+    config = tmp_path / 'config.toml'
+    _write_settings(config)
     original = _settings(config)
-    original_write = quadra_proxy_override._write  # pyright: ignore[reportPrivateUsage]
-
-    def reject_settings_write(path: Path, content: str, *, mode: int) -> None:
-        if path == config:
-            msg = 'simulated interrupted write'
-            raise OSError(msg)
-        original_write(path, content, mode=mode)
-
-    monkeypatch.setattr(quadra_proxy_override, '_write', reject_settings_write)
-    assert not quadra_proxy_override.arm(PROXY_A, config, state)
-    monkeypatch.setattr(quadra_proxy_override, '_write', original_write)
-    assert state.exists()
-    assert quadra_proxy_override.clear(config, state)
+    # Two sessions, whose records are both gone
+    for proxy in (PROXY_A, PROXY_B):
+        add_old_quadra_entries(proxy, config, tmp_path / 'state.json')
+    quadra_proxy_override.remove_unrecorded(config)
     assert _settings(config) == original
-    assert not state.exists()
+
+
+@pytest.mark.parametrize('change', [
+    (PROXY_A, 'http://my.proxy:8080'), ('enabled = true', 'enabled = false'), ('no_proxy"', 'other"'),
+])
+def test_entries_that_are_not_all_ours_stay(change: tuple[str, str], tmp_path: Path) -> None:
+    config = tmp_path / 'config.toml'
+    config.write_text('environment_variables = []\n')
+    add_old_quadra_entries(PROXY_A, config, tmp_path / 'state.json')
+    config.write_text(config.read_text().replace(*change, 1))
+    before = config.read_text()
+    quadra_proxy_override.remove_unrecorded(config)
+    assert config.read_text() == before
+
+
+@pytest.mark.parametrize('has_wrapper', [False, True])
+def test_a_missing_launch_wrapper_is_reported(
+    has_wrapper: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bundle, rosemary = _make_quadra_home(tmp_path)
+    config = tmp_path / '.config/quadra/config.toml'
+    assert not has_wrapper or launch_wrapper.install(LinuxClientKey.QUADRA, config)
+    installation = LinuxClientInstallation(
+        QUADRA_CLIENT, QUADRA_CLIENT.paths(home=tmp_path), rosemary, bundle, desktop_launcher=True,
+    )
+    monkeypatch.setattr(platform_linux, 'get_selected_linux_client_installation', lambda: installation)
+    monkeypatch.setattr(platform_linux, 'QUADRA_CONFIG_PATH', config)
+    monkeypatch.setattr(platform_linux, '_active_linux_proxy_client_key', None)
+    monkeypatch.setattr(platform_linux, '_active_rosemary_proxy_url', None)
+    file = Path(os.environ['XDG_RUNTIME_DIR'], 'fleasion-quadra')
+
+    assert platform_linux.set_linux_client_env_proxy_override(PROXY_A)
+    assert f'https_proxy={PROXY_A}' in file.read_text().splitlines()
+    assert launch_wrapper.pending == (set() if has_wrapper else {LinuxClientKey.QUADRA})
+    assert platform_linux.clear_linux_client_env_proxy_override()
+    assert not file.exists()
 
 
 def test_quadra_launch_uses_launcher_not_raw_rosemary(
@@ -303,8 +338,12 @@ def test_quadra_launch_uses_launcher_not_raw_rosemary(
     ]
     env = launches[0][1]
     assert env is not None
-    assert env['HTTPS_PROXY'] == PROXY_A
-    assert 'clientsettings.roblox.com' not in env['NO_PROXY']
+
+    # Quadra downloads Roblox itself, so only the Player may go through the proxy
+    assert list(env) == ['ROSEMARY_ENVIRON']
+    guest = env['ROSEMARY_ENVIRON'].splitlines()
+    assert f'https_proxy={PROXY_A}' in guest
+    assert 'no_proxy=localhost,127.0.0.1,::1' in guest
 
 
 def test_quadra_rosemary_default_prefix_is_rosemarys_own(tmp_path: Path) -> None:

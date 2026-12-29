@@ -275,6 +275,10 @@ class Settings(Section):
     rosemary_app_path: str = ''
     rosemary_binary_path: str = ''
     rosemary_prefix_path: str = ''
+
+    launch_wrapper: bool = True
+    """Whether Fleasion adds its launch wrapper to Quadra and Nutmeg."""
+
     macos_auth_source: MacOSAuthSource = ''
     # Left out of the file until it's turned on, so dormant builds add no key
     macos_rosemary_enabled: Annotated[bool, AfterValidator(_gated_rosemary)] = Field(

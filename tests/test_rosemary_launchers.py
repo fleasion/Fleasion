@@ -10,8 +10,9 @@ import pytest
 
 from fleasion.utils.linux import client_registry as registry, desktop as platform_linux
 from fleasion.utils.linux.client_keys import LinuxClientKey
-from fleasion.utils.linux.clients import nutmeg, quadra, quadra_proxy_override
+from fleasion.utils.linux.clients import nutmeg, quadra
 from fleasion.utils.linux.clients.rosemary import RosemaryPrefix, process_prefix
+from tests.launcher_fakes import add_old_quadra_entries
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -317,7 +318,7 @@ def test_prefix_setting_only_bypasses_a_launcher_with_another_prefix(
 #
 
 
-def test_quadra_flatpak_uses_and_restores_its_own_settings(
+def test_quadra_flatpak_is_found_and_cleaned_of_old_entries(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     sandbox = tmp_path / '.var/app' / quadra.QUADRA_APP_ID
@@ -339,8 +340,8 @@ def test_quadra_flatpak_uses_and_restores_its_own_settings(
     monkeypatch.setattr(platform_linux, 'QUADRA_CONFIG_PATH', tmp_path / '.config/quadra/config.toml')
     monkeypatch.setattr(platform_linux, 'NUTMEG_PROXY_OVERRIDE_STATE', tmp_path / 'nutmeg.json')
     monkeypatch.setattr(platform_linux, '_active_linux_proxy_client_key', None)
-    assert quadra_proxy_override.arm('http://127.0.0.1:9999', settings, state)
+    add_old_quadra_entries('http://127.0.0.1:9999', settings, state)
     assert 'HTTPS_PROXY' in settings.read_text()
     assert platform_linux.clear_linux_client_env_proxy_override(client_key=LinuxClientKey.QUADRA)
-    assert settings.read_text() == original
+    assert settings.read_text().strip() == original.strip()
     assert not state.exists()

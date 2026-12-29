@@ -17,6 +17,7 @@ from fleasion.utils.linux.client_keys import LinuxClientKey, LinuxClientRuntime
 from fleasion.utils.linux.client_registry import LinuxClientInstallation, detect_installed_clients
 from fleasion.utils.linux.clients import quadra_proxy_override, sober_bootstrap_keys
 from fleasion.utils.linux.clients.nutmeg import NUTMEG_APP_ID, NUTMEG_DESKTOP_ID
+from tests.launcher_fakes import add_old_quadra_entries
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -207,7 +208,7 @@ def test_deleted_quadra_settings_do_not_block_other_clients(machine: _Machine) -
     config = platform_linux.QUADRA_CONFIG_PATH
     config.parent.mkdir(parents=True)
     config.write_text('runner = "Quadra"\n')
-    assert quadra_proxy_override.arm(PROXY, config, platform_linux.QUADRA_PROXY_OVERRIDE_STATE)
+    add_old_quadra_entries(PROXY, config, platform_linux.QUADRA_PROXY_OVERRIDE_STATE)
 
     config.unlink()
     assert platform_linux.recover_stale_linux_client_env_proxy_override()
@@ -219,7 +220,7 @@ def test_quadra_cleanup_follows_entries_that_moved(tmp_path: Path) -> None:
     config, state = tmp_path / 'config.toml', tmp_path / 'state.json'
     first, second = _quadra_entry('FIRST', '1'), _quadra_entry('SECOND', '2')
     config.write_text(first + second)
-    assert quadra_proxy_override.arm(PROXY, config, state)
+    add_old_quadra_entries(PROXY, config, state)
 
     # The user deletes a variable of their own in Quadra meanwhile
     config.write_text(config.read_text().replace(first.strip(), '', 1))
@@ -233,7 +234,7 @@ def test_quadra_cleanup_keeps_the_users_identical_entries(tmp_path: Path) -> Non
     extra = _quadra_entry('EXTRA', '1')
     own = _quadra_entry('NO_PROXY', 'localhost,127.0.0.1,::1')
     config.write_text(extra + own)
-    assert quadra_proxy_override.arm(PROXY, config, state)
+    add_old_quadra_entries(PROXY, config, state)
     config.write_text(config.read_text().replace(extra.strip(), '', 1))
     assert quadra_proxy_override.clear(config, state)
     assert _quadra_values(config) == [('NO_PROXY', 'localhost,127.0.0.1,::1')]
@@ -242,7 +243,7 @@ def test_quadra_cleanup_keeps_the_users_identical_entries(tmp_path: Path) -> Non
 def test_quadra_cleanup_accepts_a_record_without_counts(tmp_path: Path) -> None:
     config, state = tmp_path / 'config.toml', tmp_path / 'state.json'
     config.write_text(_quadra_entry('NO_PROXY', 'localhost,127.0.0.1,::1'))
-    assert quadra_proxy_override.arm(PROXY, config, state)
+    add_old_quadra_entries(PROXY, config, state)
     record = json.loads(state.read_text())
     del record['prior_matches']
     state.write_text(json.dumps(record))
@@ -279,7 +280,7 @@ def test_nutmeg_without_a_host_rosemary_joins_through_its_launcher(
         platform_linux, 'get_selected_linux_client_installation', lambda: installation
     )
     assert LinuxClientSession(installation).arm_env_proxy_override(PROXY, splice=True)
-    assert json.loads(config.read_text())['extra_env']['HTTPS_PROXY'] == PROXY
+    assert config.read_text() == '{}'
 
     assert platform_linux.launch_as_standard_user('roblox-player:synthetic')
     assert machine.launched[-1][0] == [

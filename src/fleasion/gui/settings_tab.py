@@ -54,6 +54,7 @@ from fleasion.widgets.spacing import GAP, PANEL_PADDING, panel_page_margins
 from fleasion.widgets.tab_footer import TabFooter
 from fleasion.widgets.text import style_text
 lazy from fleasion.utils.linux import client_registry as linux_clients, desktop as platform_linux
+lazy from fleasion.utils.linux.clients import launch_wrapper
 lazy from fleasion.utils.roblox import accounts
 
 from .collapsible_section import CollapsibleSection
@@ -402,8 +403,25 @@ class SettingsTab(QWidget):
             self._rosemary_path_rows.append(widget)
             section.add_widget(widget)
 
+        self._launch_wrapper_chk = QCheckBox(tr('settings.linux_client.launch_wrapper'))
+        self._launch_wrapper_chk.setToolTip(tr('settings.linux_client.launch_wrapper_tooltip'))
+        self._show_launch_wrapper()
+        self._settings.follow(
+            self._launch_wrapper_chk, 'launch_wrapper', slot=self._show_launch_wrapper
+        )
+        self._launch_wrapper_chk.toggled.connect(self._on_launch_wrapper_toggled)
+        section.add_widget(self._launch_wrapper_chk)
+
         self._update_rosemary_path_visibility()
         return section
+
+    def _show_launch_wrapper(self) -> None:
+        with QSignalBlocker(self._launch_wrapper_chk):
+            self._launch_wrapper_chk.setChecked(self._settings.launch_wrapper)
+
+    def _on_launch_wrapper_toggled(self, checked: bool) -> None:
+        self._settings.launch_wrapper = checked
+        launch_wrapper.pending.update(launch_wrapper.WRAPPED_LAUNCHERS)
 
     def _show_rosemary_path(self, setting_name: str, edit: QLineEdit) -> None:
         with QSignalBlocker(edit):
@@ -431,6 +449,8 @@ class SettingsTab(QWidget):
         show = self._linux_client_combo.currentData() in choices
         for row in self._rosemary_path_rows:
             row.setVisible(show)
+        wrapped = {'auto', *launch_wrapper.WRAPPED_LAUNCHERS}
+        self._launch_wrapper_chk.setVisible(self._linux_client_combo.currentData() in wrapped)
 
     def _build_macos_auth_section(self) -> CollapsibleSection:
         section = CollapsibleSection(tr('settings.roblox_login.section'), expanded=True)

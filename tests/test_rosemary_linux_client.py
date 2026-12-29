@@ -18,6 +18,7 @@ from fleasion.utils.linux.client_registry import (
     select_linux_client,
 )
 from fleasion.utils.linux.client_keys import LinuxClientKey
+from tests.launcher_fakes import add_old_nutmeg_variables
 
 if TYPE_CHECKING:
     import pytest
@@ -180,14 +181,11 @@ def test_native_proxy_environment_and_launch_are_scoped(monkeypatch: pytest.Monk
     assert launches[0][1] is not None
     assert launches[0][1]['HTTPS_PROXY'] == 'http://127.0.0.1:9999'
     assert 'HTTPS_PROXY' in launches[0][1]['ROSEMARY_ENVIRON'].splitlines()
-    import json
-    applied = json.loads(config_path.read_text(encoding='utf-8'))
-    assert applied['extra_env']['HTTPS_PROXY'] == 'http://127.0.0.1:9999'
-    assert 'HTTPS_PROXY' in applied['extra_env']['ROSEMARY_ENVIRON'].splitlines()
+    assert config_path.read_text(encoding='utf-8') == '{"extra_env":{}}'
     assert platform_linux.launch_as_standard_user(str(bundle / 'Contents/MacOS/RobloxPlayer'))
     assert launches[1][0] == [str(binary), 'run', str(bundle)]
     assert platform_linux.clear_linux_client_env_proxy_override(client_key=LinuxClientKey.NUTMEG)
-    assert json.loads(config_path.read_text(encoding='utf-8'))['extra_env'] == {}
+    assert config_path.read_text(encoding='utf-8') == '{"extra_env":{}}'
     assert not (tmp_path / 'proxy-state.json').exists()
     assert platform_linux.launch_as_standard_user(NUTMEG_CLIENT.app_id)
     assert launches[2][1] == {
@@ -208,9 +206,7 @@ def test_rosemary_stale_nutmeg_proxy_override_is_restored_on_recovery(
     monkeypatch.setattr(platform_linux, 'NUTMEG_CONFIG_PATH', config_path)
     monkeypatch.setattr(platform_linux, 'NUTMEG_PROXY_OVERRIDE_STATE', state_path)
     monkeypatch.setattr(platform_linux, '_active_linux_proxy_client_key', None)
-    from fleasion.utils.linux.clients import nutmeg_proxy_override
-
-    assert nutmeg_proxy_override.arm('http://127.0.0.1:58443', config_path, state_path)
+    add_old_nutmeg_variables('http://127.0.0.1:58443', config_path, state_path)
     assert json.loads(config_path.read_text(encoding='utf-8'))['extra_env']['HTTPS_PROXY']
     assert platform_linux.recover_stale_linux_client_env_proxy_override()
     assert json.loads(config_path.read_text(encoding='utf-8')) == original
@@ -233,11 +229,14 @@ def test_nutmeg_desktop_launch_routes_uri_and_bypasses_bootstrap(
         '/usr/bin/gtk-launch', 'io.github.frolleks.Nutmeg', 'roblox-player:synthetic',
     ]
     monkeypatch.setattr(platform_linux, '_active_rosemary_proxy_url', 'http://127.0.0.1:9999')
-    passthrough = platform_linux._rosemary_proxy_environment(nutmeg_launcher=True)
-    direct = platform_linux._rosemary_proxy_environment()
-    assert 'clientsettingscdn.roblox.com' in passthrough['NO_PROXY']
-    assert 'setup.rbxcdn.com' in passthrough['NO_PROXY']
-    assert 'setup.rbxcdn.com' not in direct['NO_PROXY']
+    launched: list[dict[str, str]] = []
+    monkeypatch.setattr(platform_linux, 'get_selected_linux_client_installation', lambda: installation)
+    monkeypatch.setattr(platform_linux, '_standard_user_popen', lambda _command, extra_env: launched.append(extra_env))
+    assert platform_linux.launch_as_standard_user('roblox-player:synthetic')
+
+    # Nutmeg updates Roblox first, which must not go through the proxy
+    assert [list(environment) for environment in launched] == [['ROSEMARY_ENVIRON']]
+    assert 'https_proxy=http://127.0.0.1:9999' in launched[0]['ROSEMARY_ENVIRON'].splitlines()
 
 
 def test_rosemary_custom_prefix_uses_direct_launcher_and_sets_guest_prefix(

@@ -1030,6 +1030,10 @@ class SystemTray:
         """Say that Roblox may no longer be going through the proxy."""
         self._show_notification(tr('tray.macos_helper_lost'))
 
+    def notify_reopen_launcher(self, name: str) -> None:
+        """Say that a launcher has to close before it can be set up for Fleasion."""
+        self._show_notification(tr('tray.reopen_launcher', client=name))
+
     def _show_notification(self, message: str) -> None:
         title = APP_METADATA.name
         if sys.platform == 'darwin' and self._macos_menu_bridge is not None:

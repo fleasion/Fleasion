@@ -79,11 +79,16 @@ from fleasion.utils.paths import (
     get_icon_path,
 )
 
-from .clients import nutmeg_proxy_override, quadra_proxy_override, sober_bootstrap_keys
+from .clients import (
+    launch_wrapper,
+    nutmeg_proxy_override,
+    quadra_proxy_override,
+    sober_bootstrap_keys,
+)
 from .clients.nutmeg import NUTMEG_APP_ID
 from .clients.quadra import QUADRA_APP_ID
 from .flatpak_cli import is_flatpak_command
-from .proc_table import process_pids_by_name
+from .proc_table import process_has_ancestor, process_pids_by_name
 
 
 class DetachedPopenKwargs(TypedDict):
@@ -1457,6 +1462,9 @@ def _launch_target_for_log(target: str) -> str:
 
 def _launch_rosemary_command(installation: LinuxClientInstallation, command: list[str]) -> None:
     """Preserve launcher-owned startup while forwarding only guest proxy settings."""
+    if Path(command[0]).name == 'gtk-launch':
+        _standard_user_popen(command, extra_env=_guest_proxy_environment())
+        return
     if installation.stud_managed:
         environment = _rosemary_proxy_environment(stud_launcher=True, installation=installation)
         if (
@@ -1473,15 +1481,7 @@ def _launch_rosemary_command(installation: LinuxClientInstallation, command: lis
             ]
         _standard_user_popen(command, extra_env=environment)
         return
-    _standard_user_popen(
-        command,
-        extra_env=_rosemary_proxy_environment(
-            nutmeg_launcher=(
-                Path(command[0]).name == 'gtk-launch' and not installation.quadra_launcher
-            ),
-            installation=installation if Path(command[0]).name != 'gtk-launch' else None,
-        ),
-    )
+    _standard_user_popen(command, extra_env=_rosemary_proxy_environment(installation=installation))
 
 
 def relaunch_rosemary_with_proxy_env(  # ruff: ignore[too-many-return-statements]
@@ -1517,6 +1517,13 @@ def relaunch_rosemary_with_proxy_env(  # ruff: ignore[too-many-return-statements
         return False
     if snapshot.env.get('FLEASION_ROSEMARY_ENV_REPLAY') == '1':
         log_buffer.log('Launcher', 'Rosemary replay refused: Player already replayed')
+        return False
+    if process_has_ancestor(PROC_ROOT / str(session.pid), 'quadra'):
+        # Quadra would take it for a crash, lose track of Roblox and turn off new mods
+        log_buffer.log(
+            'Launcher',
+            "Quadra started Roblox without Fleasion's launch wrapper; restart Quadra to use it",
+        )
         return False
     if not rosemary_launch_interceptor.replay_rosemary_launch(
         snapshot,
@@ -1701,9 +1708,24 @@ def launch_as_standard_user(target: str | Path) -> bool:
     return False
 
 
+def _guest_proxy_lines(url: str) -> str:
+    bypass = 'localhost,127.0.0.1,::1'
+    names = ('HTTPS_PROXY', 'HTTP_PROXY', 'ALL_PROXY', 'https_proxy', 'http_proxy', 'all_proxy')
+    lines = [f'{name}={url}' for name in names]
+    return '\n'.join((*lines, f'NO_PROXY={bypass}', f'no_proxy={bypass}'))
+
+
+def _guest_proxy_environment() -> dict[str, str]:
+    """Proxy settings for the Player alone, as its launcher downloads updates itself."""
+    url = _active_rosemary_proxy_url
+    if not url:
+        return {}
+    existing = os.environ.get('ROSEMARY_ENVIRON', '')
+    return {'ROSEMARY_ENVIRON': f'{existing}\n{_guest_proxy_lines(url)}'.lstrip('\n')}
+
+
 def _rosemary_proxy_environment(
     *,
-    nutmeg_launcher: bool = False,
     stud_launcher: bool = False,
     proxy_only: bool = False,
     installation: LinuxClientInstallation | None = None,
@@ -1713,29 +1735,9 @@ def _rosemary_proxy_environment(
         if selected is None or not selected.stud_managed or selected.app_bundle is None:
             msg = 'Stud installation has no verified Player build'
             raise ValueError(msg)
-        url = _active_rosemary_proxy_url
-        if not url:
-            return {}
-        bypass = 'localhost,127.0.0.1,::1'
-        existing = os.environ.get('ROSEMARY_ENVIRON', '')
-        guest_lines = (
-            *(
-                f'{name}={url}'
-                for name in (
-                    'HTTPS_PROXY',
-                    'HTTP_PROXY',
-                    'ALL_PROXY',
-                    'https_proxy',
-                    'http_proxy',
-                    'all_proxy',
-                )
-            ),
-            f'NO_PROXY={bypass}',
-            f'no_proxy={bypass}',
-        )
-        return {'ROSEMARY_ENVIRON': '\n'.join((existing, *guest_lines)).lstrip('\n')}
+        return _guest_proxy_environment()
     launch_environment: dict[str, str] = {}
-    if installation is not None and not nutmeg_launcher:
+    if installation is not None:
         configuration = rosemary_prefix_configuration(installation)
         if configuration is None and installation.prefix_override is not None:
             msg = 'Rosemary prefix override must be an absolute path'
@@ -1749,19 +1751,7 @@ def _rosemary_proxy_environment(
     proxy_url = _active_rosemary_proxy_url
     if not proxy_url:
         return launch_environment
-    no_proxy = ['localhost', '127.0.0.1', '::1']
-    if nutmeg_launcher:
-        # Nutmeg updates Roblox before launching; its bootstrap must bypass MITM.
-        no_proxy.extend(
-            (
-                'clientsettingscdn.roblox.com',
-                'clientsettings.roblox.com',
-                'setup.rbxcdn.com',
-                'setup-aws.rbxcdn.com',
-                'setup-ak.rbxcdn.com',
-            )
-        )
-    bypass = ','.join(no_proxy)
+    bypass = 'localhost,127.0.0.1,::1'
     return {
         **launch_environment,
         'HTTP_PROXY': proxy_url,
@@ -1884,13 +1874,17 @@ def _set_active_linux_proxy_client_key(value: str | None) -> None:
     globals()['_active_linux_proxy_client_key'] = value
 
 
+def _flatpak_settings(native: Path, app_id: str) -> Path:
+    return USER_HOME / '.var/app' / app_id / 'config' / native.parent.name / native.name
+
+
 def _overridden_settings(state_path: Path, native: Path, app_id: str) -> Path:
     """Return the settings file an override was written to, native or in the launcher's Flatpak.
 
     The recovery record names the file, but only the two real locations are
     accepted, so a damaged record can't point the cleanup somewhere else.
     """
-    sandboxed = USER_HOME / '.var/app' / app_id / 'config' / native.parent.name / native.name
+    sandboxed = _flatpak_settings(native, app_id)
     try:
         record = as_json_object(json.loads(state_path.read_text(encoding='utf-8'))) or {}
     except OSError, UnicodeError, ValueError:
@@ -1899,15 +1893,37 @@ def _overridden_settings(state_path: Path, native: Path, app_id: str) -> Path:
     return sandboxed if recorded == str(sandboxed) else native
 
 
+def launcher_settings_path(installation: LinuxClientInstallation) -> Path:
+    """Return the settings file of Quadra or Nutmeg, native or Flatpak."""
+    native = QUADRA_CONFIG_PATH if installation.quadra_launcher else NUTMEG_CONFIG_PATH
+    return installation.flatpak_config or native
+
+
+def wrapped_launcher_installations() -> tuple[LinuxClientInstallation, ...]:
+    """Return the installed launchers that can hold Fleasion's launch wrapper."""
+    return tuple(
+        installation
+        for installation in linux_client_installations()
+        if installation.key in launch_wrapper.WRAPPED_LAUNCHERS
+    )
+
+
 def _clear_rosemary_launcher_overrides() -> bool:
-    """Remove Fleasion's proxy variables from every launcher's settings."""
-    return nutmeg_proxy_override.clear(
+    """Remove the proxy variables that older versions left in the launchers' settings."""
+    # A record also holds the user's own values that were replaced
+    cleared = nutmeg_proxy_override.clear(
         _overridden_settings(NUTMEG_PROXY_OVERRIDE_STATE, NUTMEG_CONFIG_PATH, NUTMEG_APP_ID),
         NUTMEG_PROXY_OVERRIDE_STATE,
     ) and quadra_proxy_override.clear(
         _overridden_settings(QUADRA_PROXY_OVERRIDE_STATE, QUADRA_CONFIG_PATH, QUADRA_APP_ID),
         QUADRA_PROXY_OVERRIDE_STATE,
     )
+
+    for settings in (NUTMEG_CONFIG_PATH, _flatpak_settings(NUTMEG_CONFIG_PATH, NUTMEG_APP_ID)):
+        nutmeg_proxy_override.remove_unrecorded(settings)
+    for settings in (QUADRA_CONFIG_PATH, _flatpak_settings(QUADRA_CONFIG_PATH, QUADRA_APP_ID)):
+        quadra_proxy_override.remove_unrecorded(settings)
+    return cleared
 
 
 def set_linux_client_env_proxy_override(  # ruff: ignore[too-many-return-statements]
@@ -1954,26 +1970,23 @@ def set_linux_client_env_proxy_override(  # ruff: ignore[too-many-return-stateme
                     'Stud Player through verified shutdown and launcher relaunch; '
                     'no browser URI handler is modified',
                 )
-            elif installation.quadra_launcher:
-                if not quadra_proxy_override.arm(
-                    proxy_url,
-                    installation.flatpak_config or QUADRA_CONFIG_PATH,
-                    QUADRA_PROXY_OVERRIDE_STATE,
-                ):
-                    return False
-                log_buffer.log(
-                    'Launcher',
-                    'Rosemary Env Proxy armed for Quadra launches; restart Quadra '
-                    'if it was already open so it reloads its environment settings',
+            elif installation.key in launch_wrapper.WRAPPED_LAUNCHERS:
+                launch_wrapper.proxy_file.publish(
+                    installation.key, installation.app_id, proxy_url, _guest_proxy_lines(proxy_url)
                 )
-            elif installation.key is LinuxClientKey.NUTMEG:
-                if not nutmeg_proxy_override.arm(
-                    proxy_url,
-                    installation.flatpak_config or NUTMEG_CONFIG_PATH,
-                    NUTMEG_PROXY_OVERRIDE_STATE,
+                if launch_wrapper.is_installed(
+                    installation.key, launcher_settings_path(installation)
                 ):
-                    return False
-                log_buffer.log('Launcher', 'Rosemary Env Proxy armed for Nutmeg launches')
+                    log_buffer.log(
+                        'Launcher', f'Env Proxy armed for {installation.display_name} launches'
+                    )
+                else:
+                    log_buffer.log(
+                        'Launcher',
+                        f'{installation.display_name} has no Fleasion launch wrapper yet, so '
+                        'Roblox started from it does not go through Fleasion',
+                    )
+                    launch_wrapper.pending.add(installation.key)
             else:
                 log_buffer.log('Launcher', 'Rosemary Env Proxy armed for new Player launches')
             globals()['_active_rosemary_proxy_url'] = proxy_url
@@ -2079,6 +2092,7 @@ def clear_linux_client_env_proxy_override(  # ruff: ignore[too-many-return-state
     if key is None:
         return True
     if key in ROSEMARY_CLIENT_KEYS:
+        launch_wrapper.proxy_file.withdraw()
         if not _clear_rosemary_launcher_overrides():
             return False
         globals()['_active_rosemary_proxy_url'] = None
