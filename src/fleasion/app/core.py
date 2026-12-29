@@ -99,6 +99,7 @@ from fleasion.modifications import ModificationManager
 from fleasion.proxy.master import ProxyMaster
 from fleasion.proxy.options import RuntimeOptions
 from fleasion.proxy.replacement_index import ReplacementIndex
+from fleasion.proxy.system import windows_tcp
 from fleasion.proxy.types import ProxyStartError
 from fleasion.utils import (
     LOG_FILE,
@@ -761,6 +762,8 @@ def run_application() -> None:
     log_buffer.log('App', f'Persistent log file: {LOG_FILE}')
 
     def _check_roblox_permission_failures() -> None:
+        if windows_tcp.take_prompt():
+            proxy_error_invoker.offer_tcp_repair()
         warning = take_warning()
         if warning is not None:
             path, restart_failed = warning

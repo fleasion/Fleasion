@@ -18,6 +18,7 @@ from fleasion.app.process_control import (
     run_trusted_text_command as _run_trusted_text_command,
 )
 from fleasion.app.restart_handoff import run_restart_handoff_parent, strip_restart_handoff_args
+from fleasion.proxy.system import host_os, windows_tcp
 from fleasion.utils import (
     CONFIG_DIR,
     log_buffer,
@@ -178,6 +179,29 @@ def relaunch_as_admin_windows(
             exe = sys.executable
             params = subprocess.list2cmdline([sys.argv[0], *existing_args])
 
+    return _launch_windows_admin(
+        exe,
+        params,
+        parent_hwnd,
+        frozen=frozen,
+        wait_for_completion=wait_for_completion,
+        wait_timeout_ms=wait_timeout_ms,
+        completion=completion,
+        restart_handoff_token=restart_handoff_token,
+    )
+
+
+def _launch_windows_admin(
+    exe: str,
+    params: str | None,
+    parent_hwnd: int | None,
+    *,
+    frozen: bool,
+    wait_for_completion: bool,
+    wait_timeout_ms: int,
+    completion: RelaunchCompletion | None,
+    restart_handoff_token: str | None,
+) -> bool:
     # Use ShellExecuteExW with SEE_MASK_NO_CONSOLE so the elevated process
     # (which may be uv.exe, a console app) never spawns a visible cmd window
 
@@ -205,7 +229,7 @@ def relaunch_as_admin_windows(
 
     sei = _SHELLEXECUTEINFOW()
     sei.cbSize = ctypes.sizeof(_SHELLEXECUTEINFOW)
-    sei.fMask = see_mask_no_console | see_mask_nocloseprocess
+    sei.fMask = see_mask_no_console | see_mask_nocloseprocess | 0x00000100  # SEE_MASK_NOASYNC
     sei.hwnd = parent_hwnd
     sei.lpVerb = 'runas'
     sei.lpFile = exe
@@ -328,6 +352,53 @@ def relaunch_as_admin_windows(
                 f'exit={exit_code.value if exit_code_read else "unknown"})',
             )
     return completed
+
+
+def _set_cubic(exe: str, args: list[str], parent_hwnd: int | None) -> bool:
+    if not is_admin():
+        return _launch_windows_admin(
+            exe,
+            subprocess.list2cmdline(args),
+            parent_hwnd,
+            frozen=False,
+            wait_for_completion=True,
+            wait_timeout_ms=15000,
+            completion=None,
+            restart_handoff_token=None,
+        )
+    result = subprocess.run(
+        [exe, *args],
+        cwd=windows_tcp.NETSH.parent,
+        capture_output=True,
+        creationflags=host_os.windows_subprocess.CREATE_NO_WINDOW,
+        timeout=15,
+        check=False,
+    )
+    ack = result.stdout.strip().lower() == b'ok.'
+    log_buffer.log('TCP', f'netsh exit={result.returncode}, Ok={ack}')
+    return result.returncode == 0
+
+
+def repair_windows_tcp(parent_hwnd: int | None) -> bool:
+    """Apply only the approved Internet template change and read it back."""
+    if sys.platform != 'win32' or windows_tcp.internet_provider() != 'BBR2':
+        return False
+    args = [
+        'interface',
+        'tcp',
+        'set',
+        'supplemental',
+        'template=internet',
+        'congestionprovider=cubic',
+    ]
+    exe = str(windows_tcp.NETSH)
+    try:
+        ok = _set_cubic(exe, args, parent_hwnd)
+    except OSError, subprocess.SubprocessError:
+        return False
+    verified = ok and windows_tcp.internet_provider() == 'CUBIC'
+    log_buffer.log('TCP', f'Windows Internet template change to CUBIC verified={verified}')
+    return verified
 
 
 def relaunch_as_admin(

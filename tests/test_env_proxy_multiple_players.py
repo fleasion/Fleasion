@@ -540,8 +540,8 @@ def test_replacement_reports_early_exit_and_window_state(monkeypatch: pytest.Mon
     monkeypatch.setattr(desktop, 'wait_for_roblox_window', visible)
     observe = desktop._observe_player_start  # pyright: ignore[reportPrivateUsage]
     codes = iter([None, -1])
-    observe(cast('subprocess.Popen[bytes]', SimpleNamespace(pid=41, poll=lambda: next(codes))), None, URL)
-    observe(cast('subprocess.Popen[bytes]', SimpleNamespace(pid=42, poll=lambda: None)), None, URL)
+    observe(cast('subprocess.Popen[bytes]', SimpleNamespace(pid=41, poll=lambda: next(codes))), None)
+    observe(cast('subprocess.Popen[bytes]', SimpleNamespace(pid=42, poll=lambda: None)), None)
     assert 'PID 41 exited with code 0xFFFFFFFF after 1.65s' in messages[0]
     assert 'visible window observed=False' in messages[0]
     assert 'PID 42 still running after 5.10s' in messages[1]
@@ -575,21 +575,20 @@ def test_elevation_required_after_unknown_token(
     assert desktop.player_elevation.take_warning() == (windows.exe, True)
 
 
-def test_hidden_player_diagnostics_only_for_stall_or_fast_fail(
+def test_hidden_player_checks_only_for_stall_or_fast_fail(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     checks: list[int] = []
     times = iter([0.0, 5.1, 10.0, 13.5, 20.0, 20.5])
 
-    def check(url: str, pid: int, _cancel: threading.Event | None) -> None:
-        assert url == URL
-        checks.append(pid)
+    def check(_cancel: threading.Event | None) -> None:
+        checks.append(1)
 
     monkeypatch.setattr(desktop, 'time', SimpleNamespace(monotonic=lambda: next(times)))
-    monkeypatch.setattr(desktop, 'diagnose_env_launch', check)
+    monkeypatch.setattr(desktop, 'check_hidden_player', check)
     observe = desktop._observe_player_start  # pyright: ignore[reportPrivateUsage]
     codes = iter([None, 0xC0000409, 0])
     for pid in (41, 42, 43):
         child = cast('subprocess.Popen[bytes]', SimpleNamespace(pid=pid, poll=lambda: next(codes)))
-        observe(child, None, URL)
-    assert checks == [41, 42]
+        observe(child, None)
+    assert len(checks) == 2

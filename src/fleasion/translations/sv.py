@@ -4,6 +4,11 @@ import string
 
 SWEDISH: dict[str, str] = {
     'app.adding_fleasion_entries_would_make_it_value': 'Att lägga till Fleasion-poster skulle göra det till {value0:.1f} MiB, vilket överskrider Fleasions {value1:.0f} KiB-säkerhetsgräns. Inga kartor lades till. Ta bort föråldrade hosts-filrader eller byt namn på filen och starta sedan om Fleasion.\n\nHosts filsökväg:\n{value2}',
+    'app.tcp.issue': 'Vi hittade ett ovanligt fel i Windows som kan hindra Roblox från att starta.',
+    'app.tcp.change': 'Fleasion kan återställa en internetinställning för alla appar på datorn. Windows kan be om lov. Du måste starta om datorn.',
+    'app.tcp.fix': 'Åtgärda',
+    'app.tcp.done': 'Inställningen har återställts. Starta om datorn och prova Roblox igen.',
+    'app.tcp.failed': 'Vi kunde inte se om det fungerade. Be om hjälp.',
     'app.player_admin.close': 'Stäng Roblox först och försök igen.',
     'app.player_admin.failed': 'Windows kräver administratörsrättigheter för Roblox. Fleasion kunde inte starta Roblox.',
     'app.player_admin.open': 'Öppna egenskaper',

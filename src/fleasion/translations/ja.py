@@ -4,6 +4,11 @@ import string
 
 JAPANESE: dict[str, str] = {
     'app.adding_fleasion_entries_would_make_it_value': 'Fleasionのエントリを追加すると{value0:.1f} MiBになり、Fleasionの安全上限{value1:.0f} KiBを超えます。マッピングは追加されませんでした。不要なhostsファイルの行を削除するかファイル名を変更してから、Fleasionを再起動してください。\n\nHostsファイルのパス:\n{value2}',
+    'app.tcp.issue': 'Roblox が開かなくなることがある、まれな Windows の問題が見つかりました。',
+    'app.tcp.change': 'Fleasion は、この PC のすべてのアプリに共通するインターネット設定を 1 つ元に戻せます。Windows が許可を求める場合があります。PC の再起動が必要です。',
+    'app.tcp.fix': '修正する',
+    'app.tcp.done': '設定を元に戻しました。PC を再起動してから Roblox をもう一度開いてください。',
+    'app.tcp.failed': '修正できたか確認できませんでした。サポートにご相談ください。',
     'app.player_admin.close': '先に Roblox を閉じてから、もう一度試してください。',
     'app.player_admin.failed': 'Roblox の起動には管理者権限が必要です。Fleasion から起動できませんでした。',
     'app.player_admin.open': 'プロパティを開く',

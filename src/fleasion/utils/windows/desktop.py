@@ -39,7 +39,7 @@ from fleasion.utils.paths import (
 )
 from fleasion.utils.roblox.install_dirs import load_saved_roblox_dirs
 lazy from fleasion.proxy.addons.texture_stripper import reset_live_routes
-lazy from fleasion.proxy.startup.self_tests import diagnose_env_launch
+lazy from fleasion.proxy.system.windows_tcp import check_hidden_player
 
 from . import player_elevation
 from .env_proxy_players import EnvProxyPlayers, PlayerProcesses, monitor_player_pid
@@ -1579,7 +1579,7 @@ def _wait_for_player_family_exit(
 
 
 def _observe_player_start(
-    child: subprocess.Popen[bytes], cancel_event: threading.Event | None, proxy_url: str
+    child: subprocess.Popen[bytes], cancel_event: threading.Event | None
 ) -> None:
     """Report the replacement process outcome independently of proxy readiness."""
     started = time.monotonic()
@@ -1597,7 +1597,7 @@ def _observe_player_start(
                 f'visible window observed={visible}',
             )
             if not visible and (code is None or code & 0xFFFFFFFF == 0xC0000409):
-                diagnose_env_launch(proxy_url, child.pid, cancel_event)
+                check_hidden_player(cancel_event)
             return
         if not visible:
             visible = wait_for_roblox_window(0.2, pid=child.pid, cancel_event=cancel_event)
@@ -1831,7 +1831,7 @@ def _relaunch_roblox_exe_with_proxy_env(
             try:
                 threading.Thread(
                     target=_observe_player_start,
-                    args=(child, cancel_event, proxy_url),
+                    args=(child, cancel_event),
                     name='fleasion-player-start',
                     daemon=True,
                 ).start()

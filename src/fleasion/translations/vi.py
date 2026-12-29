@@ -4,6 +4,11 @@ import string
 
 VIETNAMESE: dict[str, str] = {
     'app.adding_fleasion_entries_would_make_it_value': 'Việc thêm mục của Fleasion sẽ khiến tệp hosts tăng lên {value0:.1f} MiB, vượt giới hạn an toàn {value1:.0f} KiB. Chưa thêm mục nào. Hãy xóa bớt dòng cũ hoặc đổi tên tệp hosts, sau đó khởi động lại Fleasion.\n\nĐường dẫn tệp hosts:\n{value2}',
+    'app.tcp.issue': 'Chúng tôi tìm thấy một lỗi hiếm gặp trên Windows có thể khiến Roblox không mở được.',
+    'app.tcp.change': 'Fleasion có thể đặt lại một cài đặt internet cho mọi ứng dụng trên máy này. Windows có thể hỏi ý bạn. Bạn cần khởi động lại máy.',
+    'app.tcp.fix': 'Sửa lỗi',
+    'app.tcp.done': 'Đã đặt lại cài đặt. Hãy khởi động lại máy và mở lại Roblox.',
+    'app.tcp.failed': 'Chưa thể xác nhận đã sửa được lỗi. Hãy nhờ trợ giúp.',
     'app.player_admin.close': 'Hãy đóng Roblox trước rồi thử lại.',
     'app.player_admin.failed': 'Windows yêu cầu quyền quản trị để mở Roblox. Fleasion không thể mở trò chơi.',
     'app.player_admin.open': 'Mở thuộc tính',

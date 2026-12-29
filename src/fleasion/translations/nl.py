@@ -4,6 +4,11 @@ import string
 
 DUTCH: dict[str, str] = {
     'app.adding_fleasion_entries_would_make_it_value': 'Als de Fleasion-vermeldingen worden toegevoegd, wordt het bestand {value0:.1f} MiB groot. Dat overschrijdt de veiligheidslimiet van {value1:.0f} KiB van Fleasion. Er zijn geen hosttoewijzingen toegevoegd. Verwijder verouderde regels uit het hosts-bestand of hernoem het bestand en start Fleasion opnieuw.\n\nPad naar het hosts-bestand:\n{value2}',
+    'app.tcp.issue': 'We vonden een zeldzaam probleem in Windows waardoor Roblox soms niet opent.',
+    'app.tcp.change': 'Fleasion kan één internetinstelling voor alle apps op deze pc herstellen. Windows kan om toestemming vragen. Je moet de pc opnieuw opstarten.',
+    'app.tcp.fix': 'Herstellen',
+    'app.tcp.done': 'De instelling is hersteld. Start de pc opnieuw op en probeer Roblox opnieuw.',
+    'app.tcp.failed': 'We konden niet zien of het werkte. Vraag om hulp.',
     'app.player_admin.close': 'Sluit eerst Roblox en probeer het opnieuw.',
     'app.player_admin.failed': 'Windows vraagt om beheerdersrechten voor Roblox. Fleasion kon Roblox niet starten.',
     'app.player_admin.open': 'Eigenschappen openen',

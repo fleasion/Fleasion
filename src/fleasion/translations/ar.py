@@ -6,6 +6,11 @@ import string
 
 ARABIC: dict[str, str] = {
     'app.adding_fleasion_entries_would_make_it_value': 'ستؤدي إضافة إدخالات Fleasion إلى زيادة الحجم إلى {value0:.1f} MiB، وهو ما يتجاوز حد الأمان في Fleasion البالغ {value1:.0f} KiB. لم تُضف أي تعيينات. احذف الأسطر القديمة من ملف hosts أو أعد تسمية الملف، ثم أعد تشغيل Fleasion.\n\nمسار ملف hosts:\n{value2}',
+    'app.tcp.issue': 'وجدنا مشكلة نادرة في Windows قد تمنع فتح Roblox.',
+    'app.tcp.change': 'يمكن لـ Fleasion إعادة ضبط إعداد إنترنت واحد لكل التطبيقات على هذا الكمبيوتر. قد يطلب Windows إذنك. ستحتاج إلى إعادة تشغيل الكمبيوتر.',
+    'app.tcp.fix': 'إصلاح',
+    'app.tcp.done': 'تمت إعادة ضبط الإعداد. أعد تشغيل الكمبيوتر ثم افتح Roblox مجددًا.',
+    'app.tcp.failed': 'تعذر التأكد من نجاح الإصلاح. اطلب المساعدة.',
     'app.player_admin.close': 'أغلق Roblox أولاً ثم حاول مرة أخرى.',
     'app.player_admin.failed': 'يطلب Windows إذن المسؤول لفتح Roblox. تعذر على Fleasion فتح اللعبة.',
     'app.player_admin.open': 'فتح الخصائص',

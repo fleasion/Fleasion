@@ -4,6 +4,11 @@ import string
 
 GERMAN: dict[str, str] = {
     'app.adding_fleasion_entries_would_make_it_value': 'Durch das Hinzufügen von Fleasion-Einträgen würde die Datei {value0:.1f} MiB groß und damit Fleasions Sicherheitsgrenze von {value1:.0f} KiB überschreiten. Es wurden keine Zuordnungen hinzugefügt. Entfernen Sie veraltete Zeilen aus der Hosts-Datei oder benennen Sie die Datei um und starten Sie Fleasion anschließend neu.\n\nPfad zur Hosts-Datei:\n{value2}',
+    'app.tcp.issue': 'Wir haben ein seltenes Windows-Problem gefunden, das den Start von Roblox verhindern kann.',
+    'app.tcp.change': 'Fleasion kann eine Interneteinstellung für alle Apps auf diesem PC zurücksetzen. Windows fragt eventuell um Erlaubnis. Danach musst du den PC neu starten.',
+    'app.tcp.fix': 'Beheben',
+    'app.tcp.done': 'Die Einstellung wurde zurückgesetzt. Starte den PC neu und versuche es erneut.',
+    'app.tcp.failed': 'Wir konnten nicht prüfen, ob es geklappt hat. Bitte hol dir Hilfe.',
     'app.player_admin.close': 'Schließe zuerst Roblox und versuche es erneut.',
     'app.player_admin.failed': 'Windows braucht zum Starten von Roblox Adminrechte. Fleasion konnte Roblox nicht öffnen.',
     'app.player_admin.open': 'Eigenschaften öffnen',

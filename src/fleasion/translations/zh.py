@@ -4,6 +4,11 @@ import string
 
 CHINESE: dict[str, str] = {
     'app.adding_fleasion_entries_would_make_it_value': '添加 Fleasion 条目后文件大小将达到 {value0:.1f} MiB，超过 Fleasion 的 {value1:.0f} KiB 安全限制。未添加任何映射。请删除过时的 hosts 文件行或重命名该文件，然后重启 Fleasion。\n\nhosts 文件路径：\n{value2}',
+    'app.tcp.issue': '发现了一个罕见的 Windows 问题，可能会导致 Roblox 无法打开。',
+    'app.tcp.change': 'Fleasion 可以重置这台电脑上所有应用共用的一项网络设置。Windows 可能会请求你的许可。你需要重启电脑。',
+    'app.tcp.fix': '修复',
+    'app.tcp.done': '设置已重置。请重启电脑，然后再次打开 Roblox。',
+    'app.tcp.failed': '无法确认修复是否成功。请寻求帮助。',
     'app.player_admin.close': '请先关闭 Roblox，然后重试。',
     'app.player_admin.failed': 'Windows 要求以管理员身份运行 Roblox。Fleasion 无法启动它。',
     'app.player_admin.open': '打开属性',

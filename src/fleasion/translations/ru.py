@@ -4,6 +4,11 @@ import string
 
 RUSSIAN: dict[str, str] = {
     'app.adding_fleasion_entries_would_make_it_value': 'Добавление записей Fleasion увеличит размер файла до {value0:.1f} МиБ, что превышает безопасный предел Fleasion в {value1:.0f} КиБ. Сопоставления не были добавлены. Удалите устаревшие строки файла hosts или переименуйте файл, затем перезапустите Fleasion.\n\nПуть к файлу hosts:\n{value2}',
+    'app.tcp.issue': 'Мы нашли редкую проблему Windows, из-за которой Roblox может не открываться.',
+    'app.tcp.change': 'Fleasion может сбросить одну настройку интернета для всех приложений на этом компьютере. Windows может запросить разрешение. Понадобится перезагрузка.',
+    'app.tcp.fix': 'Исправить',
+    'app.tcp.done': 'Настройка сброшена. Перезагрузи компьютер и снова открой Roblox.',
+    'app.tcp.failed': 'Не удалось проверить, помогло ли это. Обратись за помощью.',
     'app.player_admin.close': 'Сначала закрой Roblox и попробуй снова.',
     'app.player_admin.failed': 'Windows требует права администратора для запуска Roblox. Fleasion не смог его открыть.',
     'app.player_admin.open': 'Открыть свойства',

@@ -4,6 +4,11 @@ import string
 
 TURKISH: dict[str, str] = {
     'app.adding_fleasion_entries_would_make_it_value': 'Fleasion girdileri eklendiğinde dosya {value0:.1f} MiB olacak; bu, Fleasion’ın {value1:.0f} KiB güvenlik sınırını aşıyor. Hiçbir eşleme eklenmedi. Eski hosts dosyası satırlarını kaldırın veya dosyayı yeniden adlandırın, ardından Fleasion’ı yeniden başlatın.\n\nHosts dosyası yolu:\n{value2}',
+    'app.tcp.issue': 'Windows’ta Roblox’un açılmasını engelleyebilen nadir bir sorun bulduk.',
+    'app.tcp.change': 'Fleasion bu bilgisayardaki tüm uygulamalar için bir internet ayarını sıfırlayabilir. Windows izin isteyebilir. Bilgisayarı yeniden başlatman gerekir.',
+    'app.tcp.fix': 'Düzelt',
+    'app.tcp.done': 'Ayar sıfırlandı. Bilgisayarı yeniden başlatıp Roblox’u tekrar aç.',
+    'app.tcp.failed': 'İşe yarayıp yaramadığını kontrol edemedik. Lütfen yardım iste.',
     'app.player_admin.close': 'Önce Roblox’u kapat ve tekrar dene.',
     'app.player_admin.failed': 'Windows, Roblox için yönetici izni istiyor. Fleasion oyunu açamadı.',
     'app.player_admin.open': 'Özellikleri aç',

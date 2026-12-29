@@ -112,6 +112,7 @@ from .system import (
     roblox_ca,
     roblox_installs,
     trust_store,
+    windows_tcp,
 )
 from .system.windows_proxy import detect_windows_proxy, detected_http_proxy
 from .transport.tls import PROXY_TLS_MAX_VERSION
@@ -1011,32 +1012,13 @@ class ProxyMaster:
                 # Match the probe sockets, ignoring unrelated traffic on the same listener
                 connected: set[int] = set()
                 accepted: set[int] = set()
-                progress: dict[int, str] = {}
-                proxy.connections.startup_progress = progress
                 proxy.connections.startup_peer_ports = accepted
-                failures: list[str] = []
-                ok = True
                 try:
-                    # Snapshot each failed route before a late connection can
-                    # change its last milestone during the next probe.
-                    for host in sorted(hosts):
-                        ports: set[int] = set()
-                        passed, errors = await self_tests.splice_connect_probe_result(
-                            {host}, port, explicit_proxy=False, connected_ports=ports
-                        )
-                        connected.update(ports)
-                        failures.extend(errors)
-                        if not passed:
-                            ok = False
-                            for source_port in sorted(ports):
-                                stage = progress.get(source_port, 'no handler progress')
-                                log_buffer.log(
-                                    'ProxyDiag',
-                                    f'Hosts probe {host} port {source_port} failed at {stage}',
-                                )
+                    ok, failures = await self_tests.splice_connect_probe_result(
+                        hosts, port, explicit_proxy=False, connected_ports=connected
+                    )
                 finally:
                     proxy.connections.startup_peer_ports = None
-                    proxy.connections.startup_progress = None
                 matched = len(connected & accepted)
                 log_buffer.log(
                     'ProxyDiag',
@@ -1055,6 +1037,10 @@ class ProxyMaster:
                     'loopback': '127.0.0.1',
                     'mode': 'splice_connect',
                     'ok': ok,
+                    'handshake_timeout': any(
+                        ': TimeoutError:' in failure and 'handshake' in failure.lower()
+                        for failure in failures
+                    ),
                     'failures': list(failures),
                 }
             ]
@@ -1826,6 +1812,11 @@ class ProxyMaster:
             # The splice listener never terminates TLS locally, so synthetic
             # certificate and loopback TLS fallbacks cannot repair this failure
             attempts = list(self._tls_startup_attempts)
+            bbr2_stall = (
+                host_os.IS_WINDOWS
+                and any(attempt.get('handshake_timeout') for attempt in attempts)
+                and await asyncio.to_thread(windows_tcp.confirmed_stall)
+            )
             log_buffer.log(
                 'Error',
                 'Proxy startup aborted: TLS splice upstream transport probe failed',
@@ -1835,6 +1826,7 @@ class ProxyMaster:
                 {
                     'hosts': sorted(active_hosts),
                     'proxy_mode': ProxyMode.ENV if env_proxy_mode else ProxyMode.HOSTS,
+                    'bbr2_stall': bbr2_stall,
                     'tls_attempts': attempts,
                     'error': 'TLS splice could not establish the upstream transport connection',
                 },

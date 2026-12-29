@@ -4,6 +4,11 @@ import string
 
 FILIPINO: dict[str, str] = {
     'app.adding_fleasion_entries_would_make_it_value': 'Kapag idinagdag ang mga entry ng Fleasion, magiging {value0:.1f} MiB ang laki nito, na lampas sa limitasyong pangkaligtasan ng Fleasion na {value1:.0f} KiB. Walang idinagdag na mapping. Alisin ang mga lumang linya sa hosts file o palitan ang pangalan ng file, saka i-restart ang Fleasion.\n\nLokasyon ng hosts file:\n{value2}',
+    'app.tcp.issue': 'May nakita kaming bihirang problema sa Windows na puwedeng pumigil sa pagbukas ng Roblox.',
+    'app.tcp.change': 'Kayang ibalik ng Fleasion ang isang setting ng internet para sa lahat ng app sa PC na ito. Baka humingi ng permiso ang Windows. Kailangan mong i-restart ang PC.',
+    'app.tcp.fix': 'Ayusin',
+    'app.tcp.done': 'Naibalik na ang setting. I-restart ang PC at subukang buksan muli ang Roblox.',
+    'app.tcp.failed': 'Hindi namin matiyak kung gumana ito. Humingi ng tulong.',
     'app.player_admin.close': 'Isara muna ang Roblox at subukan ulit.',
     'app.player_admin.failed': 'Kailangan ng Windows ng pahintulot ng admin para sa Roblox. Hindi ito mabuksan ng Fleasion.',
     'app.player_admin.open': 'Open Properties',
