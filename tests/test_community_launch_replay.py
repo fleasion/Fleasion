@@ -681,3 +681,32 @@ def test_native_cordial_processes_do_not_include_flatpak_or_other_installation(
     assert selected is not None and selected[0] == 901
     flatpak = _flatpak('cordial', tmp_path)
     assert platform_linux._client_pids(flatpak) == [902]  # pyright: ignore[reportPrivateUsage]
+
+
+@pytest.mark.parametrize('sandbox_has_link', [True, False])
+def test_flatpak_replay_finds_a_join_link_the_client_cleared(
+    tmp_path: Path, sandbox_has_link: bool
+) -> None:
+    """Nightcap overwrites the link with zeros, but the sandbox around it keeps its own copy."""
+    installation = _flatpak('nightcap', tmp_path)
+    scope = f'0::/user.slice/app-flatpak-{installation.app_id}-187.scope'
+    proc, _exe = _proc(
+        tmp_path, pid=881, name='mocktail', comm='Main', cgroup=scope, mapped=True,
+        argv=('mocktail', '--launch-uri', '\0' * len(_TICKET)),
+    )
+    if sandbox_has_link:
+        _proc(
+            tmp_path, pid=880, name='bwrap', comm='bwrap', cgroup=scope,
+            argv=('bwrap', '--args', '80', '--', 'mocktail', '--launch-uri', _TICKET),
+        )
+
+    # Another instance's sandbox says nothing about this one
+    _proc(
+        tmp_path, pid=870, name='bwrap', comm='bwrap', cgroup=scope.replace('187', '188'),
+        argv=('bwrap', '--args', '80', '--', 'mocktail', '--launch-uri', 'roblox:other'),
+    )
+    snapshots = flatpak_replay.capture_community_flatpak_launches(
+        installation, proxy_url=_PROXY, proc_root=proc
+    )
+    expected = [('--launch-uri', _TICKET)] if sandbox_has_link else []
+    assert [snapshot.args for snapshot in snapshots] == expected

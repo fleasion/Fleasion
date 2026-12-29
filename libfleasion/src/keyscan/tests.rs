@@ -2030,7 +2030,9 @@ fn rosemary_discovery_reads_the_launch_target_and_not_the_whole_command_line() {
     assert_eq!(discovery::find_rosemary(root.path()), None);
 
     let executable = format!("{bundle}/Contents/MacOS/RobloxPlayer");
-    let players: [&[&str]; 4] = [
+    let players: [&[&str]; 6] = [
+        &["rosemary", "run", "--emulated=x86-64-strict", bundle],
+        &["rosemary", "run", "-n", bundle],
         &["/opt/studio/rosemary", "run", bundle],
         &["rosemary", bundle, "roblox-player:1+launchmode:play"],
         &["rosemary", "run", "--native", "--new-instance", &executable],

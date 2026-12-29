@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 
 from fleasion.utils.linux.client_registry import (
     RosemarySession,
+    is_cordial_build,
     read_rosemary_session,
     rosemary_player_bundle_from_argv,
     running_rosemary_players,
@@ -279,7 +280,9 @@ class RosemaryLaunchInterceptor:
             snapshot = capture_rosemary_launch(session, proc_root=self._proc_root)
             if snapshot is None:
                 continue
-            if stud_data_root_for_bundle(session.bundle) is not None:
+            if stud_data_root_for_bundle(session.bundle) is not None or is_cordial_build(
+                session.bundle
+            ):
                 continue
             if snapshot.stdout_log is not None or _launched_by_nutmeg(
                 self._proc_root / str(session.pid)

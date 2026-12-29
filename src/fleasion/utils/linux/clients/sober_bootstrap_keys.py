@@ -23,16 +23,31 @@ def native_keylog_path(runtime_dir: Path | None = None) -> Path:
     return runtime_dir / 'app' / 'org.vinegarhq.Sober' / '.fleasion-native-tls.keys'
 
 
-def previous_keylog_override(text: str) -> KeylogOverrideState:
-    """Read only the explicit SSLKEYLOGFILE value from Flatpak's user override."""
+def keylog_override(text: str) -> str:
+    """Return the SSLKEYLOGFILE value in Flatpak's user override, or nothing without one."""
     in_environment = False
     for raw_line in text.splitlines():
         line = raw_line.strip()
         if line.startswith('[') and line.endswith(']'):
             in_environment = line == '[Environment]'
         elif in_environment and line.startswith('SSLKEYLOGFILE='):
-            return {'previous_present': True, 'previous_value': line.partition('=')[2]}
-    return {'previous_present': False, 'previous_value': ''}
+            return line.partition('=')[2]
+    return ''
+
+
+def _users_own(value: str, path: Path) -> KeylogOverrideState:
+    """Describe a setting as the user's, unless it's Fleasion's own or blank.
+
+    Fleasion's own path stays behind when its record is lost, and Flatpak leaves
+    a blank value for every variable that was unset.
+    """
+    own = value not in {'', str(path)}
+    return {'previous_present': own, 'previous_value': value if own else ''}
+
+
+def previous_keylog_override(text: str, path: Path) -> KeylogOverrideState:
+    """Read the user's own SSLKEYLOGFILE value from Flatpak's user override."""
+    return _users_own(keylog_override(text), path)
 
 
 def _valid_owned_file(path: Path) -> bool:
@@ -56,25 +71,6 @@ def _private_parent(path: Path, *, strict: bool = True) -> bool:
         stat.S_ISDIR(info.st_mode)
         and info.st_uid == os.getuid()
         and (not strict or info.st_mode & 0o077 == 0)
-    )
-
-
-def reusable_preconfigured_keylog(path: Path, state_path: Path) -> bool:
-    """Allow a user's existing Sober key log without taking ownership of it.
-
-    The caller must verify Flatpak already sets SSLKEYLOGFILE to this exact path.
-    Fleasion neither truncates nor deletes a pre-existing unowned key-log file.
-    """
-    if state_path.exists() or state_path.is_symlink() or not _valid_owned_file(path):
-        return False
-    try:
-        directory = path.parent.lstat()
-    except OSError:
-        return False
-    return (
-        stat.S_ISDIR(directory.st_mode)
-        and directory.st_uid == os.getuid()
-        and directory.st_mode & 0o077 == 0
     )
 
 
@@ -142,11 +138,14 @@ def arm(path: Path, state_path: Path, previous: KeylogOverrideState) -> bool:
         return True
 
 
-def restore_option(state_path: Path) -> str | None:
+def restore_option(path: Path, state_path: Path) -> str | None:
     """Return the original Flatpak SSLKEYLOGFILE setting for scoped cleanup."""
-    previous = read_state(state_path)
-    if previous is None:
+    recorded = read_state(state_path)
+    if recorded is None:
         return None
+
+    # Older versions recorded Fleasion's own path as the user's
+    previous = _users_own(recorded['previous_value'], path)
     if previous['previous_present']:
         return f'--env=SSLKEYLOGFILE={previous["previous_value"]}'
     return '--unset-env=SSLKEYLOGFILE'

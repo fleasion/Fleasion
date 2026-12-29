@@ -190,7 +190,7 @@ def test_rosemary_configured_prefix_is_shared_by_cache_and_cookie_discovery(
     _select(monkeypatch, installation)
     guest_home = prefix / 'root/Users' / tmp_path.name
     storage, _, _ = _make_cache(guest_home)
-    targets = platform_linux._rosemary_cache_targets(installation)
+    targets = platform_linux._rosemary_cache_targets(rosemary_guest_home(installation))
     assert targets is not None
     assert any(path == storage / 'rbx-storage.db' for path, _ in targets)
     assert LINUX_LOCAL_AUTH_PROVIDERS_BY_KEY['nutmeg'].cookie_path(installation) == (

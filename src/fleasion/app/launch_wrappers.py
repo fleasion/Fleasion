@@ -1,4 +1,4 @@
-"""Keeping Fleasion's launch wrapper in Quadra and Nutmeg in step with the setting."""
+"""Keeping Fleasion's launch wrapper in every launcher in step with the setting."""
 
 from __future__ import annotations
 

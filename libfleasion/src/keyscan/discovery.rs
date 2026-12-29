@@ -186,7 +186,7 @@ fn runs_rosemary_player(args: &[String]) -> bool {
     }
     let mut rest = rest.iter().map(String::as_str).peekable();
     rest.next_if_eq(&"run");
-    let Some(target) = rest.find(|arg| !arg.starts_with("--")) else {
+    let Some(target) = rest.find(|arg| !arg.starts_with('-')) else {
         return false;
     };
 

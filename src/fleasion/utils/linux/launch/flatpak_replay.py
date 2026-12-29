@@ -1,4 +1,4 @@
-"""Replay verified Nightcap and Cordial Flatpak instances after Auto handoff.
+"""Replay verified Mocktail, Nightcap and Cordial Flatpak instances after Auto handoff.
 
 Each independent Flatpak profile is replaced by its own exact instance ID.
 Ambiguous launchers sharing one instance are left untouched.
@@ -12,6 +12,7 @@ import subprocess
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Final
 
 from fleasion.utils.linux import desktop as platform_linux
 from fleasion.utils.linux.client_keys import LinuxClientKey, LinuxClientRuntime
@@ -23,8 +24,14 @@ from fleasion.utils.linux.client_registry import (
     running_cordial_players,
     running_mocktail_players,
 )
-from fleasion.utils.linux.proc_table import parent_pid, process_executable
+from fleasion.utils.linux.launch.mocktail_interceptor import join_link_was_cleared
+from fleasion.utils.linux.proc_table import parent_pid, proc_entries, process_executable
 from fleasion.utils.logging import log_buffer
+
+COMMUNITY_CLIENT_KEYS: Final = frozenset(
+    {LinuxClientKey.MOCKTAIL, LinuxClientKey.NIGHTCAP, LinuxClientKey.CORDIAL}
+)
+"""The clients whose Flatpaks can be replayed."""
 
 _MAX_ARGUMENT_BYTES = 64 * 1024
 _MAX_ARGS = 64
@@ -62,7 +69,7 @@ def _sessions(
         {
             (session.pid, session.start_ticks): session
             for session in (*launchers, *engines)
-            if not _started_by_nightcap(proc_root / str(session.pid), installation.app_id)
+            if not _started_by_engine(proc_root / str(session.pid), installation.app_id)
         }.values()
     )
 
@@ -82,8 +89,8 @@ def _scope(process: Path, app_id: str) -> str | None:
     return next(iter(scopes)) if len(scopes) == 1 else None
 
 
-def _started_by_nightcap(process: Path, app_id: str) -> bool:
-    """Tell whether a process is a child of another one in the same Nightcap instance."""
+def _started_by_engine(process: Path, app_id: str) -> bool:
+    """Tell whether a process is a child of another one in the same instance."""
     parent = process.parent / str(parent_pid(process))
     try:
         if process_executable(parent).name != 'mocktail':
@@ -98,10 +105,10 @@ def flatpak_community_scopes(
     installation: LinuxClientInstallation, *, proc_root: Path = Path('/proc')
 ) -> frozenset[str]:
     """Return verified scopes, also used to exclude preexisting instances."""
-    if installation.client.runtime is not LinuxClientRuntime.FLATPAK or installation.key not in {
-        LinuxClientKey.NIGHTCAP,
-        LinuxClientKey.CORDIAL,
-    }:
+    if (
+        installation.client.runtime is not LinuxClientRuntime.FLATPAK
+        or installation.key not in COMMUNITY_CLIENT_KEYS
+    ):
         return frozenset()
     sessions = _sessions(installation, proc_root=proc_root)
     if installation.key is LinuxClientKey.CORDIAL:
@@ -115,6 +122,23 @@ def flatpak_community_scopes(
         for session in sessions
         if (scope := _scope(proc_root / str(session.pid), installation.app_id)) is not None
     )
+
+
+def _arguments_from_flatpak(proc_root: Path, scope: str, binary: str) -> tuple[str, ...] | None:
+    """Return the arguments an instance was started with, from the sandbox around it."""
+    for entry in proc_entries(proc_root):
+        if entry.comm() != 'bwrap' or not entry.owned_by_current_user():
+            continue
+        try:
+            in_scope = scope in (entry.path / 'cgroup').read_text(encoding='utf-8')
+            raw = (entry.path / 'cmdline').read_bytes()
+        except OSError, UnicodeError:
+            continue
+        words = tuple(os.fsdecode(part) for part in raw.split(b'\0') if part)
+        command = words[words.index('--') + 1 :] if '--' in words else ()
+        if in_scope and command and len(command) <= _MAX_ARGS and Path(command[0]).name == binary:
+            return command[1:]
+    return None
 
 
 def _capture_session(  # ruff: ignore[too-many-return-statements]
@@ -139,6 +163,11 @@ def _capture_session(  # ruff: ignore[too-many-return-statements]
         argv = tuple(os.fsdecode(part) for part in raw.split(b'\0') if part)
         if not argv or len(argv) > _MAX_ARGS or Path(argv[0]).name != binary:
             return None
+        args: tuple[str, ...] | None = argv[1:]
+        if join_link_was_cleared(raw):
+            args = _arguments_from_flatpak(proc_root, scope, binary)
+        if args is None:
+            return None
         cwd = (proc / 'cwd').readlink()
         if not cwd.is_absolute() or not cwd.is_dir():
             return None
@@ -162,7 +191,7 @@ def _capture_session(  # ruff: ignore[too-many-return-statements]
         scope,
         session.pid,
         session.start_ticks,
-        argv[1:],
+        args,
         cwd,
         proxied,
     )
@@ -175,10 +204,10 @@ def capture_community_flatpak_launches(
     proc_root: Path = Path('/proc'),
 ) -> tuple[CommunityFlatpakSnapshot, ...]:
     """Capture distinct profile instances, rejecting any ambiguous shared scope."""
-    if installation.client.runtime is not LinuxClientRuntime.FLATPAK or installation.key not in {
-        LinuxClientKey.NIGHTCAP,
-        LinuxClientKey.CORDIAL,
-    }:
+    if (
+        installation.client.runtime is not LinuxClientRuntime.FLATPAK
+        or installation.key not in COMMUNITY_CLIENT_KEYS
+    ):
         return ()
     sessions = _sessions(installation, proc_root=proc_root)
     if not sessions:

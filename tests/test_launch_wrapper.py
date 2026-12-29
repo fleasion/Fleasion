@@ -17,6 +17,8 @@ import pytest
 
 pytestmark = pytest.mark.skipif(sys.platform != 'linux', reason='Linux launchers only')
 
+from PySide6.QtCore import QProcess
+
 from fleasion.app import launch_wrappers
 from fleasion.app.launch_wrappers import LaunchWrapperUpdates
 from fleasion.config.settings import Settings
@@ -31,6 +33,7 @@ if TYPE_CHECKING:
 # pyright: reportPrivateUsage=false
 
 QUADRA, NUTMEG = LinuxClientKey.QUADRA, LinuxClientKey.NUTMEG
+STUD, CORDIAL = LinuxClientKey.STUD, LinuxClientKey.CORDIAL
 APP_ID = 'org.quadrahq.Quadra'
 PROXY = 'http://127.0.0.1:58443'
 LINES = f'https_proxy={PROXY}\nno_proxy=localhost'
@@ -120,6 +123,49 @@ def test_the_users_own_wrapper_still_runs() -> None:
     assert _guest_variables(wrapper) == 'a b'
 
 
+def _show(words: list[str], tmp_path: Path, *program: str) -> str:
+    """Run a program behind the wrapper, and return its two proxy variables."""
+    script = tmp_path / program[0]
+    script.parent.mkdir(parents=True, exist_ok=True)
+    script.write_text('#!/bin/sh\nprintf "%s|%s|%s" "$https_proxy" "$ROSEMARY_ENVIRON" "$*"\n')
+    script.chmod(0o700)
+    environment = {name: os.environ[name] for name in ('PATH', 'XDG_RUNTIME_DIR')}
+    process = subprocess.run(
+        [*words, str(script), *program[1:]],
+        env=environment, capture_output=True, text=True, check=True,
+    )
+    assert process.stderr == ''
+    return process.stdout
+
+
+def test_stud_splits_its_wrapper_like_qt(proxy_file: ProxyFile, tmp_path: Path) -> None:
+    words = QProcess.splitCommand(_entry(STUD))
+    assert words == shlex.split(_entry(QUADRA).replace('quadra', 'stud'))
+    assert _show(words, tmp_path, 'rosemary', 'run', 'a  b') == '||run a  b'
+
+    proxy_file.publish(STUD, APP_ID, PROXY, LINES)
+    player = '/stud/client/version-1/RobloxPlayer.app/Contents/MacOS/RobloxPlayer'
+    assert _show(words, tmp_path, 'rosemary', 'run', player) == f'|\n{LINES}|run {player}'
+
+
+def test_studio_never_goes_through_the_proxy(proxy_file: ProxyFile, tmp_path: Path) -> None:
+    proxy_file.publish(STUD, APP_ID, PROXY, LINES)
+    words = QProcess.splitCommand(_entry(STUD))
+    studio = '/stud/client/version-1/RobloxStudio.app/Contents/MacOS/RobloxStudio'
+    assert _show(words, tmp_path, 'rosemary', 'run', studio) == f'||run {studio}'
+
+
+def test_cordial_sends_either_roblox_through_the_proxy(
+    proxy_file: ProxyFile, tmp_path: Path
+) -> None:
+    proxy_file.publish(CORDIAL, APP_ID, PROXY, LINES)
+    words = shlex.split(_entry(CORDIAL))
+    android = _show(words, tmp_path, 'bin/cordial-run', '--lib-dir', '/builds/1')
+    assert android == f'{PROXY}||--lib-dir /builds/1'
+    macos = _show(words, tmp_path, 'bin/cordial-rosemary', '--app', '/RobloxPlayer.app')
+    assert macos == f'|\n{LINES}|--app /RobloxPlayer.app'
+
+
 #
 # The launchers' settings
 #
@@ -128,7 +174,7 @@ def test_the_users_own_wrapper_still_runs() -> None:
 @pytest.mark.parametrize(
     'own', ['', 'gamemoderun', 'gamescope -f -W 1920 --', "sh -c 'exec \"$@\"' mine"]
 )
-@pytest.mark.parametrize('key', [QUADRA, NUTMEG])
+@pytest.mark.parametrize('key', [QUADRA, NUTMEG, STUD, CORDIAL])
 def test_adding_twice_and_removing_keeps_the_users_wrapper(key: LinuxClientKey, own: str) -> None:
     once = launch_wrapper._with_entry(key, own)
     assert launch_wrapper._with_entry(key, once) == once
@@ -173,6 +219,22 @@ def test_nutmegs_settings_are_made_when_there_are_none(tmp_path: Path) -> None:
     assert json.loads(settings.read_text()) == {'gamemode': True, 'wrapper_command': ''}
 
 
+@pytest.mark.parametrize(('key', 'name'), [(STUD, 'launchWrapper'), (CORDIAL, 'launch_wrapper')])
+def test_stud_and_cordial_keep_their_other_settings(
+    key: LinuxClientKey, name: str, tmp_path: Path
+) -> None:
+    settings = tmp_path / 'settings.json'
+    original = {name: 'gamemoderun', 'fps': 144, 'title': 'é'}
+    settings.write_text(json.dumps(original))
+    assert launch_wrapper.install(key, settings)
+    assert launch_wrapper.is_installed(key, settings)
+    changed = json.loads(settings.read_text())
+    assert changed.pop(name).endswith(' fleasion gamemoderun')
+    assert changed == {'fps': 144, 'title': 'é'}
+    assert launch_wrapper.uninstall(key, settings)
+    assert json.loads(settings.read_text()) == original
+
+
 @pytest.mark.parametrize(
     ('key', 'damaged'), [(QUADRA, 'runner = '), (NUTMEG, '{"a":'), (NUTMEG, '[]')]
 )
@@ -194,6 +256,9 @@ def test_damaged_and_linked_settings_are_left_alone(
     [
         (QUADRA, 'quadra', ['/tmp/.mount_x/usr/bin/quadra'], True),
         (QUADRA, 'python3', ['python3', 'quadra'], False),
+        (STUD, 'stud', ['/usr/bin/stud', '--roblox'], True),
+        (CORDIAL, 'cordial-shell', ['cordial-shell'], True),
+        (CORDIAL, 'cordial-run', ['cordial-run'], False),
         (NUTMEG, 'python3', ['python3', '-m', 'nutmeg'], True),
         (NUTMEG, 'python3', ['python3', '/usr/bin/nutmeg', 'settings'], True),
         (NUTMEG, 'python3', ['python3', '-m', 'nutmeg', 'launch', 'roblox:1'], False),

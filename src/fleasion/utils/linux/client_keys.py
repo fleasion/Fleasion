@@ -17,10 +17,10 @@ class LinuxClientKey(StrEnum):
     """Sober, installed as a Flatpak."""
 
     MOCKTAIL = 'mocktail'
-    """Mocktail, installed natively with isolated XDG directories."""
+    """Mocktail, installed as a Flatpak or natively."""
 
     NIGHTCAP = 'nightcap'
-    """Nightcap, a Flatpak build of Mocktail."""
+    """Nightcap, a fork of Mocktail, installed as a Flatpak or natively."""
 
     CORDIAL = 'cordial'
     """Cordial, installed as a Flatpak or natively."""

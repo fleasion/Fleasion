@@ -900,12 +900,7 @@ def _mocktail_plaintext_store_allowed(path: Path) -> bool:  # ruff: ignore[too-m
 
     installation = _selected_linux_client_installation()
     if installation is not None and installation.key in {MOCKTAIL_CLIENT.key, NIGHTCAP_CLIENT.key}:
-        root = (
-            installation.paths.flatpak_root
-            if installation.key == MOCKTAIL_CLIENT.key
-            else installation.paths.data_root.parent.parent
-        )
-        if path != root / 'auth' / 'roblox.cookie':
+        if path != installation.paths.data_root.parent.parent / 'auth' / 'roblox.cookie':
             return False
         config = installation.paths.config_file
     else:
@@ -997,7 +992,7 @@ class MocktailLocalAuthProvider:
     source_name = MOCKTAIL_CLIENT.display_name
 
     def cookie_path(self, installation: LinuxClientInstallation) -> Path:
-        return installation.paths.flatpak_root / 'auth' / 'roblox.cookie'
+        return installation.paths.data_root.parent.parent / 'auth' / 'roblox.cookie'
 
     def read_roblosecurity(self, path: Path) -> str | None:
         try:
@@ -1151,9 +1146,6 @@ class NightcapLocalAuthProvider(MocktailLocalAuthProvider):
 
     client_key = NIGHTCAP_CLIENT.key
     source_name = NIGHTCAP_CLIENT.display_name
-
-    def cookie_path(self, installation: LinuxClientInstallation) -> Path:
-        return installation.paths.data_root.parent.parent / 'auth' / 'roblox.cookie'
 
     def write_roblosecurity(self, path: Path, cookie: str) -> bool:
         try:

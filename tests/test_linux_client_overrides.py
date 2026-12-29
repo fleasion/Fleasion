@@ -328,9 +328,3 @@ def test_leftover_keylog_with_a_second_link_is_refused(keylog: Path, tmp_path: P
     assert other.read_text() == 'keep'
     assert other.stat().st_mode & 0o777 == 0o644
     assert not platform_linux.SOBER_NATIVE_KEYLOG_OVERRIDE_STATE.exists()
-
-
-def test_a_users_own_large_keylog_is_reused(keylog: Path, tmp_path: Path) -> None:
-    with keylog.open('wb') as stream:
-        stream.truncate(9 * 1024 * 1024)
-    assert sober_bootstrap_keys.reusable_preconfigured_keylog(keylog, tmp_path / 'state.json')

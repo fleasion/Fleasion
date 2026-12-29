@@ -96,7 +96,7 @@ def test_updated_native_client_is_still_running(
         engine = _program(tmp_path / 'bin/cordial-run')
     else:
         executable = engine = _program(tmp_path / 'bin/mocktail')
-        client = client_registry.MOCKTAIL_CLIENT
+        client = replace(client_registry.MOCKTAIL_CLIENT, runtime=LinuxClientRuntime.NATIVE)
     installation = LinuxClientInstallation(
         client, client.paths(home=tmp_path, environ={}), executable
     )

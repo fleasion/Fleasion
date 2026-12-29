@@ -277,7 +277,7 @@ class Settings(Section):
     rosemary_prefix_path: str = ''
 
     launch_wrapper: bool = True
-    """Whether Fleasion adds its launch wrapper to Quadra and Nutmeg."""
+    """Whether Fleasion adds its launch wrapper to the launchers that have one."""
 
     macos_auth_source: MacOSAuthSource = ''
     # Left out of the file until it's turned on, so dormant builds add no key

@@ -32,6 +32,7 @@ from fleasion.utils.linux.client_keys import (
 )
 from fleasion.utils.linux.client_registry import (
     CORDIAL_CLIENT,
+    MOCKTAIL_CLIENT,
     NIGHTCAP_CLIENT,
     LinuxClientInstallation,
     running_sober_launchers,
@@ -52,6 +53,7 @@ from fleasion.utils.linux.launch.cordial_interceptor import (
     cordial_engine_executable,
 )
 from fleasion.utils.linux.launch.flatpak_replay import (
+    COMMUNITY_CLIENT_KEYS,
     capture_community_flatpak_launches,
     flatpak_community_scopes,
     replay_community_flatpak_launch,
@@ -142,7 +144,7 @@ class RobloxExitMonitor(QObject):
                 descriptor.key: flatpak_community_scopes(
                     LinuxClientInstallation(descriptor, descriptor.paths(), None)
                 )
-                for descriptor in (NIGHTCAP_CLIENT, CORDIAL_CLIENT)
+                for descriptor in (MOCKTAIL_CLIENT, NIGHTCAP_CLIENT, CORDIAL_CLIENT)
             }
             if sys.platform.startswith('linux') and proxy_master is not None
             else {}
@@ -795,7 +797,7 @@ class RobloxExitMonitor(QObject):
                 pending_sober = None
         pending_community = ()
         if (
-            selected.key in {LinuxClientKey.NIGHTCAP, LinuxClientKey.CORDIAL}
+            selected.key in COMMUNITY_CLIENT_KEYS
             and selected.client.runtime is LinuxClientRuntime.FLATPAK
             and callable(getattr(proxy, 'roblox_env_proxy_url', None))
         ):

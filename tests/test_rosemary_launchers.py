@@ -10,7 +10,7 @@ import pytest
 
 from fleasion.utils.linux import client_registry as registry, desktop as platform_linux
 from fleasion.utils.linux.client_keys import LinuxClientKey
-from fleasion.utils.linux.clients import nutmeg, quadra
+from fleasion.utils.linux.clients import butter, nutmeg, quadra
 from fleasion.utils.linux.clients.rosemary import RosemaryPrefix, process_prefix
 from tests.launcher_fakes import add_old_quadra_entries
 
@@ -143,6 +143,17 @@ def test_nutmeg_uses_the_settings_of_a_borrowed_butter_bottle(tmp_path: Path) ->
     assert nutmeg.configured_prefix(tmp_path, {}) == RosemaryPrefix(
         bottle / 'prefix', host_home=True
     )
+
+
+def test_a_butter_bottle_can_name_its_prefix_or_have_none(tmp_path: Path) -> None:
+    prefix = tmp_path / 'games/pfx'
+    bottles = tmp_path / DATA / 'butter/bottles'
+    _write(bottles / 'steam/bottle.toml', f'prefix = "{prefix}"\nprefix_home = "host"\n')
+    _write(bottles / 'bare/bottle.toml', 'unprefixed = true\n')
+    assert [bottle.prefix.path for bottle in butter.bottles(tmp_path, {})] == [prefix]
+
+    _write(tmp_path / '.config/nutmeg/config.json', json.dumps({'prefix_path': str(prefix)}))
+    assert nutmeg.configured_prefix(tmp_path, {}) == RosemaryPrefix(prefix, host_home=True)
 
 
 def test_guest_home_follows_the_folder_that_exists(tmp_path: Path) -> None:

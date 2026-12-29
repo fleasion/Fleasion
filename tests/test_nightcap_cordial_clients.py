@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import zipfile
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, cast
@@ -12,6 +13,7 @@ import pytest
 
 from libfleasion.keyscan import AndroidProcess, Client, Secrets, StopToken
 
+from fleasion.modifications import platform_targets
 from fleasion.utils.linux.launch import mocktail_interceptor as mocktail_launch_interceptor
 from fleasion.utils.linux import desktop as platform_linux
 from fleasion.utils.roblox import auth as roblox_auth
@@ -20,8 +22,10 @@ from fleasion.utils.linux.client_registry import (
     MOCKTAIL_CLIENT,
     NIGHTCAP_CLIENT,
     CommandRunner,
+    LinuxClientDescriptor,
     LinuxClientInstallation,
     detect_installed_clients,
+    find_running_client_starts,
     running_cordial_players,
     running_mocktail_players,
     select_linux_client,
@@ -317,7 +321,9 @@ def test_native_replay_watcher_only_restarts_selected_executable(
     called: list[int] = []
     monkeypatch.setattr(
         mocktail_launch_interceptor, 'capture_mocktail_launch',
-        lambda session, **_kwargs: SimpleNamespace(session=session, env={}),
+        lambda session, **_kwargs: SimpleNamespace(
+            session=session, env={}, join_link_cleared=False
+        ),
     )
     monkeypatch.setattr(
         mocktail_launch_interceptor, 'replay_mocktail_launch',
@@ -339,3 +345,146 @@ def test_native_replay_watcher_only_restarts_selected_executable(
     watcher._poll_once()
     assert called == [104, 105]
     watcher.stop()
+
+
+#
+# Files in the right place
+#
+
+
+def _use(
+    monkeypatch: pytest.MonkeyPatch, installation: LinuxClientInstallation, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(
+        platform_linux, 'get_selected_linux_client_installation', lambda: installation
+    )
+    monkeypatch.setattr(platform_linux, 'is_roblox_running', lambda _installation: False)
+    monkeypatch.setattr(platform_linux, 'APP_CACHE_DIR', tmp_path / 'none')
+
+
+def _files(folder: Path, *names: str) -> list[Path]:
+    folder.mkdir(parents=True, exist_ok=True)
+    for name in names:
+        (folder / name).write_text(name)
+    return [folder / name for name in names]
+
+
+_DATABASE = tuple(f'rbx-storage.db{suffix}' for suffix in ('', '-wal', '-shm', '-journal'))
+_SETTINGS = 'GlobalBasicSettings_13.xml'
+
+
+@pytest.mark.parametrize('runtime', [LinuxClientRuntime.FLATPAK, LinuxClientRuntime.NATIVE])
+@pytest.mark.parametrize('client', [MOCKTAIL_CLIENT, NIGHTCAP_CLIENT])
+def test_database_and_settings_are_found_in_the_android_files(
+    client: LinuxClientDescriptor, runtime: LinuxClientRuntime, tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    installation = _installed(replace(client, runtime=runtime), tmp_path)
+    _use(monkeypatch, installation, tmp_path)
+    app_data = installation.paths.data_root / 'files/appData'
+    database = _files(app_data, *_DATABASE)
+    (settings,) = _files(app_data, _SETTINGS)
+    assert platform_linux.find_linux_global_settings_dirs() == [app_data]
+    assert platform_linux.delete_cache().complete
+    assert not any(path.exists() for path in database)
+    assert settings.exists()
+
+
+def test_cordials_profiles_have_their_own_databases_and_settings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    installation = _installed(CORDIAL_CLIENT, tmp_path)
+    _use(monkeypatch, installation, tmp_path)
+    profile = installation.paths.data_root / 'profiles/default'
+    android = profile / 'data/files/appData'
+    macos = profile / 'rosemary/prefix/root/Users/someone/Library/Roblox'
+    database = [*_files(android, *_DATABASE), *_files(macos, *_DATABASE)]
+    settings = [*_files(android, _SETTINGS), *_files(macos, _SETTINGS)]
+    assert platform_linux.find_linux_global_settings_dirs() == [android, macos]
+    assert platform_linux.delete_cache().complete
+    assert not any(path.exists() for path in database)
+    assert all(path.exists() for path in settings)
+
+
+@pytest.mark.parametrize('runtime', [LinuxClientRuntime.FLATPAK, LinuxClientRuntime.NATIVE])
+@pytest.mark.parametrize(
+    ('client', 'package'),
+    [
+        (NIGHTCAP_CLIENT, 'payloads/v1/sober_apk/base.apk'),
+        (CORDIAL_CLIENT, 'builds/v1/base.apk'),
+    ],
+)
+def test_textures_use_the_android_paths_and_originals(
+    client: LinuxClientDescriptor, runtime: LinuxClientRuntime, package: str, tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(platform_targets.paths, 'USER_HOME', tmp_path)
+    monkeypatch.delenv('XDG_CONFIG_HOME')
+    installation = _installed(replace(client, runtime=runtime), tmp_path)
+    (overlay,) = installation.paths.resource_roots
+    sky = r'PlatformContent\pc\textures\sky\sky512_bk.tex'
+    android = 'android/textures/sky/sky512_bk.tex'
+    assert platform_targets.target_path_for_resource_dir(sky, overlay) == android
+
+    data = tmp_path / (
+        '.local/share' if runtime is LinuxClientRuntime.NATIVE else f'.var/app/{client.app_id}/data'
+    )
+    apk = data / client.xdg_namespace / package
+    apk.parent.mkdir(parents=True)
+    with zipfile.ZipFile(apk, 'w') as archive:
+        archive.writestr(f'assets/{android}', b'original')
+        archive.writestr('assets/content/fonts/families/Arimo.json', b'{}')
+    assert platform_targets.read_current_platform_original_asset(sky, overlay) == b'original'
+    assert platform_targets.read_current_platform_original_directory(
+        'content/fonts/families', overlay
+    ) == {'Arimo.json': b'{}'}
+
+    _use(monkeypatch, installation, tmp_path)
+    monkeypatch.setattr(platform_linux, 'selected_linux_client_key', lambda: client.key)
+    assert platform_targets.read_current_platform_original_asset(sky) == b'original'
+
+
+#
+# Cordial's macOS Roblox
+#
+
+
+@pytest.mark.parametrize('runtime', [LinuxClientRuntime.FLATPAK, LinuxClientRuntime.NATIVE])
+@pytest.mark.parametrize(
+    'folder', ['macos-builds/version-1', 'profiles/default/rosemary/stage']
+)
+def test_cordials_macos_roblox_belongs_to_cordial(
+    folder: str, runtime: LinuxClientRuntime, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = replace(CORDIAL_CLIENT, runtime=runtime)
+    installation = _installed(client, tmp_path, executable=tmp_path / 'bin/cordial-shell')
+    app = installation.paths.data_root / folder / 'RobloxPlayer.app'
+    _files(app / 'Contents/MacOS', 'RobloxPlayer')
+    _files(app / 'Contents/Resources/ssl', 'cacert.pem')
+    rosemary = tmp_path / 'bin/rosemary'
+    _files(rosemary.parent, 'rosemary')
+    rosemary.chmod(0o700)
+
+    proc = tmp_path / 'proc'
+    process = _process(proc, pid=55, executable=rosemary, comm='Main', libroblox=False)
+    (process / 'cmdline').write_bytes(f'{rosemary}\0run\0{app}\0roblox:1\0'.encode())
+    (process / 'environ').write_bytes(b'HOME=/home/someone\0')
+    monkeypatch.setattr(platform_linux, 'PROC_ROOT', proc)
+
+    assert platform_linux._client_pids(installation) == [55]
+    assert find_running_client_starts([installation], proc_root=proc) == {'cordial': 12345}
+    found = detect_installed_clients(
+        home=tmp_path, environ={}, proc_root=proc, which=lambda _name: None
+    )
+    assert LinuxClientKey.ROSEMARY not in [item.key for item in found]
+
+    # Only a verified Player is stopped, and Cordial then closes the rest
+    stopped: list[int] = []
+    monkeypatch.setattr(
+        platform_linux, '_terminate_verified_rosemary_player',
+        lambda session: stopped.append(session.pid) or True,
+    )
+    monkeypatch.setattr(platform_linux.shutil, 'which', lambda _name: None)
+    monkeypatch.setattr(platform_linux.os, 'kill', lambda _pid, _signal: None)
+    assert platform_linux.terminate_roblox(installation)
+    assert stopped == [55]

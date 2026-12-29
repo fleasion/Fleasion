@@ -56,8 +56,11 @@ def test_rosemary_process_identifies_only_player_not_studio_or_helpers(tmp_path:
     _proc_process(proc, 104, [rosemary, 'server', '--directory', str(tmp_path / 'server')])
     _proc_process(proc, 105, ['/usr/bin/bash', '-c', f'{rosemary} run {bundle}'])
     _proc_process(proc, 106, [rosemary, 'run', '--new-instance', str(studio)])
+    _proc_process(proc, 107, [rosemary, 'run', '--emulated=x86-64', str(studio)])
+    _proc_process(proc, 108, [rosemary, 'run', '--emulated=x86-64-strict', '-n', str(bundle)])
     assert running_rosemary_players(proc_root=proc) == (
         RosemarySession(101, bundle, Path(rosemary), 500),
+        RosemarySession(108, bundle, Path(rosemary), 12345),
     )
 
 
