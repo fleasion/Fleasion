@@ -14,8 +14,34 @@ fn all_versions_preserve_visual_geometry() -> Result<()> {
         assert_eq!(decoded.vertices[1].position, [1., 0., 0.]);
         assert_eq!(decoded.vertices[2].uv, [0., 0.]);
         assert_eq!(decoded.vertices[0].tangent, [1., 0., 0.]);
+
         let obj = decoded.intermediary()?;
         assert!(String::from_utf8_lossy(&obj).contains("vt 0.000000 1.000000"));
+    }
+    return Ok(());
+}
+
+#[test]
+fn imported_vertices_name_the_side_they_face() -> Result<()> {
+    let sides = [
+        ("0.9 0.1 0", 1),
+        ("0 1 0", 2),
+        ("0 0 1", 3),
+        ("-1 0 0", 4),
+        ("0 -0.8 0.2", 5),
+        ("0 0 -1", 6),
+    ];
+    for (normal, side) in sides {
+        let text = format!("v 0 0 0\nv 1 0 0\nv 0 1 0\nvn {normal}\nf 1//1 2//1 3//1");
+        for format in 2..=5 {
+            let decoded = CsgMesh::read(&obj_to_csgmdl(&text, format)?)?;
+            assert!(
+                decoded
+                    .vertices
+                    .iter()
+                    .all(|vertex| vertex.extra[0] == side)
+            );
+        }
     }
     return Ok(());
 }

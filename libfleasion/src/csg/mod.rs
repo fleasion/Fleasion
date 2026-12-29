@@ -277,6 +277,18 @@ impl CsgMesh {
     }
 }
 
+/// The `NormalId` of the side of a cube that a normal points at most
+fn faced_side(normal: [f64; 3]) -> u8 {
+    let mut axis = 0;
+    for candidate in 1..3 {
+        if normal[candidate].abs() > normal[axis].abs() {
+            axis = candidate;
+        }
+    }
+    let negative_offset = if normal[axis] < 0. { 3 } else { 0 };
+    return axis as u8 + 1 + negative_offset;
+}
+
 /// Appends each value as a little-endian `f32`
 fn write_floats(out: &mut Vec<u8>, values: impl IntoIterator<Item = f64>) {
     out.extend(

@@ -1,7 +1,7 @@
 //! The CSGMDL v5 layout: a separate stream per vertex attribute, then the
 //! triangle indices as variable-width deltas. Only the header is masked
 
-use super::{CsgMesh, CsgVertex, Invalid, Reader, Result, read_u32s, write_floats};
+use super::{CsgMesh, CsgVertex, Invalid, Reader, Result, faced_side, read_u32s, write_floats};
 
 /// Reads the body of a v5 blob after its header. Keeps only the visible
 /// surface, the first range the face markers name
@@ -200,15 +200,7 @@ fn normal_id(vertex: &CsgVertex) -> u8 {
     if (1..=6).contains(&vertex.extra[0]) {
         return vertex.extra[0];
     }
-    let normal = vertex.normal;
-    let mut axis = 0;
-    for candidate in 1..3 {
-        if normal[candidate].abs() > normal[axis].abs() {
-            axis = candidate;
-        }
-    }
-    let negative_offset = if normal[axis] < 0. { 3 } else { 0 };
-    return axis as u8 + 1 + negative_offset;
+    return faced_side(vertex.normal);
 }
 
 /// The `count` indices in a face stream. Each is the last plus a signed

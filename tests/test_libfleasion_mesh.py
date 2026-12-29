@@ -60,12 +60,13 @@ def test_csg_attributes_and_intermediary(version: int) -> None:
         csg.CsgMesh.read(data[:24])
 
 
-def test_csg_v5_matches_the_original_writer() -> None:
-    # Captured from the Python serializer for OBJ above
+def test_csg_v5_matches_the_original_writer_and_names_the_side() -> None:
+    # Captured from the Python serializer for OBJ above, apart from the sides the
+    # vertices face, 3, 2 and 2, which it always gave as 1
     expected = bytes.fromhex(
         '157d2915756c3504346903000000000000000000000000000000803f000000000000000000000000'
         '0000803f00000000030012000000ff7fff7ffeffff7ffeffff7fff7ffeffff7f0300ff0000ffffff'
-        'ffffffffffff030001010103000000803e0000803e000000000000803f000000000000803f030012'
+        'ffffffffffff030003020203000000803e0000803e000000000000803f000000000000803f030012'
         '000000feffff7fff7ffeffff7fff7ffeffff7fff7f03000000030000000001010200000000030000'
         '00'
     )
