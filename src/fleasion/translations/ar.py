@@ -1853,6 +1853,7 @@ ARABIC: dict[str, str] = {
     'ui.gui.settings_tab.client': 'العميل',
     'ui.gui.settings_tab.close_env_proxied_roblox_player_on_exit': 'إغلاق Roblox Player المتصل عبر وكيل البيئة عند الخروج',
     'ui.gui.settings_tab.close_roblox_on_open': 'إغلاق Roblox عند الفتح',
+    'ui.gui.settings_tab.close_roblox_on_open_tooltip': 'Windows مع Env Proxy: إذا كان Roblox مفتوحًا بالفعل عند بدء Fleasion، فسيُغلق ثم يُعاد فتحه عبر Fleasion.\nعند إيقاف هذا الخيار، يبقى Roblox مفتوحًا ويعمل Fleasion بعد أن تعيد فتح Roblox.',
     'ui.gui.settings_tab.close_scraped_games_menu_on_open': 'إغلاق قائمة الألعاب المفهرسة عند فتحها',
     'ui.gui.settings_tab.close_to_tray': 'تصغير إلى منطقة الإشعارات عند الإغلاق',
     'ui.gui.settings_tab.close_viewer_on_replace': 'إغلاق العارض عند الاستبدال',

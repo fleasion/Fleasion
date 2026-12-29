@@ -937,7 +937,7 @@ class RobloxExitMonitor(QObject):
 
         # Roblox Player: launch detection - check CA cert on new launch
         if not self._player_was_running and is_running:
-            if first_check:
+            if first_check and not self.app_config.settings.close_scraped_games_on_open:
                 self._leave_players_open_before_fleasion()
             self._handle_player_launch_detected()
         elif is_running:

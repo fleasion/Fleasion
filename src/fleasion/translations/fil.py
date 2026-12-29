@@ -1851,6 +1851,7 @@ FILIPINO: dict[str, str] = {
     'ui.gui.settings_tab.client': 'Client',
     'ui.gui.settings_tab.close_env_proxied_roblox_player_on_exit': 'Isara ang Env-Proxied Roblox Player sa Paglabas',
     'ui.gui.settings_tab.close_roblox_on_open': 'Isara ang Roblox sa Pagbubukas',
+    'ui.gui.settings_tab.close_roblox_on_open_tooltip': 'Windows na may Env Proxy: kung bukas na ang Roblox kapag nagsimula ang Fleasion, isasara ito at muling bubuksan sa pamamagitan ng Fleasion.\nKapag naka-off ito, mananatiling bukas ang Roblox at gagana ang Fleasion kapag binuksan mo itong muli.',
     'ui.gui.settings_tab.close_scraped_games_menu_on_open': 'Isara ang Menu ng Mga Na-scrape na Laro sa Pagbubukas',
     'ui.gui.settings_tab.close_to_tray': 'I-minimize sa Tray sa Pagsara',
     'ui.gui.settings_tab.close_viewer_on_replace': 'Isara ang Viewer kapag Pinalitan',

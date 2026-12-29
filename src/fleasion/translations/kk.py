@@ -1851,6 +1851,7 @@ KAZAKH: dict[str, str] = {
     'ui.gui.settings_tab.client': 'Клиент',
     'ui.gui.settings_tab.close_env_proxied_roblox_player_on_exit': 'Шыққанда Env Proxy арқылы іске қосылған Roblox Player-ді жабу',
     'ui.gui.settings_tab.close_roblox_on_open': 'Ашылғанда Roblox-ты жабу',
+    'ui.gui.settings_tab.close_roblox_on_open_tooltip': 'Env Proxy бар Windows: Fleasion іске қосылғанда Roblox ашық тұрса, ол жабылып, Fleasion арқылы қайта ашылады.\nБұл өшірулі болса, Roblox ашық қалады, ал Fleasion оны қайта ашқаннан кейін жұмыс істейді.',
     'ui.gui.settings_tab.close_scraped_games_menu_on_open': 'Ашылғанда Жиналған ойындар мәзірін жабу',
     'ui.gui.settings_tab.close_to_tray': 'Трейге жабу',
     'ui.gui.settings_tab.close_viewer_on_replace': 'Алмастырғанда қарау құралын жабу',

@@ -693,6 +693,9 @@ class SettingsTab(QWidget):
         section.add_widget(self._desktop_integration_chk)
 
         self._close_scraped_games_chk = QCheckBox(tr('ui.gui.settings_tab.close_roblox_on_open'))
+        self._close_scraped_games_chk.setToolTip(
+            tr('ui.gui.settings_tab.close_roblox_on_open_tooltip')
+        )
         bind_check(self._close_scraped_games_chk, self._settings, 'close_scraped_games_on_open')
         section.add_widget(self._close_scraped_games_chk)
 

@@ -1851,6 +1851,7 @@ JAPANESE: dict[str, str] = {
     'ui.gui.settings_tab.client': 'クライアント',
     'ui.gui.settings_tab.close_env_proxied_roblox_player_on_exit': '終了時にEnvプロキシ経由のRoblox Playerを閉じる',
     'ui.gui.settings_tab.close_roblox_on_open': '起動時にRobloxを閉じる',
+    'ui.gui.settings_tab.close_roblox_on_open_tooltip': 'WindowsでEnv Proxyを使用中の場合: Fleasionの起動時にRobloxがすでに開いていると、いったん閉じてFleasion経由で開き直します。\nオフの場合、Robloxは開いたままになり、Robloxを開き直すとFleasionが機能します。',
     'ui.gui.settings_tab.close_scraped_games_menu_on_open': '起動時にスクレイプ済みゲームメニューを閉じる',
     'ui.gui.settings_tab.close_to_tray': 'トレイに最小化して閉じる',
     'ui.gui.settings_tab.close_viewer_on_replace': '置換時にビューアを閉じる',

@@ -1851,6 +1851,7 @@ RUSSIAN: dict[str, str] = {
     'ui.gui.settings_tab.client': 'Клиент',
     'ui.gui.settings_tab.close_env_proxied_roblox_player_on_exit': 'Закрывать Roblox Player с Env Proxy при выходе',
     'ui.gui.settings_tab.close_roblox_on_open': 'Закрывать Roblox при открытии',
+    'ui.gui.settings_tab.close_roblox_on_open_tooltip': 'Windows с Env Proxy: если Roblox уже открыт при запуске Fleasion, он закроется и снова откроется через Fleasion.\nЕсли выключено, Roblox останется открытым, а Fleasion заработает, когда вы откроете Roblox заново.',
     'ui.gui.settings_tab.close_scraped_games_menu_on_open': 'Закрывать меню собранных игр при открытии',
     'ui.gui.settings_tab.close_to_tray': 'Сворачивать в область уведомлений при закрытии',
     'ui.gui.settings_tab.close_viewer_on_replace': 'Закрывать просмотр при замене',

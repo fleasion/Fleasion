@@ -222,6 +222,13 @@ class Settings(Section):
     auto_delete_cache_on_exit: bool = True
     clear_cache_on_launch: bool = True
     close_env_proxy_roblox_on_exit: bool = True
+
+    close_scraped_games_on_open: bool = True
+    """Whether a Player open before Fleasion is restarted through Env Proxy on Windows.
+
+    Named after what it once did, as saved settings use the name.
+    """
+
     multi_instance_launching: bool = False
 
     #
@@ -301,7 +308,6 @@ class Settings(Section):
     # Dashboard
     #
 
-    close_scraped_games_on_open: bool = True
     close_scraped_games_menu_on_open: bool = True
     close_viewer_on_replace: bool = True
     show_replacer_notifications: bool = True

@@ -1,4 +1,4 @@
-"""A Player already in a game when Fleasion starts keeps running, outside Env Proxy."""
+"""The setting decides whether a Player already in a game is restarted when Fleasion starts."""
 
 from __future__ import annotations
 
@@ -122,9 +122,14 @@ def _ignore_running(_running: bool) -> None:
     return None
 
 
-def _start_fleasion(windows: _Windows, *, adopts_player: bool = False) -> RobloxExitMonitor:
+def _start_fleasion(
+    windows: _Windows, *, adopts_player: bool = False, closes_on_open: bool = False
+) -> RobloxExitMonitor:
     config = config_with(
-        proxy_mode=ProxyMode.ENV, proxy_features_enabled=True, auto_delete_cache_on_exit=True
+        proxy_mode=ProxyMode.ENV,
+        proxy_features_enabled=True,
+        auto_delete_cache_on_exit=True,
+        close_scraped_games_on_open=closes_on_open,
     )
     proxy = SimpleNamespace(set_roblox_player_running=_ignore_running)
     return RobloxExitMonitor(
@@ -148,6 +153,16 @@ def test_player_open_before_fleasion_is_left_alone(windows: _Windows, age: float
 
     assert windows.closed == []
     assert len(windows.notices) == 1
+
+
+def test_player_open_before_fleasion_is_restarted_when_the_user_wants_that(
+    windows: _Windows,
+) -> None:
+    windows.ages[10] = 3600.0
+    _check(_start_fleasion(windows, closes_on_open=True), times=3)
+
+    assert windows.closed == [10]
+    assert windows.notices == []
 
 
 def test_player_that_just_started_is_still_proxied(windows: _Windows) -> None:

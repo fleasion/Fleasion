@@ -1851,6 +1851,7 @@ DUTCH: dict[str, str] = {
     'ui.gui.settings_tab.client': 'Client',
     'ui.gui.settings_tab.close_env_proxied_roblox_player_on_exit': 'Roblox Player met Env Proxy sluiten bij afsluiten',
     'ui.gui.settings_tab.close_roblox_on_open': 'Roblox sluiten bij openen',
+    'ui.gui.settings_tab.close_roblox_on_open_tooltip': 'Windows met Env Proxy: als Roblox al open is wanneer Fleasion start, wordt het gesloten en via Fleasion opnieuw geopend.\nAls dit uit staat, blijft Roblox open en werkt Fleasion zodra je Roblox opnieuw opent.',
     'ui.gui.settings_tab.close_scraped_games_menu_on_open': 'Menu Verzamelde spellen sluiten bij openen van JSON',
     'ui.gui.settings_tab.close_to_tray': 'Minimaliseren naar systeemvak bij sluiten',
     'ui.gui.settings_tab.close_viewer_on_replace': 'Viewer sluiten bij vervangen',

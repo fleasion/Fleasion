@@ -1851,6 +1851,7 @@ POLISH: dict[str, str] = {
     'ui.gui.settings_tab.client': 'Klient',
     'ui.gui.settings_tab.close_env_proxied_roblox_player_on_exit': 'Zamknij Roblox Player uruchomiony przez Env Proxy przy wyjściu',
     'ui.gui.settings_tab.close_roblox_on_open': 'Zamknij Roblox przy otwarciu',
+    'ui.gui.settings_tab.close_roblox_on_open_tooltip': 'Windows z Env Proxy: jeśli Roblox jest już otwarty przy starcie Fleasion, zostanie zamknięty i otwarty ponownie przez Fleasion.\nGdy ta opcja jest wyłączona, Roblox pozostaje otwarty, a Fleasion zadziała po jego ponownym otwarciu.',
     'ui.gui.settings_tab.close_scraped_games_menu_on_open': 'Zamknij menu Zebrane gry po otwarciu',
     'ui.gui.settings_tab.close_to_tray': 'Minimalizuj do zasobnika przy zamknięciu',
     'ui.gui.settings_tab.close_viewer_on_replace': 'Zamknij podgląd po zastąpieniu',

@@ -1851,6 +1851,7 @@ GERMAN: dict[str, str] = {
     'ui.gui.settings_tab.client': 'Client',
     'ui.gui.settings_tab.close_env_proxied_roblox_player_on_exit': 'Über Env Proxy gestarteten Roblox Player beim Beenden schließen',
     'ui.gui.settings_tab.close_roblox_on_open': 'Roblox beim Öffnen schließen',
+    'ui.gui.settings_tab.close_roblox_on_open_tooltip': 'Windows mit Env Proxy: Ist Roblox beim Start von Fleasion schon offen, wird es geschlossen und über Fleasion neu geöffnet.\nWenn dies aus ist, bleibt Roblox offen, und Fleasion wirkt erst, wenn du Roblox neu öffnest.',
     'ui.gui.settings_tab.close_scraped_games_menu_on_open': 'Menü „Erfasste Spiele“ beim Öffnen schließen',
     'ui.gui.settings_tab.close_to_tray': 'In den Infobereich schließen',
     'ui.gui.settings_tab.close_viewer_on_replace': 'Vorschau beim Ersetzen schließen',

@@ -1851,6 +1851,7 @@ SWEDISH: dict[str, str] = {
     'ui.gui.settings_tab.client': 'Klient',
     'ui.gui.settings_tab.close_env_proxied_roblox_player_on_exit': 'Stäng Env-Proxied Roblox Player vid avsluta',
     'ui.gui.settings_tab.close_roblox_on_open': 'Stäng Roblox vid öppen',
+    'ui.gui.settings_tab.close_roblox_on_open_tooltip': 'Windows med Env Proxy: om Roblox redan är öppet när Fleasion startar stängs det och öppnas igen via Fleasion.\nNär detta är av förblir Roblox öppet, och Fleasion fungerar när du har öppnat Roblox igen.',
     'ui.gui.settings_tab.close_scraped_games_menu_on_open': 'Stäng Scraped Games-menyn på Öppna',
     'ui.gui.settings_tab.close_to_tray': 'Minimera till systemfältet',
     'ui.gui.settings_tab.close_viewer_on_replace': 'Stäng Viewer på Byt ut',

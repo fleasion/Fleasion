@@ -1851,6 +1851,7 @@ CHINESE: dict[str, str] = {
     'ui.gui.settings_tab.client': '客户端',
     'ui.gui.settings_tab.close_env_proxied_roblox_player_on_exit': '退出时关闭使用 Env Proxy 的 Roblox Player',
     'ui.gui.settings_tab.close_roblox_on_open': '打开 Fleasion 时关闭 Roblox',
+    'ui.gui.settings_tab.close_roblox_on_open_tooltip': 'Windows 使用 Env Proxy 时：如果 Fleasion 启动时 Roblox 已经打开，则会将其关闭并通过 Fleasion 重新打开。\n关闭此选项时，Roblox 会保持打开，重新打开 Roblox 后 Fleasion 才会生效。',
     'ui.gui.settings_tab.close_scraped_games_menu_on_open': '打开时关闭“已抓取游戏”菜单',
     'ui.gui.settings_tab.close_to_tray': '关闭到托盘',
     'ui.gui.settings_tab.close_viewer_on_replace': '替换时关闭查看器',

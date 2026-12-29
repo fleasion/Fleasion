@@ -1851,6 +1851,7 @@ TURKISH: dict[str, str] = {
     'ui.gui.settings_tab.client': 'İstemci',
     'ui.gui.settings_tab.close_env_proxied_roblox_player_on_exit': 'Çıkışta Env-Proxy’li Roblox Player’ı Kapat',
     'ui.gui.settings_tab.close_roblox_on_open': 'Açarken Roblox’u Kapat',
+    'ui.gui.settings_tab.close_roblox_on_open_tooltip': 'Env Proxy ile Windows: Fleasion başladığında Roblox zaten açıksa kapatılır ve Fleasion üzerinden yeniden açılır.\nBu kapalıyken Roblox açık kalır ve Fleasion, Roblox’u yeniden açtığınızda çalışır.',
     'ui.gui.settings_tab.close_scraped_games_menu_on_open': 'Açılırken Mevcut Oyunlar Menüsünü Kapat',
     'ui.gui.settings_tab.close_to_tray': 'Sistem Tepsisine Kapat',
     'ui.gui.settings_tab.close_viewer_on_replace': 'Değiştirince Görüntüleyiciyi Kapat',

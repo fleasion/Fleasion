@@ -1851,6 +1851,7 @@ VIETNAMESE: dict[str, str] = {
     'ui.gui.settings_tab.client': 'Ứng dụng',
     'ui.gui.settings_tab.close_env_proxied_roblox_player_on_exit': 'Đóng Roblox Player dùng Env Proxy khi thoát',
     'ui.gui.settings_tab.close_roblox_on_open': 'Đóng Roblox khi mở',
+    'ui.gui.settings_tab.close_roblox_on_open_tooltip': 'Windows với Env Proxy: nếu Roblox đang mở khi Fleasion khởi động, Roblox sẽ được đóng rồi mở lại qua Fleasion.\nKhi tắt tùy chọn này, Roblox vẫn mở và Fleasion sẽ hoạt động sau khi bạn mở lại Roblox.',
     'ui.gui.settings_tab.close_scraped_games_menu_on_open': 'Đóng menu Trò chơi đã thu thập khi mở',
     'ui.gui.settings_tab.close_to_tray': 'Ẩn xuống khay hệ thống khi đóng',
     'ui.gui.settings_tab.close_viewer_on_replace': 'Đóng trình xem sau khi thay thế',
