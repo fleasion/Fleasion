@@ -220,7 +220,7 @@ pub fn to_keyframes<'a>(source: impl Into<Source<'a>>) -> Result<Vec<u8>, Animat
 /// Names what [`to_curves`] writes. It changes whenever the curves written
 /// for the same animation would, so caches of converted files can be keyed
 /// on it
-pub const CURVES_VERSION: &[u8] = b"curves-v4-turns-follow-their-arc";
+pub const CURVES_VERSION: &[u8] = b"curves-v5-roblox-ticks-and-markers";
 
 /// The document as XML with every KeyframeSequence converted to a
 /// CurveAnimation. Fails if it has no animation of either kind
@@ -254,7 +254,7 @@ pub fn to_curves<'a>(
 
 /// Names what [`convert_rig`] writes, for caches of converted files as
 /// [`CURVES_VERSION`] is
-pub const RIG_VERSION: &[u8] = b"rig-v3-cut-easing-unposed-parts";
+pub const RIG_VERSION: &[u8] = b"rig-v4-roblox-ticks-and-in-out-easing";
 
 /// The animation as XML keyframes retargeted to the `target` rig, R6 or
 /// R15. CurveAnimations are converted to keyframes first. Fails if there are

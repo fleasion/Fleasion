@@ -10,7 +10,7 @@ use super::{bytes, children, name};
 use crate::rbx::{Document, Instance};
 
 /// How many curve ticks make a second
-pub(super) const TICKS_PER_SECOND: f64 = 14400.;
+pub(super) const TICKS_PER_SECOND: f64 = 2400.;
 
 /// How a curve goes from a key to the next, as its byte in `ValuesAndTimes`
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

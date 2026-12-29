@@ -609,10 +609,9 @@ pub(super) fn to_curves(document: &mut Document) -> Result<(), AnimationError> {
                 }
             }
         }
-        let times: Vec<f64> = keyframes
-            .iter()
-            .map(|keyframe| number(keyframe, "Time").unwrap_or_default())
-            .collect();
+        if let Some(last) = keyframes.last() {
+            keys.hold_until(number(last, "Time").unwrap_or_default());
+        }
 
         let properties = [
             (
@@ -626,11 +625,14 @@ pub(super) fn to_curves(document: &mut Document) -> Result<(), AnimationError> {
             ),
         ];
         let curve_animation = add(document, "CurveAnimation", parent, properties)?;
-        tree.add_contents(document, curve_animation, &keys, &times)?;
+        tree.add_contents(document, curve_animation, &keys)?;
         for (event, markers) in &events {
             let properties = [
                 ("Name", Variant::String(event.clone())),
-                ("Markers", Variant::BinaryString(encode_markers(markers))),
+                (
+                    "ValuesAndTimes",
+                    Variant::BinaryString(encode_markers(markers)),
+                ),
             ];
             add(document, "MarkerCurve", Some(curve_animation), properties)?;
         }
@@ -647,6 +649,24 @@ struct Keys {
     /// Each facial control's value at each keyframe that sets it with weight,
     /// by control name
     controls: BTreeMap<String, Vec<(f64, f64, Easing)>>,
+}
+
+impl Keys {
+    /// Keeps an animation as long as its keyframes, even if the last of them
+    /// pose nothing, by holding the part that is posed last until `time`
+    fn hold_until(&mut self, time: f64) {
+        let ends = self.parts.values_mut().filter(|keys| !keys.is_empty());
+        let latest = ends.max_by(|a, b| {
+            let end = |keys: &[(f64, Transform, Easing)]| keys.last().map_or(0., |key| key.0);
+            return end(a).total_cmp(&end(b));
+        });
+        if let Some(keys) = latest
+            && let Some(&(end, pose, _)) = keys.last()
+            && end < time
+        {
+            keys.push((time, pose, Easing::LINEAR));
+        }
+    }
 }
 
 /// A part in the keyframes' pose tree, with the parts attached under it and
@@ -723,7 +743,6 @@ impl Bone {
         document: &mut Document,
         parent: Referent,
         keys: &Keys,
-        times: &[f64],
     ) -> Result<(), AnimationError> {
         if !self.face_controls.is_empty() {
             let folder = add(
@@ -747,28 +766,30 @@ impl Bone {
             }
         }
         for child in &self.children {
-            child.add_folder(document, parent, keys, times)?;
+            child.add_folder(document, parent, keys)?;
         }
         return Ok(());
     }
 
     /// Adds the bone's folder under `parent`, with its position and rotation
-    /// curves and what is under it. A bone no keyframe poses holds the
-    /// identity at every time
+    /// curves and what is under it. A bone no keyframe poses gets no curves,
+    /// which would keep it from following other animations
     fn add_folder(
         &self,
         document: &mut Document,
         parent: Referent,
         keys: &Keys,
-        times: &[f64],
     ) -> Result<(), AnimationError> {
-        let bone_keys = match keys.parts.get(&self.name) {
-            Some(bone_keys) => eased(bone_keys, Transform::lerp),
-            None => times
-                .iter()
-                .map(|&time| (ticks(time), Transform::IDENTITY, Interpolation::Linear))
-                .collect(),
+        let folder = add(
+            document,
+            "Folder",
+            Some(parent),
+            [("Name", Variant::String(self.name.clone()))],
+        )?;
+        let Some(bone_keys) = keys.parts.get(&self.name) else {
+            return self.add_contents(document, folder, keys);
         };
+        let bone_keys = eased(bone_keys, Transform::lerp);
         let mut angles = [0.; 3];
         let mut positions = Vec::with_capacity(bone_keys.len());
         let mut rotations = Vec::with_capacity(bone_keys.len());
@@ -791,13 +812,6 @@ impl Bone {
             }
         }
 
-        let folder = add(
-            document,
-            "Folder",
-            Some(parent),
-            [("Name", Variant::String(self.name.clone()))],
-        )?;
-
         // Position axes, then rotation axes in Roblox's XYZ order
         let position = add(
             document,
@@ -816,7 +830,7 @@ impl Bone {
             ],
         )?;
         add_axis_curves(document, rotation, &rotations)?;
-        return self.add_contents(document, folder, keys, times);
+        return self.add_contents(document, folder, keys);
     }
 }
 
@@ -971,15 +985,22 @@ fn copied(instance: &Instance, property: &str, default: Variant) -> Variant {
         .unwrap_or(default);
 }
 
-/// The `Markers` of a MarkerCurve with these events, each its time in
+/// The `ValuesAndTimes` of a MarkerCurve with these events, each its time in
 /// seconds and its value, in the layout [`markers`] reads
 fn encode_markers(markers: &[(f64, String)]) -> Vec<u8> {
+    let count = (markers.len() as u32).to_le_bytes();
     let mut out = Vec::new();
-    out.extend((markers.len() as u32).to_le_bytes());
-    for (time, value) in markers {
-        out.extend((*time as f32).to_le_bytes());
-        out.extend((value.len() as u32).to_le_bytes());
-        out.extend(value.as_bytes());
+    out.extend(2u32.to_le_bytes());
+    out.extend(count);
+    for (_, value) in markers {
+        // A zero byte ends the value, so it can't hold one
+        out.extend(value.bytes().take_while(|&byte| byte != 0));
+        out.push(0);
+    }
+    out.extend(1u32.to_le_bytes());
+    out.extend(count);
+    for (time, _) in markers {
+        out.extend(ticks(*time).to_le_bytes());
     }
     return out;
 }
@@ -995,9 +1016,10 @@ struct Marker {
 }
 
 /// The markers of every MarkerCurve under an instance. Each curve's
-/// `Markers` data is a `u32` count, then per marker an `f32` time in
-/// seconds and a `u32`-length string. A truncated list keeps the markers
-/// read before the cut
+/// `ValuesAndTimes` data is a `u32` version and marker count, then a string
+/// per marker that ends in a zero byte, then a `u32` version and count and a
+/// `u32` tick per marker. Truncated data gives the markers whose ticks are
+/// still there
 fn markers(document: &Document, root: Referent) -> Vec<Marker> {
     let mut markers = Vec::new();
     for referent in document.descendants(root) {
@@ -1007,26 +1029,30 @@ fn markers(document: &Document, root: Referent) -> Vec<Marker> {
         if curve.class_name != "MarkerCurve" {
             continue;
         }
-        let Some(data) = bytes(curve, "Markers") else {
+        let Some(data) = bytes(curve, "ValuesAndTimes") else {
+            continue;
+        };
+        let Some(count) = word_at(data, 4).filter(|&count| count <= MAX_MARKERS) else {
             continue;
         };
 
-        let Some(count) = word_at(data, 0).filter(|&count| count <= MAX_MARKERS) else {
-            continue;
-        };
-        let mut offset = 4;
+        // The ticks come after all the values
+        let mut values = Vec::new();
+        let mut offset = 8;
         for _ in 0..count {
-            let time = word_at(data, offset).map(f32::from_bits);
-            let length = word_at(data, offset + 4).map(|length| length as usize);
-            let (Some(time), Some(length)) = (time, length) else {
+            let rest = data.get(offset..).unwrap_or_default();
+            let Some(length) = rest.iter().position(|&byte| byte == 0) else {
                 break;
             };
-            let Some(value) = data.get(offset + 8..(offset + 8).saturating_add(length)) else {
+            values.push(&rest[..length]);
+            offset += length + 1;
+        }
+        for (index, value) in values.into_iter().enumerate() {
+            let Some(tick) = word_at(data, offset + 8 + index * 4) else {
                 break;
             };
-            offset += 8 + length;
             markers.push(Marker {
-                tick: ticks(f64::from(time)),
+                tick,
                 name: name(curve).to_owned(),
                 value: String::from_utf8_lossy(value).into_owned(),
             });

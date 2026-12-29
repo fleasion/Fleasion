@@ -206,7 +206,7 @@ fn curves_become_keyframes_with_each_axis_interpolated() -> TestResult {
         Some(head),
         vec![],
     )?;
-    let x_keys = float_curve(&[(0, 0.), (14400, 2.)]);
+    let x_keys = float_curve(&[(0, 0.), (2400, 2.)]);
     add(
         &mut document,
         "FloatCurve",
@@ -214,7 +214,7 @@ fn curves_become_keyframes_with_each_axis_interpolated() -> TestResult {
         Some(position),
         vec![("ValuesAndTimes", x_keys)],
     )?;
-    let y_keys = float_curve(&[(7200, 5.)]);
+    let y_keys = float_curve(&[(1200, 5.)]);
     add(
         &mut document,
         "FloatCurve",
@@ -239,16 +239,20 @@ fn curves_become_keyframes_with_each_axis_interpolated() -> TestResult {
         Some(face),
         vec![("ValuesAndTimes", jaw_keys)],
     )?;
-    let mut markers = 1u32.to_le_bytes().to_vec();
-    markers.extend(0.25f32.to_le_bytes());
-    markers.extend(4u32.to_le_bytes());
-    markers.extend(b"step");
+    let mut markers = Vec::new();
+    for word in [2u32, 1] {
+        markers.extend(word.to_le_bytes());
+    }
+    markers.extend(b"step\0");
+    for word in [1u32, 1, 600] {
+        markers.extend(word.to_le_bytes());
+    }
     add(
         &mut document,
         "MarkerCurve",
         "Footstep",
         Some(animation),
-        vec![("Markers", Variant::BinaryString(markers))],
+        vec![("ValuesAndTimes", Variant::BinaryString(markers))],
     )?;
 
     let converted = rbx::decode(&to_keyframes(&rbx::binary::encode(&document))?)?;
@@ -927,7 +931,7 @@ fn curves_turning_past_half_a_circle_keep_their_direction() -> TestResult {
         vec![],
         &[(
             "Y",
-            keyed_curve(&[(0, 0., LINEAR, 0.), (14400, tau, LINEAR, 0.)]),
+            keyed_curve(&[(0, 0., LINEAR, 0.), (2400, tau, LINEAR, 0.)]),
         )],
     )?;
     let converted = to_keyframes(&rbx::binary::encode(&spin))?;
@@ -950,6 +954,9 @@ fn easing_survives_curves_retargeting_and_playback() -> TestResult {
         (5, 0, 0.015625, 0.421875),
         (5, 1, 0.578125, 0.984375),
         (3, 0, 0.578125, 0.984375),
+        (4, 0, 0.027344, 0.527344),
+        (4, 2, 0.117188, 0.617188),
+        (2, 2, 0.011969, 0.988031),
         (0, 0, 0.25, 0.75),
     ] {
         let data = sparse_sequence(&[
@@ -1001,7 +1008,7 @@ fn easing_spans_keyframes_that_leave_the_part_out() -> TestResult {
 #[test]
 fn curve_keys_keep_their_interpolation() -> TestResult {
     let keys = |interpolation, right| {
-        keyed_curve(&[(0, 0., interpolation, right), (14400, 1., LINEAR, 0.)])
+        keyed_curve(&[(0, 0., interpolation, right), (2400, 1., LINEAR, 0.)])
     };
     for (interpolation, right, early, late) in [
         (CONSTANT, 0., 0., 0.),
@@ -1098,7 +1105,7 @@ fn quaternion_rotation_curves_turn_their_part() -> TestResult {
     data.extend(1u32.to_le_bytes());
     data.extend(2u32.to_le_bytes());
     data.extend(0u32.to_le_bytes());
-    data.extend(14400u32.to_le_bytes());
+    data.extend(2400u32.to_le_bytes());
 
     let document = curve_animation(
         "Head",
@@ -1325,7 +1332,7 @@ fn rigs_are_detected_from_the_parts_curves_pose() -> TestResult {
         vec![],
         &[(
             "X",
-            keyed_curve(&[(0, 0., CUBIC, 0.), (14400, 1., CUBIC, 0.)]),
+            keyed_curve(&[(0, 0., CUBIC, 0.), (2400, 1., CUBIC, 0.)]),
         )],
     )?;
     let animation = document.roots().next().ok_or("no animation")?.referent();
@@ -1476,7 +1483,38 @@ fn retargeting_gives_no_weight_to_parts_that_are_never_posed() -> TestResult {
             .map(super::name)
             .collect();
         assert_eq!(weighted, expected.iter().copied().collect(), "{posed:?}");
+
+        // Curves have no weight, so any at all would hold a part still
+        let curves = rbx::decode(&to_curves(
+            &convert_rig(&sparse_sequence(&frames)?, target)?,
+            None,
+        )?)?;
+        let curved: std::collections::BTreeSet<&str> = curves
+            .instances()
+            .filter(|folder| folder.class_name == "Folder")
+            .filter(|folder| {
+                super::children(&curves, folder).any(|child| child.class_name == "Vector3Curve")
+            })
+            .map(super::name)
+            .collect();
+        assert_eq!(curved, expected.iter().copied().collect(), "{posed:?}");
     }
+    return Ok(());
+}
+
+#[test]
+fn curves_last_as_long_as_the_keyframes() -> TestResult {
+    let data = sparse_sequence(&[
+        (
+            0.,
+            vec![("Torso", moved(0.), 0, 0), ("Head", moved(0.), 0, 0)],
+        ),
+        (0.5, vec![("Head", moved(1.), 0, 0)]),
+        (2., vec![]),
+    ])?;
+    let curves = to_curves(&data, None)?;
+    assert_eq!(Playback::read(&curves)?.duration(), 2.);
+    assert_eq!(played(&curves, "Head", 1.5)?.position.x, 1.);
     return Ok(());
 }
 
@@ -1513,5 +1551,82 @@ fn curves_follow_the_arc_between_two_poses() -> TestResult {
         (1., vec![("Head", turned(1, 80.), 0, 0)]),
     ])?;
     assert_eq!(keyframes(&to_curves(&plain, None)?)?.len(), 2);
+    return Ok(());
+}
+
+/// Curves as Roblox Studio saved them, with keys and markers at 0.2, 1 and
+/// 2.5 seconds
+const STUDIO_FLOATS: &str = "02000000040000000000 0000803f 00000000 00000000 0100 00000040 0000a03f 0000a03f \
+     0203 00004040 0000003f 0000803e 0100 00008040 00000000 00000000 \
+     01000000 04000000 00000000 e0010000 60090000 70170000";
+const STUDIO_MARKERS: &str =
+    "02000000 03000000 61626300 646500 00 01000000 03000000 e0010000 60090000 70170000";
+
+fn hex(text: &str) -> Vec<u8> {
+    let digits: Vec<u32> = text.chars().filter_map(|char| char.to_digit(16)).collect();
+    return digits
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|[high, low]| (high * 16 + low) as u8)
+        .collect();
+}
+
+#[test]
+fn curves_saved_by_studio_play_at_their_own_times() -> TestResult {
+    let mut document = curve_animation(
+        "Head",
+        "Vector3Curve",
+        vec![],
+        &[("X", Variant::BinaryString(hex(STUDIO_FLOATS)))],
+    )?;
+    let animation = document.roots().next().ok_or("no animation")?.referent();
+    let properties = vec![("ValuesAndTimes", Variant::BinaryString(hex(STUDIO_MARKERS)))];
+    add(
+        &mut document,
+        "MarkerCurve",
+        "Step",
+        Some(animation),
+        properties,
+    )?;
+
+    // The values are what Studio itself gives for these times
+    let data = rbx::binary::encode(&document);
+    for (time, expected) in [(0.1, 1.), (0.6, 2.5), (1.5, 3.314815), (1.75, 3.546875)] {
+        let x = played(&data, "Head", time)?.position.x;
+        assert!(
+            (x - expected).abs() < 0.01,
+            "at {time}: {x} is not {expected}"
+        );
+    }
+
+    let converted = rbx::decode(&to_keyframes(&data)?)?;
+    let mut markers = Vec::new();
+    for marker in converted
+        .instances()
+        .filter(|instance| instance.class_name == "KeyframeMarker")
+    {
+        let keyframe = marker.parent().and_then(|parent| converted.get(parent));
+        let time = keyframe.and_then(|keyframe| super::number(keyframe, "Time"));
+        let Some(Variant::String(value)) = marker.properties.get("Value") else {
+            return Err("a marker without a value".into());
+        };
+        markers.push((time.ok_or("a marker without a time")?, value.as_str()));
+    }
+    markers.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let expected = [(0.2, "abc"), (1., "de"), (2.5, "")];
+    assert_eq!(markers.len(), expected.len());
+    for ((time, value), (expected_time, expected_value)) in markers.into_iter().zip(expected) {
+        assert!((time - expected_time).abs() < 1e-4);
+        assert_eq!(value, expected_value);
+    }
+
+    // They are written the way Studio writes them
+    let curves = rbx::decode(&to_curves(&to_keyframes(&data)?, None)?)?;
+    let written = curves
+        .instances()
+        .find(|instance| instance.class_name == "MarkerCurve");
+    let written = written.and_then(|curve| curve.properties.get("ValuesAndTimes"));
+    assert_eq!(written, Some(&Variant::BinaryString(hex(STUDIO_MARKERS))));
     return Ok(());
 }

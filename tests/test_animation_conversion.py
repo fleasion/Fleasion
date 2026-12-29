@@ -90,7 +90,7 @@ def test_curve_animation_export_preserves_sparse_track() -> None:
     assert version == 2
     assert section_type == 1
     assert values == [1.0, 3.0]
-    assert ticks == [0, 14400]
+    assert ticks == [0, 2400]
 
 
 def test_cache_manager_exports_binary_keyframes_as_curve_animation(

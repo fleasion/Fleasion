@@ -96,8 +96,7 @@ impl Easing {
         return match self.direction {
             Direction::In => self.style.shape(alpha),
             Direction::Out => 1. - self.style.shape(1. - alpha),
-            Direction::InOut if alpha < 0.5 => self.style.shape(alpha * 2.) / 2.,
-            Direction::InOut => 1. - self.style.shape(2. - alpha * 2.) / 2.,
+            Direction::InOut => self.style.in_out(alpha),
         };
     }
 }
@@ -109,13 +108,34 @@ impl Style {
         return match self {
             Self::Linear | Self::Constant => alpha,
             Self::Cubic => alpha.powi(3),
-            Self::Elastic => {
-                let back = alpha - 1.;
-                -(10. * back).exp2() * ((back - 0.075) * TAU / 0.3).sin()
-            }
+            Self::Elastic => swing(alpha, 0.3),
             Self::Bounce => 1. - fall(1. - alpha),
         };
     }
+
+    /// The style's `InOut` movement at `alpha`, which goes in up to the
+    /// middle and mirrors that from there
+    fn in_out(self, alpha: f64) -> f64 {
+        if alpha > 0.5 {
+            return match self {
+                // Roblox bounces in a second time instead
+                Self::Bounce => 0.5 + self.shape(alpha * 2. - 1.) / 2.,
+                _ => 1. - self.in_out(1. - alpha),
+            };
+        }
+        return match self {
+            // Its waves are longer than those of `In` and `Out`
+            Self::Elastic => swing(alpha * 2., 0.45) / 2.,
+            _ => self.shape(alpha * 2.) / 2.,
+        };
+    }
+}
+
+/// How far something on a spring has come at `alpha` of its time, when it
+/// swings ever wider before it goes, a wave taking `period`
+fn swing(alpha: f64, period: f64) -> f64 {
+    let back = alpha - 1.;
+    return -(10. * back).exp2() * ((back - period / 4.) * TAU / period).sin();
 }
 
 /// How far something dropped has come at `alpha` of its time, when it
