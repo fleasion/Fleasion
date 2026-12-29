@@ -1,4 +1,4 @@
-"""Manually authored Vietnamese translations for Fleasion."""
+"""Manually authored Vietnamese translations for Fleasion by lathienvu-yt."""
 
 import string
 
@@ -842,7 +842,7 @@ VIETNAMESE: dict[str, str] = {
     'settings.export_naming.name': 'Tên',
     'settings.export_naming.section': 'Cách đặt tên tệp xuất',
     'settings.footer.clear_cache': 'Xóa bộ nhớ đệm',
-    'settings.language.fallback_note': 'Tiếng Anh sẽ tự động được dùng nếu ngôn ngữ đã lưu không hợp lệ hoặc không khả dụng. Thay đổi ngôn ngữ có hiệu lực sau khi khởi động lại Fleasion.',
+    'settings.language.fallback_note': 'Tự động chuyển về tiếng Anh nếu ngôn ngữ đã lưu không hợp lệ hoặc không khả dụng. Thay đổi sẽ có hiệu lực sau khi khởi động lại Fleasion.',
     'settings.language.label': 'Ngôn ngữ',
     'settings.language.restart_required_body': 'Khởi động lại Fleasion để áp dụng ngôn ngữ mới. Phiên hiện tại sẽ vẫn sử dụng ngôn ngữ cũ.',
     'settings.language.restart_required_title': 'Cần khởi động lại',

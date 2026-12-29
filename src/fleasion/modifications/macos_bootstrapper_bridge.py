@@ -72,6 +72,7 @@ class MacBootstrapperBridge(QObject):
         self._restore_signature: tuple[str, ...] = ()
         self._topology_refresh_lock = threading.Lock()
         self._managed_reapply_lock = threading.Lock()
+        self._settings_signatures_lock = threading.Lock()
         self._launch_guard_deadline = 0.0
         self._player_seen_at = 0.0
         self._managed_signatures: dict[Path, tuple[int, int] | None] = {}
@@ -186,23 +187,27 @@ class MacBootstrapperBridge(QObject):
 
         changed = False
         launch_rewrite = False
-        for target in targets:
-            signature = self._file_signature(target)
-            was_known = target in self._settings_signatures
-            if self._settings_signatures.get(target) != signature:
-                self._settings_signatures[target] = signature
-                changed = changed or signature is not None
-                launch_rewrite = launch_rewrite or (
-                    was_known and signature is not None and not self._internal_reapply_active
-                )
+        with self._settings_signatures_lock:
+            for stale in set(self._settings_signatures) - target_set:
+                self._settings_signatures.pop(stale, None)
+            if self._internal_reapply_active:
+                return
+            for target in targets:
+                signature = self._file_signature(target)
+                was_known = target in self._settings_signatures
+                if self._settings_signatures.get(target) != signature:
+                    self._settings_signatures[target] = signature
+                    changed = changed or signature is not None
+                    launch_rewrite = launch_rewrite or (was_known and signature is not None)
 
         if changed:
             updated = self._manager.reassert_macos_bootstrapper_fast_flags()
             launch_rewrite = launch_rewrite or bool(updated)
             # Atomic replacement changes the signature once more. Record the
             # resulting state now so the fallback poll does not do extra work.
-            for target in targets:
-                self._settings_signatures[target] = self._file_signature(target)
+            with self._settings_signatures_lock:
+                for target in targets:
+                    self._settings_signatures[target] = self._file_signature(target)
             self._sync_watches()
             if launch_rewrite:
                 if callable(self._custom_fflag_prepare):
@@ -260,7 +265,8 @@ class MacBootstrapperBridge(QObject):
         if not self._managed_reapply_lock.acquire(blocking=False):
             return
         try:
-            self._internal_reapply_active = True
+            with self._settings_signatures_lock:
+                self._internal_reapply_active = True
             self._manager.reapply_all()
             if callable(self._custom_fflag_seed):
                 _invoke_custom_fflag(
@@ -270,7 +276,10 @@ class MacBootstrapperBridge(QObject):
             self._managed_signatures = self._path_signatures(self._manager.managed_resource_paths())
             self._managed_reapply_passes = max(self._managed_reapply_passes - 1, 0)
         finally:
-            self._internal_reapply_active = False
+            targets = self._settings_targets()
+            with self._settings_signatures_lock:
+                self._settings_signatures = self._path_signatures(targets)
+                self._internal_reapply_active = False
             self._managed_reapply_lock.release()
 
     def _reconcile_topology(self) -> None:

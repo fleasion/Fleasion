@@ -62,10 +62,20 @@ def test_direct_hosts_splice_probe_requires_upstream_tls_handshake(tmp_path: Pat
         )
         try:
             await proxy.start()
+            connected: set[int] = set()
+            accepted: set[int] = set()
+            progress: dict[int, str] = {}
+            proxy.connections.startup_progress = progress
+            proxy.connections.startup_peer_ports = accepted
             ok, failures = await self_tests.splice_connect_probe_result(
-                {host}, proxy.port, explicit_proxy=False
+                {host}, proxy.port, explicit_proxy=False, connected_ports=connected
             )
+            proxy.connections.startup_peer_ports = None
             assert ok, failures
+            assert len(connected) == 1
+            proxy.connections.startup_progress = None
+            assert accepted == connected
+            assert [progress[p] for p in connected] == ['upstream TCP connected']
             assert names == [host]
             listener.close()
             await listener.wait_closed()
@@ -260,3 +270,66 @@ def test_rosemary_running_cert_patch_guard_respects_explicit_legacy_opt_out(
     assert roblox_ca._splice_ca_patch_unneeded()
     monkeypatch.setenv('FLEASION_SPLICE', '0')
     assert not roblox_ca._splice_ca_patch_unneeded()
+
+
+@pytest.mark.parametrize(
+    ('connected', 'accepted', 'already_retried', 'retry'),
+    [
+        ({51001, 51002}, {52000}, False, True),
+        ({51001, 51002}, {51001}, False, False),
+        (set(), set(), False, False),
+        ({51001}, set(), True, False),
+    ],
+)
+def test_windows_hosts_listener_retry(
+    monkeypatch: pytest.MonkeyPatch,
+    connected: set[int],
+    accepted: set[int],
+    already_retried: bool,
+    retry: bool,
+) -> None:
+    from fleasion.proxy.runtime.event_loop import RetryWithSelectorError
+
+    class FakeProactorEventLoop(asyncio.AbstractEventLoop):
+        pass
+
+    stopped: list[bool] = []
+    errors: list[str] = []
+    connections = SimpleNamespace(startup_peer_ports=None)
+
+    async def stop() -> None:
+        stopped.append(True)
+
+    async def probe(
+        _hosts: set[str], _port: int, *, explicit_proxy: bool, connected_ports: set[int]
+    ) -> tuple[bool, list[str]]:
+        assert not explicit_proxy
+        connected_ports.update(connected)
+        connections.startup_peer_ports.update(accepted)
+        return False, ['probe.test: TimeoutError']
+
+    monkeypatch.setattr(host_os, 'IS_WINDOWS', True)
+    monkeypatch.setattr(self_tests, 'splice_connect_probe_result', probe)
+    owner = ProxyMaster.__new__(ProxyMaster)
+    attach_runtime(owner)
+    owner._loop = FakeProactorEventLoop()
+    owner._loop_fallback.selector_attempted = already_retried
+    owner._proxy = cast(
+        'FleasionProxy', SimpleNamespace(tls_splice=True, connections=connections, stop=stop)
+    )
+    owner.__dict__['_emit_proxy_start_error'] = lambda code, _details: errors.append(code)
+    check = owner._verify_proxy_startup_tls(
+        False,
+        {'ca_cert_path': Path('unused')},  # type: ignore[arg-type]
+        {'active_hosts': {'probe.test'}, 'listen_port': 443},  # type: ignore[arg-type]
+    )
+    if retry:
+        with pytest.raises(RetryWithSelectorError):
+            asyncio.run(check)
+        assert not errors
+    else:
+        assert not asyncio.run(check)
+        assert errors == ['tls_self_test_failed']
+    assert stopped == [True]
+    assert connections.startup_peer_ports is None
+    assert connections.startup_progress is None

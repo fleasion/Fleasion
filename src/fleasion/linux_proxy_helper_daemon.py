@@ -885,12 +885,22 @@ def _apply_hosts_delta(previous_hosts: set[str], updated_hosts: set[str]) -> Non
 
     retained_lines: list[str] = []
     for line in existing.splitlines(keepends=True):
-        active = line.split('#', 1)[0].strip()
+        active, marker, suffix = line.partition(HOSTS_MARKER)
         parts = active.split()
-        line_hosts: set[str] = {part.lower() for part in parts[1:]} if len(parts) >= 2 else set()
-        if HOSTS_MARKER in line and line_hosts & removed_hosts:
+        if (
+            not marker
+            or suffix.strip()
+            or '#' in active
+            or len(parts) < 2
+            or parts[0] != '127.0.0.1'
+        ):
+            retained_lines.append(line)
             continue
-        retained_lines.append(line)
+        names = [name for name in parts[1:] if name.lower() not in removed_hosts]
+        if len(names) == len(parts) - 1:
+            retained_lines.append(line)
+        elif names:
+            retained_lines.append(f'{parts[0]} {" ".join(names)} {marker}{suffix}')
 
     content = ''.join(retained_lines)
     entries = _parse_active_loopback_hosts(content)

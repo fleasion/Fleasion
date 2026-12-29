@@ -225,7 +225,8 @@ def send_running_instance_command(payload: str, timeout_ms: int) -> bool:
     socket.write(payload.encode())
     socket.waitForBytesWritten(1000)
     socket.disconnectFromServer()
-    socket.waitForDisconnected(1000)
+    if socket.state() != QLocalSocket.LocalSocketState.UnconnectedState:
+        socket.waitForDisconnected(1000)
     return True
 
 

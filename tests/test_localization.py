@@ -22,6 +22,7 @@ from fleasion.translations.es import SPANISH
 from fleasion.translations.fil import FILIPINO
 from fleasion.translations.fr import FRENCH
 from fleasion.translations.it import ITALIAN
+from fleasion.translations.ja import JAPANESE
 from fleasion.translations.kk import KAZAKH
 from fleasion.translations.nl import DUTCH
 from fleasion.translations.pl import POLISH
@@ -52,6 +53,7 @@ def _settings_language_change(settings_module: object, tab: object) -> None:
 
 
 _TRANSLATED_CATALOGS = {
+    'ja': JAPANESE,
     'ar': ARABIC,
     'es': SPANISH,
     'pt': PORTUGUESE,
@@ -73,6 +75,7 @@ _TRANSLATED_CATALOGS = {
 def test_english_is_default_and_supported_languages_are_available() -> None:
     assert localization.available_languages() == (
         ('en', 'English'),
+        ('ja', '日本語'),
         ('ar', 'العربية'),
         ('es', 'Español'),
         ('pt', 'Português (Brasil)'),
@@ -91,6 +94,8 @@ def test_english_is_default_and_supported_languages_are_available() -> None:
     )
     assert localization.normalize_language(None) == 'en'
     assert localization.normalize_language('en-US') == 'en'
+    assert localization.normalize_language('ja') == 'ja'
+    assert localization.normalize_language('ja-JP') == 'ja'
     assert localization.normalize_language('ar') == 'ar'
     assert localization.normalize_language('ar-SA') == 'ar'
     assert localization.normalize_language('ar_EG') == 'ar'
@@ -192,6 +197,7 @@ def test_translation_catalogs_match_english_keys_markup_and_placeholders() -> No
     tag_re = re.compile(r'<[^>]+>')
 
     for catalog in (
+        JAPANESE,
         ARABIC,
         SPANISH,
         PORTUGUESE,

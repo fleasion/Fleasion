@@ -793,6 +793,7 @@ class ProxyMaster:
                 'Keeping existing intercept routes unchanged because their upstream '
                 f'endpoints are unavailable: {", ".join(sorted(missing_retained_hosts))}',
             )
+            return
         added_endpoints = dns.resolve_real_endpoints(added_hosts) if added_hosts else {}
         real_endpoints.update(added_endpoints)
         upstream_setup.log_upstream_ip_coverage(desired_hosts, real_endpoints)
@@ -801,7 +802,7 @@ class ProxyMaster:
             if not linux_proxy_helper.update_helper_hosts(desired_hosts):
                 log_buffer.log(
                     'Hosts',
-                    'Failed to request Linux helper username spoofer hosts update',
+                    'Failed to request Linux helper proxy hosts update',
                 )
                 return
             # The helper changes /etc/hosts, but the direct splice listener
@@ -819,18 +820,14 @@ class ProxyMaster:
             )
             return
 
-        if host_os.IS_MACOS and not host_os.is_admin():
-            hosts_updated = hosts_file.add_hosts_entries(desired_hosts)
-        else:
-            hosts_updated = (
-                not removed_hosts or hosts_file.remove_hosts_entries(removed_hosts)
-            ) and (not added_hosts or hosts_file.add_hosts_entries(added_hosts))
-        if not hosts_updated:
-            log_buffer.log('Hosts', 'Failed to update username spoofer hosts entries')
+        # Full cleanup also removes stale entries from older versions. A live
+        # feature toggle must preserve the other routes in the same file.
+        if not hosts_file.add_hosts_entries(desired_hosts, removed_hosts=removed_hosts):
+            log_buffer.log('Hosts', 'Failed to update active proxy hosts entries')
             return
         dns.flush_dns()
         if not hosts_file.verify_hosts_entries(desired_hosts):
-            log_buffer.log('Hosts', 'Failed to verify username spoofer hosts entries')
+            log_buffer.log('Hosts', 'Failed to verify active proxy hosts entries')
             return
 
         upstream_setup.set_proxy_upstream_endpoints(proxy, real_endpoints)
@@ -1009,9 +1006,50 @@ class ProxyMaster:
             return True
 
         if self._proxy is not None and self._proxy.tls_splice:
-            ok, failures = await self_tests.splice_connect_probe_result(
-                hosts, port, explicit_proxy=explicit_proxy
-            )
+            proxy = self._proxy
+            if host_os.IS_WINDOWS and not explicit_proxy:
+                # Match the probe sockets, ignoring unrelated traffic on the same listener
+                connected: set[int] = set()
+                accepted: set[int] = set()
+                progress: dict[int, str] = {}
+                proxy.connections.startup_progress = progress
+                proxy.connections.startup_peer_ports = accepted
+                failures: list[str] = []
+                ok = True
+                try:
+                    # Snapshot each failed route before a late connection can
+                    # change its last milestone during the next probe.
+                    for host in sorted(hosts):
+                        ports: set[int] = set()
+                        passed, errors = await self_tests.splice_connect_probe_result(
+                            {host}, port, explicit_proxy=False, connected_ports=ports
+                        )
+                        connected.update(ports)
+                        failures.extend(errors)
+                        if not passed:
+                            ok = False
+                            for source_port in sorted(ports):
+                                stage = progress.get(source_port, 'no handler progress')
+                                log_buffer.log(
+                                    'ProxyDiag',
+                                    f'Hosts probe {host} port {source_port} failed at {stage}',
+                                )
+                finally:
+                    proxy.connections.startup_peer_ports = None
+                    proxy.connections.startup_progress = None
+                matched = len(connected & accepted)
+                log_buffer.log(
+                    'ProxyDiag',
+                    f'Hosts startup on 127.0.0.1:{port}: TCP connected={len(connected)}, '
+                    f'accepted by Fleasion={matched}, routes={len(hosts)}',
+                )
+                self._loop_fallback.missed_loopback_accept = (
+                    not ok and bool(connected) and matched == 0
+                )
+            else:
+                ok, failures = await self_tests.splice_connect_probe_result(
+                    hosts, port, explicit_proxy=explicit_proxy
+                )
             self._tls_startup_attempts = [
                 {
                     'loopback': '127.0.0.1',
@@ -1783,6 +1821,8 @@ class ProxyMaster:
             return True
 
         if self._proxy is not None and self._proxy.tls_splice:
+            if host_os.IS_WINDOWS and not env_proxy_mode:
+                await self._raise_selector_retry_for_proactor_tls_failure()
             # The splice listener never terminates TLS locally, so synthetic
             # certificate and loopback TLS fallbacks cannot repair this failure
             attempts = list(self._tls_startup_attempts)

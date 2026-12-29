@@ -971,16 +971,44 @@ def _prepare_hosts_entries_to_add(
     return existing, lines_to_add
 
 
+def _without_retired_routes(content: str, removed_hosts: set[str]) -> str:
+    """Remove only Fleasion-owned aliases retired by a live feature change."""
+    targets = {host.lower() for host in removed_hosts}
+    kept: list[str] = []
+    for line in content.splitlines(keepends=True):
+        active, marker, suffix = line.partition(_HOSTS_MARKER)
+        parts = active.split()
+        if (
+            not marker
+            or suffix.strip()
+            or '#' in active
+            or len(parts) < 2
+            or not _is_hosts_loopback_ip(parts[0])
+        ):
+            kept.append(line)
+            continue
+        names = [name for name in parts[1:] if name.lower() not in targets]
+        if len(names) == len(parts) - 1:
+            kept.append(line)
+        elif names:
+            kept.append(f'{parts[0]} {" ".join(names)} {marker}{suffix}')
+    return ''.join(kept)
+
+
 def _commit_hosts_entries(
     existing: str,
     lines_to_add: list[str],
     error_details: host_os.ErrorDetails | None,
+    *,
+    removed_hosts: set[str] | None = None,
 ) -> bool:
-    if not lines_to_add:
+    new_content = _without_retired_routes(existing, removed_hosts) if removed_hosts else existing
+    if lines_to_add:
+        new_content = new_content.rstrip('\n') + '\n' + '\n'.join(lines_to_add) + '\n'
+    if new_content == existing:
         log_buffer.log('Hosts', 'Exact active hosts entries already present, skipping')
         return True
 
-    new_content = existing.rstrip('\n') + '\n' + '\n'.join(lines_to_add) + '\n'
     candidate_size = len(new_content.encode('utf-8'))
     if candidate_size > _HOSTS_FILE_REPAIR_THRESHOLD_BYTES:
         _record_oversized_hosts_error(error_details, candidate_size)
@@ -1018,8 +1046,13 @@ def _commit_hosts_entries(
     return True
 
 
-def add_hosts_entries(hosts: set[str], error_details: host_os.ErrorDetails | None = None) -> bool:
-    """Append redirect entries for *hosts* to the system hosts file.
+def add_hosts_entries(
+    hosts: set[str],
+    error_details: host_os.ErrorDetails | None = None,
+    *,
+    removed_hosts: set[str] | None = None,
+) -> bool:
+    """Apply the desired hosts and retire obsolete managed routes in the same write.
 
     Returns True on success.  Skips entries already present.
     Creates the hosts file from the Windows default if it is missing.
@@ -1035,13 +1068,13 @@ def add_hosts_entries(hosts: set[str], error_details: host_os.ErrorDetails | Non
     if prepared is None:
         return False
     existing, lines_to_add = prepared
-    return _commit_hosts_entries(existing, lines_to_add, error_details)
+    return _commit_hosts_entries(existing, lines_to_add, error_details, removed_hosts=removed_hosts)
 
 
 def remove_hosts_entries(
     hosts: set[str], error_details: host_os.ErrorDetails | None = None
 ) -> bool:
-    """Remove any hosts file entries we previously added.
+    """Full cleanup of all marked entries, plus legacy loopback mappings for *hosts*.
 
     Returns True if the hosts file is clean (entries removed or were already
     absent).  Returns False if the write failed — callers must NOT cancel the

@@ -840,3 +840,20 @@ def test_privileged_relay_shutdown_closes_persistent_client_without_timeout(
             await backend_server.wait_closed()
 
     asyncio.run(run())
+
+
+def test_live_delta_keeps_alias_on_same_managed_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / 'hosts'
+    monkeypatch.setattr(daemon, 'HOSTS_FILE', path)
+    path.write_text(
+        '127.0.0.1 gamejoin.roblox.com clientsettings.roblox.com # Fleasion proxy entry\n',
+        encoding='utf-8',
+    )
+    _apply_hosts_delta(
+        {'gamejoin.roblox.com', 'clientsettings.roblox.com'}, {'gamejoin.roblox.com'}
+    )
+    assert path.read_text(encoding='utf-8') == (
+        '127.0.0.1 gamejoin.roblox.com # Fleasion proxy entry\n'
+    )

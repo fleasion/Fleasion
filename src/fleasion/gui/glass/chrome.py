@@ -609,6 +609,12 @@ def apply_chrome(window: QWidget, *, enabled: bool) -> None:
             # still opaque native window look like it already has alpha
             enable_transparency(window)
         else:
+            if QApplication.platformName() == 'windows' and window.testAttribute(
+                Qt.WidgetAttribute.WA_WState_Created
+            ):
+                # Recreate the native window so Windows restores the standard
+                # title bar frame after leaving frameless Glass mode
+                window.destroy()
             window.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, on=False)
             window.setWindowFlag(Qt.WindowType.FramelessWindowHint, on=False)
         if visible:

@@ -768,3 +768,14 @@ def test_helper_probe_backend_preserves_control_error(monkeypatch: pytest.Monkey
     assert response['reachable'] is False
     assert response['error_type'] == 'ConnectionRefusedError'
     assert response['errno'] == 61
+
+
+def test_helper_refresh_keeps_unrelated_alias_on_shared_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path, _ = _reset_daemon_state(tmp_path, monkeypatch)
+    path.write_text('127.0.0.1 local.example clientsettings.roblox.com # user\n', encoding='utf-8')
+    _set_hosts({'gamejoin.roblox.com'})
+    assert path.read_text(encoding='utf-8') == (
+        '127.0.0.1 local.example # user\n127.0.0.1 gamejoin.roblox.com # Fleasion proxy entry\n'
+    )

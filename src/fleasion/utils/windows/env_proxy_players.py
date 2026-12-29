@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
     from pathlib import Path
+
+
+# The shared lifecycle invokes the Windows launcher synchronously on the monitor worker
+# Scope the selection to that call so concurrent repairs and other launches cannot inherit it
+monitor_player_pid = ContextVar[int | None]('monitor_player_pid', default=None)
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,6 +47,9 @@ class EnvProxyPlayers:
         # Players Env Proxy started, tried to relaunch or has decided to leave as they are
         self._handled: set[int] = set()
 
+        # A terminated Player may have created children since the last snapshot
+        self._retired_parents: set[int] = set()
+
     #
     # Looking up
     #
@@ -73,28 +82,47 @@ class EnvProxyPlayers:
         """Return whether Env Proxy started this Player."""
         return pid in self._started
 
+    def parent_pid(self, pid: int) -> int | None:
+        """Return the creator of a Player, if still observable."""
+        try:
+            return self._processes.parent_pid(pid)
+        except AttributeError, OSError:
+            return None
+
     def is_handled(self, pid: int) -> bool:
         """Return whether Env Proxy is done with this Player."""
         return pid in self._handled
 
+    def surviving_children(self, roots: set[int]) -> set[int]:
+        """Find live Player descendants of a launch that has just exited."""
+        running = set(self._processes.running_pids())
+        parents = {pid: self.parent_pid(pid) for pid in running - roots}
+        family = roots.copy()
+        while children := {pid for pid, parent in parents.items() if parent in family} - family:
+            family.update(children)
+        return {pid for pid in family & running if self._processes.is_running(pid)}
+
     def find_new(self) -> set[int]:
         """Return running Players that Env Proxy has not dealt with yet.
 
-        A Player started by a handled one inherits its environment, so it counts
-        as handled too.
+        Follow observed parent chains independently of PID enumeration order.
+        A retired PID identifies a parent for one snapshot only, never a live target.
         """
-        # A relaunch can add its Player while this runs, so only forget the ones
-        # known before the running Players were listed
         known = self._handled | self._started.keys()
+        retired = self._retired_parents.copy()
         running = set(self._processes.running_pids())
-        new: set[int] = set()
-        for pid in running - self._handled:
-            if self._processes.parent_pid(pid) in self._handled or self._processes.is_package_exe(
-                self._processes.exe_path(pid)
-            ):
-                self._handled.add(pid)
-            else:
-                new.add(pid)
+        parents = {pid: self.parent_pid(pid) for pid in running - self._handled}
+        handled = self._handled | (retired - running)
+        for pid in parents:
+            if self._processes.is_package_exe(self._processes.exe_path(pid)):
+                handled.add(pid)
+
+        # Resolve grandchildren too, even if they were listed before their parents
+        while children := {pid for pid, parent in parents.items() if parent in handled} - handled:
+            handled.update(children)
+        self._handled.update(running & handled)
+        self._retired_parents.difference_update(retired)
+        new = running - self._handled
 
         # Windows reuses the PIDs of closed Players
         for pid in known - running:
@@ -113,6 +141,7 @@ class EnvProxyPlayers:
     def forget_handled(self) -> None:
         """Let every running Player be relaunched, even ones that were left as they are."""
         self._handled.clear()
+        self._retired_parents.clear()
 
     def record_relaunch(self, old_pid: int, pid: int, exe_path: str) -> None:
         """Own the Player that was started in place of another."""
@@ -120,6 +149,7 @@ class EnvProxyPlayers:
 
         # Its PID is free again, so another Player may get it
         if old_pid != pid:
+            self._retired_parents.add(old_pid)
             self._handled.discard(old_pid)
 
     def adopt(self, pids: Iterable[int]) -> None:
