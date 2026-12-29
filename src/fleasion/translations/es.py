@@ -4,6 +4,13 @@ import string
 
 SPANISH: dict[str, str] = {
     'app.adding_fleasion_entries_would_make_it_value': 'Agregar entradas de Fleasion lo convertiría en {value0:.1f} MiB, que excede el límite de seguridad KiB {value1:.0f} de Fleasion. No se agregaron asignaciones. Elimine las líneas de archivos de hosts obsoletas o cambie el nombre del archivo, luego reinicie Fleasion.\n\nRuta del archivo de hosts:\n{value2}',
+    'app.player_admin.close': 'Cierra Roblox primero y vuelve a intentarlo.',
+    'app.player_admin.failed': 'Windows pide permisos de administrador para abrir Roblox. Fleasion no pudo abrirlo.',
+    'app.player_admin.open': 'Abrir propiedades',
+    'app.player_admin.page': 'Compatibilidad',
+    'app.player_admin.restart': 'Reiniciar Fleasion como administrador',
+    'app.player_admin.running': 'Roblox se ejecuta como administrador. Fleasion no. Roblox sigue abierto.',
+    'app.player_admin.steps': '1. Cierra Roblox. Pulsa Abrir propiedades.\n2. Pulsa {page}.\n3. Desmarca «Ejecutar este programa como administrador».\n4. Pulsa Aceptar y abre Roblox de nuevo.',
     'app.admin_gate.macos': 'Fleasion está esperando el permiso del administrador de macOS.\n\nApruebe el mensaje de instalación del asistente para que la aplicación de usuario normal pueda usar funciones de proxy.',
     'app.admin_gate.windows': 'Fleasion está esperando el permiso del administrador de Windows.\n\nSi el mensaje de UAC parpadea en la barra de tareas, haga clic en él y elija Sí o No.',
     'app.administrator_mode_required': 'Modo de administrador requerido',

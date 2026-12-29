@@ -4,6 +4,13 @@ import string
 
 VIETNAMESE: dict[str, str] = {
     'app.adding_fleasion_entries_would_make_it_value': 'Việc thêm mục của Fleasion sẽ khiến tệp hosts tăng lên {value0:.1f} MiB, vượt giới hạn an toàn {value1:.0f} KiB. Chưa thêm mục nào. Hãy xóa bớt dòng cũ hoặc đổi tên tệp hosts, sau đó khởi động lại Fleasion.\n\nĐường dẫn tệp hosts:\n{value2}',
+    'app.player_admin.close': 'Hãy đóng Roblox trước rồi thử lại.',
+    'app.player_admin.failed': 'Windows yêu cầu quyền quản trị để mở Roblox. Fleasion không thể mở trò chơi.',
+    'app.player_admin.open': 'Mở thuộc tính',
+    'app.player_admin.page': 'Tương thích',
+    'app.player_admin.restart': 'Khởi động lại Fleasion với quyền quản trị',
+    'app.player_admin.running': 'Roblox đang chạy với quyền quản trị, còn Fleasion thì không. Roblox vẫn mở.',
+    'app.player_admin.steps': '1. Đóng Roblox. Nhấn Mở thuộc tính.\n2. Nhấn {page}.\n3. Bỏ chọn “Chạy chương trình này với tư cách quản trị viên”.\n4. Nhấn OK và mở lại Roblox.',
     'app.admin_gate.macos': 'Fleasion đang chờ quyền quản trị viên macOS.\n\nHãy chấp thuận yêu cầu cài đặt trình hỗ trợ để ứng dụng chạy bằng tài khoản thường có thể sử dụng các tính năng proxy.',
     'app.admin_gate.windows': 'Fleasion đang chờ quyền quản trị viên Windows.\n\nNếu hộp thoại UAC đang nhấp nháy trên thanh tác vụ, hãy nhấp vào đó và chọn Có hoặc Không.',
     'app.administrator_mode_required': 'Yêu cầu chế độ quản trị viên',

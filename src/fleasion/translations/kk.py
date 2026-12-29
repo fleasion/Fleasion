@@ -4,6 +4,13 @@ import string
 
 KAZAKH: dict[str, str] = {
     'app.adding_fleasion_entries_would_make_it_value': 'Fleasion жазбаларын қосқанда көлем {value0:.1f} MiB болады, бұл Fleasion-ның {value1:.0f} KiB қауіпсіздік шегінен асады. Ешбір сәйкестендіру қосылмады. hosts файлындағы ескірген жолдарды жойыңыз немесе файлдың атын өзгертіңіз, содан кейін Fleasion-ды қайта іске қосыңыз.\n\nHosts файлының жолы:\n{value2}',
+    'app.player_admin.close': 'Алдымен Roblox ойынын жауып, қайта көр.',
+    'app.player_admin.failed': 'Roblox ойынын ашу үшін Windows әкімші құқығын сұрайды. Fleasion ойынды аша алмады.',
+    'app.player_admin.open': 'Сипаттарды ашу',
+    'app.player_admin.page': 'Үйлесімділік',
+    'app.player_admin.restart': 'Fleasion қолданбасын әкімші ретінде қайта іске қосу',
+    'app.player_admin.running': 'Roblox әкімші ретінде ашылды, ал Fleasion әдеттегідей ашылды. Roblox әлі ашық.',
+    'app.player_admin.steps': '1. Roblox ойынын жап. «Сипаттарды ашу» түймесін бас.\n2. «{page}» қойындысын бас.\n3. «Осы бағдарламаны әкімші ретінде іске қосу» белгісін алып таста.\n4. OK түймесін басып, Roblox ойынын қайта аш.',
     'app.admin_gate.macos': 'Fleasion macOS әкімшісінің рұқсатын күтуде.\n\nҚалыпты пайдаланушы ретінде іске қосылған қолданба прокси мүмкіндіктерін пайдалана алуы үшін көмекші қызметті орнату сұрауын мақұлдаңыз.',
     'app.admin_gate.windows': 'Fleasion Windows әкімшісінің рұқсатын күтуде.\n\nЕгер UAC сұрауы тапсырмалар жолағында жыпылықтап тұрса, оны басып, Иә немесе Жоқ пәрменін таңдаңыз.',
     'app.administrator_mode_required': 'Әкімші режимі қажет',

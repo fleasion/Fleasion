@@ -4,6 +4,13 @@ import string
 
 JAPANESE: dict[str, str] = {
     'app.adding_fleasion_entries_would_make_it_value': 'Fleasionのエントリを追加すると{value0:.1f} MiBになり、Fleasionの安全上限{value1:.0f} KiBを超えます。マッピングは追加されませんでした。不要なhostsファイルの行を削除するかファイル名を変更してから、Fleasionを再起動してください。\n\nHostsファイルのパス:\n{value2}',
+    'app.player_admin.close': '先に Roblox を閉じてから、もう一度試してください。',
+    'app.player_admin.failed': 'Roblox の起動には管理者権限が必要です。Fleasion から起動できませんでした。',
+    'app.player_admin.open': 'プロパティを開く',
+    'app.player_admin.page': '互換性',
+    'app.player_admin.restart': '管理者として Fleasion を再起動',
+    'app.player_admin.running': 'Roblox は管理者として実行中ですが、Fleasion は違います。Roblox は開いたままです。',
+    'app.player_admin.steps': '1. Roblox を閉じて「プロパティを開く」を押します。\n2. 「{page}」を押します。\n3. 「管理者としてこのプログラムを実行する」のチェックを外します。\n4. 「OK」を押して Roblox をもう一度開きます。',
     'app.admin_gate.macos': 'FleasionはmacOSの管理者権限を待っています。\n\n通常ユーザーアプリがプロキシ機能を使えるよう、ヘルパーのインストール確認を許可してください。',
     'app.admin_gate.windows': 'FleasionはWindowsの管理者権限を待っています。\n\nタスクバーでUACの確認が点滅している場合は、クリックして「はい」か「いいえ」を選んでください。',
     'app.administrator_mode_required': '管理者モードが必要です',

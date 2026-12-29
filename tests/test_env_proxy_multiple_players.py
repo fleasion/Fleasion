@@ -21,6 +21,7 @@ from fleasion.utils.windows.env_proxy_players import EnvProxyPlayers, PlayerProc
 
 if TYPE_CHECKING:
     import subprocess
+    import threading
     from collections.abc import Callable
     from pathlib import Path
 
@@ -104,11 +105,20 @@ def _no_environment(_url: str) -> dict[str, str]:
     return {}
 
 
+def _elevation(value: bool | None) -> Callable[[int], bool | None]:
+    def read(_pid: int) -> bool | None:
+        return value
+
+    return read
+
+
 @pytest.fixture
 def windows(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Windows:
     exe = tmp_path / 'RobloxPlayerBeta.exe'
     exe.touch()
     pc = _Windows(exe)
+    monkeypatch.setattr(desktop.player_elevation, 'player_elevated', _elevation(False))
+    monkeypatch.setattr(desktop, '_is_process_elevated', lambda: False)
     fakes: dict[str, object] = {
         'env_proxy_players': pc.new_fleasion(),
         '_find_pids': pc.pids,
@@ -480,9 +490,11 @@ def test_plain_relaunch_stops_when_a_successor_survives(
     wait = desktop._wait_for_player_family_exit  # pyright: ignore[reportPrivateUsage]
     monkeypatch.setattr(desktop, '_query_roblox_player_processes', plain_processes)
     monkeypatch.setattr(desktop, '_force_close_process_immediately', finish)
-    monkeypatch.setattr(
-        desktop, '_wait_for_player_family_exit', lambda pid, cancel: wait(pid, cancel, timeout=0)
-    )
+
+    def no_wait(pid: int, cancel: threading.Event | None) -> bool:
+        return wait(pid, cancel, timeout=0)
+
+    monkeypatch.setattr(desktop, '_wait_for_player_family_exit', no_wait)
     monitor.tick()
     monitor.tick()
     assert windows.closed == [10]
@@ -517,15 +529,67 @@ def test_replacement_reports_early_exit_and_window_state(monkeypatch: pytest.Mon
     messages: list[str] = []
     times = iter([0.0, 0.1, 1.65, 10.0, 10.1, 15.1])
     monkeypatch.setattr(desktop, 'time', SimpleNamespace(monotonic=lambda: next(times)))
-    monkeypatch.setattr(
-        desktop, 'log_buffer', SimpleNamespace(log=lambda _tag, text: messages.append(text))
-    )
-    monkeypatch.setattr(desktop, 'wait_for_roblox_window', lambda _, **kw: kw['pid'] == 42)
+
+    def record(_tag: str, text: str) -> None:
+        messages.append(text)
+
+    def visible(_timeout: float, *, pid: int, **_kwargs: object) -> bool:
+        return pid == 42
+
+    monkeypatch.setattr(desktop, 'log_buffer', SimpleNamespace(log=record))
+    monkeypatch.setattr(desktop, 'wait_for_roblox_window', visible)
     observe = desktop._observe_player_start  # pyright: ignore[reportPrivateUsage]
     codes = iter([None, -1])
-    observe(cast('subprocess.Popen[bytes]', SimpleNamespace(pid=41, poll=lambda: next(codes))), None)
-    observe(cast('subprocess.Popen[bytes]', SimpleNamespace(pid=42, poll=lambda: None)), None)
+    observe(cast('subprocess.Popen[bytes]', SimpleNamespace(pid=41, poll=lambda: next(codes))), None, URL)
+    observe(cast('subprocess.Popen[bytes]', SimpleNamespace(pid=42, poll=lambda: None)), None, URL)
     assert 'PID 41 exited with code 0xFFFFFFFF after 1.65s' in messages[0]
     assert 'visible window observed=False' in messages[0]
     assert 'PID 42 still running after 5.10s' in messages[1]
     assert 'visible window observed=True' in messages[1]
+
+
+def test_elevated_player_is_left_open_and_warned_once(
+    windows: _Windows, monitor: _Monitor, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    windows.players[10] = 1
+    monkeypatch.setattr(desktop.player_elevation, 'player_elevated', _elevation(True))
+    monitor.tick()
+    monitor.tick()
+    assert windows.closed == []
+    assert windows.players == {10: 1}
+    assert desktop.player_elevation.take_warning() == (windows.exe, False)
+    assert desktop.player_elevation.take_warning() is None
+
+
+def test_elevation_required_after_unknown_token(
+    windows: _Windows, monitor: _Monitor, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(*_args: object, **_kwargs: object) -> None:
+        raise OSError(0, 'Elevation required', None, 740)
+
+    windows.players[10] = 1
+    monkeypatch.setattr(desktop.player_elevation, 'player_elevated', _elevation(None))
+    monkeypatch.setattr(desktop, '_spawn_windows_process', refuse)
+    monitor.tick()
+    assert windows.closed == [10]
+    assert desktop.player_elevation.take_warning() == (windows.exe, True)
+
+
+def test_hidden_player_diagnostics_only_for_stall_or_fast_fail(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    checks: list[int] = []
+    times = iter([0.0, 5.1, 10.0, 13.5, 20.0, 20.5])
+
+    def check(url: str, pid: int, _cancel: threading.Event | None) -> None:
+        assert url == URL
+        checks.append(pid)
+
+    monkeypatch.setattr(desktop, 'time', SimpleNamespace(monotonic=lambda: next(times)))
+    monkeypatch.setattr(desktop, 'diagnose_env_launch', check)
+    observe = desktop._observe_player_start  # pyright: ignore[reportPrivateUsage]
+    codes = iter([None, 0xC0000409, 0])
+    for pid in (41, 42, 43):
+        child = cast('subprocess.Popen[bytes]', SimpleNamespace(pid=pid, poll=lambda: next(codes)))
+        observe(child, None, URL)
+    assert checks == [41, 42]

@@ -7,9 +7,11 @@ import contextlib
 import socket
 import ssl
 import threading
+import time
 from collections.abc import Mapping
 from functools import partial
 from typing import TYPE_CHECKING, cast
+from urllib.parse import urlsplit
 
 from fleasion.proxy.transport.tls import PROXY_TLS_MAX_VERSION
 from fleasion.utils import format_count, log_buffer
@@ -111,19 +113,90 @@ def _probe_splice_route(
                     msg = f'Direct splice route did not complete TLS for {host}'
                     raise OSError(msg)
             return
-        connection.sendall(
-            (f'CONNECT {host}:443 HTTP/1.1\r\nHost: {host}:443\r\n\r\n').encode('ascii')
-        )
-        response = bytearray()
-        while b'\r\n\r\n' not in response and len(response) < 4096:
-            chunk = connection.recv(4096)
-            if not chunk:
-                break
-            response.extend(chunk)
-        status_line = bytes(response).split(b'\r\n', 1)[0]
-        if status_line != b'HTTP/1.1 200 Connection Established':
-            msg = f'CONNECT route failed: {status_line!r}'
-            raise OSError(msg)
+        _establish_connect(connection, host)
+
+
+def _establish_connect(connection: socket.socket, host: str) -> None:
+    connection.sendall((f'CONNECT {host}:443 HTTP/1.1\r\nHost: {host}:443\r\n\r\n').encode('ascii'))
+    response = bytearray()
+    while b'\r\n\r\n' not in response and len(response) < 4096:
+        chunk = connection.recv(4096)
+        if not chunk:
+            break
+        response.extend(chunk)
+    status_line = bytes(response).split(b'\r\n', 1)[0]
+    if status_line != b'HTTP/1.1 200 Connection Established':
+        msg = f'CONNECT route failed: {status_line!r}'
+        raise OSError(msg)
+
+
+# Keep synthetic handshakes off the launch path. A failed Player may
+# be followed by several retries while the first one is still running
+class _LaunchCheck:
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.last = float('-inf')
+
+    def claim(self) -> bool:
+        with self.lock:
+            now = time.monotonic()
+            if now - self.last < 60:
+                return False
+            self.last = now
+            return True
+
+
+_launch_check = _LaunchCheck()
+
+
+def _check_env_route(
+    address: tuple[str, int], host: str, context: ssl.SSLContext, pid: int
+) -> None:
+    start = time.monotonic()
+    stage = 'local TCP'
+    try:
+        raw = socket.create_connection(address, timeout=5.0)
+    except OSError as exc:
+        result = f'{stage} failed: {exc}'
+    else:
+        with raw as connection:
+            stage = 'CONNECT'
+            try:
+                _establish_connect(connection, host)
+                stage = 'TLS'
+                with context.wrap_socket(connection, server_hostname=host) as client:
+                    result = f'verified {client.version()}'
+            except (OSError, ValueError) as exc:
+                result = f'{stage} failed: {type(exc).__name__}: {exc}'
+    log_buffer.log(
+        'ProxyDiag',
+        f'Env diagnostic after PID {pid}: {host} {result} ({time.monotonic() - start:.2f}s)',
+    )
+
+
+def diagnose_env_launch(proxy_url: str, pid: int, cancel: threading.Event | None) -> None:
+    """Compare verified TLS on two routes without sending application requests."""
+    if cancel is not None and cancel.is_set():
+        return
+    try:
+        proxy = urlsplit(proxy_url)
+        host, port = proxy.hostname, proxy.port
+    except ValueError:
+        return
+    if proxy.scheme != 'http' or host not in {'127.0.0.1', '::1'} or not port:
+        return
+    if not _launch_check.claim():
+        return
+    try:
+        context = ssl.create_default_context()
+        context.set_alpn_protocols(['http/1.1'])
+    except OSError as exc:
+        log_buffer.log('ProxyDiag', f'Env diagnostic unavailable: {exc}')
+        return
+    for target in ('clientsettingscdn.roblox.com', 'assetdelivery.roblox.com'):
+        if cancel is not None and cancel.is_set():
+            break
+        _check_env_route((host, port), target, context, pid)
 
 
 def _run_splice_connect_probe_sync(

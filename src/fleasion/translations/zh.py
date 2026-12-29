@@ -4,6 +4,13 @@ import string
 
 CHINESE: dict[str, str] = {
     'app.adding_fleasion_entries_would_make_it_value': '添加 Fleasion 条目后文件大小将达到 {value0:.1f} MiB，超过 Fleasion 的 {value1:.0f} KiB 安全限制。未添加任何映射。请删除过时的 hosts 文件行或重命名该文件，然后重启 Fleasion。\n\nhosts 文件路径：\n{value2}',
+    'app.player_admin.close': '请先关闭 Roblox，然后重试。',
+    'app.player_admin.failed': 'Windows 要求以管理员身份运行 Roblox。Fleasion 无法启动它。',
+    'app.player_admin.open': '打开属性',
+    'app.player_admin.page': '兼容性',
+    'app.player_admin.restart': '以管理员身份重启 Fleasion',
+    'app.player_admin.running': 'Roblox 正以管理员身份运行，但 Fleasion 没有。Roblox 仍然开着。',
+    'app.player_admin.steps': '1. 关闭 Roblox。点击“打开属性”。\n2. 点击“{page}”。\n3. 取消勾选“以管理员身份运行此程序”。\n4. 点击“确定”，再打开 Roblox。',
     'app.admin_gate.macos': 'Fleasion 正在等待 macOS 管理员权限。\n\n请批准辅助程序安装提示，以便以普通用户身份运行的应用使用代理功能。',
     'app.admin_gate.windows': 'Fleasion 正在等待 Windows 管理员权限。\n\n如果 UAC 提示正在任务栏上闪烁，请点击它并选择“是”或“否”。',
     'app.administrator_mode_required': '需要管理员模式',

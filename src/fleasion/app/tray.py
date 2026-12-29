@@ -1161,7 +1161,7 @@ class SystemTray:
         """Open Ko-fi page in browser."""
         QDesktopServices.openUrl(QUrl(f'https://{APP_KOFI}'))
 
-    def restart_fleasion(self) -> bool | None:
+    def restart_fleasion(self, *, as_admin: bool = False) -> bool | None:
         """Verified relaunch used when a setting change needs a new process.
 
         The current proxy remains alive until the final child owns the
@@ -1178,7 +1178,7 @@ class SystemTray:
         )
         requires_admin = bool(
             sys.platform == 'win32'
-            and self.app_config.settings.proxy_mode is not ProxyMode.ENV
+            and (as_admin or self.app_config.settings.proxy_mode is not ProxyMode.ENV)
             and not _app_is_admin()
         )
 

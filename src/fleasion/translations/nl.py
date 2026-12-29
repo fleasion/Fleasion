@@ -4,6 +4,13 @@ import string
 
 DUTCH: dict[str, str] = {
     'app.adding_fleasion_entries_would_make_it_value': 'Als de Fleasion-vermeldingen worden toegevoegd, wordt het bestand {value0:.1f} MiB groot. Dat overschrijdt de veiligheidslimiet van {value1:.0f} KiB van Fleasion. Er zijn geen hosttoewijzingen toegevoegd. Verwijder verouderde regels uit het hosts-bestand of hernoem het bestand en start Fleasion opnieuw.\n\nPad naar het hosts-bestand:\n{value2}',
+    'app.player_admin.close': 'Sluit eerst Roblox en probeer het opnieuw.',
+    'app.player_admin.failed': 'Windows vraagt om beheerdersrechten voor Roblox. Fleasion kon Roblox niet starten.',
+    'app.player_admin.open': 'Eigenschappen openen',
+    'app.player_admin.page': 'Compatibiliteit',
+    'app.player_admin.restart': 'Fleasion als administrator herstarten',
+    'app.player_admin.running': 'Roblox draait als administrator. Fleasion niet. Roblox blijft open.',
+    'app.player_admin.steps': '1. Sluit Roblox. Klik op Eigenschappen openen.\n2. Klik op {page}.\n3. Haal het vinkje weg bij ‘Dit programma als administrator uitvoeren’.\n4. Klik op OK en open Roblox opnieuw.',
     'app.admin_gate.macos': 'Fleasion wacht op beheerdersrechten van macOS.\n\nKeur de installatie van het hulpprogramma goed, zodat de app met normale gebruikersrechten de proxyfuncties kan gebruiken.',
     'app.admin_gate.windows': 'Fleasion wacht op beheerdersrechten van Windows.\n\nAls de UAC-melding op de taakbalk knippert, klik erop en kies Ja of Nee.',
     'app.administrator_mode_required': 'Beheerdersmodus vereist',

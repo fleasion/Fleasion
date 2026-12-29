@@ -116,6 +116,7 @@ from fleasion.utils.windows.microprofiler import start_microprofiler
 from fleasion.widgets.style import ButtonOrderStyle
 lazy from fleasion.app.dialogs.macos_rosemary_notice import show_macos_rosemary_notice
 lazy from fleasion.app.dialogs.onboarding import prompt_first_time_setup
+lazy from fleasion.app.dialogs.player_elevation import show_player_warning
 lazy from fleasion.app.macos_menu_bridge import MacOSMenuBridge
 lazy from fleasion.gui.macos_rosemary_updates import start_rosemary_update_check
 lazy from fleasion.modifications.macos_bootstrapper_bridge import MacBootstrapperBridge
@@ -125,6 +126,7 @@ lazy from fleasion.utils.macos import desktop as platform_macos, proxy_helper as
 lazy from fleasion.utils.macos.rosemary.memory import shutdown_active_session
 lazy from fleasion.utils.roblox import accounts
 lazy from fleasion.utils.windows import desktop as platform_windows
+lazy from fleasion.utils.windows.player_elevation import take_warning
 
 if TYPE_CHECKING:
     from PySide6.QtGui import QSessionManager
@@ -759,6 +761,13 @@ def run_application() -> None:
     log_buffer.log('App', f'Persistent log file: {LOG_FILE}')
 
     def _check_roblox_permission_failures() -> None:
+        warning = take_warning()
+        if warning is not None:
+            path, restart_failed = warning
+            if show_player_warning(path, restart_failed=restart_failed) and tray.restart_fleasion(
+                as_admin=True
+            ):
+                return
         denied_dirs = mod_manager.take_permission_denied_dirs()
         if denied_dirs:
             show_roblox_permission_failure(visible_parent_widget(), denied_dirs, mod_manager)

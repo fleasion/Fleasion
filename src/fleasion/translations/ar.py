@@ -6,6 +6,13 @@ import string
 
 ARABIC: dict[str, str] = {
     'app.adding_fleasion_entries_would_make_it_value': 'ستؤدي إضافة إدخالات Fleasion إلى زيادة الحجم إلى {value0:.1f} MiB، وهو ما يتجاوز حد الأمان في Fleasion البالغ {value1:.0f} KiB. لم تُضف أي تعيينات. احذف الأسطر القديمة من ملف hosts أو أعد تسمية الملف، ثم أعد تشغيل Fleasion.\n\nمسار ملف hosts:\n{value2}',
+    'app.player_admin.close': 'أغلق Roblox أولاً ثم حاول مرة أخرى.',
+    'app.player_admin.failed': 'يطلب Windows إذن المسؤول لفتح Roblox. تعذر على Fleasion فتح اللعبة.',
+    'app.player_admin.open': 'فتح الخصائص',
+    'app.player_admin.page': 'التوافق',
+    'app.player_admin.restart': 'إعادة تشغيل Fleasion كمسؤول',
+    'app.player_admin.running': 'يعمل Roblox كمسؤول بينما يعمل Fleasion بشكل عادي. ترك Fleasion اللعبة مفتوحة.',
+    'app.player_admin.steps': '1. أغلق Roblox واضغط على فتح الخصائص.\n2. اضغط على {page}.\n3. أزل علامة الصح من «تشغيل هذا البرنامج كمسؤول».\n4. اضغط على موافق وافتح Roblox مرة أخرى.',
     'app.admin_gate.macos': 'ينتظر Fleasion إذن المسؤول في macOS.\n\nوافق على مطالبة تثبيت الأداة المساعدة لتمكين التطبيق الذي يعمل بحساب عادي من استخدام ميزات الوكيل.',
     'app.admin_gate.windows': 'ينتظر Fleasion إذن المسؤول في Windows.\n\nإذا كانت مطالبة UAC تومض في شريط المهام، فانقر عليها واختر نعم أو لا.',
     'app.administrator_mode_required': 'وضع المسؤول مطلوب',

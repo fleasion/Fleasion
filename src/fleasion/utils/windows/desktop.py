@@ -39,7 +39,9 @@ from fleasion.utils.paths import (
 )
 from fleasion.utils.roblox.install_dirs import load_saved_roblox_dirs
 lazy from fleasion.proxy.addons.texture_stripper import reset_live_routes
+lazy from fleasion.proxy.startup.self_tests import diagnose_env_launch
 
+from . import player_elevation
 from .env_proxy_players import EnvProxyPlayers, PlayerProcesses, monitor_player_pid
 lazy from .bloxstrap_watcher import BloxstrapProcess, capture_handoff, schedule_handoff
 
@@ -1577,7 +1579,7 @@ def _wait_for_player_family_exit(
 
 
 def _observe_player_start(
-    child: subprocess.Popen[bytes], cancel_event: threading.Event | None
+    child: subprocess.Popen[bytes], cancel_event: threading.Event | None, proxy_url: str
 ) -> None:
     """Report the replacement process outcome independently of proxy readiness."""
     started = time.monotonic()
@@ -1594,6 +1596,8 @@ def _observe_player_start(
                 f'Env Proxy Player PID {child.pid} {outcome} after {elapsed:.2f}s, '
                 f'visible window observed={visible}',
             )
+            if not visible and (code is None or code & 0xFFFFFFFF == 0xC0000409):
+                diagnose_env_launch(proxy_url, child.pid, cancel_event)
             return
         if not visible:
             visible = wait_for_roblox_window(0.2, pid=child.pid, cancel_event=cancel_event)
@@ -1693,6 +1697,20 @@ def _relaunch_roblox_exe_with_proxy_env(
             else:
                 relaunch_result = False
             break
+
+        if label == 'Roblox':
+            elevated = _is_process_elevated()
+            player_admin = player_elevation.player_elevated(pid)
+            other_players = [other for other in env_proxy_players.running_started() if other != pid]
+            log_buffer.log(
+                'Launcher',
+                f'Elevation: Fleasion={elevated}, Player PID {pid}={player_admin}; '
+                f'other live Fleasion Player PIDs={other_players}',
+            )
+            if player_admin and not elevated:
+                log_buffer.log('Launcher', 'Leaving elevated Player running without Env Proxy')
+                player_elevation.warn(exe_path, restart_failed=False)
+                return False
 
         launch_kind = 'plain executable' if not launch_arg else 'deeplink'
         log_buffer.log(
@@ -1803,6 +1821,8 @@ def _relaunch_roblox_exe_with_proxy_env(
             child = _spawn_windows_process(args, cwd=exe_path.parent, env=env)
         except OSError as exc:
             log_buffer.log('Launcher', f'{label} Env Proxy relaunch failed: {exc}')
+            if label == 'Roblox' and getattr(exc, 'winerror', None) == 740:
+                player_elevation.warn(exe_path, restart_failed=True)
             relaunch_result = False
             break
         env_proxy_players.record_relaunch(pid, int(child.pid), str(exe_path))
@@ -1811,7 +1831,7 @@ def _relaunch_roblox_exe_with_proxy_env(
             try:
                 threading.Thread(
                     target=_observe_player_start,
-                    args=(child, cancel_event),
+                    args=(child, cancel_event, proxy_url),
                     name='fleasion-player-start',
                     daemon=True,
                 ).start()

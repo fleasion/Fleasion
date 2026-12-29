@@ -4,6 +4,13 @@ import string
 
 SWEDISH: dict[str, str] = {
     'app.adding_fleasion_entries_would_make_it_value': 'Att lägga till Fleasion-poster skulle göra det till {value0:.1f} MiB, vilket överskrider Fleasions {value1:.0f} KiB-säkerhetsgräns. Inga kartor lades till. Ta bort föråldrade hosts-filrader eller byt namn på filen och starta sedan om Fleasion.\n\nHosts filsökväg:\n{value2}',
+    'app.player_admin.close': 'Stäng Roblox först och försök igen.',
+    'app.player_admin.failed': 'Windows kräver administratörsrättigheter för Roblox. Fleasion kunde inte starta Roblox.',
+    'app.player_admin.open': 'Öppna egenskaper',
+    'app.player_admin.page': 'Kompatibilitet',
+    'app.player_admin.restart': 'Starta om Fleasion som administratör',
+    'app.player_admin.running': 'Roblox körs som administratör. Fleasion gör inte det. Roblox är fortfarande öppet.',
+    'app.player_admin.steps': '1. Stäng Roblox. Klicka på Öppna egenskaper.\n2. Klicka på {page}.\n3. Avmarkera ”Kör det här programmet som administratör”.\n4. Klicka på OK och öppna Roblox igen.',
     'app.admin_gate.macos': 'Fleasion väntar på macOS-administratörstillstånd.\n\nGodkänn installationsuppmaningen så att normalanvändarappen kan använda proxyfunktioner.',
     'app.admin_gate.windows': 'Fleasion väntar på Windows administratörstillstånd.\n\nOm UAC-prompten blinkar i aktivitetsfältet, klicka på den och välj Ja eller Nej.',
     'app.administrator_mode_required': 'Administratörsläge krävs',

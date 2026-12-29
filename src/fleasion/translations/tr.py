@@ -4,6 +4,13 @@ import string
 
 TURKISH: dict[str, str] = {
     'app.adding_fleasion_entries_would_make_it_value': 'Fleasion girdileri eklendiğinde dosya {value0:.1f} MiB olacak; bu, Fleasion’ın {value1:.0f} KiB güvenlik sınırını aşıyor. Hiçbir eşleme eklenmedi. Eski hosts dosyası satırlarını kaldırın veya dosyayı yeniden adlandırın, ardından Fleasion’ı yeniden başlatın.\n\nHosts dosyası yolu:\n{value2}',
+    'app.player_admin.close': 'Önce Roblox’u kapat ve tekrar dene.',
+    'app.player_admin.failed': 'Windows, Roblox için yönetici izni istiyor. Fleasion oyunu açamadı.',
+    'app.player_admin.open': 'Özellikleri aç',
+    'app.player_admin.page': 'Uyumluluk',
+    'app.player_admin.restart': 'Fleasion’ı yönetici olarak yeniden başlat',
+    'app.player_admin.running': 'Roblox yönetici olarak çalışıyor. Fleasion ise normal çalışıyor. Roblox açık kaldı.',
+    'app.player_admin.steps': '1. Roblox’u kapat. Özellikleri aç düğmesine tıkla.\n2. {page} sekmesine tıkla.\n3. “Bu programı yönetici olarak çalıştır” kutusunun işaretini kaldır.\n4. Tamam’a tıkla ve Roblox’u yeniden aç.',
     'app.admin_gate.macos': 'Fleasion macOS yönetici iznini bekliyor.\n\nNormal kullanıcı olarak çalışan uygulamanın proxy özelliklerini kullanabilmesi için yardımcı yükleme istemini onaylayın.',
     'app.admin_gate.windows': 'Fleasion Windows yönetici iznini bekliyor.\n\nUAC istemi görev çubuğunda yanıp sönüyorsa üzerine tıklayın ve Evet veya Hayır’ı seçin.',
     'app.administrator_mode_required': 'Yönetici Modu Gerekli',

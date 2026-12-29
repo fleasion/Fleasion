@@ -4,6 +4,13 @@ import string
 
 POLISH: dict[str, str] = {
     'app.adding_fleasion_entries_would_make_it_value': 'Dodanie wpisów Fleasion zwiększyłoby rozmiar pliku do {value0:.1f} MiB, co przekracza limit bezpieczeństwa Fleasion wynoszący {value1:.0f} KiB. Nie dodano żadnych mapowań. Usuń nieaktualne wiersze z pliku hosts lub zmień nazwę pliku, a następnie uruchom ponownie Fleasion.\n\nŚcieżka pliku hosts:\n{value2}',
+    'app.player_admin.close': 'Najpierw zamknij Roblox i spróbuj ponownie.',
+    'app.player_admin.failed': 'Windows wymaga uprawnień administratora do otwarcia Roblox. Fleasion nie mógł uruchomić gry.',
+    'app.player_admin.open': 'Otwórz właściwości',
+    'app.player_admin.page': 'Zgodność',
+    'app.player_admin.restart': 'Uruchom ponownie Fleasion jako administrator',
+    'app.player_admin.running': 'Roblox działa jako administrator, a Fleasion nie. Roblox pozostaje otwarty.',
+    'app.player_admin.steps': '1. Zamknij Roblox. Kliknij Otwórz właściwości.\n2. Kliknij {page}.\n3. Odznacz „Uruchom ten program jako administrator”.\n4. Kliknij OK i ponownie otwórz Roblox.',
     'app.admin_gate.macos': 'Fleasion czeka na pozwolenie administratora macOS.\n\nZatwierdź monit o instalację pomocnika, aby aplikacja zwykłego użytkownika mogła korzystać z funkcji proxy.',
     'app.admin_gate.windows': 'Fleasion czeka na pozwolenie administratora Windows.\n\nJeśli na pasku zadań miga komunikat UAC, kliknij go i wybierz Tak lub Nie.',
     'app.administrator_mode_required': 'Wymagany tryb administratora',

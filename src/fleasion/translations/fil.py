@@ -4,6 +4,13 @@ import string
 
 FILIPINO: dict[str, str] = {
     'app.adding_fleasion_entries_would_make_it_value': 'Kapag idinagdag ang mga entry ng Fleasion, magiging {value0:.1f} MiB ang laki nito, na lampas sa limitasyong pangkaligtasan ng Fleasion na {value1:.0f} KiB. Walang idinagdag na mapping. Alisin ang mga lumang linya sa hosts file o palitan ang pangalan ng file, saka i-restart ang Fleasion.\n\nLokasyon ng hosts file:\n{value2}',
+    'app.player_admin.close': 'Isara muna ang Roblox at subukan ulit.',
+    'app.player_admin.failed': 'Kailangan ng Windows ng pahintulot ng admin para sa Roblox. Hindi ito mabuksan ng Fleasion.',
+    'app.player_admin.open': 'Open Properties',
+    'app.player_admin.page': 'Compatibility',
+    'app.player_admin.restart': 'I-restart ang Fleasion bilang admin',
+    'app.player_admin.running': 'Bukas ang Roblox bilang admin. Ang Fleasion ay hindi. Bukas pa rin ang Roblox.',
+    'app.player_admin.steps': '1. Isara ang Roblox. I-click ang Open Properties.\n2. I-click ang {page}.\n3. Alisin ang tsek sa “Run this program as an administrator”.\n4. I-click ang OK at buksan ulit ang Roblox.',
     'app.admin_gate.macos': 'Naghihintay ang Fleasion ng pahintulot ng administrator ng macOS.\n\nAprubahan ang pag-install ng helper upang magamit ng app na tumatakbo sa karaniwang user account ang mga tampok ng proxy.',
     'app.admin_gate.windows': 'Naghihintay ang Fleasion ng pahintulot ng administrator ng Windows.\n\nKung kumikislap sa taskbar ang prompt ng UAC, i-click ito at piliin ang Oo o Hindi.',
     'app.administrator_mode_required': 'Kailangan ang Administrator Mode',

@@ -4,6 +4,13 @@ import string
 
 RUSSIAN: dict[str, str] = {
     'app.adding_fleasion_entries_would_make_it_value': 'Добавление записей Fleasion увеличит размер файла до {value0:.1f} МиБ, что превышает безопасный предел Fleasion в {value1:.0f} КиБ. Сопоставления не были добавлены. Удалите устаревшие строки файла hosts или переименуйте файл, затем перезапустите Fleasion.\n\nПуть к файлу hosts:\n{value2}',
+    'app.player_admin.close': 'Сначала закрой Roblox и попробуй снова.',
+    'app.player_admin.failed': 'Windows требует права администратора для запуска Roblox. Fleasion не смог его открыть.',
+    'app.player_admin.open': 'Открыть свойства',
+    'app.player_admin.page': 'Совместимость',
+    'app.player_admin.restart': 'Перезапустить Fleasion от имени администратора',
+    'app.player_admin.running': 'Roblox запущен от имени администратора, а Fleasion — нет. Roblox остался открыт.',
+    'app.player_admin.steps': '1. Закрой Roblox. Нажми «Открыть свойства».\n2. Нажми «{page}».\n3. Сними галочку «Запускать эту программу от имени администратора».\n4. Нажми OK и снова открой Roblox.',
     'app.admin_gate.macos': 'Fleasion ожидает разрешения администратора macOS.\n\nПодтвердите запрос на установку вспомогательного компонента, чтобы приложение, запущенное от обычного пользователя, могло использовать функции прокси.',
     'app.admin_gate.windows': 'Fleasion ожидает разрешения администратора Windows.\n\nЕсли запрос UAC мигает на панели задач, нажмите на него и выберите «Да» или «Нет».',
     'app.administrator_mode_required': 'Требуется режим администратора',
