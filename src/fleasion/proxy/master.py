@@ -239,6 +239,9 @@ class ProxyMaster:
         self._hosts_installed = False
         self._active_env_proxy_mode = False
         self._active_intercept_hosts: set[str] = set(BASE_INTERCEPT_HOSTS)
+
+        # A feature changed after a startup had already chosen its hosts
+        self._refresh_after_startup = False
         self._env_proxy_intercept_excluded_hosts: set[str] = set()
         self._env_proxy_intercept_match = ''
         self._roblox_player_running = False
@@ -854,14 +857,14 @@ class ProxyMaster:
         self._log_intercept_configuration('Refresh requested', desired_hosts)
 
         with self._lock:
+            proxy = self._proxy
+            if proxy is None or not (self._active_env_proxy_mode or self._hosts_installed):
+                self._refresh_after_startup = True
+                return
             if desired_hosts == self._active_intercept_hosts:
                 return
-            env_proxy = self._proxy
-            if self._active_env_proxy_mode and env_proxy is not None:
-                self._refresh_env_proxy_interception_locked(desired_hosts, env_proxy)
-                return
-            if not self._hosts_installed or self._proxy is None:
-                self._active_intercept_hosts = set(desired_hosts)
+            if self._active_env_proxy_mode:
+                self._refresh_env_proxy_interception_locked(desired_hosts, proxy)
                 return
 
         if host_os.IS_LINUX and (desired_hosts & MODULE_INTERCEPT_HOSTS):
@@ -874,16 +877,24 @@ class ProxyMaster:
                 return
 
         with self._lock:
-            if desired_hosts == self._active_intercept_hosts:
-                return
             proxy = self._proxy
             # Another thread can stop the proxy while system trust is updated
             # pyright cannot see the other thread clearing the proxy under this lock
             if not self._hosts_installed or proxy is None:  # pyright: ignore[reportUnnecessaryComparison]
-                self._active_intercept_hosts = set(desired_hosts)
+                self._refresh_after_startup = True
+                return
+            if desired_hosts == self._active_intercept_hosts:
                 return
 
             self._refresh_hosts_interception_locked(desired_hosts, proxy)
+
+    def _apply_changes_made_during_startup(self) -> None:
+        """Route features that were changed while the listener was starting."""
+        if self._refresh_after_startup:
+            self._refresh_after_startup = False
+
+            # It may look up addresses, which must not hold up the listener
+            run_in_thread(self.refresh_username_spoofer_interception)()
 
     def refresh_custom_fflag_interception(self) -> None:
         """Apply the current custom FastFlag proxy toggle immediately."""
@@ -1724,6 +1735,7 @@ class ProxyMaster:
         env_proxy_mode: bool,
         startup: _ProxyStartupState,
     ) -> _ProxyServerState | None:
+        self._refresh_after_startup = False
         active_hosts = self._startup_intercept_hosts()
         self._active_intercept_hosts = set(active_hosts)
         self._log_intercept_configuration('Startup routing selection', active_hosts)
@@ -2040,6 +2052,7 @@ class ProxyMaster:
             self.refresh_username_spoofer_interception()
             env_proxy_intercept_excluded_hosts -= CUSTOM_FFLAGS_INTERCEPT_HOSTS
         self._env_proxy_ready.set()
+        self._apply_changes_made_during_startup()
         if env_proxy_intercept_excluded_hosts:
             client_name = (
                 self.linux_client.installation.display_name
@@ -2255,6 +2268,7 @@ class ProxyMaster:
             return
         self.linux_client.start_clientsettings_timer(self._on_clientsettings_ready)
         self._hosts_proxy_ready.set()
+        self._apply_changes_made_during_startup()
 
         log_buffer.log('Info', '=' * 50)
         log_buffer.log('Info', 'Fleasion Proxy Active')

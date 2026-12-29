@@ -12,7 +12,7 @@ import pytest
 
 from fleasion.proxy import master as proxy_master
 from fleasion.proxy.server import FleasionProxy
-from fleasion.proxy.startup import self_tests
+from fleasion.proxy.startup import self_tests, upstream_setup
 from fleasion.proxy.system import dns, host_os, hosts_file, hosts_watchdog, processes
 from fleasion.proxy.types import ProxyStartError
 from fleasion.utils import log_buffer
@@ -477,3 +477,43 @@ def test_a_listener_that_ends_by_itself_stops_the_linux_helper(
     assert system.left_behind == set()
     assert system.helper_stops == 1
     assert not master.is_running
+
+
+@pytest.mark.parametrize('env', [True, False])
+@pytest.mark.usefixtures('system')
+def test_a_feature_changed_during_startup_is_routed_once_it_ends(
+    make_master: Callable[..., _Master], monkeypatch: pytest.MonkeyPatch, *, env: bool
+) -> None:
+    master = make_master(env=env)
+    wanted = {_HOST}
+    endpoint = SimpleNamespace(ip='203.0.113.1')
+
+    def resolve(hosts: set[str]) -> dict[str, list[SimpleNamespace]]:
+        return {host: [endpoint] for host in hosts}
+
+    def add_feature() -> None:
+        master.created[0].upstreams.endpoints_for_hosts = resolve  # pyright: ignore[reportAttributeAccessIssue]
+        wanted.add('users.roblox.com')
+        master.refresh_username_spoofer_interception()
+
+    monkeypatch.setattr(master, '_desired_intercept_hosts', lambda: set(wanted), raising=False)
+    monkeypatch.setattr(master, '_active_intercept_hosts', {_HOST}, raising=False)
+    monkeypatch.setattr(master, '_log_intercept_configuration', lambda *_args: None, raising=False)
+    monkeypatch.setattr(master, 'cache_scraper', SimpleNamespace(), raising=False)
+    monkeypatch.setattr(dns, 'resolve_real_endpoints', resolve)
+    monkeypatch.setattr(upstream_setup, 'set_proxy_upstream_endpoints', lambda *_args: None)
+    monkeypatch.setattr(upstream_setup, 'set_cache_scraper_real_ips', lambda *_args: None)
+    monkeypatch.setattr(upstream_setup, 'log_upstream_ip_coverage', lambda *_args: None)
+
+    def verify(_hosts: set[str], error_details: object = None) -> bool:
+        del error_details
+        return True
+
+    monkeypatch.setattr(hosts_file, 'verify_hosts_entries', verify)
+    master.before_serving = add_feature
+    master.may_prepare.release()
+    master.start()
+    wait_until(lambda: bool(master.created) and master.created[0].intercept.hosts == wanted)
+
+    master.stop()
+    wait_until(lambda: not master.worker_alive())
