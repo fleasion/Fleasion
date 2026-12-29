@@ -15,8 +15,16 @@ from typing import TYPE_CHECKING, NotRequired, Protocol, TypedDict, cast, overri
 from urllib.parse import urlparse
 
 from dateutil import parser as _dateutil_parser
-from PySide6.QtCore import QEvent, QObject, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QDesktopServices, QFont, QImage, QPalette, QPixmap
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QRectF, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import (
+    QDesktopServices,
+    QFont,
+    QImage,
+    QPainter,
+    QPainterPath,
+    QPalette,
+    QPixmap,
+)
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -70,7 +78,6 @@ lazy from . import macos_rosemary_launch, rando_stuff_tab
 lazy from .prejsons_dialog import (
     THUMB_HEIGHT,
     THUMB_WIDTH,
-    make_rounded_pixmap,
     preprocess_thumb_bytes,
 )
 
@@ -78,8 +85,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Generator
     from pathlib import Path
 
-    from PySide6.QtCore import QPoint
-    from PySide6.QtGui import QAction, QMouseEvent, QResizeEvent, QShowEvent
+    from PySide6.QtGui import QAction, QMouseEvent, QPaintEvent, QResizeEvent, QShowEvent
     from PySide6.QtWidgets import QLayoutItem
 
     from fleasion.proxy.flow import ProxyFlow
@@ -325,6 +331,8 @@ class _Invoker(QObject):
 
 _SUBPLACE_CARD_W = 286
 _SUBPLACE_CARD_H = 324
+# Game icons are square; keep them whole here and crop when painting
+_THUMB_SOURCE_SIZE = 384
 
 
 class _JobIdEdit(QLineEdit):
@@ -401,6 +409,29 @@ class _PlaceIdButton(QPushButton):
             self._relabel_timer.start(0)
 
 
+class _CoverThumbnail(QLabel):
+    """Fills its area with a thumbnail, cropping the overflow instead of stretching."""
+
+    @override
+    def paintEvent(self, arg__1: QPaintEvent) -> None:
+        pixmap = self.pixmap()
+        if pixmap.isNull():
+            super().paintEvent(arg__1)
+            return
+        area = self.contentsRect()
+        size = pixmap.size().scaled(area.size(), Qt.AspectRatioMode.KeepAspectRatioByExpanding)
+        target = QRect(QPoint(), size)
+        target.moveCenter(area.center())
+        path = QPainterPath()
+        path.addRoundedRect(QRectF(area), 6, 6)
+        painter = QPainter(self)
+        painter.setRenderHints(
+            QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform
+        )
+        painter.setClipPath(path)
+        painter.drawPixmap(target, pixmap)
+
+
 class SubplaceGameCard(Card):
     """A constant-size subplace card in every theme and viewport width."""
 
@@ -421,7 +452,7 @@ class SubplaceGameCard(Card):
         layout.setContentsMargins(7, 7, 7, 7)
         layout.setSpacing(4)
 
-        self.thumb_label = QLabel(tr('ui.gui.subplace_joiner_tab.loading'))
+        self.thumb_label = _CoverThumbnail(tr('ui.gui.subplace_joiner_tab.loading'))
         self.thumb_label.setFixedHeight(THUMB_HEIGHT)
         self.thumb_label.setMinimumWidth(THUMB_WIDTH)
         self.thumb_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
@@ -488,11 +519,7 @@ class SubplaceGameCard(Card):
     def set_thumbnail(self, pix: QPixmap) -> None:
         if not pix or pix.isNull():
             return
-        try:
-            baked = make_rounded_pixmap(pix, THUMB_WIDTH, THUMB_HEIGHT, radius=6)
-        except OSError, RuntimeError, TypeError, ValueError:
-            baked = pix
-        self.thumb_label.setPixmap(baked)
+        self.thumb_label.setPixmap(pix)
         self.thumb_label.setText('')
         self.thumb_label.setStyleSheet('background: transparent;')
 
@@ -1486,7 +1513,7 @@ class SubplaceJoinerTab(QWidget):
     def _queue_thumbnail(
         self, place_id: int, image_bytes: bytes, cancel_event: threading.Event
     ) -> None:
-        processed = preprocess_thumb_bytes(image_bytes, THUMB_WIDTH, THUMB_HEIGHT)
+        processed = preprocess_thumb_bytes(image_bytes, _THUMB_SOURCE_SIZE, _THUMB_SOURCE_SIZE, 0)
         if processed is None:
             return
         rgba, width, height = processed
@@ -1508,7 +1535,7 @@ class SubplaceJoinerTab(QWidget):
         fallback = _get_default_thumb_bytes()
         if fallback is None:
             return
-        processed = preprocess_thumb_bytes(fallback, THUMB_WIDTH, THUMB_HEIGHT)
+        processed = preprocess_thumb_bytes(fallback, _THUMB_SOURCE_SIZE, _THUMB_SOURCE_SIZE, 0)
         if processed is None:
             return
         rgba, width, height = processed

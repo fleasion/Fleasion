@@ -7,9 +7,16 @@ import sys
 from functools import partial
 from typing import TYPE_CHECKING, Literal, cast, override
 
-from PySide6.QtCore import QByteArray, QSize, Qt, Signal
+from PySide6.QtCore import QByteArray, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QCloseEvent, QKeyEvent, QKeySequence, QPaintEvent, QShortcut
-from PySide6.QtWidgets import QApplication, QDialog, QTabWidget, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QApplication,
+    QDialog,
+    QMessageBox,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
 
 from fleasion.appearance import ACCENT_KEYS, COLOR_MODES, STYLES
 from fleasion.config.types import ProxyMode
@@ -81,6 +88,7 @@ class DashboardWindow(QDialog):
             app.aboutToQuit.connect(self._preload.cancel)
         self._first_paint = False
         self._closed = False
+        self._restart_queued = False
         self._cache_viewer_tab: CacheViewerTab | None = None
         self._settings_tab: SettingsTab | None = None
         self._pending_open_settings_tab = False
@@ -129,6 +137,27 @@ class DashboardWindow(QDialog):
             self._first_paint = True
             self.first_painted.emit()
             self._preload.start(self._preload_tabs())
+
+    def _queue_restart(self) -> None:
+        if self._system_tray is None or self._restart_queued:
+            return
+        self._restart_queued = True
+        # Restarting tears this window down, so leave the shortcut's handler first
+        QTimer.singleShot(0, self, self._restart_fleasion)
+
+    def _restart_fleasion(self) -> None:
+        if self._system_tray is None:
+            return
+        # A successful restart exits this process; only a failure comes back here
+        result = self._system_tray.restart_fleasion()
+        if result is True:
+            return
+        self._restart_queued = False
+        QMessageBox.warning(
+            self,
+            tr('ui.gui.dashboard.restart_failed_title'),
+            tr('ui.gui.dashboard.restart_failed'),
+        )
 
     @override
     def keyPressEvent(self, event: QKeyEvent) -> None:
@@ -228,6 +257,12 @@ class DashboardWindow(QDialog):
 
         escape_shortcut = QShortcut(QKeySequence('Escape'), self)
         escape_shortcut.activated.connect(self.close)
+
+        # Qt reads Ctrl as Command on macOS
+        restart_shortcut = QShortcut(QKeySequence('Ctrl+R'), self)
+        restart_shortcut.setContext(Qt.ShortcutContext.ApplicationShortcut)
+        restart_shortcut.setAutoRepeat(False)
+        restart_shortcut.activated.connect(self._queue_restart)
 
         self._command_palette = command_palette.install(self, self._palette_commands)
         glass.theme.configure(self.app_config.settings)

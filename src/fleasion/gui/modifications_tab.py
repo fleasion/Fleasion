@@ -152,6 +152,11 @@ lazy from fleasion.gui.linux_hotkeys import (
     launch_permission_setup,
     modifier_mask_for_evdev_code,
 )
+lazy from fleasion.gui.profile_picture_dialogs import (
+    FriendImportDialog,
+    ProfilePicturePreviewDialog,
+)
+lazy from fleasion.gui.rando_stuff_tab import decrypt_cookie, load_accounts
 lazy from fleasion.gui.windows_hotkeys import (
     MOD_ALT,
     MOD_CTRL,
@@ -165,6 +170,7 @@ lazy from fleasion.proxy.addons.custom_fflags import normalize_custom_fflags
 lazy from fleasion.proxy.addons.original_thumbnail import fetch_original_avatar_url
 lazy from fleasion.proxy.addons.profile_picture_spoofer import clean_local_path, is_remote_image_url
 lazy from fleasion.utils.audio.clip import AudioClip
+lazy from fleasion.utils.roblox.users import find_user, looks_like_username
 lazy from fleasion.widgets.preview.audio_player import AudioPlayerWidget
 lazy from fleasion.widgets.preview.font_viewer import FontViewerWidget
 lazy from fleasion.widgets.preview.scene import ScenePreview
@@ -5214,6 +5220,12 @@ class _ProfilePictureResults(QObject):
     username_resolved = Signal(str, str)
     """A user ID and its username, empty if the lookup failed."""
 
+    user_id_resolved = Signal(str, object, str)
+    """A typed username, its user ID and its exact spelling, empty if not found.
+
+    The ID is None if the lookup itself failed.
+    """
+
     image_loaded = Signal(str, bytes)
     """A cache key and its image, empty if the download failed."""
 
@@ -5250,6 +5262,8 @@ class ModificationsTab(QWidget):
         self._pfp_username_inflight: set[str] = set()
         self._pfp_results = results = _ProfilePictureResults()
         results.username_resolved.connect(self._on_pfp_username_resolved)
+        results.user_id_resolved.connect(self._on_pfp_user_id_resolved)
+        self._pfp_user_id_inflight: set[str] = set()
         results.image_loaded.connect(self._on_pfp_image_loaded)
         results.self_id_resolved.connect(self._on_pfp_self_id_resolved)
         results.identity_changed.connect(self.invalidate_profile_picture_preview)
@@ -5468,7 +5482,7 @@ class ModificationsTab(QWidget):
 
         # Profile Pictures
         pfp_section = CollapsibleSection(
-            tr('modifications.section.profile_pictures'), expanded=False
+            tr('modifications.section.profile_pictures'), expanded=True
         )
         pfp_section.add_widget(self._build_profile_picture_widget())
         self._container_layout.addWidget(pfp_section)
@@ -5589,6 +5603,7 @@ class ModificationsTab(QWidget):
     _PFP_COL_TARGET = 1
     _PFP_COL_USERNAME = 2
     _PFP_COL_IMAGE_URL = 3
+    _PFP_COL_ACTIONS = 4
     _PFP_SELF = '__self__'
     _PFP_ICON_SIZE = 32
     _PFP_MAX_IMAGE_BYTES = 10 * 1024 * 1024
@@ -5605,13 +5620,14 @@ class ModificationsTab(QWidget):
         layout.addWidget(hint)
 
         table = QTableWidget()
-        table.setColumnCount(4)
+        table.setColumnCount(5)
         table.setHorizontalHeaderLabels(
             [
                 tr('ui.gui.modifications_tab.pfp_col_enabled'),
                 tr('ui.gui.modifications_tab.pfp_col_target'),
                 tr('ui.gui.modifications_tab.pfp_col_username'),
                 tr('ui.gui.modifications_tab.pfp_col_image_url'),
+                '',
             ]
         )
         table.verticalHeader().setVisible(False)
@@ -5623,6 +5639,7 @@ class ModificationsTab(QWidget):
         header.setSectionResizeMode(self._PFP_COL_TARGET, QHeaderView.ResizeMode.Interactive)
         header.setSectionResizeMode(self._PFP_COL_USERNAME, QHeaderView.ResizeMode.Interactive)
         header.setSectionResizeMode(self._PFP_COL_IMAGE_URL, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(self._PFP_COL_ACTIONS, QHeaderView.ResizeMode.ResizeToContents)
         table.setColumnWidth(self._PFP_COL_TARGET, 160)
         table.setColumnWidth(self._PFP_COL_USERNAME, 160)
         table.setMinimumHeight(140)
@@ -5638,16 +5655,16 @@ class ModificationsTab(QWidget):
         add_btn.clicked.connect(self._on_pfp_add_row)
         remove_btn = QPushButton(tr('ui.gui.modifications_tab.pfp_remove_selected'))
         remove_btn.clicked.connect(self._on_pfp_remove_selected)
-        browse_btn = QPushButton(tr('ui.gui.modifications_tab.pfp_browse_local_image'))
-        browse_btn.clicked.connect(self._on_pfp_browse_local_image)
+        friends_btn = QPushButton(tr('ui.gui.modifications_tab.pfp_import_friends'))
+        friends_btn.clicked.connect(self._on_pfp_import_friends)
         export_btn = QPushButton(tr('ui.gui.modifications_tab.pfp_export'))
         export_btn.clicked.connect(self._on_pfp_export)
         import_btn = QPushButton(tr('ui.gui.modifications_tab.pfp_import'))
         import_btn.clicked.connect(self._on_pfp_import)
-        button_row.addWidget(add_me_btn)
         button_row.addWidget(add_btn)
-        button_row.addWidget(browse_btn)
+        button_row.addWidget(add_me_btn)
         button_row.addWidget(remove_btn)
+        button_row.addWidget(friends_btn)
         button_row.addStretch()
         button_row.addWidget(export_btn)
         button_row.addWidget(import_btn)
@@ -5696,14 +5713,75 @@ class ModificationsTab(QWidget):
         table.setItem(row, self._PFP_COL_TARGET, QTableWidgetItem(target_display))
 
         username_item = QTableWidgetItem('')
-        username_item.setFlags(username_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+        if target == self._PFP_SELF:
+            username_item.setFlags(username_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
         table.setItem(row, self._PFP_COL_USERNAME, username_item)
 
         table.setItem(
             row, self._PFP_COL_IMAGE_URL, QTableWidgetItem(str(entry.get('image_url', '')))
         )
+        self._add_pfp_row_buttons(row)
         self._request_pfp_username(row, target)
         self._refresh_pfp_row_icons(row)
+
+    def _add_pfp_row_buttons(self, row: int) -> None:
+        table = self._pfp_table
+        # The item knows its current row, even after rows above it are removed
+        item = table.item(row, self._PFP_COL_IMAGE_URL)
+        if item is None:
+            return
+        actions = QWidget()
+        layout = QHBoxLayout(actions)
+        layout.setContentsMargins(GAP, 0, GAP, 0)
+        layout.setSpacing(GAP)
+        browse = QPushButton(tr('ui.gui.modifications_tab.browse'))
+        preview = _RichTextButton(
+            tr('modifications.preview'),
+            suffix='\u25b6',
+            suffix_x_offset=3,
+            suffix_pixel_size=(
+                CollapsibleSection.WINDOWS_COLLAPSED_ARROW_SIZE if os.name == 'nt' else None
+            ),
+        )
+        _ensure_text_width(preview, 82)
+        for button, handler in (
+            (browse, self._browse_pfp_row),
+            (preview, self._preview_pfp_row),
+        ):
+            button.setAutoDefault(False)
+            button.clicked.connect(partial(handler, item))
+            layout.addWidget(button)
+        table.setCellWidget(row, self._PFP_COL_ACTIONS, actions)
+
+    def _choose_pfp_image(self) -> str:
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            tr('ui.gui.modifications_tab.pfp_browse_local_image'),
+            '',
+            _file_filter_text(IMAGE_FILTER),
+        )
+        return path
+
+    def _browse_pfp_row(self, item: QTableWidgetItem, *_: object) -> None:
+        if path := self._choose_pfp_image():
+            item.setText(path)
+
+    def _preview_pfp_row(self, item: QTableWidgetItem, *_: object) -> None:
+        table = self._pfp_table
+        row = item.row()
+        target_item = table.item(row, self._PFP_COL_TARGET)
+        target = self._normalize_pfp_target(target_item.text() if target_item else '')
+        username_item = table.item(row, self._PFP_COL_USERNAME)
+        name = (username_item.text() if username_item else '') or target
+        if target == self._PFP_SELF:
+            target = self._pfp_self_id or ''
+        source = self._pfp_image_source(item.text())
+        ProfilePicturePreviewDialog(
+            name,
+            partial(self._load_pfp_image_bytes, source[1], source[2]) if source else None,
+            partial(self._load_pfp_image_bytes, 'avatar', target) if target.isdigit() else None,
+            self,
+        ).exec()
 
     def _set_pfp_username_text(self, item: QTableWidgetItem, text: str) -> None:
         """Set a Username cell without it counting as a user edit."""
@@ -5721,6 +5799,15 @@ class ModificationsTab(QWidget):
         username_item = self._pfp_table.item(row, self._PFP_COL_USERNAME)
         if username_item is None:
             return
+        previous = self._pfp_loading
+        self._pfp_loading = True
+        try:
+            # "me" is always the signed-in account, so its name cannot be typed over
+            editable = Qt.ItemFlag.ItemIsEditable
+            flags = username_item.flags() & ~editable
+            username_item.setFlags(flags if target == self._PFP_SELF else flags | editable)
+        finally:
+            self._pfp_loading = previous
         if target == self._PFP_SELF:
             self._set_pfp_username_text(username_item, tr('ui.gui.modifications_tab.pfp_target_me'))
             return
@@ -5759,6 +5846,78 @@ class ModificationsTab(QWidget):
                 username_item = table.item(row, self._PFP_COL_USERNAME)
                 if username_item is not None:
                     self._set_pfp_username_text(username_item, display)
+
+    def _on_pfp_username_typed(self, item: QTableWidgetItem) -> None:
+        """Look up a name typed in the Username column, to fill in its Player ID."""
+        typed = item.text().strip().removeprefix('@')
+        previous = self._pfp_loading
+        self._pfp_loading = True
+        try:
+            item.setData(Qt.ItemDataRole.UserRole, typed)
+        finally:
+            self._pfp_loading = previous
+        if not typed:
+            return
+        if not looks_like_username(typed):
+            self._set_pfp_username_text(item, tr('ui.gui.modifications_tab.pfp_username_not_found'))
+            return
+        if typed not in self._pfp_user_id_inflight:
+            self._pfp_user_id_inflight.add(typed)
+            self._pfp_executor.submit(self._resolve_pfp_user_id_worker, typed)
+
+    def _resolve_pfp_user_id_worker(self, typed: str) -> None:
+        user = None
+        try:
+            user = find_user(typed)
+        except requests.RequestException, ValueError:
+            log_buffer.log('profile-picture-spoofer', 'Username lookup failed')
+            self._pfp_results.user_id_resolved.emit(typed, None, '')
+            return
+        self._pfp_results.user_id_resolved.emit(
+            typed, user.user_id if user else '', user.name if user else ''
+        )
+
+    def _on_pfp_user_id_resolved(self, typed: str, user_id: str | None, username: str) -> None:
+        """Put the found ID, which is what the spoofer matches, beside the name."""
+        self._pfp_user_id_inflight.discard(typed)
+        if user_id:
+            self._pfp_username_cache[user_id] = username
+        table = self._pfp_table
+        changed = False
+        for row in range(table.rowCount()):
+            target_item = table.item(row, self._PFP_COL_TARGET)
+            username_item = table.item(row, self._PFP_COL_USERNAME)
+            if (
+                target_item is None
+                or username_item is None
+                or username_item.data(Qt.ItemDataRole.UserRole) != typed
+            ):
+                continue
+            if user_id is None:
+                # Offline or rate limited: keep the player and show their name again
+                previous = self._pfp_loading
+                self._pfp_loading = True
+                try:
+                    username_item.setData(Qt.ItemDataRole.UserRole, None)
+                finally:
+                    self._pfp_loading = previous
+                self._request_pfp_username(row, self._normalize_pfp_target(target_item.text()))
+                continue
+            previous = self._pfp_loading
+            self._pfp_loading = True
+            try:
+                username_item.setData(Qt.ItemDataRole.UserRole, None)
+                # A name nobody has must not leave the row aimed at the old player
+                target_item.setText(user_id)
+            finally:
+                self._pfp_loading = previous
+            self._set_pfp_username_text(
+                username_item, username or tr('ui.gui.modifications_tab.pfp_username_not_found')
+            )
+            self._refresh_pfp_row_icons(row)
+            changed = True
+        if changed:
+            self._save_pfp_rows()
 
     # Preview icons: the player's current avatar next to the username, and the
     # replacement image next to its link/path.
@@ -5921,7 +6080,13 @@ class ModificationsTab(QWidget):
         else:
             self._pfp_failed_until.pop(key, None)
             self._pfp_pixmaps[key] = pixmap
+        kind, _, ident = key.partition(':')
         for row in range(self._pfp_table.rowCount()):
+            if kind == 'avatar':
+                target_item = self._pfp_table.item(row, self._PFP_COL_TARGET)
+                target = self._normalize_pfp_target(target_item.text() if target_item else '')
+                if target not in {ident, self._PFP_SELF}:
+                    continue
             self._refresh_pfp_row_icons(row)
 
     def _request_pfp_self_id(self) -> None:
@@ -5991,16 +6156,47 @@ class ModificationsTab(QWidget):
         if item is not None and not item.text():
             table.editItem(item)
 
-    def _on_pfp_browse_local_image(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(
-            self,
-            tr('ui.gui.modifications_tab.pfp_browse_local_image'),
-            '',
-            _file_filter_text(IMAGE_FILTER),
+    def _choose_friends_source(self) -> tuple[str, str | None] | None:
+        """Pick whose friends to list: an Account Manager account, else any username."""
+        title = tr('ui.gui.modifications_tab.pfp_import_friends')
+        accounts = [
+            (account['username'], cookie)
+            for account in load_accounts()
+            if account.get('username') and (cookie := decrypt_cookie(account.get('cookie', '')))
+        ]
+        if len(accounts) == 1:
+            return accounts[0]
+        if accounts:
+            name, ok = QInputDialog.getItem(
+                self,
+                title,
+                tr('ui.gui.modifications_tab.pfp_friends_choose_account'),
+                [username for username, _ in accounts],
+                0,
+                False,  # ruff: ignore[boolean-positional-value-in-call]
+            )
+            return (name, dict(accounts)[name]) if ok else None
+        name, ok = QInputDialog.getText(
+            self, title, tr('ui.gui.modifications_tab.pfp_friends_enter_user')
         )
-        if not path:
+        return (name.strip(), None) if ok and name.strip() else None
+
+    def _on_pfp_import_friends(self) -> None:
+        source = self._choose_friends_source()
+        if source is None:
             return
-        self._add_pfp_row(image_url=path)
+        existing = {str(entry['target']) for entry in self._pfp_rows_to_entries()}
+        dialog = FriendImportDialog(*source, existing, self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        self._pfp_loading = True
+        try:
+            for friend in dialog.selected_friends():
+                self._pfp_username_cache[friend.user_id] = friend.name
+                self._append_pfp_row({'enabled': True, 'target': friend.user_id})
+        finally:
+            self._pfp_loading = False
+        self._save_pfp_rows()
 
     def _on_pfp_export(self) -> None:
         entries = [
@@ -6009,7 +6205,7 @@ class ModificationsTab(QWidget):
         path, _ = QFileDialog.getSaveFileName(
             self,
             tr('ui.gui.modifications_tab.pfp_export'),
-            'fleasion-profile-pictures.json',
+            '',
             tr('ui.gui.modifications_tab.json_files_json_all_files'),
         )
         if not path:
@@ -6104,6 +6300,9 @@ class ModificationsTab(QWidget):
 
     def _on_pfp_item_changed(self, item: QTableWidgetItem) -> None:
         if self._pfp_loading:
+            return
+        if item.column() == self._PFP_COL_USERNAME:
+            self._on_pfp_username_typed(item)
             return
         if item.column() == self._PFP_COL_TARGET:
             target = self._normalize_pfp_target(item.text())

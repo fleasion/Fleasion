@@ -158,6 +158,16 @@ def _load_accounts() -> list[Account]:
     return []
 
 
+def load_accounts() -> list[Account]:
+    """Return the Account Manager's saved accounts, for other tabs."""
+    return _load_accounts()
+
+
+def decrypt_cookie(enc_b64: str) -> str | None:
+    """Decrypt a saved account's cookie, for other tabs."""
+    return _decrypt_cookie(enc_b64)
+
+
 def _save_accounts(accounts: list[Account]) -> None:
     """Persist accounts list to disk."""
     ACCOUNTS_FILE.parent.mkdir(parents=True, exist_ok=True)
