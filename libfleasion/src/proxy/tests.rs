@@ -2,7 +2,9 @@ use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 
 use super::server::RustProxyServer;
-use super::{HostMatcher, extract_connect_target, find_header_value, parse_http_head};
+use super::{
+    HostMatcher, StartupHostRouter, extract_connect_target, find_header_value, parse_http_head,
+};
 
 #[test]
 fn parses_http_head_and_headers() {
@@ -77,4 +79,20 @@ fn relays_connect_tunnel_end_to_end() {
     assert_eq!(stats.total_connections, 1);
     server.stop();
     assert!(!server.is_running());
+}
+
+#[test]
+fn applies_feature_change_made_during_startup() {
+    let mut router = StartupHostRouter::new();
+    assert!(!router.request_refresh(vec![
+        "users.roblox.com".to_owned(),
+        "assetdelivery.roblox.com".to_owned()
+    ]));
+    assert!(router.refresh_pending());
+
+    let applied_deferred = router.mark_ready(vec!["assetdelivery.roblox.com".to_owned()]);
+    assert!(applied_deferred);
+    assert!(!router.refresh_pending());
+    assert!(router.matches("users.roblox.com"));
+    assert!(router.matches("assetdelivery.roblox.com"));
 }

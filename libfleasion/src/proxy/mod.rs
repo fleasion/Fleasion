@@ -144,3 +144,59 @@ impl HostMatcher {
         return self.suffixes.iter().any(|suffix| bare.ends_with(suffix));
     }
 }
+
+/// Coordinates host-routing refreshes requested while the proxy is starting up
+///
+/// Mirrors Python's `ProxyMaster._refresh_after_startup`: if a feature toggle
+/// arrives before the listener is marked ready, the update is deferred until
+/// startup completes so it is never silently dropped.
+#[derive(Debug, Default)]
+pub struct StartupHostRouter {
+    ready: bool,
+    refresh_after_startup: bool,
+    active: Option<HostMatcher>,
+    pending_patterns: Option<Vec<String>>,
+}
+
+impl StartupHostRouter {
+    /// Create a router in the starting (not-yet-ready) state
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Record a desired host-pattern refresh; returns `true` if applied immediately
+    pub fn request_refresh(&mut self, patterns: Vec<String>) -> bool {
+        if !self.ready {
+            self.refresh_after_startup = true;
+            self.pending_patterns = Some(patterns);
+            return false;
+        }
+        self.active = Some(HostMatcher::new(patterns));
+        self.refresh_after_startup = false;
+        return true;
+    }
+
+    /// Mark startup complete and return `true` if a deferred refresh was applied
+    pub fn mark_ready(&mut self, startup_patterns: Vec<String>) -> bool {
+        self.ready = true;
+        if self.refresh_after_startup {
+            self.refresh_after_startup = false;
+            if let Some(pending) = self.pending_patterns.take() {
+                self.active = Some(HostMatcher::new(pending));
+                return true;
+            }
+        }
+        self.active = Some(HostMatcher::new(startup_patterns));
+        return false;
+    }
+
+    /// Whether `host` matches the currently active routing table
+    pub fn matches(&self, host: &str) -> bool {
+        self.active.as_ref().is_some_and(|m| m.matches(host))
+    }
+
+    /// Whether a refresh requested during startup is still waiting to be applied
+    pub fn refresh_pending(&self) -> bool {
+        self.refresh_after_startup
+    }
+}

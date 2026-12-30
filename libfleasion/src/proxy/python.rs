@@ -6,7 +6,7 @@ use pyo3::exceptions::{PyOSError, PyValueError};
 use pyo3::prelude::*;
 
 use super::server::RustProxyServer;
-use super::{HostMatcher, HttpHead, ProxyError};
+use super::{HostMatcher, HttpHead, ProxyError, StartupHostRouter};
 
 impl From<ProxyError> for PyErr {
     fn from(error: ProxyError) -> Self {
@@ -129,10 +129,52 @@ impl PyRustProxyServer {
     }
 }
 
+#[pyclass(name = "StartupHostRouter", module = "libfleasion.proxy")]
+pub struct PyStartupHostRouter {
+    inner: Mutex<StartupHostRouter>,
+}
+
+#[pymethods]
+impl PyStartupHostRouter {
+    #[new]
+    fn new() -> Self {
+        Self {
+            inner: Mutex::new(StartupHostRouter::new()),
+        }
+    }
+
+    fn request_refresh(&self, patterns: Vec<String>) -> bool {
+        self.inner
+            .lock()
+            .map(|mut r| r.request_refresh(patterns))
+            .unwrap_or(false)
+    }
+
+    fn mark_ready(&self, startup_patterns: Vec<String>) -> bool {
+        self.inner
+            .lock()
+            .map(|mut r| r.mark_ready(startup_patterns))
+            .unwrap_or(false)
+    }
+
+    fn matches(&self, host: &str) -> bool {
+        self.inner.lock().map(|r| r.matches(host)).unwrap_or(false)
+    }
+
+    #[getter]
+    fn refresh_pending(&self) -> bool {
+        self.inner
+            .lock()
+            .map(|r| r.refresh_pending())
+            .unwrap_or(false)
+    }
+}
+
 #[pymodule(submodule, module = "libfleasion")]
 pub mod proxy {
     #[pymodule_export]
     use super::{
-        PyHostMatcher, PyHttpHead, PyRustProxyServer, py_extract_connect_target, py_parse_http_head,
+        PyHostMatcher, PyHttpHead, PyRustProxyServer, PyStartupHostRouter,
+        py_extract_connect_target, py_parse_http_head,
     };
 }
