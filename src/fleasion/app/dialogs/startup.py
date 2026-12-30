@@ -155,7 +155,7 @@ def show_run_on_boot_failure(
 
 
 def offer_linux_helper_update() -> None:
-    """Ask once per version whether to replace an installed proxy helper of another version."""
+    """Ask once per version whether to replace an installed proxy helper that isn't safe to keep."""
     version = APP_METADATA.version
     if (
         linux_proxy_helper.helper_update_declined(version)

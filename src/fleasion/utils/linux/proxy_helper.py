@@ -35,7 +35,9 @@ INSTALLED_HELPER_SCRIPT_PATH = Path('/usr/local/libexec/fleasion-linux-proxy-hel
 INSTALLED_HELPER_METADATA_PATH = Path(
     '/usr/local/libexec/fleasion-linux-proxy-helper.metadata.json'
 )
-HELPER_METADATA_VERSION = 1
+HELPER_METADATA_VERSION = 2
+"""Raise it, here and in `linux_proxy_helper_daemon.py`, when every installed helper must be replaced."""
+
 POLKIT_ACTION_NAMESPACE = 'com.fleasion.proxy-helper'
 POLKIT_POLICY_PATH = Path('/usr/share/polkit-1/actions') / f'{POLKIT_ACTION_NAMESPACE}.policy'
 LEGACY_POLKIT_POLICY_PATH = (
@@ -289,16 +291,18 @@ def _installed_policy_is_current() -> bool:
 
 
 def installed_helper_needs_update() -> bool:
-    """Whether an older or damaged helper is installed that can be replaced."""
+    """Whether the installed helper must be replaced even if Fleasion doesn't use it.
+
+    Hosts mode replaces any helper that differs from the one in this app build.
+    """
     if not INSTALLED_HELPER_PATH.exists() or not shutil.which('pkexec'):
         return False
     if _persistent_helper_install_path_is_read_only():
         return False
-    return not (
-        _is_trusted_installed_helper()
-        and _installed_policy_is_current()
-        and _installed_helper_metadata_is_current()
-    )
+
+    metadata = _installed_helper_metadata() or {}
+    version = metadata.get('metadata_version')
+    return not isinstance(version, int) or version < HELPER_METADATA_VERSION
 
 
 def helper_update_declined(app_version: str) -> bool:
