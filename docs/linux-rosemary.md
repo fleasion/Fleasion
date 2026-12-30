@@ -1,12 +1,13 @@
 # Linux Roblox client support
 
 Fleasion treats every Roblox client as its own choice: **Sober**, **Quadra**,
-**Nutmeg**, **Stud**, **Mocktail**, **Nightcap** and **Cordial**. Quadra, Nutmeg
-and Stud each start their own copy of macOS Roblox through Rosemary, so they
-share the code described here but have separate bundles, prefixes and accounts.
-**Rosemary** stands for a Roblox.app that none of them manages, which is found
-while it runs or through the paths in Settings. Settings marks the clients that
-are running or not installed, and names the one Auto currently stands for.
+**Nutmeg**, **Stud**, **Mocktail**, **Nightcap**, **Nightcap Mac** and
+**Cordial**. Quadra, Nutmeg and Stud each start their own copy of macOS Roblox
+through Rosemary, so they share the code described here but have separate
+bundles, prefixes and accounts. **Rosemary** stands for a Roblox.app that none
+of them manages, which is found while it runs or through the paths in Settings.
+Settings marks the clients that are running or not installed, and names the one
+Auto currently stands for.
 
 Explicitly selecting an unavailable client does not fall back to another. The
 one exception is Rosemary, which used to cover all launchers: a saved Rosemary
@@ -21,6 +22,10 @@ choice still accepts any of them.
   program on `PATH`. Native ones keep their folders in the user's XDG ones.
   Cordial can also run macOS Roblox through its own Rosemary, and a Player from
   Cordial's folder counts as Cordial.
+- **Nightcap Mac:** found as a Flatpak, as `nightcap` on `PATH`, or through the
+  app menu entry its AppImage adds. It loads macOS Roblox into its own process,
+  so a Player is a `nightcap` process that has `Contents/MacOS/RobloxPlayer`
+  mapped. Its launcher and Studio never do.
 - **Quadra, Nutmeg, Stud:** found through their Player builds and desktop
   entries, natively and in their Flatpaks. A desktop entry whose program was
   deleted, such as a moved AppImage, does not count.
@@ -95,6 +100,12 @@ would close Studio too.
 Mocktail and Nightcap have no launch wrapper. A native one is replayed, unless it
 was opened with a join link: both overwrite the link in memory once they have
 read it, so it can't be repeated, and the game is left running without the proxy.
+
+Nightcap Mac has no launch wrapper either, and is never replayed. It takes the
+proxy from its own settings: set **Settings > Network > Fixed proxy** to
+`127.0.0.1:58443`. Fleasion doesn't change Nightcap Mac's settings or read its
+sign-in. Texture replacements go to `mods/files` in its data folder, which it
+reads in place of Roblox's own files.
 
 Versions up to 2.5.1 added proxy variables to the settings of both launchers. Any
 that are still there are removed when Fleasion starts.

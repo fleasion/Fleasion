@@ -2088,6 +2088,22 @@ fn clients_are_still_found_after_an_update_replaces_their_executable() {
     );
 }
 
+#[test]
+fn rosemary_module_skips_other_files_of_the_player_bundle() {
+    let maps = procfs::parse_maps(
+        "10000-20000 r--s 00000000 08:01 5 /p/RobloxPlayer.app/Contents/Resources/fonts.ttf\n\
+         7f0000000000-7f0000010000 r-xp 00000000 08:01 7 /p/RobloxPlayer.app/Contents/MacOS/RobloxPlayer\n\
+         7f0010000000-7f0010010000 r-xp 00000000 08:01 8 /p/RobloxPlayer.app/Contents/MacOS/libmimalloc.3.dylib\n",
+    );
+    assert_eq!(
+        procfs::rosemary_module(&maps),
+        Some(ModuleBounds {
+            start: 0x7f00_0000_0000,
+            end: 0x7f00_0001_0000 + 0x2000_0000
+        })
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn sober_discovery_prefers_the_main_thread_group() {

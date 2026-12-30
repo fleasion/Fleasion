@@ -34,6 +34,7 @@ from .client_registry import (
     LINUX_CLIENTS_BY_KEY,
     MOCKTAIL_CLIENT,
     NIGHTCAP_CLIENT,
+    NIGHTCAP_MAC_CLIENT,
     SOBER_CLIENT,
     LinuxClientDescriptor,
     LinuxClientInstallation,
@@ -48,6 +49,7 @@ from .client_registry import (
     running_community_launchers,
     running_installed_cordial_players,
     running_mocktail_players,
+    running_nightcap_mac_players,
     running_rosemary_players,
     running_rosemary_studios,
     running_sober_players,
@@ -657,9 +659,16 @@ def linux_client_main_process(
         if sessions and ticks_per_second > 0:
             session = sessions[0]
             return session.pid, session.start_ticks / ticks_per_second
-    elif installation.key in {MOCKTAIL_CLIENT.key, NIGHTCAP_CLIENT.key, CORDIAL_CLIENT.key}:
+    elif installation.key in {
+        MOCKTAIL_CLIENT.key,
+        NIGHTCAP_CLIENT.key,
+        NIGHTCAP_MAC_CLIENT.key,
+        CORDIAL_CLIENT.key,
+    }:
         if installation.key == CORDIAL_CLIENT.key:
             sessions = running_installed_cordial_players(installation, proc_root=PROC_ROOT)
+        elif installation.key == NIGHTCAP_MAC_CLIENT.key:
+            sessions = running_nightcap_mac_players(proc_root=PROC_ROOT)
         else:
             sessions = running_mocktail_players(
                 proc_root=PROC_ROOT,
@@ -687,6 +696,8 @@ def _client_pids(installation: LinuxClientInstallation) -> list[int]:
         return [
             session.pid for session in rosemary_player_sessions(installation, proc_root=PROC_ROOT)
         ]
+    if installation.key == NIGHTCAP_MAC_CLIENT.key:
+        return [session.pid for session in running_nightcap_mac_players(proc_root=PROC_ROOT)]
     if installation.key == CORDIAL_CLIENT.key:
         flatpak_id = (
             installation.app_id
@@ -895,7 +906,12 @@ def terminate_roblox(  # ruff: ignore[too-many-return-statements]
     for session in cordial_macos_players(installation, proc_root=PROC_ROOT):
         _terminate_verified_rosemary_player(session)
 
-    flatpak = shutil.which('flatpak') if installation.client.runtime == 'flatpak' else None
+    # Nightcap Mac runs Studio from the same Flatpak, which this would close too
+    kill_flatpak = (
+        installation.client.runtime is LinuxClientRuntime.FLATPAK
+        and installation.key != NIGHTCAP_MAC_CLIENT.key
+    )
+    flatpak = shutil.which('flatpak') if kill_flatpak else None
     if flatpak:
         try:
             result = _run_subprocess(
@@ -1016,11 +1032,20 @@ def _rosemary_cache_targets(guest_home: Path | None) -> tuple[tuple[Path, str], 
     return tuple(targets)
 
 
-def _clear_rosemary_cache(guest_home: Path | None, messages: list[str]) -> bool:
+def _nightcap_mac_home(installation: LinuxClientInstallation) -> Path:
+    """Return the folder that holds the `Library` macOS Roblox uses under Nightcap Mac."""
+    if installation.client.runtime is LinuxClientRuntime.FLATPAK:
+        return installation.paths.flatpak_root
+    return installation.paths.home
+
+
+def _clear_rosemary_cache(
+    guest_home: Path | None, messages: list[str], *, owner: str = 'Rosemary guest'
+) -> bool:
     """Delete the guest's Player cache, and return whether all of it is gone."""
     targets = _rosemary_cache_targets(guest_home)
     if targets is None:
-        messages.append('Rosemary guest cache path could not be verified; no Roblox cache deleted')
+        messages.append(f'{owner} cache path could not be verified; no Roblox cache deleted')
         return False
 
     complete = True
@@ -1056,6 +1081,7 @@ def _delete_client_cache_path(
     if installation.key in {
         MOCKTAIL_CLIENT.key,
         NIGHTCAP_CLIENT.key,
+        NIGHTCAP_MAC_CLIENT.key,
         CORDIAL_CLIENT.key,
     } and not _mocktail_cache_target_is_safe(installation, path):
         messages.append(
@@ -1182,6 +1208,10 @@ def delete_cache(*, terminate_running: bool = True) -> CacheDeletion:
     complete = True
     if installation.client.runtime is LinuxClientRuntime.ROSEMARY:
         complete &= _clear_rosemary_cache(rosemary_guest_home(installation), messages)
+    elif installation.key == NIGHTCAP_MAC_CLIENT.key:
+        complete &= _clear_rosemary_cache(
+            _nightcap_mac_home(installation), messages, owner=client_name
+        )
     elif installation.key in {MOCKTAIL_CLIENT.key, NIGHTCAP_CLIENT.key}:
         # Mocktail and Nightcap keep Android storage outside appData.
         # Never remove its managed APK payloads, auth cookies or client settings.
@@ -1241,7 +1271,8 @@ def find_roblox_resource_dirs(include_studio: bool = True) -> list[Path]:
     if (
         (
             installation.client.runtime is LinuxClientRuntime.FLATPAK
-            or installation.key in {NIGHTCAP_CLIENT.key, CORDIAL_CLIENT.key}
+            or installation.key
+            in {NIGHTCAP_CLIENT.key, NIGHTCAP_MAC_CLIENT.key, CORDIAL_CLIENT.key}
         )
         and installation.paths.data_root.exists()
         and resource_roots
@@ -1294,6 +1325,8 @@ def find_linux_global_settings_dirs() -> list[Path]:
             folders.append(profile / 'data/files/appData')
             if (guest_home := _cordial_guest_home(installation, profile)) is not None:
                 folders.append(guest_home / 'Library/Roblox')
+    elif installation.key is LinuxClientKey.NIGHTCAP_MAC:
+        folders = [_nightcap_mac_home(installation) / 'Library/Roblox']
     else:
         folders = [installation.paths.data_root / 'files/appData']
     return [folder for folder in folders if folder.is_dir()]

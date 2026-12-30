@@ -12,6 +12,7 @@ from fleasion.utils.linux.client_registry import (
     SOBER_CLIENT,
     MOCKTAIL_CLIENT,
     NIGHTCAP_CLIENT,
+    NIGHTCAP_MAC_CLIENT,
     CORDIAL_CLIENT,
     NUTMEG_CLIENT,
     QUADRA_CLIENT,
@@ -53,11 +54,12 @@ def _no_which(_name: str) -> None:
 def test_registry_contains_supported_linux_clients() -> None:
     assert LINUX_CLIENTS == (
         SOBER_CLIENT, QUADRA_CLIENT, NUTMEG_CLIENT, STUD_CLIENT, ROSEMARY_CLIENT,
-        MOCKTAIL_CLIENT, NIGHTCAP_CLIENT, CORDIAL_CLIENT,
+        MOCKTAIL_CLIENT, NIGHTCAP_CLIENT, NIGHTCAP_MAC_CLIENT, CORDIAL_CLIENT,
     )
     assert dict(LINUX_CLIENTS_BY_KEY) == {
         'sober': SOBER_CLIENT, 'mocktail': MOCKTAIL_CLIENT,
-        'nightcap': NIGHTCAP_CLIENT, 'cordial': CORDIAL_CLIENT,
+        'nightcap': NIGHTCAP_CLIENT, 'nightcap-mac': NIGHTCAP_MAC_CLIENT,
+        'cordial': CORDIAL_CLIENT,
         'rosemary': ROSEMARY_CLIENT, 'quadra': QUADRA_CLIENT,
         'nutmeg': NUTMEG_CLIENT, 'stud': STUD_CLIENT,
     }

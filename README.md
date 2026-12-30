@@ -114,6 +114,7 @@ Fleasion supports these Roblox clients:
 
 - **Android Roblox:** Sober, Mocktail, Nightcap and Cordial.
 - **macOS Roblox through Rosemary:** Quadra, Nutmeg, Stud, or a `Roblox.app` you run with Rosemary yourself.
+- **macOS Roblox through Nightcap Mac:** in Nightcap, set **Settings > Network > Fixed proxy** to `127.0.0.1:58443`.
 
 Choose one under **Settings > Client**, or leave it on **Auto** to follow the client you are using. Fleasion warns you if a different client is running. See [Linux Roblox client support](docs/linux-rosemary.md) for how clients and prefixes are found.
 

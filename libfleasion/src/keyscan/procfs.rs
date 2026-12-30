@@ -168,11 +168,14 @@ pub fn rosemary_regions(maps: &[MapsEntry]) -> Vec<Region> {
 }
 
 /// The macOS player image, with room for the method tables Rosemary maps
-/// after it
+/// after it. Other files of a `RobloxPlayer.app` bundle can be mapped below
+/// the image, so only the executable itself counts
 pub fn rosemary_module(maps: &[MapsEntry]) -> Option<ModuleBounds> {
-    let entry = maps
-        .iter()
-        .find(|entry| entry.pathname.to_lowercase().contains("robloxplayer"))?;
+    let entry = maps.iter().find(|entry| {
+        without_deleted_mark(&entry.pathname)
+            .to_lowercase()
+            .ends_with("robloxplayer")
+    })?;
     return Some(ModuleBounds {
         start: entry.start,
         end: entry.end + 0x2000_0000,
