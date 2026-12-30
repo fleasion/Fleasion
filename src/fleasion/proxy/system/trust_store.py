@@ -5,14 +5,23 @@ from __future__ import annotations
 import base64
 import hashlib
 import os
+import ssl
 import subprocess
 from pathlib import Path
+from typing import Protocol, cast
 
 from fleasion.proxy.roblox_hosts import MODULE_INTERCEPT_HOSTS
 from fleasion.utils import log_buffer
 lazy from fleasion.utils.linux import proxy_helper as linux_proxy_helper
 
 from . import host_os, roblox_ca
+
+
+class _WindowsCertificateStore(Protocol):
+    """The part of ``ssl`` that typeshed only declares on Windows."""
+
+    def enum_certificates(self, store_name: str, /) -> list[tuple[bytes, str, object]]: ...
+
 
 _CERTUTIL_EXE = str(
     Path(os.environ.get(host_os.SYSTEM_ROOT_ENV_KEY, r'C:\Windows')) / 'System32' / 'certutil.exe'
@@ -82,52 +91,27 @@ def _certutil_store_has_thumbprint(store_location: str, thumbprint: str) -> bool
     except (OSError, subprocess.SubprocessError) as exc:
         log_buffer.log('Certificate', f'Windows {store_location} trust-store check failed: {exc}')
         return False
-    text = ((result.stdout or b'') + (result.stderr or b'')).decode('utf-8', errors='replace')
+    text = ((result.stdout or b'') + (result.stderr or b'')).decode(
+        host_os.COMMAND_ENCODING, errors='replace'
+    )
     return result.returncode == 0 and thumbprint.lower() in text.replace(' ', '').lower()
 
 
-def _certutil_fleasion_root_thumbprints(store_location: str) -> list[str]:
+def _fleasion_root_thumbprints() -> list[str]:
+    """Find Fleasion's certificates by their contents, since certutil translates its text."""
     try:
-        result = host_os.run_binary_command(
-            [_CERTUTIL_EXE, '-store', store_location],
-            creationflags=host_os.windows_subprocess.CREATE_NO_WINDOW,
-            timeout=20,
-        )
-    except (OSError, subprocess.SubprocessError) as exc:
-        log_buffer.log(
-            'Certificate',
-            f'Windows {store_location} trust-store enumeration failed: {exc}',
-        )
-        return []
-    if result.returncode != 0:
-        err = (result.stderr or result.stdout or b'').decode('utf-8', errors='replace').strip()
-        log_buffer.log(
-            'Certificate',
-            f'Windows {store_location} trust-store enumeration failed: {err or result.returncode}',
-        )
+        stored = cast('_WindowsCertificateStore', ssl).enum_certificates('ROOT')
+    except (AttributeError, OSError) as exc:
+        log_buffer.log('Certificate', f'Windows Root trust-store enumeration failed: {exc}')
         return []
 
-    entries: list[tuple[str | None, str]] = []
-    current_hash: str | None = None
-    current_text: list[str] = []
-    for line in (result.stdout or b'').decode('utf-8', errors='replace').splitlines():
-        stripped = line.strip()
-        lower = stripped.lower()
-        if lower.startswith('cert hash(sha1):'):
-            if current_hash is not None:
-                entries.append((current_hash, '\n'.join(current_text)))
-            current_hash = stripped.split(':', 1)[1].strip().replace(' ', '').upper()
-            current_text = [stripped]
-        elif current_hash is not None:
-            current_text.append(stripped)
-    if current_hash is not None:
-        entries.append((current_hash, '\n'.join(current_text)))
-
-    return [
-        thumbprint
-        for thumbprint, text in entries
-        if thumbprint and 'fleasion proxy ca' in text.lower()
-    ]
+    thumbprints = {
+        hashlib.sha1(der, usedforsecurity=False).hexdigest().upper()
+        for der, encoding, _trust in stored
+        if encoding == 'x509_asn'
+        and roblox_ca.is_fleasion_ca_cert_block(ssl.DER_cert_to_PEM_cert(der))
+    }
+    return sorted(thumbprints)
 
 
 def _certutil_delete_from_store(store_location: str, thumbprint: str) -> bool:
@@ -145,7 +129,11 @@ def _certutil_delete_from_store(store_location: str, thumbprint: str) -> bool:
         return False
     if result.returncode == 0:
         return True
-    err = (result.stderr or result.stdout or b'').decode('utf-8', errors='replace').strip()
+    err = (
+        (result.stderr or result.stdout or b'')
+        .decode(host_os.COMMAND_ENCODING, errors='replace')
+        .strip()
+    )
     log_buffer.log(
         'Certificate',
         f'Failed to remove stale CA {thumbprint} from Windows {store_location} store: {err or result.returncode}',
@@ -159,8 +147,10 @@ def install_ca_into_windows_root(ca_cert_path: Path, ca_pem: str) -> None:
     store_location = r'Root'
     stale_thumbprints = [
         stored_thumbprint
-        for stored_thumbprint in _certutil_fleasion_root_thumbprints(store_location)
+        for stored_thumbprint in _fleasion_root_thumbprints()
+        # The list also covers the user's own store, which certutil leaves alone here
         if stored_thumbprint != thumbprint
+        and _certutil_store_has_thumbprint(store_location, stored_thumbprint)
     ]
     removed_count = sum(
         1
@@ -198,7 +188,11 @@ def install_ca_into_windows_root(ca_cert_path: Path, ca_pem: str) -> None:
             log_buffer.log('Certificate', 'Installed CA into Windows Root store')
         return
 
-    err = (result.stderr or result.stdout or b'').decode('utf-8', errors='replace').strip()
+    err = (
+        (result.stderr or result.stdout or b'')
+        .decode(host_os.COMMAND_ENCODING, errors='replace')
+        .strip()
+    )
     log_buffer.log(
         'Certificate',
         f'Failed to install CA into Windows Root store: {err or result.returncode}',

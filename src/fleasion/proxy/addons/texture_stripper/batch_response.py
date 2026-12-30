@@ -7,8 +7,7 @@ original content-hash URL, which the next CDN request for it consumes.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from pathlib import Path
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from fleasion.proxy.assets.delivery import batch_response_locations
@@ -16,26 +15,23 @@ from fleasion.proxy.assets.texpack_slots import normalize_asset_id
 from fleasion.utils import log_buffer
 from fleasion.utils.formats.json_types import as_json_object
 
-from . import entries, textures
-from .routes import RouteAction
+from . import entries
+from .routes import AnimCandidate, RouteAction
 from .synthetic import DEFAULT_CDN_HOST, synthetic_cdn_path, trusted_cdn_host
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
-
     from fleasion.proxy.assets.texpack_slots import AssetKey
     from fleasion.utils.formats.json_types import JsonArray, JsonObject
 
-    from .routes import RouteTable
+    from .routes import PendingValue, RouteTable, SentBatch
     from .stripper import TextureStripper
-    from .textures import NormalOverrides, OrmOverrides
 
 
 @dataclass(slots=True)
 class BatchResponse:
     """One batch response whose routes are being committed.
 
-    Every method runs with the route table's lock held.
+    Methods named ``*_locked`` run with the route table's lock held.
 
     Parameters
     ----------
@@ -47,19 +43,18 @@ class BatchResponse:
         The decoded response, modified in place.
     request_items
         The decoded outbound request, index-aligned with the response.
-    slots
-        TexturePack slot of each request entry, by index.
+    sent
+        What rewriting the request found out about its entries.
+    recovered
+        Routes for the entries :meth:`unrouted_slots` names, by index.
     """
 
     stripper: TextureStripper
     batch_id: str
     items: JsonArray
     request_items: JsonArray
-    slots: Mapping[int, int]
-    local: Mapping[AssetKey, str]
-    cdn: Mapping[AssetKey, str]
-    orm: OrmOverrides
-    normal: NormalOverrides
+    sent: SentBatch
+    recovered: dict[int, PendingValue] = field(default_factory=dict[int, 'PendingValue'])
 
     @property
     def _routes(self) -> RouteTable:
@@ -81,6 +76,37 @@ class BatchResponse:
     # Entries
     #
 
+    def _request(self, index: int) -> JsonObject:
+        """The outbound request entry a response entry answers, or an empty one."""
+        if index >= len(self.request_items):
+            return {}
+        return as_json_object(self.request_items[index]) or {}
+
+    def _asset_id(self, index: int, request: JsonObject) -> AssetKey | None:
+        """The asset the game asked for, whatever an ID rule asked Roblox for."""
+        return normalize_asset_id(self.sent.original_ids.get(index, request.get('assetId')))
+
+    def unrouted_slots(self) -> list[tuple[int, AssetKey, int, AssetKey | None]]:
+        """TexturePack slots the request could queue no route for, as it gave them no ID.
+
+        Each is an index with the asset, slot and type to find a route by. An
+        ID rule has already decided the entries it swapped.
+        """
+        found: list[tuple[int, AssetKey, int, AssetKey | None]] = []
+        for index, item in enumerate(self.items):
+            request = self._request(index)
+            if (
+                index in self.sent.original_ids
+                or request.get('requestId')
+                or not isinstance(item, dict)
+            ):
+                continue
+            asset_id = self._asset_id(index, request)
+            slot = self.sent.slots.get(index)
+            if asset_id is not None and slot is not None and batch_response_locations(item):
+                found.append((index, asset_id, slot, entries.type_id(request)))
+        return found
+
     def _request_ids(self, index: int, item: JsonObject) -> list[str]:
         """Route keys to try: the response's request ID, then the request at its index.
 
@@ -91,10 +117,7 @@ class BatchResponse:
         response_id = str(item.get('requestId', ''))
         if response_id:
             keys.append(f'{self.batch_id}_{response_id}')
-        request = (
-            as_json_object(self.request_items[index]) if index < len(self.request_items) else None
-        )
-        request_id = str(request.get('requestId', '')) if request is not None else ''
+        request_id = str(self._request(index).get('requestId', ''))
         if request_id:
             keys.append(f'{self.batch_id}_{request_id}')
         return keys
@@ -106,15 +129,16 @@ class BatchResponse:
             dict.fromkeys(url.split('?', 1)[0] for url in batch_response_locations(item))
         )
         pending_key = self._routes.pending_key_locked(self._request_ids(index, item))
-        request = (
-            as_json_object(self.request_items[index]) if index < len(self.request_items) else None
-        ) or {}
-        asset_id = normalize_asset_id(request.get('assetId'))
-        map_index = self.slots.get(index)
+        request = self._request(index)
+        asset_id = self._asset_id(index, request)
+        map_index = self.sent.slots.get(index)
 
         # A TexturePack slot rule can apply even when the request queued nothing
-        if base_urls and not pending_key and asset_id is not None and map_index is not None:
-            self._recover_slot_route(item, request, base_urls, asset_id, map_index)
+        recovered = self.recovered.get(index)
+        if base_urls and not pending_key and recovered is not None:
+            if not self._issue_synthetic(item, recovered, request, asset_id, map_index):
+                for base_url in base_urls:
+                    self._routes.commit_locked(base_url, *recovered, None)
             return False
 
         if not base_urls and pending_key and item.get('errors'):
@@ -130,76 +154,15 @@ class BatchResponse:
             return False
 
         # So does rig matching, which keeps the original URL
-        kind, value = self._routes.pending.pop(pending_key)
+        route = self._routes.pending.pop(pending_key)
         anim_pending = self._routes.anim_pending.pop(pending_key, None)
-        if anim_pending is None and self._issue_synthetic(item, kind, value, request, map_index):
+        if anim_pending is None and self._issue_synthetic(
+            item, route, request, asset_id, map_index
+        ):
             return False
         for base_url in base_urls:
-            self._routes.commit_locked(base_url, kind, value, anim_pending)
+            self._routes.commit_locked(base_url, *route, anim_pending)
         return False
-
-    def _recover_slot_route(
-        self,
-        item: JsonObject,
-        request: JsonObject,
-        base_urls: tuple[str, ...],
-        asset_id: AssetKey,
-        map_index: int,
-    ) -> None:
-        """Route a TexturePack slot from the rules, with request-side specificity."""
-        # ORM channel rules composite into the ORM slot
-        if map_index == 2 and self.orm:
-            channels, normal_source = textures.channels_for_pack(asset_id, self.orm, self.normal)
-            composite = (
-                self.stripper.orm.build(asset_id, channels, normal_source=normal_source)
-                if channels
-                else None
-            )
-            if composite:
-                self._serve_local(item, request, base_urls, composite, map_index)
-                log_buffer.log(
-                    'Local',
-                    f'Will serve local for {base_urls[0][:60]}... '
-                    f'(key=ORM[{", ".join(sorted(map(str, channels)))}], slot={map_index}, '
-                    f'file={Path(composite).name})',
-                )
-                return
-
-        # An exact asset rule beats a wildcard or type rule here too
-        keys = [
-            f'{asset_id}:{map_index}',
-            asset_id,
-            f'{textures.WILDCARD_PACK}:{map_index}',
-            *entries.type_keys(request),
-        ]
-        local_key = next((k for k in keys if k in self.local), None)
-        cdn_key = next((k for k in keys if k in self.cdn), None)
-        if local_key is not None:
-            local_path = textures.convert_texpack_local(self.local[local_key], map_index=map_index)
-            self._serve_local(item, request, base_urls, local_path, map_index)
-            log_buffer.log(
-                'Local',
-                f'Will serve local for {base_urls[0][:60]}... '
-                f'(key={local_key}, slot={map_index}, file={Path(local_path).name})',
-            )
-        elif cdn_key is not None:
-            target = self.cdn[cdn_key]
-            if not self._issue_synthetic(item, RouteAction.CDN, target, request, map_index):
-                self._routes.cdn_redirects.update(dict.fromkeys(base_urls, target))
-            log_buffer.log(
-                'CDN', f'Will redirect {base_urls[0][:60]}... (key={cdn_key}, slot={map_index})'
-            )
-
-    def _serve_local(
-        self,
-        item: JsonObject,
-        request: JsonObject,
-        base_urls: tuple[str, ...],
-        local_path: str,
-        map_index: int,
-    ) -> None:
-        if not self._issue_synthetic(item, RouteAction.LOCAL, local_path, request, map_index):
-            self._routes.local_redirects.update(dict.fromkeys(base_urls, local_path))
 
     #
     # Synthetic locations
@@ -208,16 +171,16 @@ class BatchResponse:
     def _issue_synthetic(
         self,
         item: JsonObject,
-        kind: RouteAction,
-        target: str,
+        route: PendingValue,
         request: JsonObject,
+        asset_id: AssetKey | None,
         map_index: int | None,
     ) -> bool:
         """Give one replacement representation its own CDN URL, if durable routes are on."""
         if not self._synthetic:
             return False
         locations = batch_response_locations(item)
-        if len(locations) != 1 or kind not in {RouteAction.LOCAL, RouteAction.CDN}:
+        if len(locations) != 1 or route[0] not in {RouteAction.LOCAL, RouteAction.CDN}:
             return False
         host = trusted_cdn_host(locations[0])
         if host is None:
@@ -231,10 +194,10 @@ class BatchResponse:
             return False
 
         path = synthetic_cdn_path(
-            normalize_asset_id(request.get('assetId')),
+            asset_id,
             map_index,
             entries.type_id(request),
-            route=(kind, target),
+            route=route,
             generation=self._routes.generation,
         )
         url = f'https://{host}{path}'
@@ -242,7 +205,7 @@ class BatchResponse:
             plural[0]['location'] = url
         else:
             item['location'] = url
-        self._routes.remember_synthetic_locked(url, (kind, target))
+        self._routes.remember_synthetic_locked(url, route)
         return True
 
     def _route_unavailable(
@@ -259,6 +222,12 @@ class BatchResponse:
         and never forward the source error.
         """
         pending = self._routes.pending.get(pending_key)
+
+        # Without the original its rig and size are unknown, so only a rule for any can apply
+        candidates = self._routes.anim_pending.get(pending_key)
+        if candidates is not None:
+            path = next((c.path for c in candidates if c == AnimCandidate(c.path)), None)
+            pending = (RouteAction.LOCAL, path) if path is not None else None
         if pending is None or pending[0] not in {RouteAction.LOCAL, RouteAction.CDN}:
             return False
         errors = item.get('errors')
@@ -284,7 +253,6 @@ class BatchResponse:
         if 'assetTypeId' not in item and type_id is not None:
             item['assetTypeId'] = type_id
 
-        # Without the original, animation rig detection cannot run
         self._routes.pending.pop(pending_key)
         self._routes.anim_pending.pop(pending_key, None)
         self._routes.remember_synthetic_locked(url, pending)

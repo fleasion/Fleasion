@@ -62,7 +62,7 @@ class InterceptAction(StrEnum):
 
 
 class ProxyStartError(StrEnum):
-    """Why the proxy could not start, reported to the app for a user-facing dialog."""
+    """Why the proxy could not start or may have stopped working, reported to the app."""
 
     PORT_BIND_FAILED = 'port_bind_failed'
     """The proxy could not listen on its port."""
@@ -96,6 +96,9 @@ class ProxyStartError(StrEnum):
 
     MACOS_HELPER_UNAVAILABLE = 'macos_helper_unavailable'
     """The macOS proxy helper is not installed or not running."""
+
+    MACOS_HELPER_LOST = 'macos_helper_lost'
+    """The macOS proxy helper stopped answering while the proxy was running."""
 
     MACOS_CA_PATCH_FAILED = 'macos_ca_patch_failed'
     """Fleasion's CA could not be added to Roblox's bundle on macOS."""

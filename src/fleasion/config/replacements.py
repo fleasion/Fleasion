@@ -46,25 +46,32 @@ def rule_list(value: JsonValue) -> ReplacementRules:
     return value if isinstance(value, list) else []
 
 
+def _whole_number(text: str) -> int | None:
+    """``text`` as a number, or ``None`` if it isn't one ``int`` accepts."""
+    try:
+        return int(text) if text.isdecimal() else None
+    except ValueError:
+        # More digits than Python converts
+        return None
+
+
 def _asset_id(value: object) -> int | None:
     """An actual integer ID, without truncating JSON floats."""
     if isinstance(value, bool):
         return None
     if isinstance(value, int):
         return value
-    if isinstance(value, str) and (stripped := value.strip()).isdigit():
-        return int(stripped)
-    return None
+    return _whole_number(value.strip()) if isinstance(value, str) else None
 
 
 def _qualified_key(value: str) -> str | None:
     """A ``type:id`` key for a custom asset type or a texture pack, if valid."""
     prefix, suffix = value.split(':', 1)
-    if prefix.isdigit() and suffix.isdigit():
-        return value if int(prefix) > _RESERVED_ASSET_TYPE_ID_MAX else None
-    if prefix == 'TexturePack' and suffix.isdigit():
-        return value
-    return None
+    if not suffix.isdecimal():
+        return None
+    if (type_id := _whole_number(prefix)) is not None:
+        return value if type_id > _RESERVED_ASSET_TYPE_ID_MAX else None
+    return value if prefix == 'TexturePack' else None
 
 
 def replacement_keys(values: ReplacementRules) -> list[ReplacementKey]:

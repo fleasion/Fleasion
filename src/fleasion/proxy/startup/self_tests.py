@@ -91,8 +91,12 @@ def _connect_explicit_proxy_tls_for_self_test(
 #
 
 
-def _probe_splice_route(host: str, port: int, *, explicit_proxy: bool) -> None:
+def _probe_splice_route(
+    host: str, port: int, *, explicit_proxy: bool, connected_ports: set[int] | None = None
+) -> None:
     with socket.create_connection(('127.0.0.1', port), timeout=5.0) as connection:
+        if connected_ports is not None:
+            connected_ports.add(connection.getsockname()[1])
         connection.settimeout(15.0)
         if not explicit_proxy:
             # A bare TCP connect succeeds even when the direct splice cannot
@@ -127,24 +131,39 @@ def _run_splice_connect_probe_sync(
     port: int,
     *,
     explicit_proxy: bool,
+    connected_ports: set[int] | None = None,
 ) -> tuple[bool, list[str]]:
     """Verify splice transport routing, not synthetic client TLS decryption."""
     failures: list[str] = []
     for host in sorted(hosts):
         try:
-            _probe_splice_route(host, port, explicit_proxy=explicit_proxy)
+            _probe_splice_route(
+                host, port, explicit_proxy=explicit_proxy, connected_ports=connected_ports
+            )
         except (OSError, RuntimeError, ValueError) as exc:
+            if connected_ports is not None:
+                log_buffer.log('ProxyDiag', f'Hosts probe failed for {host}: {type(exc).__name__}')
             failures.append(f'{host}: {type(exc).__name__}: {exc}')
     return not failures, failures
 
 
 async def splice_connect_probe_result(
-    hosts: set[str], port: int, *, explicit_proxy: bool
+    hosts: set[str],
+    port: int,
+    *,
+    explicit_proxy: bool,
+    connected_ports: set[int] | None = None,
 ) -> tuple[bool, list[str]]:
     loop = asyncio.get_running_loop()
     return await loop.run_in_executor(
         None,
-        partial(_run_splice_connect_probe_sync, hosts, port, explicit_proxy=explicit_proxy),
+        partial(
+            _run_splice_connect_probe_sync,
+            hosts,
+            port,
+            explicit_proxy=explicit_proxy,
+            connected_ports=connected_ports,
+        ),
     )
 
 

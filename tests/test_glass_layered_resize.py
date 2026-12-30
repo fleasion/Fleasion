@@ -34,22 +34,16 @@ class _UpdateRequests(QObject):
 
 
 @pytest.fixture
-def app() -> QApplication:
-    instance = QApplication.instance()
-    return instance if isinstance(instance, QApplication) else QApplication([])
-
-
-@pytest.fixture
-def window(app: QApplication) -> Iterator[QWidget]:
+def window(qapp: QApplication) -> Iterator[QWidget]:
     widget = QWidget()
     widget.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
     widget.resize(400, 300)
     widget.show()
-    app.processEvents()
+    qapp.processEvents()
     yield widget
     widget.close()
     widget.deleteLater()
-    app.processEvents()
+    qapp.processEvents()
 
 
 @pytest.fixture
@@ -80,7 +74,7 @@ def test_settled_window_paints_at_once(
 
 
 def test_update_waits_for_pending_resize(
-    monkeypatch: pytest.MonkeyPatch, owner: QObject, app: QApplication, window: QWidget
+    monkeypatch: pytest.MonkeyPatch, owner: QObject, qapp: QApplication, window: QWidget
 ) -> None:
     guard = _guard(monkeypatch, owner)
     requests = _UpdateRequests()
@@ -93,11 +87,11 @@ def test_update_waits_for_pending_resize(
     assert requests.count == 0
 
     # Once Qt has resized the widget, a retry asks for the update again
-    app.processEvents()
+    qapp.processEvents()
     assert window.size() == QSize(300, 300)
     deadline = QDeadlineTimer(1000)
     while requests.count == 0 and not deadline.hasExpired():
-        app.processEvents(QEventLoop.ProcessEventsFlag.WaitForMoreEvents, 50)
+        qapp.processEvents(QEventLoop.ProcessEventsFlag.WaitForMoreEvents, 50)
     assert requests.count >= 1
     assert not guard.defer(window)
 

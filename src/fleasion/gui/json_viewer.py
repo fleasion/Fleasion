@@ -653,6 +653,7 @@ class JsonTreeViewer(QDialog):
         )
         dialog.setStandardButtons(QMessageBox.StandardButton.Ok)
         dialog.exec()
+        dialog.deleteLater()
 
     def _maybe_close_after_replace(self) -> None:
         if self._settings is None or self._settings.close_viewer_on_replace:

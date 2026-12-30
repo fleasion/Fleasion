@@ -1,14 +1,14 @@
 import threading
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Never, cast
 
 import pytest
 
-from tests.proxy_fakes import attach_runtime
 from fleasion.proxy import master as proxy_master
-from fleasion.proxy.system import host_os
-from fleasion.proxy.system import hosts_file as hosts_file_module
+from fleasion.proxy.system import host_os, hosts_file as hosts_file_module
+from tests.proxy_fakes import attach_runtime
 
 type ErrorDetails = dict[str, object]
 
@@ -40,13 +40,6 @@ def _remove_hosts_entries(hosts: set[str], details: ErrorDetails | None = None) 
         hosts_file_module.__dict__['remove_hosts_entries'],
     )
     return callback(hosts, details)
-
-
-def _record_log(values: list[tuple[str, str]]) -> Callable[[str, str], None]:
-    def record(category: str, message: str) -> None:
-        values.append((category, message))
-
-    return record
 
 
 def _fail_read_text(*_args: object, **_kwargs: object) -> Never:
@@ -90,18 +83,17 @@ def test_windows_hosts_writer_creates_missing_immediate_parent(
     assert hosts_file.read_text(encoding='utf-8') == '127.0.0.1 assetdelivery.roblox.com\n'
 
 
+@pytest.mark.usefixtures('logged')
 def test_windows_hosts_entries_include_ipv4_and_ipv6_loopback(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     hosts_file = tmp_path / 'hosts'
     hosts_file.write_text('127.0.0.1 localhost\n', encoding='utf-8')
-    logs: list[tuple[str, str]] = []
 
     monkeypatch.setattr(hosts_file_module, 'HOSTS_FILE', hosts_file)
     monkeypatch.setattr(host_os, 'IS_WINDOWS', True)
     monkeypatch.setattr(host_os, 'IS_MACOS', False)
     monkeypatch.setattr(hosts_file_module, '_HOSTS_ACTIVE_LOOPBACK_IPS', None)
-    monkeypatch.setattr(proxy_master.log_buffer, 'log', _record_log(logs))
 
     assert _add_hosts_entries({'assetdelivery.roblox.com'})
     content = hosts_file.read_text(encoding='utf-8')
@@ -343,3 +335,88 @@ def test_candidate_hosts_overflow_is_not_reported_as_repairable_oversized_file(
     details: ErrorDetails = {}
     assert not _add_hosts_entries({'assetdelivery.roblox.com'}, details)
     assert details['error_code'] == 'hosts_entries_would_exceed_limit'
+
+
+def test_windows_disabling_custom_fflags_keeps_other_routes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / 'hosts'
+    original = '127.0.0.1 localhost\n10.0.0.1 vm.example\n'
+    path.write_text(original, encoding='utf-8')
+    monkeypatch.setattr(hosts_file_module, 'HOSTS_FILE', path)
+    monkeypatch.setattr(host_os, 'IS_WINDOWS', True)
+    monkeypatch.setattr(host_os, 'IS_MACOS', False)
+    monkeypatch.setattr(hosts_file_module, '_HOSTS_ACTIVE_LOOPBACK_IPS', None)
+    base = set(proxy_master.BASE_INTERCEPT_HOSTS)
+    flags = set(proxy_master.CUSTOM_FFLAGS_INTERCEPT_HOSTS)
+    assert _add_hosts_entries(base | flags)
+    monkeypatch.setattr(host_os, 'use_linux_privileged_helper', lambda: False)
+    monkeypatch.setattr(proxy_master.dns, 'flush_dns', lambda: None)
+    owner = proxy_master.ProxyMaster.__new__(proxy_master.ProxyMaster)
+    vars(owner)['_active_intercept_hosts'] = base | flags
+    endpoints: dict[str, list[str]] = {host: [] for host in base}
+    upstreams = SimpleNamespace(
+        endpoints_for_hosts=lambda _hosts: endpoints.copy(), set_endpoints=lambda _routes: None
+    )
+    proxy = SimpleNamespace(upstreams=upstreams, intercept=SimpleNamespace(hosts=base | flags))
+    refresh = cast(
+        'Callable[[set[str], object], None]', getattr(owner, '_refresh_hosts_interception_locked')
+    )
+    refresh(base, proxy)
+    assert vars(owner)['_active_intercept_hosts'] == proxy.intercept.hosts == base
+    assert _verify_hosts_entries(base)
+    content = path.read_text(encoding='utf-8')
+    assert content.startswith(original)
+    assert content.count('# Fleasion proxy entry') == 2 * len(base)
+    assert all(host not in content for host in flags)
+
+    # Missing upstream information must leave the current routes untouched.
+    endpoints.clear()
+    refresh({'gamejoin.roblox.com'}, proxy)
+    assert vars(owner)['_active_intercept_hosts'] == proxy.intercept.hosts == base
+    assert path.read_text(encoding='utf-8') == content
+
+    # A second toggle should repair missing retained entries without duplicating any.
+    missing = content.replace('::1 gamejoin.roblox.com # Fleasion proxy entry\n', '')
+    path.write_text(missing, encoding='utf-8')
+    optional = set(proxy_master.USERNAME_SPOOFER_INTERCEPT_HOSTS)
+    assert hosts_file_module.add_hosts_entries(base | optional, removed_hosts=flags)
+    assert _verify_hosts_entries(base | optional)
+    assert hosts_file_module.add_hosts_entries(base | flags, removed_hosts=optional)
+    assert _verify_hosts_entries(base | flags)
+    assert path.read_text(encoding='utf-8').count('# Fleasion proxy entry') == 2 * len(base | flags)
+
+
+def test_live_removal_preserves_unmanaged_lines_and_shared_aliases(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / 'hosts'
+    user_lines = '127.0.0.1 clientsettings.roblox.com manual.example\n# Fleasion proxy entry\n'
+    path.write_text(
+        user_lines
+        + '127.0.0.1 ClientSettings.Roblox.com gamejoin.roblox.com # Fleasion proxy entry\n',
+        encoding='utf-8',
+    )
+    monkeypatch.setattr(hosts_file_module, 'HOSTS_FILE', path)
+    monkeypatch.setattr(host_os, 'IS_MACOS', False)
+    monkeypatch.setattr(hosts_file_module, '_HOSTS_ACTIVE_LOOPBACK_IPS', ('127.0.0.1',))
+    assert hosts_file_module.add_hosts_entries(
+        {'gamejoin.roblox.com'}, removed_hosts={'clientsettings.roblox.com'}
+    )
+    assert path.read_text(encoding='utf-8') == (
+        user_lines + '127.0.0.1 gamejoin.roblox.com # Fleasion proxy entry\n'
+    )
+
+
+def test_live_route_conflict_leaves_previous_mappings_in_place(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / 'hosts'
+    original = '127.0.0.1 apis.roblox.com # Fleasion proxy entry\n10.0.0.1 gamejoin.roblox.com\n'
+    path.write_text(original, encoding='utf-8')
+    monkeypatch.setattr(hosts_file_module, 'HOSTS_FILE', path)
+    monkeypatch.setattr(host_os, 'IS_MACOS', False)
+    assert not hosts_file_module.add_hosts_entries(
+        {'gamejoin.roblox.com'}, removed_hosts={'apis.roblox.com'}
+    )
+    assert path.read_text(encoding='utf-8') == original

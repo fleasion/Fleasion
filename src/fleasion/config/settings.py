@@ -29,6 +29,7 @@ from pydantic import (
 from fleasion.appearance import (
     DEFAULT_ACCENT,
     DEFAULT_COLOR_MODE,
+    DEFAULT_STYLE,
     AppearanceStyle,
     ColorMode,
     accent_name,
@@ -195,7 +196,7 @@ class Settings(Section):
     # Appearance
     #
 
-    appearance_style: Annotated[AppearanceStyle, BeforeValidator(_appearance_style)] = 'Glass'
+    appearance_style: Annotated[AppearanceStyle, BeforeValidator(_appearance_style)] = DEFAULT_STYLE
     color_mode: Annotated[ColorMode, BeforeValidator(_color_mode)] = DEFAULT_COLOR_MODE
     accent_color: Annotated[str, BeforeValidator(accent_name)] = DEFAULT_ACCENT
     custom_accent_color: Annotated[str, BeforeValidator(_custom_accent)] = '#a17dff'
@@ -221,6 +222,13 @@ class Settings(Section):
     auto_delete_cache_on_exit: bool = True
     clear_cache_on_launch: bool = True
     close_env_proxy_roblox_on_exit: bool = True
+
+    close_scraped_games_on_open: bool = True
+    """Whether a Player open before Fleasion is restarted through Env Proxy on Windows.
+
+    Named after what it once did, as saved settings use the name.
+    """
+
     multi_instance_launching: bool = False
 
     #
@@ -267,6 +275,10 @@ class Settings(Section):
     rosemary_app_path: str = ''
     rosemary_binary_path: str = ''
     rosemary_prefix_path: str = ''
+
+    launch_wrapper: bool = True
+    """Whether Fleasion adds its launch wrapper to the launchers that have one."""
+
     macos_auth_source: MacOSAuthSource = ''
     # Left out of the file until it's turned on, so dormant builds add no key
     macos_rosemary_enabled: Annotated[bool, AfterValidator(_gated_rosemary)] = Field(
@@ -300,7 +312,6 @@ class Settings(Section):
     # Dashboard
     #
 
-    close_scraped_games_on_open: bool = True
     close_scraped_games_menu_on_open: bool = True
     close_viewer_on_replace: bool = True
     show_replacer_notifications: bool = True

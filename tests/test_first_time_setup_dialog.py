@@ -39,16 +39,14 @@ if TYPE_CHECKING:
 
 
 @pytest.fixture
-def app() -> Iterator[QApplication]:
-    instance = QApplication.instance()
-    application = instance if isinstance(instance, QApplication) else QApplication([])
+def app(qapp: QApplication) -> Iterator[QApplication]:
     previous = localization.get_language()
-    direction = application.layoutDirection()
+    direction = qapp.layoutDirection()
     localization.set_language('en')
-    localization.apply_language_direction(application)
-    yield application
+    localization.apply_language_direction(qapp)
+    yield qapp
     localization.set_language(previous)
-    application.setLayoutDirection(direction)
+    qapp.setLayoutDirection(direction)
     QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     ThemeManager.apply_theme('System')
 

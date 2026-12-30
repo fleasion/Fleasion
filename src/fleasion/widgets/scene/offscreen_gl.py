@@ -28,6 +28,7 @@ from PySide6.QtGui import (
 from PySide6.QtOpenGL import QOpenGLFramebufferObject, QOpenGLFramebufferObjectFormat
 from PySide6.QtWidgets import QWidget
 
+from fleasion.localization import tr
 from fleasion.utils.logging import log_buffer
 
 from .gl import GL
@@ -145,7 +146,9 @@ class OffscreenOpenGLWidget(QWidget):
             raise RuntimeError(msg)
 
         try:
-            self._ensure_fbo(self.width(), self.height())
+            # In the screen's own pixels, which outnumber the widget's on a scaled screen
+            ratio = self.devicePixelRatioF()
+            self._ensure_fbo(round(self.width() * ratio), round(self.height() * ratio))
             if self._gl_fbo is None:
                 msg = 'OpenGL framebuffer was not initialized'
                 raise RuntimeError(msg)
@@ -212,7 +215,7 @@ class OffscreenOpenGLWidget(QWidget):
                     painter.drawText(
                         self.rect(),
                         Qt.AlignmentFlag.AlignCenter,
-                        '3D preview unavailable',
+                        tr('ui.cache.scene.preview_unavailable'),
                     )
                 else:
                     # The frame is opaque and stored bottom row first

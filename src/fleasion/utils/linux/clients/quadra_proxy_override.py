@@ -1,9 +1,15 @@
-"""Reversible proxy environment entries in Quadra's native TOML settings."""
+"""Removing the proxy entries that Fleasion 2.5.1 and older added to Quadra's settings.
+
+Those versions left them behind after a crash, and Quadra, which reads its
+settings once and saves all of them, wrote back entries that were gone. Nothing
+here adds any.
+"""
 
 from __future__ import annotations
 
 import json
 import os
+import re
 import stat
 import tempfile
 from pathlib import Path
@@ -29,8 +35,10 @@ _PROXY_NAMES = (
     'no_proxy',
 )
 _MANAGED_NAMES = (*_PROXY_NAMES, 'ROSEMARY_ENVIRON')
-_BYPASS = 'localhost,127.0.0.1,::1'
 _STATE_VERSION = 1
+
+_BYPASS = 'localhost,127.0.0.1,::1'
+_OWN_ADDRESS = re.compile(r'http://127\.0\.0\.1:\d+')
 
 
 def _read_settings(path: Path) -> tomlkit.TOMLDocument:
@@ -83,8 +91,14 @@ def _read_state(path: Path, settings_path: Path) -> dict[str, object] | None:
         and prior_length >= 0
         and state.get('prior_style') in {'missing', 'empty_array', 'tables'}
     )
+    prior_matches = state.get('prior_matches', {})
     entries_valid = (
-        isinstance(values, dict)
+        isinstance(prior_matches, dict)
+        and all(
+            isinstance(count, int) and count >= 0
+            for count in cast('dict[object, object]', prior_matches).values()
+        )
+        and isinstance(values, dict)
         and set(applied) == set(_MANAGED_NAMES)
         and all(isinstance(value, str) for value in applied.values())
     )
@@ -112,9 +126,65 @@ def _write(path: Path, contents: str, *, mode: int) -> None:
         temporary.unlink(missing_ok=True)
 
 
+def _matching_entries(entries: list[dict[str, object]], name: str, value: str) -> list[int]:
+    """Return where an enabled variable with exactly this value is listed."""
+    return [
+        index
+        for index, entry in enumerate(entries)
+        if entry.get('name') == name
+        and entry.get('value') == value
+        and entry.get('enabled') is True
+    ]
+
+
+def _is_own_block(block: list[dict[str, object]]) -> bool:
+    """Whether these are the nine entries, in the order Fleasion added them."""
+    if tuple(entry.get('name') for entry in block) != _MANAGED_NAMES:
+        return False
+    if not all(entry.get('enabled') is True for entry in block):
+        return False
+    *addresses, bypass, lower_bypass, environ = (str(entry.get('value')) for entry in block)
+    return (
+        len(set(addresses)) == 1
+        and _OWN_ADDRESS.fullmatch(addresses[0]) is not None
+        and bypass == lower_bypass == _BYPASS
+        and environ.endswith('\n'.join(_PROXY_NAMES))
+    )
+
+
+def _remove_unrecorded(settings_path: Path) -> None:
+    if settings_path.is_symlink() or not settings_path.is_file():
+        return
+    document = _read_settings(settings_path)
+    variables: object = cast('MutableMapping[str, object]', document).get('environment_variables')
+    if not isinstance(variables, AoT):
+        return
+    entries = cast('list[dict[str, object]]', variables)
+    size = len(_MANAGED_NAMES)
+    starts = [
+        index
+        for index in range(len(entries) - size + 1)
+        if _is_own_block(entries[index : index + size])
+    ]
+    if not starts:
+        return
+
+    for start in reversed(starts):
+        for index in reversed(range(start, start + size)):
+            entries.pop(index)
+    if not entries:
+        cast('MutableMapping[str, object]', document)['environment_variables'] = tomlkit.array()
+    _write(settings_path, tomlkit.dumps(document), mode=stat.S_IMODE(settings_path.stat().st_mode))
+    log_buffer.log('Launcher', 'Removed old Fleasion proxy entries that Quadra had kept')
+
+
 def _restore(settings_path: Path, state_path: Path) -> bool:
     state = _read_state(state_path, settings_path)
     if state is None:
+        return True
+    if not settings_path.exists() and not settings_path.is_symlink():
+        # The proxy entries were deleted along with the settings
+        state_path.unlink()
         return True
     document = _read_settings(settings_path)
     variables: object = cast('MutableMapping[str, object]', document).get('environment_variables')
@@ -129,17 +199,19 @@ def _restore(settings_path: Path, state_path: Path) -> bool:
         raise TypeError(msg)
     entries = cast('list[dict[str, object]]', variables)
     prior_length = cast('int', state['prior_length'])
+
     # Never remove pre-existing entries, even when they have matching names/values.
-    for index in range(len(entries) - 1, prior_length - 1, -1):
-        entry = entries[index]
-        name = entry.get('name')
-        if (
-            isinstance(name, str)
-            and name in applied
-            and entry.get('value') == applied[name]
-            and entry.get('enabled') is True
-        ):
-            entries.pop(index)
+    # Positions can't tell them apart, since Quadra may have moved or removed some
+    prior_matches = cast('dict[str, int]', state.get('prior_matches', {}))
+    added: list[int] = []
+    for name, value in applied.items():
+        matches = _matching_entries(entries, name, value)
+        # Records written by older versions hold no counts
+        kept = prior_matches.get(name, sum(index < prior_length for index in matches))
+        added += matches[kept:]
+    for index in sorted(added, reverse=True):
+        entries.pop(index)
+
     if not entries and prior_length == 0:
         if state['prior_style'] == 'missing':
             cast('MutableMapping[str, object]', document).pop('environment_variables', None)
@@ -166,73 +238,9 @@ def clear(settings_path: Path, state_path: Path) -> bool:
         return False
 
 
-def _arm(proxy_url: str, settings_path: Path, state_path: Path) -> None:
-    _restore(settings_path, state_path)
-    document = _read_settings(settings_path)
-    variables: object = cast('MutableMapping[str, object]', document).get('environment_variables')
-    prior_style = (
-        'missing'
-        if variables is None
-        else 'empty_array'
-        if isinstance(variables, Array)
-        else 'tables'
-    )
-    if variables is None or isinstance(variables, Array):
-        variables = tomlkit.aot()
-        cast('MutableMapping[str, object]', document)['environment_variables'] = variables
-    if not isinstance(variables, AoT):
-        msg = 'Invalid Quadra environment_variables'
-        raise TypeError(msg)
-    entries = cast('list[dict[str, object]]', variables)
-    # Quadra applies enabled variables in order. Appending wins over existing
-    # values without modifying the user's own environment-variable entries.
-    applied = {
-        name: (_BYPASS if name.casefold() == 'no_proxy' else proxy_url) for name in _PROXY_NAMES
-    }
-    prior_environ = next(
-        (
-            value
-            for entry in reversed(entries)
-            if entry.get('name') == 'ROSEMARY_ENVIRON' and entry.get('enabled') is True
-            if isinstance(value := entry.get('value'), str)
-        ),
-        '',
-    )
-    exposed = '\n'.join(_PROXY_NAMES)
-    applied['ROSEMARY_ENVIRON'] = f'{prior_environ}\n{exposed}' if prior_environ else exposed
-    state: Mapping[str, object] = {
-        'version': _STATE_VERSION,
-        'settings_path': str(settings_path),
-        'prior_length': len(entries),
-        'prior_style': prior_style,
-        'applied': applied,
-    }
-    for name, value in applied.items():
-        entry = tomlkit.table()
-        entry['name'] = name
-        entry['value'] = value
-        entry['enabled'] = True
-        entries.append(cast('dict[str, object]', entry))
-    mode = stat.S_IMODE(settings_path.stat().st_mode)
-    # Save the recovery record first; if the settings write fails, cleanup is safe.
-    _write(state_path, json.dumps(state) + '\n', mode=0o600)
-    _write(settings_path, tomlkit.dumps(document), mode=mode)
-
-
-def arm(proxy_url: str, settings_path: Path, state_path: Path) -> bool:
-    """Configure the next Quadra-owned Rosemary launch without replacing settings."""
-    if not proxy_url.startswith('http://127.0.0.1:'):
-        return False
+def remove_unrecorded(settings_path: Path) -> None:
+    """Remove complete sets of entries that Quadra wrote back, if there are any."""
     try:
-        _arm(proxy_url, settings_path, state_path)
-    except (
-        OSError,
-        ValueError,
-        TypeError,
-        UnicodeError,
-        json.JSONDecodeError,
-        TOMLKitError,
-    ) as exc:
-        log_buffer.log('Launcher', f'Could not configure Quadra proxy settings: {exc}')
-        return False
-    return True
+        _remove_unrecorded(settings_path)
+    except (OSError, ValueError, TypeError, TOMLKitError) as exc:
+        log_buffer.log('Launcher', f'Could not check Quadra for old proxy entries: {exc}')

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from typing import TYPE_CHECKING, cast
 from unittest.mock import Mock
 
@@ -11,8 +12,11 @@ pytest.importorskip('PySide6')
 
 import requests
 from requests.adapters import HTTPAdapter
+from urllib3 import HTTPResponse
 
+from fleasion.gui import rando_stuff_tab, subplace_joiner_tab
 from fleasion.gui.json_viewer import AssetFetcher
+from fleasion.gui.subplace_joiner_tab import SubplaceJoinerTab
 from fleasion.proxy.addons.cache_scraper import CacheScraper
 from fleasion.utils.roblox import auth as roblox_auth
 from fleasion.utils.roblox.hosts import is_roblox_host
@@ -172,3 +176,62 @@ def test_scraper_redirects_only_keep_the_cookie_on_roblox(
     assert [sent_headers.get('Cookie') for sent_headers in received] == cookies
     assert all(sent_headers['Roblox-Place-Id'] == '1' for sent_headers in received)
     assert headers['Cookie'] == COOKIE
+
+
+class _Joiner(SubplaceJoinerTab):
+    """The joiner's account lookups, without its window."""
+
+    @classmethod
+    def without_window(cls) -> _Joiner:
+        joiner = cls.__new__(cls)
+        vars(joiner).update(_proxy_master=None, _qt_destroyed=False, _on_main=Mock())
+        return joiner
+
+    def find_user(self) -> None:
+        self._resolve_current_user()
+
+    def name_place(self) -> None:
+        self._resolve_place_name('1', 'secret')
+
+    def date_place(self) -> None:
+        self._fetch_asset_timestamps('1', 'secret', threading.Event())
+
+
+def _check_account() -> None:
+    check = cast('Callable[[str], object]', vars(rando_stuff_tab)['_authenticated_user_response'])
+    check('secret')
+
+
+@pytest.mark.parametrize(
+    'look_up',
+    [
+        _check_account,
+        lambda: _Joiner.without_window().find_user(),
+        lambda: _Joiner.without_window().name_place(),
+        lambda: _Joiner.without_window().date_place(),
+    ],
+    ids=['account', 'current user', 'place name', 'place dates'],
+)
+def test_account_lookups_redirected_elsewhere_do_not_take_the_cookie(
+    look_up: Callable[[], object], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    received: list[tuple[bool, str | None]] = []
+
+    def send(_self: object, request: requests.PreparedRequest, **_kwargs: object) -> object:
+        foreign = (request.url or '').startswith('https://example.com/')
+        received.append((foreign, cast('str | None', request.headers.get('Cookie'))))
+        response = requests.Response()
+        response.status_code = 200 if foreign else 302
+        response.headers['Location'] = 'https://example.com/a'
+        response.raw = HTTPResponse(body=b'', preload_content=False)
+        response.url = request.url or ''
+        response.request = request
+        response.__dict__['_content'] = b'{}'
+        return response
+
+    monkeypatch.setattr(HTTPAdapter, 'send', send)
+    monkeypatch.setattr(subplace_joiner_tab, '_wait_for_roblosecurity', lambda: 'secret')
+
+    look_up()
+
+    assert received[:2] == [(False, COOKIE.rstrip(';')), (True, None)]

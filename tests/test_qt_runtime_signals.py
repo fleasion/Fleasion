@@ -7,10 +7,9 @@ import os
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 import signal
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 import pytest
-from PySide6.QtWidgets import QApplication
 
 from fleasion.app import qt_runtime
 
@@ -18,18 +17,13 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from types import FrameType
 
-_app: QApplication | None = None
-
-
-def _qapp() -> QApplication:
-    global _app
-    instance = QApplication.instance()
-    _app = cast('QApplication', instance) if instance is not None else QApplication([])
-    return _app
+    from PySide6.QtWidgets import QApplication
 
 
 @pytest.mark.parametrize('name', ['SIGINT', 'SIGTERM', 'SIGHUP'])
-def test_signal_exits_the_event_loop(name: str, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_signal_exits_the_event_loop(
+    qapp: QApplication, name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     if not hasattr(signal, name):
         pytest.skip(f'{name} does not exist on this platform')
     signum = getattr(signal, name)
@@ -40,10 +34,9 @@ def test_signal_exits_the_event_loop(name: str, monkeypatch: pytest.MonkeyPatch)
         handlers[sig] = handler
 
     monkeypatch.setattr(qt_runtime.signal, 'signal', register)
-    app = _qapp()
-    monkeypatch.setattr(app, 'exit', exit_codes.append)
+    monkeypatch.setattr(qapp, 'exit', exit_codes.append)
 
-    timer = qt_runtime.install_gui_sigint_handler(app)
+    timer = qt_runtime.install_gui_sigint_handler(qapp)
     try:
         handlers[signum](signum, None)
     finally:

@@ -21,19 +21,9 @@ from fleasion.config import app_config as config_module
 from fleasion.config.app_config import AppConfig
 from fleasion.gui import dashboard as dashboard_module
 from fleasion.gui.dashboard import DashboardWindow
+from fleasion.utils.formats.json_types import JsonValue
 from fleasion.utils.qt import gui_work as work_module
 from fleasion.utils.qt.gui_work import GuiWork
-from fleasion.utils.formats.json_types import JsonValue
-
-_app: QApplication | None = None
-
-
-@pytest.fixture
-def app() -> QApplication:
-    global _app
-    instance = QApplication.instance()
-    _app = cast('QApplication', instance) if instance is not None else QApplication([])
-    return _app
 
 
 @pytest.fixture
@@ -77,7 +67,7 @@ def _window(config: AppConfig) -> DashboardWindow:
 
 
 def test_dashboard_paints_before_preloading_and_switching_never_constructs_tabs(
-    app: QApplication,
+    qapp: QApplication,
     config: AppConfig,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -90,7 +80,7 @@ def test_dashboard_paints_before_preloading_and_switching_never_constructs_tabs(
         assert window.tab_widget.count() == 5
         window.show()
         for _ in range(100):
-            app.processEvents()
+            qapp.processEvents()
             if all(window.tab_widget.isTabEnabled(i) for i in range(5)):
                 break
             QTest.qWait(5)
@@ -99,7 +89,7 @@ def test_dashboard_paints_before_preloading_and_switching_never_constructs_tabs(
         assert all(window.tab_widget.isTabEnabled(i) for i in range(5))
         for index in range(5):
             window.tab_widget.setCurrentIndex(index)
-            app.processEvents()
+            qapp.processEvents()
         assert len(created) == 4
     finally:
         window.close()
@@ -107,7 +97,7 @@ def test_dashboard_paints_before_preloading_and_switching_never_constructs_tabs(
 
 
 def test_close_before_paint_cancels_all_preload(
-    app: QApplication,
+    qapp: QApplication,
     config: AppConfig,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -115,12 +105,12 @@ def test_close_before_paint_cancels_all_preload(
     window = _window(config)
     window.close()
     window.deleteLater()
-    app.processEvents()
+    qapp.processEvents()
     assert created == []
 
 
 def test_close_during_preload_cancels_remaining_pages(
-    app: QApplication,
+    qapp: QApplication,
     config: AppConfig,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -138,14 +128,14 @@ def test_close_during_preload_cancels_remaining_pages(
     monkeypatch.setattr(dashboard_module, 'RandoStuffTab', first_tab)
     window.show()
     for _ in range(20):
-        app.processEvents()
+        qapp.processEvents()
         QTest.qWait(5)
     QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     assert created == ['first']
 
 
 def test_gui_work_cancellation_closes_generator_before_destroying_widgets(
-    app: QApplication,
+    qapp: QApplication,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(work_module, 'perf_counter', count(0, 0.003).__next__)
@@ -164,15 +154,15 @@ def test_gui_work_cancellation_closes_generator_before_destroying_widgets(
 
     work.start(steps())
     for _ in range(10):
-        app.processEvents()
+        qapp.processEvents()
         QTest.qWait(5)
     assert events == ['started', 'cleaned']
     owner.deleteLater()
-    app.processEvents()
+    qapp.processEvents()
 
 
 def test_startup_probes_do_not_block_qt_and_shutdown_finishes_integration_writes(
-    app: QApplication,
+    qapp: QApplication,
     config: AppConfig,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -197,13 +187,13 @@ def test_startup_probes_do_not_block_qt_and_shutdown_finishes_integration_writes
     monkeypatch.setattr(startup_module, 'linux_gui_dependency_packages', probe)
     monkeypatch.setattr(startup_module, 'find_roblox_dirs', lambda: [Path('/roblox')])
     monkeypatch.setattr(startup_module, 'sync_desktop_integration', sync)
-    tasks = StartupTasks(config, autostart=False, parent=app)
+    tasks = StartupTasks(config, autostart=False, parent=qapp)
     tasks.start()
     tasks.start()
     assert entered.wait(1)
     ticks: list[bool] = []
     QTimer.singleShot(0, lambda: ticks.append(True))
-    app.processEvents()
+    qapp.processEvents()
     assert ticks == [True]
     assert worker_ids != [get_ident()]
     assert not written.is_set()
@@ -222,16 +212,16 @@ def test_startup_probes_do_not_block_qt_and_shutdown_finishes_integration_writes
 
 
 def test_shutdown_before_start_does_not_schedule_work(
-    app: QApplication,
+    qapp: QApplication,
     config: AppConfig,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     calls: list[bool] = []
     monkeypatch.setattr(startup_module, 'linux_gui_dependency_packages', lambda: calls.append(True))
-    tasks = StartupTasks(config, autostart=False, parent=app)
+    tasks = StartupTasks(config, autostart=False, parent=qapp)
     tasks.shutdown()
     tasks.start()
-    app.processEvents()
+    qapp.processEvents()
     assert calls == []
 
 
@@ -240,11 +230,12 @@ def _skip_resolver(_self: object) -> None:
 
 
 def test_cache_ui_construction_can_yield_to_pending_qt_events(
-    app: QApplication,
+    qapp: QApplication,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import sys
+
     from fleasion.cache import cache_manager as cache_module
     from fleasion.cache.names import NameResolver
     from fleasion.gui.cache_viewer.tab import CacheViewerTab
@@ -261,8 +252,8 @@ def test_cache_ui_construction_can_yield_to_pending_qt_events(
     tab = CacheViewerTab(cache_module.CacheManager(), defer_setup=True)
     try:
         for _ in tab.build_ui():
-            app.processEvents()
-        app.processEvents()
+            qapp.processEvents()
+        qapp.processEvents()
         for _ in range(100):
             if tab.initial_population_ready:
                 break
@@ -276,7 +267,7 @@ def test_cache_ui_construction_can_yield_to_pending_qt_events(
 
 
 def test_cache_population_yields_and_restores_table_state_on_cancel(
-    app: QApplication,
+    qapp: QApplication,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -310,7 +301,7 @@ def test_cache_population_yields_and_restores_table_state_on_cancel(
         steps.close()
         tab.shutdown()
         tab.close()
-        app.processEvents()
+        qapp.processEvents()
 
 
 def test_gui_import_defers_heavy_preview_dependencies() -> None:
@@ -338,8 +329,8 @@ assert not loaded, f'GUI import loaded deferred dependencies: {sorted(loaded)}'
     assert result.returncode == 0, result.stderr
 
 
+@pytest.mark.usefixtures('qapp')
 def test_dashboard_ignores_non_object_rules_without_rewriting_config(
-    app: QApplication,
     config: AppConfig,
 ) -> None:
     rules: list[JsonValue] = [
@@ -385,8 +376,8 @@ def test_dashboard_ignores_non_object_rules_without_rewriting_config(
     assert path.read_bytes() == original_bytes
 
 
+@pytest.mark.usefixtures('qapp')
 def test_dashboard_handles_non_list_group_children_and_scalar_only_config(
-    app: QApplication,
     config: AppConfig,
 ) -> None:
     config.profiles.set_rules(config.profiles.shown, [
@@ -413,7 +404,7 @@ def test_dashboard_handles_non_list_group_children_and_scalar_only_config(
 
 
 def test_display_settings_changed_while_the_cache_tab_builds_apply_once_built(
-    app: QApplication, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     from fleasion.cache import cache_manager as cache_module
     from fleasion.cache.names import NameResolver
@@ -430,7 +421,7 @@ def test_display_settings_changed_while_the_cache_tab_builds_apply_once_built(
         tab.set_show_names(False)
         tab.set_show_creator_id(True)
         for _ in build:
-            app.processEvents()
+            qapp.processEvents()
 
         assert tab._show_names is False  # pyright: ignore[reportPrivateUsage]
         assert tab.table._show_creator_ids is True  # pyright: ignore[reportPrivateUsage]

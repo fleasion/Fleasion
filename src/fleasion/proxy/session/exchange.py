@@ -45,8 +45,9 @@ class UpstreamResponse:
         Whether a feature rewrote the body, which is then sent re-framed.
     content_encoding : bytes | None
         The encoding of a rewritten body, kept only for ``dcz`` ClientSettings.
-    redirect : bytes | None
-        A complete response sent instead, for filtered CDN replacements.
+    local_answer : bytes | None
+        A complete response sent instead, such as a redirect to a filtered CDN
+        replacement or an error for a removed animation.
     """
 
     head: HttpHead
@@ -58,7 +59,7 @@ class UpstreamResponse:
     payload: bytes = field(init=False)
     modified: bool = False
     content_encoding: bytes | None = None
-    redirect: bytes | None = None
+    local_answer: bytes | None = None
 
     def __post_init__(self) -> None:
         self.headers = self.head.headers
@@ -71,6 +72,14 @@ class UpstreamResponse:
     @property
     def is_success(self) -> bool:
         return 200 <= self.status < 300
+
+    @property
+    def outgoing_encoding(self) -> bytes | None:
+        """The encoding to declare for a re-framed body."""
+        # The proxy cannot decode every encoding, and those bodies are still compressed
+        if self.payload == self.body.payload:
+            return self.headers.get(b'content-encoding')
+        return self.content_encoding
 
     def replace_payload(self, payload: bytes) -> None:
         """Send *payload* instead, as a plain body with fresh framing."""

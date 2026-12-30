@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import asyncio
 import contextlib
 from typing import TYPE_CHECKING
 
 from fleasion.proxy.http.reader import parse_message
-from fleasion.proxy.inspection.preview import capture_preview
+from fleasion.proxy.inspection.preview import PREVIEW_CAPTURE_CAP, capture_preview
 from fleasion.proxy.session.exchange import Verdict
 from fleasion.proxy.types import Direction, InterceptAction
 
@@ -31,23 +30,25 @@ class TrafficInspection(SessionFeature):
 
         inspector = self.proxy.inspector
         entry = inspector.record(self.host, 443, exchange.method, exchange.path, intercepted=True)
-        entry['request_raw'] = capture_preview(exchange.head.wire, exchange.body.payload)
+        entry['request_raw'] = capture_preview(exchange.head.wire, exchange.body.wire)
         exchange.log_entry = entry
         if not inspector.matches(self.host, exchange.path):
             return Verdict.FORWARD
 
         # Hold the request until the GUI forwards, edits or drops it
-        pending = inspector.hold(entry, Direction.REQUEST, bytes(entry['request_raw']))
-        await asyncio.get_running_loop().run_in_executor(None, pending.event.wait)
-        inspector.release(entry, Direction.REQUEST)
-        edited = bytes(pending.data)
-        entry['request_raw'] = edited
-        if pending.action is InterceptAction.DROP:
+        held = exchange.wire
+        action, edited = await inspector.hold_until_decided(entry, Direction.REQUEST, held)
+        entry['request_raw'] = edited[:PREVIEW_CAPTURE_CAP]
+        if action is InterceptAction.DROP:
             entry['dropped_request'] = True
             entry['status'] = None
             with contextlib.suppress(Exception):
                 self.context.client.close()
             return Verdict.CLOSE
+
+        # An untouched request keeps its exact wire form
+        if edited == held:
+            return Verdict.FORWARD
 
         # Whatever the user left in the editor is the request from here on
         reparsed = await parse_message(edited)

@@ -116,14 +116,17 @@ def discover_stud_sources(
     data_base = Path(data) if data and Path(data).is_absolute() else home / '.local/share'
     config_base = Path(config) if config and Path(config).is_absolute() else home / '.config'
     if command:
-        found.append(StudSource(command, data_base / 'stud', config_base / 'stud', flatpak=False))
+        # Running Players report resolved paths, which these have to match
+        found.append(
+            StudSource(command, (data_base / 'stud').resolve(), config_base / 'stud', flatpak=False)
+        )
     flatpak = which('flatpak')
     if flatpak and flatpak_installed:
         sandbox = home / '.var/app' / STUD_APP_ID
         found.append(
             StudSource(
                 (flatpak, 'run', STUD_APP_ID),
-                sandbox / 'data/stud',
+                (sandbox / 'data/stud').resolve(),
                 sandbox / 'config/stud',
                 flatpak=True,
             )
@@ -135,9 +138,13 @@ def stud_data_root_for_bundle(bundle: Path) -> Path | None:
     """Identify Stud Player bundles from their versioned and isolated paths."""
     if bundle.name != 'RobloxPlayer.app' or not bundle.parent.name.startswith('version-'):
         return None
-    if bundle.parent.parent.name != 'client' or bundle.parent.parent.parent.name != 'stud':
+    client = bundle.parent.parent
+    if client.name != 'client':
         return None
-    return bundle.parent.parent.parent
+
+    # A symlink can move Stud's folder to one with another name
+    root = client.parent
+    return root if root.name == 'stud' or (client / 'current').is_file() else None
 
 
 def discover_running_stud_source(  # ruff: ignore[too-many-return-statements]
@@ -173,7 +180,7 @@ def discover_running_stud_source(  # ruff: ignore[too-many-return-statements]
         else home / '.config'
     ) / 'stud'
     sandbox = home / '.var/app' / STUD_APP_ID
-    if root == sandbox / 'data/stud':
+    if root == (sandbox / 'data/stud').resolve():
         if not flatpak_executable or not flatpak_installed:
             return None
         return StudSource(
@@ -182,7 +189,7 @@ def discover_running_stud_source(  # ruff: ignore[too-many-return-statements]
             sandbox / 'config/stud',
             flatpak=True,
         )
-    if root != data:
+    if root != data.resolve():
         return None
     proc = proc_root / str(parent_pid)
     try:

@@ -213,7 +213,8 @@ def test_cache_deletion_refuses_unterminated_rosemary_player(
     monkeypatch.setattr(platform_linux, 'is_roblox_running', still_running)
     monkeypatch.setattr(platform_linux, 'terminate_roblox', cannot_terminate)
     monkeypatch.setattr(platform_linux, 'wait_for_roblox_exit', cannot_wait)
-    messages = platform_linux.delete_cache()
-    assert 'Rosemary termination timed out' in messages
-    assert 'Cache deletion aborted' in messages
+    deletion = platform_linux.delete_cache()
+    assert not deletion.complete
+    assert 'Rosemary termination timed out' in deletion.messages
+    assert 'Cache deletion aborted' in deletion.messages
     assert database.read_bytes() == b'cache-that-must-remain'

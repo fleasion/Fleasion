@@ -37,7 +37,7 @@ def test_native_sober_keylog_lifecycle_does_not_touch_unrelated_files(tmp_path: 
     assert keylog.is_file()
     assert keylog.stat().st_mode & 0o777 == 0o600
     assert marker.stat().st_mode & 0o777 == 0o600
-    assert sober_bootstrap_keys.restore_option(marker) == '--env=SSLKEYLOGFILE=/old/keys'
+    assert sober_bootstrap_keys.restore_option(keylog, marker) == '--env=SSLKEYLOGFILE=/old/keys'
     keylog.write_text('synthetic-keylog-only')
     assert sober_bootstrap_keys.clear(keylog, marker)
     assert not keylog.exists()
@@ -67,23 +67,27 @@ def test_native_sober_keylog_refuses_malformed_ownership_state(tmp_path: Path) -
     keylog, marker = _private_files(tmp_path)
     marker.write_text('not-json')
     with pytest.raises(ValueError):
-        sober_bootstrap_keys.restore_option(marker)
+        sober_bootstrap_keys.restore_option(keylog, marker)
     assert not sober_bootstrap_keys.clear(keylog, marker)
     assert marker.exists()
 
 
-def test_native_sober_keylog_restores_explicit_empty_value(tmp_path: Path) -> None:
+@pytest.mark.parametrize('own_path', [False, True])
+def test_only_another_path_counts_as_the_users_setting(tmp_path: Path, own_path: bool) -> None:
+    """Flatpak leaves a blank value behind, and a lost record leaves Fleasion's own path."""
     keylog, marker = _private_files(tmp_path)
+    value = str(keylog) if own_path else ''
     previous = sober_bootstrap_keys.previous_keylog_override(
-        '[Environment]\nSSLKEYLOGFILE=\n'
+        f'[Environment]\nSSLKEYLOGFILE={value}\n', keylog
     )
-    assert previous == {'previous_present': True, 'previous_value': ''}
+    assert previous == {'previous_present': False, 'previous_value': ''}
     assert sober_bootstrap_keys.arm(keylog, marker, previous)
-    assert sober_bootstrap_keys.restore_option(marker) == '--env=SSLKEYLOGFILE='
+    assert sober_bootstrap_keys.restore_option(keylog, marker) == '--unset-env=SSLKEYLOGFILE'
     assert sober_bootstrap_keys.clear(keylog, marker)
-    assert sober_bootstrap_keys.previous_keylog_override('[Context]\nfoo=bar\n') == {
-        'previous_present': False, 'previous_value': '',
-    }
+
+    # Older versions recorded either of them as the user's
+    marker.write_text(json.dumps({'previous_present': True, 'previous_value': value}))
+    assert sober_bootstrap_keys.restore_option(keylog, marker) == '--unset-env=SSLKEYLOGFILE'
 
 
 def test_platform_sober_native_keylog_arm_restore_and_crash_recovery(
@@ -119,71 +123,100 @@ def test_platform_sober_native_keylog_arm_restore_and_crash_recovery(
     assert not proxy_owner.exists()
 
 
-def test_platform_reuses_existing_sober_keylog_without_changing_ownership(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-) -> None:
+class _SoberOverride:
+    """Flatpak's override for Sober, holding only the key log setting."""
+
+    def __init__(self, value: str) -> None:
+        self.value = value
+
+    def run(self, command: list[str], **_kwargs: object) -> object:
+        for option in command:
+            if option.startswith('--env=SSLKEYLOGFILE='):
+                self.value = option.removeprefix('--env=SSLKEYLOGFILE=')
+            elif option == '--unset-env=SSLKEYLOGFILE':
+                self.value = ''
+        shown = f'[Environment]\nSSLKEYLOGFILE={self.value}\n' if '--show' in command else ''
+        return platform_linux.subprocess.CompletedProcess(command, 0, shown, '')
+
+
+@pytest.fixture
+def sober(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
     keylog, marker = _private_files(tmp_path)
-    keylog.write_text('existing-user-log\n', encoding='ascii')
-    keylog.chmod(0o644)
-    previous_bytes = keylog.read_bytes()
-    owner_state = tmp_path / 'proxy-owner.json'
-    calls: list[list[str]] = []
-    monkeypatch.setattr(platform_linux, 'SOBER_NATIVE_KEYLOG_OVERRIDE_STATE', marker)
-    monkeypatch.setattr(platform_linux, 'LINUX_PROXY_OVERRIDE_STATE', owner_state)
-    monkeypatch.setattr(platform_linux, '_active_linux_proxy_client_key', None)
-    monkeypatch.setattr(sober_bootstrap_keys, 'native_keylog_path', lambda: keylog)
-    monkeypatch.setattr(platform_linux.shutil, 'which', _flatpak_path)
-
-    def fake_run(command: list[str], **_kwargs: object) -> object:
-        calls.append(command)
-        output = f'[Environment]\nSSLKEYLOGFILE={keylog}\n' if '--show' in command else ''
-        return platform_linux.subprocess.CompletedProcess(command, 0, output, '')
-
-    monkeypatch.setattr(platform_linux, '_standard_user_run', fake_run)
-    assert platform_linux.set_linux_client_env_proxy_override(
-        'http://127.0.0.1:58443', client_key=LinuxClientKey.SOBER, sober_native_keylog=True
-    )
-    assert f'--env=SSLKEYLOGFILE={keylog}' in calls[1]
-    assert keylog.read_bytes() == previous_bytes
-    assert keylog.stat().st_mode & 0o777 == 0o644
-    assert not marker.exists()
-    assert platform_linux.clear_linux_client_env_proxy_override(client_key=LinuxClientKey.SOBER)
-    assert keylog.read_bytes() == previous_bytes
-    assert not marker.exists()
-    assert not owner_state.exists()
-    assert not any('SSLKEYLOGFILE' in option for option in calls[-1])
-
-
-def test_existing_sober_keylog_requires_matching_override_and_secure_parent(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    keylog, marker = _private_files(tmp_path)
-    keylog.write_text('existing-user-log\n', encoding='ascii')
-    keylog.chmod(0o644)
     monkeypatch.setattr(platform_linux, 'SOBER_NATIVE_KEYLOG_OVERRIDE_STATE', marker)
     monkeypatch.setattr(platform_linux, 'LINUX_PROXY_OVERRIDE_STATE', tmp_path / 'owner.json')
+    monkeypatch.setattr(platform_linux, 'SOBER_FLATPAK_ROOT', tmp_path)
     monkeypatch.setattr(platform_linux, '_active_linux_proxy_client_key', None)
     monkeypatch.setattr(sober_bootstrap_keys, 'native_keylog_path', lambda: keylog)
     monkeypatch.setattr(platform_linux.shutil, 'which', _flatpak_path)
+    return keylog, marker
 
-    def different_override(command: list[str], **_kwargs: object) -> object:
-        output = '[Environment]\nSSLKEYLOGFILE=/another/keylog\n' if '--show' in command else ''
-        return platform_linux.subprocess.CompletedProcess(command, 0, output, '')
 
-    monkeypatch.setattr(platform_linux, '_standard_user_run', different_override)
-    assert not platform_linux.set_linux_client_env_proxy_override(
-        'http://127.0.0.1:58443', client_key=LinuxClientKey.SOBER, sober_native_keylog=True
-    )
-    assert keylog.read_text(encoding='ascii') == 'existing-user-log\n'
+@pytest.mark.parametrize('env_proxy', [False, True])
+def test_a_setting_left_behind_is_taken_over_and_then_removed(
+    sober: tuple[Path, Path], env_proxy: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    keylog, marker = sober
+    keylog.write_text('left behind\n', encoding='ascii')
+    keylog.chmod(0o644)
+    override = _SoberOverride(str(keylog))
+    monkeypatch.setattr(platform_linux, '_standard_user_run', override.run)
+
+    if env_proxy:
+        assert platform_linux.set_linux_client_env_proxy_override(
+            'http://127.0.0.1:58443', client_key=LinuxClientKey.SOBER, sober_native_keylog=True
+        )
+    else:
+        assert platform_linux.arm_sober_native_keylog_override()
+    assert override.value == str(keylog)
+    assert keylog.stat().st_mode & 0o777 == 0o600
+    assert marker.exists()
+
+    if env_proxy:
+        assert platform_linux.clear_linux_client_env_proxy_override(client_key='sober')
+    else:
+        assert platform_linux.clear_sober_native_keylog_override()
+    assert override.value == ''
+    assert not keylog.exists()
     assert not marker.exists()
 
-    assert sober_bootstrap_keys.reusable_preconfigured_keylog(keylog, marker)
-    keylog.parent.chmod(0o755)
-    assert not sober_bootstrap_keys.reusable_preconfigured_keylog(keylog, marker)
-    keylog.parent.chmod(0o700)
-    keylog.unlink()
-    keylog.symlink_to(tmp_path / 'other')
-    assert not sober_bootstrap_keys.reusable_preconfigured_keylog(keylog, marker)
+
+@pytest.mark.parametrize('armed_for', [None, 'sober', 'nightcap'])
+def test_starting_turns_off_a_key_log_without_a_record(
+    sober: tuple[Path, Path], armed_for: str | None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    keylog, _marker = sober
+    keylog.write_text('left behind\n', encoding='ascii')
+    override = _SoberOverride(str(keylog))
+    monkeypatch.setattr(platform_linux, '_standard_user_run', override.run)
+    if armed_for is not None:
+        (tmp_path / 'owner.json').write_text(json.dumps({'client': armed_for}))
+
+    assert platform_linux.recover_stale_linux_client_env_proxy_override()
+    assert override.value == ''
+    assert not keylog.exists()
+
+
+def test_starting_keeps_the_users_own_key_log(
+    sober: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    del sober
+    override = _SoberOverride('/another/keylog')
+    monkeypatch.setattr(platform_linux, '_standard_user_run', override.run)
+    assert platform_linux.recover_stale_linux_client_env_proxy_override()
+    assert override.value == '/another/keylog'
+
+
+def test_a_file_in_the_way_is_kept_when_the_user_has_their_own_key_log(
+    sober: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    keylog, marker = sober
+    keylog.write_text('unknown\n', encoding='ascii')
+    override = _SoberOverride('/another/keylog')
+    monkeypatch.setattr(platform_linux, '_standard_user_run', override.run)
+    assert not platform_linux.arm_sober_native_keylog_override()
+    assert keylog.read_text(encoding='ascii') == 'unknown\n'
+    assert override.value == '/another/keylog'
+    assert not marker.exists()
 
 
 def test_platform_sober_keylog_override_failure_cleans_private_file(
@@ -272,30 +305,6 @@ def test_hosts_keylog_only_changes_sslkeylogfile_and_restores_previous_value(
     ]
     assert not marker.exists() and not keylog.exists()
     assert not ownership.exists()
-
-
-def test_hosts_keylog_reuses_private_existing_file_without_taking_ownership(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    keylog, marker = _private_files(tmp_path)
-    keylog.write_text('existing user keylog', encoding='ascii')
-    calls: list[list[str]] = []
-    monkeypatch.setattr(platform_linux, 'SOBER_NATIVE_KEYLOG_OVERRIDE_STATE', marker)
-    monkeypatch.setattr(sober_bootstrap_keys, 'native_keylog_path', lambda: keylog)
-    monkeypatch.setattr(platform_linux.shutil, 'which', _flatpak_path)
-
-    def run(cmd: list[str], **_kwargs: object) -> object:
-        calls.append(cmd)
-        return platform_linux.subprocess.CompletedProcess(
-            cmd, 0, f'[Environment]\nSSLKEYLOGFILE={keylog}\n', ''
-        )
-
-    monkeypatch.setattr(platform_linux, '_standard_user_run', run)
-    assert platform_linux.arm_sober_native_keylog_override()
-    assert platform_linux.clear_sober_native_keylog_override()
-    assert len(calls) == 1
-    assert not marker.exists()
-    assert keylog.read_text(encoding='ascii') == 'existing user keylog'
 
 
 def test_hosts_keylog_failed_override_discards_only_new_file(

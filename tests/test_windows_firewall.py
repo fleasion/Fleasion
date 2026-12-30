@@ -46,17 +46,18 @@ def test_install_firewall_rules_targets_both_directions_and_profiles(
 
     def run(command: list[str], **_kwargs: object) -> SimpleNamespace:
         commands.append(command)
-        return SimpleNamespace(returncode=0, stdout='', stderr='')
+        return SimpleNamespace(returncode=int(command[3] != 'add'), stdout='', stderr='')
 
     monkeypatch.setattr(windows_firewall.subprocess, 'run', run)
 
     result = windows_firewall.install_fleasion_firewall_rules()
 
     assert result['ok']
-    assert [command[7] for command in commands] == ['dir=in', 'dir=out']
-    assert all('profile=private,public' in command for command in commands)
-    assert all('action=allow' in command for command in commands)
-    assert all(command[6].endswith('Fleasion.exe') for command in commands)
+    added = [command for command in commands if command[3] == 'add']
+    assert [command[6] for command in added] == ['dir=in', 'dir=out']
+    assert all('profile=private,public' in command for command in added)
+    assert all('action=allow' in command for command in added)
+    assert all(command[7].endswith('Fleasion.exe') for command in added)
 
 
 def test_firewall_rule_status_requires_both_rules_for_the_executable(

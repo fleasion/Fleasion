@@ -16,7 +16,7 @@ import tempfile
 import time
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Protocol, TypedDict, TypeIs
+from typing import TYPE_CHECKING, Final, Protocol, TypedDict, TypeIs
 lazy import winreg  # pyright: ignore[reportMissingModuleSource]
 
 from fleasion.proxy.roblox_hosts import INTERCEPT_HOSTS
@@ -26,6 +26,10 @@ from fleasion.utils.formats.json_types import as_object_list
 from fleasion.utils.macos import proxy_helper as macos_proxy_helper
 
 from . import dns, host_os
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+    from typing import BinaryIO
 
 
 class _HostsEntry(TypedDict):
@@ -57,12 +61,36 @@ HOSTS_FILE: Path = (
 _HOSTS_MARKER = '# Fleasion proxy entry'
 _HOSTS_FILE_REPAIR_THRESHOLD_BYTES = 512 * 1024
 
+_SEARCH_BLOCK_BYTES: Final = 1024 * 1024
+"""How much of the hosts file is searched at a time."""
+
 # Registry key used by Windows to replace files on next reboot
 _PENDING_RENAME_KEY = r'SYSTEM\CurrentControlSet\Control\Session Manager'
 _PENDING_RENAME_VALUE = 'PendingFileRenameOperations'
 
-# Temp file that will replace the hosts file on next boot after a crash
-_TEMP_CLEAN_HOSTS = host_os.PLATFORM_TEMP_DIR / 'fleasion_hosts_restore.txt'
+REBOOT_HOSTS_COPY_NAME = 'fleasion_hosts_restore.txt'
+"""The clean copy that replaces the hosts file on the next boot after a crash."""
+
+
+def _reboot_hosts_copy() -> Path:
+    """Keep the copy beside the hosts file.
+
+    A boot-time rename cannot cross drives, and it keeps the copy's permissions,
+    so the copy has to get them from the same folder.
+    """
+    return HOSTS_FILE.with_name(REBOOT_HOSTS_COPY_NAME)
+
+
+def _hosts_newline() -> str | None:
+    """Keep line endings as they are, except on Windows, where new entries need its own."""
+    return None if host_os.IS_WINDOWS else ''
+
+
+def _read_hosts_text() -> str:
+    """Read the hosts file so that writing it back restores bytes that are not UTF-8."""
+    return HOSTS_FILE.read_text(
+        encoding='utf-8', errors='surrogateescape', newline=_hosts_newline()
+    )
 
 
 #
@@ -132,17 +160,18 @@ def _cancel_pending_hosts_rename(source: str) -> bool:
 
 
 def _write_reboot_cleanup_hosts_copy() -> None:
-    try:
-        original = HOSTS_FILE.read_text(encoding='utf-8', errors='replace')
-    except OSError:
-        original = ''
     clean_content = ''.join(
         line
-        for line in original.splitlines(keepends=True)
+        for line in _read_hosts_text().splitlines(keepends=True)
         if _HOSTS_MARKER not in line
         and not _hosts_line_has_target_loopback(line, set(INTERCEPT_HOSTS))
     )
-    _TEMP_CLEAN_HOSTS.write_text(clean_content, encoding='utf-8')
+    with _reboot_hosts_copy().open('w', encoding='utf-8', errors='surrogateescape') as copy:
+        copy.write(clean_content)
+
+        # The rename outlives a power cut, so the content has to as well
+        copy.flush()
+        os.fsync(copy.fileno())
 
 
 def schedule_hosts_cleanup_on_reboot() -> None:
@@ -157,9 +186,13 @@ def schedule_hosts_cleanup_on_reboot() -> None:
         return
     try:
         _write_reboot_cleanup_hosts_copy()
-        _schedule_pending_hosts_rename(_nt_path(_TEMP_CLEAN_HOSTS), _nt_path(HOSTS_FILE))
+        # The mark lets the rename replace a file that already exists
+        _schedule_pending_hosts_rename(_nt_path(_reboot_hosts_copy()), f'!{_nt_path(HOSTS_FILE)}')
         log_buffer.log('Hosts', 'Crash guard: hosts cleanup scheduled for next reboot')
     except (OSError, TypeError, ValueError) as exc:
+        # A rename left from an earlier crash must not install a partial copy
+        with contextlib.suppress(OSError):
+            _reboot_hosts_copy().unlink(missing_ok=True)
         log_buffer.log('Hosts', f'Could not schedule reboot cleanup (non-fatal): {exc}')
 
 
@@ -168,10 +201,10 @@ def cancel_hosts_cleanup_on_reboot() -> None:
     if not host_os.IS_WINDOWS:
         return
     try:
-        if not _cancel_pending_hosts_rename(_nt_path(_TEMP_CLEAN_HOSTS)):
+        if not _cancel_pending_hosts_rename(_nt_path(_reboot_hosts_copy())):
             return
         with contextlib.suppress(OSError):
-            _TEMP_CLEAN_HOSTS.unlink(missing_ok=True)
+            _reboot_hosts_copy().unlink(missing_ok=True)
         log_buffer.log('Hosts', 'Crash guard: reboot cleanup cancelled (clean exit)')
     except (OSError, TypeError, ValueError) as exc:
         log_buffer.log('Hosts', f'Could not cancel reboot cleanup (non-fatal): {exc}')
@@ -327,10 +360,9 @@ def hosts_file_is_oversized(error_details: host_os.ErrorDetails | None = None) -
 
 def _log_hosts_conflicts(conflicts: list[tuple[str, _HostsEntry]]) -> None:
     for host, entry in conflicts:
-        log_buffer.log(
-            'Hosts',
-            f'Hosts conflict for {host}: line {entry["line_no"]}: {entry["line"]}',
-        )
+        # The log is UTF-8, but the line may hold bytes that are not
+        line = entry['line'].encode('utf-8', 'surrogateescape').decode('utf-8', 'replace')
+        log_buffer.log('Hosts', f'Hosts conflict for {host}: line {entry["line_no"]}: {line}')
 
 
 def verify_hosts_entries(
@@ -388,19 +420,54 @@ def _hosts_line_has_target_loopback(raw_line: str, hosts: set[str]) -> bool:
     return any(host.lower() in target_hosts for host in parts[1:])
 
 
-def has_stale_hosts_entries(hosts: set[str] | None = None) -> bool:
-    """Return whether Fleasion-owned hosts entries need privileged cleanup."""
-    if hosts_file_is_oversized():
-        return True
-    target_hosts = set(hosts or INTERCEPT_HOSTS)
-    try:
-        existing = HOSTS_FILE.read_text(encoding='utf-8', errors='replace')
-    except OSError:
+def _has_own_line(data: bytes, hosts: set[str], needles: Iterable[bytes]) -> bool:
+    # Most blocks of a long block list mention nothing of interest, which is quick to see
+    lowered = data.lower()
+    if not any(needle in lowered for needle in needles):
         return False
     return any(
-        _HOSTS_MARKER in line or _hosts_line_has_target_loopback(line, target_hosts)
-        for line in existing.splitlines()
+        _HOSTS_MARKER in line or _hosts_line_has_target_loopback(line, hosts)
+        for line in data.decode('utf-8', errors='replace').splitlines()
     )
+
+
+def _shorten_unfinished_line(line: bytes) -> bytes:
+    """Keep only what the rest of a very long line still has to be read with."""
+    if b'#' in line:
+        return b'#' + line[-len(_HOSTS_MARKER) :]
+    if not line.strip():
+        return b''
+    address, last_word = line.split(None, 1)[0], line.rsplit(None, 1)[-1]
+    return address[:256] + b' ' + last_word[-256:]
+
+
+def _search_own_lines(source: BinaryIO, hosts: set[str]) -> bool:
+    """Look for Fleasion's lines block by block, since a damaged file can be huge."""
+    needles = [text.lower().encode() for text in (_HOSTS_MARKER, *hosts)]
+    unfinished = b''
+    while block := source.read(_SEARCH_BLOCK_BYTES):
+        lines, _, unfinished = (unfinished + block).rpartition(b'\n')
+        if _has_own_line(lines, hosts, needles):
+            return True
+
+        if len(unfinished) > _SEARCH_BLOCK_BYTES:
+            if _has_own_line(unfinished, hosts, needles):
+                return True
+            unfinished = _shorten_unfinished_line(unfinished)
+    return _has_own_line(unfinished, hosts, needles)
+
+
+def has_stale_hosts_entries(hosts: set[str] | None = None) -> bool:
+    """Return whether Fleasion-owned hosts entries need privileged cleanup.
+
+    Works for a file of any size. Raises ``OSError`` if the file cannot be read,
+    since it may still hold entries then.
+    """
+    try:
+        with HOSTS_FILE.open('rb') as source:
+            return _search_own_lines(source, set(hosts or INTERCEPT_HOSTS))
+    except FileNotFoundError:
+        return False
 
 
 def hosts_file_loopback_hosts(hosts: set[str]) -> set[str]:
@@ -447,7 +514,7 @@ def _remove_voidstrap_gu_acc_entries(
     if hosts_file_is_oversized(error_details):
         return False
     try:
-        existing = HOSTS_FILE.read_text(encoding='utf-8', errors='replace')
+        existing = _read_hosts_text()
     except FileNotFoundError:
         return True
     except OSError as exc:
@@ -797,8 +864,12 @@ def _atomic_replace_hosts_file(content: str) -> None:
     fd, raw_tmp_path = tempfile.mkstemp(dir=HOSTS_FILE.parent, prefix='.fleasion_hosts_')
     tmp_path = Path(raw_tmp_path)
     try:
-        with os.fdopen(fd, 'w', encoding='utf-8') as handle:
+        with os.fdopen(
+            fd, 'w', encoding='utf-8', errors='surrogateescape', newline=_hosts_newline()
+        ) as handle:
             handle.write(content)
+        # Temporary files are private, but every program has to read this one
+        tmp_path.chmod(stat.S_IMODE(HOSTS_FILE.stat().st_mode) if HOSTS_FILE.exists() else 0o644)
         tmp_path.replace(HOSTS_FILE)
         log_buffer.log(
             'Hosts',
@@ -807,6 +878,19 @@ def _atomic_replace_hosts_file(content: str) -> None:
     except OSError:
         with contextlib.suppress(OSError):
             tmp_path.unlink()
+        raise
+
+
+def _overwrite_hosts_file(content: str) -> None:
+    original = HOSTS_FILE.read_bytes() if HOSTS_FILE.exists() else b''
+    try:
+        HOSTS_FILE.write_text(
+            content, encoding='utf-8', errors='surrogateescape', newline=_hosts_newline()
+        )
+    except OSError:
+        # Writing empties the file first, so a full disk would cut it short
+        with contextlib.suppress(OSError):
+            HOSTS_FILE.write_bytes(original)
         raise
 
 
@@ -843,7 +927,7 @@ def _write_hosts_file(content: str) -> None:
     # --- Strategy 1: direct write with retries ---
     for attempt in range(_HOSTS_WRITE_RETRIES):
         try:
-            HOSTS_FILE.write_text(content, encoding='utf-8')
+            _overwrite_hosts_file(content)
         except PermissionError as exc:
             last_exc = exc
             if attempt < _HOSTS_WRITE_RETRIES - 1:
@@ -896,7 +980,7 @@ def _add_hosts_entries_with_macos_helper(
 
 def _read_hosts_file_for_add(error_details: host_os.ErrorDetails | None) -> str | None:
     try:
-        return HOSTS_FILE.read_text(encoding='utf-8', errors='replace')
+        return _read_hosts_text()
     except FileNotFoundError:
         existing = (
             '# Copyright (c) 1993-2009 Microsoft Corp.\n'
@@ -947,7 +1031,7 @@ def _prepare_hosts_entries_to_add(
     if not _remove_voidstrap_gu_acc_entries(hosts, error_details=error_details):
         return None
     try:
-        existing = HOSTS_FILE.read_text(encoding='utf-8', errors='replace')
+        existing = _read_hosts_text()
     except OSError as exc:
         log_buffer.log('Hosts', f'Cannot reread hosts file after Voidstrap cleanup: {exc}')
         _record_hosts_error(error_details, exc)
@@ -971,17 +1055,45 @@ def _prepare_hosts_entries_to_add(
     return existing, lines_to_add
 
 
+def _without_retired_routes(content: str, removed_hosts: set[str]) -> str:
+    """Remove only Fleasion-owned aliases retired by a live feature change."""
+    targets = {host.lower() for host in removed_hosts}
+    kept: list[str] = []
+    for line in content.splitlines(keepends=True):
+        active, marker, suffix = line.partition(_HOSTS_MARKER)
+        parts = active.split()
+        if (
+            not marker
+            or suffix.strip()
+            or '#' in active
+            or len(parts) < 2
+            or not _is_hosts_loopback_ip(parts[0])
+        ):
+            kept.append(line)
+            continue
+        names = [name for name in parts[1:] if name.lower() not in targets]
+        if len(names) == len(parts) - 1:
+            kept.append(line)
+        elif names:
+            kept.append(f'{parts[0]} {" ".join(names)} {marker}{suffix}')
+    return ''.join(kept)
+
+
 def _commit_hosts_entries(
     existing: str,
     lines_to_add: list[str],
     error_details: host_os.ErrorDetails | None,
+    *,
+    removed_hosts: set[str] | None = None,
 ) -> bool:
-    if not lines_to_add:
+    new_content = _without_retired_routes(existing, removed_hosts) if removed_hosts else existing
+    if lines_to_add:
+        new_content = new_content.rstrip('\n') + '\n' + '\n'.join(lines_to_add) + '\n'
+    if new_content == existing:
         log_buffer.log('Hosts', 'Exact active hosts entries already present, skipping')
         return True
 
-    new_content = existing.rstrip('\n') + '\n' + '\n'.join(lines_to_add) + '\n'
-    candidate_size = len(new_content.encode('utf-8'))
+    candidate_size = len(new_content.encode('utf-8', 'surrogateescape'))
     if candidate_size > _HOSTS_FILE_REPAIR_THRESHOLD_BYTES:
         _record_oversized_hosts_error(error_details, candidate_size)
         if error_details is not None:
@@ -992,7 +1104,9 @@ def _commit_hosts_entries(
                         f'Adding Fleasion mappings would make the hosts file {candidate_size} '
                         f'bytes, above the {_HOSTS_FILE_REPAIR_THRESHOLD_BYTES}-byte safety limit.'
                     ),
-                    'hosts_size_before_write_bytes': len(existing.encode('utf-8')),
+                    'hosts_size_before_write_bytes': len(
+                        existing.encode('utf-8', 'surrogateescape')
+                    ),
                 }
             )
         log_buffer.log(
@@ -1018,8 +1132,13 @@ def _commit_hosts_entries(
     return True
 
 
-def add_hosts_entries(hosts: set[str], error_details: host_os.ErrorDetails | None = None) -> bool:
-    """Append redirect entries for *hosts* to the system hosts file.
+def add_hosts_entries(
+    hosts: set[str],
+    error_details: host_os.ErrorDetails | None = None,
+    *,
+    removed_hosts: set[str] | None = None,
+) -> bool:
+    """Apply the desired hosts and retire obsolete managed routes in the same write.
 
     Returns True on success.  Skips entries already present.
     Creates the hosts file from the Windows default if it is missing.
@@ -1035,17 +1154,18 @@ def add_hosts_entries(hosts: set[str], error_details: host_os.ErrorDetails | Non
     if prepared is None:
         return False
     existing, lines_to_add = prepared
-    return _commit_hosts_entries(existing, lines_to_add, error_details)
+    return _commit_hosts_entries(existing, lines_to_add, error_details, removed_hosts=removed_hosts)
 
 
 def remove_hosts_entries(
     hosts: set[str], error_details: host_os.ErrorDetails | None = None
 ) -> bool:
-    """Remove any hosts file entries we previously added.
+    """Full cleanup of all marked entries, plus legacy loopback mappings for *hosts*.
 
     Returns True if the hosts file is clean (entries removed or were already
-    absent).  Returns False if the write failed — callers must NOT cancel the
-    reboot guard in that case, so the next boot still cleans up automatically.
+    absent).  Returns False if the file could not be read or written — callers
+    must NOT cancel the reboot guard in that case, so the next boot still cleans
+    up automatically.
     """
     if host_os.IS_MACOS and not host_os.is_admin():
         if macos_proxy_helper.helper_clear_hosts():
@@ -1065,29 +1185,14 @@ def remove_hosts_entries(
             require_safe_size=False,
         )
 
-    def _record_error(exc: OSError) -> None:
-        if error_details is None:
-            return
-        err_text = str(exc)
-        all_attempts_exhausted = 'all strategies exhausted' in err_text.lower()
-        error_details.clear()
-        error_details.update(
-            {
-                'hosts_path': str(HOSTS_FILE),
-                'hosts_directory': str(HOSTS_FILE.parent),
-                'error': err_text,
-                'all_attempts_exhausted': all_attempts_exhausted,
-                'notify_user': isinstance(exc, PermissionError) or all_attempts_exhausted,
-            }
-        )
-
     try:
-        existing = HOSTS_FILE.read_text(encoding='utf-8', errors='replace')
-    except OSError:
+        existing = _read_hosts_text()
+    except FileNotFoundError:
         existing = ''
-        read_failed = True
-    else:
-        read_failed = False
+    except OSError as exc:
+        _record_hosts_error(error_details, exc)
+        log_buffer.log('Hosts', f'Cannot check the hosts file for Fleasion entries: {exc}')
+        return False
 
     lines = existing.splitlines(keepends=True)
     filtered = [
@@ -1096,29 +1201,22 @@ def remove_hosts_entries(
         if _HOSTS_MARKER not in line and not _hosts_line_has_target_loopback(line, hosts)
     ]
 
-    if read_failed or len(filtered) == len(lines):
-        return True  # Unreadable or already clean; neither is a write failure
-
-    try:
-        _write_hosts_file(''.join(filtered))
-    except OSError as exc:
-        _record_error(exc)
-        log_buffer.log('Hosts', f'Failed to clean hosts file: {exc}')
-        return False
-    else:
+    if len(filtered) != len(lines):
+        try:
+            _write_hosts_file(''.join(filtered))
+        except OSError as exc:
+            _record_hosts_error(error_details, exc)
+            log_buffer.log('Hosts', f'Failed to clean hosts file: {exc}')
+            return False
         log_buffer.log('Hosts', 'Removed proxy hosts entries')
-        return True
+    return True
 
 
 def cleanup_hosts_entries(
     hosts: set[str], error_details: host_os.ErrorDetails | None = None
 ) -> bool:
     """Remove owned hosts entries and finish the clean-exit bookkeeping."""
-    if hosts_file_is_oversized(error_details):
-        cleaned = repair_hosts_file(hosts, error_details=error_details)
-    else:
-        cleaned = remove_hosts_entries(hosts, error_details=error_details)
-    if not cleaned:
+    if not remove_hosts_entries(hosts, error_details=error_details):
         return False
     dns.flush_dns()
     cancel_hosts_cleanup_on_reboot()

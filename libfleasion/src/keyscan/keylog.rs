@@ -2,20 +2,33 @@
 //! `SSLKEYLOGFILE`
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::fs;
-use std::io::{BufRead, BufReader};
+use std::io::{self, BufRead, BufReader, Seek, SeekFrom};
 use std::path::Path;
 
 use super::CLIENT_RANDOM_SIZE;
 
-/// Larger files are not key logs Fleasion asked for, and are ignored
-const MAX_KEYLOG_SIZE: u64 = 8 * 1024 * 1024;
+/// The most of a key log that is read, over 1,000 connections of it.
+/// Clients append to it, so the end of a larger one holds the newest, and a
+/// lookup rereads it several times a second
+const MAX_KEYLOG_SIZE: u64 = 1024 * 1024;
 
 /// Secrets by client random, then by NSS label. A log may hold only some of
 /// a connection's secrets, as clients write them as they go. In Python, the
 /// same dict as a scan returns
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct KeyLog(pub BTreeMap<[u8; CLIENT_RANDOM_SIZE], BTreeMap<String, Vec<u8>>>);
+
+impl fmt::Debug for KeyLog {
+    /// The labels only: the secrets themselves never appear in debug output
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let labels = self.0.iter().map(|(client_random, secrets)| {
+            return (client_random, secrets.keys().collect::<Vec<_>>());
+        });
+        f.debug_map().entries(labels).finish()
+    }
+}
 
 impl KeyLog {
     pub fn insert(
@@ -75,20 +88,21 @@ impl KeyLog {
         return log;
     }
 
-    /// Read a key log file. A symlink, a file over 8 MiB or an unreadable
-    /// file gives no secrets, and a line that is not ASCII ends the read
+    /// Read the last 1 MiB of a key log file, from the first whole line in
+    /// it. A symlink or an unreadable file gives no secrets, and a line
+    /// that is not ASCII ends the read
     pub fn read(path: &Path) -> Self {
         let mut log = Self::default();
         let Ok(metadata) = fs::symlink_metadata(path) else {
             return log;
         };
-        if metadata.file_type().is_symlink() || metadata.len() > MAX_KEYLOG_SIZE {
+        if metadata.file_type().is_symlink() {
             return log;
         }
-        let Ok(file) = fs::File::open(path) else {
+        let Ok(reader) = open_newest(path, metadata.len()) else {
             return log;
         };
-        for line in BufReader::new(file).split(b'\n') {
+        for line in reader.split(b'\n') {
             let Ok(line) = line else {
                 break;
             };
@@ -99,6 +113,19 @@ impl KeyLog {
         }
         return log;
     }
+}
+
+/// Open a file of `size` bytes at the first line that starts within its last
+/// [`MAX_KEYLOG_SIZE`] bytes
+fn open_newest(path: &Path, size: u64) -> io::Result<BufReader<fs::File>> {
+    let mut reader = BufReader::new(fs::File::open(path)?);
+    if size > MAX_KEYLOG_SIZE {
+        // Starting on the byte before finds the end of the line before, so a
+        // line starting right at the limit is kept
+        reader.seek(SeekFrom::Start(size - MAX_KEYLOG_SIZE - 1))?;
+        reader.skip_until(b'\n')?;
+    }
+    return Ok(reader);
 }
 
 /// Decode hex in either case, or `None`

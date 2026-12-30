@@ -471,7 +471,10 @@ class ClientHello:
         """The 32-byte client random."""
     @property
     def server_name(self) -> str | None:
-        """The DNS host name from SNI in lowercase without a trailing dot, or `None` without an ASCII one."""
+        """The DNS host name from SNI in lowercase without a trailing dot.
+
+        `None` without an ASCII one, or when it is empty.
+        """
     def __eq__(self, other: object, /) -> bool: ...
 
 @final

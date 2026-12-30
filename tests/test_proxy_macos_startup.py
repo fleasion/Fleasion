@@ -19,34 +19,29 @@ from cryptography.x509.oid import NameOID
 
 import fleasion.proxy.master as proxy_master
 from fleasion.config.settings import Settings
+from fleasion.config.types import ProxyMode, UpstreamMode
+from fleasion.proxy.inspection.traffic import TrafficInspector
 from fleasion.proxy.runtime import linux_client as linux_client_module
 from fleasion.proxy.runtime.linux_client import LinuxClientSession
+from fleasion.proxy.startup import proxy_certs, self_tests
+from fleasion.proxy.system import (
+    dns,
+    host_os,
+    hosts_file as hosts_file_module,
+    hosts_watchdog,
+    processes,
+    roblox_ca,
+    roblox_installs,
+    trust_store,
+)
 from fleasion.proxy.system.hosts_watchdog import Heartbeat
-from tests.proxy_fakes import StaticReplacements, attach_runtime, fake_settings
-from fleasion.proxy.system import dns
-from fleasion.proxy.system import host_os
-from fleasion.proxy.system import hosts_file as hosts_file_module
-from fleasion.proxy.system import hosts_watchdog
-from fleasion.proxy.system import processes
-from fleasion.proxy.startup import proxy_certs
-from fleasion.proxy.system import roblox_ca
-from fleasion.proxy.system import roblox_installs
-from fleasion.proxy.startup import self_tests
-from fleasion.proxy.system import trust_store
-from fleasion.proxy.inspection.traffic import TrafficInspector
 from fleasion.proxy.transport.intercept_scope import InterceptScope
-from fleasion.utils import log_buffer
 from fleasion.utils.linux import proxy_helper as linux_proxy_helper
-from fleasion.utils.macos import proxy_helper as macos_proxy_helper
-from fleasion.utils.macos import desktop as platform_macos
-from fleasion.config.types import ProxyMode, UpstreamMode
 from fleasion.utils.linux.client_keys import LinuxClientKey
+from fleasion.utils.macos import desktop as platform_macos, proxy_helper as macos_proxy_helper
+from tests.proxy_fakes import StaticReplacements, attach_runtime, fake_settings
 
 pytestmark = pytest.mark.skipif(sys.platform == 'win32', reason='Linux/macOS proxy startup tests')
-
-
-class _ObjectCallback[T](Protocol):
-    def __call__(self, *args: object, **kwargs: object) -> T: ...
 
 
 class _ArgsCallback(Protocol):
@@ -65,10 +60,6 @@ class _OneKwargsCallback(Protocol):
     def __call__(self, arg: object, /, **kwargs: object) -> object: ...
 
 
-class _LogCallback(Protocol):
-    def __call__(self, category: str, message: str) -> None: ...
-
-
 class _ProxyStartErrorCallback(Protocol):
     def __call__(self, code: str, details: dict[str, object]) -> None: ...
 
@@ -82,13 +73,6 @@ class _HostUpdateCallback(Protocol):
 
 
 type _EndpointMap = dict[str, list[proxy_master.UpstreamEndpoint]]
-
-
-def _constant_callback[T](value: T) -> _ObjectCallback[T]:
-    def callback(*_args: object, **_kwargs: object) -> T:
-        return value
-
-    return callback
 
 
 def _callback0(callback: Callable[[], object]) -> Callable[[], object]:
@@ -117,13 +101,6 @@ def _callback_args_kwargs(callback: _ArgsKwargsCallback) -> _ArgsKwargsCallback:
 
 def _callback1_kwargs(callback: _OneKwargsCallback) -> _OneKwargsCallback:
     return callback
-
-
-def _collect_log(logs: list[tuple[str, str]]) -> _LogCallback:
-    def log(category: str, message: str) -> None:
-        logs.append((category, message))
-
-    return log
 
 
 def _collect_proxy_errors(
@@ -172,10 +149,6 @@ def _resolve_empty_endpoints(calls: list[set[str]]) -> Callable[[set[str]], _End
         return {host: [] for host in hosts}
 
     return resolve
-
-
-def _ignore_log(_category: str, _message: str) -> None:
-    return None
 
 
 def test_linux_proxy_constructor_recovers_stale_flatpak_env_override(
@@ -309,6 +282,7 @@ def test_linux_resource_discovery_keeps_saved_resource_dirs(
 
 def test_privileged_relay_tls_self_test_retries_representative_host(
     monkeypatch: pytest.MonkeyPatch,
+    logged: list[str],
 ) -> None:
     hosts = {'assetdelivery.roblox.com', 'gamejoin.roblox.com'}
     calls: list[set[str]] = []
@@ -319,7 +293,6 @@ def test_privileged_relay_tls_self_test_retries_representative_host(
             (False, ['assetdelivery.roblox.com: EOF']),
         ]
     )
-    logs: list[tuple[str, str]] = []
 
     async def fake_result(
         probe_hosts: set[str], _ca_path: Path, _port: int
@@ -332,7 +305,6 @@ def test_privileged_relay_tls_self_test_retries_representative_host(
 
     monkeypatch.setattr(self_tests, 'tls_self_test_result', fake_result)
     monkeypatch.setattr(proxy_master.asyncio, 'sleep', no_sleep)
-    monkeypatch.setattr(log_buffer, 'log', _collect_log(logs))
 
     ok, failures = asyncio.run(
         self_tests.run_privileged_relay_tls_self_test(
@@ -351,9 +323,10 @@ def test_privileged_relay_tls_self_test_retries_representative_host(
         {'assetdelivery.roblox.com'},
     ]
     assert any(failure.startswith('relay retry check:') for failure in failures)
-    assert sum('retrying' in message for _category, message in logs) == 2
+    assert sum('retrying' in line for line in logged) == 2
 
 
+@pytest.mark.usefixtures('logged')
 def test_privileged_relay_tls_self_test_runs_full_validation_after_recovery(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -378,7 +351,6 @@ def test_privileged_relay_tls_self_test_runs_full_validation_after_recovery(
 
     monkeypatch.setattr(self_tests, 'tls_self_test_result', fake_result)
     monkeypatch.setattr(proxy_master.asyncio, 'sleep', no_sleep)
-    monkeypatch.setattr(log_buffer, 'log', _ignore_log)
 
     ok, failures = asyncio.run(
         self_tests.run_privileged_relay_tls_self_test(
@@ -400,16 +372,14 @@ def test_privileged_relay_tls_self_test_runs_full_validation_after_recovery(
 
 
 def test_proxy_ca_dir_falls_back_when_configured_dir_is_not_writable(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, logged: list[str]
 ) -> None:
     configured = tmp_path / 'proxy_ca'
     fallback = tmp_path / 'proxy_ca_user'
     checked: list[Path] = []
-    logs: list[tuple[str, str]] = []
 
     monkeypatch.setattr(proxy_certs, 'PROXY_CA_DIR', configured)
     monkeypatch.setattr(proxy_certs, '_ACTIVE_PROXY_CA_DIR', configured)
-    monkeypatch.setattr(log_buffer, 'log', _collect_log(logs))
 
     def directory_is_writable(path: Path) -> bool:
         checked.append(path)
@@ -425,11 +395,8 @@ def test_proxy_ca_dir_falls_back_when_configured_dir_is_not_writable(
     assert selected == fallback
     assert proxy_certs.current_proxy_ca_dir() == fallback
     assert checked == [configured, fallback]
-    assert logs == [
-        (
-            'Certificate',
-            f'Configured CA directory is not writable ({configured}); using {fallback}',
-        )
+    assert logged == [
+        f'[Certificate] Configured CA directory is not writable ({configured}); using {fallback}'
     ]
 
 
@@ -701,9 +668,8 @@ def test_macos_relay_failure_emits_health_diagnostics_before_hosts_write(
 
 
 def test_linux_roblox_ca_patch_reseeds_truncated_bundle_even_when_current_ca_exists(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, logged: list[str]
 ) -> None:
-    logs: list[tuple[str, str]] = []
     roblox_dir = tmp_path / 'asset_overlay'
     healthy_dir = tmp_path / 'exe'
     ssl_dir = roblox_dir / 'ssl'
@@ -742,7 +708,6 @@ def test_linux_roblox_ca_patch_reseeds_truncated_bundle_even_when_current_ca_exi
             lambda: (_ for _ in ()).throw(AssertionError('should prefer local healthy bundle'))
         ),
     )
-    monkeypatch.setattr(log_buffer, 'log', _collect_log(logs))
 
     ok, details = roblox_ca.install_ca_into_roblox(ca_pem)
 
@@ -763,8 +728,8 @@ def test_linux_roblox_ca_patch_reseeds_truncated_bundle_even_when_current_ca_exi
         'changed': True,
     }
     assert any(
-        'Seeded Roblox cacert.pem from healthy local bundle' in message
-        for _category, message in logs
+        'Seeded Roblox cacert.pem from healthy local bundle' in line
+        for line in logged
     )
 
 
@@ -779,9 +744,8 @@ def test_windows_env_global_ca_failure_defers_to_resolved_launch_target(
 
 
 def test_windows_roblox_ca_patch_reseeds_fleasion_only_bundle(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, logged: list[str]
 ) -> None:
-    logs: list[tuple[str, str]] = []
     roblox_dir = tmp_path / 'Voidstrap' / 'RblxVersions' / 'version-bad'
     healthy_dir = tmp_path / 'Velostrap' / 'Versions' / 'version-good'
     ca_file = roblox_dir / 'ssl' / 'cacert.pem'
@@ -815,7 +779,6 @@ def test_windows_roblox_ca_patch_reseeds_fleasion_only_bundle(
             lambda: (_ for _ in ()).throw(AssertionError('should prefer local healthy bundle'))
         ),
     )
-    monkeypatch.setattr(log_buffer, 'log', _collect_log(logs))
 
     ok, details = roblox_ca.install_ca_into_roblox(ca_pem, include_studio=False)
 
@@ -827,11 +790,12 @@ def test_windows_roblox_ca_patch_reseeds_fleasion_only_bundle(
     assert state['current_fleasion_certs'] == 1
     assert details['failed'] == []
     assert any(
-        'Seeded Roblox cacert.pem from healthy local bundle' in message
-        for _category, message in logs
+        'Seeded Roblox cacert.pem from healthy local bundle' in line
+        for line in logged
     )
 
 
+@pytest.mark.usefixtures('logged')
 def test_windows_resolved_launch_target_reseeds_even_if_not_discovered_at_startup(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -868,7 +832,6 @@ def test_windows_resolved_launch_target_reseeds_even_if_not_discovered_at_startu
             lambda: (_ for _ in ()).throw(AssertionError('should prefer local healthy bundle'))
         ),
     )
-    monkeypatch.setattr(log_buffer, 'log', _constant_callback(None))
 
     changed = roblox_ca.check_and_patch_running_roblox_ca(target_dir / 'RobloxPlayerBeta.exe')
 
@@ -931,9 +894,8 @@ def test_cacert_write_barrier_clear_removes_immutable_flags(
 
 
 def test_cacert_seed_clears_read_only_before_copy(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, logged: list[str]
 ) -> None:
-    logs: list[tuple[str, str]] = []
     ca_file = tmp_path / 'asset_overlay' / 'ssl' / 'cacert.pem'
     source = tmp_path / 'healthy' / 'ssl' / 'cacert.pem'
     ca_file.parent.mkdir(parents=True)
@@ -947,7 +909,6 @@ def test_cacert_seed_clears_read_only_before_copy(
     monkeypatch.setattr(
         roblox_ca, '_healthy_cacert_source', _callback_args(lambda *_args: source)
     )
-    monkeypatch.setattr(log_buffer, 'log', _collect_log(logs))
 
     seeded = vars(roblox_ca)['_seed_cacert_if_needed'](
         ca_file,
@@ -961,8 +922,8 @@ def test_cacert_seed_clears_read_only_before_copy(
     assert ca_file.read_text(encoding='utf-8') == 'replacement bundle'
     assert not (ca_file.stat().st_mode & stat.S_IWRITE)
     assert any(
-        'Seeded Roblox cacert.pem from healthy local bundle' in message
-        for _category, message in logs
+        'Seeded Roblox cacert.pem from healthy local bundle' in line
+        for line in logged
     )
 
 
@@ -1263,6 +1224,7 @@ def test_linux_sober_clientsettings_stays_tunneled_until_route_is_armed() -> Non
     assert 'sober.vinegarhq.org' in excluded_updates[-1]
 
 
+@pytest.mark.usefixtures('logged')
 def test_proxy_startup_self_tests_only_active_intercept_routes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1273,7 +1235,6 @@ def test_proxy_startup_self_tests_only_active_intercept_routes(
 
     self_test_hosts: list[set[str]] = []
     override_calls: list[tuple[str, str]] = []
-    logs: list[tuple[str, str]] = []
     ca_cert = tmp_path / 'ca.crt'
     ca_key = tmp_path / 'ca.key'
     leaf_cert = tmp_path / 'leaf.crt'
@@ -1392,7 +1353,6 @@ def test_proxy_startup_self_tests_only_active_intercept_routes(
         'fleasion.utils.linux.desktop.set_linux_client_env_proxy_override',
         _collect_env_overrides(override_calls),
     )
-    monkeypatch.setattr(log_buffer, 'log', _collect_log(logs))
 
     proxy = proxy_master.ProxyMaster.__new__(proxy_master.ProxyMaster)
 
@@ -1455,18 +1415,16 @@ def test_proxy_startup_self_tests_only_active_intercept_routes(
 
 
 def test_linux_startup_treats_manual_profile_api_hosts_entry_as_active(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, logged: list[str]
 ) -> None:
     hosts_file = tmp_path / 'hosts'
     hosts_file.write_text(
         '127.0.0.1 localhost\n127.0.0.1 apis.roblox.com\n',
         encoding='utf-8',
     )
-    logs: list[tuple[str, str]] = []
 
     monkeypatch.setattr(host_os, 'IS_LINUX', True)
     monkeypatch.setattr(hosts_file_module, 'HOSTS_FILE', hosts_file)
-    monkeypatch.setattr(log_buffer, 'log', _collect_log(logs))
 
     proxy = proxy_master.ProxyMaster.__new__(proxy_master.ProxyMaster)
 
@@ -1478,18 +1436,16 @@ def test_linux_startup_treats_manual_profile_api_hosts_entry_as_active(
     assert getattr(proxy, '_startup_intercept_hosts')() == (
         set(proxy_master.BASE_INTERCEPT_HOSTS) | set(proxy_master.USERNAME_SPOOFER_INTERCEPT_HOSTS)
     )
-    assert any('existing Linux loopback hosts entries' in message for _category, message in logs)
+    assert any('existing Linux loopback hosts entries' in line for line in logged)
 
 
 def test_linux_system_trust_unsupported_does_not_block_profile_api(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, logged: list[str]
 ) -> None:
     ca = tmp_path / 'ca.crt'
     ca.write_text('ca', encoding='utf-8')
-    logs: list[tuple[str, str]] = []
 
     monkeypatch.setattr(host_os, 'IS_LINUX', True)
-    monkeypatch.setattr(log_buffer, 'log', _collect_log(logs))
     monkeypatch.setattr(
         linux_proxy_helper,
         'install_ca_into_linux_trust',
@@ -1509,7 +1465,7 @@ def test_linux_system_trust_unsupported_does_not_block_profile_api(
         )
         is True
     )
-    assert any('unsupported on this distro' in message for _category, message in logs)
+    assert any('unsupported on this distro' in line for line in logged)
 
 
 def test_linux_helper_intercepts_profile_api_when_spoofer_enabled(
@@ -1531,8 +1487,8 @@ def test_linux_helper_intercepts_profile_api_when_spoofer_enabled(
 
 def test_linux_helper_refresh_requests_helper_update_without_direct_hosts_write(
     monkeypatch: pytest.MonkeyPatch,
+    logged: list[str],
 ) -> None:
-    logs: list[tuple[str, str]] = []
     helper_updates: list[set[str]] = []
     endpoint_hosts: list[set[str]] = []
 
@@ -1582,7 +1538,6 @@ def test_linux_helper_refresh_requests_helper_update_without_direct_hosts_write(
         trust_store, 'ensure_linux_system_trust_for_hosts',
         _callback_args_kwargs(lambda *_args, **_kwargs: True),
     )
-    monkeypatch.setattr(log_buffer, 'log', _collect_log(logs))
 
     from fleasion.utils.linux import proxy_helper as linux_proxy_helper
 
@@ -1620,9 +1575,10 @@ def test_linux_helper_refresh_requests_helper_update_without_direct_hosts_write(
     assert endpoint_hosts == [expected]
     assert resolved_host_sets == [set(proxy_master.USERNAME_SPOOFER_INTERCEPT_HOSTS)]
     assert getattr(proxy, '_active_intercept_hosts') == expected
-    assert any('Requested Linux helper intercept update' in message for _category, message in logs)
+    assert any('Requested Linux helper intercept update' in line for line in logged)
 
 
+@pytest.mark.usefixtures('logged')
 def test_linux_helper_custom_fflags_adds_only_clientsettings_endpoints(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1653,7 +1609,6 @@ def test_linux_helper_custom_fflags_adds_only_clientsettings_endpoints(
         dns, 'resolve_real_endpoints',
         _resolve_empty_endpoints(resolved_host_sets),
     )
-    monkeypatch.setattr(log_buffer, 'log', _constant_callback(None))
 
     from fleasion.utils.linux import proxy_helper as linux_proxy_helper
 
@@ -1704,10 +1659,8 @@ def test_linux_helper_custom_fflags_adds_only_clientsettings_endpoints(
 
 
 def test_intercept_configuration_log_distinguishes_tls_coverage_from_active_routes(
-    monkeypatch: pytest.MonkeyPatch,
+    logged: list[str],
 ) -> None:
-    logs: list[tuple[str, str]] = []
-    monkeypatch.setattr(log_buffer, 'log', _collect_log(logs))
     proxy = proxy_master.ProxyMaster.__new__(proxy_master.ProxyMaster)
     attach_runtime(proxy)
     setattr(
@@ -1722,25 +1675,22 @@ def test_intercept_configuration_log_distinguishes_tls_coverage_from_active_rout
         set(proxy_master.BASE_INTERCEPT_HOSTS) | set(proxy_master.USERNAME_SPOOFER_INTERCEPT_HOSTS),
     )
 
-    assert logs == [
+    assert logged == [
         (
-            'InterceptConfig',
-            (
-                'Startup routing selection: custom_fflags=disabled; '
-                'clientsettings_intercepted=no; username_spoofer=enabled; '
-                'profile_api_intercepted=yes; '
-                'thumbnails_api_intercepted=no; '
-                'hosts=apis.roblox.com, assetdelivery.roblox.com, '
-                'contentdelivery.roblox.com, fts.rbxcdn.com, gamejoin.roblox.com'
-            ),
+            '[InterceptConfig] Startup routing selection: custom_fflags=disabled; '
+            'clientsettings_intercepted=no; username_spoofer=enabled; '
+            'profile_api_intercepted=yes; '
+            'thumbnails_api_intercepted=no; '
+            'hosts=apis.roblox.com, assetdelivery.roblox.com, '
+            'contentdelivery.roblox.com, fts.rbxcdn.com, gamejoin.roblox.com'
         )
     ]
 
 
 def test_linux_helper_refresh_skips_profile_api_when_webview_trust_fails(
     monkeypatch: pytest.MonkeyPatch,
+    logged: list[str],
 ) -> None:
-    logs: list[tuple[str, str]] = []
     helper_updates: list[set[str]] = []
 
     monkeypatch.setattr(host_os, 'IS_LINUX', True)
@@ -1749,7 +1699,6 @@ def test_linux_helper_refresh_skips_profile_api_when_webview_trust_fails(
         trust_store, 'ensure_linux_system_trust_for_hosts',
         _callback_args_kwargs(lambda *_args, **_kwargs: False),
     )
-    monkeypatch.setattr(log_buffer, 'log', _collect_log(logs))
 
     from fleasion.utils.linux import proxy_helper as linux_proxy_helper
 
@@ -1774,11 +1723,11 @@ def test_linux_helper_refresh_skips_profile_api_when_webview_trust_fails(
 
     assert helper_updates == []
     assert getattr(proxy, '_active_intercept_hosts') == set(proxy_master.BASE_INTERCEPT_HOSTS)
-    assert any('system trust is not ready' in message for _category, message in logs)
+    assert any('system trust is not ready' in line for line in logged)
 
 
 def test_macos_studio_launch_skips_ca_patch(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, logged: list[str]
 ) -> None:
     ca_dir = tmp_path / 'proxy_ca'
     ca_dir.mkdir()
@@ -1789,11 +1738,9 @@ def test_macos_studio_launch_skips_ca_patch(
     studio_exe = tmp_path / 'RobloxStudio.app' / 'Contents' / 'MacOS' / 'RobloxStudio'
     studio_exe.parent.mkdir(parents=True)
     studio_exe.write_text('stub', encoding='utf-8')
-    logs: list[tuple[str, str]] = []
 
     monkeypatch.setattr(host_os, 'IS_MACOS', True)
     monkeypatch.setattr(proxy_certs, 'current_proxy_ca_dir', _callback0(lambda: ca_dir))
-    monkeypatch.setattr(log_buffer, 'log', _collect_log(logs))
     monkeypatch.setattr(
         roblox_ca, 'log_cacert_state',
         _callback_args_kwargs(
@@ -1812,7 +1759,7 @@ def test_macos_studio_launch_skips_ca_patch(
     )
 
     assert roblox_ca.check_and_patch_running_roblox_ca(studio_exe) is False
-    assert any('Skipping macOS Roblox Studio CA patch' in message for _category, message in logs)
+    assert any('Skipping macOS Roblox Studio CA patch' in line for line in logged)
 
 
 def test_macos_running_player_ca_repair_uses_direct_write_first(
@@ -1949,6 +1896,7 @@ def test_macos_running_player_ca_repair_requests_full_strip_when_pre_read_fails(
     ]
 
 
+@pytest.mark.usefixtures('logged')
 def test_proxy_find_roblox_dirs_ignores_invalid_registry_key_and_keeps_scanning(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2004,6 +1952,5 @@ def test_proxy_find_roblox_dirs_ignores_invalid_registry_key_and_keeps_scanning(
     monkeypatch.setattr(roblox_installs, 'load_saved_roblox_dirs', _callback0(list))
     monkeypatch.setattr(roblox_installs, 'get_roblox_player_exe_path', _callback0(lambda: None))
     monkeypatch.setattr(roblox_installs, 'get_roblox_studio_exe_path', _callback0(lambda: None))
-    monkeypatch.setattr(log_buffer, 'log', _callback_args(lambda *_args: None))
 
     assert roblox_installs.find_roblox_dirs() == [valid_dir]

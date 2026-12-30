@@ -323,6 +323,7 @@ def test_restore_all_restores_guarded_cacert_original_mode(tmp_path: Path) -> No
     manager.__dict__['_read_only_original_modes'] = {}
     manager.__dict__['_read_only_extra_paths'] = set()
     manager.__dict__['_read_only_lock_enabled'] = True
+    manager.__dict__['fflag_manager'] = types.SimpleNamespace(restore=_noop)
     manager.__dict__['global_settings_manager'] = types.SimpleNamespace(restore=_noop)
     manager.__dict__['restore_finished'] = _SignalSpy()
 
@@ -552,8 +553,15 @@ def test_macos_reassert_merges_fleasion_flags_into_appleblox_launch_file(
         'DFFlagDisableDPIScale': True,
         'FFlagDebugSkyGray': 'True',
     }
-    assert not (tmp_path / 'stash').exists()
     assert manager.reassert_macos_bootstrapper_flags({'grey_sky': True}) == 0
+
+    # What is kept to restore is the bootstrapper's own file
+    manager.write({'grey_sky': True})
+    manager.restore()
+    assert json.loads(launch_settings.read_text(encoding='utf-8')) == {
+        'DFFlagDisableDPIScale': True,
+        'FFlagDebugSkyGray': False,
+    }
 
 
 def test_macos_same_named_resource_roots_have_distinct_stashes(
@@ -848,6 +856,8 @@ def test_refresh_reapplies_when_only_global_settings_root_changes(
     manager = ModificationManager.__new__(ModificationManager)
     calls: list[str] = []
     manager.__dict__['_roblox_dirs'] = [resources]
+    manager.__dict__['_stash_dir'] = tmp_path / 'stash'
+
     def update_dirs(_dirs: list[Path]) -> None:
         pass
 

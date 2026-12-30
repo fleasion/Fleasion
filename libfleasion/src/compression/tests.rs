@@ -1,7 +1,10 @@
 //! Each format against data written by its reference implementation: liblz4
 //! through cramjam, and Python's `compression.zstd` and `gzip`
 
-use super::{CompressionError, Format, gzip, lz4, unwrap, zstd};
+use std::io::Read;
+
+use super::{CompressionError, Format, gzip, lz4, payload_reader, unwrap, zstd};
+use crate::source::Source;
 
 const TEXT: &[u8] = b"Fleasion Fleasion Fleasion Fleasion caches Roblox assets.";
 
@@ -157,6 +160,27 @@ fn zstd_rejects_truncated_and_corrupt_frames() {
     ));
 }
 
+#[test]
+fn payload_readers_report_a_damaged_zstandard_frame() {
+    // Cut short in its header, an unknown window size, and a reserved block
+    let mut oversized = ZSTD_UNSIZED.to_vec();
+    oversized[5] = 0xff;
+    let mut reserved = ZSTD.to_vec();
+    reserved[6] |= 0b110;
+    for frame in [&ZSTD[..5], &oversized, &reserved] {
+        assert!(unwrap(frame, 1024).is_err());
+        let mut reader = payload_reader(Source::Bytes(frame)).expect("in memory");
+        let mut output = Vec::new();
+        assert!(reader.read_to_end(&mut output).is_err(), "{frame:x?}");
+        assert!(output.is_empty());
+    }
+
+    let mut reader = payload_reader(Source::Bytes(ZSTD)).expect("in memory");
+    let mut output = Vec::new();
+    assert!(reader.read_to_end(&mut output).is_ok());
+    assert_eq!(output, TEXT);
+}
+
 // gzip
 
 #[test]
@@ -210,5 +234,87 @@ fn unwrap_strips_cdn_metadata_and_decompresses() -> Result<(), CompressionError>
     // A header with no known payload after it is left alone
     assert_eq!(unwrap(b"RBXH only", 1 << 20)?, b"RBXH only".as_slice());
     assert!(unwrap(GZIP, 4).is_err());
+    return Ok(());
+}
+
+#[test]
+fn a_payload_is_not_cut_where_it_happens_to_look_like_gzip()
+-> Result<(), Box<dyn std::error::Error>> {
+    const HEADER: &[u8] = b"RBXH\x10\0\0\0https://example\r\n";
+
+    // The same first bytes as gzip's, with the rest of a header or without
+    let sound = [b"OggS\0sound".as_slice(), GZIP, b"\x1f\x8b\x08sound"].concat();
+    let other = [b"other sound \x1f\x8b\x08".as_slice(), &[0xaa; 32]].concat();
+    let whole = [HEADER, &other].concat();
+    let cached = [HEADER, &sound].concat();
+    assert_eq!(super::strip_metadata(&cached), sound);
+    assert_eq!(super::strip_metadata(&whole), whole);
+
+    // A real gzip payload is still found, in memory and in a file, past the
+    // window a file is searched in
+    let long = [HEADER, &vec![0; (64 << 10) - HEADER.len() - 5], GZIP].concat();
+    assert_eq!(super::strip_metadata(&long), GZIP);
+    let path = std::env::temp_dir().join(format!("libfleasion-strip-{}", std::process::id()));
+    std::fs::write(&path, &long)?;
+    let mut read = Vec::new();
+    std::io::Read::read_to_end(&mut super::payload_reader((&path).into())?, &mut read)?;
+    std::fs::remove_file(&path)?;
+    assert_eq!(read, TEXT);
+    return Ok(());
+}
+
+/// Data behind a metadata header whose fields give its place and size
+fn cached(link: &str, http_headers: &str, payload: &[u8]) -> Vec<u8> {
+    let mut file = b"RBXH".to_vec();
+    file.extend_from_slice(&1_u32.to_le_bytes());
+    file.extend_from_slice(&(link.len() as u32).to_le_bytes());
+    file.extend_from_slice(link.as_bytes());
+    file.push(1);
+    let sizes = [200, http_headers.len(), 0, payload.len(), 0, 0];
+    for field in sizes {
+        file.extend_from_slice(&(field as u32).to_le_bytes());
+    }
+    file.extend_from_slice(http_headers.as_bytes());
+    file.extend_from_slice(payload);
+    return file;
+}
+
+#[test]
+fn a_metadata_header_tells_where_its_payload_starts() -> Result<(), Box<dyn std::error::Error>> {
+    // A song whose tag holds a cover picture, with a start no search looks for
+    let song = [
+        b"ID3\x04".as_slice(),
+        b"\xff\xd8\xff\xe0 cover",
+        b"\xff\xfbsound",
+    ]
+    .concat();
+    let path = std::env::temp_dir().join(format!("libfleasion-cached-{}", std::process::id()));
+    for (link, http_headers) in [
+        ("", ""),
+        ("https://example/asset", "content-type: audio/mpeg\r\n"),
+        ("https://example/version 1", "server: <roblox\r\n"),
+    ] {
+        let file = cached(link, http_headers, &song);
+        assert_eq!(super::strip_metadata(&file), song);
+        assert_eq!(super::unwrap_prefix(&file, 1024), song.as_slice());
+
+        // The start of a file is enough to find its payload
+        let cut = &file[..file.len() - 4];
+        assert_eq!(super::strip_metadata(cut), &song[..song.len() - 4]);
+
+        std::fs::write(&path, &file)?;
+        let mut read = Vec::new();
+        payload_reader((&path).into())?.read_to_end(&mut read)?;
+        std::fs::remove_file(&path)?;
+        assert_eq!(read, song);
+    }
+
+    // A compressed payload is still unwrapped
+    assert_eq!(unwrap(&cached("https://example", "", GZIP), 1 << 20)?, TEXT);
+
+    // Without fields that add up, the payload is searched for
+    let mut file = cached("https://example", "", b"<roblox!binary");
+    file.extend_from_slice(b"more than the header says");
+    assert!(super::strip_metadata(&file).starts_with(b"<roblox!binary"));
     return Ok(());
 }

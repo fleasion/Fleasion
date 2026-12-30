@@ -2,13 +2,21 @@
 
 from __future__ import annotations
 
-import json
 import threading
 from copy import deepcopy
 from operator import itemgetter
 from typing import TYPE_CHECKING, Final
 
-from .json_files import clear_read_only, config_data, file_signature, load_json_file, write_json
+from fleasion.utils import log_buffer
+
+from .json_files import (
+    clear_read_only,
+    config_data,
+    file_signature,
+    is_config,
+    load_json_file,
+    write_json,
+)
 from .replacements import (
     compile_rules,
     iter_rules,
@@ -34,6 +42,14 @@ DEFAULT_CONFIG: Final = 'Default'
 
 INVALID_NAME_CHARACTERS: Final = frozenset('\\/:*?"<>|')
 """Characters Windows forbids in file names."""
+
+
+class ConfigUnreadableError(OSError):
+    """A config's file exists but can't be read, so saving would lose what's in it."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        super().__init__(f'Could not read the config, so it was left as it is: {path}')
 
 
 class ConfigProfiles:
@@ -105,8 +121,9 @@ class ConfigProfiles:
         self._names: list[str] = []
         self._names_signature: FolderSignature | None = None
 
-        # Parsed files, each with the signature it was read at
-        self._data: dict[str, tuple[FileSignature, JsonObject]] = {}
+        # Parsed files, each with the signature it was read at. A file that isn't
+        # a config is kept as ``None``, so it's parsed again only once it changes
+        self._data: dict[str, tuple[FileSignature, JsonObject | None]] = {}
 
         # Compiled maps for one set of enabled configs
         self._compiled_signature: ReplacementsSignature | None = None
@@ -184,8 +201,11 @@ class ConfigProfiles:
         A folder left empty gets a fresh default config.
         """
         if not (names := self.names()):
-            self._save(DEFAULT_CONFIG, {'replacement_rules': []})
-            names = self.names()
+            if not self.path(DEFAULT_CONFIG).exists():
+                self._save(DEFAULT_CONFIG, {'replacement_rules': []})
+            # A folder that can't be listed looks empty too, but its configs aren't gone
+            if not (names := self.names()):
+                return False
         changed = False
 
         enabled = self._settings.enabled_configs
@@ -203,16 +223,22 @@ class ConfigProfiles:
     #
 
     def create(self, name: str) -> bool:
-        if name in self.names() or not self.is_valid_name(name):
+        if not self._is_free(name):
             return False
         self._save(name, {'replacement_rules': []})
         return True
 
     def duplicate(self, name: str, new_name: str) -> bool:
-        names = self.names()
-        if name not in names or new_name in names or not self.is_valid_name(new_name):
+        """Copy a config under another name.
+
+        Raises
+        ------
+        ConfigUnreadableError
+            If the config's file can't be read, so the copy would be empty.
+        """
+        if name not in self.names() or not self._is_free(new_name):
             return False
-        self._save(new_name, deepcopy(self._load(name)))
+        self._save(new_name, deepcopy(self._read(name)))
         return True
 
     def delete(self, name: str) -> bool:
@@ -233,8 +259,13 @@ class ConfigProfiles:
         names = self.names()
         if old_name not in names or new_name in names or not self.is_valid_name(new_name):
             return False
+        old_path, new_path = self.path(old_name), self.path(new_name)
         try:
-            self.path(old_name).rename(self.path(new_name))
+            # Renaming replaces an existing file except on Windows. Where case doesn't
+            # matter, the new path is this same file when only the case changes
+            if new_path.exists() and not new_path.samefile(old_path):
+                return False
+            old_path.rename(new_path)
         except OSError:
             return False
         if (cached := self._data.pop(old_name, None)) is not None:
@@ -246,6 +277,12 @@ class ConfigProfiles:
         if self._settings.last_config == old_name:
             self._settings.last_config = new_name
         return True
+
+    def _is_free(self, name: str) -> bool:
+        """Whether a config may be created as ``name``, where case may not tell files apart."""
+        return (
+            self.is_valid_name(name) and name not in self.names() and not self.path(name).exists()
+        )
 
     def import_file(self, path: Path) -> Path:
         """Adopt an inspected external config file, giving it a ``.json`` name."""
@@ -277,7 +314,14 @@ class ConfigProfiles:
         return rule_list(self._load(name).get('replacement_rules', []))
 
     def set_rules(self, name: str, rules: ReplacementRules) -> None:
-        config = self._load(name)
+        """Replace a config's rules.
+
+        Raises
+        ------
+        ConfigUnreadableError
+            If the config's file can't be read, so saving would lose what's in it.
+        """
+        config = self._read(name)
         config['replacement_rules'] = rules
         self._save(name, config)
 
@@ -359,20 +403,44 @@ class ConfigProfiles:
             self.invalidate_replacements()
 
     def _load(self, name: str) -> JsonObject:
+        """What a config holds, or an empty config while its file can't be read."""
+        try:
+            return self._read(name)
+        except ConfigUnreadableError:
+            return {'replacement_rules': []}
+
+    def _read(self, name: str) -> JsonObject:
+        """What a config holds; a missing file is an empty config, but a damaged one raises."""
         path = self.path(name)
         signature = self.file_signature(path)
         cached = self._data.get(name)
         if cached is not None and cached[0] == signature:
+            if cached[1] is None:
+                raise ConfigUnreadableError(path)
             return cached[1]
 
-        loaded: JsonObject = {'replacement_rules': []}
-        if path.exists():
-            try:
-                clear_read_only(path)
-                loaded = config_data(load_json_file(path))
-                signature = self.file_signature(path)
-            except json.JSONDecodeError, OSError, UnicodeDecodeError:
-                pass
+        clear_read_only(path)
+        try:
+            stored = load_json_file(path)
+        except FileNotFoundError:
+            stored = []
+        except OSError as exc:
+            # Another program may hold the file for a moment, so try again next time
+            log_buffer.log('Config', f'Could not read config {name}: {exc}')
+            raise ConfigUnreadableError(path) from exc
+        except (TypeError, ValueError) as exc:
+            log_buffer.log('Config', f'Config {name} is not valid JSON: {exc}')
+            self._data[name] = (signature, None)
+            raise ConfigUnreadableError(path) from exc
+
+        # Loading rewrites a file in a legacy encoding, which changes its signature
+        signature = self.file_signature(path)
+        if not is_config(stored):
+            log_buffer.log('Config', f'Config {name} has no usable list of rules')
+            self._data[name] = (signature, None)
+            raise ConfigUnreadableError(path)
+
+        loaded = config_data(stored)
         self._data[name] = (signature, loaded)
         return loaded
 

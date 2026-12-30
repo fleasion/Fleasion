@@ -11,18 +11,18 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from tests.proxy_fakes import attach_runtime
 from fleasion.config.settings import Settings
-from fleasion.proxy.runtime import linux_client as linux_client_module
 from fleasion.proxy import master as proxy_master
-from fleasion.proxy.system import host_os
 from fleasion.proxy.addons import custom_fflags as custom_fflags_module
 from fleasion.proxy.addons.custom_fflags import (
     DYNAMIC_VARIABLE_RELOAD_INTERVAL_FLAG,
     CustomFFlagModifier,
 )
+from fleasion.proxy.runtime import linux_client as linux_client_module
+from fleasion.proxy.system import host_os
 from fleasion.utils.linux import desktop as platform_linux
 from fleasion.utils.linux.client_registry import SOBER_CLIENT
+from tests.proxy_fakes import attach_runtime
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -196,14 +196,10 @@ def test_windows_compatibility_leaves_bootstrapper_documents_unchanged(path: str
 
 def test_windows_does_not_route_clientsettings_with_user_flags_off(
     monkeypatch: pytest.MonkeyPatch,
+    logged: list[str],
 ) -> None:
     monkeypatch.setattr(host_os, 'IS_WINDOWS', True)
-    logs: list[tuple[str, str]] = []
 
-    def record_log(category: str, message: str) -> None:
-        logs.append((category, message))
-
-    monkeypatch.setattr(proxy_master, 'log_buffer', SimpleNamespace(log=record_log))
     proxy = proxy_master.ProxyMaster.__new__(proxy_master.ProxyMaster)
     attach_runtime(proxy)
     setattr(proxy, 'settings', Settings())
@@ -217,7 +213,7 @@ def test_windows_does_not_route_clientsettings_with_user_flags_off(
         'Windows compatibility',
         hosts,
     )
-    assert 'custom_fflags=disabled; clientsettings_intercepted=no' in logs[-1][1]
+    assert 'custom_fflags=disabled; clientsettings_intercepted=no' in logged[-1]
 
 
 def test_sober_arms_delayed_interception_with_custom_flags_off(

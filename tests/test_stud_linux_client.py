@@ -20,7 +20,12 @@ from fleasion.utils.linux.launch.rosemary_interceptor import (
     capture_rosemary_launch,
     replay_rosemary_launch,
 )
-from fleasion.utils.linux.clients.stud import STUD_APP_ID, StudSource, stud_data_root_for_bundle
+from fleasion.utils.linux.clients.stud import (
+    STUD_APP_ID,
+    StudSource,
+    discover_stud_sources,
+    stud_data_root_for_bundle,
+)
 
 if TYPE_CHECKING:
     import pytest
@@ -134,6 +139,20 @@ def test_stud_appimage_discovery(tmp_path: Path) -> None:
     assert found[0].app_bundle == app
     assert found[0].stud_command == (str(executable),)
     assert found[0].launch_command() == [str(executable), '--roblox']
+
+
+def test_native_stud_data_behind_a_symlink_has_its_real_path(tmp_path: Path) -> None:
+    source, _app = _make_stud(tmp_path)
+    elsewhere = tmp_path / 'big disk' / 'roblox'
+    elsewhere.parent.mkdir()
+    source.data_root.rename(elsewhere)
+    source.data_root.symlink_to(elsewhere, target_is_directory=True)
+
+    (found,) = discover_stud_sources(
+        tmp_path, {}, lambda _name: source.command[0], flatpak_installed=False
+    )
+
+    assert found.data_root == elsewhere
 
 
 def test_stud_running_player_uses_versioned_executable_and_not_studio(tmp_path: Path) -> None:

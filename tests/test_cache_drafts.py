@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from libfleasion import rbx
+import pytest
 
 from fleasion.cache.drafts import Drafts
+from libfleasion import rbx
 
 _A = {'id': '1', 'type': 38, 'cached_at': 't1'}
 _B = {'id': '2', 'type': 38, 'cached_at': 't2'}
@@ -49,17 +50,12 @@ def test_nothing_is_kept_while_no_asset_is_shown() -> None:
     assert drafts.get(_A) is None
 
 
+@pytest.mark.usefixtures('qapp')
 def test_the_panel_gives_no_document_for_an_asset_whose_structure_is_not_shown() -> None:
-    import os
-
-    os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
-    from PySide6.QtWidgets import QApplication
-
     from fleasion.cache.asset_content import AssetContent
     from fleasion.cache.preview.content import PreviewAsset
     from fleasion.widgets.preview.panel import PreviewPanel
 
-    _app = QApplication.instance() or QApplication([])
     model = rbx.Document()
     model.create('Model')
     panel = PreviewPanel(placeholder='')

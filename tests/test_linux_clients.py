@@ -27,7 +27,7 @@ from fleasion.utils.linux.client_registry import (
     select_linux_client,
 )
 from fleasion.utils.linux.clients.stud import STUD_APP_ID
-from fleasion.utils.linux.client_keys import LinuxClientKey
+from fleasion.utils.linux.client_keys import LinuxClientKey, LinuxClientRuntime
 
 
 def _installation(client: LinuxClientDescriptor, tmp_path: Path) -> LinuxClientInstallation:
@@ -626,11 +626,10 @@ def test_auto_selection_reads_verified_process_generations(tmp_path: Path) -> No
         proc, 3000, ticks=800,
         cgroup='0::/user.slice/app-flatpak-org.vinegarhq.Sober-abc.scope\n',
     )
+    mocktail = replace(MOCKTAIL_CLIENT, runtime=LinuxClientRuntime.NATIVE)
     installations = (
         _installation(SOBER_CLIENT, tmp_path),
-        LinuxClientInstallation(
-            MOCKTAIL_CLIENT, MOCKTAIL_CLIENT.paths(home=tmp_path), mocktail_binary
-        ),
+        LinuxClientInstallation(mocktail, mocktail.paths(home=tmp_path), mocktail_binary),
         LinuxClientInstallation(
             ROSEMARY_CLIENT, ROSEMARY_CLIENT.paths(home=tmp_path),
             Path('/bin/rosemary'), rosemary_bundle,

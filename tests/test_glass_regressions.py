@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-import os
 import gc
+import os
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -13,8 +13,9 @@ from PySide6.QtCore import QCoreApplication, QEvent, Qt
 from PySide6.QtWidgets import QApplication, QDialog, QTreeWidget, QVBoxLayout, QWidget
 from shiboken6 import isValid
 
-from tests.config_fakes import current_maps
+from fleasion.appearance.colors import contrast
 from fleasion.config import app_config as app_config_module
+from fleasion.config.types import ReplacementMode
 from fleasion.gui import glass
 from fleasion.gui.command_palette import CommandPalette
 from fleasion.gui.conflicts import Claim, Conflict, ConflictBadge, ConflictsDialog, find_conflicts
@@ -22,8 +23,7 @@ from fleasion.gui.glass import chrome
 from fleasion.gui.glass.style import glass_colors
 from fleasion.gui.settings_tab import SettingsTab
 from fleasion.gui.theme import ThemeManager
-from fleasion.appearance.colors import contrast
-from fleasion.config.types import ReplacementMode
+from tests.config_fakes import current_maps
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -39,16 +39,14 @@ def config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> app_config_module
 
 
 @pytest.fixture
-def app(monkeypatch: pytest.MonkeyPatch) -> Iterator[QApplication]:
-    instance = QApplication.instance()
-    application = instance if isinstance(instance, QApplication) else QApplication([])
+def app(qapp: QApplication, monkeypatch: pytest.MonkeyPatch) -> Iterator[QApplication]:
     previous_theme = str(getattr(ThemeManager, '_current_theme'))
     for name in ('_current_theme', '_effective_theme', '_system_style_name'):
         monkeypatch.setattr(ThemeManager, name, getattr(ThemeManager, name))
     ThemeManager.apply_theme('Light')
-    yield application
+    yield qapp
     ThemeManager.apply_theme(previous_theme)
-    application.processEvents()
+    qapp.processEvents()
 
 
 def _enable(config: app_config_module.AppConfig, name: str, rules: list[JsonObject]) -> None:

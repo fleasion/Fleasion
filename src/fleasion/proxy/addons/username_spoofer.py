@@ -31,14 +31,17 @@ NAME_KEYS = (
 )
 
 
+_known_user: tuple[str, int] | None = None
+"""The last cookie looked up, and the ID of the user it signs in, which never changes."""
+
+
 def _authenticated_user_id(cookie: str) -> int | None:
     session = requests.Session()
     session.trust_env = False
     session.proxies = {}
-    try:
-        session.cookies.set('.ROBLOSECURITY', cookie)
-    except TypeError, ValueError:
-        session.headers['Cookie'] = f'.ROBLOSECURITY={cookie};'
+
+    # The domain keeps the cookie from following a redirect away from Roblox
+    session.cookies.set('.ROBLOSECURITY', cookie, domain='.roblox.com')
     response = session.get('https://users.roblox.com/v1/users/authenticated', timeout=10)
     if response.status_code != 200:
         return None
@@ -170,14 +173,20 @@ class UsernameSpoofer:
 
     @staticmethod
     def _fetch_authenticated_user_id() -> int | None:
+        global _known_user  # ruff: ignore[global-statement]
         cookie = roblox_auth.get_roblosecurity(selected_client_only=True)
         if not cookie:
             return None
+        if _known_user is not None and _known_user[0] == cookie:
+            return _known_user[1]
         try:
-            return _authenticated_user_id(cookie)
+            user_id = _authenticated_user_id(cookie)
         except (requests.RequestException, AttributeError, TypeError, ValueError) as exc:
             log_buffer.log('username-spoofer', f'Failed to fetch authenticated user id: {exc}')
             return None
+        if user_id is not None:
+            _known_user = (cookie, user_id)
+        return user_id
 
     @staticmethod
     def _game_creator_type_user_value(current_value: JsonValue, key: str) -> str | int:
@@ -255,12 +264,15 @@ class UsernameSpoofer:
             ensure_ascii=False,
         ).encode('utf-8')
 
-    def _modify_gamejoin_response(self, flow: ProxyFlow) -> bool:
+    def response_blocks(self, flow: ProxyFlow) -> bool:
+        """Whether the response hook has to ask Roblox who is signed in, as for spoofed joins."""
         if not any(fragment in flow.request.pretty_url for fragment in GAMEJOIN_ENDPOINT_FRAGMENTS):
             return False
         with self._lock:
-            enabled = bool(self._runtime_state.get('self_game_creator'))
-        if not enabled:
+            return self._runtime_state['self_game_creator']
+
+    def _modify_gamejoin_response(self, flow: ProxyFlow) -> bool:
+        if not self.response_blocks(flow):
             return False
         response = flow.response
         if response is None:

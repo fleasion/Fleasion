@@ -3,10 +3,12 @@
 //! `libfleasion.rbx` module
 
 use std::path::PathBuf;
+use std::sync::{PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use pyo3::create_exception;
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
+use pyo3::sync::RwLockExt;
 use pyo3::types::{PyBool, PyByteArray, PyBytes, PyDict, PyFloat, PyInt, PyString};
 
 use super::variant::{
@@ -15,7 +17,7 @@ use super::variant::{
     NumberSequenceKeypoint, Ray, Rect, SecurityCapabilities, UDim, UDim2, UniqueId, Vector2,
     Vector2int16, Vector3, Vector3int16,
 };
-use super::{Format, Referent, Variant, binary, xml};
+use super::{Format, Name, Referent, Variant, binary, xml};
 use crate::asset::AssetKind;
 use crate::python::PySource;
 
@@ -47,9 +49,10 @@ impl From<super::RbxError> for PyErr {
 fn to_python<'py>(py: Python<'py>, value: &Variant) -> PyResult<Bound<'py, PyAny>> {
     let object = match value {
         Variant::String(text) => PyString::new(py, text).into_any(),
-        Variant::BinaryString(bytes) | Variant::SharedString(bytes) | Variant::Bytecode(bytes) => {
+        Variant::BinaryString(bytes) | Variant::Bytecode(bytes) => {
             PyBytes::new(py, bytes).into_any()
         }
+        Variant::SharedString(bytes) => PyBytes::new(py, bytes).into_any(),
         Variant::Bool(value) => PyBool::new(py, *value).to_owned().into_any(),
         Variant::Int32(value) => value.into_pyobject(py)?.into_any(),
         Variant::Int64(value) => value.into_pyobject(py)?.into_any(),
@@ -120,7 +123,7 @@ fn from_python_as(format: Format, value: &Bound<'_, PyAny>) -> PyResult<Variant>
     let variant = match format {
         Format::String => Variant::String(value.extract()?),
         Format::BinaryString => Variant::BinaryString(bytes_from(value)?),
-        Format::SharedString => Variant::SharedString(bytes_from(value)?),
+        Format::SharedString => Variant::SharedString(bytes_from(value)?.into()),
         Format::Bytecode => Variant::Bytecode(bytes_from(value)?),
         Format::Bool => Variant::Bool(value.extract()?),
         Format::Int32 => Variant::Int32(value.extract()?),
@@ -322,9 +325,49 @@ fn property(value: &Variant) -> PyProperty {
 
 /// A Roblox document: a tree of instances, read from and written to binary
 /// or XML models and places
-#[pyclass(name = "Document", module = "libfleasion.rbx")]
+#[pyclass(name = "Document", module = "libfleasion.rbx", frozen)]
 pub struct PyDocument {
-    pub(crate) document: super::Document,
+    /// Locked rather than borrowed, so that a change waits for another
+    /// thread to finish writing the document instead of failing. No Python
+    /// code may run while a guard is held
+    document: RwLock<super::Document>,
+}
+
+impl PyDocument {
+    pub(crate) fn new(document: super::Document) -> Self {
+        return Self {
+            document: RwLock::new(document),
+        };
+    }
+
+    /// The document to read, letting other Python threads run while waiting
+    fn read_attached(&self, py: Python<'_>) -> RwLockReadGuard<'_, super::Document> {
+        return self
+            .document
+            .read_py_attached(py)
+            .unwrap_or_else(PoisonError::into_inner);
+    }
+
+    /// The document to change, letting other Python threads run while waiting
+    fn write_attached(&self, py: Python<'_>) -> RwLockWriteGuard<'_, super::Document> {
+        return self
+            .document
+            .write_py_attached(py)
+            .unwrap_or_else(PoisonError::into_inner);
+    }
+
+    /// The document to read, for a caller without the GIL
+    pub(crate) fn read_detached(&self) -> RwLockReadGuard<'_, super::Document> {
+        return self.document.read().unwrap_or_else(PoisonError::into_inner);
+    }
+
+    /// The document to change, for a caller without the GIL
+    pub(crate) fn write_detached(&self) -> RwLockWriteGuard<'_, super::Document> {
+        return self
+            .document
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+    }
 }
 
 /// An instance in a document, valid until it or an ancestor is destroyed
@@ -360,10 +403,8 @@ fn gone(referent: Referent) -> PyErr {
 impl PyDocument {
     /// An empty document
     #[new]
-    fn new() -> Self {
-        Self {
-            document: super::Document::new(),
-        }
+    fn py_new() -> Self {
+        return Self::new(super::Document::new());
     }
 
     /// Read a binary or XML document, as Roblox delivers it, from data or a
@@ -371,42 +412,48 @@ impl PyDocument {
     #[staticmethod]
     fn read(py: Python<'_>, source: PySource) -> PyResult<Self> {
         let document = py.detach(|| super::decode(source.as_source()))?;
-        return Ok(Self { document });
+        return Ok(Self::new(document));
     }
 
     /// The document as a binary model or place, or `None` once written to
     /// `out`, without the GIL
     #[pyo3(signature = (*, out = None))]
     fn to_rbxm(&self, py: Python<'_>, out: Option<PathBuf>) -> PyResult<Option<Vec<u8>>> {
-        let document = &self.document;
-        py.detach(|| crate::python::output(binary::encode(document), out.as_deref()))
+        return py.detach(|| {
+            // The lock is let go before the file is written
+            let data = binary::encode(&self.read_detached());
+            return crate::python::output(data, out.as_deref());
+        });
     }
 
     /// The document as an XML model or place, or `None` once written to
     /// `out`, without the GIL
     #[pyo3(signature = (*, out = None))]
     fn to_rbxmx(&self, py: Python<'_>, out: Option<PathBuf>) -> PyResult<Option<Vec<u8>>> {
-        let document = &self.document;
-        py.detach(|| crate::python::output(xml::encode(document), out.as_deref()))
+        return py.detach(|| {
+            // The lock is let go before the file is written
+            let data = xml::encode(&self.read_detached());
+            return crate::python::output(data, out.as_deref());
+        });
     }
 
-    fn __len__(&self) -> usize {
-        self.document.len()
+    fn __len__(&self, py: Python<'_>) -> usize {
+        self.read_attached(py).len()
     }
 
     /// Whether the document is a place rather than a model: whether it
     /// holds a service or a DataModel
     #[getter]
-    fn is_place(&self) -> bool {
-        self.document.is_place()
+    fn is_place(&self, py: Python<'_>) -> bool {
+        self.read_attached(py).is_place()
     }
 
     /// The instances without a parent, in the order they were added
     #[getter]
     fn roots(slf: &Bound<'_, Self>) -> Vec<PyInstance> {
         let referents: Vec<Referent> = slf
-            .borrow()
-            .document
+            .get()
+            .read_attached(slf.py())
             .roots()
             .map(super::Instance::referent)
             .collect();
@@ -417,8 +464,8 @@ impl PyDocument {
     #[getter]
     fn instances(slf: &Bound<'_, Self>) -> Vec<PyInstance> {
         let referents: Vec<Referent> = slf
-            .borrow()
-            .document
+            .get()
+            .read_attached(slf.py())
             .instances()
             .map(super::Instance::referent)
             .collect();
@@ -427,57 +474,34 @@ impl PyDocument {
 
     /// The instance with a referent, or `None`
     fn get(slf: &Bound<'_, Self>, referent: Referent) -> Option<PyInstance> {
-        let exists = slf.borrow().document.get(referent).is_some();
+        let exists = slf.get().read_attached(slf.py()).get(referent).is_some();
         exists.then(|| handle(slf.py(), &slf.clone().unbind(), referent))
     }
 
     /// The document's metadata, as a new dict
     #[getter]
     fn metadata<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        let metadata = self.read_attached(py).metadata.clone();
         let dict = PyDict::new(py);
-        for (key, value) in &self.document.metadata {
+        for (key, value) in metadata {
             dict.set_item(key, value)?;
         }
         return Ok(dict);
     }
 
     #[setter]
-    fn set_metadata(&mut self, entries: Vec<(String, String)>) {
-        self.document.metadata = entries;
+    fn set_metadata(&self, py: Python<'_>, entries: Vec<(String, String)>) {
+        self.write_attached(py).metadata = entries;
     }
 
     /// The distinct shared strings the document's properties hold
     #[getter]
-    fn shared_strings(&self) -> Vec<Vec<u8>> {
-        let mut strings: Vec<Vec<u8>> = Vec::new();
-        for instance in self.document.instances() {
-            for value in instance.properties.values() {
-                if let Variant::SharedString(bytes) = value
-                    && !strings.contains(bytes)
-                {
-                    strings.push(bytes.clone());
-                }
-            }
-        }
-        return strings;
-    }
-
-    /// Copy the chunks and property payloads this does not decode from
-    /// another document, as a rebuilt copy of it keeps them
-    fn copy_unknown_data(slf: &Bound<'_, Self>, source: &Bound<'_, Self>) {
-        if source.is(slf) {
-            return;
-        }
-        let source = source.borrow();
-        let mut target = slf.borrow_mut();
-        target
-            .document
-            .raw_chunks
-            .clone_from(&source.document.raw_chunks);
-        target
-            .document
-            .raw_properties
-            .clone_from(&source.document.raw_properties);
+    fn shared_strings(&self, py: Python<'_>) -> Vec<Vec<u8>> {
+        py.detach(|| {
+            let document = self.read_detached();
+            let strings = document.shared_strings();
+            strings.into_iter().map(<[u8]>::to_vec).collect()
+        })
     }
 
     /// Add an instance under `parent`, or as a root
@@ -494,21 +518,23 @@ impl PyDocument {
             Some(parent) => Some(parent.referent),
             None => None,
         };
-        let referent = slf.borrow_mut().document.insert(class_name, parent)?;
+        let referent = slf
+            .get()
+            .write_attached(slf.py())
+            .insert(class_name, parent)?;
         return Ok(handle(slf.py(), &slf.clone().unbind(), referent));
     }
 
-    fn __repr__(&self) -> String {
-        format!("Document({} instances)", self.document.len())
+    fn __repr__(&self, py: Python<'_>) -> String {
+        format!("Document({} instances)", self.read_attached(py).len())
     }
 }
 
 impl PyInstance {
     /// Read the instance, failing if it has been destroyed
     fn with<T>(&self, py: Python<'_>, read: impl FnOnce(&super::Instance) -> T) -> PyResult<T> {
-        let document = self.document.borrow(py);
+        let document = self.document.get().read_attached(py);
         let instance = document
-            .document
             .get(self.referent)
             .ok_or_else(|| gone(self.referent))?;
         return Ok(read(instance));
@@ -520,9 +546,8 @@ impl PyInstance {
         py: Python<'_>,
         change: impl FnOnce(&mut super::Instance) -> T,
     ) -> PyResult<T> {
-        let mut document = self.document.borrow_mut(py);
+        let mut document = self.document.get().write_attached(py);
         let instance = document
-            .document
             .get_mut(self.referent)
             .ok_or_else(|| gone(self.referent))?;
         return Ok(change(instance));
@@ -582,8 +607,8 @@ impl PyInstance {
             None => None,
         };
         self.document
-            .borrow_mut(py)
-            .document
+            .get()
+            .write_attached(py)
             .set_parent(self.referent, parent)?;
         return Ok(());
     }
@@ -598,14 +623,16 @@ impl PyInstance {
     /// The instance's properties by name, as a new dict
     #[getter]
     fn properties<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
-        let document = self.document.borrow(py);
-        let instance = document
-            .document
-            .get(self.referent)
-            .ok_or_else(|| gone(self.referent))?;
+        let properties: Vec<(Name, PyProperty)> = self.with(py, |instance| {
+            instance
+                .properties
+                .iter()
+                .map(|(name, value)| (name.clone(), property(value)))
+                .collect()
+        })?;
         let dict = PyDict::new(py);
-        for (name, value) in &instance.properties {
-            dict.set_item(name.as_str(), property(value))?;
+        for (name, property) in properties {
+            dict.set_item(name.as_str(), property)?;
         }
         return Ok(dict);
     }
@@ -638,7 +665,7 @@ impl PyInstance {
 
     /// Remove the instance and its descendants from the document
     fn destroy(&self, py: Python<'_>) {
-        self.document.borrow_mut(py).document.remove(self.referent);
+        self.document.get().write_attached(py).remove(self.referent);
     }
 
     fn __eq__(&self, other: &Self) -> bool {

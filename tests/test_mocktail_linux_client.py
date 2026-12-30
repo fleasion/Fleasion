@@ -3,18 +3,23 @@
 from __future__ import annotations
 
 import os
+import subprocess
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import pytest
 
 from fleasion.utils.linux.launch import mocktail_interceptor as interceptor
 from fleasion.utils.linux import desktop as platform_linux
+from fleasion.utils.linux.client_keys import LinuxClientRuntime
 from fleasion.utils.linux.client_registry import (
     MOCKTAIL_CLIENT,
+    CommandRunner,
     LinuxClientInstallation,
     detect_installed_clients,
+    linux_client_cookie_store,
     read_mocktail_session,
     running_mocktail_players,
 )
@@ -52,9 +57,8 @@ def _fixture(
 
 
 def _installation(tmp_path: Path, binary: Path) -> LinuxClientInstallation:
-    return LinuxClientInstallation(
-        MOCKTAIL_CLIENT, MOCKTAIL_CLIENT.paths(home=tmp_path, environ={}), binary
-    )
+    client = replace(MOCKTAIL_CLIENT, runtime=LinuxClientRuntime.NATIVE)
+    return LinuxClientInstallation(client, client.paths(home=tmp_path, environ={}), binary)
 
 
 def test_detect_installed_mocktail_native_with_synthetic_home(tmp_path: Path) -> None:
@@ -217,8 +221,9 @@ def test_mocktail_cache_preserves_auth_payload_and_clientsettings(
 
     monkeypatch.setattr(platform_linux, 'is_roblox_running', not_running)
     monkeypatch.setattr(platform_linux, 'APP_CACHE_DIR', tmp_path / 'no-fleasion-cache')
-    messages = platform_linux.delete_cache()
-    assert any('Mocktail Android rbx-storage' in line for line in messages)
+    deletion = platform_linux.delete_cache()
+    assert deletion.complete
+    assert any('Mocktail Android rbx-storage' in line for line in deletion.messages)
     assert not storage.exists()
     assert not cache.exists()
     assert not db.exists()
@@ -337,3 +342,61 @@ def test_inactive_mocktail_watcher_skips_scans_and_rebases_on_activation(
     assert scans == ['scan', 'scan']
     assert polls == ['poll']
     watcher.stop()
+
+
+def test_mocktail_is_left_running_once_it_cleared_its_join_link(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / 'proc'
+    root.mkdir()
+    replays: list[int] = []
+    monkeypatch.setattr(
+        interceptor, 'replay_mocktail_launch',
+        lambda snapshot, **_kw: replays.append(snapshot.session.pid) or True,
+    )
+    watcher = interceptor.MocktailLaunchInterceptor(
+        is_armed=lambda: True,
+        proxy_url=lambda: 'http://127.0.0.1:58443',
+        proxy_environment=lambda: {},
+        on_replay=lambda: replays.append(0),
+        proc_root=root,
+    )
+    _fixture(tmp_path)
+    (root / '4321/cmdline').write_bytes(b'mocktail\0--launch-uri\0' + b'\0' * 30)
+    watcher._poll_once()
+    assert replays == []
+
+    # Opened without a link there is nothing to lose
+    _fixture(tmp_path, pid=4322)
+    (root / '4322/cmdline').write_bytes(b'mocktail\0')
+    watcher._poll_once()
+    assert replays == [0, 4322]
+    watcher.stop()
+
+
+def test_mocktails_flatpak_is_found_with_its_own_folders(tmp_path: Path) -> None:
+    def run(command: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(command, int(command[-1] != MOCKTAIL_CLIENT.app_id))
+
+    (found,) = detect_installed_clients(
+        home=tmp_path, environ={}, run=cast('CommandRunner', run),
+        which=lambda name: '/usr/bin/flatpak' if name == 'flatpak' else None,
+    )
+    sandbox = tmp_path / '.var/app/space.bigrat.mocktail'
+    assert found.key == 'mocktail'
+    assert found.launch_command('roblox:1') == [
+        '/usr/bin/flatpak', 'run', 'space.bigrat.mocktail', 'roblox:1',
+    ]
+    assert found.paths.config_file == sandbox / 'config/mocktail/config.yaml'
+    assert linux_client_cookie_store(found) == sandbox / 'data/mocktail/auth/roblox.cookie'
+
+
+def test_native_folders_follow_the_xdg_variables(tmp_path: Path) -> None:
+    environ = {
+        f'XDG_{kind.upper()}_HOME': str(tmp_path / kind) for kind in ('data', 'config', 'cache')
+    }
+    client = replace(MOCKTAIL_CLIENT, runtime=LinuxClientRuntime.NATIVE)
+    paths = client.paths(home=tmp_path / 'home', environ=environ)
+    assert paths.data_root == tmp_path / 'data/mocktail/android/data'
+    assert paths.config_file == tmp_path / 'config/mocktail/config.yaml'
+    assert paths.cache_root == tmp_path / 'cache/mocktail'

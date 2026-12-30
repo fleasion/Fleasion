@@ -5,11 +5,14 @@
 //! hold one property for every instance of a class, and PRNT links children
 //! to parents. Integers and floats in property chunks are byte-interleaved.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{self, Read};
+use std::sync::Arc;
 
 use md5::{Digest, Md5};
 
+use super::budget::{Budget, INSTANCE_SIZE, VALUE_SIZE};
+use super::shared_strings::SharedStrings;
 use super::variant::{
     Axes, BrickColor, CFrame, Color3, Color3uint8, ColorSequence, ColorSequenceKeypoint, Content,
     CustomPhysicalProperties, EnumValue, Faces, Font, NumberRange, NumberSequence,
@@ -28,6 +31,14 @@ const HEADER_SIZE: usize = 32;
 
 /// The largest decompressed chunk accepted
 const MAX_CHUNK_SIZE: usize = 1 << 30;
+
+/// What a metadata entry takes while reading, besides its text: its place in
+/// the list read, the document's and a map
+const METADATA_ENTRY_SIZE: usize = 4 * size_of::<(String, String)>();
+
+/// What a shared string takes, besides its data: the data's own allocation
+/// and references to it
+const SHARED_STRING_SIZE: usize = 4 * size_of::<Arc<[u8]>>();
 
 /// Rotation matrices for the axis-aligned orientation IDs a CFrame may use
 /// instead of storing its matrix
@@ -207,7 +218,7 @@ impl<'a> Reader<'a> {
 /// What a decoder knows about one class's instances
 struct ClassInfo {
     class_name: Name,
-    referents: Vec<Referent>,
+    referents: Arc<[Referent]>,
     /// Each property read so far, by name, with its value for each instance
     columns: Vec<(Name, Vec<Variant>)>,
 }
@@ -227,7 +238,7 @@ impl ClassInfo {
             }
         }
 
-        for referent in self.referents {
+        for &referent in self.referents.iter() {
             let mut entries = Vec::with_capacity(kept.len());
             for (name, values) in &mut kept {
                 if let Some(value) = values.next() {
@@ -243,6 +254,11 @@ impl ClassInfo {
 
 /// Decode a binary model or place
 pub fn decode(data: &[u8]) -> Result<Document, RbxError> {
+    decode_within(data, Budget::for_file(data.len()))
+}
+
+/// Decode a binary model or place, taking no more memory than `budget`
+pub(super) fn decode_within(data: &[u8], mut budget: Budget) -> Result<Document, RbxError> {
     if !data.starts_with(MAGIC) {
         return Err(RbxError::Malformed(
             "not a binary Roblox document".to_owned(),
@@ -254,7 +270,7 @@ pub fn decode(data: &[u8]) -> Result<Document, RbxError> {
 
     let mut document = Document::new();
     let mut classes: HashMap<u32, ClassInfo> = HashMap::new();
-    let mut shared_strings: Vec<Vec<u8>> = Vec::new();
+    let mut shared_strings: Vec<Arc<[u8]>> = Vec::new();
     let mut links: Vec<(Referent, Referent)> = Vec::new();
 
     let mut file = Reader::new(data);
@@ -269,6 +285,7 @@ pub fn decode(data: &[u8]) -> Result<Document, RbxError> {
                 "chunk declares {uncompressed_size} bytes"
             )));
         }
+        budget.charge(1, uncompressed_size)?;
 
         let chunk = if compressed_size == 0 {
             file.bytes(uncompressed_size)?.to_vec()
@@ -280,22 +297,29 @@ pub fn decode(data: &[u8]) -> Result<Document, RbxError> {
         match &name {
             b"META" => {
                 let count = reader.count(8)?;
-                for _ in 0..count {
-                    let key = reader.string()?;
-                    let value = reader.string()?;
-                    document.set_metadata(key, value);
-                }
+                budget.charge(count, METADATA_ENTRY_SIZE)?;
+                let entries: Vec<(String, String)> = (0..count)
+                    .map(|_| Ok((reader.string()?, reader.string()?)))
+                    .collect::<Result<_, RbxError>>()?;
+                document.extend_metadata(entries);
             }
             b"SSTR" => {
                 reader.u32()?;
                 let count = reader.count(20)?;
+                budget.charge(count, SHARED_STRING_SIZE)?;
                 for _ in 0..count {
                     reader.bytes(16)?;
-                    shared_strings.push(reader.binary_string()?.to_vec());
+                    shared_strings.push(reader.binary_string()?.into());
                 }
             }
-            b"INST" => read_instances(&mut reader, &mut document, &mut classes)?,
-            b"PROP" => read_property(&mut reader, &mut document, &mut classes, &shared_strings)?,
+            b"INST" => read_instances(&mut reader, &mut document, &mut classes, &mut budget)?,
+            b"PROP" => read_property(
+                &mut reader,
+                &mut document,
+                &mut classes,
+                &shared_strings,
+                &mut budget,
+            )?,
             b"PRNT" => {
                 reader.u8()?;
                 let count = reader.count(8)?;
@@ -308,15 +332,25 @@ pub fn decode(data: &[u8]) -> Result<Document, RbxError> {
         }
     }
 
+    // Instances are counted one by one, as a list whose number a later one
+    // took over is no longer among the classes
+    let instances = document
+        .instances()
+        .map(|instance| (&instance.class_name, 1, Vec::new()));
+    let columns = classes.values().map(|class| {
+        let names = class.columns.iter().map(|(name, _)| name).collect();
+        return (&class.class_name, 0, names);
+    });
+    budget.check_columns(instances.chain(columns))?;
     for class in classes.into_values() {
         class.give_properties(&mut document);
     }
 
-    for (child, parent) in links {
-        if document.get(parent).is_some() {
-            // A link that would make a cycle is dropped
-            let _ = document.set_parent(child, Some(parent));
-        }
+    // A place's roots are its services, whose order means nothing. They stay
+    // as they are, so a place is written as it was read
+    document.set_parents(&links);
+    if !document.is_place() {
+        document.order_roots(links.iter().map(|&(child, _)| child));
     }
     return Ok(document);
 }
@@ -395,11 +429,15 @@ fn read_instances(
     reader: &mut Reader<'_>,
     document: &mut Document,
     classes: &mut HashMap<u32, ClassInfo>,
+    budget: &mut Budget,
 ) -> Result<(), RbxError> {
     let type_index = reader.u32()?;
     let class_name = Name::from(reader.string()?);
     let is_service = reader.u8()? != 0;
     let count = reader.count(4)?;
+
+    // Every instance has its class's name of its own once written as XML
+    budget.charge(count, INSTANCE_SIZE + class_name.as_str().len())?;
     let referents = reader.referents(count)?;
     let service_flags = if is_service {
         reader.bytes(count)?.to_vec()
@@ -417,7 +455,7 @@ fn read_instances(
         type_index,
         ClassInfo {
             class_name,
-            referents,
+            referents: referents.into(),
             columns: Vec::new(),
         },
     );
@@ -429,7 +467,8 @@ fn read_property(
     reader: &mut Reader<'_>,
     document: &mut Document,
     classes: &mut HashMap<u32, ClassInfo>,
-    shared_strings: &[Vec<u8>],
+    shared_strings: &[Arc<[u8]>],
+    budget: &mut Budget,
 ) -> Result<(), RbxError> {
     let type_index = reader.u32()?;
     let name = reader.string()?;
@@ -440,13 +479,19 @@ fn read_property(
     };
     let count = class.referents.len();
 
+    // Every type has at least a byte for each value. One this does not know
+    // may have fewer, and keeps the class's name instead
+    let values = count.min(reader.data.len() - reader.offset);
+    budget.charge(values, VALUE_SIZE + name.len())?;
+    budget.charge(1, class.class_name.as_str().len())?;
+
     let Some(mut values) = read_values(reader, type_id, count, shared_strings)? else {
         document.raw_properties.push(RawProperty {
             class_name: class.class_name.to_string(),
             name,
             type_id,
             payload: reader.data[reader.offset..].to_vec(),
-            instance_count: count,
+            owners: class.referents.clone(),
         });
         return Ok(());
     };
@@ -511,7 +556,7 @@ fn read_values(
     reader: &mut Reader<'_>,
     type_id: u8,
     count: usize,
-    shared_strings: &[Vec<u8>],
+    shared_strings: &[Arc<[u8]>],
 ) -> Result<Option<Vec<Variant>>, RbxError> {
     let values = match type_id {
         0x01 => (0..count)
@@ -842,8 +887,10 @@ fn read_contents(reader: &mut Reader<'_>, count: usize) -> Result<Vec<Variant>, 
                 0 => Content::None,
                 1 => Content::Uri(uris.next().unwrap_or_default()),
                 2 => match objects.next() {
-                    Some(referent) => Content::Object(Some(referent)),
-                    None => Content::ExternalObject(externals.next()),
+                    Some(referent) => Content::Object((referent != -1).then_some(referent)),
+                    None => {
+                        Content::ExternalObject(externals.next().filter(|&referent| referent != -1))
+                    }
                 },
                 other => Content::Other(other.cast_unsigned()),
             })
@@ -973,23 +1020,23 @@ fn fits(value: &Variant, format: Format) -> bool {
     value.format().binary_id() == format.binary_id()
 }
 
+/// Whether two lists without repeats hold the same instances, in any order
+fn are_same(left: &[Referent], right: &[Referent]) -> bool {
+    let set = |list: &[Referent]| list.iter().copied().collect::<HashSet<Referent>>();
+    return left.len() == right.len() && set(left) == set(right);
+}
+
 /// Encode a document as a binary model or place
 ///
 /// Instances are numbered 0 up in breadth-first order from the roots, and
 /// Ref and Content values are renumbered to match; a reference to an
 /// instance outside the document becomes empty. Properties of a class are
 /// written in name order, with instances lacking one given its default.
+/// Property payloads this does not decode are written as they were read, if
+/// their class still has the same instances.
 pub fn encode(document: &Document) -> Vec<u8> {
     // Breadth-first order from the roots, as referents 0 up
-    let mut order: Vec<Referent> = document.roots().map(|root| root.referent()).collect();
-    let mut index = 0;
-    while index < order.len() {
-        let children = document
-            .get(order[index])
-            .map(|instance| instance.children().to_vec());
-        order.extend(children.unwrap_or_default());
-        index += 1;
-    }
+    let order = document.breadth_first();
     let renumber: HashMap<Referent, Referent> = order
         .iter()
         .enumerate()
@@ -1014,9 +1061,36 @@ pub fn encode(document: &Document) -> Vec<u8> {
             .push(referent);
     }
 
+    // A payload this does not decode keeps its order, so its class's
+    // instances are listed in that order instead
+    let mut raw_properties: Vec<&RawProperty> = Vec::new();
+    let mut raw_orders: HashMap<&str, Vec<Referent>> = HashMap::new();
+    // Many payloads can share one list of owners, and the answer for a list
+    // never changes, so each is only checked once
+    let mut checked: HashMap<(&str, *const Referent), bool> = HashMap::new();
+    for raw in &document.raw_properties {
+        let Some(members) = class_members.get(raw.class_name.as_str()) else {
+            continue;
+        };
+        let key = (raw.class_name.as_str(), raw.owners.as_ptr());
+        let is_written = *checked.entry(key).or_insert_with(|| {
+            if let Some(chosen) = raw_orders.get(raw.class_name.as_str()) {
+                return raw.owners[..] == chosen[..];
+            }
+            let is_written = are_same(&raw.owners, members);
+            if is_written {
+                raw_orders.insert(&raw.class_name, raw.owners.to_vec());
+            }
+            return is_written;
+        });
+        if is_written {
+            raw_properties.push(raw);
+        }
+    }
+    class_members.extend(raw_orders);
+
     // Shared strings, deduplicated in order of first use
-    let mut shared: Vec<&[u8]> = Vec::new();
-    let mut shared_index: HashMap<&[u8], u32> = HashMap::new();
+    let mut shared = SharedStrings::default();
     for &referent in &order {
         for value in document
             .get(referent)
@@ -1024,10 +1098,7 @@ pub fn encode(document: &Document) -> Vec<u8> {
             .flat_map(|instance| instance.properties.values())
         {
             if let Variant::SharedString(bytes) = value {
-                shared_index.entry(bytes.as_slice()).or_insert_with(|| {
-                    shared.push(bytes);
-                    (shared.len() - 1) as u32
-                });
+                shared.add(bytes);
             }
         }
     }
@@ -1049,17 +1120,9 @@ pub fn encode(document: &Document) -> Vec<u8> {
         chunk(&mut output, b"META", &meta.data);
     }
 
-    if !shared.is_empty() {
-        let mut sstr = Writer::default();
-        sstr.u32(0);
-        sstr.length(shared.len());
-        for bytes in &shared {
-            sstr.data.extend_from_slice(&Md5::digest(bytes));
-            sstr.binary_string(bytes);
-        }
-        chunk(&mut output, b"SSTR", &sstr.data);
-    }
-
+    // The instances and their properties, which go after the shared strings.
+    // Writing them can add the empty one
+    let mut body = Vec::new();
     for (type_index, class_name) in class_names.iter().enumerate() {
         let members = &class_members[class_name];
         let instances: Vec<_> = members
@@ -1079,7 +1142,7 @@ pub fn encode(document: &Document) -> Vec<u8> {
                 inst.u8(u8::from(instance.is_service));
             }
         }
-        chunk(&mut output, b"INST", &inst.data);
+        chunk(&mut body, b"INST", &inst.data);
     }
 
     for (type_index, class_name) in class_names.iter().enumerate() {
@@ -1117,25 +1180,32 @@ pub fn encode(document: &Document) -> Vec<u8> {
             prop.u32(type_index as u32);
             prop.binary_string(name.as_bytes());
             prop.u8(format.binary_id());
-            write_values(&mut prop, format, &values, &remap, &shared_index);
-            chunk(&mut output, b"PROP", &prop.data);
+            write_values(&mut prop, format, &values, &remap, &mut shared);
+            chunk(&mut body, b"PROP", &prop.data);
         }
     }
 
-    for raw in &document.raw_properties {
-        let Some(type_index) = class_names.iter().position(|name| *name == raw.class_name) else {
-            continue;
-        };
-        if class_members[class_names[type_index]].len() != raw.instance_count {
-            continue;
-        }
+    let type_indices: HashMap<&str, u32> = class_names.iter().copied().zip(0..).collect();
+    for raw in raw_properties {
         let mut prop = Writer::default();
-        prop.u32(type_index as u32);
+        prop.u32(type_indices[raw.class_name.as_str()]);
         prop.binary_string(raw.name.as_bytes());
         prop.u8(raw.type_id);
         prop.data.extend_from_slice(&raw.payload);
-        chunk(&mut output, b"PROP", &prop.data);
+        chunk(&mut body, b"PROP", &prop.data);
     }
+
+    if !shared.strings.is_empty() {
+        let mut sstr = Writer::default();
+        sstr.u32(0);
+        sstr.length(shared.strings.len());
+        for bytes in &shared.strings {
+            sstr.data.extend_from_slice(&Md5::digest(bytes));
+            sstr.binary_string(bytes);
+        }
+        chunk(&mut output, b"SSTR", &sstr.data);
+    }
+    output.append(&mut body);
 
     for raw in &document.raw_chunks {
         chunk(&mut output, &raw.name, &raw.data);
@@ -1168,7 +1238,7 @@ fn write_values(
     format: Format,
     values: &[&Variant],
     remap: &impl Fn(Option<Referent>) -> Option<Referent>,
-    shared_index: &HashMap<&[u8], u32>,
+    shared: &mut SharedStrings<'_>,
 ) {
     macro_rules! each {
         ($pattern:pat => $value:expr) => {
@@ -1213,7 +1283,14 @@ fn write_values(
         }
         Format::Ray => {
             for Ray { origin, direction } in each!(Variant::Ray(ray) => *ray) {
-                for value in [origin.x, origin.y, origin.z, direction.x, direction.y, direction.z] {
+                for value in [
+                    origin.x,
+                    origin.y,
+                    origin.z,
+                    direction.x,
+                    direction.y,
+                    direction.z,
+                ] {
                     writer.f32(value);
                 }
             }
@@ -1305,11 +1382,17 @@ fn write_values(
         Format::PhysicalProperties => {
             for properties in each!(Variant::PhysicalProperties(properties) => properties) {
                 match properties {
-                    PhysicalProperties::Default { acoustic_absorption } => {
+                    PhysicalProperties::Default {
+                        acoustic_absorption,
+                    } => {
                         writer.u8(if *acoustic_absorption { 2 } else { 0 });
                     }
                     PhysicalProperties::Custom(custom) => {
-                        writer.u8(if custom.acoustic_absorption.is_some() { 3 } else { 1 });
+                        writer.u8(if custom.acoustic_absorption.is_some() {
+                            3
+                        } else {
+                            1
+                        });
                         for value in [
                             custom.density,
                             custom.friction,
@@ -1335,12 +1418,11 @@ fn write_values(
                 }
             }
         }
-        Format::Int64 => writer.interleaved_u64(
-            each!(Variant::Int64(value) => ((value << 1) ^ (value >> 63)) as u64),
-        ),
-        Format::SharedString => writer.interleaved_u32(
-            each!(Variant::SharedString(bytes) => shared_index.get(bytes.as_slice()).copied().unwrap_or(0)),
-        ),
+        Format::Int64 => writer
+            .interleaved_u64(each!(Variant::Int64(value) => ((value << 1) ^ (value >> 63)) as u64)),
+        Format::SharedString => {
+            writer.interleaved_u32(each!(Variant::SharedString(bytes) => shared.index(bytes)));
+        }
         Format::Bytecode => {
             for bytes in each!(Variant::Bytecode(bytes) => bytes) {
                 writer.binary_string(bytes);
@@ -1372,7 +1454,9 @@ fn write_values(
             }
         }
         Format::SecurityCapabilities => {
-            writer.interleaved_u64(each!(Variant::SecurityCapabilities(capabilities) => capabilities.bits));
+            writer.interleaved_u64(
+                each!(Variant::SecurityCapabilities(capabilities) => capabilities.bits),
+            );
         }
         Format::Content => write_contents(writer, values, remap),
     }
@@ -1387,7 +1471,14 @@ fn write_contents(
     let mut uris: Vec<&str> = Vec::new();
     let mut objects: Vec<Referent> = Vec::new();
     let mut externals: Vec<Referent> = Vec::new();
-    for value in values {
+
+    // A file lists the objects before the external ones but not which value
+    // is which, so an external one before an object would swap with it. It
+    // means nothing outside the program that made it, so it is left empty
+    let last_object = values
+        .iter()
+        .rposition(|value| matches!(value, Variant::Content(Content::Object(_))));
+    for (index, value) in values.iter().enumerate() {
         let Variant::Content(content) = value else {
             unreachable!("values were checked against the format");
         };
@@ -1399,6 +1490,10 @@ fn write_contents(
             }
             Content::Object(referent) => {
                 objects.push(remap(*referent).unwrap_or(-1));
+                2
+            }
+            Content::ExternalObject(_) if last_object.is_some_and(|last| index < last) => {
+                objects.push(-1);
                 2
             }
             Content::ExternalObject(referent) => {

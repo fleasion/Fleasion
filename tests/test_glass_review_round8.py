@@ -9,30 +9,28 @@ import pytest
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
-from PySide6.QtWidgets import QApplication
-
 from fleasion.gui.glass import controller
 from fleasion.gui.theme import ThemeManager
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
+    from PySide6.QtWidgets import QApplication
+
 
 _STARTUP_STYLESHEET = 'QDialogButtonBox, QMessageBox { button-layout: 0; }'
 
 
 @pytest.fixture
-def app() -> Iterator[QApplication]:
-    existing = QApplication.instance()
-    application = existing if isinstance(existing, QApplication) else QApplication([])
+def app(qapp: QApplication) -> Iterator[QApplication]:
     original_theme = ThemeManager._current_theme  # pyright: ignore[reportPrivateUsage]
     original_effective = ThemeManager._effective_theme  # pyright: ignore[reportPrivateUsage]
-    original_stylesheet = application.styleSheet()
-    yield application
+    original_stylesheet = qapp.styleSheet()
+    yield qapp
     ThemeManager.apply_theme(original_theme)
     ThemeManager._effective_theme = original_effective  # pyright: ignore[reportPrivateUsage]
-    application.setStyleSheet(original_stylesheet)
-    application.processEvents()
+    qapp.setStyleSheet(original_stylesheet)
+    qapp.processEvents()
 
 
 def test_non_glass_themes_preserve_startup_stylesheet_without_ever_enabling_glass(

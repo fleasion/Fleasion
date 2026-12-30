@@ -1,9 +1,10 @@
-"""Reversible Nutmeg guest-proxy environment configuration."""
+"""Removing the proxy variables that Fleasion 2.5.1 and older added to Nutmeg's settings."""
 
 from __future__ import annotations
 
 import json
 import os
+import re
 import stat
 import tempfile
 from pathlib import Path
@@ -27,6 +28,8 @@ _PROXY_NAMES = (
 _MANAGED_NAMES = (*_PROXY_NAMES, 'ROSEMARY_ENVIRON')
 _BYPASS = 'localhost,127.0.0.1,::1'
 _STATE_VERSION = 1
+
+_OWN_ADDRESS = re.compile(r'http://127\.0\.0\.1:\d+')
 
 
 def _load_object(path: Path) -> dict[str, object] | None:
@@ -146,6 +149,26 @@ def _restore(config_path: Path, state_path: Path) -> bool:
     return True
 
 
+def _remove_unrecorded(config_path: Path) -> None:
+    document, extra, _existed, _extra_existed = _config(config_path)
+    *addresses, bypass, lower_bypass, environ = (extra.get(name, '') for name in _MANAGED_NAMES)
+    exposed = '\n'.join(_PROXY_NAMES)
+    if (
+        len(set(addresses)) != 1
+        or _OWN_ADDRESS.fullmatch(addresses[0]) is None
+        or not bypass == lower_bypass == _BYPASS
+        or not environ.endswith(exposed)
+    ):
+        return
+
+    kept = {name: value for name, value in extra.items() if name not in _MANAGED_NAMES}
+    if own_environ := environ.removesuffix(exposed).rstrip('\n'):
+        kept['ROSEMARY_ENVIRON'] = own_environ
+    document['extra_env'] = kept
+    _write(config_path, document, mode=_mode(config_path))
+    log_buffer.log('Launcher', 'Removed old Fleasion proxy variables from Nutmeg')
+
+
 def clear(config_path: Path, state_path: Path) -> bool:
     """Restore only Fleasion-owned Nutmeg variables, preserving other edits."""
     try:
@@ -155,37 +178,11 @@ def clear(config_path: Path, state_path: Path) -> bool:
         return False
 
 
-def _arm(proxy_url: str, config_path: Path, state_path: Path) -> None:
-    _restore(config_path, state_path)
-    document, extra, config_existed, extra_existed = _config(config_path)
-    original = {name: extra.get(name) for name in _MANAGED_NAMES}
-    applied = {
-        name: (_BYPASS if name.casefold() == 'no_proxy' else proxy_url) for name in _PROXY_NAMES
-    }
-    exposed = '\n'.join(_PROXY_NAMES)
-    previous_environ = original['ROSEMARY_ENVIRON']
-    applied['ROSEMARY_ENVIRON'] = f'{previous_environ}\n{exposed}' if previous_environ else exposed
-    mode = _mode(config_path)
-    state = {
-        'version': _STATE_VERSION,
-        'config_path': str(config_path),
-        'config_existed': config_existed,
-        'extra_existed': extra_existed,
-        'prior': original,
-        'applied': applied,
-    }
-    _write(state_path, state, mode=0o600)
-    document['extra_env'] = {**extra, **applied}
-    _write(config_path, document, mode=mode)
-
-
-def arm(proxy_url: str, config_path: Path, state_path: Path) -> bool:
-    """Write proxy variables into Nutmeg's next Rosemary launch, with recovery."""
-    if not proxy_url.startswith('http://127.0.0.1:'):
-        return False
+def remove_unrecorded(config_path: Path) -> None:
+    """Remove a complete set of variables whose record is gone, if there is one."""
+    if not config_path.is_file():
+        return
     try:
-        _arm(proxy_url, config_path, state_path)
-    except (OSError, ValueError, UnicodeError, json.JSONDecodeError) as exc:
-        log_buffer.log('Launcher', f'Could not configure Nutmeg proxy environment: {exc}')
-        return False
-    return True
+        _remove_unrecorded(config_path)
+    except (OSError, ValueError) as exc:
+        log_buffer.log('Launcher', f'Could not check Nutmeg for old proxy variables: {exc}')

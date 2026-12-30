@@ -21,12 +21,13 @@ import winreg  # pyright: ignore[reportMissingModuleSource]
 from collections.abc import Callable, Iterator
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol, TypedDict, cast
+from typing import TYPE_CHECKING, Final, Protocol, TypedDict, cast
 from urllib.parse import parse_qs, unquote, urlparse
 
 from defusedxml import ElementTree as DefusedElementTree
 from defusedxml.common import DefusedXmlException
 
+from fleasion.utils.cache_deletion import CacheDeletion
 from fleasion.utils.logging import log_buffer
 from fleasion.utils.paths import (
     APP_CACHE_DIR,
@@ -39,8 +40,10 @@ from fleasion.utils.paths import (
 )
 from fleasion.utils.roblox.install_dirs import load_saved_roblox_dirs
 lazy from fleasion.proxy.addons.texture_stripper import reset_live_routes
+lazy from fleasion.proxy.system.windows_tcp import check_hidden_player
 
-from .env_proxy_players import EnvProxyPlayers, PlayerProcesses
+from . import player_elevation
+from .env_proxy_players import EnvProxyPlayers, PlayerProcesses, monitor_player_pid
 lazy from .bloxstrap_watcher import BloxstrapProcess, capture_handoff, schedule_handoff
 
 if TYPE_CHECKING:
@@ -1467,6 +1470,7 @@ def _wait_for_successor_processes(
     attempted_pids: set[int],
     *,
     cancel_event: threading.Event | None,
+    parent_pid: int | None = None,
     attempts: int = 16,
     interval: float = 0.05,
 ) -> list[_ProcessInfo]:
@@ -1475,6 +1479,12 @@ def _wait_for_successor_processes(
         if cancel_event is not None and cancel_event.is_set():
             return []
         processes = list(query_processes())
+        if parent_pid is not None:
+            processes = [
+                proc
+                for proc in processes
+                if env_proxy_players.parent_pid(_process_info_pid(proc)) == parent_pid
+            ]
         if any(
             (pid := _process_info_pid(process)) > 0 and pid not in attempted_pids
             for process in processes
@@ -1540,6 +1550,64 @@ def _schedule_bloxstrap_watcher_handoff(
     )
 
 
+def _wait_for_player_family_exit(
+    pid: int, cancel_event: threading.Event | None, *, timeout: float = 2.0
+) -> bool:
+    """Let children of the old Player exit without touching independent launches."""
+    family = {pid}
+    deadline = time.monotonic() + timeout
+    while survivors := env_proxy_players.surviving_children(family):
+        if family == {pid}:
+            log_buffer.log(
+                'Launcher', f'Waiting for Player PID {pid} descendants: {sorted(survivors)}'
+            )
+        family.update(survivors)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            env_proxy_players.leave(survivors)
+            log_buffer.log(
+                'Launcher',
+                f'Skipped duplicate launch for PID {pid}: Players {sorted(survivors)} '
+                'still running without confirmed Env Proxy ownership',
+            )
+            return False
+        delay = min(0.05, remaining)
+        if cancel_event is None:
+            time.sleep(delay)
+        elif cancel_event.wait(delay):
+            return False
+    return True
+
+
+def _observe_player_start(
+    child: subprocess.Popen[bytes], cancel_event: threading.Event | None
+) -> None:
+    """Report the replacement process outcome independently of proxy readiness."""
+    started = time.monotonic()
+    visible = False
+    while cancel_event is None or not cancel_event.is_set():
+        code = child.poll()
+        elapsed = time.monotonic() - started
+        if code is not None or elapsed >= 5.0:
+            outcome = (
+                'still running' if code is None else f'exited with code 0x{code & 0xFFFFFFFF:08X}'
+            )
+            log_buffer.log(
+                'Launcher',
+                f'Env Proxy Player PID {child.pid} {outcome} after {elapsed:.2f}s, '
+                f'visible window observed={visible}',
+            )
+            if not visible and (code is None or code & 0xFFFFFFFF == 0xC0000409):
+                check_hidden_player(cancel_event)
+            return
+        if not visible:
+            visible = wait_for_roblox_window(0.2, pid=child.pid, cancel_event=cancel_event)
+        elif cancel_event is None:
+            time.sleep(0.25)
+        elif cancel_event.wait(0.25):
+            return
+
+
 def _relaunch_roblox_exe_with_proxy_env(
     proxy_url: str,
     *,
@@ -1554,7 +1622,17 @@ def _relaunch_roblox_exe_with_proxy_env(
 ) -> bool:
     """Relaunch a browser/shortcut-started Roblox process with proxy environment variables."""
 
+    selected_pid = None if force else monitor_player_pid.get()
     pending_processes = list(query_processes())
+    if selected_pid is not None:
+        pending_processes = [
+            proc for proc in pending_processes if _process_info_pid(proc) == selected_pid
+        ]
+        if not pending_processes:
+            log_buffer.log(
+                'Launcher', f'{label} selected PID {selected_pid} exited before relaunch'
+            )
+            return False
     if force:
         # Repair the Player being monitored, not another one that is in a game
         monitored = env_proxy_players.running_owned()
@@ -1621,10 +1699,25 @@ def _relaunch_roblox_exe_with_proxy_env(
                 relaunch_result = False
             break
 
+        if label == 'Roblox':
+            elevated = _is_process_elevated()
+            player_admin = player_elevation.player_elevated(pid)
+            other_players = [other for other in env_proxy_players.running_started() if other != pid]
+            log_buffer.log(
+                'Launcher',
+                f'Elevation: Fleasion={elevated}, Player PID {pid}={player_admin}; '
+                f'other live Fleasion Player PIDs={other_players}',
+            )
+            if player_admin and not elevated:
+                log_buffer.log('Launcher', 'Leaving elevated Player running without Env Proxy')
+                player_elevation.warn(exe_path, restart_failed=False)
+                return False
+
         launch_kind = 'plain executable' if not launch_arg else 'deeplink'
         log_buffer.log(
             'Launcher',
-            f'Relaunching {label} through Fleasion env proxy ({launch_kind}): {exe_path}',
+            f'Relaunching {label} through Fleasion env proxy ({launch_kind}): {exe_path} '
+            f'(PID {pid}, parent {env_proxy_players.parent_pid(pid)})',
         )
         if cancel_event is not None and cancel_event.is_set():
             relaunch_result = False
@@ -1672,6 +1765,7 @@ def _relaunch_roblox_exe_with_proxy_env(
                         query_processes,
                         attempted_pids,
                         cancel_event=cancel_event,
+                        parent_pid=pid if selected_pid is not None else None,
                     )
                     if not retried_after_pid_replacement
                     else []
@@ -1711,6 +1805,14 @@ def _relaunch_roblox_exe_with_proxy_env(
             relaunch_result = False
             break
 
+        # A successful taskkill only confirms the selected PID exited
+        if (
+            selected_pid is not None
+            and not launch_arg
+            and not _wait_for_player_family_exit(pid, cancel_event)
+        ):
+            return False
+
         env = _proxy_environment(proxy_url)
         try:
             if cancel_event is not None and cancel_event.is_set():
@@ -1720,9 +1822,22 @@ def _relaunch_roblox_exe_with_proxy_env(
             child = _spawn_windows_process(args, cwd=exe_path.parent, env=env)
         except OSError as exc:
             log_buffer.log('Launcher', f'{label} Env Proxy relaunch failed: {exc}')
+            if label == 'Roblox' and getattr(exc, 'winerror', None) == 740:
+                player_elevation.warn(exe_path, restart_failed=True)
             relaunch_result = False
             break
         env_proxy_players.record_relaunch(pid, int(child.pid), str(exe_path))
+        log_buffer.log('Launcher', f'{label} Env Proxy replaced PID {pid} with PID {child.pid}')
+        if selected_pid is not None:
+            try:
+                threading.Thread(
+                    target=_observe_player_start,
+                    args=(child, cancel_event),
+                    name='fleasion-player-start',
+                    daemon=True,
+                ).start()
+            except RuntimeError as exc:
+                log_buffer.log('Launcher', f'Could not monitor Player startup: {exc}')
         if bloxstrap_handoff is not None:
             try:
                 _schedule_bloxstrap_watcher_handoff(bloxstrap_handoff, int(child.pid), cancel_event)
@@ -1978,16 +2093,15 @@ def _check_cache_cleanup_idle(automatic: bool) -> None:
 
 def _delete_db_file(
     db_path: Path, messages: list[str], label: str = 'Storage database', *, automatic: bool = False
-) -> None:
-    """Delete a single rbx-storage.db file, attempting win32 unlock on PermissionError."""
+) -> bool:
+    """Delete a rbx-storage.db file, unlocking it if needed, and return whether it is gone."""
     if not db_path.exists():
         messages.append(f'{label} not found')
-        return
+        return True
     try:
         _check_cache_cleanup_idle(automatic)
         _clear_read_only(db_path)
         db_path.unlink()
-        messages.append(f'{label} deleted successfully')
     except PermissionError:
         _check_cache_cleanup_idle(automatic)
         messages.append(f'{label}: Permission denied - attempting to unlock...')
@@ -1999,43 +2113,55 @@ def _delete_db_file(
             messages.append(f'{label}: Failed to unlock: {exc}')
         else:
             messages.append(f'{label}: unlocked and deleted successfully')
+            return True
+        return False
     except OSError as exc:
         messages.append(f'{label}: Failed: {exc}')
+        return False
+
+    messages.append(f'{label} deleted successfully')
+    return True
 
 
 def _delete_cache_file(
     path: Path, messages: list[str], label: str, *, automatic: bool = False
-) -> None:
+) -> bool:
+    """Delete a cache file, and return whether it is gone."""
     if not path.exists():
-        return
+        return True
     try:
         _check_cache_cleanup_idle(automatic)
         _clear_read_only(path)
         path.unlink()
-        messages.append(f'{label} deleted successfully')
     except OSError as exc:
         messages.append(f'{label}: Failed: {exc}')
+        return False
+
+    messages.append(f'{label} deleted successfully')
+    return True
 
 
 def _delete_storage_family(
     db_path: Path, messages: list[str], suffix: str = '', *, automatic: bool = False
-) -> None:
-    """Delete one complete Roblox RbxStorage database and file-cache family."""
+) -> bool:
+    """Delete a Roblox RbxStorage database and its file cache, and return whether all is gone."""
     label_suffix = f' ({suffix})' if suffix else ''
     _check_cache_cleanup_idle(automatic)
-    _delete_db_file(db_path, messages, f'Storage database{label_suffix}', automatic=automatic)
+    complete = _delete_db_file(
+        db_path, messages, f'Storage database{label_suffix}', automatic=automatic
+    )
     for companion_suffix, companion_label in (
         ('-wal', 'Storage database WAL'),
         ('-shm', 'Storage database shared memory'),
         ('-journal', 'Storage database journal'),
     ):
-        _delete_cache_file(
+        complete &= _delete_cache_file(
             Path(f'{db_path}{companion_suffix}'),
             messages,
             f'{companion_label}{label_suffix}',
             automatic=automatic,
         )
-    _delete_cache_file(
+    complete &= _delete_cache_file(
         db_path.parent / 'rbx-storage.id',
         messages,
         f'Storage identifier{label_suffix}',
@@ -2057,6 +2183,8 @@ def _delete_storage_family(
             messages.append(f'{folder_label}{label_suffix} deleted successfully')
         except OSError as exc:
             messages.append(f'Failed to delete {folder_label.lower()}{label_suffix}: {exc}')
+            complete = False
+    return complete
 
 
 _CACHE_STORAGE_SUCCESS_LABELS = {
@@ -2156,31 +2284,34 @@ def _reset_live_replacement_routes() -> dict[str, int]:
     return reset_live_routes('cache clear')
 
 
-def delete_cache(*, terminate_running: bool = True) -> list[str]:
+def delete_cache(*, terminate_running: bool = True) -> CacheDeletion:
     """Serialize cache deletion, optionally refusing to interrupt a running Player."""
     with _cache_cleanup_lock:
         return _delete_cache_locked(terminate_running=terminate_running)
 
 
-def _delete_cache_locked(*, terminate_running: bool) -> list[str]:
+def _delete_cache_locked(*, terminate_running: bool) -> CacheDeletion:
     messages: list[str] = []
 
     if is_roblox_running():
         if not terminate_running:
-            return ['Roblox started or is still running; automatic cache deletion skipped']
+            return CacheDeletion(
+                ['Roblox started or is still running; automatic cache deletion skipped'],
+                complete=False,
+            )
         messages.append('Roblox is running, terminating...')
         if not terminate_roblox():
             messages.extend(
                 ['Roblox termination failed (taskkill did not succeed)', 'Cache deletion aborted']
             )
-            return messages
+            return CacheDeletion(messages, complete=False)
         if wait_for_roblox_exit():
             messages.append('Roblox terminated successfully')
         else:
             messages.extend(
                 ['Roblox termination timed out (process still running)', 'Cache deletion aborted']
             )
-            return messages
+            return CacheDeletion(messages, complete=False)
     else:
         messages.append('Roblox was closed')
 
@@ -2190,13 +2321,15 @@ def _delete_cache_locked(*, terminate_running: bool) -> list[str]:
             # Confirm that the sampled exit persists before touching the cache
             time.sleep(_CACHE_CLEANUP_SETTLE_SECONDS)
             _check_cache_cleanup_idle(automatic)
-        _delete_closed_player_cache(messages, automatic=automatic)
+        complete = _delete_closed_player_cache(messages, automatic=automatic)
     except _AutomaticCacheCleanupInterruptedError:
         messages.append('Roblox started during automatic cache deletion; remaining cleanup skipped')
-    return _summarize_cache_messages(messages)
+        complete = False
+    return CacheDeletion(_summarize_cache_messages(messages), complete)
 
 
-def _delete_closed_player_cache(messages: list[str], *, automatic: bool) -> None:
+def _delete_closed_player_cache(messages: list[str], *, automatic: bool) -> bool:
+    """Delete the caches of a closed Player, and return whether all of them are gone."""
     # Routes are request-derived state, not reusable cache.  Clear them before
     # deleting disk data so an old batch response cannot immediately repopulate
     # Roblox's fresh cache with a disabled config's replacement.
@@ -2209,9 +2342,11 @@ def _delete_closed_player_cache(messages: list[str], *, automatic: bool) -> None
         messages.append('Fleasion replacement routes cleared successfully')
 
     # Delete the complete standard and Microsoft Store/GDK cache families.
-    _delete_storage_family(Path(STORAGE_DB), messages, automatic=automatic)
+    complete = _delete_storage_family(Path(STORAGE_DB), messages, automatic=automatic)
     if Path(STORAGE_DB_GDK) != Path(STORAGE_DB) and Path(STORAGE_DB_GDK).parent.exists():
-        _delete_storage_family(Path(STORAGE_DB_GDK), messages, 'GDK', automatic=automatic)
+        complete &= _delete_storage_family(
+            Path(STORAGE_DB_GDK), messages, 'GDK', automatic=automatic
+        )
 
     # Delete Fleasion APP_CACHE_DIR (preserve predownloaded assets only)
     _check_cache_cleanup_idle(automatic)
@@ -2220,10 +2355,13 @@ def _delete_closed_player_cache(messages: list[str], *, automatic: bool) -> None
             _delete_app_cache_contents(APP_CACHE_DIR, automatic=automatic)
         except PermissionError:
             messages.append('Failed to delete obj cache: Permission denied')
+            complete = False
         except OSError as e:
             messages.append(f'Failed to delete obj cache: {e}')
+            complete = False
         else:
             messages.append('Fleasion obj cache deleted successfully')
+    return complete
 
 
 def _is_process_elevated() -> bool:
@@ -2288,6 +2426,10 @@ def _close_handle(handle: object) -> None:
     raw = getattr(handle, 'value', handle)
     if raw:
         _windll().kernel32.CloseHandle(raw)
+
+
+_PRIVATE_LAUNCH_KEYS: Final = frozenset({'linkCode', 'accessCode'})
+"""Launch values that let anyone who reads them join a private server."""
 
 
 def _is_roblox_launch_uri(target_str: str) -> bool:
@@ -2525,15 +2667,20 @@ def _extract_launch_metadata(target_str: str) -> dict[str, str]:
 
 
 def _format_launch_metadata(metadata: dict[str, str]) -> str:
-    """Format launch metadata for concise logs."""
+    """Format launch metadata for concise logs, without private server codes."""
     if not metadata:
         return 'no identifiers parsed'
     ordered = ('placeId', 'gameId', 'linkCode', 'accessCode')
-    parts = [f'{key}={metadata[key]}' for key in ordered if key in metadata]
-    for key, value in metadata.items():
-        if key not in ordered:
-            parts.append(f'{key}={value}')
-    return ', '.join(parts)
+    return ', '.join(
+        f'{key}={"present" if key in _PRIVATE_LAUNCH_KEYS else metadata[key]}'
+        for key in ordered
+        if key in metadata
+    )
+
+
+def _launch_error_for_log(exc: OSError) -> str:
+    """Describe a launch error without its file name, which is the whole launch link."""
+    return f'{type(exc).__name__}: {exc.strerror or "unknown error"}'
 
 
 def _launch_roblox_uri_direct(target_str: str) -> bool:
@@ -2760,7 +2907,9 @@ def _launch_roblox_uri_as_standard_user(target_str: str) -> bool:
     try:
         _startfile(target_str)
     except OSError as exc:
-        log_buffer.log('Launcher', f'Protocol launch via os.startfile failed: {exc}')
+        log_buffer.log(
+            'Launcher', f'Protocol launch via os.startfile failed: {_launch_error_for_log(exc)}'
+        )
     else:
         log_buffer.log(
             'Launcher',

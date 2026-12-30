@@ -2,31 +2,26 @@
 
 from __future__ import annotations
 
-from tests.proxy_fakes import replacements_from
-
 import asyncio
 import json
 import socket
 import ssl
-from contextlib import AsyncExitStack
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Self, cast
+from typing import TYPE_CHECKING, cast
 
-from fleasion.proxy.flow import ProxyFlow
 from fleasion.proxy.addons.texture_stripper import TextureStripper
+from fleasion.proxy.flow import ProxyFlow
 from fleasion.proxy.server import FleasionProxy
 from fleasion.proxy.transport.upstream import UpstreamConnectResult
 from fleasion.utils.security.certs import generate_ca, generate_host_cert, generate_multi_host_cert
+from tests.proxy_fakes import loopback_session, replacements_from
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
     from pathlib import Path
-    from types import TracebackType
 
     from fleasion.config.types import ReplacementMaps
     from fleasion.proxy.addons.cache_scraper import CacheScraper
-
-    type _Upstream = Callable[[asyncio.StreamReader, asyncio.StreamWriter], Awaitable[None]]
+    from tests.proxy_fakes import StreamHandler
 
 _ASSET_HOST = 'assetdelivery.roblox.com'
 _CDN_HOST = 'fts.rbxcdn.com'
@@ -82,74 +77,21 @@ async def _read_request(reader: asyncio.StreamReader) -> bytes:
     return head + await reader.readexactly(length)
 
 
-class _SpliceLoopback:
-    """A proxy serving decrypted sessions, each wired to a per-host loopback upstream."""
+def _proxy(maps: ReplacementMaps) -> FleasionProxy:
+    return FleasionProxy(
+        texture_stripper=_stripper(maps),
+        cache_scraper=cast('CacheScraper', SimpleNamespace(enabled=False)),
+        host_certs={},
+        tls_splice=True,
+        intercept_hosts={_ASSET_HOST, _CDN_HOST, _PROFILE_HOST},
+    )
 
-    def __init__(self, stripper: TextureStripper) -> None:
-        self.stripper = stripper
-        self.proxy = FleasionProxy(
-            texture_stripper=stripper,
-            cache_scraper=cast('CacheScraper', SimpleNamespace(enabled=False)),
-            host_certs={},
-            tls_splice=True,
-            intercept_hosts={_ASSET_HOST, _CDN_HOST, _PROFILE_HOST},
-        )
-        self._stack = AsyncExitStack()
-        self._sessions: set[asyncio.Task[None]] = set()
 
-    async def __aenter__(self) -> Self:
-        return self
-
-    async def __aexit__(
-        self,
-        _exc_type: type[BaseException] | None,
-        _exc: BaseException | None,
-        _traceback: TracebackType | None,
-    ) -> None:
-        for task in self._sessions:
-            task.cancel()
-        await asyncio.gather(*self._sessions, return_exceptions=True)
-        await self._stack.aclose()
-        await self.proxy.stop()
-
-    async def _serve(self, handler: _Upstream) -> int:
-        server = await asyncio.start_server(handler, '127.0.0.1', 0)
-        self._stack.push_async_callback(server.wait_closed)
-        self._stack.callback(server.close)
-        return cast('list[socket.socket]', server.sockets)[0].getsockname()[1]
-
-    async def connect(
-        self, host: str, upstream: _Upstream
-    ) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
-        """Open a client connection whose session forwards *host* to *upstream*."""
-        upstream_port = await self._serve(upstream)
-
-        # The proxy side of the connection runs one decrypted session
-        async def downstream(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-            task = asyncio.current_task()
-            if task is not None:
-                self._sessions.add(task)
-            up_reader, up_writer = await asyncio.open_connection('127.0.0.1', upstream_port)
-            try:
-                await self.proxy.serve_decrypted_http_session(
-                    reader,
-                    writer,
-                    host,
-                    UpstreamConnectResult(
-                        reader=up_reader, writer=up_writer, endpoint='loopback', method='test'
-                    ),
-                )
-            finally:
-                writer.close()
-
-        proxy_port = await self._serve(downstream)
-        reader, writer = await asyncio.open_connection('127.0.0.1', proxy_port)
-        self._stack.callback(writer.close)
-        return reader, writer
-
-    async def exchange(self, host: str, upstream: _Upstream, request: bytes) -> bytes:
-        """Send one request and read the complete response."""
-        reader, writer = await self.connect(host, upstream)
+async def _exchange(
+    proxy: FleasionProxy, host: str, upstream: StreamHandler, request: bytes
+) -> bytes:
+    """Send one request through a session and read the complete response."""
+    async with loopback_session(proxy, host, upstream) as (reader, writer):
         writer.write(request)
         await writer.drain()
         return await asyncio.wait_for(reader.read(), timeout=4)
@@ -186,13 +128,10 @@ def test_module_interceptors_rewrite_profile_api_responses() -> None:
         writer.close()
 
     async def run() -> bytes:
-        async with _SpliceLoopback(_stripper(({}, set(), {}, {}))) as loopback:
-            loopback.proxy.module_interceptors = [rewriter]
-            return await loopback.exchange(
-                _PROFILE_HOST,
-                upstream,
-                _request('POST', _PROFILE_HOST, '/v1/user/profiles/get-profiles', b'{"ids":[1]}'),
-            )
+        proxy = _proxy(({}, set(), {}, {}))
+        proxy.module_interceptors = [rewriter]
+        request = _request('POST', _PROFILE_HOST, '/v1/user/profiles/get-profiles', b'{"ids":[1]}')
+        return await _exchange(proxy, _PROFILE_HOST, upstream, request)
 
     status, headers, body = _split(asyncio.run(run()))
 
@@ -230,8 +169,7 @@ def test_batch_with_unknown_encoding_reaches_roblox_unchanged() -> None:
 
     async def run() -> bytes:
         maps: ReplacementMaps = ({}, set(), {555: 'https://example.net/r.png'}, {})
-        async with _SpliceLoopback(_stripper(maps)) as loopback:
-            return await loopback.exchange(_ASSET_HOST, upstream, request)
+        return await _exchange(_proxy(maps), _ASSET_HOST, upstream, request)
 
     status, _, body = _split(asyncio.run(run()))
     assert status.startswith(b'HTTP/1.1 200')
@@ -265,9 +203,12 @@ def test_cdn_request_waits_for_a_batch_still_in_flight() -> None:
 
     async def run() -> bytes:
         maps: ReplacementMaps = ({}, set(), {555: destination}, {})
-        async with _SpliceLoopback(_stripper(maps)) as loopback:
-            batch = json.dumps([{'requestId': 'a', 'assetId': 555, 'assetType': 'Image'}])
-            batch_reader, batch_writer = await loopback.connect(_ASSET_HOST, batch_upstream)
+        proxy = _proxy(maps)
+        batch = json.dumps([{'requestId': 'a', 'assetId': 555, 'assetType': 'Image'}])
+        async with (
+            loopback_session(proxy, _ASSET_HOST, batch_upstream) as (batch_reader, batch_writer),
+            loopback_session(proxy, _CDN_HOST, cdn_upstream) as (cdn_reader, cdn_writer),
+        ):
             batch_writer.write(
                 _request(
                     'POST',
@@ -281,7 +222,6 @@ def test_cdn_request_waits_for_a_batch_still_in_flight() -> None:
             await asyncio.wait_for(batch_seen.wait(), timeout=4)
 
             # The CDN request arrives before the batch answer publishes its route
-            cdn_reader, cdn_writer = await loopback.connect(_CDN_HOST, cdn_upstream)
             cdn_writer.write(_request('GET', _CDN_HOST, '/original-hash'))
             await cdn_writer.drain()
             await asyncio.sleep(0.05)

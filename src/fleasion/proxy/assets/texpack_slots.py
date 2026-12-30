@@ -2,7 +2,7 @@
 
 A TexturePack is fetched as several batch entries for the same asset ID, one
 per map. Roblox names the map in a requested build type, or encodes it in the
-fidelity bytes of a base64 content representation. Byte 0 bits 5-6 hold the
+fidelity bytes of a content representation. Byte 0 bits 5-6 hold the
 slot and byte 1 bits 6-7 the quality, so ``0040`` is Color, ``2040`` Normal
 and ``4040`` ORM.
 
@@ -29,7 +29,7 @@ import base64
 from typing import TYPE_CHECKING, Final
 
 from fleasion.utils.formats import fast_json
-from fleasion.utils.formats.json_types import as_object_dict
+from fleasion.utils.formats.json_types import as_json_array, as_json_object, as_object_dict
 from fleasion.utils.roblox.asset_types import AssetType
 
 if TYPE_CHECKING:
@@ -183,16 +183,25 @@ def _requested_representation(decoded: JsonArray, requested: BuildType) -> JsonO
     return None
 
 
-def _select_representation(entry: Entry) -> JsonObject | None:
-    """Pick the representation Roblox will deliver from the entry's priority list."""
+def _priority_list(entry: Entry) -> JsonArray | None:
+    """The representations an entry accepts, which V3 batches nest and send without base64."""
+    nested = as_json_object(entry.get('representation'))
+    if nested is not None and 'priorityList' in nested:
+        return as_json_array(nested['priorityList'])
+
     encoded = entry.get('contentRepresentationPriorityList')
     if not encoded:
         return None
     try:
-        decoded = fast_json.loads(_b64decode_padded(encoded))
+        return as_json_array(fast_json.loads(_b64decode_padded(encoded)))
     except TypeError, ValueError:
         return None
-    if not isinstance(decoded, list) or not decoded:
+
+
+def _select_representation(entry: Entry) -> JsonObject | None:
+    """Pick the representation Roblox will deliver from the entry's priority list."""
+    decoded = _priority_list(entry)
+    if not decoded:
         return None
     requested = _normalized_build_type(entry.get('requestedBuildType'))
     if requested is not None:

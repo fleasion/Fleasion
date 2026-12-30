@@ -1,7 +1,7 @@
 # Linux clients: Mocktail and Sober
 
-Fleasion recognizes the system Sober Flatpak (org.vinegarhq.Sober) and native
-Linux Mocktail (space.bigrat.mocktail, executable mocktail). Both appear in
+Fleasion recognizes the Sober Flatpak (org.vinegarhq.Sober) and Mocktail, as a
+Flatpak (space.bigrat.mocktail) or natively (executable mocktail). Both appear in
 Settings with Rosemary and Auto. Auto prefers a running Rosemary or Mocktail,
 then the registered desktop URI handler. Explicit selection pins the chosen
 client, proxy configuration, and TLS key source.
@@ -21,9 +21,11 @@ successful removal.
 
 ## Mocktail
 
-Mocktail uses its native RPM executable and desktop entry
-space.bigrat.mocktail.desktop; joins use mocktail --launch-uri URI.
-Its persistent paths are different from Sober:
+Native Mocktail uses its executable and desktop entry
+space.bigrat.mocktail.desktop; joins use mocktail --launch-uri URI. The Flatpak
+gets its proxy from an app-scoped override like Sober, and keeps the folders
+below in ~/.var/app/space.bigrat.mocktail/. Native ones follow the user's XDG
+variables. Its persistent paths are different from Sober:
 - ~/.config/mocktail/config.yaml — settings
 - ~/.local/share/mocktail/ — managed versioned payloads and Android data
 - ~/.local/share/mocktail/android/data/ — Android storage

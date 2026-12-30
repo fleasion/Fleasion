@@ -36,8 +36,23 @@ use crate::source::{FileError, Source};
 /// Roblox serves, small enough to refuse a compression bomb
 pub const MAX_ASSET_SIZE: usize = 1 << 30;
 
-/// Scan exceptionally long CDN headers in bounded windows
+/// How much of a file is enough to hold the fields of a metadata header,
+/// which come after its URL and before its HTTP headers
+const HEADER_FIELDS_SIZE: u64 = 64 * 1024;
+
+/// Move a file with a metadata header to its payload, or to its start if it
+/// has none. Scans exceptionally long headers in bounded windows
 fn seek_payload(file: &mut std::fs::File) -> io::Result<()> {
+    let mut fields = Vec::new();
+    file.by_ref()
+        .take(HEADER_FIELDS_SIZE)
+        .read_to_end(&mut fields)?;
+    let declared = declared_payload(&fields, file.metadata()?.len());
+    file.seek(SeekFrom::Start(declared.unwrap_or(0)))?;
+    if declared.is_some() {
+        return Ok(());
+    }
+
     let mut window = vec![0; 64 * 1024];
     let mut offset = 0;
     let overlap = PAYLOAD_MAGICS
@@ -68,11 +83,22 @@ fn seek_payload(file: &mut std::fs::File) -> io::Result<()> {
 /// asset, holding its URL and HTTP headers
 pub(crate) const METADATA_MAGIC: &[u8] = b"RBXH";
 
-/// The starts of the payloads a metadata header can precede. All are long
-/// enough not to turn up by chance among the header's own bytes
-const PAYLOAD_MAGICS: [&[u8]; 7] = [
+/// The start of a gzip member that holds deflate data, as all do
+const GZIP_START: &[u8] = b"\x1f\x8b\x08";
+
+/// The starts of the payloads a metadata header can precede. All but gzip's
+/// are long enough not to turn up by chance among the header's own bytes or
+/// inside a payload, and [`payload_offset`] checks more of gzip's header
+const PAYLOAD_MAGICS: [&[u8]; 14] = [
     b"<?xml ",
-    b"\x1f\x8b\x08",
+    b"\x89PNG\r\n\x1a\n",
+    b"\xff\xd8\xff\xe0",
+    b"GIF87a",
+    b"GIF89a",
+    b"RIFF",
+    b"OggS\0",
+    b"fLaC",
+    GZIP_START,
     b"<roblox",
     b"version ",
     b"\xabKTX 11\xbb\r\n\x1a\n",
@@ -137,39 +163,91 @@ pub fn payload_reader<'a>(source: Source<'a>) -> Result<Box<dyn BufRead + 'a>, F
 
     // A Zstandard frame comes before a gzip wrapper, as in `unwrap`
     let mut reader: Box<dyn BufRead + 'a> = Box::new(BufReader::new(raw));
-    if starts_with(&mut *reader, &zstd::MAGIC) {
+    if starts_with(&mut *reader, &zstd::MAGIC).unwrap_or(false) {
         reader = match StreamingDecoder::new(reader) {
             Ok(decoder) => Box::new(BufReader::new(decoder)),
-            Err(_) => Box::new(io::empty()),
+            Err(error) => return Ok(Box::new(BufReader::new(Damaged::new(&error)))),
         };
     }
-    if starts_with(&mut *reader, &gzip::MAGIC) {
-        reader = Box::new(BufReader::new(MultiGzDecoder::new(reader)));
+
+    // Looking ahead uses up an error, and a decoder reads on past the damage
+    // when asked again
+    match starts_with(&mut *reader, &gzip::MAGIC) {
+        Ok(true) => reader = Box::new(BufReader::new(MultiGzDecoder::new(reader))),
+        Ok(false) => {}
+        Err(error) => reader = Box::new(BufReader::new(Damaged::new(&error))),
     }
     return Ok(reader);
 }
 
 /// Whether what a reader holds next starts with `magic`, without consuming it
-fn starts_with(reader: &mut dyn BufRead, magic: &[u8]) -> bool {
-    return reader
-        .fill_buf()
-        .is_ok_and(|buffer| buffer.starts_with(magic));
+fn starts_with(reader: &mut dyn BufRead, magic: &[u8]) -> io::Result<bool> {
+    return Ok(reader.fill_buf()?.starts_with(magic));
 }
 
-/// The data from the first known payload after a CDN metadata header, or
-/// the data itself if it has no header or no payload follows one. The
+/// A wrapper damaged before its first byte of payload, where every read fails
+struct Damaged {
+    detail: String,
+}
+
+impl Damaged {
+    fn new(error: &dyn fmt::Display) -> Self {
+        Self {
+            detail: error.to_string(),
+        }
+    }
+}
+
+impl Read for Damaged {
+    fn read(&mut self, _buffer: &mut [u8]) -> io::Result<usize> {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            self.detail.clone(),
+        ));
+    }
+}
+
+/// The data after a CDN metadata header, or the data itself if it has no
+/// header. A header whose fields don't tell where the payload starts ends at
+/// the first known payload, and the data is left whole if there is none. The
 /// payload stays compressed if it was
 pub fn strip_metadata(data: &[u8]) -> &[u8] {
     if !data.starts_with(METADATA_MAGIC) {
         return data;
     }
-    return payload_offset(data).map_or(data, |start| &data[start..]);
+    return declared_payload(data, data.len() as u64)
+        .and_then(|start| usize::try_from(start).ok())
+        .or_else(|| payload_offset(data))
+        .map_or(data, |start| &data[start..]);
 }
 
+/// Where a metadata header says its payload starts, from the start of a file
+/// of `total` bytes, or `None` if its fields don't fit the file
+///
+/// The header is the magic, a version, the URL's length, the URL, one byte,
+/// six fields and the HTTP headers. The second field is the length of the
+/// HTTP headers and the fourth the payload's. All are little-endian `u32`s
+fn declared_payload(data: &[u8], total: u64) -> Option<u64> {
+    let field = |offset: u64| {
+        let bytes = data.get(usize::try_from(offset).ok()?..)?.first_chunk()?;
+        return Some(u64::from(u32::from_le_bytes(*bytes)));
+    };
+    let fields = 12 + field(8)? + 1;
+    let start = fields + 24 + field(fields + 4)?;
+    let end = start + field(fields + 12)?;
+
+    // A file cut short still has its payload in the same place
+    return (start < total && end >= total).then_some(start);
+}
+
+/// Where the first known payload starts
 fn payload_offset(data: &[u8]) -> Option<usize> {
     PAYLOAD_MAGICS
         .iter()
-        .filter_map(|magic| memchr::memmem::find(data, magic))
+        .filter_map(|magic| {
+            memchr::memmem::find_iter(data, magic)
+                .find(|&start| *magic != GZIP_START || gzip::is_header(&data[start..]))
+        })
         .min()
 }
 

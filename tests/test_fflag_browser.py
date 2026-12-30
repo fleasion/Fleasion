@@ -24,20 +24,21 @@ from PySide6.QtWidgets import (
     QTableWidgetItem,
 )
 
-from tests.config_fakes import config_with
 from fleasion import localization
 from fleasion.gui import modifications_tab
-from fleasion.utils.roblox.fflag_resolution import CLIENT_FFLAG_PREFIXES
 from fleasion.gui.compact_combo import CompactCellComboBox
 from fleasion.gui.modifications_tab import (
     CustomFFlagEditor,
     FastFlagValueDelegate,
     FFlagBrowserDialog,
 )
+from fleasion.utils.roblox.fflag_resolution import CLIENT_FFLAG_PREFIXES
+from tests.config_fakes import config_with
 
 if TYPE_CHECKING:
     from fleasion.proxy.master import ProxyMaster
 
+pytestmark = pytest.mark.usefixtures('qapp')
 
 type BrowserFlags = dict[str, str | None]
 
@@ -48,11 +49,6 @@ def _isolate_browser_client_detection(  # pyright: ignore[reportUnusedFunction]
 ) -> None:
     """Public-browser tests must not scan the developer's installed Roblox binaries."""
     monkeypatch.setattr(modifications_tab, 'detect_client_binary', lambda: None)
-
-
-def _qapp() -> QApplication:
-    app = QApplication.instance()
-    return cast('QApplication', app) if app is not None else QApplication([])
 
 
 def _noop_refresh(_self: FFlagBrowserDialog, force: bool = False) -> None:
@@ -203,7 +199,6 @@ def _add_flag_source() -> str:
 def test_fflag_browser_reports_retrieved_and_filtered_totals(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    app = _qapp()
     monkeypatch.setattr(FFlagBrowserDialog, '_refresh', _noop_refresh)
     dialog = FFlagBrowserDialog()
     _apply_flags(
@@ -228,13 +223,12 @@ def test_fflag_browser_reports_retrieved_and_filtered_totals(
 
     _dialog_search(dialog).setText('beta')
     assert _dialog_count(dialog).text() == 'Showing 1 FastFlags • 6 retrieved from Roblox'
-    assert app is not None
 
 
 def test_fflag_browser_extracts_current_values_and_selection(
+    qapp: QApplication,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    app = _qapp()
     monkeypatch.setattr(FFlagBrowserDialog, '_refresh', _noop_refresh)
     assert _extract_flags(
         {'applicationSettings': {'FFlagExample': True, 'DFIntLimit': 120, 'skip': []}}
@@ -245,7 +239,7 @@ def test_fflag_browser_extracts_current_values_and_selection(
     dialog = FFlagBrowserDialog()
     _apply_flags(dialog, {'FFlagExample': 'True'})
     _dialog_table(dialog).selectRow(0)
-    app.processEvents()
+    qapp.processEvents()
     _add_selected(dialog)
 
     assert dialog.selected_flags == {'FFlagExample': 'True'}
@@ -275,23 +269,23 @@ def test_fflag_browser_extracts_tracker_only_fastvariables() -> None:
 
 
 def test_fflag_browser_adds_tracker_only_fastvariables_blank(
+    qapp: QApplication,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    app = _qapp()
     monkeypatch.setattr(FFlagBrowserDialog, '_refresh', _noop_refresh)
     dialog = FFlagBrowserDialog()
     _apply_flags(dialog, {'DFIntTaskSchedulerTargetFps': None})
     _dialog_table(dialog).selectRow(0)
-    app.processEvents()
+    qapp.processEvents()
     _add_selected(dialog)
 
     assert dialog.selected_flags == {'DFIntTaskSchedulerTargetFps': ''}
 
 
 def test_fflag_browser_translates_unpublished_display_without_changing_none_sentinel(
+    qapp: QApplication,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    app = _qapp()
     monkeypatch.setattr(FFlagBrowserDialog, '_refresh', _noop_refresh)
     pseudo = dict(localization.ENGLISH)
     pseudo['modifications.fastflags.no_value'] = '⟦no-value⟧'
@@ -310,7 +304,7 @@ def test_fflag_browser_translates_unpublished_display_without_changing_none_sent
 
         _dialog_search(dialog).setText('⟦no-value⟧')
         assert not _dialog_table(dialog).isRowHidden(0)
-        assert app is not None
+        assert qapp is not None
     finally:
         localization.set_language('en')
 
@@ -318,7 +312,6 @@ def test_fflag_browser_translates_unpublished_display_without_changing_none_sent
 def test_fflag_browser_merges_live_values_with_the_tracker_lists(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    app = _qapp()
     monkeypatch.setattr(FFlagBrowserDialog, '_refresh', _noop_refresh)
     monkeypatch.setattr(FFlagBrowserDialog, '_CACHE_PATH', tmp_path / 'fflag_browser.json')
     dialog = FFlagBrowserDialog()
@@ -353,7 +346,6 @@ def test_fflag_browser_merges_live_values_with_the_tracker_lists(
         }
     ]
     assert _read_cache() == fetched[0]
-    assert app is not None
 
 
 def test_fflag_browser_still_loads_when_public_settings_are_unavailable(
@@ -430,8 +422,6 @@ def test_fflag_browser_cache_expires_after_24_hours(
 def test_custom_fflag_catalog_prefetch_requires_enabled_and_stale(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    app = _qapp()
-    assert app is not None
     # Avoid any network calls and drive the worker synchronously
     catalog = frozenset({'DFFlagDebugDrawBroadPhaseAABBs'})
     names: list[frozenset[str] | None] = [None]
@@ -494,9 +484,9 @@ def test_custom_fflag_catalog_prefetch_requires_enabled_and_stale(
 
 
 def test_failed_catalog_prefetch_is_not_repeated_on_every_tab_visit(
+    qapp: QApplication,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    app = _qapp()
     attempts: list[bool] = []
 
     def never_current(_cls: type[FFlagBrowserDialog]) -> bool:
@@ -537,14 +527,12 @@ def test_failed_catalog_prefetch_is_not_repeated_on_every_tab_visit(
         assert attempts == [True, True]
     finally:
         editor.close()
-        app.processEvents()
+        qapp.processEvents()
 
 
 def test_catalog_load_refreshes_custom_warning_without_reloading_flag_rows(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    app = _qapp()
-    assert app is not None
     known: list[frozenset[str] | None] = [None]
     monkeypatch.setattr(modifications_tab, 'known_typed_names', lambda: known[0])
     config = config_with(
@@ -569,7 +557,6 @@ def test_catalog_load_refreshes_custom_warning_without_reloading_flag_rows(
 
 
 def test_fflag_browser_refresh_bypasses_a_fresh_cache(monkeypatch: pytest.MonkeyPatch) -> None:
-    app = _qapp()
     cached_flags: BrowserFlags = {'DFIntTaskSchedulerTargetFps': None}
     monkeypatch.setattr(
         FFlagBrowserDialog,
@@ -599,15 +586,16 @@ def test_fflag_browser_refresh_bypasses_a_fresh_cache(monkeypatch: pytest.Monkey
     _refresh(dialog, force=True)
 
     assert fetched == [True]
-    assert app is not None
 
 
 @pytest.mark.parametrize('virtual', [False, True])
 @pytest.mark.parametrize('catalog', [None, frozenset[str]()])
 def test_unavailable_catalog_does_not_show_speculative_type_warning(
-    monkeypatch: pytest.MonkeyPatch, virtual: bool, catalog: frozenset[str] | None
+    qapp: QApplication,
+    monkeypatch: pytest.MonkeyPatch,
+    virtual: bool,
+    catalog: frozenset[str] | None,
 ) -> None:
-    app = _qapp()
     if virtual:
         monkeypatch.setattr(CustomFFlagEditor, '_VIRTUAL_THRESHOLD', 1)
     monkeypatch.setattr(modifications_tab, 'known_typed_names', lambda: catalog)
@@ -620,7 +608,7 @@ def test_unavailable_catalog_does_not_show_speculative_type_warning(
     )))
     editor.resize(1000, 500)
     editor.show()
-    app.processEvents()
+    qapp.processEvents()
     table = editor._virtual_table if virtual else _editor_table(editor)  # pyright: ignore[reportPrivateUsage]
     delegate = table.itemDelegateForColumn(0)
     assert isinstance(delegate, modifications_tab.CustomFFlagNameDelegate)
@@ -655,24 +643,18 @@ def test_unavailable_catalog_does_not_show_speculative_type_warning(
 
 
 def test_fflag_browser_cache_logs_saved_reused_and_write_failures(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, logged: list[str]
 ) -> None:
-    events: list[str] = []
-
-    def log(_category: str, message: str) -> None:
-        events.append(message)
-
-    monkeypatch.setattr(modifications_tab.log_buffer, 'log', log)
     path = tmp_path / 'fflag_browser.json'
     monkeypatch.setattr(FFlagBrowserDialog, '_CACHE_PATH', path)
     assert FFlagBrowserDialog._write_cache({'DFIntExample': '42'})  # pyright: ignore[reportPrivateUsage]
     assert path.is_file()
-    assert any('Saved 1 FastFlags' in message for message in events)
+    assert any('Saved 1 FastFlags' in line for line in logged)
     assert FFlagBrowserDialog.cache_is_current()
 
     dialog = FFlagBrowserDialog()
     try:
-        assert any('Loaded 1 FastFlags from catalog cache' in message for message in events)
+        assert any('Loaded 1 FastFlags from catalog cache' in line for line in logged)
     finally:
         dialog.close()
 
@@ -680,13 +662,13 @@ def test_fflag_browser_cache_logs_saved_reused_and_write_failures(
     blocker.write_text('blocker', encoding='utf-8')
     monkeypatch.setattr(FFlagBrowserDialog, '_CACHE_PATH', blocker / 'fflag_browser.json')
     assert not FFlagBrowserDialog._write_cache({'DFIntExample': '42'})  # pyright: ignore[reportPrivateUsage]
-    assert any('Could not save catalog cache' in message for message in events)
+    assert any('Could not save catalog cache' in line for line in logged)
 
 
 def test_unprefixed_custom_flag_warning_is_in_editor_not_browser(
+    qapp: QApplication,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    app = _qapp()
     monkeypatch.setattr(
         modifications_tab, 'known_typed_names',
         lambda: frozenset({'DFIntNetwork', 'FLogNetwork', 'FIntSingle'}),
@@ -716,7 +698,7 @@ def test_unprefixed_custom_flag_warning_is_in_editor_not_browser(
         refresh_custom_fflag_interception=_refresh_proxy_noop
     )))
     editor.show()
-    app.processEvents()
+    qapp.processEvents()
     table = _editor_table(editor)
     delegate = table.itemDelegateForColumn(0)
     assert isinstance(delegate, modifications_tab.CustomFFlagNameDelegate)
@@ -763,7 +745,6 @@ def test_unprefixed_custom_flag_warning_is_in_editor_not_browser(
 def test_virtual_custom_flag_warning_uses_same_name_delegate(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _qapp()
     monkeypatch.setattr(CustomFFlagEditor, '_VIRTUAL_THRESHOLD', 1)
     monkeypatch.setattr(
         modifications_tab, 'known_typed_names',
@@ -789,7 +770,6 @@ def test_virtual_custom_flag_warning_uses_same_name_delegate(
 
 
 def test_custom_fflag_editor_has_no_obsolete_sober_delay_warning() -> None:
-    app = _qapp()
     config = config_with(custom_fflags={}, custom_fflags_enabled=False)
     proxy = cast(
         'ProxyMaster',
@@ -800,11 +780,9 @@ def test_custom_fflag_editor_has_no_obsolete_sober_delay_warning() -> None:
 
     assert any('color: #ef8f8f' in label.styleSheet() for label in labels)
     assert not any(label.property('textTone') == 'warning' for label in labels)
-    assert app is not None
 
 
 def test_custom_fflag_editor_uses_an_edit_on_demand_boolean_selector() -> None:
-    app = _qapp()
     config = config_with(
             custom_fflags={'FFlagExample': 'True', 'DFIntExample': '60'},
             custom_fflags_enabled=False,
@@ -819,12 +797,12 @@ def test_custom_fflag_editor_uses_an_edit_on_demand_boolean_selector() -> None:
     assert _editor_table(editor).rowCount() == 2
     assert _editor_table(editor).cellWidget(0, 1) is None
     assert isinstance(_editor_table(editor).itemDelegateForColumn(1), FastFlagValueDelegate)
-    assert app is not None
 
 
 
-def test_boolean_value_cell_click_opens_selector_even_after_row_selection() -> None:
-    app = _qapp()
+def test_boolean_value_cell_click_opens_selector_even_after_row_selection(
+    qapp: QApplication
+) -> None:
     config = config_with(custom_fflags={'DFFlagExample': 'False'}, custom_fflags_enabled=False)
     proxy = cast(
         'ProxyMaster',
@@ -832,19 +810,18 @@ def test_boolean_value_cell_click_opens_selector_even_after_row_selection() -> N
     )
     editor = CustomFFlagEditor(config, proxy)
     editor.show()
-    app.processEvents()
+    qapp.processEvents()
     table = _editor_table(editor)
     table.selectRow(0)
     index = table.model().index(0, 1)
 
     table.clicked.emit(index)
-    app.processEvents()
+    qapp.processEvents()
 
     assert any(combo.isVisible() for combo in table.findChildren(CompactCellComboBox))
 
 
 def test_grouped_boolean_flag_uses_canonical_name_for_delegate() -> None:
-    app = _qapp()
     config = config_with(
             custom_fflags={'DFFlagExample': 'False'},
             custom_fflags_enabled=False,
@@ -862,11 +839,9 @@ def test_grouped_boolean_flag_uses_canonical_name_for_delegate() -> None:
     combo = delegate.createEditor(table.viewport(), QStyleOptionViewItem(), index)
 
     assert isinstance(combo, CompactCellComboBox)
-    assert app is not None
 
 
 def test_flag_value_mutation_does_not_refresh_interception_routes() -> None:
-    app = _qapp()
     config = config_with(custom_fflags={'DFFlagExample': 'False'}, custom_fflags_enabled=False)
     refresh_calls: list[None] = []
 
@@ -879,10 +854,8 @@ def test_flag_value_mutation_does_not_refresh_interception_routes() -> None:
     editor._set_flags({'DFFlagExample': 'True', 'DFIntExample': '60'})  # pyright: ignore[reportPrivateUsage]
 
     assert refresh_calls == []
-    assert app is not None
 
 def test_boolean_fflag_picker_commits_and_closes_after_selection() -> None:
-    app = _qapp()
     table = QTableWidget(1, 2)
     table.setItem(0, 0, QTableWidgetItem('FFlagExample'))
     table.setItem(0, 1, QTableWidgetItem('True'))
@@ -907,13 +880,11 @@ def test_boolean_fflag_picker_commits_and_closes_after_selection() -> None:
 
     assert committed == [combo]
     assert closed[0][0] is combo
-    assert app is not None
 
 
 def test_boolean_fflag_editor_reads_canonical_user_role_not_translated_display(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    app = _qapp()
     table = QTableWidget(1, 2)
     table.setItem(0, 0, QTableWidgetItem('FFlagExample'))
     value_item = QTableWidgetItem('Vrai')
@@ -929,7 +900,6 @@ def test_boolean_fflag_editor_reads_canonical_user_role_not_translated_display(
     delegate.setEditorData(combo, index)
 
     assert combo.currentData() == 'True'
-    assert app is not None
 
 
 def test_add_custom_boolean_fflag_uses_combo_item_data_not_translated_text() -> None:
@@ -938,8 +908,7 @@ def test_add_custom_boolean_fflag_uses_combo_item_data_not_translated_text() -> 
     assert 'value_combo.currentText()' not in source
 
 
-def test_custom_fflag_editor_renders_and_toggles_folder_rows() -> None:
-    app = _qapp()
+def test_custom_fflag_editor_renders_and_toggles_folder_rows(qapp: QApplication) -> None:
     config = config_with(
             custom_fflags={'FFlagOne': 'True', 'FFlagTwo': 'False'},
             custom_fflags_enabled=True,
@@ -975,16 +944,14 @@ def test_custom_fflag_editor_renders_and_toggles_folder_rows() -> None:
     assert second_flag.text().strip() == 'FFlagTwo'
 
     folder_status.setCheckState(Qt.CheckState.Unchecked)
-    app.processEvents()
+    qapp.processEvents()
 
     assert config.settings.custom_fflag_disabled_folders == ['Visual']
     assert config.settings.custom_fflag_disabled == []
-    assert app is not None
 
 
 
 def test_custom_fflag_toolbar_uses_compact_json_menu_and_custom_actions_button() -> None:
-    app = _qapp()
     config = config_with(
             custom_fflags={},
             custom_fflags_enabled=False,
@@ -1007,11 +974,9 @@ def test_custom_fflag_toolbar_uses_compact_json_menu_and_custom_actions_button()
     assert 'Custom Actions' in button_texts
     assert 'Import JSON…' not in button_texts
     assert 'Export JSON…' not in button_texts
-    assert app is not None
 
 
-def test_custom_actions_keybind_column_double_click_assigns_hotkey() -> None:
-    app = _qapp()
+def test_custom_actions_keybind_column_double_click_assigns_hotkey(qapp: QApplication) -> None:
     captured: list[str] = []
     binding: dict[str, int | bool | str] = {
         'scan_code': 0x10,
@@ -1030,7 +995,7 @@ def test_custom_actions_keybind_column_double_click_assigns_hotkey() -> None:
     )
 
     dialog._table.cellDoubleClicked.emit(0, 2)  # pyright: ignore[reportPrivateUsage]
-    app.processEvents()
+    qapp.processEvents()
 
     assert captured == ['90 FPS']
     assert dialog.action_definitions['90 FPS'].get('keybind') == binding
@@ -1040,9 +1005,9 @@ def test_custom_actions_keybind_column_double_click_assigns_hotkey() -> None:
 
 
 def test_custom_actions_non_keybind_double_click_edits_action(
+    qapp: QApplication,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    app = _qapp()
     dialog = modifications_tab.FastFlagActionsDialog(
         {'90 FPS': {'flags': {'DFIntTaskSchedulerTargetFps': '90'}}},
         {},
@@ -1056,7 +1021,7 @@ def test_custom_actions_non_keybind_double_click_edits_action(
     monkeypatch.setattr(dialog, '_edit_action', edit_action)
 
     dialog._table.cellDoubleClicked.emit(0, 1)  # pyright: ignore[reportPrivateUsage]
-    app.processEvents()
+    qapp.processEvents()
 
     assert edited == [None]
 
@@ -1072,7 +1037,6 @@ def test_custom_actions_without_hotkey_are_parsed_without_crashing() -> None:
 def test_create_folder_rejects_existing_name_without_changing_membership(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    app = _qapp()
     config = config_with(
             custom_fflags={'FFlagOne': '1', 'FFlagTwo': '2'},
             custom_fflags_enabled=False,
@@ -1105,11 +1069,11 @@ def test_create_folder_rejects_existing_name_without_changing_membership(
 
     assert config.settings.custom_fflag_folders == {'Visual': ['FFlagOne']}
     assert warnings
-    assert app is not None
 
 
-def test_fastflag_rename_preserves_same_family_values_and_converts_to_boolean() -> None:
-    app = _qapp()
+def test_fastflag_rename_preserves_same_family_values_and_converts_to_boolean(
+    qapp: QApplication
+) -> None:
     config = config_with(
             custom_fflags={
                 'DFIntSpeed': '360',
@@ -1139,7 +1103,7 @@ def test_fastflag_rename_preserves_same_family_values_and_converts_to_boolean() 
             name_item = table.item(row, 0)
             assert name_item is not None
             name_item.setText(new_name)
-            app.processEvents()
+            qapp.processEvents()
             assert config.settings.custom_fflags[new_name] == expected
             assert editor._value_from_row(row) == expected  # pyright: ignore[reportPrivateUsage]
             assert old_name not in config.settings.custom_fflags
@@ -1147,14 +1111,13 @@ def test_fastflag_rename_preserves_same_family_values_and_converts_to_boolean() 
         name_item = table.item(row, 0)
         assert name_item is not None
         name_item.setText('FFlagSpeed')
-        app.processEvents()
+        qapp.processEvents()
         assert config.settings.custom_fflags['FFlagSpeed'] == 'False'
     finally:
         editor.close()
 
 
-def test_fastflag_text_edits_update_stored_value_before_editor_closes() -> None:
-    app = _qapp()
+def test_fastflag_text_edits_update_stored_value_before_editor_closes(qapp: QApplication) -> None:
     config = config_with(
             custom_fflags={'DFIntTaskSchedulerTargetFps': ''},
             custom_fflags_enabled=False,
@@ -1165,17 +1128,17 @@ def test_fastflag_text_edits_update_stored_value_before_editor_closes() -> None:
     )
     try:
         editor.show()
-        app.processEvents()
+        qapp.processEvents()
         table = _editor_table(editor)
         index = table.model().index(0, 1)
         table.edit(index)
-        app.processEvents()
+        qapp.processEvents()
         text_editors = table.viewport().findChildren(QLineEdit)
         assert len(text_editors) == 1
         text_editor = text_editors[0]
         text_editor.setFocus()
         QTest.keyClicks(text_editor, '50')
-        app.processEvents()
+        qapp.processEvents()
         assert text_editor.text() == '50'
         value_item = table.item(0, 1)
         assert value_item is not None
@@ -1183,7 +1146,7 @@ def test_fastflag_text_edits_update_stored_value_before_editor_closes() -> None:
         assert value_item.data(Qt.ItemDataRole.UserRole) == '50'
         assert config.settings.custom_fflags['DFIntTaskSchedulerTargetFps'] == '50'
         editor._load_flags()  # pyright: ignore[reportPrivateUsage]
-        app.processEvents()
+        qapp.processEvents()
         value_item = table.item(0, 1)
         assert value_item is not None
         assert value_item.text() == '50'
@@ -1193,11 +1156,10 @@ def test_fastflag_text_edits_update_stored_value_before_editor_closes() -> None:
 
 
 def test_fastflag_text_edit_survives_configuration_restart(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     from fleasion.config import app_config as config_manager_module
 
-    app = _qapp()
     config_dir = tmp_path / 'Fleasion'
     config_file = config_dir / 'settings.json'
     monkeypatch.setattr(config_manager_module, 'CONFIG_FILE', config_file)
@@ -1210,14 +1172,14 @@ def test_fastflag_text_edit_survives_configuration_restart(
     )
     try:
         editor.show()
-        app.processEvents()
+        qapp.processEvents()
         table = _editor_table(editor)
         table.edit(table.model().index(0, 1))
-        app.processEvents()
+        qapp.processEvents()
         text_editor = table.viewport().findChildren(QLineEdit)[0]
         text_editor.setFocus()
         QTest.keyClicks(text_editor, '50')
-        app.processEvents()
+        qapp.processEvents()
         assert config.settings.custom_fflags['DFIntTaskSchedulerTargetFps'] == '50'
         # Simulate normal shutdown before constructing a fresh AppConfig
         config.file.flush()
@@ -1232,9 +1194,8 @@ def test_fastflag_text_edit_survives_configuration_restart(
 
 @pytest.mark.parametrize('virtual', [False, True])
 def test_inline_fastflag_name_editor_is_opaque_aligned_and_preserves_value(
-    monkeypatch: pytest.MonkeyPatch, virtual: bool
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch, virtual: bool
 ) -> None:
-    app = _qapp()
     if virtual:
         monkeypatch.setattr(CustomFFlagEditor, '_VIRTUAL_THRESHOLD', 1)
     config = config_with(
@@ -1248,13 +1209,13 @@ def test_inline_fastflag_name_editor_is_opaque_aligned_and_preserves_value(
     try:
         editor.resize(1100, 540)
         editor.show()
-        app.processEvents()
+        qapp.processEvents()
         assert editor._virtual_active == virtual  # pyright: ignore[reportPrivateUsage]
         table = editor._virtual_table if virtual else _editor_table(editor)  # pyright: ignore[reportPrivateUsage]
         row = next(i for i in range(table.model().rowCount()) if editor._row_name(i) == 'DFIntSpeed')  # pyright: ignore[reportPrivateUsage]
         index = table.model().index(row, 0)
         assert table.edit(index) is None
-        app.processEvents()
+        qapp.processEvents()
         editors = table.viewport().findChildren(QLineEdit)
         assert len(editors) == 1
         text_editor = editors[0]
@@ -1270,15 +1231,14 @@ def test_inline_fastflag_name_editor_is_opaque_aligned_and_preserves_value(
         text_editor.selectAll()
         QTest.keyClicks(text_editor, 'DFIntRenamedSpeed')
         QTest.keyClick(text_editor, Qt.Key.Key_Return)
-        app.processEvents()
+        qapp.processEvents()
         assert config.settings.custom_fflags['DFIntRenamedSpeed'] == '360'
         assert 'DFIntSpeed' not in config.settings.custom_fflags
     finally:
         editor.close()
 
 
-def test_inline_fastflag_text_editor_is_opaque_and_vertically_aligned() -> None:
-    app = _qapp()
+def test_inline_fastflag_text_editor_is_opaque_and_vertically_aligned(qapp: QApplication) -> None:
     config = config_with(custom_fflags={'FStringMessage': 'original text'}, custom_fflags_enabled=False)
     editor = CustomFFlagEditor(
         config,
@@ -1287,11 +1247,11 @@ def test_inline_fastflag_text_editor_is_opaque_and_vertically_aligned() -> None:
     try:
         editor.resize(1100, 540)
         editor.show()
-        app.processEvents()
+        qapp.processEvents()
         table = _editor_table(editor)
         index = table.model().index(0, 1)
         assert table.edit(index) is None
-        app.processEvents()
+        qapp.processEvents()
         text_editors = table.viewport().findChildren(QLineEdit)
         assert len(text_editors) == 1
         text_editor = text_editors[0]
@@ -1307,9 +1267,9 @@ def test_inline_fastflag_text_editor_is_opaque_and_vertically_aligned() -> None:
 
 
 def test_inline_duplicate_fastflag_rename_is_reverted(
+    qapp: QApplication,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    app = _qapp()
     config = config_with(
             custom_fflags={'FFlagOne': '1', 'FFlagTwo': '2'},
             custom_fflags_enabled=False,
@@ -1335,7 +1295,7 @@ def test_inline_duplicate_fastflag_rename_is_reverted(
     assert first_name is not None
 
     first_name.setText('FFlagTwo')
-    app.processEvents()
+    qapp.processEvents()
 
     assert first_name.text() == 'FFlagOne'
     assert config.settings.custom_fflags == {'FFlagOne': '1', 'FFlagTwo': '2'}
@@ -1343,7 +1303,6 @@ def test_inline_duplicate_fastflag_rename_is_reverted(
 
 
 def test_hotkey_refresh_preserves_active_value_sort() -> None:
-    app = _qapp()
     config = config_with(
             custom_fflags={'FFlagOne': '2', 'FFlagTwo': '1'},
             custom_fflags_enabled=False,
@@ -1370,7 +1329,6 @@ def test_hotkey_refresh_preserves_active_value_sort() -> None:
         if item is not None:
             names.append(item.text().strip())
     assert names == ['FFlagOne', 'FFlagTwo']
-    assert app is not None
 
 
 def test_windows_hotkey_capture_marks_numpad_divide_and_enter_extended() -> None:

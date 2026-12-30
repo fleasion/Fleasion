@@ -1,5 +1,6 @@
 //! BC1 (DXT1) and BC3 (DXT5) block decoding, matching Pillow's `BcnDecode.c`,
-//! which Fleasion's Python version decoded these through
+//! which Fleasion's Python version decoded these through, except that BC1
+//! without alpha is always opaque
 
 use super::TextureError;
 
@@ -16,9 +17,34 @@ const fn rgb565(value: u16) -> [u8; 4] {
     ];
 }
 
+/// How a texture's blocks hold its pixels
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum BcLayout {
+    /// BC1 without alpha, whose fourth color can be black
+    Bc1Rgb,
+    /// BC1 with one bit of alpha, whose fourth color can be transparent
+    Bc1Rgba,
+    /// BC3, with a block of alpha before each color block
+    Bc3,
+}
+
+impl BcLayout {
+    const fn block_size(self) -> usize {
+        match self {
+            Self::Bc1Rgb | Self::Bc1Rgba => 8,
+            Self::Bc3 => 16,
+        }
+    }
+
+    /// The size of the blocks that cover `width` by `height` pixels
+    pub(super) fn data_size(self, width: usize, height: usize) -> usize {
+        return width.div_ceil(4) * height.div_ceil(4) * self.block_size();
+    }
+}
+
 /// Decode a BC1 color block into 16 pixels, row by row. BC3 always uses the
-/// four-color palette, as `separate_alpha` asks
-fn color_block(block: &[u8], separate_alpha: bool) -> [[u8; 4]; 16] {
+/// four-color palette
+fn color_block(block: &[u8], layout: BcLayout) -> [[u8; 4]; 16] {
     let c0 = u16::from_le_bytes([block[0], block[1]]);
     let c1 = u16::from_le_bytes([block[2], block[3]]);
     let first = rgb565(c0);
@@ -31,10 +57,11 @@ fn color_block(block: &[u8], separate_alpha: bool) -> [[u8; 4]; 16] {
         [channel(0), channel(1), channel(2), 0xff]
     };
 
-    let palette = if c0 > c1 || separate_alpha {
+    let palette = if c0 > c1 || layout == BcLayout::Bc3 {
         [first, second, mix(2, 1, 3), mix(1, 2, 3)]
     } else {
-        [first, second, mix(1, 1, 2), [0; 4]]
+        let alpha = if layout == BcLayout::Bc1Rgb { 0xff } else { 0 };
+        [first, second, mix(1, 1, 2), [0, 0, 0, alpha]]
     };
 
     let mut pixels = [[0; 4]; 16];
@@ -73,19 +100,17 @@ fn alpha_block(block: &[u8], pixels: &mut [[u8; 4]; 16]) {
     }
 }
 
-/// Decode `width` by `height` pixels of BC1 blocks, or BC3 blocks when
-/// `bc3`, into RGBA. Blocks past the image's edges are cropped, and extra
-/// data is ignored; too little data is an error, as Pillow treats it
+/// Decode `width` by `height` pixels of BC1 or BC3 blocks into RGBA. Blocks
+/// past the image's edges are cropped, and extra data is ignored; too little
+/// data is an error, as Pillow treats it
 pub(super) fn decode(
     data: &[u8],
     width: usize,
     height: usize,
-    bc3: bool,
+    layout: BcLayout,
 ) -> Result<Vec<u8>, TextureError> {
-    let block_size = if bc3 { 16 } else { 8 };
     let blocks_wide = width.div_ceil(4);
-    let blocks_high = height.div_ceil(4);
-    let needed = blocks_wide * blocks_high * block_size;
+    let needed = layout.data_size(width, height);
     if data.len() < needed {
         return Err(TextureError::Invalid(format!(
             "BC data is truncated: {} of {needed} bytes",
@@ -94,13 +119,13 @@ pub(super) fn decode(
     }
 
     let mut rgba = vec![0; width * height * 4];
-    for (index, block) in data[..needed].chunks_exact(block_size).enumerate() {
-        let pixels = if bc3 {
-            let mut pixels = color_block(&block[8..], true);
+    for (index, block) in data[..needed].chunks_exact(layout.block_size()).enumerate() {
+        let pixels = if layout == BcLayout::Bc3 {
+            let mut pixels = color_block(&block[8..], layout);
             alpha_block(&block[..8], &mut pixels);
             pixels
         } else {
-            color_block(block, false)
+            color_block(block, layout)
         };
 
         let left = (index % blocks_wide) * 4;

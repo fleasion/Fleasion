@@ -2,27 +2,15 @@ import os
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
-from typing import cast
-
 from PySide6.QtWidgets import QApplication, QPushButton
 
 from fleasion.gui.proxy_tab import ProxyTrafficTab
 
-_app: QApplication | None = None
 
-
-def _qapp() -> QApplication:
-    global _app
-    app = QApplication.instance()
-    _app = cast('QApplication', app) if app is not None else QApplication([])
-    return _app
-
-
-def test_proxy_action_buttons_share_native_height() -> None:
-    app = _qapp()
+def test_proxy_action_buttons_share_native_height(qapp: QApplication) -> None:
     tab = ProxyTrafficTab(None)
     tab.show()
-    app.processEvents()
+    qapp.processEvents()
 
     buttons: list[QPushButton] = []
     for index in range(tab.ui.horizontalLayout_3.count()):
@@ -45,4 +33,4 @@ def test_proxy_action_buttons_share_native_height() -> None:
 
     tab.close()
     tab.deleteLater()
-    app.processEvents()
+    qapp.processEvents()

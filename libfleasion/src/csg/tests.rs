@@ -14,8 +14,34 @@ fn all_versions_preserve_visual_geometry() -> Result<()> {
         assert_eq!(decoded.vertices[1].position, [1., 0., 0.]);
         assert_eq!(decoded.vertices[2].uv, [0., 0.]);
         assert_eq!(decoded.vertices[0].tangent, [1., 0., 0.]);
+
         let obj = decoded.intermediary()?;
         assert!(String::from_utf8_lossy(&obj).contains("vt 0.000000 1.000000"));
+    }
+    return Ok(());
+}
+
+#[test]
+fn imported_vertices_name_the_side_they_face() -> Result<()> {
+    let sides = [
+        ("0.9 0.1 0", 1),
+        ("0 1 0", 2),
+        ("0 0 1", 3),
+        ("-1 0 0", 4),
+        ("0 -0.8 0.2", 5),
+        ("0 0 -1", 6),
+    ];
+    for (normal, side) in sides {
+        let text = format!("v 0 0 0\nv 1 0 0\nv 0 1 0\nvn {normal}\nf 1//1 2//1 3//1");
+        for format in 2..=5 {
+            let decoded = CsgMesh::read(&obj_to_csgmdl(&text, format)?)?;
+            assert!(
+                decoded
+                    .vertices
+                    .iter()
+                    .all(|vertex| vertex.extra[0] == side)
+            );
+        }
     }
     return Ok(());
 }
@@ -127,5 +153,75 @@ fn invalid_obj_keeps_the_original_mesh() -> std::result::Result<(), Box<dyn std:
     let visual = super::visual_mesh(&document)?;
     assert_eq!(visual.mesh.indices, [0, 1, 2]);
     assert_eq!(visual.name, super::DEFAULT_NAME);
+    return Ok(());
+}
+
+#[test]
+fn faces5_keeps_auxiliary_faces_out_of_the_visible_range() -> Result<()> {
+    let mut mesh = CsgMesh::from_obj(TRIANGLE)?;
+    mesh.indices.extend([2, 1, 0]);
+    mesh.boundaries = vec![0, 3, 6];
+    let decoded = CsgMesh::read(&mesh.encode(5)?)?;
+    assert_eq!(decoded.indices, [0, 1, 2]);
+
+    // Boundaries that don't cover the indices are refused, as in v3 and v4
+    mesh.boundaries = vec![0, 3];
+    assert!(mesh.encode(5).is_err());
+    return Ok(());
+}
+
+#[test]
+fn colors_survive_repeated_conversion() -> Result<()> {
+    let vertices = (0..=255)
+        .map(|value| CsgVertex {
+            position: [f64::from(value), 0., 0.],
+            color: [value, 255 - value, 0, 255],
+            ..Default::default()
+        })
+        .collect();
+    let mesh = CsgMesh {
+        vertices,
+        indices: (0..255).collect(),
+        ..Default::default()
+    };
+    let imported = CsgMesh::from_obj(&mesh.intermediary()?)?;
+    for vertex in &imported.vertices {
+        let value = vertex.position[0] as u8;
+        assert_eq!(vertex.color, [value, 255 - value, 0, 255]);
+    }
+    return Ok(());
+}
+
+#[test]
+fn replaced_geometry_is_stored_as_the_original_was()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    let data = obj_to_csgmdl(TRIANGLE, 3)?;
+    let mut document = Document::new();
+    let shared = document.insert("UnionOperation", None)?;
+    let plain = document.insert("UnionOperation", None)?;
+    for (referent, value) in [
+        (shared, Variant::SharedString(data.clone().into())),
+        (plain, Variant::BinaryString(data.clone())),
+    ] {
+        document
+            .get_mut(referent)
+            .ok_or("missing union")?
+            .properties
+            .insert("MeshData", value);
+    }
+    let larger = format!("{TRIANGLE}\nf 3 2 1\n");
+    super::replace_mesh(&mut document, larger.as_str(), None)?;
+
+    let data = obj_to_csgmdl(larger.as_str(), 3)?;
+    let stored = |referent| {
+        document
+            .get(referent)
+            .and_then(|instance| instance.properties.get("MeshData"))
+    };
+    assert_eq!(
+        stored(shared),
+        Some(&Variant::SharedString(data.clone().into()))
+    );
+    assert_eq!(stored(plain), Some(&Variant::BinaryString(data)));
     return Ok(());
 }

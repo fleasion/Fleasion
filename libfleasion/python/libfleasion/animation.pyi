@@ -17,6 +17,7 @@ from ._types import Path as _Path, Source as _Source
 
 __all__ = [
     'CURVES_VERSION',
+    'RIG_VERSION',
     'AnimationError',
     'Keyframe',
     'Playback',
@@ -35,6 +36,9 @@ CURVES_VERSION: Final[bytes]
 It changes whenever the curves written for the same animation would, so
 caches of converted files can be keyed on it.
 """
+
+RIG_VERSION: Final[bytes]
+"""Names what `convert_rig` writes, for caches of converted files as `CURVES_VERSION` is."""
 
 class AnimationError(ValueError):
     """An animation could not be read or converted."""
@@ -95,7 +99,7 @@ class Playback:
     Motor6D joints hang each part from another, down from the root part.
     The R6 and R15 rigs are built in, with a mesh for each body part.
     Poses between keyframes interpolate positions in a line and rotations
-    along the shorter arc.
+    along the shorter arc, at the pace of the earlier pose's easing.
     """
 
     @staticmethod
@@ -132,7 +136,8 @@ class Playback:
         Parameters
         ----------
         time
-            Seconds from the start, clamped to the animation.
+            Seconds from the start, clamped to the animation. Not a number
+            counts as the start.
 
         Returns
         -------
@@ -146,9 +151,10 @@ class Playback:
 def keyframes(source: _Source) -> list[Keyframe]:
     """Read the keyframes of every KeyframeSequence and CurveAnimation in a document, for playback.
 
-    Curves are sampled at their keys with each axis interpolated on its own.
-    A part missing from a keyframe takes its pose from the keyframes around
-    it, so every keyframe poses every part.
+    Curves are sampled at their keys with each axis interpolated on its own,
+    and between keys where a line would not follow them. A part missing from
+    a keyframe takes its pose from the keyframes around it, so every keyframe
+    poses every part.
 
     Returns
     -------
@@ -158,7 +164,8 @@ def keyframes(source: _Source) -> list[Keyframe]:
     Raises
     ------
     AnimationError
-        If the data is not a Roblox document.
+        If the data is not a Roblox document, or is nested too deeply or has too
+        many poses for any real animation.
     """
 
 def detect_rig(source: _Source, *, strict: bool = True) -> Rig:
@@ -184,8 +191,9 @@ def to_keyframes(source: _Source, *, out: None = None) -> bytes:
     """Convert every CurveAnimation in a document to a KeyframeSequence.
 
     Each keyframe falls on a tick some curve has a key at, and poses every
-    curved part there. Markers become KeyframeMarkers and facial curves
-    NumberPoses.
+    curved part there. Where poses alone would not follow a curve, such as a
+    spline or more than half a turn, keyframes are added between its keys.
+    Markers become KeyframeMarkers and facial curves NumberPoses.
 
     Parameters
     ----------
@@ -202,7 +210,8 @@ def to_keyframes(source: _Source, *, out: None = None) -> bytes:
     Raises
     ------
     AnimationError
-        If the document has no animation of either kind.
+        If the document has no animation of either kind, or is nested too deeply
+        or has too many poses for any real animation.
     """
 
 @overload
@@ -212,10 +221,11 @@ def to_curves(source: _Source, *, rig: Rig | None = None, out: None = None) -> b
     """Convert every KeyframeSequence in a document to a CurveAnimation.
 
     Each part any keyframe poses gets a folder of position and XYZ Euler
-    rotation curves, keyed at every keyframe that poses it, in the tree the
-    keyframes' poses make together. A dynamic head's facial controls get a
-    curve each in its ``FaceControls`` folder, and keyframe markers become a
-    MarkerCurve per event name, so the events still fire.
+    rotation curves, keyed at every keyframe that poses it, with more keys
+    where its easing is curved, in the tree the keyframes' poses make
+    together. A dynamic head's facial controls get a curve each in its
+    ``FaceControls`` folder, and keyframe markers become a MarkerCurve per
+    event name, so the events still fire.
 
     Parameters
     ----------
@@ -236,7 +246,8 @@ def to_curves(source: _Source, *, rig: Rig | None = None, out: None = None) -> b
     Raises
     ------
     AnimationError
-        If the document has no animation of either kind.
+        If the document has no animation of either kind, or is nested too deeply
+        or has too many poses for any real animation.
     """
 
 @overload
@@ -247,7 +258,10 @@ def convert_rig(source: _Source, target: Rig, *, out: None = None) -> bytes:
 
     Each keyframe is posed on a reference rig of the other kind, and the
     target rig's joints are solved to put its parts in the same places.
-    CurveAnimations are converted to keyframes first.
+    CurveAnimations are converted to keyframes first. A part the animation
+    poses in only some keyframes moves on between them, one it never poses has
+    no weight, and facial controls stay on the head. Where parts that move with
+    different easing decide one pose, keyframes are added to follow them.
 
     Parameters
     ----------
@@ -267,8 +281,9 @@ def convert_rig(source: _Source, target: Rig, *, out: None = None) -> bytes:
     Raises
     ------
     AnimationError
-        If the document has no animation or no keyframes, or `target` is
-        `Rig.UNKNOWN`.
+        If the document has no animation or no keyframes, `target` is
+        `Rig.UNKNOWN`, or the document is nested too deeply or has too many
+        poses for any real animation.
     """
 
 @overload

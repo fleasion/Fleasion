@@ -50,14 +50,29 @@ class _Job(QThread):
         self.succeeded.emit(result)
 
 
-_unfinished: set[_Job] = set()
-"""Every job running for any widget."""
+_unfinished: set[QThread] = set()
+"""Every thread running for any widget, and those no widget waits for anymore."""
 
 
 @atexit.register
 def _wait_for_unfinished() -> None:
     for job in list(_unfinished):
         job.wait()
+
+
+def finish_in_background(thread: QThread) -> None:
+    """Let a thread end by itself, then delete it. Only quitting waits for it."""
+    _unfinished.add(thread)
+
+    def forget() -> None:
+        if thread in _unfinished:
+            _unfinished.discard(thread)
+            thread.deleteLater()
+
+    # One that ended before the connection never emits the signal again
+    thread.finished.connect(forget)
+    if thread.isFinished():
+        forget()
 
 
 class Jobs(QObject):

@@ -161,12 +161,14 @@ class AssetLoaderThread(QThread):
             if not data:
                 log_buffer.log('Scraper', f'[Load Asset] No data returned for asset {asset_id}')
                 return False
-            self.cache_manager.store_asset(
+            # The cache logs why it could not save an asset
+            if not self.cache_manager.store_asset(
                 asset_id,
                 meta.type if meta else 1,
                 data,
                 url=web.ASSET_DELIVERY.format(asset_id=asset_id),
-            )
+            ):
+                return False
         except (ImportError, OSError, RuntimeError, TypeError, ValueError) as exc:
             log_buffer.log('Scraper', f'[Load Asset] Failed to download asset {asset_id}: {exc}')
             return False

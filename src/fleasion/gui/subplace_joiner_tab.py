@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import math
 import sys
 import threading
 import time
 import traceback
 import uuid
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from http import HTTPStatus
@@ -37,7 +39,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 lazy import requests
+lazy from requests.cookies import RequestsCookieJar
 
+from fleasion.config.json_files import set_unreadable_file_aside, write_json
 from fleasion.gui.page_margins import PageMargins
 from fleasion.gui.subplace_library import LibraryActions, LibraryDialog
 from fleasion.localization import tr, tr_count
@@ -68,6 +72,7 @@ from fleasion.widgets.text import style_text
 lazy from fleasion.gui.delete_cache import ClearCacheButton
 lazy from fleasion.utils.net.verified_direct_https import VerifiedDirectHTTPSAdapter
 
+from .unreadable_files import UnreadableFileNotice
 lazy from . import macos_rosemary_launch, rando_stuff_tab
 lazy from .prejsons_dialog import (
     THUMB_HEIGHT,
@@ -96,7 +101,7 @@ type _CardItem = (
     | tuple[str, str | None, str | None, int | str | None]
     | tuple[str, str | None, str | None, int | str | None, int | str | None]
 )
-type _CardUpdate = tuple[str, str | None, str | None]
+type _CardUpdate = tuple[int | str, str | None, str | None]
 
 
 class _ServerInfo(TypedDict, total=False):
@@ -171,6 +176,9 @@ _MAX_SEARCH_RETRY_SECONDS = 8.0
 _MAX_RECENT_PLACES = 50
 # The library has no size limit, so opening it must not send every request at once
 _NAME_LOOKUPS = threading.Semaphore(8)
+
+_MAX_TIMESTAMP_TRIES = 8
+"""How often to ask Roblox for a place's dates while it is too busy to answer."""
 
 # Connecting normally takes milliseconds, so give up early and try again
 _SEARCH_TIMEOUT = (3.0, 10.0)
@@ -300,6 +308,21 @@ def _is_temporary_error(error: Exception) -> bool:
     )
 
 
+def _roblox_cookies(cookie: str) -> RequestsCookieJar | None:
+    """The login as cookies that only Roblox hosts receive, even after a redirect."""
+    if not cookie:
+        return None
+    jar = RequestsCookieJar()
+    jar.set('.ROBLOSECURITY', cookie, domain='.roblox.com', secure=True)
+    return jar
+
+
+def _known_ping(server: _ServerInfo, unknown: float) -> float:
+    """Return a server's ping, or `unknown` when Roblox doesn't say it."""
+    ping = server.get('ping')
+    return unknown if ping is None else ping
+
+
 def _with_recent_place(recent_ids: list[str], place_id: str) -> list[str]:
     """Return the recents with a place moved or added to the front."""
     others = (recent for recent in recent_ids if recent != place_id)
@@ -371,6 +394,7 @@ class _PlaceIdButton(QPushButton):
 
     def __init__(self, place_id: str) -> None:
         super().__init__(place_id)
+        self.place_id = place_id
         self._full_label = place_id
         # A parented timer cannot outlive the Qt button it updates
         self._relabel_timer = QTimer(self)
@@ -430,7 +454,7 @@ class SubplaceGameCard(Card):
         self.thumb_label.setMinimumWidth(THUMB_WIDTH)
         self.thumb_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.thumb_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.thumb_label.setScaledContents(True)
+        self.thumb_label.setScaledContents(False)
         self.thumb_label.setStyleSheet(
             'background: palette(alternate-base); border-radius: 4px; color: palette(placeholder-text); font-size: 8pt;'
         )
@@ -516,8 +540,9 @@ class SubplaceGameCard(Card):
 class JobIdDialog(QDialog):
     """Fetches and displays public server jobIds for a given placeId."""
 
-    _results_ready = Signal(list, object)  # servers, next_cursor (object so None is allowed)
-    _error_ready = Signal(str)
+    # The request's number, then its servers and next cursor (object so None is allowed)
+    _results_ready = Signal(int, list, object)
+    _error_ready = Signal(int, str)
     _status_update = Signal(str)
 
     _PAGE_LIMIT = 25
@@ -544,11 +569,13 @@ class JobIdDialog(QDialog):
         self._on_select = on_select
         self._on_cache_update = on_cache_update
         self._cursor: str | None = None
+        self._page_order = 'Asc'
         self._loading = False
+        self._request = 0
         self._all_servers: list[_ServerInfo] = list(cached_servers) if cached_servers else []
 
-        self._results_ready.connect(self._apply_results)
-        self._error_ready.connect(self._apply_error)
+        self._results_ready.connect(self._on_results)
+        self._error_ready.connect(self._on_error)
 
         self.setWindowTitle(tr('ui.gui.subplace_joiner_tab.jobids_place_value', value0=place_id))
         self.resize(520, 440)
@@ -614,8 +641,11 @@ class JobIdDialog(QDialog):
                 item.setData(Qt.ItemDataRole.UserRole, job_id)
                 self._list.addItem(item)
             return
-        # For player sorts: fetch new batch with the new sort order and add to existing
+        # For player sorts: fetch new batch with the new sort order and add to existing.
+        # A page still loading belongs to the old order, so it isn't waited for
+        self._page_order = 'Asc' if sort == 'playing_asc' else 'Desc'
         self._cursor = None
+        self._loading = False
         self._fetch_page()
 
     def _fetch_page(self) -> None:
@@ -623,9 +653,12 @@ class JobIdDialog(QDialog):
             return
         self._loading = True
         self._status_label.setText(tr('ui.gui.subplace_joiner_tab.fetching_servers'))
-        sort = self._current_sort()
-        cursor = self._cursor
-        threading.Thread(target=self._worker, args=(sort, cursor), daemon=True).start()
+        self._request += 1
+        threading.Thread(
+            target=self._worker,
+            args=(self._request, self._page_order, self._cursor),
+            daemon=True,
+        ).start()
 
     def _wait_for_rate_limit(self, wait_until: float) -> None:
         remaining = wait_until - time.time()
@@ -640,7 +673,7 @@ class JobIdDialog(QDialog):
                 break
         self._status_update.emit(tr('subplace.jobs.retrying'))
 
-    def _fetch_server_page(self, url: str) -> None:
+    def _fetch_server_page(self, request: int, url: str) -> None:
         rate_limit_wait = 60
         for attempt in range(2):
             self._wait_for_rate_limit(_server_rate_limit.current())
@@ -650,7 +683,7 @@ class JobIdDialog(QDialog):
                 if attempt == 0:
                     self._wait_for_rate_limit(wait_until)
                     continue
-                self._error_ready.emit(tr('subplace.jobs.too_many_requests'))
+                self._error_ready.emit(request, tr('subplace.jobs.too_many_requests'))
                 return
             response.raise_for_status()
             _server_rate_limit.clear()
@@ -661,21 +694,23 @@ class JobIdDialog(QDialog):
             data = cast('dict[str, object]', payload)
             servers = cast('list[_ServerInfo]', data.get('data', []))
             next_cursor = cast('str | None', data.get('nextPageCursor'))
-            self._results_ready.emit(servers, next_cursor)
+            self._results_ready.emit(request, servers, next_cursor)
             return
 
-    def _worker(self, sort: str, cursor: str | None) -> None:
-        sort_order = 'Asc' if sort == 'playing_asc' else 'Desc'
+    def _worker(self, request: int, sort_order: str, cursor: str | None) -> None:
         url = (
             f'https://games.roblox.com/v1/games/{self._place_id}/servers/Public'
             f'?limit={self._PAGE_LIMIT}&sortOrder={sort_order}&excludeFullGames=false'
         )
         if cursor:
             url += f'&cursor={cursor}'
-        _run_contained(
-            lambda: self._fetch_server_page(url),
-            lambda exc: self._error_ready.emit(str(exc)),
-        )
+
+        # Closing the dialog deletes it, and its signals can't be used after that
+        with suppress(RuntimeError):
+            _run_contained(
+                lambda: self._fetch_server_page(request, url),
+                lambda exc: self._error_ready.emit(request, str(exc)),
+            )
 
     def _sorted_servers(self, servers: list[_ServerInfo]) -> list[_ServerInfo]:
         sort = self._current_sort()
@@ -684,10 +719,20 @@ class JobIdDialog(QDialog):
         if sort == 'playing_desc':
             return sorted(servers, key=lambda s: s.get('playing', 0), reverse=True)
         if sort == 'ping_asc':
-            return sorted(servers, key=lambda s: cast('int', s.get('ping', 9999)))
+            return sorted(servers, key=lambda s: _known_ping(s, math.inf))
         if sort == 'ping_desc':
-            return sorted(servers, key=lambda s: cast('int', s.get('ping', 0)), reverse=True)
+            return sorted(servers, key=lambda s: _known_ping(s, -math.inf), reverse=True)
         return servers
+
+    def _on_results(
+        self, request: int, servers: list[_ServerInfo], next_cursor: str | None
+    ) -> None:
+        if request == self._request:
+            self._apply_results(servers, next_cursor)
+
+    def _on_error(self, request: int, err: str) -> None:
+        if request == self._request:
+            self._apply_error(err)
 
     def _apply_results(self, servers: list[_ServerInfo], next_cursor: str | None) -> None:
         self._cursor = next_cursor
@@ -798,7 +843,7 @@ class SubplaceJoinerTab(QWidget):
         self._invoker = _Invoker(self)
         self._cards: list[SubplaceGameCard] = []
         self._card_by_place_id: dict[int, SubplaceGameCard] = {}
-        # Every place of the listed game, main place first, even those without a card
+        # Every place of the listed game, main place first
         self._listed_places: list[str] = []
         self.thumb_cache: dict[str, bytes] = {}
         self._search_cancel_event = threading.Event()
@@ -806,6 +851,8 @@ class SubplaceJoinerTab(QWidget):
         self._jobid_cache: dict[int, list[_ServerInfo]] = {}  # place_id -> cached servers
         self._place_name_cache: dict[str, str] = {}  # place_id -> game name
         self._custom_names: dict[str, str] = {}  # place_id -> user-defined name
+        self._settings_unreadable = False
+        self._join_lock = threading.Lock()
 
         self.recent_ids: list[str] = []
         self.favorites: list[str] = []
@@ -827,6 +874,10 @@ class SubplaceJoinerTab(QWidget):
     def build_ui(self) -> Generator[None]:
         yield from self._build_ui()
         self._load_settings()
+        if self._settings_unreadable:
+            # The older file is only read when there is no newer one
+            path = _primary_settings_path()
+            self._settings_notice.explain(path if path.exists() else _legacy_settings_path())
         self._rebuild_recent_buttons()
         self._rebuild_favorite_buttons()
         self._update_favorite_btn()
@@ -845,7 +896,7 @@ class SubplaceJoinerTab(QWidget):
         session.trust_env = False
         session.proxies = {}
         try:
-            session.cookies.set('.ROBLOSECURITY', cookie)
+            session.cookies.set('.ROBLOSECURITY', cookie, domain='.roblox.com', secure=True)
         except TypeError, ValueError:
             session.headers['Cookie'] = f'.ROBLOSECURITY={cookie};'
         try:
@@ -896,6 +947,9 @@ class SubplaceJoinerTab(QWidget):
         PageMargins(content_layout, panel_page_margins)
         content_layout.setSpacing(GAP)
         root.addWidget(content, 1)
+
+        self._settings_notice = UnreadableFileNotice()
+        content_layout.addWidget(self._settings_notice)
 
         top_frame = QFrame(self)
         top_frame.setObjectName('SubplaceSearchPanel')
@@ -1076,9 +1130,10 @@ class SubplaceJoinerTab(QWidget):
         cls, paths: tuple[Path, Path]
     ) -> tuple[Path, list[str], list[str], dict[str, str]] | None:
         for path in paths:
-            if not path.exists():
+            try:
+                recent_ids, favorites, custom_names = cls._read_settings_file(path)
+            except FileNotFoundError:
                 continue
-            recent_ids, favorites, custom_names = cls._read_settings_file(path)
             return path, recent_ids, favorites, custom_names
         return None
 
@@ -1091,6 +1146,7 @@ class SubplaceJoinerTab(QWidget):
             self.recent_ids = []
             self.favorites = []
             self._custom_names = {}
+            self._settings_unreadable = True
             return
         if loaded is None:
             return
@@ -1098,7 +1154,33 @@ class SubplaceJoinerTab(QWidget):
         if loaded_from != primary_path:
             self._save_settings()
 
+    def _recover_settings_file(self) -> bool:
+        """Read the file again, and return whether it can be saved over now."""
+        primary_path = _primary_settings_path()
+        try:
+            loaded = self._find_settings((primary_path, _legacy_settings_path()))
+        except OSError as exc:
+            log_buffer.log('subplace', f'Did not save over unread settings: {type(exc).__name__}')
+            return False
+        except TypeError, ValueError:
+            return set_unreadable_file_aside(primary_path, 'subplace')
+        if loaded is None:
+            return True
+
+        # What was added in the meantime is newer than what the file holds
+        _, recent_ids, favorites, custom_names = loaded
+        self.recent_ids = [*dict.fromkeys([*self.recent_ids, *recent_ids])][:_MAX_RECENT_PLACES]
+        self.favorites = [*dict.fromkeys([*self.favorites, *favorites])]
+        self._custom_names = {**custom_names, **self._custom_names}
+        self._rebuild_recent_buttons()
+        self._rebuild_favorite_buttons()
+        self._update_favorite_btn()
+        return True
+
     def _save_settings(self) -> None:
+        if self._settings_unreadable and not self._recover_settings_file():
+            return
+        self._settings_unreadable = False
         self._write_settings(self.recent_ids, self.favorites, self._custom_names)
 
     @classmethod
@@ -1118,17 +1200,14 @@ class SubplaceJoinerTab(QWidget):
     ) -> None:
         try:
             CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-            path = _primary_settings_path()
-            with path.open('w', encoding='utf-8') as file:
-                json.dump(
-                    {
-                        'recent_ids': recent_ids,
-                        'favorites': favorites,
-                        'custom_names': custom_names,
-                    },
-                    file,
-                    indent=2,
-                )
+            write_json(
+                _primary_settings_path(),
+                {
+                    'recent_ids': [*recent_ids],
+                    'favorites': [*favorites],
+                    'custom_names': {**custom_names},
+                },
+            )
         except (OSError, TypeError, ValueError) as exc:
             log_buffer.log('subplace', f'Failed to save settings: {exc}')
 
@@ -1155,7 +1234,7 @@ class SubplaceJoinerTab(QWidget):
 
         def _worker() -> None:
             def _resolve() -> str | None:
-                cookie = _wait_for_roblosecurity() or ''
+                cookie = _get_roblosecurity(include_keychain_browsers=True) or ''
                 with _NAME_LOOKUPS:
                     return self._resolve_place_name(place_id, cookie)
 
@@ -1179,7 +1258,7 @@ class SubplaceJoinerTab(QWidget):
             response = self._get(
                 f'https://games.roblox.com/v1/games/multiget-place-details?placeIds={place_id}',
                 timeout=10,
-                cookies={'.ROBLOSECURITY': cookie},
+                cookies=_roblox_cookies(cookie),
             )
             payload: object = response.json() if response.status_code == 200 else None
         except (requests.RequestException, ValueError) as exc:
@@ -1333,7 +1412,7 @@ class SubplaceJoinerTab(QWidget):
         if action is None:
             return
         if action == rename_action:
-            self._rename_sidebar_entry(place_id, btn)
+            self._rename_sidebar_entry(place_id)
         elif remove_recent_action and action == remove_recent_action:
             self.recent_ids.remove(place_id)
             self._save_settings()
@@ -1342,8 +1421,9 @@ class SubplaceJoinerTab(QWidget):
             self.favorites.remove(place_id)
             self._save_settings()
             self._rebuild_favorite_buttons()
+            self._update_favorite_btn()
 
-    def _rename_sidebar_entry(self, place_id: str, btn: QPushButton) -> None:
+    def _rename_sidebar_entry(self, place_id: str) -> None:
         current = self._custom_names.get(place_id) or self._place_name_cache.get(place_id, place_id)
         name, ok = QInputDialog.getText(
             self,
@@ -1357,8 +1437,11 @@ class SubplaceJoinerTab(QWidget):
         self._custom_names[place_id] = name
         self._place_name_cache[place_id] = name
         self._save_settings()
-        if isinstance(btn, _PlaceIdButton):
-            btn.set_display_name(name)
+
+        # The place may be both a recent and a favorite
+        for button in self.findChildren(_PlaceIdButton):
+            if button.place_id == place_id:
+                button.set_display_name(name)
 
     def _rebuild_recent_buttons(self) -> None:
         self._clear_layout_buttons(self.recent_layout)
@@ -1482,23 +1565,26 @@ class SubplaceJoinerTab(QWidget):
         ).start()
 
     def _fetch_asset_timestamps(
-        self, place_id: int | str | None, cookie: str
+        self, place_id: int | str | None, cookie: str, cancel_event: threading.Event
     ) -> tuple[str | None, str | None]:
-        while True:
+        delay = _SEARCH_RETRY_SECONDS
+        for _ in range(_MAX_TIMESTAMP_TRIES):
             try:
                 response = self._get(
                     f'https://economy.roblox.com/v2/assets/{place_id}/details',
-                    cookies={'.ROBLOSECURITY': cookie},
+                    cookies=_roblox_cookies(cookie),
                     timeout=10,
                 )
                 response.raise_for_status()
                 payload: object = response.json()
             except requests.HTTPError as exc:
                 status = exc.response.status_code if exc.response is not None else None
-                if status in {429, 500, 502, 503, 504}:
-                    time.sleep(1)
-                    continue
-                return None, None
+                if status not in {429, 500, 502, 503, 504}:
+                    return None, None
+                if cancel_event.wait(delay) or self._qt_destroyed:
+                    return None, None
+                delay = min(delay * 2, _MAX_SEARCH_RETRY_SECONDS)
+                continue
             except requests.RequestException, TypeError, ValueError:
                 return None, None
             if not isinstance(payload, dict):
@@ -1510,19 +1596,22 @@ class SubplaceJoinerTab(QWidget):
                 created if isinstance(created, str) else None,
                 updated if isinstance(updated, str) else None,
             )
+        return None, None
 
     def _load_timestamps(
         self, all_places: list[_PlaceRecord], cookie: str, cancel_event: threading.Event
     ) -> None:
         updated: list[_PlaceRecord] = []
         for i, p in enumerate(all_places):
-            if cancel_event.is_set():
+            if cancel_event.is_set() or self._qt_destroyed:
                 return
-            p['created'], p['updated'] = self._fetch_asset_timestamps(p.get('id'), cookie)
+            p['created'], p['updated'] = self._fetch_asset_timestamps(
+                p.get('id'), cookie, cancel_event
+            )
             updated.append(p)
             if (i + 1) % 5 == 0 or i == len(all_places) - 1:
                 pc: list[_CardUpdate] = [
-                    (p['display_name'], p.get('created'), p.get('updated')) for p in updated.copy()
+                    (p['id'], p.get('created'), p.get('updated')) for p in updated.copy()
                 ]
                 self._on_main_guarded(lambda x=pc: self._update_cards(x), cancel_event)
 
@@ -1661,17 +1750,17 @@ class SubplaceJoinerTab(QWidget):
         ]
         self._on_main_guarded(lambda: self._add_new_cards(items), cancel_event)
 
-        cookie = _wait_for_roblosecurity() or ''
-
-        threading.Thread(
-            target=self._load_timestamps,
-            args=(all_places, cookie, cancel_event),
-            daemon=True,
-        ).start()
-
+        # Thumbnails need no login, so they don't wait for one to be found
         threading.Thread(
             target=self._load_thumbnails,
             args=(all_places, cancel_event),
+            daemon=True,
+        ).start()
+
+        cookie = _get_roblosecurity(include_keychain_browsers=True) or ''
+        threading.Thread(
+            target=self._load_timestamps,
+            args=(all_places, cookie, cancel_event),
             daemon=True,
         ).start()
 
@@ -1788,7 +1877,6 @@ class SubplaceJoinerTab(QWidget):
     # Cards
 
     def _add_new_cards(self, items: list[_CardItem]) -> None:
-        existing_names = {c.name_label.text() for c in self._cards}
         added_any = False
 
         for item in items:
@@ -1801,7 +1889,8 @@ class SubplaceJoinerTab(QWidget):
                 name, created, updated = item
                 pid = root = None
 
-            if name in existing_names:
+            # A search that is tried again lists the same places, and names repeat within a game
+            if pid is not None and int(pid) in self._card_by_place_id:
                 continue
 
             card = SubplaceGameCard(self.results_container)
@@ -1841,10 +1930,8 @@ class SubplaceJoinerTab(QWidget):
             self._cards.append(card)
             if pid is not None:
                 self._card_by_place_id[int(pid)] = card
-            existing_names.add(name)
             added_any = True
 
-        # From the items, because a place sharing its name with another has no card
         places = [str(item[3]) for item in items if len(item) > 3 and item[3] is not None]
         roots = {str(item[4]) for item in items if len(item) > 4}
         self._listed_places = sorted(places, key=lambda place: place not in roots)
@@ -1855,14 +1942,13 @@ class SubplaceJoinerTab(QWidget):
             self.apply_search_and_sort()
 
     def _update_cards(self, items: list[_CardUpdate]) -> None:
-        existing_map = {card.name_label.text(): card for card in self._cards}
-        for name, created, updated in items:
-            card = existing_map.get(name)
-            if not card:
+        for place_id, created, updated in items:
+            card = self._card_by_place_id.get(int(place_id))
+            if card is None:
                 continue
             card.created_iso = created
             card.updated_iso = updated
-            card.set_data(name, _humanize_time(created), _humanize_time(updated))
+            card.set_data(card.name_label.text(), _humanize_time(created), _humanize_time(updated))
         self.apply_search_and_sort()
 
     def clear_results(self) -> None:
@@ -1978,6 +2064,7 @@ class SubplaceJoinerTab(QWidget):
             cached_servers=self._jobid_cache.get(pid),
             on_cache_update=_on_cache_update,
         )
+        dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         dlg.show()
 
     def _join_place(
@@ -2002,6 +2089,35 @@ class SubplaceJoinerTab(QWidget):
                 except ValueError as exc:
                     log_buffer.log('subplace', f'Cannot use selected account for join: {exc}')
                     return
+        new_instance = (
+            self._rando_tab is not None
+            and self._rando_tab.is_multi_instance_enabled()
+            and self._rando_tab.account_switched
+        )
+        if not self._join_lock.acquire(blocking=False):
+            log_buffer.log('subplace', 'Another join is still being started')
+            return
+
+        # Roblox may take many seconds to answer, which must not freeze the window
+        def _launch() -> None:
+            try:
+                self._launch_join(
+                    place_id, root_place_id, job_id, selected_cookie, new_instance=new_instance
+                )
+            finally:
+                self._join_lock.release()
+
+        threading.Thread(target=_launch, daemon=True).start()
+
+    def _launch_join(
+        self,
+        place_id: int | str,
+        root_place_id: int | str | None,
+        job_id: str,
+        selected_cookie: str | None,
+        *,
+        new_instance: bool,
+    ) -> None:
         # A join ticket signs the client in as this account, so only its own will do
         cookie = selected_cookie or _get_roblosecurity(selected_client_only=True)
         if root_place_id and int(place_id) != int(root_place_id):
@@ -2010,75 +2126,38 @@ class SubplaceJoinerTab(QWidget):
                 'subplace',
                 f'Pre-seed join {"succeeded" if ok else "failed"} for root {root_place_id}',
             )
-        if (
-            self._rando_tab is not None
-            and self._rando_tab.is_multi_instance_enabled()
-            and self._rando_tab.account_switched
-        ) and is_roblox_running():
+
+        new_instance = new_instance and is_roblox_running()
+        if new_instance and self._rando_tab is not None:
             log_buffer.log(
                 'subplace',
                 'Account switched + multi-instance on — launching new Roblox instance then joining',
             )
             self._rando_tab.close_singleton_event()
-            self._arm_join(place_id, job_id)
-
-            def _launch_with_uri(
-                place_id: int | str = place_id, cookie: str | None = cookie
-            ) -> None:
-                ticket = rando_stuff_tab.get_auth_ticket(cookie) if cookie else None
-                if not ticket:
-                    log_buffer.log(
-                        'subplace',
-                        'Failed to get auth ticket for multi-instance join',
-                    )
-                    return
-
-                roblox_player_uri = rando_stuff_tab.build_auth_ticket_place_uri(
-                    ticket, str(place_id), job_id=job_id
-                )
-                log_buffer.log(
-                    'subplace',
-                    f'Launching Roblox URI to placeId={place_id} (multi-instance)',
-                )
-                if not self._launch_roblox_uri(roblox_player_uri):
-                    log_buffer.log('subplace', 'Failed to launch Roblox URI without elevation')
-
-            threading.Thread(target=_launch_with_uri, daemon=True).start()
-            return
-        if job_id or selected_cookie:
-            self._arm_join(place_id, job_id)
-
-            def _launch_ticketed_join() -> None:
-                if not cookie:
-                    log_buffer.log(
-                        'subplace',
-                        'Cannot join a specific job or selected account without a login token',
-                    )
-                    return
-                ticket = rando_stuff_tab.get_auth_ticket(cookie)
-                if not ticket:
-                    log_buffer.log(
-                        'subplace',
-                        'Cannot join a specific job or selected account: auth ticket unavailable',
-                    )
-                    return
-                target = rando_stuff_tab.build_auth_ticket_place_uri(
-                    ticket, str(place_id), job_id=job_id
-                )
-                if sys.platform == 'darwin':
-                    launched = self._launch_roblox_uri(target, retry_cookie=cookie)
-                else:
-                    launched = self._launch_roblox_uri(target)
-                if not launched:
-                    log_buffer.log('subplace', 'Failed to launch authenticated Roblox join URI')
-
-            threading.Thread(target=_launch_ticketed_join, daemon=True).start()
-            return
 
         self._arm_join(place_id, job_id)
-        log_buffer.log('subplace', f'Launching Roblox deeplink to placeId={place_id}')
-        if not self._launch_roblox_uri(f'roblox://experiences/start?placeId={place_id}'):
-            log_buffer.log('subplace', 'Failed to launch Roblox deeplink without elevation')
+        if not (new_instance or job_id or selected_cookie):
+            log_buffer.log('subplace', f'Launching Roblox deeplink to placeId={place_id}')
+            if not self._launch_roblox_uri(f'roblox://experiences/start?placeId={place_id}'):
+                log_buffer.log('subplace', 'Failed to launch Roblox deeplink without elevation')
+            return
+
+        ticket = rando_stuff_tab.get_auth_ticket(cookie) if cookie else None
+        if cookie is None or not ticket:
+            log_buffer.log(
+                'subplace',
+                'Cannot join a specific job or selected account: auth ticket unavailable'
+                if cookie
+                else 'Cannot join a specific job or selected account without a login token',
+            )
+            return
+        target = rando_stuff_tab.build_auth_ticket_place_uri(ticket, str(place_id), job_id=job_id)
+        if sys.platform == 'darwin':
+            launched = self._launch_roblox_uri(target, retry_cookie=cookie)
+        else:
+            launched = self._launch_roblox_uri(target)
+        if not launched:
+            log_buffer.log('subplace', 'Failed to launch authenticated Roblox join URI')
 
     def _launch_roblox_uri(self, target: str, *, retry_cookie: str | None = None) -> bool:
         """Launch user-requested joins with the active managed platform client."""
@@ -2098,9 +2177,6 @@ class SubplaceJoinerTab(QWidget):
                 log_buffer.log('subplace', f'Could not queue managed Roblox launch: {exc}')
                 return False
             return True
-        if sys.platform.startswith('linux'):
-            return launch_as_standard_user(target)
-
         return launch_as_standard_user(target)
 
     def _post_root_join(self, root_place_id: int | str, cookie: str) -> requests.Response:
@@ -2185,7 +2261,7 @@ class SubplaceJoinerTab(QWidget):
         url: str,
         timeout: float | tuple[float, float] = 10,
         headers: dict[str, str] | None = None,
-        cookies: dict[str, str] | None = None,
+        cookies: RequestsCookieJar | None = None,
     ) -> requests.Response:
         host = (urlparse(url).hostname or '').strip().lower().rstrip('.')
         proxy_master = self._proxy_master

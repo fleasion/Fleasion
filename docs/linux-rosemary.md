@@ -17,6 +17,10 @@ choice still accepts any of them.
 - **Sober:** Fleasion runs `flatpak info org.vinegarhq.Sober` to confirm the
   installation. Leftover Flatpak data directories do not count as installed.
   Running processes are checked against Sober's Flatpak cgroup.
+- **Mocktail, Nightcap, Cordial:** found as a Flatpak in the same way, or as a
+  program on `PATH`. Native ones keep their folders in the user's XDG ones.
+  Cordial can also run macOS Roblox through its own Rosemary, and a Player from
+  Cordial's folder counts as Cordial.
 - **Quadra, Nutmeg, Stud:** found through their Player builds and desktop
   entries, natively and in their Flatpaks. A desktop entry whose program was
   deleted, such as a moved AppImage, does not count.
@@ -43,7 +47,8 @@ The prefix is taken from the first of these that applies:
      `quadra/prefix`, `Rosemary default` is Rosemary's default, and other names
      are folders in `quadra/prefixes`. Variables set in Quadra win over it.
    - **Nutmeg** stores a path in `prefix_path` in `nutmeg/config.json`, and may
-     point at a Butter bottle, whose settings then apply.
+     point at a Butter bottle, whose settings then apply. A bottle can name a
+     prefix elsewhere in `prefix` of its `bottle.toml`.
    - **Stud** always uses `stud/prefix`.
 4. Rosemary's default, `rosemary/prefixes/default` in the user's data folder.
 
@@ -64,8 +69,35 @@ clients. Rosemary continues to start through Nutmeg or any other normal
 launcher. While Env Proxy is active, Fleasion watches for **new** Rosemary
 Player processes, captures their exact argv (including one-time join URLs)
 and inherited environment, and replays them with Fleasion's proxy settings.
-It does not modify Nutmeg or require switching launchers. Studio, helper
+It does not require switching launchers. Studio, helper
 processes and Players already open when Fleasion starts are not interrupted.
+
+Quadra, Nutmeg, Stud and Cordial can run a **launch wrapper** around Roblox, and
+Fleasion adds itself to it. The wrapper never changes and holds no proxy address. It reads a
+file in `$XDG_RUNTIME_DIR` that Fleasion keeps locked while Env Proxy is active,
+and starts Roblox as it is when that file is missing or no longer
+locked. A crash or a killed Fleasion therefore leaves nothing behind. The
+variables reach Roblox alone, through `ROSEMARY_ENVIRON`. Cordial's Android
+Roblox has no Rosemary and takes them directly. Stud starts Studio with the same
+wrapper, which leaves it alone.
+
+Launchers read their settings once and later save all of them, so Fleasion waits
+until they are closed before it adds the wrapper, and shows a notice. The wrapper
+can be turned off in **Settings**, which also removes it.
+
+Without the wrapper, a Player from Nutmeg or a browser is replayed as above. One
+that Quadra started keeps running without the proxy, because Quadra takes a
+replay for a crash, and turns off mods it hasn't seen working yet when Roblox
+crashes early. Stud is closed and opened again with the same join link. Its
+Rosemary services keep running if Studio may be using them, since stopping them
+would close Studio too.
+
+Mocktail and Nightcap have no launch wrapper. A native one is replayed, unless it
+was opened with a join link: both overwrite the link in memory once they have
+read it, so it can't be repeated, and the game is left running without the proxy.
+
+Versions up to 2.5.1 added proxy variables to the settings of both launchers. Any
+that are still there are removed when Fleasion starts.
 
 Nutmeg monitors startup for five seconds. For positively identified Nutmeg
 launches, Fleasion suspends the original Player until that grace period

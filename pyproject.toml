@@ -4,7 +4,7 @@ build-backend = 'uv_build'
 
 [project]
 name = 'fleasion'
-version = "2.5.1"
+version = "2.5.2.dev1"
 description = 'Roblox asset interceptor and replacer with PySide6 GUI'
 readme = 'README.md'
 requires-python = '>=3.15'
@@ -34,6 +34,7 @@ dependencies = [
     'tomlkit>=0.15.2',
     'libfleasion',
     "pydantic>=2.14.4",
+    "regex>=2026.12.10",
 ]
 
 [project.urls]

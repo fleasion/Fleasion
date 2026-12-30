@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import threading
 
 lazy from .clients import stud_relaunch
@@ -23,7 +24,7 @@ import tempfile
 import time
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, TypedDict, Unpack, overload
+from typing import TYPE_CHECKING, Final, Literal, TypedDict, Unpack, overload
 
 from fleasion.localization import tr
 from fleasion.metadata import APP_METADATA
@@ -37,6 +38,7 @@ from .client_registry import (
     LinuxClientDescriptor,
     LinuxClientInstallation,
     RosemarySession,
+    cordial_macos_players,
     detect_installed_clients,
     get_linux_client,
     read_rosemary_session,
@@ -59,6 +61,7 @@ if TYPE_CHECKING:
 
 import contextlib
 
+from fleasion.utils.cache_deletion import CacheDeletion
 from fleasion.utils.formats.json_types import as_json_object
 from fleasion.utils.linux.client_keys import (
     ROSEMARY_CLIENT_KEYS,
@@ -67,6 +70,7 @@ from fleasion.utils.linux.client_keys import (
     LinuxClientRuntime,
     RosemaryProxyStatus,
 )
+from fleasion.utils.linux.desktop_entry import entry_string, exec_argument
 from fleasion.utils.logging import log_buffer
 from fleasion.utils.paths import (
     APP_CACHE_DIR,
@@ -77,11 +81,17 @@ from fleasion.utils.paths import (
     get_icon_path,
 )
 
-from .clients import nutmeg_proxy_override, quadra_proxy_override, sober_bootstrap_keys
+from .clients import (
+    launch_wrapper,
+    nutmeg_proxy_override,
+    quadra_proxy_override,
+    sober_bootstrap_keys,
+)
 from .clients.nutmeg import NUTMEG_APP_ID
 from .clients.quadra import QUADRA_APP_ID
+from .clients.rosemary import RosemaryPrefix
 from .flatpak_cli import is_flatpak_command
-from .proc_table import process_pids_by_name
+from .proc_table import process_has_ancestor, process_pids_by_name
 
 
 class DetachedPopenKwargs(TypedDict):
@@ -881,6 +891,10 @@ def terminate_roblox(  # ruff: ignore[too-many-return-statements]
     if not pids:
         return False
 
+    # The guest can ignore SIGTERM, and Cordial closes the rest once it's gone
+    for session in cordial_macos_players(installation, proc_root=PROC_ROOT):
+        _terminate_verified_rosemary_player(session)
+
     flatpak = shutil.which('flatpak') if installation.client.runtime == 'flatpak' else None
     if flatpak:
         try:
@@ -922,20 +936,25 @@ def wait_for_roblox_exit(
     return False
 
 
-def _delete_path(path: Path, messages: list[str], label: str) -> None:
+def _delete_path(path: Path, messages: list[str], label: str) -> bool:
+    """Delete a file or folder, and return whether it is gone."""
     if not path.exists():
         messages.append(f'{label} already deleted')
-        return
+        return True
     try:
         if path.is_dir():
             shutil.rmtree(path)
         else:
             path.unlink()
-        messages.append(f'{label} deleted successfully')
     except PermissionError:
         messages.append(f'Failed to delete {label.lower()}: permission denied')
+        return False
     except OSError as exc:
         messages.append(f'Failed to delete {label.lower()}: {exc}')
+        return False
+
+    messages.append(f'{label} deleted successfully')
+    return True
 
 
 def _clear_cache_directory_contents() -> None:
@@ -949,22 +968,27 @@ def _clear_cache_directory_contents() -> None:
             child.unlink()
 
 
-def _clear_fleasion_obj_cache(messages: list[str]) -> None:
+def _clear_fleasion_obj_cache(messages: list[str]) -> bool:
+    """Clear Fleasion's own cache, and return whether it is empty."""
     try:
         _clear_cache_directory_contents()
     except PermissionError:
         messages.append('Failed to delete obj cache: permission denied')
+        return False
     except OSError as exc:
         messages.append(f'Failed to delete obj cache: {exc}')
-    else:
-        messages.append('Fleasion obj cache deleted successfully')
+        return False
+
+    messages.append('Fleasion obj cache deleted successfully')
+    return True
 
 
-def _rosemary_cache_targets(
-    installation: LinuxClientInstallation,
-) -> tuple[tuple[Path, str], ...] | None:
+_DATABASE_SIDECARS: Final = ('-wal', '-shm', '-journal')
+"""What SQLite adds to a database's name for the files it keeps beside it."""
+
+
+def _rosemary_cache_targets(guest_home: Path | None) -> tuple[tuple[Path, str], ...] | None:
     """Resolve only the known macOS Player cache family, never the guest Library."""
-    guest_home = rosemary_guest_home(installation)
     if guest_home is None:
         return None
     library = guest_home / 'Library'
@@ -978,8 +1002,8 @@ def _rosemary_cache_targets(
     targets: list[tuple[Path, str]] = [
         (database, 'Storage database'),
         *(
-            (Path(str(database) + suffix), f'Storage database {suffix}')
-            for suffix in ('-wal', '-shm', '-journal')
+            (Path(f'{database}{suffix}'), f'Storage database {suffix}')
+            for suffix in _DATABASE_SIDECARS
         ),
         (roblox / 'rbx-storage.id', 'Storage identifier'),
         (roblox / 'rbx-storage', 'Storage folder'),
@@ -992,16 +1016,21 @@ def _rosemary_cache_targets(
     return tuple(targets)
 
 
-def _clear_rosemary_cache(installation: LinuxClientInstallation, messages: list[str]) -> None:
-    targets = _rosemary_cache_targets(installation)
+def _clear_rosemary_cache(guest_home: Path | None, messages: list[str]) -> bool:
+    """Delete the guest's Player cache, and return whether all of it is gone."""
+    targets = _rosemary_cache_targets(guest_home)
     if targets is None:
         messages.append('Rosemary guest cache path could not be verified; no Roblox cache deleted')
-        return
+        return False
+
+    complete = True
     for path, label in targets:
         if path.is_symlink():
             messages.append(f'{label} is a symbolic link; deletion skipped')
-            continue
-        _delete_path(path, messages, label)
+            complete = False
+        else:
+            complete &= _delete_path(path, messages, label)
+    return complete
 
 
 def _mocktail_cache_target_is_safe(installation: LinuxClientInstallation, target: Path) -> bool:
@@ -1022,7 +1051,8 @@ def _mocktail_cache_target_is_safe(installation: LinuxClientInstallation, target
 
 def _delete_client_cache_path(
     installation: LinuxClientInstallation, path: Path, messages: list[str], label: str
-) -> None:
+) -> bool:
+    """Delete one of a client's cache paths, and return whether it is gone."""
     if installation.key in {
         MOCKTAIL_CLIENT.key,
         NIGHTCAP_CLIENT.key,
@@ -1031,118 +1061,161 @@ def _delete_client_cache_path(
         messages.append(
             f'{label} is outside a safe {installation.display_name} storage path; deletion skipped'
         )
-        return
-    _delete_path(path, messages, label)
+        return False
+    return _delete_path(path, messages, label)
+
+
+def _delete_storage_database(
+    installation: LinuxClientInstallation, database: Path, messages: list[str], label: str
+) -> bool:
+    """Delete Roblox's storage database, and return whether all of it is gone."""
+    complete = _delete_client_cache_path(installation, database, messages, label)
+    for suffix in _DATABASE_SIDECARS:
+        sidecar = Path(f'{database}{suffix}')
+        if sidecar.exists():
+            complete &= _delete_client_cache_path(
+                installation, sidecar, messages, f'{label} {suffix}'
+            )
+    return complete
+
+
+def _cordial_profiles(installation: LinuxClientInstallation) -> list[Path] | None:
+    """Return the folders of Cordial's profiles, or None when they can't be read safely."""
+    profiles = installation.paths.data_root / 'profiles'
+    if profiles.is_symlink() or not profiles.is_dir():
+        return None
+    try:
+        entries = sorted(profiles.iterdir())
+    except OSError:
+        return None
+    return [
+        profile
+        for profile in entries
+        if not profile.is_symlink()
+        and profile.is_dir()
+        and re.fullmatch(r'[A-Za-z0-9_-]{1,64}', profile.name)
+    ]
+
+
+def _cordial_guest_home(installation: LinuxClientInstallation, profile: Path) -> Path | None:
+    """Return the home folder of a profile's macOS Roblox, or None when it never ran."""
+    prefix = profile / 'rosemary' / 'prefix'
+    if not prefix.is_dir() or not _mocktail_cache_target_is_safe(installation, prefix):
+        return None
+    return RosemaryPrefix(prefix).guest_home(installation.paths.home)
 
 
 def _clear_cordial_profile_caches(
     installation: LinuxClientInstallation,
     messages: list[str],
-) -> None:
-    """Delete only Roblox cache directories for Cordial's independent profiles."""
-    profiles = installation.paths.data_root / 'profiles'
-    if profiles.is_symlink() or not profiles.is_dir():
+) -> bool:
+    """Delete only the Roblox caches in Cordial's profiles, and return whether they are gone."""
+    profiles = _cordial_profiles(installation)
+    if profiles is None:
         messages.append('Cordial profile cache root is unavailable or unsafe; deletion skipped')
-        return
-    try:
-        entries = sorted(profiles.iterdir())
-    except OSError:
-        messages.append('Cordial profile list could not be read; deletion skipped')
-        return
-    for profile in entries:
-        if (
-            profile.is_symlink()
-            or not profile.is_dir()
-            or not 0 < len(profile.name) <= 64
-            or not all(
-                character.isascii() and (character.isalnum() or character in '-_')
-                for character in profile.name
-            )
-        ):
-            continue
+        return False
+
+    complete = True
+    for profile in profiles:
+        name = f'Cordial {profile.name}'
+        app_data = profile / 'data/files/appData'
         for target, label in (
             (profile / 'data/cache', 'Runtime cache'),
-            (profile / 'data/files/appData/rbx-storage', 'Roblox asset cache'),
+            (app_data / 'rbx-storage', 'Roblox asset cache'),
         ):
-            _delete_client_cache_path(
-                installation, target, messages, f'Cordial {profile.name} {label}'
-            )
+            complete &= _delete_client_cache_path(installation, target, messages, f'{name} {label}')
+        complete &= _delete_storage_database(
+            installation, app_data / 'rbx-storage.db', messages, f'{name} Storage database'
+        )
+
+        # Cordial can also run macOS Roblox, which stores everything in its own prefix
+        guest_home = _cordial_guest_home(installation, profile)
+        if guest_home is not None and (guest_home / 'Library/Roblox').is_dir():
+            complete &= _clear_rosemary_cache(guest_home, messages)
+    return complete
 
 
-def delete_cache(*, terminate_running: bool = True) -> list[str]:
+def delete_cache(*, terminate_running: bool = True) -> CacheDeletion:
     """Delete selected-client cache, optionally refusing to interrupt a running Player."""
-    messages: list[str] = []
     installation = get_selected_linux_client_installation()
     if installation is None:
-        return [
-            'Selected Linux Roblox client is not installed',
-            'Cache deletion aborted',
-        ]
+        return CacheDeletion(
+            ['Selected Linux Roblox client is not installed', 'Cache deletion aborted'],
+            complete=False,
+        )
     client_name = installation.display_name
     if installation.client.runtime is LinuxClientRuntime.ROSEMARY:
         if running_rosemary_studios(proc_root=PROC_ROOT):
-            return [
-                'Rosemary Studio is running and may share the Player storage database',
-                'Cache deletion aborted; close Studio before clearing Rosemary Player cache',
-            ]
-        if _rosemary_cache_targets(installation) is None:
-            return [
-                'Rosemary guest cache path could not be verified',
-                'Cache deletion aborted; configure the correct Rosemary prefix',
-            ]
+            return CacheDeletion(
+                [
+                    'Rosemary Studio is running and may share the Player storage database',
+                    'Cache deletion aborted; close Studio before clearing Rosemary Player cache',
+                ],
+                complete=False,
+            )
+        if _rosemary_cache_targets(rosemary_guest_home(installation)) is None:
+            return CacheDeletion(
+                [
+                    'Rosemary guest cache path could not be verified',
+                    'Cache deletion aborted; configure the correct Rosemary prefix',
+                ],
+                complete=False,
+            )
 
+    messages: list[str] = []
     if is_roblox_running(installation):
         if not terminate_running:
-            return [
-                f'{client_name} started or is still running; automatic cache deletion skipped',
-            ]
+            return CacheDeletion(
+                [f'{client_name} started or is still running; automatic cache deletion skipped'],
+                complete=False,
+            )
         messages.append(f'{client_name} is running, terminating...')
         terminate_roblox(installation)
         if wait_for_roblox_exit(installation=installation):
             messages.append(f'{client_name} terminated successfully')
         else:
             messages.extend([f'{client_name} termination timed out', 'Cache deletion aborted'])
-            return messages
+            return CacheDeletion(messages, complete=False)
     else:
         messages.append(f'{client_name} was closed')
 
+    complete = True
     if installation.client.runtime is LinuxClientRuntime.ROSEMARY:
-        _clear_rosemary_cache(installation, messages)
+        complete &= _clear_rosemary_cache(rosemary_guest_home(installation), messages)
     elif installation.key in {MOCKTAIL_CLIENT.key, NIGHTCAP_CLIENT.key}:
         # Mocktail and Nightcap keep Android storage outside appData.
         # Never remove its managed APK payloads, auth cookies or client settings.
         target = installation.paths.data_root / 'rbx-storage'
         if target.is_symlink() or installation.paths.data_root.is_symlink():
             messages.append(f'{client_name} Android storage is a symbolic link; deletion skipped')
+            complete = False
         else:
-            _delete_client_cache_path(
+            complete &= _delete_client_cache_path(
                 installation, target, messages, f'{client_name} Android rbx-storage'
             )
 
     storage_db = installation.paths.storage_db
     storage_folder: Path | None = None
     if storage_db is not None:
-        _delete_client_cache_path(installation, storage_db, messages, 'Storage database')
-        for suffix in ('-wal', '-shm'):
-            sidecar = Path(str(storage_db) + suffix)
-            if sidecar.exists():
-                _delete_client_cache_path(
-                    installation, sidecar, messages, f'Storage database {suffix}'
-                )
+        complete &= _delete_storage_database(installation, storage_db, messages, 'Storage database')
 
         storage_folder = storage_db.parent / 'rbx-storage'
-        _delete_client_cache_path(installation, storage_folder, messages, 'Storage folder')
+        complete &= _delete_client_cache_path(
+            installation, storage_folder, messages, 'Storage folder'
+        )
     cache_storage = installation.paths.cache_storage_dir
     if cache_storage is not None and cache_storage != storage_folder:
-        _delete_client_cache_path(installation, cache_storage, messages, 'Cache storage folder')
+        complete &= _delete_client_cache_path(
+            installation, cache_storage, messages, 'Cache storage folder'
+        )
 
     if installation.key == CORDIAL_CLIENT.key:
-        _clear_cordial_profile_caches(installation, messages)
+        complete &= _clear_cordial_profile_caches(installation, messages)
 
     if APP_CACHE_DIR.exists():
-        _clear_fleasion_obj_cache(messages)
+        complete &= _clear_fleasion_obj_cache(messages)
 
-    return messages
+    return CacheDeletion(messages, complete)
 
 
 def find_roblox_resource_dirs(include_studio: bool = True) -> list[Path]:
@@ -1192,7 +1265,7 @@ def is_sober_resource_dir(path: Path) -> bool:
 
 
 def find_linux_global_settings_dirs() -> list[Path]:
-    """Return the selected client's data root for Roblox settings XML."""
+    """Return the selected client's folders that hold Roblox's settings XML."""
     installation = get_selected_linux_client_installation()
     if installation is None:
         return []
@@ -1215,12 +1288,15 @@ def find_linux_global_settings_dirs() -> list[Path]:
             None,
         )
         return [settings_root] if settings_root is not None else []
-    if (
-        installation.client.runtime is not LinuxClientRuntime.FLATPAK
-        or not installation.paths.data_root.is_dir()
-    ):
-        return []
-    return [installation.paths.data_root]
+    if installation.key is LinuxClientKey.CORDIAL:
+        folders: list[Path] = []
+        for profile in _cordial_profiles(installation) or []:
+            folders.append(profile / 'data/files/appData')
+            if (guest_home := _cordial_guest_home(installation, profile)) is not None:
+                folders.append(guest_home / 'Library/Roblox')
+    else:
+        folders = [installation.paths.data_root / 'files/appData']
+    return [folder for folder in folders if folder.is_dir()]
 
 
 def resolve_roblox_player_exe_for_launch() -> Path | None:
@@ -1411,15 +1487,20 @@ def _open_with_desktop_handler(target: str, label: str) -> bool:
 
 def _launch_target_for_log(target: str) -> str:
     """Return a useful label without exposing URI credentials or tickets."""
-    if target.startswith(('roblox:', 'roblox-player:')):
+    # Schemes may be written in any case
+    scheme = target.partition(':')[0].casefold()
+    if scheme in {'roblox', 'roblox-player'}:
         return 'Roblox URI'
-    if target.startswith(('http://', 'https://')):
+    if scheme in {'http', 'https'}:
         return 'URL'
     return target
 
 
 def _launch_rosemary_command(installation: LinuxClientInstallation, command: list[str]) -> None:
     """Preserve launcher-owned startup while forwarding only guest proxy settings."""
+    if Path(command[0]).name == 'gtk-launch':
+        _standard_user_popen(command, extra_env=_guest_proxy_environment())
+        return
     if installation.stud_managed:
         environment = _rosemary_proxy_environment(stud_launcher=True, installation=installation)
         if (
@@ -1436,15 +1517,7 @@ def _launch_rosemary_command(installation: LinuxClientInstallation, command: lis
             ]
         _standard_user_popen(command, extra_env=environment)
         return
-    _standard_user_popen(
-        command,
-        extra_env=_rosemary_proxy_environment(
-            nutmeg_launcher=(
-                Path(command[0]).name == 'gtk-launch' and not installation.quadra_launcher
-            ),
-            installation=installation if Path(command[0]).name != 'gtk-launch' else None,
-        ),
-    )
+    _standard_user_popen(command, extra_env=_rosemary_proxy_environment(installation=installation))
 
 
 def relaunch_rosemary_with_proxy_env(  # ruff: ignore[too-many-return-statements]
@@ -1480,6 +1553,13 @@ def relaunch_rosemary_with_proxy_env(  # ruff: ignore[too-many-return-statements
         return False
     if snapshot.env.get('FLEASION_ROSEMARY_ENV_REPLAY') == '1':
         log_buffer.log('Launcher', 'Rosemary replay refused: Player already replayed')
+        return False
+    if process_has_ancestor(PROC_ROOT / str(session.pid), 'quadra'):
+        # Quadra would take it for a crash, lose track of Roblox and turn off new mods
+        log_buffer.log(
+            'Launcher',
+            "Quadra started Roblox without Fleasion's launch wrapper; restart Quadra to use it",
+        )
         return False
     if not rosemary_launch_interceptor.replay_rosemary_launch(
         snapshot,
@@ -1664,9 +1744,24 @@ def launch_as_standard_user(target: str | Path) -> bool:
     return False
 
 
+def _guest_proxy_lines(url: str) -> str:
+    bypass = 'localhost,127.0.0.1,::1'
+    names = ('HTTPS_PROXY', 'HTTP_PROXY', 'ALL_PROXY', 'https_proxy', 'http_proxy', 'all_proxy')
+    lines = [f'{name}={url}' for name in names]
+    return '\n'.join((*lines, f'NO_PROXY={bypass}', f'no_proxy={bypass}'))
+
+
+def _guest_proxy_environment() -> dict[str, str]:
+    """Proxy settings for the Player alone, as its launcher downloads updates itself."""
+    url = _active_rosemary_proxy_url
+    if not url:
+        return {}
+    existing = os.environ.get('ROSEMARY_ENVIRON', '')
+    return {'ROSEMARY_ENVIRON': f'{existing}\n{_guest_proxy_lines(url)}'.lstrip('\n')}
+
+
 def _rosemary_proxy_environment(
     *,
-    nutmeg_launcher: bool = False,
     stud_launcher: bool = False,
     proxy_only: bool = False,
     installation: LinuxClientInstallation | None = None,
@@ -1676,29 +1771,9 @@ def _rosemary_proxy_environment(
         if selected is None or not selected.stud_managed or selected.app_bundle is None:
             msg = 'Stud installation has no verified Player build'
             raise ValueError(msg)
-        url = _active_rosemary_proxy_url
-        if not url:
-            return {}
-        bypass = 'localhost,127.0.0.1,::1'
-        existing = os.environ.get('ROSEMARY_ENVIRON', '')
-        guest_lines = (
-            *(
-                f'{name}={url}'
-                for name in (
-                    'HTTPS_PROXY',
-                    'HTTP_PROXY',
-                    'ALL_PROXY',
-                    'https_proxy',
-                    'http_proxy',
-                    'all_proxy',
-                )
-            ),
-            f'NO_PROXY={bypass}',
-            f'no_proxy={bypass}',
-        )
-        return {'ROSEMARY_ENVIRON': '\n'.join((existing, *guest_lines)).lstrip('\n')}
+        return _guest_proxy_environment()
     launch_environment: dict[str, str] = {}
-    if installation is not None and not nutmeg_launcher:
+    if installation is not None:
         configuration = rosemary_prefix_configuration(installation)
         if configuration is None and installation.prefix_override is not None:
             msg = 'Rosemary prefix override must be an absolute path'
@@ -1712,19 +1787,7 @@ def _rosemary_proxy_environment(
     proxy_url = _active_rosemary_proxy_url
     if not proxy_url:
         return launch_environment
-    no_proxy = ['localhost', '127.0.0.1', '::1']
-    if nutmeg_launcher:
-        # Nutmeg updates Roblox before launching; its bootstrap must bypass MITM.
-        no_proxy.extend(
-            (
-                'clientsettingscdn.roblox.com',
-                'clientsettings.roblox.com',
-                'setup.rbxcdn.com',
-                'setup-aws.rbxcdn.com',
-                'setup-ak.rbxcdn.com',
-            )
-        )
-    bypass = ','.join(no_proxy)
+    bypass = 'localhost,127.0.0.1,::1'
     return {
         **launch_environment,
         'HTTP_PROXY': proxy_url,
@@ -1776,13 +1839,18 @@ def rosemary_proxy_environment() -> dict[str, str]:
 
 
 def _installation_for_client_key(key: str) -> LinuxClientInstallation | None:
-    """Build a deterministic installation for scoped override cleanup."""
+    """Return the installation Env Proxy is armed for."""
     try:
         client = get_linux_client(key)
     except ValueError:
         return None
-    if client.runtime in {LinuxClientRuntime.ROSEMARY, LinuxClientRuntime.NATIVE}:
-        return next((item for item in linux_client_installations() if item.key == key), None)
+
+    # Only Sober is always a Flatpak, so the others are looked up as installed
+    if client.key is not LinuxClientKey.SOBER:
+        installed = next((item for item in linux_client_installations() if item.key == key), None)
+        if installed is not None or client.runtime is not LinuxClientRuntime.FLATPAK:
+            return installed
+
     flatpak = shutil.which('flatpak')
     return LinuxClientInstallation(
         client=client,
@@ -1842,13 +1910,17 @@ def _set_active_linux_proxy_client_key(value: str | None) -> None:
     globals()['_active_linux_proxy_client_key'] = value
 
 
+def _flatpak_settings(native: Path, app_id: str) -> Path:
+    return USER_HOME / '.var/app' / app_id / 'config' / native.parent.name / native.name
+
+
 def _overridden_settings(state_path: Path, native: Path, app_id: str) -> Path:
     """Return the settings file an override was written to, native or in the launcher's Flatpak.
 
     The recovery record names the file, but only the two real locations are
     accepted, so a damaged record can't point the cleanup somewhere else.
     """
-    sandboxed = USER_HOME / '.var/app' / app_id / 'config' / native.parent.name / native.name
+    sandboxed = _flatpak_settings(native, app_id)
     try:
         record = as_json_object(json.loads(state_path.read_text(encoding='utf-8'))) or {}
     except OSError, UnicodeError, ValueError:
@@ -1857,15 +1929,53 @@ def _overridden_settings(state_path: Path, native: Path, app_id: str) -> Path:
     return sandboxed if recorded == str(sandboxed) else native
 
 
+def launcher_settings_path(installation: LinuxClientInstallation) -> Path:
+    """Return the settings file of a launcher that has a launch wrapper."""
+    if installation.key not in {LinuxClientKey.QUADRA, LinuxClientKey.NUTMEG}:
+        return installation.paths.config_file
+    native = QUADRA_CONFIG_PATH if installation.quadra_launcher else NUTMEG_CONFIG_PATH
+    return installation.flatpak_config or native
+
+
+def wrapped_launcher_installations() -> tuple[LinuxClientInstallation, ...]:
+    """Return the installed launchers that can hold Fleasion's launch wrapper."""
+    return tuple(
+        installation
+        for installation in linux_client_installations()
+        if installation.key in launch_wrapper.WRAPPED_LAUNCHERS
+    )
+
+
 def _clear_rosemary_launcher_overrides() -> bool:
-    """Remove Fleasion's proxy variables from every launcher's settings."""
-    return nutmeg_proxy_override.clear(
+    """Remove the proxy variables that older versions left in the launchers' settings."""
+    # A record also holds the user's own values that were replaced
+    cleared = nutmeg_proxy_override.clear(
         _overridden_settings(NUTMEG_PROXY_OVERRIDE_STATE, NUTMEG_CONFIG_PATH, NUTMEG_APP_ID),
         NUTMEG_PROXY_OVERRIDE_STATE,
     ) and quadra_proxy_override.clear(
         _overridden_settings(QUADRA_PROXY_OVERRIDE_STATE, QUADRA_CONFIG_PATH, QUADRA_APP_ID),
         QUADRA_PROXY_OVERRIDE_STATE,
     )
+
+    for settings in (NUTMEG_CONFIG_PATH, _flatpak_settings(NUTMEG_CONFIG_PATH, NUTMEG_APP_ID)):
+        nutmeg_proxy_override.remove_unrecorded(settings)
+    for settings in (QUADRA_CONFIG_PATH, _flatpak_settings(QUADRA_CONFIG_PATH, QUADRA_APP_ID)):
+        quadra_proxy_override.remove_unrecorded(settings)
+    return cleared
+
+
+def _publish_to_launch_wrapper(installation: LinuxClientInstallation, proxy_url: str) -> None:
+    """Give the proxy to a launcher's wrapper, which is added later if it isn't there yet."""
+    if installation.key not in launch_wrapper.WRAPPED_LAUNCHERS:
+        return
+    launch_wrapper.proxy_file.publish(
+        installation.key, installation.app_id, proxy_url, _guest_proxy_lines(proxy_url)
+    )
+    if not launch_wrapper.is_installed(installation.key, launcher_settings_path(installation)):
+        log_buffer.log(
+            'Launcher', f'{installation.display_name} has no Fleasion launch wrapper yet'
+        )
+        launch_wrapper.pending.add(installation.key)
 
 
 def set_linux_client_env_proxy_override(  # ruff: ignore[too-many-return-statements]
@@ -1902,44 +2012,19 @@ def set_linux_client_env_proxy_override(  # ruff: ignore[too-many-return-stateme
         if installation.client.runtime is LinuxClientRuntime.ROSEMARY:
             if not _clear_rosemary_launcher_overrides():
                 return False
-            if installation.stud_managed:
-                if not installation.stud_command:
-                    log_buffer.log('Launcher', 'Stud launcher not available; cannot arm proxy')
-                    return False
-                log_buffer.log(
-                    'Launcher',
-                    'Stud Env Proxy armed. Fleasion can intercept a separately launched '
-                    'Stud Player through verified shutdown and launcher relaunch; '
-                    'no browser URI handler is modified',
-                )
-            elif installation.quadra_launcher:
-                if not quadra_proxy_override.arm(
-                    proxy_url,
-                    installation.flatpak_config or QUADRA_CONFIG_PATH,
-                    QUADRA_PROXY_OVERRIDE_STATE,
-                ):
-                    return False
-                log_buffer.log(
-                    'Launcher',
-                    'Rosemary Env Proxy armed for Quadra launches; restart Quadra '
-                    'if it was already open so it reloads its environment settings',
-                )
-            elif installation.key is LinuxClientKey.NUTMEG:
-                if not nutmeg_proxy_override.arm(
-                    proxy_url,
-                    installation.flatpak_config or NUTMEG_CONFIG_PATH,
-                    NUTMEG_PROXY_OVERRIDE_STATE,
-                ):
-                    return False
-                log_buffer.log('Launcher', 'Rosemary Env Proxy armed for Nutmeg launches')
-            else:
-                log_buffer.log('Launcher', 'Rosemary Env Proxy armed for new Player launches')
+            if installation.stud_managed and not installation.stud_command:
+                log_buffer.log('Launcher', 'Stud launcher not available; cannot arm proxy')
+                return False
+            log_buffer.log(
+                'Launcher', f'{installation.display_name} Env Proxy armed for new Player launches'
+            )
             globals()['_active_rosemary_proxy_url'] = proxy_url
         else:
             globals()['_active_native_proxy_url'] = proxy_url
             log_buffer.log(
                 'Launcher', f'{installation.display_name} Env Proxy armed for native launches'
             )
+        _publish_to_launch_wrapper(installation, proxy_url)
         _set_active_linux_proxy_client_key(installation.key)
         return True
 
@@ -1957,41 +2042,10 @@ def set_linux_client_env_proxy_override(  # ruff: ignore[too-many-return-stateme
         return False
     keylog_path: Path | None = None
     if sober_native_keylog and installation.key == SOBER_CLIENT.key:
-        try:  # ruff: ignore[too-many-statements-in-try-clause]
-            previous_override = _standard_user_run(
-                [flatpak, 'override', '--user', '--show', installation.app_id],
-                capture_output=True,
-                text=True,
-                timeout=10,
-            )
-            if previous_override.returncode != 0:
-                log_buffer.log('Launcher', 'Could not inspect prior Sober TLS key-log override')
-                return False
-            keylog_path = sober_bootstrap_keys.native_keylog_path()
-            previous = sober_bootstrap_keys.previous_keylog_override(previous_override.stdout)
-            # A prior user override can already be writing secrets to this path
-            # Reuse only that exact validated file without claiming or deleting it
-            reuse_existing = (
-                previous['previous_present']
-                and previous['previous_value'] == str(keylog_path)
-                and sober_bootstrap_keys.reusable_preconfigured_keylog(
-                    keylog_path, SOBER_NATIVE_KEYLOG_OVERRIDE_STATE
-                )
-            )
-            if reuse_existing:
-                log_buffer.log(
-                    'Launcher',
-                    'Using the existing Sober native TLS key log; preserving its user override',
-                )
-            elif not sober_bootstrap_keys.arm(
-                keylog_path, SOBER_NATIVE_KEYLOG_OVERRIDE_STATE, previous
-            ):
-                log_buffer.log('Launcher', 'Could not prepare private Sober TLS key log')
-                return False
-            proxy_env['SSLKEYLOGFILE'] = str(keylog_path)
-        except (OSError, subprocess.SubprocessError) as exc:
-            log_buffer.log('Launcher', f'Could not prepare Sober TLS key log: {exc}')
+        keylog_path = _prepare_sober_keylog(flatpak)
+        if keylog_path is None:
             return False
+        proxy_env['SSLKEYLOGFILE'] = str(keylog_path)
     try:
         result = _standard_user_run(
             [
@@ -2020,6 +2074,7 @@ def set_linux_client_env_proxy_override(  # ruff: ignore[too-many-return-stateme
             + (f': {detail}' if detail else ''),
         )
         return False
+    _publish_to_launch_wrapper(installation, proxy_url)
     _set_active_linux_proxy_client_key(installation.key)
     _write_linux_proxy_override_state(installation.key)
     log_buffer.log(
@@ -2032,29 +2087,38 @@ def clear_linux_client_env_proxy_override(  # ruff: ignore[too-many-return-state
     *, client_key: str | None = None
 ) -> bool:
     """Clear only the exact client environment names managed by Fleasion."""
-    key = client_key or _active_linux_proxy_client_key or _read_linux_proxy_override_state()
-    installation = _installation_for_client_key(key) if key is not None else None
-    if (
-        key is None
-        or key in ROSEMARY_CLIENT_KEYS
-        or (installation is not None and installation.client.runtime is LinuxClientRuntime.NATIVE)
-    ):
-        if key in ROSEMARY_CLIENT_KEYS:
-            if not _clear_rosemary_launcher_overrides():
-                return False
-            globals()['_active_rosemary_proxy_url'] = None
-        elif installation is not None and installation.client.runtime is LinuxClientRuntime.NATIVE:
-            globals()['_active_native_proxy_url'] = None
-        if key is not None and _active_linux_proxy_client_key == key:
+    persisted_key = _read_linux_proxy_override_state()
+    key = client_key or _active_linux_proxy_client_key or persisted_key
+    if key is None:
+        return True
+    launch_wrapper.proxy_file.withdraw()
+    if key in ROSEMARY_CLIENT_KEYS:
+        if not _clear_rosemary_launcher_overrides():
+            return False
+        globals()['_active_rosemary_proxy_url'] = None
+        if _active_linux_proxy_client_key == key:
             _set_active_linux_proxy_client_key(None)
         return True
-    if installation is None:
+    try:
+        client = get_linux_client(key)
+    except ValueError:
         return False
-    names = installation.client.proxy_environment_names
+
+    # What was armed decides what to clear, as the client may be uninstalled by now
+    native_armed = _active_linux_proxy_client_key == key and _active_native_proxy_url is not None
+    if native_armed:
+        globals()['_active_native_proxy_url'] = None
+        _set_active_linux_proxy_client_key(None)
+    if client.runtime is LinuxClientRuntime.NATIVE or (native_armed and persisted_key != key):
+        return True
+
+    names = client.proxy_environment_names
     restoration: str | None = None
     if key == LinuxClientKey.SOBER:
         try:
-            restoration = sober_bootstrap_keys.restore_option(SOBER_NATIVE_KEYLOG_OVERRIDE_STATE)
+            restoration = sober_bootstrap_keys.restore_option(
+                sober_bootstrap_keys.native_keylog_path(), SOBER_NATIVE_KEYLOG_OVERRIDE_STATE
+            )
         except (ValueError, TypeError) as exc:
             log_buffer.log('Launcher', f'Cannot restore Sober TLS key-log override: {exc}')
             return False
@@ -2062,7 +2126,7 @@ def clear_linux_client_env_proxy_override(  # ruff: ignore[too-many-return-state
     if not flatpak:
         log_buffer.log(
             'Launcher',
-            f'Cannot disarm {installation.display_name} Env Proxy: flatpak command not found',
+            f'Cannot disarm {client.display_name} Env Proxy: flatpak command not found',
         )
         return False
     try:
@@ -2073,21 +2137,20 @@ def clear_linux_client_env_proxy_override(  # ruff: ignore[too-many-return-state
                 '--user',
                 *(f'--unset-env={name}' for name in names),
                 *([restoration] if restoration is not None else []),
-                installation.app_id,
+                client.app_id,
             ],
             capture_output=True,
             text=True,
             timeout=10,
         )
     except (OSError, subprocess.SubprocessError) as exc:
-        log_buffer.log('Launcher', f'Could not disarm {installation.display_name} Env Proxy: {exc}')
+        log_buffer.log('Launcher', f'Could not disarm {client.display_name} Env Proxy: {exc}')
         return False
     if result.returncode != 0:
         detail = (result.stderr or result.stdout).strip()
         log_buffer.log(
             'Launcher',
-            f'Could not disarm {installation.display_name} Env Proxy'
-            + (f': {detail}' if detail else ''),
+            f'Could not disarm {client.display_name} Env Proxy' + (f': {detail}' if detail else ''),
         )
         return False
     if key == LinuxClientKey.SOBER and not sober_bootstrap_keys.clear(
@@ -2099,11 +2162,68 @@ def clear_linux_client_env_proxy_override(  # ruff: ignore[too-many-return-state
         _set_active_linux_proxy_client_key(None)
     if _read_linux_proxy_override_state() == key:
         _write_linux_proxy_override_state(None)
-    log_buffer.log('Launcher', f'Disarmed {installation.display_name} Env Proxy')
+    log_buffer.log('Launcher', f'Disarmed {client.display_name} Env Proxy')
     return True
 
 
-def arm_sober_native_keylog_override() -> bool:  # ruff: ignore[too-many-return-statements]
+def _read_sober_override(flatpak: str) -> str | None:
+    """Return Flatpak's user override for Sober, or None when it can't be read."""
+    try:
+        result = _standard_user_run(
+            [flatpak, 'override', '--user', '--show', SOBER_APP_ID],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        log_buffer.log('Launcher', f'Cannot inspect Sober TLS key-log override: {exc}')
+        return None
+    if result.returncode != 0:
+        log_buffer.log('Launcher', 'Cannot inspect Sober TLS key-log override')
+        return None
+    return result.stdout
+
+
+def _prepare_sober_keylog(flatpak: str) -> Path | None:
+    """Create Sober's private key log, remembering the user's own setting."""
+    override = _read_sober_override(flatpak)
+    if override is None:
+        return None
+    path = sober_bootstrap_keys.native_keylog_path()
+    previous = sober_bootstrap_keys.previous_keylog_override(override, path)
+    if not sober_bootstrap_keys.arm(path, SOBER_NATIVE_KEYLOG_OVERRIDE_STATE, previous):
+        log_buffer.log('Launcher', 'Cannot prepare a private Sober TLS key log')
+        return None
+    return path
+
+
+def _remove_unrecorded_sober_keylog() -> None:
+    """Turn off a key log that an earlier Fleasion left on without a record of it."""
+    flatpak = shutil.which('flatpak')
+    if not flatpak or not SOBER_FLATPAK_ROOT.is_dir():
+        return
+    override = _read_sober_override(flatpak)
+    path = sober_bootstrap_keys.native_keylog_path()
+    if override is None or sober_bootstrap_keys.keylog_override(override) != str(path):
+        return
+    try:
+        result = _standard_user_run(
+            [flatpak, 'override', '--user', '--unset-env=SSLKEYLOGFILE', SOBER_APP_ID],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        if result.returncode != 0:
+            log_buffer.log('Launcher', 'Could not turn off a leftover Sober TLS key log')
+            return
+        path.unlink(missing_ok=True)
+    except (OSError, subprocess.SubprocessError) as exc:
+        log_buffer.log('Launcher', f'Could not turn off a leftover Sober TLS key log: {exc}')
+        return
+    log_buffer.log('Launcher', 'Turned off a leftover Sober TLS key log')
+
+
+def arm_sober_native_keylog_override() -> bool:
     """Enable only Sober TLS key logging for Hosts File interception.
 
     This must not enable HTTP_PROXY or otherwise modify the client's existing
@@ -2114,33 +2234,8 @@ def arm_sober_native_keylog_override() -> bool:  # ruff: ignore[too-many-return-
     if not flatpak:
         log_buffer.log('Launcher', 'Cannot arm Sober TLS key logging: flatpak not found')
         return False
-    try:
-        previous_override = _standard_user_run(
-            [flatpak, 'override', '--user', '--show', SOBER_APP_ID],
-            capture_output=True,
-            text=True,
-            timeout=10,
-        )
-    except (OSError, subprocess.SubprocessError) as exc:
-        log_buffer.log('Launcher', f'Cannot inspect Sober TLS key-log override: {exc}')
-        return False
-    if previous_override.returncode != 0:
-        log_buffer.log('Launcher', 'Cannot inspect Sober TLS key-log override')
-        return False
-
-    keylog_path = sober_bootstrap_keys.native_keylog_path()
-    previous = sober_bootstrap_keys.previous_keylog_override(previous_override.stdout)
-    if (
-        previous['previous_present']
-        and previous['previous_value'] == str(keylog_path)
-        and sober_bootstrap_keys.reusable_preconfigured_keylog(
-            keylog_path, SOBER_NATIVE_KEYLOG_OVERRIDE_STATE
-        )
-    ):
-        log_buffer.log('Launcher', 'Reusing existing Sober native TLS key log in Hosts mode')
-        return True
-    if not sober_bootstrap_keys.arm(keylog_path, SOBER_NATIVE_KEYLOG_OVERRIDE_STATE, previous):
-        log_buffer.log('Launcher', 'Cannot prepare a private Sober TLS key log in Hosts mode')
+    keylog_path = _prepare_sober_keylog(flatpak)
+    if keylog_path is None:
         return False
 
     try:
@@ -2175,7 +2270,9 @@ def arm_sober_native_keylog_override() -> bool:  # ruff: ignore[too-many-return-
 def clear_sober_native_keylog_override() -> bool:  # ruff: ignore[too-many-return-statements]
     """Restore only a Fleasion-owned Sober SSLKEYLOGFILE override."""
     try:
-        restoration = sober_bootstrap_keys.restore_option(SOBER_NATIVE_KEYLOG_OVERRIDE_STATE)
+        restoration = sober_bootstrap_keys.restore_option(
+            sober_bootstrap_keys.native_keylog_path(), SOBER_NATIVE_KEYLOG_OVERRIDE_STATE
+        )
     except (ValueError, TypeError) as exc:
         log_buffer.log('Launcher', f'Cannot restore Sober TLS key log: {exc}')
         return False
@@ -2214,19 +2311,18 @@ def recover_stale_linux_client_env_proxy_override() -> bool:
     if not _clear_rosemary_launcher_overrides():
         return False
     key = _read_linux_proxy_override_state()
-    if key is None:
-        if (
-            SOBER_NATIVE_KEYLOG_OVERRIDE_STATE.exists()
-            or SOBER_NATIVE_KEYLOG_OVERRIDE_STATE.is_symlink()
-        ):
-            log_buffer.log('Launcher', 'Recovering stale Sober native TLS key-log override')
-            return clear_sober_native_keylog_override()
-        return True
-    log_buffer.log(
-        'Launcher',
-        f'Recovering stale Linux Env Proxy override for {key}',
-    )
-    return clear_linux_client_env_proxy_override(client_key=key)
+    if key is not None:
+        log_buffer.log('Launcher', f'Recovering stale Linux Env Proxy override for {key}')
+        if not clear_linux_client_env_proxy_override(client_key=key):
+            return False
+    if (
+        SOBER_NATIVE_KEYLOG_OVERRIDE_STATE.exists()
+        or SOBER_NATIVE_KEYLOG_OVERRIDE_STATE.is_symlink()
+    ):
+        log_buffer.log('Launcher', 'Recovering stale Sober native TLS key-log override')
+        return clear_sober_native_keylog_override()
+    _remove_unrecorded_sober_keylog()
+    return True
 
 
 def set_sober_env_proxy_override(proxy_url: str) -> bool:
@@ -2410,20 +2506,22 @@ def install_desktop_entries() -> DesktopInstallResult:
 
     launcher = f"""#!/bin/sh
 set -eu
-export FLEASION_USER_HOME="{USER_HOME}"
+export FLEASION_USER_HOME={shlex.quote(str(USER_HOME))}
 {pythonpath}{f'cd {working_dir_literal}' if working_dir is not None else ':'}
 exec {command_literal} "$@"
 """
     _write_executable_script(LINUX_LAUNCHER_PATH, launcher)
 
     icon_path = installed_icon or get_icon_path()
-    icon_line = f'Icon={icon_path}\n' if icon_path is not None else 'Icon=fleasion\n'
+    icon_line = (
+        f'Icon={entry_string(str(icon_path))}\n' if icon_path is not None else 'Icon=fleasion\n'
+    )
     desktop_entry = (
         '[Desktop Entry]\n'
         'Type=Application\n'
         f'Name={APP_METADATA.name}\n'
         'Comment=Roblox asset interceptor and replacer for Sober\n'
-        f'Exec={shlex.quote(str(LINUX_LAUNCHER_PATH))}\n'
+        f'Exec={exec_argument(str(LINUX_LAUNCHER_PATH))}\n'
         f'{icon_line}'
         'Terminal=false\n'
         'Categories=Game;Utility;\n'

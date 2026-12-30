@@ -942,7 +942,8 @@ class Document:
         OSError
             If the path can't be read.
         RbxError
-            If the data is not a Roblox document, or is damaged.
+            If the data is not a Roblox document, is damaged, or would take
+            more memory than 1 GiB and 1024 times its size.
         """
     @overload
     def to_rbxm(self, *, out: None = None) -> bytes:
@@ -968,7 +969,7 @@ class Document:
         """Whether the document is a place rather than a model: whether it holds a service, such as Workspace, or a DataModel."""
     @property
     def roots(self) -> list[Instance]:
-        """The instances without a parent, in the order they were added."""
+        """The instances without a parent, in the order they were added or their file lists them."""
     @property
     def instances(self) -> list[Instance]:
         """Every instance, in the order they were added."""
@@ -982,13 +983,6 @@ class Document:
     @property
     def shared_strings(self) -> list[bytes]:
         """The distinct shared strings the document's properties hold."""
-    def copy_unknown_data(self, source: Document) -> None:
-        """Copy the chunks and property payloads this does not decode from another document.
-
-        A document rebuilt from another keeps them this way. A copied property
-        payload is only written while its class has as many instances as it
-        was read with.
-        """
     def create(self, class_name: str, *, parent: Instance | None = None) -> Instance:
         """Add an instance with a new referent, under `parent` or as a root.
 

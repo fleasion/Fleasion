@@ -25,8 +25,8 @@ from PySide6.QtWidgets import (
 
 from fleasion.appearance import accent_name
 from fleasion.gui.appearance_controls import AccentSelector
-from fleasion.gui.glass import chrome
 from fleasion.gui.collapsible_section import CollapsibleSection
+from fleasion.gui.glass import chrome
 from fleasion.gui.theme import ThemeManager
 
 if TYPE_CHECKING:
@@ -37,14 +37,12 @@ if TYPE_CHECKING:
 
 
 @pytest.fixture
-def app() -> Iterator[QApplication]:
-    existing = QApplication.instance()
-    application = existing if isinstance(existing, QApplication) else QApplication([])
+def app(qapp: QApplication) -> Iterator[QApplication]:
     ThemeManager.apply_appearance('Fusion', 'Dark', 'Ice')
-    yield application
+    yield qapp
     ThemeManager.apply_appearance('Fusion', 'Dark', 'Ice')
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-    application.processEvents()
+    qapp.processEvents()
 
 
 def test_interrupted_section_reopen_does_not_squash_children(app: QApplication) -> None:

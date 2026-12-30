@@ -23,15 +23,13 @@ _SP = QStyle.StandardPixmap
 
 
 @pytest.fixture
-def app() -> Iterator[QApplication]:
-    existing = QApplication.instance()
-    application = existing if isinstance(existing, QApplication) else QApplication([])
+def app(qapp: QApplication) -> Iterator[QApplication]:
     theme = QIcon.themeName()
 
     # Stand in for Windows and macOS, which have no dialog icons in a theme
     QIcon.setThemeName('')
     try:
-        yield application
+        yield qapp
     finally:
         QIcon.setThemeName(theme)
         ThemeManager.apply_appearance('Fusion', 'Dark', 'Ice')

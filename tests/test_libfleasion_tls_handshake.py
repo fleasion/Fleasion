@@ -29,6 +29,7 @@ def test_client_hello_server_name_is_normalized() -> None:
     assert hello == ClientHello.parse(_client_hello(b'assetdelivery.roblox.com'))
     assert ClientHello.parse(_client_hello(None)).server_name is None
     assert ClientHello.parse(_client_hello('café'.encode())).server_name is None
+    assert ClientHello.parse(_client_hello(b'')).server_name is None
     with pytest.raises(TlsRecordError, match='Truncated TLS hello'):
         ClientHello.parse(b'\x03\x03')
 

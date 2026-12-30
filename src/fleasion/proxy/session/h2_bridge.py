@@ -77,7 +77,9 @@ def _valid_h2_request_target(method: bytes | None, path: bytes | None) -> bool:
     )
 
 
-def _as_http1(headers: H2Headers, body: bytes | bytearray, *, request: bool) -> bytes:
+def _as_http1(
+    headers: H2Headers, body: bytes | bytearray, *, request: bool, head_response: bool = False
+) -> bytes:
     pseudo = dict(headers)
     authority = b''
     if request:
@@ -96,7 +98,10 @@ def _as_http1(headers: H2Headers, body: bytes | bytearray, *, request: bool) -> 
 
     lines = [first]
     for name, value in headers:
-        if name.startswith(b':') or name in _HOP_HEADERS or name in {b'content-length', b'host'}:
+        if name.startswith(b':') or name in _HOP_HEADERS or name == b'host':
+            continue
+        # Without a body to measure, a HEAD response is the only source of the length
+        if name == b'content-length' and not head_response:
             continue
         lines.append(name + b': ' + value)
     if request:
@@ -130,6 +135,7 @@ def _as_http2(
     first, *lines = raw.split(b'\r\n')
     parts = first.split(b' ', 2)
     body_forbidden = False
+    declares_length = False
     if request:
         if len(parts) < 3 or not parts[2].startswith(b'HTTP/1.'):
             msg = 'Feature engine produced an invalid HTTP/1 request'
@@ -145,7 +151,9 @@ def _as_http2(
             msg = 'Feature engine produced an invalid HTTP/1 response'
             raise ValueError(msg)
         status = int(parts[1])
-        body_forbidden = request_method == b'HEAD' or status in {204, 304} or 100 <= status < 200
+        bodyless_status = status in {204, 304} or 100 <= status < 200
+        body_forbidden = request_method == b'HEAD' or bodyless_status
+        declares_length = body_forbidden and not bodyless_status
         if body_forbidden and body:
             msg = 'Feature engine produced a body for a bodyless HTTP response'
             raise ValueError(msg)
@@ -157,7 +165,10 @@ def _as_http2(
             raise ValueError(msg)
         name = name.strip().lower()
         value = value.strip()
-        if name in _HOP_HEADERS or name in {b'host', b'content-length'}:
+        if name in _HOP_HEADERS or name == b'host':
+            continue
+        # A zero only counts the body the feature engine does not have
+        if name == b'content-length' and not (declares_length and value != b'0'):
             continue
         if not name or name.startswith(b':'):
             msg = 'Feature engine produced a malformed header name'
@@ -280,6 +291,10 @@ class _Request:
     perf_route_wait_seconds: float = 0.0
     perf_frame_count: int = 0
 
+    @property
+    def is_head(self) -> bool:
+        return (b':method', b'HEAD') in self.headers
+
 
 class _Peer:
     def __init__(self, writer: asyncio.StreamWriter, *, client_side: bool) -> None:
@@ -289,6 +304,9 @@ class _Peer:
         self.window = asyncio.Event()
         self.window.set()
         self.terminated = False
+
+        # Received bytes per stream that still count against the connection's window
+        self.held_window: dict[int, int] = {}
 
     async def start(self, *, disable_push: bool = False) -> None:
         async with self.lock:
@@ -319,15 +337,29 @@ class _Peer:
             ):
                 # Wake blocked sends even when the peer resets a stream without updating its window
                 self.window.set()
+            for event in events:
+                if isinstance(event, DataReceived) and event.flow_controlled_length:
+                    held = self.held_window.get(event.stream_id, 0)
+                    self.held_window[event.stream_id] = held + event.flow_controlled_length
             self.writer.write(self.h2.data_to_send())
         await self.writer.drain()
         return events
 
     async def acknowledge(self, stream: int, size: int) -> None:
         async with self.lock:
+            # Never credit bytes twice that release() already handed back
+            held = self.held_window.pop(stream, 0)
+            size = min(size, held)
+            if held > size:
+                self.held_window[stream] = held - size
             self.h2.acknowledge_received_data(size, stream)
             self.writer.write(self.h2.data_to_send())
         await self.writer.drain()
+
+    async def release(self, stream: int) -> None:
+        """Credit everything a finished stream received but nobody will read."""
+        if held := self.held_window.get(stream):
+            await self.acknowledge(stream, held)
 
     async def send(
         self,
@@ -787,6 +819,10 @@ class H2FeatureBridge:
                 with contextlib.suppress(OSError, H2Error):
                     await self.server.reset(request.upstream_id)
                 self.upstream_requests.pop(request.upstream_id, None)
+
+                # Data left in the queue would shrink the window of every other download
+                with contextlib.suppress(OSError, H2Error):
+                    await self.server.release(request.upstream_id)
             self._release_response_body(request)
             self.requests.pop(stream, None)
 
@@ -950,6 +986,7 @@ class H2FeatureBridge:
                             request.response_headers,
                             request.response_body,
                             request=False,
+                            head_response=request.is_head,
                         )
                         if request.response_trailers is not None:
                             expected_headers, expected_body = _as_http2(

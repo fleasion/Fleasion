@@ -12,7 +12,7 @@ use std::sync::Arc;
 #[cfg(feature = "python")]
 use pyo3::prelude::*;
 
-use super::{AnimationError, Keyframe, Rig, name, number, rig_of, rigs};
+use super::{AnimationError, Keyframe, Rig, name, number, rig_of_keyframes, rigs};
 use crate::mesh::Geometry;
 use crate::rbx::{Color3, Document, Instance, Referent, Variant, Vector3};
 use crate::source::Source;
@@ -198,7 +198,7 @@ impl Playback {
         if keyframes.is_empty() {
             return Err(AnimationError::NoKeyframes);
         }
-        let rig = rig_of(&keyframes, false);
+        let rig = rig_of_keyframes(&keyframes);
         return Ok(match rigs::skeleton(rig) {
             Some(skeleton) => Self::posed(rig, skeleton.clone(), keyframes),
             None => Self::blocks(keyframes),
@@ -218,7 +218,7 @@ impl Playback {
         let Some(document) = rig_document else {
             return Ok(Self::blocks(keyframes));
         };
-        let rig = rig_of(&keyframes, false);
+        let rig = rig_of_keyframes(&keyframes);
         let skeleton = Skeleton::read(document, |name| rigs::part_mesh(rig, name))?;
         return Ok(Self::posed(rig, skeleton, keyframes));
     }
@@ -291,7 +291,8 @@ impl Playback {
     }
 
     /// Every part's world transform at `time` seconds, clamped to the
-    /// animation. A part no joint reaches from the root stays at rest
+    /// animation, or at its start if `time` is not a number. A part no joint
+    /// reaches from the root stays at rest
     pub fn transforms(&self, time: f64) -> Vec<Transform> {
         let poses = self.poses(time);
         let pose = |part: usize| poses.get(&self.parts[part].name).copied();
@@ -336,9 +337,10 @@ impl Playback {
         let (before, after, alpha) = self.around(time);
         let mut poses = after.poses.clone();
         for (part, start) in &before.poses {
-            let pose = match after.poses.get(part) {
-                Some(end) => start.lerp(end, alpha),
-                None => *start,
+            let pose = match (before.motions.get(part), after.poses.get(part)) {
+                (Some(motion), _) => motion.at(time),
+                (None, Some(end)) => start.lerp(end, alpha),
+                (None, None) => *start,
             };
             poses.insert(part.clone(), pose);
         }
@@ -353,7 +355,7 @@ impl Playback {
             &self.keyframes[0],
             &self.keyframes[self.keyframes.len() - 1],
         );
-        if time <= first.time {
+        if time.is_nan() || time <= first.time {
             return (first, first, 0.);
         }
         if time >= last.time {
@@ -363,6 +365,11 @@ impl Playback {
             .keyframes
             .partition_point(|keyframe| keyframe.time <= time)
             .min(self.keyframes.len() - 1);
+
+        // Keyframes whose times are not numbers are neither before nor after
+        if after == 0 {
+            return (first, first, 0.);
+        }
         let (before, after) = (&self.keyframes[after - 1], &self.keyframes[after]);
         let span = after.time - before.time;
         let alpha = if span > 0. {

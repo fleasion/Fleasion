@@ -21,11 +21,13 @@
 //! `python` feature, this is also `libfleasion.rbx`.
 
 pub mod binary;
+mod budget;
 mod document;
 mod name;
 pub mod properties;
 #[cfg(feature = "python")]
 pub(crate) mod python;
+mod shared_strings;
 #[cfg(test)]
 mod tests;
 mod text;
@@ -38,6 +40,8 @@ use std::io::BufRead;
 use crate::asset::AssetKind;
 use crate::compression::CompressionError;
 use crate::source::{FileError, Source};
+
+use budget::Budget;
 
 pub use document::{Document, Instance, RawChunk, RawProperty, Referent};
 pub use name::Name;
@@ -142,12 +146,13 @@ pub fn strip_prefix(data: &[u8]) -> &[u8] {
 /// Read a document in either format, from data or a file
 pub fn decode<'a>(source: impl Into<Source<'a>>) -> Result<Document, RbxError> {
     let data = source.into().read()?;
+    let budget = Budget::for_file(data.len());
     let data = crate::compression::unwrap(&data, MAX_DOCUMENT_SIZE)?;
     if data.starts_with(binary::MAGIC) {
-        return binary::decode(&data);
+        return binary::decode_within(&data, budget);
     }
     if looks_like_xml(&data) {
-        return xml::decode(&data);
+        return xml::decode_within(&data, budget);
     }
     return Err(RbxError::Malformed("not a Roblox document".to_owned()));
 }
@@ -218,10 +223,11 @@ pub fn convert<'a>(source: impl Into<Source<'a>>, to: AssetKind) -> Result<Vec<u
     if to_binary == binary {
         return Ok(payload.into_owned());
     }
+    let budget = Budget::for_file(data.len());
     let document = if binary {
-        binary::decode(&payload)?
+        binary::decode_within(&payload, budget)?
     } else {
-        xml::decode(&payload)?
+        xml::decode_within(&payload, budget)?
     };
     return Ok(if to_binary {
         binary::encode(&document)

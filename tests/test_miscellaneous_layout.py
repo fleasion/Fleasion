@@ -12,15 +12,6 @@ import fleasion.gui.rando_stuff_tab as rando
 from fleasion.gui.collapsible_section import CollapsibleSection
 from fleasion.widgets.spring_animation import SpringAnimation
 
-_app: QApplication | None = None
-
-
-def _qapp() -> QApplication:
-    global _app
-    app = QApplication.instance()
-    _app = cast('QApplication', app) if app is not None else QApplication([])
-    return _app
-
 
 def _load_accounts() -> list[dict[str, str]]:
     return [
@@ -75,12 +66,12 @@ def _build_tab(monkeypatch: pytest.MonkeyPatch) -> rando.RandoStuffTab:
     tab = rando.RandoStuffTab()
     tab.resize(1200, 800)
     tab.show()
-    _qapp().processEvents()
+    QApplication.processEvents()
     return tab
 
 
+@pytest.mark.usefixtures('qapp')
 def test_miscellaneous_uses_modifications_style_sections(monkeypatch: pytest.MonkeyPatch) -> None:
-    _qapp()
     tab = _build_tab(monkeypatch)
 
     sections = (
@@ -106,11 +97,11 @@ def test_miscellaneous_uses_modifications_style_sections(monkeypatch: pytest.Mon
 
     tab.close()
     tab.deleteLater()
-    _qapp().processEvents()
+    QApplication.processEvents()
 
 
+@pytest.mark.usefixtures('qapp')
 def test_account_manager_is_compact_two_column_layout(monkeypatch: pytest.MonkeyPatch) -> None:
-    _qapp()
     tab = _build_tab(monkeypatch)
     section = _section(tab, '_account_manager_section')
 
@@ -128,14 +119,15 @@ def test_account_manager_is_compact_two_column_layout(monkeypatch: pytest.Monkey
 
     tab.close()
     tab.deleteLater()
-    _qapp().processEvents()
+    QApplication.processEvents()
 
 
-def test_collapsed_misc_sections_shrink_to_header_height(monkeypatch: pytest.MonkeyPatch) -> None:
-    app = _qapp()
+def test_collapsed_misc_sections_shrink_to_header_height(
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
     tab = _build_tab(monkeypatch)
     tab.resize(1450, 1000)
-    app.processEvents()
+    qapp.processEvents()
 
     sections = (
         _section(tab, '_rejoin_section'),
@@ -150,7 +142,7 @@ def test_collapsed_misc_sections_shrink_to_header_height(monkeypatch: pytest.Mon
     for section in sections:
         animation = _section_animation(section)
         animation.finish()
-    app.processEvents()
+    qapp.processEvents()
 
     # A collapsed card must occupy only its header/outline size.  In the buggy
     # layout, the viewport's spare height was redistributed evenly across all
@@ -162,4 +154,4 @@ def test_collapsed_misc_sections_shrink_to_header_height(monkeypatch: pytest.Mon
 
     tab.close()
     tab.deleteLater()
-    app.processEvents()
+    qapp.processEvents()

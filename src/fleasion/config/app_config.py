@@ -75,7 +75,7 @@ class AppConfig:
             stored.get('proxy_features_enabled', True) is True
             or stored.get('macos_rosemary_enabled') is True
         ):
-            file.flush()
+            file.save()
 
         return cls(file.settings, file.layout, file.state, profiles, file)
 

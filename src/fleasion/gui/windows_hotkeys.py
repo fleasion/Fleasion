@@ -11,6 +11,7 @@ import ctypes
 import queue
 import sys
 import threading
+import time
 from ctypes import wintypes
 from typing import TYPE_CHECKING, Protocol, cast
 
@@ -47,6 +48,7 @@ class _User32(Protocol):
     UnhookWindowsHookEx: _WinFunction
     CallNextHookEx: _WinFunction
     SetWindowsHookExW: _WinFunction
+    MsgWaitForMultipleObjects: _WinFunction
 
 
 class _Kernel32(Protocol):
@@ -87,6 +89,27 @@ def _install_mouse_wheel_hook_runtime(
         ctypes.c_ssize_t, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM
     )
     user32 = _windll().user32
+    kernel32 = _windll().kernel32
+
+    # Without these, ctypes cuts handles and pointers down to 32 bits
+    kernel32.GetModuleHandleW.argtypes = (wintypes.LPCWSTR,)
+    kernel32.GetModuleHandleW.restype = wintypes.HMODULE
+    user32.SetWindowsHookExW.argtypes = (
+        ctypes.c_int,
+        callback_type,
+        wintypes.HINSTANCE,
+        wintypes.DWORD,
+    )
+    user32.SetWindowsHookExW.restype = wintypes.HHOOK
+    user32.CallNextHookEx.argtypes = (
+        wintypes.HHOOK,
+        ctypes.c_int,
+        wintypes.WPARAM,
+        wintypes.LPARAM,
+    )
+    user32.CallNextHookEx.restype = ctypes.c_ssize_t
+    user32.UnhookWindowsHookEx.argtypes = (wintypes.HHOOK,)
+    user32.UnhookWindowsHookEx.restype = wintypes.BOOL
 
     @callback_type
     def callback(code: int, message: int, lparam: int) -> int:
@@ -97,8 +120,11 @@ def _install_mouse_wheel_hook_runtime(
                 wheel_events.put('up' if delta > 0 else 'down')
         return user32.CallNextHookEx(None, code, message, lparam)
 
-    hook = user32.SetWindowsHookExW(14, callback, ctypes.windll.kernel32.GetModuleHandleW(None), 0)
-    return (hook, callback) if hook else None
+    hook = user32.SetWindowsHookExW(14, callback, kernel32.GetModuleHandleW(None), 0)
+    if not hook:
+        log_buffer.log('CustomFFlags', 'Could not listen for mouse wheel keybinds.')
+        return None
+    return hook, callback
 
 
 MOD_SHIFT = 0x01
@@ -107,6 +133,9 @@ MOD_ALT = 0x04
 MOD_WIN = 0x08
 MODIFIER_MASK = MOD_SHIFT | MOD_CTRL | MOD_ALT | MOD_WIN
 
+
+_QS_ALLINPUT = 0x04FF
+"""Wake for any message, including the ones that run a hook."""
 
 _VK_SHIFT = 0x10
 _VK_CONTROL = 0x11
@@ -464,8 +493,7 @@ class WindowsHotkeyService(QObject):
             )
         )
         try:
-            while not self._stop.wait(self._POLL_SECONDS):
-                self._pump_windows_messages()
+            while not self._wait_for_next_poll(hooked=mouse_hook is not None):
                 while not wheel_events.empty():
                     direction = wheel_events.get_nowait()
                     modifiers = active_modifiers()
@@ -491,6 +519,26 @@ class WindowsHotkeyService(QObject):
         finally:
             if mouse_hook is not None:
                 _windll().user32.UnhookWindowsHookEx(mouse_hook[0])
+
+    def _wait_for_next_poll(self, *, hooked: bool) -> bool:
+        """Wait one poll interval, and return whether to stop.
+
+        Windows holds back every mouse event until this thread has run the hook,
+        so with one installed it must answer messages as they arrive.
+        """
+        if not hooked:
+            stopped = self._stop.wait(self._POLL_SECONDS)
+            self._pump_windows_messages()
+            return stopped
+
+        user32 = _windll().user32
+        deadline = time.monotonic() + self._POLL_SECONDS
+        while (remaining := deadline - time.monotonic()) > 0:
+            user32.MsgWaitForMultipleObjects(
+                0, None, 0, max(1, int(remaining * 1000)), _QS_ALLINPUT
+            )
+            self._pump_windows_messages()
+        return self._stop.is_set()
 
     def _emit_activation(self, name: str) -> None:
         """Emit only while the Qt signal owner is still alive."""

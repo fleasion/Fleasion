@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     import pytest
+    from requests.cookies import RequestsCookieJar
 
 _HTTP_ERROR_STATUS = 400
 
@@ -64,6 +65,7 @@ class _ProxyMasterStub:
 
 class _SettingsOwner(subplace_joiner_tab.SubplaceJoinerTab):
     armed: tuple[str, str] | None = None
+    _settings_unreadable = False
 
     def _arm_join(self, place_id: int | str, job_id: str) -> None:
         self.armed = (str(place_id), job_id)
@@ -75,6 +77,7 @@ class _SettingsOwner(subplace_joiner_tab.SubplaceJoinerTab):
         owner.favorites = []
         owner.set_custom_names({})
         owner.reset_place_name_cache()
+        owner._join_lock = threading.Lock()
         return owner
 
     def set_custom_names(self, names: dict[str, str]) -> None:
@@ -287,7 +290,9 @@ def test_subplace_recent_name_resolves_with_authenticated_multiget() -> None:
     owner.install_get(fake_get)
 
     assert owner.resolve_place_name('537413528', 'cookie-secret') == 'Build A Boat For Treasure'
-    assert calls[0][1]['cookies'] == {'.ROBLOSECURITY': 'cookie-secret'}
+    assert dict(cast('RequestsCookieJar', calls[0][1]['cookies'])) == {
+        '.ROBLOSECURITY': 'cookie-secret'
+    }
 
 
 def test_subplace_recent_name_uses_public_fallback_without_cookie() -> None:
@@ -323,13 +328,13 @@ def test_subplace_recent_name_failure_does_not_cache_raw_place_id(
         callbacks.append(name)
         done.set()
 
-    monkeypatch.setattr(subplace_joiner_tab, '_wait_for_roblosecurity', lambda: '')
+    monkeypatch.setattr(subplace_joiner_tab, '_get_roblosecurity', lambda **_kw: '')
     owner.install_place_name_resolver(resolve_none)
     owner.install_main_callback(run_on_main)
 
     owner.fetch_place_name('537413528', record_callback)
 
-    assert done.wait(2) is False
+    assert done.wait(0.3) is False
     assert callbacks == []
     assert owner.place_name_cache() == {}
 
@@ -467,11 +472,14 @@ def test_subplace_joiner_default_join_remains_simple_deeplink(
     owner = _settings_owner()
     owner.__dict__['_rando_tab'] = None
     urls: list[str] = []
+    done = threading.Event()
     monkeypatch.setattr(subplace_joiner_tab, '_get_roblosecurity', lambda **_kw: None)
     def record_launch(uri: str) -> None:
         urls.append(uri)
+        done.set()
 
     owner.__dict__['_launch_roblox_uri'] = record_launch
     owner._join_place('54321')
+    assert done.wait(2)
     assert urls == ['roblox://experiences/start?placeId=54321']
     assert owner.armed == ('54321', '')

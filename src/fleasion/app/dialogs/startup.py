@@ -11,11 +11,14 @@ from fleasion.app.dialogs.common import visible_parent_widget, window_handle
 from fleasion.app.elevation import is_admin, relaunch_as_admin
 from fleasion.config.types import ProxyMode
 from fleasion.localization import tr
+from fleasion.metadata import APP_METADATA
 from fleasion.utils import (
     CONFIG_DIR,
     log_buffer,
+    run_in_thread,
 )
 lazy from fleasion.utils.integration import autostart, shortcuts as desktop_integration
+lazy from fleasion.utils.linux import proxy_helper as linux_proxy_helper
 
 if TYPE_CHECKING:
     from fleasion.app.dialogs.onboarding import StartupOptions
@@ -151,6 +154,37 @@ def show_run_on_boot_failure(
     return False
 
 
+def offer_linux_helper_update() -> None:
+    """Ask once per version whether to replace an installed proxy helper of another version."""
+    version = APP_METADATA.version
+    if (
+        linux_proxy_helper.helper_update_declined(version)
+        or not linux_proxy_helper.installed_helper_needs_update()
+    ):
+        return
+
+    prompt = QMessageBox(visible_parent_widget())
+    prompt.setWindowTitle(tr('app.linux_proxy_helper.update_title'))
+    prompt.setIcon(QMessageBox.Icon.Information)
+    prompt.setText(tr('app.linux_proxy_helper.update_message'))
+    prompt.setInformativeText(tr('app.linux_proxy_helper.update_details'))
+    update_button = prompt.addButton(
+        tr('app.linux_proxy_helper.update_now'), QMessageBox.ButtonRole.AcceptRole
+    )
+    not_now_button = prompt.addButton(tr('app.not_now'), QMessageBox.ButtonRole.RejectRole)
+    prompt.setDefaultButton(update_button)
+    prompt.setEscapeButton(not_now_button)
+    prompt.exec()
+
+    if prompt.clickedButton() is not update_button:
+        log_buffer.log('ProxyHelper', 'Linux proxy helper update declined')
+        linux_proxy_helper.decline_helper_update(version)
+        return
+
+    # The password prompt can stay open for minutes
+    run_in_thread(linux_proxy_helper.ensure_privileged_helper_installed)()
+
+
 def show_desktop_integration_failure(parent: QWidget | None) -> None:
     msg = QMessageBox(parent)
     msg.setWindowTitle(tr('app.desktop_integration_failed'))
@@ -192,4 +226,4 @@ def complete_first_time_setup(app_config: AppConfig, options: StartupOptions) ->
     app_config.state.first_time_setup_complete = True
 
     # Finishing setup is written at once, so a crash can't bring it back
-    app_config.file.flush()
+    app_config.file.save()

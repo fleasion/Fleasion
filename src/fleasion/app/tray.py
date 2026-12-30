@@ -70,6 +70,7 @@ from fleasion.utils import (
     log_buffer,
     open_folder,
     run_in_thread,
+    time_tracker,
 )
 from fleasion.utils.linux.client_registry import LINUX_CLIENTS_BY_KEY
 from fleasion.utils.playtime import PLAYTIME
@@ -712,8 +713,7 @@ class SystemTray:
                 self.proxy_master.start()
             else:
                 log_buffer.log('Proxy', 'Proxy features enabled: requesting administrator relaunch')
-                self.app_config.file.flush()
-                if _relaunch_as_admin():
+                if self._save_for_relaunch() and _relaunch_as_admin():
                     self._exiting = True
                     self.app.quit()
                     return
@@ -721,7 +721,7 @@ class SystemTray:
                 self.app_config.settings.proxy_features_enabled = False
                 log_buffer.log(
                     'Proxy',
-                    'Administrator relaunch was cancelled; proxy features remain disabled',
+                    'Administrator relaunch did not happen; proxy features remain disabled',
                 )
                 enabled = False
         else:
@@ -906,6 +906,12 @@ class SystemTray:
         """Show Replacer Config window (Dashboard)."""
         self._set_dashboard_foreground_mode(enabled=True)
         if self.dashboard_window:
+            if self.dashboard_window.isMinimized():
+                # Showing it alone leaves it in the taskbar, and showNormal()
+                # would lose a maximised size
+                state = self.dashboard_window.windowState()
+                self.dashboard_window.setWindowState(state & ~Qt.WindowState.WindowMinimized)
+
             self.dashboard_window.show()
             self.dashboard_window.raise_()
             self.dashboard_window.activateWindow()
@@ -994,8 +1000,9 @@ class SystemTray:
 
     def _toggle_dashboard(self) -> None:
         """Toggle dashboard visibility."""
-        if self.dashboard_window and self.dashboard_window.isVisible():
-            self.dashboard_window.hide()
+        window = self.dashboard_window
+        if window and window.isVisible() and not window.isMinimized():
+            window.hide()
             self._set_dashboard_foreground_mode(enabled=False)
         else:
             self.show_replacer_config()
@@ -1023,8 +1030,18 @@ class SystemTray:
             return
 
         self._dashboard_close_notice_shown = True
+        self._show_notification(tr('tray.dashboard_closed_notice'))
+
+    def notify_helper_lost(self) -> None:
+        """Say that Roblox may no longer be going through the proxy."""
+        self._show_notification(tr('tray.macos_helper_lost'))
+
+    def notify_reopen_launcher(self, name: str) -> None:
+        """Say that a launcher has to close before it can be set up for Fleasion."""
+        self._show_notification(tr('tray.reopen_launcher', client=name))
+
+    def _show_notification(self, message: str) -> None:
         title = APP_METADATA.name
-        message = tr('tray.dashboard_closed_notice')
         if sys.platform == 'darwin' and self._macos_menu_bridge is not None:
             self._macos_menu_bridge.queue_notification(title, message)
             return
@@ -1167,7 +1184,17 @@ class SystemTray:
         """Open Ko-fi page in browser."""
         QDesktopServices.openUrl(QUrl(f'https://{APP_KOFI}'))
 
-    def restart_fleasion(self) -> bool | None:
+    def _save_for_relaunch(self) -> bool:
+        """Write everything the next process reads, or report that it would start outdated."""
+        time_tracker.save(self.app_config.state)
+        try:
+            self.app_config.file.flush()
+        except OSError as exc:
+            log_buffer.log('Restart', f'Not relaunching, settings could not be saved: {exc}')
+            return False
+        return True
+
+    def restart_fleasion(self, *, as_admin: bool = False) -> bool | None:
         """Verified relaunch used when a setting change needs a new process.
 
         The current proxy remains alive until the final child owns the
@@ -1184,12 +1211,13 @@ class SystemTray:
         )
         requires_admin = bool(
             sys.platform == 'win32'
-            and self.app_config.settings.proxy_mode is not ProxyMode.ENV
+            and (as_admin or self.app_config.settings.proxy_mode is not ProxyMode.ENV)
             and not _app_is_admin()
         )
 
         # The new process reads the settings file, so pending changes go first
-        self.app_config.file.flush()
+        if not self._save_for_relaunch():
+            return False
         try:
             restarted = restart_fleasion_normally(
                 preserve_env_proxy_player=preserve_player,

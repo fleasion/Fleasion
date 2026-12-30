@@ -25,24 +25,15 @@ from PySide6.QtWidgets import (
 
 from fleasion import localization
 from fleasion.gui.collapsible_section import CollapsibleSection
-from fleasion.widgets.spring_animation import SpringAnimation
 from fleasion.gui.modifications_tab import ModificationsTab, ModRowWidget
 from fleasion.gui.rando_stuff_tab import RandoStuffTab
 from fleasion.gui.theme import ThemeManager
 from fleasion.localization import get_language, set_language, tr
 from fleasion.translations.pt import PORTUGUESE
+from fleasion.widgets.spring_animation import SpringAnimation
 
 type SourceTuple = tuple[str, str]
 
-
-_app: QApplication | None = None
-
-
-def _qapp() -> QApplication:
-    global _app
-    app = QApplication.instance()
-    _app = cast('QApplication', app) if app is not None else QApplication([])
-    return _app
 
 
 def _register_language(
@@ -152,6 +143,7 @@ class _FakeModificationManager(QObject):
         self.fast_flags_enabled: bool = False
         self.fast_flags: dict[str, str] = {}
         self.framerate_cap: int | str = 0
+        self.saved_file_unreadable = False
         self.pending_modifications_queue = _PendingQueue()
 
     def reset_framerate_cap(self) -> None:
@@ -165,9 +157,9 @@ class _FakeModificationManager(QObject):
 
 
 def test_remove_source_accepts_every_registered_language_token(
+    qapp: QApplication,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    app = _qapp()
     pseudo = dict(localization.ENGLISH)
     pseudo['replacer.action.remove'] = 'Supprimer'
     _register_language(monkeypatch, 'fr-test', pseudo)
@@ -202,12 +194,13 @@ def test_remove_source_accepts_every_registered_language_token(
             row.close()
             row.deleteLater()
         set_language(previous_language)
-        app.processEvents()
+        qapp.processEvents()
 
 
 @pytest.mark.parametrize('language', _TRANSLATED_LANGUAGES)
-def test_translated_modifications_tab_does_not_clip_visible_controls(language: str) -> None:
-    app = _qapp()
+def test_translated_modifications_tab_does_not_clip_visible_controls(
+    qapp: QApplication, language: str
+) -> None:
     previous_language = get_language()
     set_language(language)
     tab = None
@@ -217,7 +210,7 @@ def test_translated_modifications_tab_does_not_clip_visible_controls(language: s
         # skybox/texture rows while still being a usable application width.
         tab.resize(669, 2500)
         tab.show()
-        app.processEvents()
+        qapp.processEvents()
 
         clipped: list[tuple[str, str, int, int]] = []
         for label in tab.findChildren(QLabel):
@@ -247,12 +240,13 @@ def test_translated_modifications_tab_does_not_clip_visible_controls(language: s
             tab.close()
             tab.deleteLater()
         set_language(previous_language)
-        app.processEvents()
+        qapp.processEvents()
 
 
 @pytest.mark.parametrize('language', _TRANSLATED_LANGUAGES)
-def test_translated_buttons_fit_content_without_consuming_surplus_width(language: str) -> None:
-    app = _qapp()
+def test_translated_buttons_fit_content_without_consuming_surplus_width(
+    qapp: QApplication, language: str
+) -> None:
     previous_language = get_language()
     set_language(language)
     tab = None
@@ -260,7 +254,7 @@ def test_translated_buttons_fit_content_without_consuming_surplus_width(language
         tab = _make_tab(_FakeModificationManager())
         tab.resize(1700, 800)
         tab.show()
-        app.processEvents()
+        qapp.processEvents()
 
         apply_all_text = tr('ui.gui.modifications_tab.apply_to_all_sky_faces')
         apply_all = next(
@@ -280,12 +274,13 @@ def test_translated_buttons_fit_content_without_consuming_surplus_width(language
             tab.close()
             tab.deleteLater()
         set_language(previous_language)
-        app.processEvents()
+        qapp.processEvents()
 
 
 @pytest.mark.parametrize('language', _TRANSLATED_LANGUAGES)
-def test_translated_modification_statuses_resize_when_text_changes(language: str) -> None:
-    app = _qapp()
+def test_translated_modification_statuses_resize_when_text_changes(
+    qapp: QApplication, language: str
+) -> None:
     previous_language = get_language()
     set_language(language)
     tab = None
@@ -293,24 +288,25 @@ def test_translated_modification_statuses_resize_when_text_changes(language: str
         tab = _make_tab(_FakeModificationManager())
         tab.resize(669, 2500)
         tab.show()
-        app.processEvents()
+        qapp.processEvents()
 
         row = tab.findChild(ModRowWidget)
         assert row is not None
         for status in ('not_set', 'pending', 'applied', 'orphaned_stash'):
             _update_row_status(row, status)
-            app.processEvents()
+            qapp.processEvents()
             assert _status_label(row).sizeHint().width() <= _status_label(row).width()
     finally:
         if tab is not None:
             tab.close()
             tab.deleteLater()
         set_language(previous_language)
-        app.processEvents()
+        qapp.processEvents()
 
 
-def test_custom_font_browse_uses_filter_identifier(monkeypatch: pytest.MonkeyPatch) -> None:
-    app = _qapp()
+def test_custom_font_browse_uses_filter_identifier(
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
     tab = _make_tab(_FakeModificationManager())
     captured: dict[str, str] = {}
 
@@ -332,7 +328,7 @@ def test_custom_font_browse_uses_filter_identifier(monkeypatch: pytest.MonkeyPat
     finally:
         tab.close()
         tab.deleteLater()
-        app.processEvents()
+        qapp.processEvents()
 
 
 @pytest.mark.parametrize(
@@ -344,9 +340,8 @@ def test_custom_font_browse_uses_filter_identifier(monkeypatch: pytest.MonkeyPat
     ],
 )
 def test_framerate_cap_load_clamps_values_before_qspinbox(
-    framerate_cap: int | str, expected: int
+    qapp: QApplication, framerate_cap: int | str, expected: int
 ) -> None:
-    app = _qapp()
     manager = _FakeModificationManager()
     manager.framerate_cap = framerate_cap
     tab = None
@@ -357,11 +352,10 @@ def test_framerate_cap_load_clamps_values_before_qspinbox(
         if tab is not None:
             tab.close()
             tab.deleteLater()
-        app.processEvents()
+        qapp.processEvents()
 
 
-def test_section_headers_have_no_separator() -> None:
-    app = _qapp()
+def test_section_headers_have_no_separator(qapp: QApplication) -> None:
     tab = _make_tab(_FakeModificationManager())
     try:
         for section in tab.findChildren(CollapsibleSection):
@@ -373,11 +367,10 @@ def test_section_headers_have_no_separator() -> None:
     finally:
         tab.close()
         tab.deleteLater()
-        app.processEvents()
+        qapp.processEvents()
 
 
-def test_collapsing_section_clips_content_without_reflowing_children() -> None:
-    app = _qapp()
+def test_collapsing_section_clips_content_without_reflowing_children(qapp: QApplication) -> None:
     host = QWidget()
     host.resize(900, 700)
     host_layout = QVBoxLayout(host)
@@ -395,7 +388,7 @@ def test_collapsing_section_clips_content_without_reflowing_children() -> None:
     host_layout.addStretch()
 
     host.show()
-    app.processEvents()
+    qapp.processEvents()
     initial_inner_height = inner.height()
     initial_content_height = _section_content(section).height()
     assert initial_inner_height > 0
@@ -403,32 +396,31 @@ def test_collapsing_section_clips_content_without_reflowing_children() -> None:
 
     section.toggle()
     _section_animation(section).setCurrentTime(90)
-    app.processEvents()
+    qapp.processEvents()
 
     assert 0 < _section_content(section).height() < initial_content_height
     assert inner.height() == initial_inner_height
     assert not _section_layout(section).isEnabled()
 
     _section_animation(section).finish()
-    app.processEvents()
+    qapp.processEvents()
     assert _section_content(section).height() == 0
     assert _section_layout(section).isEnabled()
 
     section.add_widget(QLabel('Added while collapsed'))
     section.toggle()
     _section_animation(section).finish()
-    app.processEvents()
+    qapp.processEvents()
     assert _section_content(section).height() > initial_content_height
     assert inner.height() == initial_inner_height
     assert _section_layout(section).isEnabled()
 
     host.close()
     host.deleteLater()
-    app.processEvents()
+    qapp.processEvents()
 
 
-def test_collapsible_header_does_not_absorb_transient_collapse_space() -> None:
-    app = _qapp()
+def test_collapsible_header_does_not_absorb_transient_collapse_space(qapp: QApplication) -> None:
     section = CollapsibleSection('Fast Flags', expanded=True)
     inner = QWidget()
     inner.setMinimumHeight(600)
@@ -440,7 +432,7 @@ def test_collapsible_header_does_not_absorb_transient_collapse_space() -> None:
     # height while the parent layout catches up.
     section.resize(900, 700)
     section.show()
-    app.processEvents()
+    qapp.processEvents()
     header_y = _header_widget(section).y()
     header_height = _header_widget(section).height()
 
@@ -454,11 +446,10 @@ def test_collapsible_header_does_not_absorb_transient_collapse_space() -> None:
 
     section.close()
     section.deleteLater()
-    app.processEvents()
+    qapp.processEvents()
 
 
-def test_opening_section_clips_content_instead_of_squashing_header() -> None:
-    app = _qapp()
+def test_opening_section_clips_content_instead_of_squashing_header(qapp: QApplication) -> None:
     # The section is not in a layout, so its geometry stays one step behind
     # the animation the way it does before a scroll area catches up
     host = QWidget()
@@ -474,7 +465,7 @@ def test_opening_section_clips_content_instead_of_squashing_header() -> None:
     section.add_widget(inner)
     section.setGeometry(0, 0, 900, section.sizeHint().height())
     host.show()
-    app.processEvents()
+    qapp.processEvents()
     header = _header_widget(section)
     expected = (header.y(), header.height())
 
@@ -490,11 +481,10 @@ def test_opening_section_clips_content_instead_of_squashing_header() -> None:
     animation.finish()
     host.close()
     host.deleteLater()
-    app.processEvents()
+    qapp.processEvents()
 
 
-def test_sections_animating_together_keep_growing() -> None:
-    app = _qapp()
+def test_sections_animating_together_keep_growing(qapp: QApplication) -> None:
     # With every wrapping section sliding, nothing else in the page reports
     # height-for-width; the scroll area must still size them by their content
     host = QWidget()
@@ -522,7 +512,7 @@ def test_sections_animating_together_keep_growing() -> None:
     page_layout.addStretch()
     scroll.setWidget(page)
     host.show()
-    app.processEvents()
+    qapp.processEvents()
     collapsed = sections[0].height()
 
     for section in sections:
@@ -530,7 +520,7 @@ def test_sections_animating_together_keep_growing() -> None:
     for section in sections:
         _section_animation(section).setCurrentTime(150)
     for _ in range(5):
-        app.processEvents()
+        qapp.processEvents()
     assert all(section.height() > collapsed + 50 for section in sections)
 
     for section in sections:
@@ -538,11 +528,10 @@ def test_sections_animating_together_keep_growing() -> None:
         animation.finish()
     host.close()
     host.deleteLater()
-    app.processEvents()
+    qapp.processEvents()
 
 
-def test_collapsed_sections_do_not_absorb_parent_spare_height() -> None:
-    app = _qapp()
+def test_collapsed_sections_do_not_absorb_parent_spare_height(qapp: QApplication) -> None:
     host = QWidget()
     host.resize(900, 700)
     host_layout = QVBoxLayout(host)
@@ -557,7 +546,7 @@ def test_collapsed_sections_do_not_absorb_parent_spare_height() -> None:
     host_layout.addStretch()
 
     host.show()
-    app.processEvents()
+    qapp.processEvents()
 
     for section in sections:
         assert section.height() == section.sizeHint().height()
@@ -565,23 +554,22 @@ def test_collapsed_sections_do_not_absorb_parent_spare_height() -> None:
 
     host.close()
     host.deleteLater()
-    app.processEvents()
+    qapp.processEvents()
 
 
 @pytest.mark.parametrize('tab_name', ['modifications', 'miscellaneous'])
 @pytest.mark.parametrize('theme', ['System', 'Dark', 'Light'])
 def test_preloaded_tab_background_respects_theme(
-    monkeypatch: pytest.MonkeyPatch, tab_name: str, theme: str
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch, tab_name: str, theme: str
 ) -> None:
-    app = _qapp()
     monkeypatch.setattr(ThemeManager, '_current_theme', theme)
     monkeypatch.setattr(ThemeManager, '_effective_theme', theme)
     monkeypatch.setattr(ThemeManager, '_color_mode', theme)
     palette = QPalette()
     palette.setColor(QPalette.ColorRole.Window, QColor('#2c3040'))
     palette.setColor(QPalette.ColorRole.AlternateBase, QColor('#202433'))
-    original_palette = app.palette()
-    app.setPalette(palette)
+    original_palette = qapp.palette()
+    qapp.setPalette(palette)
     parent = QWidget()
     parent.setEnabled(False)
     if tab_name == 'modifications':
@@ -602,14 +590,14 @@ def test_preloaded_tab_background_respects_theme(
         assert container.palette().color(container.backgroundRole()) == expected
         parent.setEnabled(True)
         parent.show()
-        app.processEvents()
+        qapp.processEvents()
         assert container.autoFillBackground()
         assert container.palette().color(container.backgroundRole()) == expected
 
         palette.setColor(QPalette.ColorRole.Window, QColor('#303848'))
         palette.setColor(QPalette.ColorRole.AlternateBase, QColor('#182030'))
-        app.setPalette(palette)
-        app.processEvents()
+        qapp.setPalette(palette)
+        qapp.processEvents()
         expected = QColor('#303848')
         assert container.autoFillBackground()
         assert container.palette().color(container.backgroundRole()) == expected
@@ -617,16 +605,16 @@ def test_preloaded_tab_background_respects_theme(
         build.close()
         parent.close()
         parent.deleteLater()
-        app.processEvents()
-        app.setPalette(original_palette)
+        qapp.processEvents()
+        qapp.setPalette(original_palette)
 
 
 def test_modifications_tab_show_triggers_catalog_prefetch_hook(
+    qapp: QApplication,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from fleasion.gui.modifications_tab import CustomFFlagEditor
 
-    app = _qapp()
     calls: list[CustomFFlagEditor] = []
 
     def record_prefetch(editor: CustomFFlagEditor) -> None:
@@ -637,24 +625,24 @@ def test_modifications_tab_show_triggers_catalog_prefetch_hook(
     try:
         assert not calls
         tab.show()
-        app.processEvents()
+        qapp.processEvents()
         assert len(calls) == 1
         tab.hide()
         tab.show()
-        app.processEvents()
+        qapp.processEvents()
         assert len(calls) == 2
     finally:
         tab.close()
         tab.deleteLater()
-        app.processEvents()
+        qapp.processEvents()
 
 
+@pytest.mark.usefixtures('qapp')
 @pytest.mark.parametrize('language', tuple(localization.LANGUAGES))
 @pytest.mark.parametrize('applied, roblox_count', [(0, 0), (1, 1), (3, 3), (11, 2)])
 def test_modifications_footer_renders_each_count_once(
     language: str, applied: int, roblox_count: int
 ) -> None:
-    _qapp()
     previous_language = get_language()
     set_language(language)
     try:

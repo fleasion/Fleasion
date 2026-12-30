@@ -19,7 +19,7 @@ use aho_corasick::{AhoCorasick, FindOverlappingIter};
 use memchr::memmem::Finder;
 
 use super::openssl::{ConnectionLayout, validate_lp64_candidate};
-use super::{Found, Lookup, Memory, ModuleBounds, Region, SecretMap, Target};
+use super::{Found, Lookup, Memory, ModuleBounds, PAGE_SIZE, Region, SecretMap, Target};
 
 /// What a scan searches each chunk for: one needle, or several client
 /// randoms at once
@@ -138,7 +138,8 @@ pub(crate) struct Search<'a> {
     pub field_offset: u64,
     lookup: &'a Lookup,
     found: Mutex<SecretMap>,
-    complete: AtomicBool,
+    /// Set once nothing is left to look for, or nowhere is left to look
+    over: AtomicBool,
 }
 
 impl<'a> Search<'a> {
@@ -155,7 +156,7 @@ impl<'a> Search<'a> {
             field_offset: target.field_offset(layout),
             lookup,
             found: Mutex::new(SecretMap::default()),
-            complete: AtomicBool::new(target.is_complete(&SecretMap::default())),
+            over: AtomicBool::new(target.is_complete(&SecretMap::default())),
         }
     }
 
@@ -164,10 +165,10 @@ impl<'a> Search<'a> {
         self.target.needle_len() as u64 - 1
     }
 
-    /// Whether the scan has found every connection it looks for, or was
-    /// stopped
+    /// Whether the scan has found every connection it looks for, was stopped,
+    /// or outlived the process
     pub fn is_done(&self) -> bool {
-        self.complete.load(Ordering::Relaxed) || self.lookup.stop.is_set()
+        self.over.load(Ordering::Relaxed) || self.lookup.stop.is_set()
     }
 
     pub fn is_stopped(&self) -> bool {
@@ -179,7 +180,7 @@ impl<'a> Search<'a> {
         let mut found = self.found.lock().unwrap_or_else(PoisonError::into_inner);
         found.insert(connection);
         if self.target.is_complete(&found) {
-            self.complete.store(true, Ordering::Relaxed);
+            self.over.store(true, Ordering::Relaxed);
             return true;
         }
         return false;
@@ -191,10 +192,10 @@ impl<'a> Search<'a> {
     pub fn read(&self, buffer: &mut Vec<u8>, address: u64, length: u64) -> usize {
         buffer.resize(usize::try_from(length).unwrap_or(usize::MAX), 0);
         if !self.lookup.resident_only {
-            return self.memory.read(address, buffer);
+            return self.read_memory(address, buffer);
         }
         let Some(runs) = self.memory.resident(Region::new(address, length)) else {
-            return self.memory.read(address, buffer);
+            return self.read_memory(address, buffer);
         };
         let mut cursor = 0;
         for run in runs {
@@ -204,7 +205,7 @@ impl<'a> Search<'a> {
                 break;
             }
             buffer[cursor..start].fill(0);
-            let read = self.memory.read(run.start, &mut buffer[start..end]);
+            let read = self.read_memory(run.start, &mut buffer[start..end]);
             if read < end - start {
                 return start + read;
             }
@@ -214,6 +215,43 @@ impl<'a> Search<'a> {
             rest.fill(0);
         }
         return buffer.len();
+    }
+
+    /// Fill `buffer` from `address`, returning how many bytes were read. Ends
+    /// the scan when the process has quit
+    fn read_memory(&self, address: u64, buffer: &mut [u8]) -> usize {
+        let read = self.memory.read(address, buffer);
+        if read == 0 && self.memory.has_quit() {
+            self.over.store(true, Ordering::Relaxed);
+        }
+        return read;
+    }
+
+    /// Read `length` bytes from `address` into `buffer`, passing each
+    /// readable part and its address to `check`. A read stops at a page that
+    /// was unmapped or guarded since the regions were listed, so another one
+    /// starts after it. Failing on every page of a chunk takes about as long
+    /// as reading it
+    pub fn read_parts(
+        &self,
+        buffer: &mut Vec<u8>,
+        address: u64,
+        length: u64,
+        mut check: impl FnMut(&[u8], u64),
+    ) {
+        let end = address + length;
+        let mut start = address;
+        while start < end && !self.is_done() {
+            let read = self.read(buffer, start, end - start);
+            if read > 0 {
+                check(&buffer[..read], start);
+            }
+            let stopped = start + read as u64;
+            if stopped >= end {
+                break;
+            }
+            start = (stopped / PAGE_SIZE + 1) * PAGE_SIZE;
+        }
     }
 
     /// Search `pieces` one at a time, in order. True once the scan is done
@@ -313,8 +351,9 @@ impl<'a> Search<'a> {
                 chunk_size.min(window.size - offset),
                 self.overlap(),
             );
-            let read = self.read(buffer, address, length);
-            self.check_lp64(&buffer[..read], address, module, on_valid);
+            self.read_parts(buffer, address, length, |chunk, address| {
+                self.check_lp64(chunk, address, module, on_valid);
+            });
             offset += chunk_size;
         }
     }

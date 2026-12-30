@@ -334,12 +334,21 @@ def install_pinned_runtime(
         binary = _validated_manifest(staged, pin, arch)
         _verify_signature(binary)
         _verify_signature(staged / 'lib' / 'libMoltenVK.dylib')
-        if root.exists():
-            # A second installer must not overwrite a previously installed runtime.
-            binary = installed_binary(pin, arch=arch, config_dir=config_dir)
-            if binary is not None:
-                return binary
-            msg = 'Pinned Rosemary installation directory is already occupied'
-            raise PinnedRuntimeError(msg)
-        staged.replace(root)
+
+        # Another installer may have finished during the download
+        existing = installed_binary(pin, arch=arch, config_dir=config_dir)
+        if existing is not None:
+            return existing
+
+        # Anything else there is damaged or an older build of the same commit.
+        # The temporary folder deletes it once the verified copy is in place
+        damaged = temp_dir / 'damaged'
+        if os.path.lexists(root):
+            root.rename(damaged)
+        try:
+            staged.replace(root)
+        except OSError:
+            if os.path.lexists(damaged):
+                damaged.rename(root)
+            raise
     return root / 'bin' / 'rosemary'

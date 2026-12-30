@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 
 from fleasion.utils.linux import client_registry, desktop as platform_linux
 from fleasion.utils.linux.clients import stud_relaunch
+from fleasion.utils.linux.proc_table import ProcEntry
 from fleasion.utils.linux.client_registry import STUD_CLIENT, LinuxClientInstallation, RosemarySession
 
 if TYPE_CHECKING:
@@ -208,6 +209,25 @@ def test_stud_shutdown_signals_parent_before_child_and_stops_prefix(
     assert stud_relaunch.stop_stud_session(session, prefix=tmp_path / 'prefix', cancel=threading.Event())
     assert calls[0] == (444, signal.SIGTERM)
     assert calls[-1] == 'server'
+
+    # Studio runs in the same prefix, which stopping its services would close
+    for studio in ('running_rosemary_studios', 'proc_entries'):
+        calls.clear()
+        with monkeypatch.context() as patch:
+            if studio == 'proc_entries':
+                other = tmp_path / 'proc/900'
+                other.mkdir(parents=True)
+                (other / 'exe').symlink_to('/usr/bin/stud')
+                patch.setattr(
+                    stud_relaunch, 'proc_entries',
+                    lambda _root: (ProcEntry(tmp_path / 'proc', '900'),),
+                )
+            else:
+                patch.setattr(stud_relaunch, studio, lambda *, proc_root: (77,))
+            assert stud_relaunch.stop_stud_session(
+                session, prefix=tmp_path / 'prefix', cancel=threading.Event()
+            )
+        assert 'server' not in calls
 
 
 def test_stud_launcher_pid_requires_verified_parent_chain(

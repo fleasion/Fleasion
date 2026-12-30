@@ -1,8 +1,10 @@
 //! The XML model and place formats, `.rbxmx` and `.rbxlx`
 
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::fmt::Write as _;
 use std::io::BufRead;
+use std::sync::Arc;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -10,33 +12,82 @@ use md5::{Digest, Md5};
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::{Reader, XmlVersion};
 
+use super::budget::{Budget, INSTANCE_SIZE, VALUE_SIZE};
+use super::shared_strings::SharedStrings;
 use super::variant::{
     Axes, BrickColor, CFrame, Color3, Color3uint8, ColorSequence, ColorSequenceKeypoint, Content,
     CustomPhysicalProperties, EnumValue, Faces, Font, NumberRange, NumberSequence,
     NumberSequenceKeypoint, PhysicalProperties, Ray, Rect, SecurityCapabilities, UDim, UDim2,
     UniqueId, Vector2, Vector2int16, Vector3, Vector3int16,
 };
-use super::{Document, Names, RbxError, Referent, Variant};
+use super::{Document, Instance, Names, RbxError, Referent, Variant};
 
 use super::BINARY_STRING_PROPERTIES;
 
-/// String properties that hold scripts
-const PROTECTED_STRING_PROPERTIES: [&str; 2] = ["Source", "LinkedSource"];
+/// The string property that holds a script
+const SCRIPT_PROPERTY: &str = "Source";
 
-/// String properties that are legacy Content, written as `<Content><url>`
-const CONTENT_PROPERTIES: [&str; 8] = [
-    "AssetId",
-    "MeshId",
-    "TextureId",
-    "SoundId",
-    "Texture",
-    "LinkedSource",
-    "Image",
+/// String properties that are legacy Content, written as `<Content><url>`.
+/// Newer properties have the Content type instead, which a document tells
+/// apart, so this list no longer grows
+const CONTENT_PROPERTIES: [&str; 49] = [
+    "ActivatedCursorIcon",
     "Animation",
+    "AnimationId",
+    "Asset",
+    "AssetId",
+    "BottomImage",
+    "CageMeshId",
+    "CameraButtonIcon",
+    "ColorMap",
+    "CursorIcon",
+    "FallbackImage",
+    "Graphic",
+    "HSRAssetId",
+    "HoverImage",
+    "Icon",
+    "Image",
+    "LinkedSource",
+    "MeshID",
+    "MeshId",
+    "MetalnessMap",
+    "MidImage",
+    "MoonTextureId",
+    "MouseIcon",
+    "NormalMap",
+    "Outfit1",
+    "Outfit2",
+    "PackageId",
+    "PackageIdSerialize",
+    "PantsTemplate",
+    "PressedImage",
+    "ReferenceMeshId",
+    "RoughnessMap",
+    "ShirtTemplate",
+    "SkyboxBk",
+    "SkyboxDn",
+    "SkyboxFt",
+    "SkyboxLf",
+    "SkyboxRt",
+    "SkyboxUp",
+    "SoundId",
+    "SunTextureId",
+    "TemporaryCageMeshId",
+    "TemporaryReferenceId",
+    "Texture",
+    "TextureID",
+    "TextureId",
+    "TexturePack",
+    "TopImage",
+    "Video",
 ];
 
 const FACE_NAMES: [&str; 6] = ["Right", "Top", "Back", "Left", "Bottom", "Front"];
 const AXIS_NAMES: [&str; 3] = ["X", "Y", "Z"];
+
+/// The deepest indentation written. Without a limit, a deeply nested
+/// document's file would grow with the square of its depth
+const MAX_INDENTATION: usize = 64;
 
 // Writing
 
@@ -118,7 +169,7 @@ struct XmlWriter {
 
 impl XmlWriter {
     fn indent(&mut self) {
-        for _ in 0..self.depth {
+        for _ in 0..self.depth.min(MAX_INDENTATION) {
             self.output.push('\t');
         }
     }
@@ -171,7 +222,9 @@ impl XmlWriter {
     }
 
     fn cdata_leaf(&mut self, name: &str, attributes: &[(&str, &str)], text: &str) {
-        if text.contains("]]>") || text.is_empty() {
+        // XML readers turn a plain carriage return into a line feed, and
+        // CDATA has no way to escape one
+        if text.contains("]]>") || text.contains('\r') || text.is_empty() {
             self.leaf(name, attributes, text);
             return;
         }
@@ -212,8 +265,9 @@ impl XmlWriter {
 /// What writing one document needs besides the output
 struct Context<'a> {
     document: &'a Document,
-    /// Shared strings by the base64 MD5 that references them, in order of use
-    shared: Vec<(String, &'a [u8])>,
+    shared: SharedStrings<'a>,
+    /// The base64 MD5 that references each shared string
+    shared_keys: Vec<String>,
 }
 
 impl<'a> Context<'a> {
@@ -224,12 +278,12 @@ impl<'a> Context<'a> {
         }
     }
 
-    fn share(&mut self, bytes: &'a [u8]) -> String {
-        let key = BASE64.encode(Md5::digest(bytes));
-        if !self.shared.iter().any(|(existing, _)| *existing == key) {
-            self.shared.push((key.clone(), bytes));
+    fn share(&mut self, bytes: &'a [u8]) -> &str {
+        let index = self.shared.add(bytes) as usize;
+        if index == self.shared_keys.len() {
+            self.shared_keys.push(BASE64.encode(Md5::digest(bytes)));
         }
-        return key;
+        return &self.shared_keys[index];
     }
 }
 
@@ -244,13 +298,9 @@ fn write_property<'a>(
         Variant::String(text) => {
             if BINARY_STRING_PROPERTIES.contains(&name) || has_invalid_xml_chars(text) {
                 xml.base64_leaf("BinaryString", &attributes, text.as_bytes());
-            } else if PROTECTED_STRING_PROPERTIES.contains(&name) {
+            } else if name == SCRIPT_PROPERTY {
                 xml.cdata_leaf("ProtectedString", &attributes, text);
-            } else if CONTENT_PROPERTIES.contains(&name)
-                || ["http://", "https://", "rbxassetid://", "rbxasset://"]
-                    .iter()
-                    .any(|prefix| text.starts_with(prefix))
-            {
+            } else if CONTENT_PROPERTIES.contains(&name) {
                 xml.open("Content", &attributes);
                 xml.content_child("url", (!text.is_empty()).then_some(text.as_str()));
                 xml.close("Content");
@@ -423,7 +473,7 @@ fn write_property<'a>(
         Variant::Int64(value) => xml.leaf("int64", &attributes, &value.to_string()),
         Variant::SharedString(bytes) => {
             let key = context.share(bytes);
-            xml.plain_leaf("SharedString", &attributes, &key);
+            xml.plain_leaf("SharedString", &attributes, key);
         }
         Variant::UniqueId(id) => xml.leaf("UniqueId", &attributes, &id.to_hex()),
         Variant::Font(font) => {
@@ -459,10 +509,12 @@ fn write_property<'a>(
             xml.open("Content", &attributes);
             match content {
                 Content::Uri(uri) => xml.content_child("uri", Some(uri)),
-                Content::Object(referent) | Content::ExternalObject(referent) => {
+                Content::Object(referent) => {
                     let text = context.reference(*referent);
                     xml.leaf("Ref", &[], &text);
                 }
+                // Its referent isn't one of this document's instances
+                Content::ExternalObject(_) => xml.leaf("Ref", &[], "null"),
                 Content::None | Content::Other(_) => xml.content_child("null", None),
             }
             xml.close("Content");
@@ -470,27 +522,40 @@ fn write_property<'a>(
     }
 }
 
+/// Write an instance and its descendants
 fn write_instance<'a>(xml: &mut XmlWriter, context: &mut Context<'a>, referent: Referent) {
-    let Some(instance) = context.document.get(referent) else {
-        return;
-    };
-    let referent_attribute = referent_text(referent);
+    // The instances left at each level, rather than a call for each, as a
+    // document can nest deeper than the stack
+    let mut levels: Vec<std::slice::Iter<'a, Referent>> = Vec::new();
+    let mut next = Some(referent);
+    loop {
+        if let Some(instance) = next.and_then(|referent| context.document.get(referent)) {
+            open_instance(xml, context, instance);
+            levels.push(instance.children().iter());
+        }
+        let Some(level) = levels.last_mut() else {
+            return;
+        };
+        next = level.next().copied();
+        if next.is_none() {
+            xml.close("Item");
+            levels.pop();
+        }
+    }
+}
+
+/// Write an instance up to its children
+fn open_instance<'a>(xml: &mut XmlWriter, context: &mut Context<'a>, instance: &'a Instance) {
+    let referent = referent_text(instance.referent());
     xml.open(
         "Item",
-        &[
-            ("class", &instance.class_name),
-            ("referent", &referent_attribute),
-        ],
+        &[("class", &instance.class_name), ("referent", &referent)],
     );
     xml.open("Properties", &[]);
     for (name, value) in &instance.properties {
         write_property(xml, context, name, value);
     }
     xml.close("Properties");
-    for &child in instance.children() {
-        write_instance(xml, context, child);
-    }
-    xml.close("Item");
 }
 
 /// Encode a document as an XML model or place
@@ -501,7 +566,8 @@ pub fn encode(document: &Document) -> Vec<u8> {
     };
     let mut context = Context {
         document,
-        shared: Vec::new(),
+        shared: SharedStrings::default(),
+        shared_keys: Vec::new(),
     };
     xml.open(
         "roblox",
@@ -524,9 +590,9 @@ pub fn encode(document: &Document) -> Vec<u8> {
     for root in roots {
         write_instance(&mut xml, &mut context, root);
     }
-    if !context.shared.is_empty() {
+    if !context.shared_keys.is_empty() {
         xml.open("SharedStrings", &[]);
-        for (key, bytes) in &context.shared {
+        for (key, bytes) in context.shared_keys.iter().zip(&context.shared.strings) {
             xml.base64_leaf("SharedString", &[("md5", key)], bytes);
         }
         xml.close("SharedStrings");
@@ -544,6 +610,21 @@ struct Element {
     attributes: Vec<(String, String)>,
     text: String,
     children: Vec<Element>,
+}
+
+/// What an element takes at most, besides its attributes and text: a list of
+/// children starts with room for four
+const ELEMENT_SIZE: usize = 4 * size_of::<Element>();
+
+/// Drops the children one by one, as the ones nested in them could be deeper
+/// than the stack
+impl Drop for Element {
+    fn drop(&mut self) {
+        let mut pending = std::mem::take(&mut self.children);
+        while let Some(mut element) = pending.pop() {
+            pending.append(&mut element.children);
+        }
+    }
 }
 
 impl Element {
@@ -577,11 +658,10 @@ fn local_name(name: &str) -> String {
     name.rsplit(':').next().unwrap_or_default().to_owned()
 }
 
-fn start_element(start: &BytesStart<'_>) -> Result<Element, RbxError> {
-    let mut element = Element {
-        name: local_name(start.local_name().as_ref()),
-        ..Element::default()
-    };
+fn start_element(start: &BytesStart<'_>, budget: &mut Budget) -> Result<Element, RbxError> {
+    budget.charge(1, ELEMENT_SIZE)?;
+    let mut element = Element::default();
+    element.name = local_name(start.local_name().as_ref());
     for attribute in start.attributes() {
         let attribute = attribute.map_err(malformed)?;
         let key = local_name(attribute.key.local_name().as_ref());
@@ -590,20 +670,21 @@ fn start_element(start: &BytesStart<'_>) -> Result<Element, RbxError> {
             .map_err(malformed)?;
         element.attributes.push((key, value.into_owned()));
     }
+    budget.charge(element.attributes.capacity(), size_of::<(String, String)>())?;
     return Ok(element);
 }
 
 /// Parse XML into elements. A DTD or an entity other than the predefined
 /// ones and character references is refused, so nothing can expand
-fn parse(text: &str) -> Result<Element, RbxError> {
+fn parse(text: &str, budget: &mut Budget) -> Result<Element, RbxError> {
     let mut reader = Reader::from_str(text);
     let mut stack: Vec<Element> = Vec::new();
     let mut root: Option<Element> = None;
     loop {
         match reader.read_event().map_err(malformed)? {
-            Event::Start(start) => stack.push(start_element(&start)?),
+            Event::Start(start) => stack.push(start_element(&start, budget)?),
             Event::Empty(start) => {
-                let element = start_element(&start)?;
+                let element = start_element(&start, budget)?;
                 match stack.last_mut() {
                     Some(parent) => parent.children.push(element),
                     None => root = Some(element),
@@ -698,10 +779,10 @@ pub(super) fn has_roblox_root(data: &[u8], require_document: bool) -> bool {
 }
 
 /// Parse a Roblox XML document's root element
-fn parse_roblox(data: &[u8]) -> Result<Element, RbxError> {
+fn parse_roblox(data: &[u8], budget: &mut Budget) -> Result<Element, RbxError> {
     let text = std::str::from_utf8(data).map_err(malformed)?;
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let root = parse(text)?;
+    let root = parse(text, budget)?;
     if root.name != "roblox" {
         return Err(RbxError::Malformed(
             "the XML root is not a Roblox document".to_owned(),
@@ -815,13 +896,15 @@ fn color_from_packed(packed: u32) -> [u8; 3] {
 
 /// What reading one document needs besides the elements
 struct ReadContext<'a> {
-    referents: HashMap<&'a str, Referent>,
-    shared: HashMap<String, Vec<u8>>,
+    /// The instance each ID names, or `None` for an ID several of them have,
+    /// which can't tell which one is meant
+    referents: HashMap<&'a str, Option<Referent>>,
+    shared: HashMap<String, Arc<[u8]>>,
 }
 
 impl ReadContext<'_> {
     fn reference(&self, text: &str) -> Option<Referent> {
-        self.referents.get(text.trim()).copied()
+        return self.referents.get(text.trim()).copied().flatten();
     }
 }
 
@@ -1046,132 +1129,117 @@ fn read_property(element: &Element, context: &ReadContext<'_>) -> Option<Variant
     return Some(value);
 }
 
-fn read_items<'a>(
-    element: &'a Element,
-    parent: Option<Referent>,
-    document: &mut Document,
-    context: &ReadContext<'a>,
-    names: &mut Names,
-) -> Result<(), RbxError> {
-    for item in element.children_named("Item") {
-        let referent = item
-            .attribute("referent")
-            .and_then(|text| context.referents.get(text).copied())
-            .ok_or_else(|| RbxError::Malformed("an Item has no referent".to_owned()))?;
-        let class_name = names.get(item.attribute("class").unwrap_or("Folder"));
-        document.insert_with_referent(class_name, referent, parent)?;
-
-        if let Some(properties) = item.child("Properties")
-            && let Some(instance) = document.get_mut(referent)
-        {
-            for property in &properties.children {
-                let Some(name) = property.attribute("name").filter(|name| !name.is_empty()) else {
-                    continue;
-                };
-                if let Some(value) = read_property(property, context) {
-                    instance.properties.insert(names.get(name), value);
-                }
-            }
-        }
-        read_items(item, Some(referent), document, context, names)?;
+/// Every Item under an element, in document order, each with its parent's
+/// place in the list. An Item's place is its instance's referent
+fn items(root: &Element) -> Vec<(&Element, Option<Referent>)> {
+    let mut items = Vec::new();
+    // The elements left at each level, as Items can nest deeper than the stack
+    let mut levels = vec![(root.children.iter(), None)];
+    while let Some((elements, parent)) = levels.last_mut() {
+        let Some(item) = elements.find(|element| element.name == "Item") else {
+            levels.pop();
+            continue;
+        };
+        let referent = items.len() as Referent;
+        items.push((item, *parent));
+        levels.push((item.children.iter(), Some(referent)));
     }
-    return Ok(());
-}
-
-/// Assign a referent to every Item, in document order. An Item without a
-/// referent attribute, or repeating one, gets a fresh string to stand for it
-fn collect_referents<'a>(element: &'a Element, referents: &mut HashMap<&'a str, Referent>) {
-    for item in element.children_named("Item") {
-        if let Some(text) = item.attribute("referent") {
-            let next = referents.len() as Referent;
-            referents.entry(text).or_insert(next);
-        }
-        collect_referents(item, referents);
-    }
+    return items;
 }
 
 /// Decode an XML model or place
 pub fn decode(data: &[u8]) -> Result<Document, RbxError> {
-    let root = parse_roblox(data)?;
+    decode_within(data, Budget::for_file(data.len()))
+}
+
+/// Decode an XML model or place, taking no more memory than `budget`
+pub(super) fn decode_within(data: &[u8], mut budget: Budget) -> Result<Document, RbxError> {
+    let root = parse_roblox(data, &mut budget)?;
 
     let mut shared = HashMap::new();
     if let Some(section) = root.child("SharedStrings") {
         for string in section.children_named("SharedString") {
             if let Some(key) = string.attribute("md5") {
-                shared.insert(key.to_owned(), decode_base64(&string.text));
+                shared.insert(key.to_owned(), decode_base64(&string.text).into());
             }
         }
     }
 
-    // Items without a usable referent get one made up from their position
+    let items = items(&root);
+    budget.charge(items.len(), INSTANCE_SIZE)?;
     let mut referents = HashMap::new();
-    collect_referents(&root, &mut referents);
+    for (referent, (item, _)) in (0..).zip(&items) {
+        let Some(text) = item.attribute("referent") else {
+            continue;
+        };
+        match referents.entry(text.trim()) {
+            Entry::Vacant(entry) => {
+                entry.insert(Some(referent));
+            }
+            Entry::Occupied(mut entry) => {
+                entry.insert(None);
+            }
+        }
+    }
     let context = ReadContext { referents, shared };
 
     let mut document = Document::new();
-    for meta in root.children_named("Meta") {
+    document.extend_metadata(root.children_named("Meta").map(|meta| {
         let key = meta.attribute("name").unwrap_or("Meta");
-        document.set_metadata(key, meta.text.trim());
-    }
+        (key.to_owned(), meta.text.trim().to_owned())
+    }));
+
     // Instances share the names of their classes and properties
     let mut names = Names::default();
-    read_items(&root, None, &mut document, &context, &mut names).or_else(|error| {
-        // Missing or repeated referents: read again with positions as referents
-        if matches!(error, RbxError::Malformed(_) | RbxError::Invalid(_)) {
-            return read_items_by_position(&root, &context, &mut document, &mut names);
+    for (referent, (item, parent)) in (0..).zip(items) {
+        let class_name = names.get(item.attribute("class").unwrap_or("Folder"));
+        document.insert_with_referent(class_name, referent, parent)?;
+        let Some(properties) = item.child("Properties") else {
+            continue;
+        };
+        budget.charge(properties.children.len(), VALUE_SIZE)?;
+        let properties = properties
+            .children
+            .iter()
+            .filter_map(|property| {
+                let name = property.attribute("name").filter(|name| !name.is_empty())?;
+                return Some((names.get(name), read_property(property, &context)?));
+            })
+            .collect();
+        if let Some(instance) = document.get_mut(referent) {
+            instance.properties = properties;
         }
-        Err(error)
-    })?;
+    }
+    budget.check_columns(document.instances().map(|instance| {
+        let names = instance.properties.keys();
+        return (&instance.class_name, 1, names);
+    }))?;
+    mark_services(&mut document);
     return Ok(document);
 }
 
-/// Read a document whose Items lack unique referents, numbering them by
-/// position instead. Refs cannot be resolved in such a document
-fn read_items_by_position(
-    root: &Element,
-    context: &ReadContext<'_>,
-    document: &mut Document,
-    names: &mut Names,
-) -> Result<(), RbxError> {
-    fn walk(
-        element: &Element,
-        parent: Option<Referent>,
-        document: &mut Document,
-        context: &ReadContext<'_>,
-        names: &mut Names,
-        next: &mut Referent,
-    ) -> Result<(), RbxError> {
-        for item in element.children_named("Item") {
-            let referent = *next;
-            *next += 1;
-            document.insert_with_referent(
-                names.get(item.attribute("class").unwrap_or("Folder")),
-                referent,
-                parent,
-            )?;
-            if let Some(properties) = item.child("Properties")
-                && let Some(instance) = document.get_mut(referent)
-            {
-                for property in &properties.children {
-                    let Some(name) = property.attribute("name").filter(|name| !name.is_empty())
-                    else {
-                        continue;
-                    };
-                    if let Some(value) = read_property(property, context) {
-                        instance.properties.insert(names.get(name), value);
-                    }
-                }
-            }
-            walk(item, Some(referent), document, context, names, next)?;
-        }
-        return Ok(());
+/// Mark a place's services, which binary files do and XML ones do not: its
+/// top-level instances, or the ones under its DataModel. Roblox may make a
+/// second copy of a service that is not marked
+fn mark_services(document: &mut Document) {
+    if !document.is_place() {
+        return;
     }
-
-    let metadata = std::mem::take(&mut document.metadata);
-    *document = Document::new();
-    document.metadata = metadata;
-    let mut next = 0;
-    return walk(root, None, document, context, names, &mut next);
+    let services: Vec<Referent> = document
+        .instances()
+        .filter(|instance| {
+            let parent = instance.parent().and_then(|parent| document.get(parent));
+            return parent.map_or(instance.class_name != "DataModel", |parent| {
+                parent.parent().is_none() && parent.class_name == "DataModel"
+            });
+        })
+        .map(Instance::referent)
+        .collect();
+    for service in services {
+        if let Some(instance) = document.get_mut(service) {
+            instance.is_service = true;
+        }
+    }
 }
 
 /// Whether an XML document is a place: whether one of its instances is of

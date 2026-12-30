@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 from typing import cast
 
@@ -9,12 +10,15 @@ pytest.importorskip('PySide6')
 
 from PySide6.QtWidgets import QApplication, QDialog, QTextEdit
 
+from fleasion.utils.cache_deletion import CacheDeletion
+from fleasion.gui import delete_cache as delete_cache_module
 from fleasion.gui.delete_cache import DeleteCacheWindow
+from fleasion.localization import tr
 
 
-def _on_done(dialog: DeleteCacheWindow) -> None:
-    callback = cast('Callable[[], None]', getattr(dialog, '_on_done'))
-    callback()
+def _on_done(dialog: DeleteCacheWindow, *, cleared: bool = True) -> None:
+    callback = cast('Callable[[bool], None]', getattr(dialog, '_on_done'))
+    callback(cleared)
 
 
 def _on_finished(dialog: DeleteCacheWindow) -> None:
@@ -25,6 +29,23 @@ def _on_finished(dialog: DeleteCacheWindow) -> None:
 def _release_if_finished(dialog: DeleteCacheWindow) -> None:
     callback = cast('Callable[[], None]', getattr(dialog, '_release_if_finished'))
     callback()
+
+
+def _no_wait(_seconds: float) -> None:
+    return None
+
+
+def _delete_everything() -> CacheDeletion:
+    return CacheDeletion(['Storage folder deleted successfully'], complete=True)
+
+
+def _leave_something() -> CacheDeletion:
+    return CacheDeletion(['Storage folder could not be deleted'], complete=False)
+
+
+def _raise_locked() -> CacheDeletion:
+    msg = 'storage is locked'
+    raise PermissionError(msg)
 
 
 def _live_windows() -> set[DeleteCacheWindow]:
@@ -96,3 +117,39 @@ def test_delete_cache_window_keepalive_waits_for_worker_and_dialog(
 
     dialog.deleteLater()
     qt_app.processEvents()
+
+
+@pytest.mark.parametrize(
+    ('delete', 'cleared'),
+    [
+        (_delete_everything, True),
+        (_leave_something, False),
+        (_raise_locked, False),
+    ],
+)
+def test_done_is_only_claimed_when_the_cache_was_cleared(
+    qt_app: QApplication,
+    monkeypatch: pytest.MonkeyPatch,
+    delete: Callable[[], CacheDeletion],
+    cleared: bool,
+) -> None:
+    monkeypatch.setattr(delete_cache_module, 'delete_cache', delete)
+    monkeypatch.setattr(delete_cache_module.time, 'sleep', _no_wait)
+    monkeypatch.setattr(DeleteCacheWindow, '_CLOSE_AFTER_DONE_MS', 0)
+    window = DeleteCacheWindow()
+    window.show()
+
+    deadline = time.monotonic() + 5
+    while not getattr(window, '_worker_done') and time.monotonic() < deadline:
+        qt_app.processEvents()
+    for _ in range(5):
+        qt_app.processEvents()
+        time.sleep(0.001)
+
+    # A failure has to stay on screen long enough to be read
+    assert window.isVisible() is not cleared
+    text = window.status_text.toPlainText()
+    ending = 'ui.gui.delete_cache.done' if cleared else 'ui.gui.delete_cache.failed'
+    assert text.endswith(tr(ending))
+    window.close()
+    assert window not in _live_windows()

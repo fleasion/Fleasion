@@ -230,6 +230,7 @@ class ProfilePictureSpoofer:
         self._current_user_id: str | None = None
         self._selection_generation = 0
         self._has_explicit_selection = False
+        self._selected_cookie: str | None = None
         self._identity_listeners: list[Callable[[], None]] = []
         self._log_seen = 0
         self._config_loaded = settings is None
@@ -310,8 +311,24 @@ class ProfilePictureSpoofer:
         with self._lock:
             self._selection_generation += 1
             self._has_explicit_selection = True
+            self._selected_cookie = None
             self._current_user_id = normalized
         self._notify_identity_change()
+
+    def forget_selection(self, cookie: str) -> bool:
+        """Drop the selected account if this is its login, and return whether it was.
+
+        The next startup identity is adopted again then.
+        """
+        with self._lock:
+            if self._selected_cookie != cookie:
+                return False
+            self._selection_generation += 1
+            self._has_explicit_selection = False
+            self._selected_cookie = None
+            self._current_user_id = None
+        self._notify_identity_change()
+        return True
 
     def adopt_initial_account(self, user_id: str | None) -> None:
         """Adopt the Account Manager startup identity unless a user selected another."""
@@ -329,6 +346,7 @@ class ProfilePictureSpoofer:
             self._selection_generation += 1
             generation = self._selection_generation
             self._has_explicit_selection = True
+            self._selected_cookie = cookie
             self._current_user_id = None
         self._notify_identity_change()
         threading.Thread(

@@ -4,18 +4,20 @@ import json
 import os
 from typing import TYPE_CHECKING
 
+import pytest
+
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 from PySide6.QtCore import QFileSystemWatcher, QTimer
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QMessageBox
 
-from tests.config_fakes import current_maps
 from fleasion.config import ConfigFolderWatcher, app_config as manager_module
+from tests.config_fakes import current_maps
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    import pytest
+pytestmark = pytest.mark.usefixtures('qapp')
 
 
 def _maps_cached(config: manager_module.AppConfig) -> bool:
@@ -63,15 +65,6 @@ class _TestConfigFolderWatcher(ConfigFolderWatcher):
         return self._watch_retry_timer
 
 
-def _qapp() -> QApplication:
-    app = QApplication.instance()
-    if app is None:
-        return QApplication([])
-    if TYPE_CHECKING:
-        assert isinstance(app, QApplication)
-    return app
-
-
 def _manager(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[manager_module.AppConfig, Path]:
     config_dir = tmp_path / 'Fleasion'
     configs_dir = config_dir / 'configs'
@@ -94,20 +87,17 @@ def _patch_message_box(monkeypatch: pytest.MonkeyPatch, messages: list[str]) -> 
 def test_default_watcher_folder_matches_config_manager_active_folder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    app = _qapp()
     manager, configs_dir = _manager(tmp_path, monkeypatch)
     watcher = _TestConfigFolderWatcher(manager.profiles)
     try:
         assert watcher.folder == configs_dir
     finally:
         watcher.stop()
-    assert app is not None
 
 
 def test_new_valid_files_are_renamed_and_external_configs_are_visible(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    app = _qapp()
     manager, configs_dir = _manager(tmp_path, monkeypatch)
     watcher = _TestConfigFolderWatcher(manager.profiles, folder=configs_dir)
     changed: list[bool] = []
@@ -125,13 +115,11 @@ def test_new_valid_files_are_renamed_and_external_configs_are_visible(
         assert changed == [True]
     finally:
         watcher.stop()
-    assert app is not None
 
 
 def test_uppercase_extension_is_normalized_without_overwriting_collisions(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    app = _qapp()
     manager, configs_dir = _manager(tmp_path, monkeypatch)
     existing = configs_dir / 'Existing.json'
     existing.write_text(json.dumps({'replacement_rules': []}), encoding='utf-8')
@@ -158,13 +146,11 @@ def test_uppercase_extension_is_normalized_without_overwriting_collisions(
         assert 'destination name already exists' in messages[-1]
     finally:
         watcher.stop()
-    assert app is not None
 
 
 def test_editor_atomic_save_artifacts_are_not_imported(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    app = _qapp()
     manager, configs_dir = _manager(tmp_path, monkeypatch)
     watcher = _TestConfigFolderWatcher(manager.profiles, folder=configs_dir)
     changed: list[bool] = []
@@ -189,13 +175,11 @@ def test_editor_atomic_save_artifacts_are_not_imported(
         assert not watcher.warning_names
     finally:
         watcher.stop()
-    assert app is not None
 
 
 def test_existing_files_are_not_processed_at_startup(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    app = _qapp()
     manager, configs_dir = _manager(tmp_path, monkeypatch)
     source = configs_dir / 'already-here.txt'
     source.write_text('not json', encoding='utf-8')
@@ -206,13 +190,11 @@ def test_existing_files_are_not_processed_at_startup(
         assert not watcher.pending_names
     finally:
         watcher.stop()
-    assert app is not None
 
 
 def test_asset_directories_are_watched_through_depth_ten(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    app = _qapp()
     manager, configs_dir = _manager(tmp_path, monkeypatch)
     levels = [f'level-{index}' for index in range(11)]
     deepest = configs_dir.joinpath(*levels)
@@ -228,13 +210,11 @@ def test_asset_directories_are_watched_through_depth_ten(
         assert str(depth_eleven) not in watched
     finally:
         watcher.stop()
-    assert app is not None
 
 
 def test_asset_directory_change_invalidates_replacements_cache(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    app = _qapp()
     manager, configs_dir = _manager(tmp_path, monkeypatch)
     asset_dir = configs_dir / 'StickObj'
     asset_dir.mkdir()
@@ -258,13 +238,11 @@ def test_asset_directory_change_invalidates_replacements_cache(
         assert not _maps_cached(manager)
     finally:
         watcher.stop()
-    assert app is not None
 
 
 def test_new_asset_directories_are_added_to_watcher(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    app = _qapp()
     manager, configs_dir = _manager(tmp_path, monkeypatch)
     watcher = _TestConfigFolderWatcher(manager.profiles, folder=configs_dir)
     new_asset_dir = configs_dir / 'Pack' / 'Models'
@@ -276,13 +254,11 @@ def test_new_asset_directories_are_added_to_watcher(
         assert str(new_asset_dir) in watcher.filesystem_watcher.directories()
     finally:
         watcher.stop()
-    assert app is not None
 
 
 def test_watcher_registration_failure_uses_cache_invalidation_fallback(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    app = _qapp()
     manager, configs_dir = _manager(tmp_path, monkeypatch)
     manager.profiles.enabled = ['Default']
     current_maps(manager).maps
@@ -315,13 +291,11 @@ def test_watcher_registration_failure_uses_cache_invalidation_fallback(
         assert str(configs_dir) in watcher.filesystem_watcher.directories()
     finally:
         watcher.stop()
-    assert app is not None
 
 
 def test_incomplete_text_is_retried_and_binary_is_ignored(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    app = _qapp()
     manager, configs_dir = _manager(tmp_path, monkeypatch)
     watcher = _TestConfigFolderWatcher(manager.profiles, folder=configs_dir)
     try:
@@ -341,13 +315,11 @@ def test_incomplete_text_is_retried_and_binary_is_ignored(
         assert not watcher.warning_names
     finally:
         watcher.stop()
-    assert app is not None
 
 
 def test_invalid_names_are_ignored_until_they_disappear_and_reappear(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    app = _qapp()
     manager, configs_dir = _manager(tmp_path, monkeypatch)
     messages: list[str] = []
     _patch_message_box(monkeypatch, messages)
@@ -377,4 +349,3 @@ def test_invalid_names_are_ignored_until_they_disappear_and_reappear(
         assert len(messages) == 2
     finally:
         watcher.stop()
-    assert app is not None

@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 #[cfg(feature = "python")]
 use pyo3::prelude::*;
 
+use super::procfs::without_deleted_mark;
+
 /// Sober runs in a Flatpak whose cgroup names its app ID
 const SOBER_CGROUP: &str = "org.vinegarhq.sober";
 
@@ -88,15 +90,27 @@ impl Entry {
         return Some(lossy(&bytes).to_lowercase());
     }
 
-    /// The name of the running executable in lowercase, or empty when it
-    /// cannot be read
+    /// The command line's arguments, without empty ones
+    fn args(&self) -> Option<Vec<String>> {
+        let bytes = fs::read(self.path.join("cmdline")).ok()?;
+        return Some(
+            bytes
+                .split(|&byte| byte == 0)
+                .filter(|arg| !arg.is_empty())
+                .map(lossy)
+                .collect(),
+        );
+    }
+
+    /// The name of the running executable in lowercase, even once an update
+    /// replaced its file, or empty when it cannot be read
     fn exe_name(&self) -> String {
         fs::read_link(self.path.join("exe"))
             .ok()
             .and_then(|target| {
                 target
                     .file_name()
-                    .map(|name| name.to_string_lossy().to_lowercase())
+                    .map(|name| without_deleted_mark(&name.to_string_lossy()).to_lowercase())
             })
             .unwrap_or_default()
     }
@@ -154,19 +168,41 @@ fn entries(proc_root: &Path) -> Vec<Entry> {
         .collect();
 }
 
+/// The app bundles Roblox ships the macOS player in. Studio's is
+/// `RobloxStudio.app`
+const PLAYER_BUNDLES: [&str; 2] = ["RobloxPlayer.app", "Roblox.app"];
+
+/// The player's executable inside its bundle
+const PLAYER_EXECUTABLE: &str = "/Contents/MacOS/RobloxPlayer";
+
+/// Whether a command line is Rosemary running the player: `rosemary`, then
+/// `run` or nothing, then options, then the player's bundle or executable
+fn runs_rosemary_player(args: &[String]) -> bool {
+    let Some((program, rest)) = args.split_first() else {
+        return false;
+    };
+    if program.rsplit('/').next() != Some("rosemary") {
+        return false;
+    }
+    let mut rest = rest.iter().map(String::as_str).peekable();
+    rest.next_if_eq(&"run");
+    let Some(target) = rest.find(|arg| !arg.starts_with('-')) else {
+        return false;
+    };
+
+    let target = target.trim_end_matches('/');
+    let bundle = target.strip_suffix(PLAYER_EXECUTABLE).unwrap_or(target);
+    let name = bundle.rsplit('/').next().unwrap_or_default();
+    return PLAYER_BUNDLES.contains(&name);
+}
+
 /// The macOS player under Rosemary with the most resident memory, never
 /// Roblox Studio
 pub fn find_rosemary(proc_root: &Path) -> Option<u32> {
     let mut best: Option<(u64, u32)> = None;
     for entry in entries(proc_root) {
-        let Some(cmdline) = entry.cmdline() else {
-            continue;
-        };
         // Fleasion must never intercept or modify Roblox Studio
-        if !cmdline.contains("rosemary") || cmdline.contains("studio") {
-            continue;
-        }
-        if !cmdline.contains("roblox.app") && !cmdline.contains("robloxplayer") {
+        if !entry.args().is_some_and(|args| runs_rosemary_player(&args)) {
             continue;
         }
         if entry.is_zombie() != Some(false) {

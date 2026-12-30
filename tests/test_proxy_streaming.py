@@ -2,30 +2,26 @@
 
 from __future__ import annotations
 
-from tests.proxy_fakes import replacements_from
-
 import asyncio
 import gzip
-from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 
-from fleasion.proxy.diagnostics import asset_trace
 from fleasion.proxy.addons.texture_stripper import TextureStripper
 from fleasion.proxy.diagnostics.asset_trace import AssetTrace
 from fleasion.proxy.server import FleasionProxy
-from fleasion.proxy.transport.upstream import UpstreamConnectResult
+from tests.proxy_fakes import loopback_session, replacements_from
 
 if TYPE_CHECKING:
-    import pytest
+    from collections.abc import AsyncGenerator
 
     from fleasion.proxy.addons.cache_scraper import CacheScraper
+    from tests.proxy_fakes import StreamHandler
 
 _HOST = 'fts.rbxcdn.com'
 _HEADERS_END = b'\r\n\r\n'
-_Handler = Callable[[asyncio.StreamReader, asyncio.StreamWriter], Awaitable[None]]
 
 
 def _empty_replacements() -> tuple[dict[int, int], set[int], dict[int, str], dict[int, str]]:
@@ -34,7 +30,7 @@ def _empty_replacements() -> tuple[dict[int, int], set[int], dict[int, str], dic
 
 @asynccontextmanager
 async def _cdn_session(
-    upstream_handler: _Handler,
+    upstream: StreamHandler,
     *,
     cache_enabled: bool = False,
     host: str = _HOST,
@@ -74,70 +70,19 @@ async def _cdn_session(
     )
     if trace is not None:
         proxy.asset_trace = trace
-    upstream_server = await asyncio.start_server(upstream_handler, '127.0.0.1', 0)
-    upstream_port = upstream_server.sockets[0].getsockname()[1]
-    sessions: set[asyncio.Task[None]] = set()
-
-    async def downstream(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        task = asyncio.current_task()
-        if task is not None:
-            sessions.add(task)
-        try:
-            up_reader, up_writer = await asyncio.open_connection('127.0.0.1', upstream_port)
-            await proxy.serve_decrypted_http_session(
-                reader,
-                writer,
-                host,
-                UpstreamConnectResult(
-                    reader=up_reader,
-                    writer=up_writer,
-                    endpoint='loopback',
-                    method='authenticated_test',
-                ),
-            )
-        finally:
-            writer.close()
-            await writer.wait_closed()
-            if task is not None:
-                sessions.discard(task)
-
-    proxy_server = await asyncio.start_server(downstream, '127.0.0.1', 0)
-    proxy_port = proxy_server.sockets[0].getsockname()[1]
-    try:
-        reader, writer = await asyncio.open_connection('127.0.0.1', proxy_port)
+    async with loopback_session(proxy, host, upstream) as (reader, writer):
         writer.write(
             request
             if request is not None
             else f'GET /asset HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n'.encode()
         )
         await writer.drain()
-        try:
-            yield reader, writer
-        finally:
-            writer.close()
-            await writer.wait_closed()
-    finally:
-        proxy_server.close()
-        upstream_server.close()
-        for task in sessions:
-            task.cancel()
-        await asyncio.gather(*sessions, return_exceptions=True)
-        await proxy_server.wait_closed()
-        await upstream_server.wait_closed()
-        await proxy.stop()
+        yield reader, writer
 
 
 def test_asset_trace_rule_summary_is_wired_into_real_proxy_session(
-    monkeypatch: pytest.MonkeyPatch,
+    logged: list[str],
 ) -> None:
-    events: list[str] = []
-
-    def record(category: str, message: str) -> None:
-        if category == 'AssetTrace':
-            events.append(message)
-
-    monkeypatch.setattr(asset_trace.log_buffer, 'log', record)
-
     async def run() -> None:
         async def upstream(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
             await reader.readuntil(_HEADERS_END)
@@ -163,9 +108,9 @@ def test_asset_trace_rule_summary_is_wired_into_real_proxy_session(
 
     # The rule summary and the request both reach the trace
     asyncio.run(run())
-    assert any('rule_state enabled_configs=["Default"]' in event for event in events)
-    assert any('removals=1' in event and 'removal_keys_sample=11111' in event for event in events)
-    assert any('kind=direct' in event and 'asset_id=98765' in event for event in events)
+    assert any('rule_state enabled_configs=["Default"]' in line for line in logged)
+    assert any('removals=1' in line and 'removal_keys_sample=11111' in line for line in logged)
+    assert any('kind=direct' in line and 'asset_id=98765' in line for line in logged)
 
 
 def test_unchanged_cdn_body_arrives_before_upstream_completion() -> None:

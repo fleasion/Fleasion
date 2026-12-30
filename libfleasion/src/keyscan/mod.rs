@@ -46,6 +46,7 @@ mod scanners;
 mod tests;
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -65,7 +66,9 @@ pub use platform::{
 };
 pub use scanners::android::AndroidScanner;
 pub use scanners::rosemary::RosemaryScanner;
-pub use scanners::sober::{SkippedArena, SkippedMemory, SoberProcess, SoberScan, SoberScanner};
+pub use scanners::sober::{
+    SkippedArena, SkippedMemory, SoberHeaps, SoberProcess, SoberScan, SoberScanner,
+};
 pub use scanners::windows::WindowsScanner;
 
 /// The size of a TLS client random
@@ -73,6 +76,10 @@ pub const CLIENT_RANDOM_SIZE: usize = 32;
 
 /// The TLS 1.3 version field, as OpenSSL stores it little-endian
 const TLS13_VERSION_NEEDLE: [u8; 4] = [0x04, 0x03, 0x00, 0x00];
+
+/// The size of a memory page. Where a system has larger ones, getting past an
+/// unreadable page just takes a few more reads
+const PAGE_SIZE: u64 = 4096;
 
 /// A range of process memory
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -291,7 +298,7 @@ impl StopToken {
 }
 
 /// The secrets recovered for one connection
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Secrets {
     /// TLS 1.3 handshake and application traffic secrets
     Tls13 {
@@ -325,6 +332,14 @@ impl Secrets {
             ],
             Self::Tls12 { master } => vec![("CLIENT_RANDOM", master)],
         }
+    }
+}
+
+impl fmt::Debug for Secrets {
+    /// The labels only: the secrets themselves never appear in debug output
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let labels: Vec<&str> = self.labelled().iter().map(|(label, _)| *label).collect();
+        f.debug_struct("Secrets").field("labels", &labels).finish()
     }
 }
 

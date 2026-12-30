@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -23,10 +24,14 @@ HELPER_READY_FILE = CONFIG_DIR / 'linux_proxy_helper.ready'
 HELPER_STOP_FILE = CONFIG_DIR / 'linux_proxy_helper.stop'
 HELPER_HOSTS_FILE = CONFIG_DIR / 'linux_proxy_helper.hosts.json'
 HELPER_LOG_FILE = CONFIG_DIR / 'linux_proxy_helper.log'
+HELPER_UPDATE_DECLINED_FILE = CONFIG_DIR / 'linux_proxy_helper.update_declined'
+"""Holds the app version whose helper update the user turned down."""
+
 NSS_CERT_NICKNAME = 'Fleasion Proxy CA'
 SYSTEM_CA_NAME = 'fleasion-proxy-ca.crt'
 HELPER_BUNDLED_EXECUTABLE_NAME = 'fleasion-linux-proxy-helper'
 INSTALLED_HELPER_PATH = Path('/usr/local/libexec/fleasion-linux-proxy-helper')
+INSTALLED_HELPER_SCRIPT_PATH = Path('/usr/local/libexec/fleasion-linux-proxy-helper.py')
 INSTALLED_HELPER_METADATA_PATH = Path(
     '/usr/local/libexec/fleasion-linux-proxy-helper.metadata.json'
 )
@@ -47,11 +52,6 @@ class HelperMetadata(TypedDict):
     metadata_version: int
     source_sha256: str
     source_helper_needs_dispatch_flag: bool
-
-
-class InstallHelperKwargs(TypedDict, total=False):
-    enable_promptless: bool
-    ca_cert_path: Path
 
 
 def _string_list(value: object) -> list[str]:
@@ -236,23 +236,37 @@ def _current_helper_metadata() -> HelperMetadata | None:
         return None
 
 
-def _installed_helper_metadata(
-    path: Path = INSTALLED_HELPER_METADATA_PATH,
-) -> JsonObject | None:
+def _installed_helper_metadata() -> JsonObject | None:
     try:
-        payload: object = json.loads(path.read_text(encoding='utf-8'))
+        payload: object = json.loads(INSTALLED_HELPER_METADATA_PATH.read_text(encoding='utf-8'))
     except OSError:
         return None
-    except json.JSONDecodeError as exc:
+    except ValueError as exc:
         log_buffer.log('ProxyHelper', f'Installed Linux helper metadata is invalid: {exc}')
         return None
     return as_json_object(payload)
 
 
+def _installed_helper_files_match(expected: HelperMetadata) -> bool:
+    """Whether the installed files are whole, which their metadata alone can't tell."""
+    source, needs_helper_flag = _installable_helper_source()
+    runs_a_script = needs_helper_flag or source.suffix == '.py'
+    payload = INSTALLED_HELPER_SCRIPT_PATH if runs_a_script else INSTALLED_HELPER_PATH
+    try:
+        if runs_a_script and str(payload).encode() not in INSTALLED_HELPER_PATH.read_bytes():
+            return False
+        return _file_sha256(payload) == expected['source_sha256']
+    except OSError:
+        return False
+
+
 def _installed_helper_metadata_is_current() -> bool:
     expected = _current_helper_metadata()
-    installed = _installed_helper_metadata()
-    return expected is not None and installed == expected
+    return (
+        expected is not None
+        and _installed_helper_metadata() == expected
+        and _installed_helper_files_match(expected)
+    )
 
 
 def _policy_file_is_current(path: Path) -> bool:
@@ -271,6 +285,59 @@ def _policy_file_is_current(path: Path) -> bool:
 def _installed_policy_is_current() -> bool:
     return _policy_file_is_current(POLKIT_POLICY_PATH) and _policy_file_is_current(
         LEGACY_POLKIT_POLICY_PATH
+    )
+
+
+def installed_helper_needs_update() -> bool:
+    """Whether an older or damaged helper is installed that can be replaced."""
+    if not INSTALLED_HELPER_PATH.exists() or not shutil.which('pkexec'):
+        return False
+    if _persistent_helper_install_path_is_read_only():
+        return False
+    return not (
+        _is_trusted_installed_helper()
+        and _installed_policy_is_current()
+        and _installed_helper_metadata_is_current()
+    )
+
+
+def helper_update_declined(app_version: str) -> bool:
+    """Whether the user turned down the helper update of this app version."""
+    try:
+        return HELPER_UPDATE_DECLINED_FILE.read_text(encoding='utf-8') == app_version
+    except OSError, UnicodeError:
+        return False
+
+
+def decline_helper_update(app_version: str) -> None:
+    try:
+        HELPER_UPDATE_DECLINED_FILE.write_text(app_version, encoding='utf-8')
+    except OSError as exc:
+        log_buffer.log('ProxyHelper', f'Could not remember the declined helper update: {exc}')
+
+
+def _is_left_by_root(path: Path) -> bool:
+    """Whether the helper's installer would return this file or folder to the user."""
+    try:
+        info = path.lstat()
+    except OSError:
+        return False
+    is_plain_file = stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+    return info.st_uid == 0 and (is_plain_file or stat.S_ISDIR(info.st_mode))
+
+
+def _root_owns_user_files() -> bool:
+    """Whether Fleasion once ran as root and left files the user can't change."""
+    sober_data = _user_home() / '.var' / 'app' / 'org.vinegarhq.Sober' / 'data' / 'sober'
+    for resource_dir in (sober_data / 'asset_overlay', sober_data / 'exe'):
+        ssl_dir = resource_dir / 'ssl'
+        if any(map(_is_left_by_root, (resource_dir, ssl_dir, ssl_dir / 'cacert.pem'))):
+            return True
+
+    return _is_left_by_root(CONFIG_DIR) or any(
+        _is_left_by_root(folder / name)
+        for folder, folders, files in CONFIG_DIR.walk()
+        for name in (*folders, *files)
     )
 
 
@@ -342,7 +409,6 @@ def update_helper_hosts(hosts: set[str]) -> bool:
 
 def install_privileged_helper(
     *,
-    enable_promptless: bool = False,
     timeout: float = 120.0,
     ca_cert_path: Path | None = None,
 ) -> JsonObject:
@@ -358,11 +424,11 @@ def install_privileged_helper(
         '--install-privileged-helper',
         '--source-helper',
         str(source),
+        '--config-dir',
+        str(CONFIG_DIR),
     ]
     if needs_helper_flag:
         cmd.append('--source-helper-needs-dispatch-flag')
-    if enable_promptless:
-        cmd.append('--enable-promptless')
     if ca_cert_path is not None:
         cmd.extend(['--ca-cert', str(ca_cert_path)])
 
@@ -413,20 +479,24 @@ def _installed_helper_is_current_after_install() -> bool:
     return True
 
 
-def ensure_privileged_helper_installed(
-    *,
-    enable_promptless: bool = True,
-    ca_cert_path: Path | None = None,
-) -> bool:
+def ensure_privileged_helper_installed(*, ca_cert_path: Path | None = None) -> bool:
     """Ensure runtime launches use Fleasion's installed Polkit action."""
     trusted_helper = _is_trusted_installed_helper()
     current_policy = _installed_policy_is_current()
     current_metadata = _installed_helper_metadata_is_current()
-    if trusted_helper and current_policy and current_metadata:
+    needs_repair = _root_owns_user_files()
+    if trusted_helper and current_policy and current_metadata and not needs_repair:
         _set_force_source_helper_for_session(value=False)
         return True
 
-    if _persistent_helper_install_path_is_read_only():
+    if needs_repair:
+        log_buffer.log(
+            'ProxyHelper',
+            'Some Fleasion files belong to root; the helper installer returns them to the user',
+        )
+
+    # The installer does that even where it can't install anything
+    if _persistent_helper_install_path_is_read_only() and not needs_repair:
         _set_force_source_helper_for_session(value=True)
         log_buffer.log(
             'ProxyHelper',
@@ -444,10 +514,7 @@ def ensure_privileged_helper_installed(
             'ProxyHelper',
             'Installing Fleasion Linux privileged helper for persistent proxy permissions',
         )
-    install_kwargs: InstallHelperKwargs = {'enable_promptless': enable_promptless}
-    if ca_cert_path is not None:
-        install_kwargs['ca_cert_path'] = ca_cert_path
-    details = install_privileged_helper(**install_kwargs)
+    details = install_privileged_helper(ca_cert_path=ca_cert_path)
     if not details.get('ok'):
         error = details.get('error') or details
         log_buffer.log(
@@ -481,9 +548,7 @@ def ensure_privileged_helper_installed(
                 f'Installed CA into Linux system trust store during helper install{f" ({stores})" if stores else ""}',
             )
 
-    if details.get('promptless_rule'):
-        log_buffer.log('ProxyHelper', 'Installed promptless Polkit rule for Fleasion proxy helper')
-    elif trusted_helper and current_policy and not current_metadata:
+    if trusted_helper and current_policy and not current_metadata:
         log_buffer.log('ProxyHelper', 'Updated Fleasion proxy helper for this app build')
     else:
         log_buffer.log('ProxyHelper', 'Installed Fleasion proxy helper Polkit action')
@@ -522,10 +587,7 @@ def _prepare_helper_start(
         and not linux_system_ca_is_current(ca_cert_path)
     )
     helper_install_ca = ca_cert_path if needs_system_ca_install else None
-    if not ensure_privileged_helper_installed(
-        enable_promptless=True,
-        ca_cert_path=helper_install_ca,
-    ):
+    if not ensure_privileged_helper_installed(ca_cert_path=helper_install_ca):
         _set_last_start_error(error='privileged helper install failed')
         return None
     if (
@@ -595,6 +657,8 @@ def _wait_for_helper_ready(
             return False
         time.sleep(0.2)
 
+    # The password prompt stays open, and a helper approved later has nothing to serve
+    _request_helper_stop()
     _set_last_start_error(error=f'timed out waiting for readiness; log: {HELPER_LOG_FILE}')
     log_buffer.log(
         'ProxyHelper',
@@ -691,13 +755,19 @@ def start_helper(
     )
 
 
-def stop_helper(timeout: float = 8.0) -> bool:
-    """Ask the privileged Linux helper to remove hosts entries and exit."""
+def _request_helper_stop() -> bool:
     try:
         HELPER_STOP_FILE.parent.mkdir(parents=True, exist_ok=True)
         HELPER_STOP_FILE.touch()
     except OSError as exc:
         log_buffer.log('ProxyHelper', f'Failed to signal Linux proxy helper stop: {exc}')
+        return False
+    return True
+
+
+def stop_helper(timeout: float = 8.0) -> bool:
+    """Ask the privileged Linux helper to remove hosts entries and exit."""
+    if not _request_helper_stop():
         return False
 
     deadline = time.time() + timeout
@@ -866,12 +936,12 @@ def _install_ca_into_nss_db(certutil: str, db_dir: Path, ca_cert_path: Path) -> 
     if status == 'current':
         return {'db': str(db_dir), 'ok': True, 'status': 'already_current'}
 
-    _run_host_command(
-        [certutil, '-D', '-d', db_arg, '-n', NSS_CERT_NICKNAME],
-        capture_output=True,
-        timeout=10,
-    )
     try:
+        _run_host_command(
+            [certutil, '-D', '-d', db_arg, '-n', NSS_CERT_NICKNAME],
+            capture_output=True,
+            timeout=10,
+        )
         result = _run_host_command(
             [
                 certutil,

@@ -21,6 +21,7 @@ from fleasion.cache.loader import AssetLoaderThread
 from fleasion.cache.records import parse_ids
 from fleasion.localization import tr, tr_count
 from fleasion.utils import format_count, log_buffer
+from fleasion.utils.qt.jobs import finish_in_background
 from fleasion.widgets.text import style_text
 
 if TYPE_CHECKING:
@@ -29,6 +30,11 @@ if TYPE_CHECKING:
     from fleasion.cache.cache_manager import CacheManager
     from fleasion.cache.records import CacheScraperSource
     from fleasion.utils.roblox import web
+
+
+def id_order(asset_id: str) -> int:
+    """Sort key for blacklisted IDs, which a hand-edited settings file can fill with any text."""
+    return int(asset_id) if asset_id.isdecimal() else 0
 
 
 def _id_dialog(dialog: QDialog, title: str) -> tuple[QVBoxLayout, QTextEdit]:
@@ -60,7 +66,7 @@ class BlacklistDialog(QDialog):
         self.setWindowTitle(tr('ui.cache.cache_viewer.blacklist_ids_2'))
         layout, self._text = _id_dialog(self, tr('ui.cache.cache_viewer.blacklisted_asset_ids'))
         if blacklisted:
-            self._text.setPlainText(', '.join(sorted(blacklisted, key=int)))
+            self._text.setPlainText(', '.join(sorted(blacklisted, key=id_order)))
 
         # Searching the IDs, with the status and Apply on the right
         self._search = QLineEdit()
@@ -204,12 +210,12 @@ class LoadAssetsDialog(QDialog):
         self.loaded.emit(metadata)
 
     def _stop_loader(self) -> None:
+        """Stop the loader without waiting, as a download under way can take a while to give up."""
         loader = self._loader
         self._loader = None
         if loader is not None:
             loader.stop()
-            loader.wait()
-            loader.deleteLater()
+            finish_in_background(loader)
 
     @override
     def closeEvent(self, event: QCloseEvent) -> None:

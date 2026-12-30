@@ -10,26 +10,23 @@ from typing import Never, cast
 
 import pytest
 from PySide6.QtGui import QColor, QPixmap
-from PySide6.QtWidgets import QApplication
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
-from tests.proxy_fakes import attach_runtime
-from fleasion.config.settings import Settings
-from fleasion.proxy.http.encoding import decompress_body
-from fleasion.proxy.http.reader import read_head
-from fleasion.app import qt_runtime as qt_runtime_module
+from fleasion.app import elevation as elevation_module, qt_runtime as qt_runtime_module
 from fleasion.app.dialogs import proxy as dialogs_proxy_module
-from fleasion.app import elevation as elevation_module
+from fleasion.config.settings import Settings
 from fleasion.gui import prejsons_dialog
 from fleasion.proxy import master as proxy_master
+from fleasion.proxy.http.encoding import decompress_body
+from fleasion.proxy.http.reader import read_head
 from fleasion.proxy.system import hosts_file as hosts_file_module
+from fleasion.utils.formats.json_types import as_object_dict
 from fleasion.utils.integration import autostart
 from fleasion.utils.macos import proxy_helper as macos_proxy_helper
 from fleasion.utils.roblox import auth as roblox_auth
-from fleasion.utils.formats.json_types import as_object_dict
 from libfleasion import asset
-
+from tests.proxy_fakes import attach_runtime
 
 _BAD_GZIP = b'\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xffnotdeflate' + b'\x00' * 8
 
@@ -117,13 +114,12 @@ def test_oversized_header_line_returns_none() -> None:
     assert asyncio.run(read()) is None
 
 
+@pytest.mark.usefixtures('qapp')
 def test_truncated_rbxm_preview_falls_back_to_hex() -> None:
     from fleasion.cache.asset_content import AssetContent
     from fleasion.cache.preview.content import PreviewAsset
     from fleasion.widgets.preview.panel import PreviewPanel
 
-    os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
-    _app = QApplication.instance() or QApplication([])
     panel = PreviewPanel(placeholder='')
     panel.show_asset(PreviewAsset(b'<roblox!', AssetContent.DOCUMENT))
 
@@ -361,11 +357,8 @@ def test_relative_windows_uv_path_is_normalized_to_string(
     assert isinstance(value, str)
 
 
+@pytest.mark.usefixtures('qapp')
 def test_prejson_rounded_pixmap_supports_pyside_memoryview() -> None:
-    app = QApplication.instance()
-    if app is None:
-        app = QApplication([])
-
     pixmap = QPixmap(32, 24)
     pixmap.fill(QColor('red'))
 

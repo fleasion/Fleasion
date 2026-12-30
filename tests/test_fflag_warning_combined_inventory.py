@@ -18,7 +18,6 @@ from PySide6.QtCore import QEvent
 from PySide6.QtGui import QHelpEvent
 from PySide6.QtWidgets import QApplication, QStyleOptionViewItem
 
-from tests.config_fakes import config_with
 from fleasion.config.settings import Settings
 from fleasion.gui import modifications_tab
 from fleasion.gui.modifications_tab import CustomFFlagEditor, CustomFFlagNameDelegate
@@ -36,6 +35,7 @@ from fleasion.utils.roblox.fflag_resolution import (
     known_untyped_names,
     qualified_matches,
 )
+from tests.config_fakes import config_with
 
 if TYPE_CHECKING:
     from fleasion.proxy.master import ProxyMaster
@@ -133,12 +133,10 @@ def test_selected_sober_exact_name_is_accepted_and_sent_to_correct_type(
 
 
 def test_warning_white_for_ambiguous_or_untyped_orange_only_for_missing(
+    qapp: QApplication,
     catalog_sources: ClientBinary,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    app = QApplication.instance()
-    if not isinstance(app, QApplication):
-        app = QApplication([])
     config = config_with(
             custom_fflags={
                 'ExtraFloorRaycastDistanceHipHeightPercent': '1000000',
@@ -180,7 +178,7 @@ def test_warning_white_for_ambiguous_or_untyped_orange_only_for_missing(
 
         monkeypatch.setattr(modifications_tab.QToolTip, 'showText', tooltip)
         editor.show()
-        app.processEvents()
+        qapp.processEvents()
         for flag, expected in (
             ('Shared', 'multiple types'),
             ('UntypedInBinary', 'type is unknown'),
@@ -205,13 +203,11 @@ def test_warning_white_for_ambiguous_or_untyped_orange_only_for_missing(
         editor.close()
 
 
+@pytest.mark.usefixtures('qapp')
 def test_missing_warning_is_hidden_only_on_windows(
     catalog_sources: ClientBinary,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    app = QApplication.instance()
-    if not isinstance(app, QApplication):
-        app = QApplication([])
     config = config_with(
             custom_fflags={
                 'DoesNotExistAnywhere': '7',

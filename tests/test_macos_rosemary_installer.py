@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import shutil
 import tarfile
 from typing import TYPE_CHECKING
 
@@ -142,8 +143,81 @@ def test_tampered_installed_binary_and_matching_local_manifest_are_rejected(
     data['binary_sha256'] = hashlib.sha256(binary.read_bytes()).hexdigest()
     manifest.write_text(json.dumps(data))
     assert installer.installed_binary(pinned, arch='arm64', config_dir=tmp_path) is None
-    with pytest.raises(installer.PinnedRuntimeError, match='already occupied'):
+
+
+def _serve(archive: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Download *archive* for every request, with a code signature that passes."""
+
+    def download(_url: str, destination: Path, _digest: str) -> None:
+        destination.write_bytes(archive.read_bytes())
+
+    def accept(_path: Path) -> None:
+        return None
+
+    monkeypatch.setattr(installer, '_download_archive', download)
+    monkeypatch.setattr(installer, '_verify_signature', accept)
+
+
+@pytest.mark.parametrize('damage', ['changed', 'missing', 'leftover-file', 'link'])
+def test_damaged_install_is_replaced_by_a_verified_download(
+    pin: installer.PinnedBuild, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, damage: str
+) -> None:
+    archive = tmp_path / 'release.tar.gz'
+    sha = _make_archive(archive, pin)
+    pinned = installer.PinnedBuild(
+        pin.source_commit, pin.upstream_base, pin.release_tag,
+        {'arm64': sha, 'x86_64': 'f' * 64},
+        {'arm64': _manifest_hash(archive), 'x86_64': 'f' * 64},
+    )
+    _serve(archive, monkeypatch)
+    binary = installer.install_pinned_runtime(pinned, arch='arm64', config_dir=tmp_path)
+    root = installer.install_root(pinned, config_dir=tmp_path)
+    elsewhere = tmp_path / 'elsewhere'
+
+    match damage:
+        case 'changed':
+            binary.write_bytes(b'half a file')
+        case 'missing':
+            binary.unlink()
+        case 'leftover-file':
+            shutil.rmtree(root)
+            root.write_bytes(b'not a folder')
+        case _:
+            root.rename(elsewhere)
+            root.symlink_to(elsewhere)
+
+    assert installer.install_pinned_runtime(pinned, arch='arm64', config_dir=tmp_path) == binary
+    assert installer.installed_binary(pinned, arch='arm64', config_dir=tmp_path) == binary
+
+    # Only the new install is left beside it, and a link's target is not ours to delete
+    assert list(root.parent.iterdir()) == [root]
+    assert damage != 'link' or (elsewhere / 'bin' / 'rosemary').is_file()
+
+
+def test_damaged_install_stays_when_the_new_download_is_refused(
+    pin: installer.PinnedBuild, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    archive = tmp_path / 'release.tar.gz'
+    sha = _make_archive(archive, pin)
+    pinned = installer.PinnedBuild(
+        pin.source_commit, pin.upstream_base, pin.release_tag,
+        {'arm64': sha, 'x86_64': 'f' * 64},
+        {'arm64': _manifest_hash(archive), 'x86_64': 'f' * 64},
+    )
+    root = installer.install_root(pinned, config_dir=tmp_path)
+    root.mkdir(parents=True)
+    (root / 'leftover').write_bytes(b'old')
+
+    def refuse(_path: Path) -> None:
+        msg = 'code-signature validation failed'
+        raise installer.PinnedRuntimeError(msg)
+
+    _serve(archive, monkeypatch)
+    monkeypatch.setattr(installer, '_verify_signature', refuse)
+    with pytest.raises(installer.PinnedRuntimeError, match='code-signature'):
         installer.install_pinned_runtime(pinned, arch='arm64', config_dir=tmp_path)
+
+    assert (root / 'leftover').read_bytes() == b'old'
 
 
 def test_tampered_archive_never_installs(

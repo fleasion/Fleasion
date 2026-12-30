@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from fleasion.scripts._logger import setup_script_logging
+from fleasion.version import build_artifact_version, read_project_version
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
@@ -52,9 +53,11 @@ def read_archive(executable: Path) -> Archive:
     )
 
 
-def find_one(dist: Path, pattern: str) -> Path | None:
-    """Return the first file in ``dist`` matching ``pattern``, if any."""
-    return next((path for path in sorted(dist.glob(pattern)) if path.is_file()), None)
+def current_package(dist: Path, suffix: str) -> Path | None:
+    """Return this version's package in ``dist``, which can also hold older ones."""
+    version = build_artifact_version(read_project_version())
+    path = dist / f'Fleasion-v{version}-{suffix}'
+    return path if path.is_file() else None
 
 
 def missing_modules(archive: Archive, modules: Iterable[str]) -> list[str]:

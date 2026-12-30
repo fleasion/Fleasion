@@ -67,6 +67,12 @@ def _run_trusted_command(
     )
 
 
+def _is_fleasion_executable(name: str) -> bool:
+    """Whether a program's file name is one Fleasion is installed or released under."""
+    name = name.lower().removesuffix('.exe')
+    return name == 'fleasion' or name.startswith('fleasion-v')
+
+
 def _looks_like_fleasion_gui_command(command: str) -> bool:  # ruff: ignore[too-many-return-statements]
     """Match the GUI entry point, not shell command text mentioning Fleasion."""
     try:
@@ -77,8 +83,8 @@ def _looks_like_fleasion_gui_command(command: str) -> bool:  # ruff: ignore[too-
     if not tokens or '--linux-proxy-helper' in tokens or '--macos-menu-agent' in tokens:
         return False
 
-    executable = Path(tokens[0].replace('\\', '/')).name.lower().removesuffix('.exe')
-    if executable == 'fleasion' or executable.startswith('fleasion-v'):
+    executable = Path(tokens[0].replace('\\', '/')).name.lower()
+    if _is_fleasion_executable(executable):
         return True
 
     # The installed script is launched by a Python interpreter, but a shell,
@@ -122,7 +128,8 @@ def _parse_posix_fleasion_pids(output: str, safe_pids: set[int]) -> list[int]:
     return pids
 
 
-def _parse_tasklist_pids(output: str, safe_pids: set[int]) -> list[int]:
+def _parse_tasklist_pids(output: str, own_name: str, safe_pids: set[int]) -> list[int]:
+    """Processes running this copy's file, or any other release of Fleasion."""
     pids: list[int] = []
     for raw_line in output.strip().splitlines():
         line = raw_line.strip().strip('"')
@@ -133,7 +140,8 @@ def _parse_tasklist_pids(output: str, safe_pids: set[int]) -> list[int]:
             pid = int(parts[1])
         except ValueError, IndexError:
             continue
-        if pid not in safe_pids:
+        same_program = parts[0].lower() == own_name.lower() or _is_fleasion_executable(parts[0])
+        if same_program and pid not in safe_pids:
             pids.append(pid)
     return pids
 
@@ -177,17 +185,11 @@ def other_fleasion_pids() -> list[int]:
             return []
         return _parse_posix_fleasion_pids(result.stdout, safe_pids)
 
-    if exe_name.lower() not in {'python.exe', 'python3.exe'}:
+    # Python runs other programs too, so its processes need their command line checked
+    if not exe_name.lower().startswith('python'):
         try:
             result = run_trusted_text_command(
-                [
-                    resolve_executable('tasklist'),
-                    '/FI',
-                    f'IMAGENAME eq {exe_name}',
-                    '/FO',
-                    'CSV',
-                    '/NH',
-                ],
+                [resolve_executable('tasklist'), '/FO', 'CSV', '/NH'],
                 encoding='utf-8',
                 errors='replace',
                 creationflags=subprocess.CREATE_NO_WINDOW,
@@ -196,10 +198,11 @@ def other_fleasion_pids() -> list[int]:
         except (OSError, subprocess.SubprocessError) as exc:
             log_buffer.log('App', f'Could not inspect running Fleasion processes: {exc}')
             return []
-        return _parse_tasklist_pids(result.stdout, safe_pids)
+        return _parse_tasklist_pids(result.stdout, exe_name, safe_pids)
 
     ps_cmd = (
-        'Get-CimInstance Win32_Process -Filter "Name=\'python.exe\'" | '
+        'Get-CimInstance Win32_Process '
+        "-Filter \"Name='python.exe' OR Name='pythonw.exe'\" | "
         'Select-Object ProcessId, CommandLine | ConvertTo-Json -Depth 1'
     )
     try:
@@ -225,7 +228,8 @@ def send_running_instance_command(payload: str, timeout_ms: int) -> bool:
     socket.write(payload.encode())
     socket.waitForBytesWritten(1000)
     socket.disconnectFromServer()
-    socket.waitForDisconnected(1000)
+    if socket.state() != QLocalSocket.LocalSocketState.UnconnectedState:
+        socket.waitForDisconnected(1000)
     return True
 
 
@@ -242,14 +246,24 @@ def _request_running_instance_exit(
         return False
 
 
+def _another_instance_runs() -> bool:
+    """Whether another Fleasion is found by name, or still answers under any name."""
+    if other_fleasion_pids():
+        return True
+    try:
+        return send_running_instance_command('', 200)
+    except OSError, RuntimeError:
+        return False
+
+
 def _wait_for_other_fleasion_instances_to_exit(timeout_seconds: float = 8.0) -> bool:
     """Wait until no other Fleasion processes remain."""
     deadline = time.monotonic() + timeout_seconds
     while time.monotonic() < deadline:
-        if not other_fleasion_pids():
+        if not _another_instance_runs():
             return True
         time.sleep(0.1)
-    return not other_fleasion_pids()
+    return not _another_instance_runs()
 
 
 def request_other_fleasion_instances_exit(
@@ -258,10 +272,9 @@ def request_other_fleasion_instances_exit(
     preserve_env_proxy_player: bool = False,
 ) -> bool:
     """Return True if other instances were asked to exit and disappeared."""
-    if not other_fleasion_pids():
-        return True
+    # A renamed copy can't be found by name, but it still answers
     if not _request_running_instance_exit(preserve_env_proxy_player=preserve_env_proxy_player):
-        return False
+        return not other_fleasion_pids()
     return _wait_for_other_fleasion_instances_to_exit(timeout_seconds)
 
 
@@ -296,3 +309,6 @@ def kill_other_fleasion_instances() -> None:
             _terminate_other_fleasion_pid(pid)
         except (OSError, subprocess.SubprocessError) as exc:
             log_buffer.log('App', f'Could not terminate Fleasion process {pid}: {exc}')
+
+    # They hold the single-instance lock until they're gone
+    _wait_for_other_fleasion_instances_to_exit(2.0)

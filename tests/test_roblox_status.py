@@ -9,7 +9,7 @@ from types import SimpleNamespace
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 import pytest
-from PySide6.QtWidgets import QApplication, QComboBox
+from PySide6.QtWidgets import QComboBox
 
 from fleasion.gui.roblox_status import (
     LinuxClients,
@@ -27,10 +27,7 @@ from fleasion.utils.roblox import installs
 from fleasion.utils.roblox.accounts import Login, LoginStatus
 from fleasion.utils.roblox.installs import InstalledRoblox
 
-
-@pytest.fixture(autouse=True)
-def app() -> object:
-    return QApplication.instance() or QApplication([])
+pytestmark = pytest.mark.usefixtures('qapp')
 
 
 @pytest.fixture

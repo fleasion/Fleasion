@@ -32,21 +32,19 @@ if TYPE_CHECKING:
 
 
 @pytest.fixture
-def app() -> Iterator[QApplication]:
-    existing = QApplication.instance()
-    application = existing if isinstance(existing, QApplication) else QApplication([])
+def app(qapp: QApplication) -> Iterator[QApplication]:
     theme_before = ThemeManager._current_theme  # pyright: ignore[reportPrivateUsage]
     effective_before = ThemeManager._effective_theme  # pyright: ignore[reportPrivateUsage]
-    stylesheet_before = application.styleSheet()
+    stylesheet_before = qapp.styleSheet()
     ThemeManager.apply_theme('Light')
     try:
-        yield application
+        yield qapp
     finally:
         ThemeManager.apply_theme('Light')
         ThemeManager.apply_theme(theme_before)
         ThemeManager._effective_theme = effective_before  # pyright: ignore[reportPrivateUsage]
-        application.setStyleSheet(stylesheet_before)
-        application.processEvents()
+        qapp.setStyleSheet(stylesheet_before)
+        qapp.processEvents()
 
 
 @pytest.fixture

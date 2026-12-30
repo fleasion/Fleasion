@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+import ipaddress
+import re
+from typing import TYPE_CHECKING, Final
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -16,6 +18,10 @@ if TYPE_CHECKING:
 from fleasion.proxy.system import dns, host_os
 from fleasion.proxy.transport.upstream import HttpProxyConfig, Socks5ProxyConfig, UpstreamEndpoint
 from fleasion.utils import log_buffer
+
+_HOST_NAME: Final = re.compile(r'[\w-]+(?:\.[\w-]+)*\.?')
+_MAX_HOST_LENGTH: Final = 253
+_MAX_PORT: Final = 65535
 
 #
 # Endpoints
@@ -180,9 +186,25 @@ def log_upstream_transport_settings(
     )
 
 
+def is_proxy_address(host: str, port: int) -> bool:
+    """Whether a manual upstream proxy can be reached there. A login is never needed for that."""
+    host = host.strip()
+    if not 0 < port <= _MAX_PORT or len(host) > _MAX_HOST_LENGTH:
+        return False
+    if _HOST_NAME.fullmatch(host):
+        return True
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return True
+
+
 def manual_http_proxy(settings: Settings) -> HttpProxyConfig | None:
-    """The configured HTTP CONNECT upstream proxy, or None when unset."""
-    if not settings.upstream_http_connect_host or settings.upstream_http_connect_port <= 0:
+    """The configured HTTP CONNECT upstream proxy, or None without a usable address."""
+    if not is_proxy_address(
+        settings.upstream_http_connect_host, settings.upstream_http_connect_port
+    ):
         return None
     return HttpProxyConfig(
         host=settings.upstream_http_connect_host,
@@ -193,8 +215,8 @@ def manual_http_proxy(settings: Settings) -> HttpProxyConfig | None:
 
 
 def manual_socks5_proxy(settings: Settings) -> Socks5ProxyConfig | None:
-    """The configured SOCKS5 upstream proxy, or None when unset."""
-    if not settings.upstream_socks5_host or settings.upstream_socks5_port <= 0:
+    """The configured SOCKS5 upstream proxy, or None without a usable address."""
+    if not is_proxy_address(settings.upstream_socks5_host, settings.upstream_socks5_port):
         return None
     return Socks5ProxyConfig(
         host=settings.upstream_socks5_host,

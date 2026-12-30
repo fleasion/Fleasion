@@ -24,17 +24,12 @@ from fleasion.gui.cache_viewer.export_progress import ExportProgress
 from fleasion.gui.cache_viewer.export_prompts import Exporter
 from fleasion.gui.cache_viewer.export_queue import export_queue
 from libfleasion import mesh
+from tests.waiting import process_events_until
+
+pytestmark = pytest.mark.usefixtures('qapp')
 
 OGG = b'OggS\x00\x02' + bytes(32)
 PNG = b'\x89PNG\r\n\x1a\n' + bytes(24)
-
-
-def _wait_until(condition: Callable[[], bool]) -> None:
-    deadline = time.monotonic() + 5
-    while not condition():
-        assert time.monotonic() < deadline
-        QApplication.processEvents()
-        time.sleep(0.001)
 
 
 @pytest.fixture
@@ -59,7 +54,6 @@ class Prompts(Exporter):
 
 @pytest.fixture
 def prompts(cache: cache_module.CacheManager) -> Iterator[Prompts]:
-    _app = QApplication.instance() or QApplication([])
     parent = QWidget()
     exporter = Prompts(parent, Exports(cache, lambda _asset_id: None))
     yield exporter
@@ -91,16 +85,16 @@ def test_exporting_leaves_the_window_responsive(
     monkeypatch.setattr(cache, 'export_asset', slow_export)
     prompts.export_as(assets, ExportFormat.AUDIO)
     [progress] = prompts.window.findChildren(ExportProgress)
-    _wait_until(progress.isVisible)
+    process_events_until(progress.isVisible)
     assert progress.labelText() == '0 / 3'
     assert not prompts.completed
 
     release.set()
-    _wait_until(lambda: bool(prompts.completed))
+    process_events_until(lambda: bool(prompts.completed))
     assert len(prompts.completed[0]) == 3
     assert all(path.read_bytes() == OGG for path in prompts.completed[0])
     assert threading.current_thread() not in threads
-    _wait_until(lambda: not prompts.window.findChildren(ExportProgress))
+    process_events_until(lambda: not prompts.window.findChildren(ExportProgress))
 
 
 def test_stopping_an_export_leaves_out_the_rest(
@@ -123,7 +117,7 @@ def test_stopping_an_export_leaves_out_the_rest(
     cancel.click()
     assert progress.is_stopped()
     release.set()
-    _wait_until(lambda: bool(prompts.completed))
+    process_events_until(lambda: bool(prompts.completed))
     assert prompts.completed == [[Path('exported')]]
 
 
@@ -146,7 +140,7 @@ def test_copying_converts_in_the_background(
     monkeypatch.setattr(export_prompts, 'copy_file', copied.append)
 
     prompts.copy_converted(asset)
-    _wait_until(lambda: bool(told))
+    process_events_until(lambda: bool(told))
     assert copied == [tmp_path / 'fleasion_clipboard' / '0.ogg']
     assert copied[0].read_bytes() == OGG
 
@@ -154,7 +148,7 @@ def test_copying_converts_in_the_background(
     cache.clear_memory_cache()
     cache.get_asset_path('0', 3).unlink()
     prompts.copy_converted(asset)
-    _wait_until(lambda: len(told) == 2)
+    process_events_until(lambda: len(told) == 2)
     assert len(copied) == 1
 
 
@@ -213,14 +207,14 @@ def test_an_export_outlives_its_tab(
     prompts.export_as(assets, ExportFormat.AUDIO)
     assert started.wait(5)
     [progress] = prompts.window.findChildren(ExportProgress)
-    _wait_until(progress.isVisible)
+    process_events_until(progress.isVisible)
     prompts.detach()
     assert progress.isVisible()
     assert progress.parent() is None
     prompts.window.close()
 
     release.set()
-    _wait_until(lambda: bool(prompts.completed))
+    process_events_until(lambda: bool(prompts.completed))
     assert len(prompts.completed[0]) == 3
     assert not progress.isVisible()
 
@@ -241,7 +235,7 @@ def test_stopping_everything_waits_for_the_asset_being_written(
     QApplication.processEvents()
     assert not prompts.completed
     prompts.export_as(assets, ExportFormat.AUDIO)
-    _wait_until(lambda: bool(prompts.completed))
+    process_events_until(lambda: bool(prompts.completed))
 
 
 def test_the_last_asset_copied_ends_up_on_the_clipboard(
@@ -261,7 +255,7 @@ def test_the_last_asset_copied_ends_up_on_the_clipboard(
     monkeypatch.setattr(QMessageBox, 'information', lambda *_args: None)  # pyright: ignore[reportUnknownLambdaType, reportUnknownArgumentType]
     for asset in assets:
         prompts.copy_converted(asset)
-    _wait_until(lambda: len(copied) == 2)
+    process_events_until(lambda: len(copied) == 2)
     assert [path.stem for path in copied] == [asset['id'] for asset in assets]
 
 
@@ -288,6 +282,6 @@ def test_copying_does_not_wait_for_an_export(
     monkeypatch.setattr(export_prompts, 'copy_file', copied.append)
     monkeypatch.setattr(QMessageBox, 'information', lambda *_args: None)  # pyright: ignore[reportUnknownLambdaType, reportUnknownArgumentType]
     prompts.copy_converted(assets[0])
-    _wait_until(lambda: bool(copied))
+    process_events_until(lambda: bool(copied))
     assert not prompts.completed
     release.set()

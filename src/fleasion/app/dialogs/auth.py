@@ -57,7 +57,7 @@ def set_macos_auth_source(app_config: AppConfig, source: str) -> None:
     before the waiters are woken.
     """
     app_config.settings.macos_auth_source = one_of(source, MACOS_AUTH_SOURCES)
-    app_config.file.flush()
+    app_config.file.save()
     roblox_auth.notify_auth_source_changed()
 
 
@@ -498,6 +498,10 @@ def schedule_startup_auth_check(app_config: AppConfig, tray: SystemTray, parent:
             ):
                 return details, True
             return roblox_auth.get_auth_failure_details(), False
+
+        # Fleasion is closing, so a warning would only get in the way
+        if choice_result == 'exiting':
+            return details, True
         if choice_result == 'skipped':
             details = dict(details)
             details['user_skipped_token'] = True
@@ -524,6 +528,8 @@ def schedule_startup_auth_check(app_config: AppConfig, tray: SystemTray, parent:
 
     auth_check_invoker.completed.connect(_handle_auth_check_complete)
     initial_auth_choice = choose_macos_auth_source_on_launch(app_config, tray)
+    if initial_auth_choice == 'exiting':
+        return
     if initial_auth_choice == 'skipped':
         auth_prompt_shown = True
 

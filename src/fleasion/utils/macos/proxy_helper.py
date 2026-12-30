@@ -15,12 +15,14 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 from fleasion.utils.formats.json_types import as_object_dict
 from fleasion.utils.logging import log_buffer
+from fleasion.utils.macos.applescript import applescript_string
 from fleasion.utils.paths import (
     CONFIG_DIR,
     MACOS_PROXY_BACKEND_PORT,
@@ -40,7 +42,7 @@ HELPER_LOG_DIR = Path('/Library/Logs')
 HELPER_LOG_PATH = HELPER_LOG_DIR / 'Fleasion.proxy-helper.log'
 HELPER_STDOUT_LOG_PATH = HELPER_LOG_DIR / 'Fleasion.proxy-helper.stdout.log'
 HELPER_STDERR_LOG_PATH = HELPER_LOG_DIR / 'Fleasion.proxy-helper.stderr.log'
-EXPECTED_HELPER_VERSION = 8
+EXPECTED_HELPER_VERSION = 9
 REQUIRED_HELPER_CAPABILITIES = {'relay', 'patch_ca', 'probe_backend'}
 # A first launch of a root-owned helper can be held briefly by macOS execution
 # policy checks even after launchd has spawned it.  Keep this comfortably above
@@ -48,6 +50,10 @@ REQUIRED_HELPER_CAPABILITIES = {'relay', 'patch_ca', 'probe_backend'}
 # bounded, actionable outcome.
 HELPER_READY_TIMEOUT_SECONDS = 45.0
 HELPER_READY_POLL_SECONDS = 0.25
+
+_requested_hosts: set[str] = set()
+"""The hosts the proxy wants redirected, which a restarted helper forgets."""
+_requested_hosts_lock = threading.Lock()
 
 
 type HelperObject = dict[str, object]
@@ -185,7 +191,7 @@ def _helper_readiness_diagnostic() -> tuple[bool, str]:
     return True, ''
 
 
-def helper_apply_hosts(hosts: set[str]) -> bool:
+def _apply_hosts(hosts: set[str]) -> bool:
     try:
         _request('apply', set(hosts), timeout=5.0)
     except (OSError, UnicodeError, json.JSONDecodeError, RuntimeError, TypeError) as exc:
@@ -194,21 +200,46 @@ def helper_apply_hosts(hosts: set[str]) -> bool:
     return True
 
 
+def helper_apply_hosts(hosts: set[str]) -> bool:
+    with _requested_hosts_lock:
+        if not _apply_hosts(hosts):
+            return False
+        _requested_hosts.clear()
+        _requested_hosts.update(hosts)
+    return True
+
+
 def helper_clear_hosts() -> bool:
-    try:
-        _request('clear', timeout=5.0)
-    except (OSError, UnicodeError, json.JSONDecodeError, RuntimeError, TypeError) as exc:
-        log_buffer.log('ProxyHelper', f'Failed to clear macOS hosts entries: {exc}')
-        return False
+    with _requested_hosts_lock:
+        _requested_hosts.clear()
+        try:
+            _request('clear', timeout=5.0)
+        except (OSError, UnicodeError, json.JSONDecodeError, RuntimeError, TypeError) as exc:
+            log_buffer.log('ProxyHelper', f'Failed to clear macOS hosts entries: {exc}')
+            return False
     return True
 
 
 def helper_heartbeat() -> bool:
-    try:
-        _request('heartbeat', timeout=2.0)
-    except OSError, UnicodeError, json.JSONDecodeError, RuntimeError, TypeError:
-        return False
-    return True
+    """Renew the helper's lease, and restore the hosts entries if it ran out.
+
+    The helper removes the entries once heartbeats stop for a while, or when it
+    restarts. It still answers later heartbeats, so without this the proxy would
+    look active while Roblox no longer goes through it.
+    """
+    with _requested_hosts_lock:
+        try:
+            status = _request('heartbeat', timeout=2.0)
+        except OSError, UnicodeError, json.JSONDecodeError, RuntimeError, TypeError:
+            return False
+
+        active_hosts = status.get('active_hosts')
+        if not isinstance(active_hosts, list) or _requested_hosts.issubset(
+            cast('list[object]', active_hosts)
+        ):
+            return True
+        log_buffer.log('ProxyHelper', 'macOS proxy helper dropped the hosts entries; restoring')
+        return _apply_hosts(_requested_hosts)
 
 
 def helper_probe_backend() -> HelperObject:
@@ -558,7 +589,7 @@ if [ "$bootstrap_status" -ne 0 ] \
 fi
 exit 0
 """.strip()
-    apple_script = 'do shell script ' + json.dumps(shell_cmd) + ' with administrator privileges'
+    apple_script = f'do shell script {applescript_string(shell_cmd)} with administrator privileges'
 
     log_buffer.log(
         'ProxyHelper',

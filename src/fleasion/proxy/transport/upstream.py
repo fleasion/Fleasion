@@ -509,6 +509,25 @@ class AutoConnector(BaseUpstreamConnector):
         state.preferred_until = 0.0
         state.last_success_method = UpstreamMode.DIRECT_IP.value
 
+    async def _connect_direct(
+        self,
+        host: str,
+        endpoints: Sequence[UpstreamEndpoint],
+        ssl_ctx: ssl.SSLContext | None,
+        timeout: float,
+        *,
+        failures: list[str],
+    ) -> UpstreamConnectResult:
+        result = await self._try_connector(
+            self.direct, host, endpoints, ssl_ctx, timeout, failures=failures
+        )
+        if result.writer is not None:
+            self.note_direct_success(host)
+        else:
+            state = self.state_for(host)
+            state.direct_ip_unhealthy_until = time.monotonic() + self.cooldown_seconds
+        return result
+
     def _has_fallback_transport(self) -> bool:
         """Whether a failed direct route can actually be bypassed.
 
@@ -590,21 +609,12 @@ class AutoConnector(BaseUpstreamConnector):
         direct_unhealthy = state.direct_ip_unhealthy_until > now and self._has_fallback_transport()
         if UpstreamMode.DIRECT_IP.value not in attempted and not direct_unhealthy:
             attempted.add(UpstreamMode.DIRECT_IP.value)
-            result = await self._try_connector(
-                self.direct,
-                host,
-                endpoints,
-                ssl_ctx,
-                timeout,
-                failures=failures,
+            result = await self._connect_direct(
+                host, endpoints, ssl_ctx, timeout, failures=failures
             )
             if result.writer is not None:
-                state.last_success_method = result.method
-                state.preferred_method = None
-                state.preferred_until = 0.0
                 return result
             access_denied = access_denied or result.access_denied
-            state.direct_ip_unhealthy_until = time.monotonic() + self.cooldown_seconds
         elif UpstreamMode.DIRECT_IP.value not in attempted and direct_unhealthy:
             failures.append('direct_ip: skipped during short unhealthy cooldown')
 
@@ -631,6 +641,15 @@ class AutoConnector(BaseUpstreamConnector):
                 state.preferred_method = result.method
                 state.preferred_until = time.monotonic() + self.cooldown_seconds
                 state.last_success_method = result.method
+                return result
+            access_denied = access_denied or result.access_denied
+
+        # The cooldown is only worth it while another route works
+        if UpstreamMode.DIRECT_IP.value not in attempted:
+            result = await self._connect_direct(
+                host, endpoints, ssl_ctx, timeout, failures=failures
+            )
+            if result.writer is not None:
                 return result
             access_denied = access_denied or result.access_denied
 

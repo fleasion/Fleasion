@@ -7,12 +7,10 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from tests.proxy_fakes import replacements_from
-
 from fleasion.proxy.addons.texture_stripper import TextureStripper
 from fleasion.proxy.assets.delivery import is_asset_prewarm_path
 from fleasion.proxy.assets.prewarm import PrewarmAsset, filter_prewarm_stream
-from fleasion.utils import log_buffer
+from tests.proxy_fakes import replacements_from
 
 if TYPE_CHECKING:
     from fleasion.config.types import ReplacementMaps
@@ -63,21 +61,6 @@ class _Config:
 
     def get_filtered_replacements(self) -> dict[int | str, tuple[object, ...]]:
         return self.filtered
-
-
-class _Log:
-    def __init__(self) -> None:
-        self.lines: list[str] = []
-
-    def log(self, category: str, message: str) -> None:
-        self.lines.append(f'[{category}] {message}')
-
-
-@pytest.fixture
-def log(monkeypatch: pytest.MonkeyPatch) -> _Log:
-    recorder = _Log()
-    monkeypatch.setattr(log_buffer, 'log', recorder.log)
-    return recorder
 
 
 def _filter(config: _Config, body: bytes) -> bytes | None:
@@ -161,8 +144,8 @@ def test_animation_rules_hold_back_animations() -> None:
     assert b'1001' in filtered
 
 
-def test_prewarm_without_rule_targets_is_forwarded_unchanged(log: _Log) -> None:
+def test_prewarm_without_rule_targets_is_forwarded_unchanged(logged: list[str]) -> None:
     body = _stream(_asset(1001, 3, 'Audio'))
     assert _filter(_Config(removals={999999999}), body) is None
-    # Still logged, so a prewarm always shows up in the log
-    assert len(log.lines) == 1
+    # Reported anyway, so a prewarm always shows up in the log
+    assert len(logged) == 1

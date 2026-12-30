@@ -25,7 +25,9 @@ from typing import TYPE_CHECKING, NotRequired, Protocol, TypedDict, cast
 
 from fleasion.config.types import ProxyMode
 from fleasion.localization import tr
+from fleasion.proxy.system import host_os
 from fleasion.utils.formats.json_types import as_object_dict
+from fleasion.utils.linux.desktop_entry import entry_string, exec_argument
 from fleasion.utils.logging import log_buffer
 from fleasion.utils.paths import USER_HOME
 
@@ -202,7 +204,7 @@ _legacy_task_cleanup_started = False
 
 
 # Bump this whenever an autostart format changes to force reconciliation on next launch.
-_TASK_FORMAT_VERSION = 9
+_TASK_FORMAT_VERSION = 10
 
 
 def _windows_run_command(launch_info: LaunchInfo) -> str:
@@ -334,20 +336,6 @@ def windows_autostart_privilege_hint(proxy_mode: str | None) -> str:
     return tr('autostart.windows.env_privilege_hint')
 
 
-def _desktop_exec_quote(value: str) -> str:
-    """Quote a single Exec token for a .desktop entry."""
-    if not value:
-        return '""'
-    if all(ch.isalnum() or ch in '._-/:=@' for ch in value):
-        return value
-    return '"' + value.replace('\\', '\\\\').replace('"', '\\"') + '"'
-
-
-def _desktop_exec_join(parts: list[str]) -> str:
-    """Join Exec tokens using desktop-entry quoting rules."""
-    return ' '.join(_desktop_exec_quote(part) for part in parts)
-
-
 def _linux_installed_launcher() -> Path | None:
     if _platform_linux is None:
         return None
@@ -424,8 +412,8 @@ def _task_exists() -> bool:
 
 def _delete_task() -> bool:
     if sys.platform == 'darwin':
-        with contextlib.suppress(OSError, subprocess.SubprocessError):
-            _run_command(['launchctl', 'unload', str(LAUNCH_AGENT_PATH)], timeout=10)
+        # Unloading the agent would close Fleasion if it was started at login.
+        # Without the file, macOS has nothing to start at the next login
         with contextlib.suppress(OSError):
             LAUNCH_AGENT_PATH.unlink(missing_ok=True)
         return not LAUNCH_AGENT_PATH.exists()
@@ -659,22 +647,22 @@ def _linux_autostart_content(launch_info: LaunchInfo) -> str:
     """Build the XDG desktop entry for the current launch mode."""
     if launch_info['mode'] == 'linux-launcher':
         launcher = Path(launch_info['path'])
-        command = _desktop_exec_join([str(launcher), '--no-dashboard'])
+        command = [str(launcher), '--no-dashboard']
         working_dir = str(launcher.parent)
     elif launch_info['mode'] == 'exe':
-        command = _desktop_exec_join([launch_info['path'], '--no-dashboard'])
+        command = [launch_info['path'], '--no-dashboard']
         working_dir = str(Path(launch_info['path']).parent)
     else:
         project = Path(_required_project(launch_info))
-        command = _desktop_exec_join([launch_info['path'], '-m', 'fleasion', '--no-dashboard'])
+        command = [launch_info['path'], '-m', 'fleasion', '--no-dashboard']
         working_dir = str(project)
 
     return (
         '[Desktop Entry]\n'
         'Type=Application\n'
         'Name=Fleasion\n'
-        f'Exec={command}\n'
-        f'Path={working_dir}\n'
+        f'Exec={" ".join(map(exec_argument, command))}\n'
+        f'Path={entry_string(working_dir)}\n'
         'Terminal=false\n'
         'X-GNOME-Autostart-enabled=true\n'
     )
@@ -737,9 +725,10 @@ def _windows_task_xml(launch_info: LaunchInfo, windows_user_id: str) -> str:
 def _create_windows_task_for_user(launch_info: LaunchInfo, windows_user_id: str) -> bool:
     """Create an interactive scheduled task for an explicitly selected user."""
     xml = _windows_task_xml(launch_info, windows_user_id)
+    folder = host_os.SYSTEM_TEMP_DIR if host_os.is_admin() else None
     try:
         with tempfile.NamedTemporaryFile(
-            mode='w', suffix='.xml', encoding='utf-16', delete=False
+            mode='w', suffix='.xml', encoding='utf-16', dir=folder, delete=False
         ) as stream:
             stream.write(xml)
             tmp_path = Path(stream.name)

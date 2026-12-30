@@ -6,6 +6,7 @@ import pytest
 
 pytest.importorskip('pwd', reason='Linux platform tests require the POSIX pwd module')
 
+from fleasion.utils.cache_deletion import CacheDeletion
 from fleasion.utils.linux import desktop as platform_linux
 from fleasion.utils.roblox import install_dirs as roblox_dirs
 from fleasion.utils.linux.client_registry import (
@@ -216,21 +217,16 @@ def test_selected_linux_client_does_not_fallback_to_stale_sober_data(
 
 
 def test_arch_gui_dependency_check_reports_missing_qt6_base(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, logged: list[str]
 ) -> None:
     os_release = tmp_path / 'os-release'
     os_release.write_text('ID=cachyos\nID_LIKE="arch"\n', encoding='utf-8')
     calls: list[tuple[list[str], dict[str, object]]] = []
-    log_calls: list[tuple[str, str]] = []
 
     def which(name: str) -> str:
         return f'/usr/bin/{name}'
 
-    def log(category: str, message: str) -> None:
-        log_calls.append((category, message))
-
     monkeypatch.setattr(platform_linux.shutil, 'which', which)
-    monkeypatch.setattr(platform_linux.log_buffer, 'log', log)
 
     def run(command: list[str], **kwargs: object) -> _TextProcessResult:
         calls.append((command, kwargs))
@@ -240,13 +236,10 @@ def test_arch_gui_dependency_check_reports_missing_qt6_base(
 
     assert platform_linux.missing_linux_gui_packages(os_release_path=os_release) == ['qt6-base']
     assert calls[0][0] == ['/usr/bin/pacman', '-Q', 'qt6-base']
-    assert log_calls == [
+    assert logged == [
         (
-            'Linux GUI',
-            (
-                'Arch package query reports qt6-base as unavailable '
-                '(pacman exit 1). Details: not installed'
-            ),
+            '[Linux GUI] Arch package query reports qt6-base as unavailable '
+            '(pacman exit 1). Details: not installed'
         )
     ]
 
@@ -732,10 +725,9 @@ def test_launch_as_standard_user_does_not_restart_running_sober_for_uri(
 
 
 def test_launch_failure_log_redacts_secret_bearing_roblox_uri(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, logged: list[str]
 ) -> None:
     installation = _flatpak_installation(SOBER_CLIENT, tmp_path)
-    logs: list[tuple[str, str]] = []
     secret = 'synthetic-auth-ticket-value'
     uri = f'roblox-player:1+launchmode:play+gameinfo:{secret}'
     monkeypatch.setattr(
@@ -749,15 +741,11 @@ def test_launch_failure_log_redacts_secret_bearing_roblox_uri(
         error = OSError(message)
         raise error
 
-    def log(category: str, message: str) -> None:
-        logs.append((category, message))
-
     monkeypatch.setattr(platform_linux, '_standard_user_popen', fail_popen)
-    monkeypatch.setattr(platform_linux.log_buffer, 'log', log)
 
     assert not platform_linux.launch_as_standard_user(uri)
-    assert logs == [('Launch', 'Failed to launch Roblox URI: launch failed')]
-    assert secret not in logs[0][1]
+    assert logged == ['[Launch] Failed to launch Roblox URI: launch failed']
+    assert secret not in logged[0]
 
 
 def test_recover_stale_linux_env_proxy_override_clears_persisted_owner(
@@ -893,10 +881,9 @@ def test_open_folder_uses_detached_standard_user_launch(
 
 
 def test_open_folder_falls_back_when_first_desktop_opener_exits_nonzero(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, logged: list[str]
 ) -> None:
     calls: list[tuple[list[str], dict[str, object]]] = []
-    log_calls: list[tuple[str, str]] = []
     available = {
         'xdg-open': '/usr/bin/xdg-open',
         'gio': '/usr/bin/gio',
@@ -904,11 +891,6 @@ def test_open_folder_falls_back_when_first_desktop_opener_exits_nonzero(
 
     monkeypatch.setattr(platform_linux.os, 'geteuid', _standard_euid)
     monkeypatch.setattr(platform_linux.shutil, 'which', available.get)
-
-    def log(category: str, message: str) -> None:
-        log_calls.append((category, message))
-
-    monkeypatch.setattr(platform_linux.log_buffer, 'log', log)
 
     def fake_popen(args: list[str], **kwargs: object) -> _FakePopen:
         calls.append((args, kwargs))
@@ -923,11 +905,8 @@ def test_open_folder_falls_back_when_first_desktop_opener_exits_nonzero(
         ['/usr/bin/xdg-open', str(target)],
         ['/usr/bin/gio', 'open', str(target)],
     ]
-    assert log_calls == [
-        (
-            'Launch',
-            'xdg-open failed to open folder (exit 3); trying another desktop opener',
-        )
+    assert logged == [
+        '[Launch] xdg-open failed to open folder (exit 3); trying another desktop opener'
     ]
 
 
@@ -1035,8 +1014,10 @@ def test_delete_cache_clears_sober_appdata_and_cache_storage(
     )
     monkeypatch.setattr(platform_linux, 'is_roblox_running', _not_running)
 
-    messages = platform_linux.delete_cache()
+    deletion = platform_linux.delete_cache()
+    messages = deletion.messages
 
+    assert deletion.complete
     assert 'Storage database deleted successfully' in messages
     assert 'Storage database -wal deleted successfully' in messages
     assert 'Storage folder deleted successfully' in messages
@@ -1045,6 +1026,33 @@ def test_delete_cache_clears_sober_appdata_and_cache_storage(
     assert not Path(str(storage_db) + '-wal').exists()
     assert not appdata_storage.exists()
     assert not cache_storage.exists()
+
+
+def test_delete_cache_reports_a_file_it_could_not_delete(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    installation = _flatpak_installation(SOBER_CLIENT, tmp_path)
+    storage_db = installation.paths.storage_db
+    assert storage_db is not None
+    storage_db.parent.mkdir(parents=True)
+    storage_db.write_bytes(b'cache')
+
+    def refuse(_path: Path) -> None:
+        raise PermissionError
+
+    monkeypatch.setattr(platform_linux, 'APP_CACHE_DIR', tmp_path / 'fleasion-cache')
+    monkeypatch.setattr(
+        platform_linux,
+        'get_selected_linux_client_installation',
+        _selected_installation(installation),
+    )
+    monkeypatch.setattr(platform_linux, 'is_roblox_running', _not_running)
+    monkeypatch.setattr(Path, 'unlink', refuse)
+
+    deletion = platform_linux.delete_cache()
+
+    assert not deletion.complete
+    assert 'Failed to delete storage database: permission denied' in deletion.messages
 
 
 def test_delete_cache_terminates_sober_before_cleanup(
@@ -1094,7 +1102,7 @@ def test_delete_cache_terminates_sober_before_cleanup(
     monkeypatch.setattr(platform_linux, 'terminate_roblox', terminate)
     monkeypatch.setattr(platform_linux, 'wait_for_roblox_exit', wait)
 
-    messages = platform_linux.delete_cache()
+    messages = platform_linux.delete_cache().messages
 
     assert calls == [
         ('running', installation),
@@ -1132,9 +1140,9 @@ def test_automatic_cache_delete_refuses_to_terminate_replacement_sober(
         raise AssertionError(msg)
 
     monkeypatch.setattr(platform_linux, 'terminate_roblox', unexpected_termination)
-    assert platform_linux.delete_cache(terminate_running=False) == [
-        'Sober started or is still running; automatic cache deletion skipped',
-    ]
+    assert platform_linux.delete_cache(terminate_running=False) == CacheDeletion(
+        ['Sober started or is still running; automatic cache deletion skipped'], complete=False
+    )
     assert storage_db.read_bytes() == b'untouched'
 
 
@@ -1149,10 +1157,9 @@ def test_delete_cache_aborts_when_explicit_selection_is_unavailable(
         _no_installation,
     )
 
-    assert platform_linux.delete_cache() == [
-        'Selected Linux Roblox client is not installed',
-        'Cache deletion aborted',
-    ]
+    assert platform_linux.delete_cache() == CacheDeletion(
+        ['Selected Linux Roblox client is not installed', 'Cache deletion aborted'], complete=False
+    )
     assert sentinel.read_bytes() == b'keep'
 
 
@@ -1195,7 +1202,7 @@ def test_auto_cache_clear_uses_sober_launcher_not_pinned_rosemary(
     # Keep the test entirely filesystem-only; no real Flatpak is terminated
     monkeypatch.setattr(platform_linux, 'is_roblox_running', _not_running)
 
-    messages = platform_linux.delete_cache()
+    messages = platform_linux.delete_cache().messages
 
     assert 'Sober was closed' in messages
     assert 'Storage database deleted successfully' in messages

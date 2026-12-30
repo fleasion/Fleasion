@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import ctypes
 import ctypes.wintypes
-import json
 import os
 import shlex
 import shutil
@@ -18,10 +17,12 @@ from fleasion.app.process_control import (
     run_trusted_text_command as _run_trusted_text_command,
 )
 from fleasion.app.restart_handoff import run_restart_handoff_parent, strip_restart_handoff_args
+from fleasion.proxy.system import host_os, windows_tcp
 from fleasion.utils import (
     CONFIG_DIR,
     log_buffer,
 )
+lazy from fleasion.utils.macos.applescript import applescript_string
 lazy from fleasion.utils.windows import permissions as windows_permissions
 
 if TYPE_CHECKING:
@@ -29,6 +30,8 @@ if TYPE_CHECKING:
 
 
 WINDOWS_WAIT_TIMEOUT = 0x102
+_MACOS_ADMIN_LOG = '/var/log/fleasion-admin.log'
+"""Kept with the other system logs, since root writes it."""
 
 
 def is_admin() -> bool:
@@ -72,11 +75,12 @@ def relaunch_as_admin_macos(*, extra_args: str, wait_for_completion: bool) -> bo
     if extra_args.strip():
         existing_args.extend(extra_args.strip().split())
 
+    redirect = f' >{_MACOS_ADMIN_LOG} 2>&1'
+    if not wait_for_completion:
+        redirect += ' &'
+
     if getattr(sys, 'frozen', False):
         launch = [sys.executable, *existing_args]
-        redirect = ' >/tmp/fleasion-admin.log 2>&1'
-        if not wait_for_completion:
-            redirect += ' &'
         shell_cmd = (
             f'FLEASION_USER_HOME={shlex.quote(str(Path.home()))} {shlex.join(launch)}{redirect}'
         )
@@ -84,9 +88,6 @@ def relaunch_as_admin_macos(*, extra_args: str, wait_for_completion: bool) -> bo
         project_root = Path(__file__).resolve().parents[3]
         python_exe = Path(sys.executable)
         launch = [str(python_exe), '-m', 'fleasion', *existing_args]
-        redirect = ' >/tmp/fleasion-admin.log 2>&1'
-        if not wait_for_completion:
-            redirect += ' &'
         shell_cmd = (
             f'cd {shlex.quote(str(project_root))} && '
             f'FLEASION_USER_HOME={shlex.quote(str(Path.home()))} '
@@ -94,7 +95,7 @@ def relaunch_as_admin_macos(*, extra_args: str, wait_for_completion: bool) -> bo
             f'{shlex.join(launch)}{redirect}'
         )
 
-    script = 'do shell script ' + json.dumps(shell_cmd) + ' with administrator privileges'
+    script = f'do shell script {applescript_string(shell_cmd)} with administrator privileges'
     try:
         result = _run_trusted_text_command(
             [_resolve_executable('osascript'), '-e', script],
@@ -178,6 +179,29 @@ def relaunch_as_admin_windows(
             exe = sys.executable
             params = subprocess.list2cmdline([sys.argv[0], *existing_args])
 
+    return _launch_windows_admin(
+        exe,
+        params,
+        parent_hwnd,
+        frozen=frozen,
+        wait_for_completion=wait_for_completion,
+        wait_timeout_ms=wait_timeout_ms,
+        completion=completion,
+        restart_handoff_token=restart_handoff_token,
+    )
+
+
+def _launch_windows_admin(
+    exe: str,
+    params: str | None,
+    parent_hwnd: int | None,
+    *,
+    frozen: bool,
+    wait_for_completion: bool,
+    wait_timeout_ms: int,
+    completion: RelaunchCompletion | None,
+    restart_handoff_token: str | None,
+) -> bool:
     # Use ShellExecuteExW with SEE_MASK_NO_CONSOLE so the elevated process
     # (which may be uv.exe, a console app) never spawns a visible cmd window
 
@@ -205,7 +229,7 @@ def relaunch_as_admin_windows(
 
     sei = _SHELLEXECUTEINFOW()
     sei.cbSize = ctypes.sizeof(_SHELLEXECUTEINFOW)
-    sei.fMask = see_mask_no_console | see_mask_nocloseprocess
+    sei.fMask = see_mask_no_console | see_mask_nocloseprocess | 0x00000100  # SEE_MASK_NOASYNC
     sei.hwnd = parent_hwnd
     sei.lpVerb = 'runas'
     sei.lpFile = exe
@@ -328,6 +352,53 @@ def relaunch_as_admin_windows(
                 f'exit={exit_code.value if exit_code_read else "unknown"})',
             )
     return completed
+
+
+def _set_cubic(exe: str, args: list[str], parent_hwnd: int | None) -> bool:
+    if not is_admin():
+        return _launch_windows_admin(
+            exe,
+            subprocess.list2cmdline(args),
+            parent_hwnd,
+            frozen=False,
+            wait_for_completion=True,
+            wait_timeout_ms=15000,
+            completion=None,
+            restart_handoff_token=None,
+        )
+    result = subprocess.run(
+        [exe, *args],
+        cwd=windows_tcp.NETSH.parent,
+        capture_output=True,
+        creationflags=host_os.windows_subprocess.CREATE_NO_WINDOW,
+        timeout=15,
+        check=False,
+    )
+    ack = result.stdout.strip().lower() == b'ok.'
+    log_buffer.log('TCP', f'netsh exit={result.returncode}, Ok={ack}')
+    return result.returncode == 0
+
+
+def repair_windows_tcp(parent_hwnd: int | None) -> bool:
+    """Apply only the approved Internet template change and read it back."""
+    if sys.platform != 'win32' or windows_tcp.internet_provider() != 'BBR2':
+        return False
+    args = [
+        'interface',
+        'tcp',
+        'set',
+        'supplemental',
+        'template=internet',
+        'congestionprovider=cubic',
+    ]
+    exe = str(windows_tcp.NETSH)
+    try:
+        ok = _set_cubic(exe, args, parent_hwnd)
+    except OSError, subprocess.SubprocessError:
+        return False
+    verified = ok and windows_tcp.internet_provider() == 'CUBIC'
+    log_buffer.log('TCP', f'Windows Internet template change to CUBIC verified={verified}')
+    return verified
 
 
 def relaunch_as_admin(

@@ -82,10 +82,7 @@ fn classify(py: Python<'_>, source: PySource, unwrap: bool) -> AssetKind {
         if unwrap {
             return super::classify(source.as_source());
         }
-        let Ok(data) = source.as_source().read_prefix(super::PAYLOAD_PREFIX_SIZE) else {
-            return AssetKind::Unknown;
-        };
-        return super::sniff(&data);
+        return super::sniff(source.as_source());
     })
 }
 

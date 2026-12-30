@@ -49,13 +49,16 @@ def data_home(home: Path, environ: Mapping[str, str]) -> Path:
 
 @dataclass(frozen=True, slots=True)
 class LauncherFolders:
-    """The data and config folders one copy of a launcher runs with."""
+    """The data, config and cache folders one copy of a launcher runs with."""
 
     data: Path
     """The launcher's XDG data home, which holds its own folder."""
 
     config: Path
     """The launcher's XDG config home, which holds its own folder."""
+
+    cache: Path
+    """The launcher's XDG cache home, which holds its own folder."""
 
     flatpak: bool
     """Whether these are the folders of the launcher's Flatpak."""
@@ -67,9 +70,10 @@ def launcher_folders(
     """Return a launcher's native folders, then those of its Flatpak."""
     sandbox = home / '.var/app' / app_id
     config = _xdg_folder(environ, 'XDG_CONFIG_HOME', home / '.config')
+    cache = _xdg_folder(environ, 'XDG_CACHE_HOME', home / '.cache')
     return (
-        LauncherFolders(data_home(home, environ), config, flatpak=False),
-        LauncherFolders(sandbox / 'data', sandbox / 'config', flatpak=True),
+        LauncherFolders(data_home(home, environ), config, cache, flatpak=False),
+        LauncherFolders(sandbox / 'data', sandbox / 'config', sandbox / 'cache', flatpak=True),
     )
 
 

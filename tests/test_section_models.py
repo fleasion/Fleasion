@@ -11,23 +11,17 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from PySide6.QtWidgets import QApplication
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 import shiboken6
 from pydantic import field_validator
 from PySide6.QtCore import QObject
-from PySide6.QtWidgets import QApplication
 
 from fleasion.config import models
 from fleasion.config.settings import Layout, Settings, SpooferChoices
 from fleasion.config.settings_file import SettingsFile
-
-
-@pytest.fixture
-def app() -> QApplication:
-    instance = QApplication.instance()
-    return instance if isinstance(instance, QApplication) else QApplication([])
 
 
 def test_changed_fires_only_when_the_stored_value_changes() -> None:
@@ -76,7 +70,8 @@ def test_settings_assigned_on_two_threads_at_once_both_stick() -> None:
     assert settings.always_on_top is True
 
 
-def test_follow_runs_only_for_its_own_fields(app: QApplication) -> None:
+@pytest.mark.usefixtures('qapp')
+def test_follow_runs_only_for_its_own_fields() -> None:
     settings = Settings()
     owner = QObject()
     ran: list[bool] = []
@@ -97,7 +92,7 @@ def test_follow_refuses_unknown_and_missing_fields() -> None:
 
 
 def test_a_change_on_another_thread_runs_the_slot_on_the_gui_thread(
-    app: QApplication,
+    qapp: QApplication,
 ) -> None:
     settings = Settings(always_on_top=False)
     owner = QObject()
@@ -111,11 +106,11 @@ def test_a_change_on_another_thread_runs_the_slot_on_the_gui_thread(
     worker.join()
     assert threads == []
 
-    app.processEvents()
+    qapp.processEvents()
     assert threads == [threading.main_thread().name]
 
 
-def test_a_queued_change_never_reaches_a_destroyed_owner(app: QApplication) -> None:
+def test_a_queued_change_never_reaches_a_destroyed_owner(qapp: QApplication) -> None:
     settings = Settings(always_on_top=False)
     owner = QObject()
     ran: list[bool] = []
@@ -125,12 +120,12 @@ def test_a_queued_change_never_reaches_a_destroyed_owner(app: QApplication) -> N
     worker.start()
     worker.join()
     shiboken6.delete(owner)
-    app.processEvents()
+    qapp.processEvents()
 
     assert ran == []
 
 
-def test_an_ownerless_subscription_ends_with_whoever_holds_it(app: QApplication) -> None:
+def test_an_ownerless_subscription_ends_with_whoever_holds_it(qapp: QApplication) -> None:
     settings = Settings(always_on_top=False)
     calls: list[bool] = []
 
@@ -148,18 +143,18 @@ def test_an_ownerless_subscription_ends_with_whoever_holds_it(app: QApplication)
     assert alive() is None
 
     settings.always_on_top = True
-    app.processEvents()
+    qapp.processEvents()
     assert calls == []
 
 
-def test_cancel_stops_a_subscription(app: QApplication) -> None:
+def test_cancel_stops_a_subscription(qapp: QApplication) -> None:
     settings = Settings(always_on_top=False)
     ran: list[bool] = []
     subscription = settings.follow(None, 'always_on_top', slot=lambda: ran.append(True))
     subscription.cancel()
 
     settings.always_on_top = True
-    app.processEvents()
+    qapp.processEvents()
     assert ran == []
 
 
@@ -258,7 +253,8 @@ def _connections() -> int:
     return models._CHANGES.receivers(models._CHANGED)  # pyright: ignore[reportPrivateUsage]
 
 
-def test_a_dropped_ownerless_subscription_leaves_no_connection(app: QApplication) -> None:
+@pytest.mark.usefixtures('qapp')
+def test_a_dropped_ownerless_subscription_leaves_no_connection() -> None:
     settings = Settings()
     # Count from a baseline with earlier tests' dropped subscriptions already gone
     gc.collect()

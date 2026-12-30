@@ -3,15 +3,26 @@
 from __future__ import annotations
 
 import ntpath
+import plistlib
 import sys
 import zipfile
 from pathlib import Path
+from typing import TYPE_CHECKING, Final
+from xml.parsers.expat import ExpatError
 
 from fleasion.utils.linux.client_keys import LinuxClientKey
 lazy from fleasion.utils import paths
 lazy from fleasion.utils.linux import client_registry as linux_clients, desktop as platform_linux
 
-SOBER_TARGET_PATHS: dict[str, str] = {
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+
+_ANDROID_CLIENT_KEYS: Final = frozenset(
+    {LinuxClientKey.SOBER, LinuxClientKey.NIGHTCAP, LinuxClientKey.CORDIAL}
+)
+"""The clients that run Android Roblox and can replace its files."""
+
+ANDROID_TARGET_PATHS: dict[str, str] = {
     r'PlatformContent\pc\textures\sky\sky512_bk.tex': 'android/textures/sky/sky512_bk.tex',
     r'PlatformContent\pc\textures\sky\sky512_dn.tex': 'android/textures/sky/sky512_dn.tex',
     r'PlatformContent\pc\textures\sky\sky512_ft.tex': 'android/textures/sky/sky512_ft.tex',
@@ -46,13 +57,13 @@ def _normalise_relative_target(target_path: str | Path) -> str:
     return '/'.join(parts)
 
 
-_SOBER_TARGET_LOOKUP = {
+_ANDROID_TARGET_LOOKUP = {
     _normalise_key(source).casefold(): _normalise_key(destination)
-    for source, destination in SOBER_TARGET_PATHS.items()
+    for source, destination in ANDROID_TARGET_PATHS.items()
 }
-_SOBER_CANONICAL_LOOKUP = {
+_CANONICAL_LOOKUP = {
     destination.casefold(): _normalise_key(source)
-    for source, destination in SOBER_TARGET_PATHS.items()
+    for source, destination in ANDROID_TARGET_PATHS.items()
 }
 
 
@@ -67,14 +78,14 @@ def target_path_for_current_platform(target_path: str | Path) -> str:
 
 
 def canonical_target_path(target_path: str | Path) -> str:
-    """Return a logical target, migrating legacy Sober-resolved paths."""
+    """Return a logical target, migrating paths saved for Android."""
     if not sys.platform.startswith('linux'):
         return str(target_path)
     try:
         normalised = _normalise_relative_target(target_path)
     except ValueError:
         return str(target_path)
-    return _SOBER_CANONICAL_LOOKUP.get(normalised.casefold(), normalised)
+    return _CANONICAL_LOOKUP.get(normalised.casefold(), normalised)
 
 
 def _linux_resource_client_key(resource_dir: Path) -> str | None:
@@ -83,9 +94,9 @@ def _linux_resource_client_key(resource_dir: Path) -> str | None:
         return None
     root = Path(resource_dir)
     try:
-        for descriptor in linux_clients.LINUX_CLIENTS:
-            if descriptor.paths(home=paths.USER_HOME).owns_resource_path(root):
-                return descriptor.key
+        owner = linux_clients.resource_root_owner(root, paths.USER_HOME)
+        if owner is not None:
+            return owner.client.key
         # Preserve the narrow legacy Sober adapter used by tests and existing
         # installations whose Flatpak metadata is temporarily unavailable.
         if platform_linux.is_sober_resource_dir(root):
@@ -97,8 +108,8 @@ def _linux_resource_client_key(resource_dir: Path) -> str | None:
 
 def _target_path_for_client(client_key: str | None, target_path: str | Path) -> str:
     normalised = _normalise_relative_target(target_path)
-    if client_key == LinuxClientKey.SOBER:
-        return _SOBER_TARGET_LOOKUP.get(normalised.casefold(), normalised)
+    if client_key in _ANDROID_CLIENT_KEYS:
+        return _ANDROID_TARGET_LOOKUP.get(normalised.casefold(), normalised)
     return normalised
 
 
@@ -120,10 +131,29 @@ def content_prefixed_resource_root(resource_dir: Path) -> Path:
     return Path(resource_dir)
 
 
+def client_version_of(resource_dir: Path) -> str | None:
+    """The version of the macOS app a resource folder is in, or None if it is in none.
+
+    Other clients get a new folder for each version, so theirs never changes.
+    """
+    if resource_dir.name != 'Resources' or resource_dir.parent.name != 'Contents':
+        return None
+    try:
+        with (resource_dir.parent / 'Info.plist').open('rb') as file:
+            info: object = plistlib.load(file)
+    except OSError, ValueError, ExpatError:
+        return None
+    match info:
+        case {'CFBundleShortVersionString': str() as version, 'CFBundleVersion': str() as build}:
+            return f'{version} ({build})'
+        case _:
+            return None
+
+
 def target_path_candidates_for_current_platform(target_path: str | Path) -> list[str]:
-    """Return legacy Sober target candidates, preferred path first."""
+    """Return Android target candidates, preferred path first."""
     normalised = _normalise_relative_target(target_path)
-    candidates = [_target_path_for_client('sober', normalised), normalised]
+    candidates = [_target_path_for_client(LinuxClientKey.SOBER, normalised), normalised]
     unique: list[str] = []
     seen: set[str] = set()
     for candidate in candidates:
@@ -166,85 +196,41 @@ def _read_zip_member(archive_path: Path, member: str) -> bytes | None:
         return None
 
 
-def _sober_platform_paths() -> tuple[Path, Path] | None:
-    try:
-        return platform_linux.SOBER_DATA_DIR, platform_linux.SOBER_LEGACY_EXE_DIR
-    except ImportError, AttributeError:
+def _newest_first(paths: Iterable[Path]) -> list[Path]:
+    return sorted(paths, key=lambda path: path.stat().st_mtime_ns, reverse=True)
+
+
+def _original_sources(resource_dir: Path | None) -> tuple[list[Path], list[Path]] | None:
+    """Return the folders and packages a client reads its original files from.
+
+    Parameters
+    ----------
+    resource_dir
+        The client's texture folder, or None for the selected client.
+    """
+    key = (
+        _linux_resource_client_key(resource_dir)
+        if resource_dir is not None
+        else _selected_linux_client_key()
+    )
+    if key == LinuxClientKey.SOBER:
+        data = platform_linux.SOBER_DATA_DIR
+        packages = sorted(data.glob('packages/*/com.roblox.client/base.apk'))
+        return [data / 'assets', platform_linux.SOBER_LEGACY_EXE_DIR], packages
+    if key not in _ANDROID_CLIENT_KEYS:
         return None
 
-
-def _read_sober_original_asset(target_path: str | Path) -> bytes | None:
-    sober_paths = _sober_platform_paths()
-    if sober_paths is None:
+    if resource_dir is not None:
+        client = linux_clients.resource_root_owner(resource_dir, paths.USER_HOME)
+    else:
+        installation = platform_linux.get_selected_linux_client_installation()
+        client = installation.paths if installation is not None else None
+    if client is None:
         return None
-    sober_data_dir, sober_legacy_exe_dir = sober_paths
-
-    for rel in target_path_candidates_for_current_platform(target_path):
-        for root in (sober_data_dir / 'assets', sober_legacy_exe_dir):
-            direct = _read_file(root / rel)
-            if direct is not None:
-                return direct
-
-        packages_dir = sober_data_dir / 'packages'
-        try:
-            apks = sorted(packages_dir.glob('*/com.roblox.client/base.apk'))
-        except OSError:
-            apks = []
-        for apk in apks:
-            archived = _read_zip_member(apk, f'assets/{rel}')
-            if archived is not None:
-                return archived
-    return None
-
-
-def _read_sober_original_asset_directory(target_dir: str | Path) -> dict[str, bytes]:
-    """Read immediate files from a directory in Sober's packaged assets."""
-    sober_paths = _sober_platform_paths()
-    if sober_paths is None:
-        return {}
-    sober_data_dir, sober_legacy_exe_dir = sober_paths
-
-    try:
-        rel = _normalise_relative_target(target_dir)
-    except ValueError:
-        return {}
-
-    result: dict[str, bytes] = {}
-    for root in (sober_data_dir / 'assets', sober_legacy_exe_dir):
-        directory = root / rel
-        try:
-            paths = sorted(path for path in directory.iterdir() if path.is_file())
-        except OSError:
-            paths = []
-        for path in paths:
-            data = _read_file(path)
-            if data is not None:
-                result.setdefault(path.name, data)
-
-    packages_dir = sober_data_dir / 'packages'
-    try:
-        apks = sorted(packages_dir.glob('*/com.roblox.client/base.apk'))
-    except OSError:
-        apks = []
-
-    prefix = f'assets/{rel.rstrip("/")}/'
-    for apk in apks:
-        try:
-            archive = zipfile.ZipFile(apk)
-        except OSError, zipfile.BadZipFile:
-            continue
-        with archive:
-            for member in archive.namelist():
-                if not member.startswith(prefix):
-                    continue
-                name = member[len(prefix) :]
-                if not name or '/' in name or name in result:
-                    continue
-                try:
-                    result[name] = archive.read(member)
-                except KeyError:
-                    continue
-    return result
+    if key == LinuxClientKey.NIGHTCAP:
+        payloads = client.data_root.parent.parent / 'payloads'
+        return [], _newest_first(payloads.glob('*/sober_apk/base.apk'))
+    return [], _newest_first(client.data_root.glob('builds/*/base.apk'))
 
 
 def _selected_linux_client_key() -> str:
@@ -261,14 +247,21 @@ def read_current_platform_original_asset(
     """Read an original resource from platform-native storage when possible."""
     if not sys.platform.startswith('linux'):
         return None
+    try:
+        sources = _original_sources(resource_dir)
+    except ImportError, AttributeError, OSError:
+        return None
+    if sources is None:
+        return None
 
-    client_key = (
-        _linux_resource_client_key(resource_dir)
-        if resource_dir is not None
-        else _selected_linux_client_key()
-    )
-    if client_key == LinuxClientKey.SOBER:
-        return _read_sober_original_asset(target_path)
+    folders, packages = sources
+    for rel in target_path_candidates_for_current_platform(target_path):
+        for folder in folders:
+            if (direct := _read_file(folder / rel)) is not None:
+                return direct
+        for package in packages:
+            if (archived := _read_zip_member(package, f'assets/{rel}')) is not None:
+                return archived
     return None
 
 
@@ -279,12 +272,39 @@ def read_current_platform_original_directory(
     """Read immediate original files from a platform-native asset directory."""
     if not sys.platform.startswith('linux'):
         return {}
+    try:
+        sources = _original_sources(resource_dir)
+        rel = _normalise_relative_target(target_dir)
+    except ImportError, AttributeError, OSError, ValueError:
+        return {}
+    if sources is None:
+        return {}
 
-    client_key = (
-        _linux_resource_client_key(resource_dir)
-        if resource_dir is not None
-        else _selected_linux_client_key()
-    )
-    if client_key == LinuxClientKey.SOBER:
-        return _read_sober_original_asset_directory(target_dir)
-    return {}
+    folders, packages = sources
+    result: dict[str, bytes] = {}
+    for folder in folders:
+        try:
+            files = sorted(path for path in (folder / rel).iterdir() if path.is_file())
+        except OSError:
+            continue
+        for path in files:
+            data = _read_file(path)
+            if data is not None:
+                result.setdefault(path.name, data)
+
+    prefix = f'assets/{rel.rstrip("/")}/'
+    for package in packages:
+        try:
+            archive = zipfile.ZipFile(package)
+        except OSError, zipfile.BadZipFile:
+            continue
+        with archive:
+            for member in archive.namelist():
+                name = member.removeprefix(prefix)
+                if not member.startswith(prefix) or not name or '/' in name or name in result:
+                    continue
+                try:
+                    result[name] = archive.read(member)
+                except KeyError:
+                    continue
+    return result

@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from fleasion.app.cli import parse_application_args
+from fleasion.app.cli import consume_launch_requests, parse_application_args
 from fleasion.app.compatibility import CompatibilityBoundaryError, call_compatibility_boundary
 from fleasion.app.dialogs.auth import schedule_startup_auth_check
 from fleasion.app.dialogs.common import (
@@ -34,10 +34,11 @@ from fleasion.app.dialogs.permissions import show_roblox_permission_failure
 from fleasion.app.dialogs.proxy import (
     ProxyErrorInvoker,
     disable_proxy_features_after_start_failure,
-    manual_upstream_credentials_missing,
+    manual_upstream_unusable,
 )
 from fleasion.app.dialogs.startup import (
     complete_first_time_setup,
+    offer_linux_helper_update,
     prepare_env_proxy_migration,
     prompt_reset_unreadable_settings,
     should_sync_autostart_on_launch,
@@ -52,7 +53,6 @@ from fleasion.app.native_dialogs import application_arguments, use_portal_when_a
 from fleasion.app.process_control import (
     SINGLE_INSTANCE_CONTROL_SERVER as _SINGLE_INSTANCE_CONTROL_SERVER,
     kill_other_fleasion_instances,
-    other_fleasion_pids as _other_fleasion_pids,
     request_other_fleasion_instances_exit as _request_other_fleasion_instances_exit,
 )
 from fleasion.app.qt_runtime import (
@@ -80,9 +80,11 @@ from fleasion.app.roblox_launch import (
     roblox_uri_from_argv,
 )
 from fleasion.app.roblox_monitor import RobloxExitMonitor
+from fleasion.app.shutdown import restore_modifications, unlock_modifications
 from fleasion.app.single_instance import (
     SINGLE_INSTANCE_KEY,
-    should_reclaim_stale_single_instance,
+    claim_single_instance,
+    is_held_by_another_instance,
     single_instance_state,
     start_single_instance_control_server,
 )
@@ -92,6 +94,7 @@ from fleasion.config import ConfigFolderWatcher
 from fleasion.config.app_config import AppConfig
 from fleasion.config.settings_file import SettingsFile, SettingsLoadError
 from fleasion.config.types import ProxyDebugMode, ProxyMode, UpstreamMode
+from fleasion.gui.preserved_traffic import TRAFFIC_FILE
 from fleasion.gui.theme import ThemeManager
 from fleasion.localization import apply_language_direction, set_language, tr
 from fleasion.metadata import APP_METADATA
@@ -99,6 +102,7 @@ from fleasion.modifications import ModificationManager
 from fleasion.proxy.master import ProxyMaster
 from fleasion.proxy.options import RuntimeOptions
 from fleasion.proxy.replacement_index import ReplacementIndex
+from fleasion.proxy.system import windows_tcp
 from fleasion.proxy.types import ProxyStartError
 from fleasion.utils import (
     LOG_FILE,
@@ -116,6 +120,8 @@ from fleasion.utils.windows.microprofiler import start_microprofiler
 from fleasion.widgets.style import ButtonOrderStyle
 lazy from fleasion.app.dialogs.macos_rosemary_notice import show_macos_rosemary_notice
 lazy from fleasion.app.dialogs.onboarding import prompt_first_time_setup
+lazy from fleasion.app.dialogs.player_elevation import show_player_warning
+lazy from fleasion.app.launch_wrappers import LaunchWrapperUpdates
 lazy from fleasion.app.macos_menu_bridge import MacOSMenuBridge
 lazy from fleasion.gui.macos_rosemary_updates import start_rosemary_update_check
 lazy from fleasion.modifications.macos_bootstrapper_bridge import MacBootstrapperBridge
@@ -125,6 +131,7 @@ lazy from fleasion.utils.macos import desktop as platform_macos, proxy_helper as
 lazy from fleasion.utils.macos.rosemary.memory import shutdown_active_session
 lazy from fleasion.utils.roblox import accounts
 lazy from fleasion.utils.windows import desktop as platform_windows
+lazy from fleasion.utils.windows.player_elevation import take_warning
 
 if TYPE_CHECKING:
     from PySide6.QtGui import QSessionManager
@@ -148,6 +155,19 @@ def _load_app_config_with_reset_prompt(*, suppress_dashboard: bool) -> AppConfig
                 tr('app.settings_load_failed.reset_failed', error=str(reset_error)),
             )
             sys.exit(1)
+
+
+def restore_system(proxy_master: ProxyMaster, mod_manager: ModificationManager) -> None:
+    """Stop the proxy, save what it cached and put the Roblox files back."""
+    # Files that are still locked can't be restored
+    unlock_modifications(mod_manager)
+    proxy_master.stop()
+
+    # A pending save would be lost, and the proxy can't add to the index any more
+    if not proxy_master.cache_manager.flush_index():
+        log_buffer.log('Scraper', 'The cache index could not be saved before exiting')
+
+    restore_modifications(mod_manager)
 
 
 def run_application() -> None:
@@ -178,9 +198,7 @@ def run_application() -> None:
             )
             sys.exit(1)
 
-        result = linux_proxy_helper.install_privileged_helper(
-            enable_promptless=args.linux_helper_promptless
-        )
+        result = linux_proxy_helper.install_privileged_helper()
         if not result.get('ok'):
             print(
                 f'Failed to install Linux privileged helper: {result.get("error") or result}',
@@ -189,8 +207,6 @@ def run_application() -> None:
             sys.exit(1)
         print(f'Installed Linux privileged helper: {result["helper"]}')
         print(f'Installed Polkit policy: {result["policy"]}')
-        if result.get('promptless_rule'):
-            print(f'Installed promptless Polkit rule: {result["promptless_rule"]}')
         sys.exit(0)
 
     suppress_dashboard = args.no_dashboard
@@ -292,7 +308,7 @@ def run_application() -> None:
     # Gracefully release the existing instance before claiming shared memory
     # The preserve command reaches the old lifecycle controller before its
     # proxy stops, so an Env Player can be adopted by this replacement
-    if args.kill_others and _other_fleasion_pids():
+    if args.kill_others:
         _request_other_fleasion_instances_exit(
             preserve_env_proxy_player=args.preserve_env_proxy_player
         )
@@ -313,27 +329,7 @@ def run_application() -> None:
         if stale.attach():
             stale.detach()
 
-    shared_memory = QSharedMemory(SINGLE_INSTANCE_KEY)
-    shared_memory_created = shared_memory.create(1)
-    if not shared_memory_created and should_reclaim_stale_single_instance(shared_memory.error()):
-        # A hard termination can leave Qt's native shared-memory segment behind
-        # on Unix-like platforms. Attach/detach removes it when no real
-        # Fleasion GUI process still owns it; Linux proxy helpers are ignored by
-        # _other_fleasion_pids() because they are not app instances
-        stale = QSharedMemory(SINGLE_INSTANCE_KEY)
-        if stale.attach():
-            stale.detach()
-        shared_memory = QSharedMemory(SINGLE_INSTANCE_KEY)
-        shared_memory_created = shared_memory.create(1)
-
-    if shared_memory_created:
-        single_instance_state.shared_memory = shared_memory
-
-    another_instance_exists = (
-        not shared_memory_created
-        and shared_memory.error() == QSharedMemory.SharedMemoryError.AlreadyExists
-    )
-    if another_instance_exists:
+    if is_held_by_another_instance(claim_single_instance()):
         # Another instance is already running
         if pending_roblox_uri and request_running_instance_launch(pending_roblox_uri):
             sys.exit(0)
@@ -390,10 +386,10 @@ def run_application() -> None:
                 sys.exit(0)
             else:
                 kill_other_fleasion_instances()
+                claim_single_instance()
 
-        # If "Run Anyway" or "Kill Others" (admin path) is clicked, we proceed
-        # Note: shared_memory object will be garbage collected or go out of scope,
-        # but since we didn't successfully create it, we don't hold the lock
+        # If "Run Anyway" is clicked, we proceed without the lock, which the other
+        # instance still holds. A restart claims it if that instance is gone by then
 
     # Load the settings before the elevation gate so the non-elevated
     # process can still build the prompt UI and show a fallback dialog
@@ -470,6 +466,7 @@ def run_application() -> None:
         app_config.file.flush()
 
     atexit.register(_save_time_wasted)
+    time_tracker.save_regularly(app_config.state, app)
 
     proxy_error_invoker = ProxyErrorInvoker()
     proxy_error_invoker.show_proxy_error.connect(proxy_error_invoker.handle_proxy_error)
@@ -504,15 +501,15 @@ def run_application() -> None:
     app.aboutToQuit.connect(app_config.file.flush)
     app.aboutToQuit.connect(config_folder_watcher.stop)
 
-    def _revert_uncredentialed_manual_upstream() -> None:
-        if not manual_upstream_credentials_missing(app_config.settings):
+    def _revert_unusable_manual_upstream() -> None:
+        if not manual_upstream_unusable(app_config.settings):
             return
         previous_mode = app_config.settings.upstream_transport_mode
         app_config.settings.upstream_transport_mode = UpstreamMode.AUTO
         log_buffer.log(
             'Proxy',
             f'Reset upstream transport from {previous_mode} to auto after '
-            '10 seconds without credentials',
+            '10 seconds without a usable proxy address',
         )
         if proxy_master.is_running:
 
@@ -522,14 +519,24 @@ def run_application() -> None:
 
             run_in_thread(_restart_proxy)()
 
-    QTimer.singleShot(10_000, _revert_uncredentialed_manual_upstream)
+    QTimer.singleShot(10_000, _revert_unusable_manual_upstream)
 
     def _handle_proxy_features_start_failure(reason: str) -> None:
         disable_proxy_features_after_start_failure(app_config, tray_ref.get('tray'), reason)
 
     proxy_error_invoker.disable_proxy_features.connect(_handle_proxy_features_start_failure)
 
+    def _notify_helper_lost() -> None:
+        tray = tray_ref.get('tray')
+        if tray is not None:
+            tray.notify_helper_lost()
+
+    proxy_error_invoker.helper_lost.connect(_notify_helper_lost)
+
     def _on_proxy_start_error(code: ProxyStartError, details: dict[str, object]) -> None:
+        if code == ProxyStartError.MACOS_HELPER_LOST:
+            proxy_error_invoker.helper_lost.emit()
+            return
         if code == ProxyStartError.UPSTREAM_CONNECT_FAILED:
             if sys.platform == 'win32':
                 proxy_error_invoker.show_proxy_error.emit(code, dict(details))
@@ -620,14 +627,17 @@ def run_application() -> None:
     # Re-apply saved modifications on launch so the GUI state and Roblox files stay in sync
     run_in_thread(mod_manager.reapply_all)()
 
+    # Older versions saved logins with the Proxy tab's traffic
+    run_in_thread(TRAFFIC_FILE.remove_old_sign_ins)(
+        keep_rows=app_config.settings.proxy_traffic_preserve
+    )
+
     # Shutdown guards
     def _restore_system() -> None:
         """Undo what Fleasion changed outside its own files, which is safe to do again."""
         with contextlib.suppress(NameError, AttributeError):
             env_lifecycle.cancel()
-        mod_manager.clear_managed_file_read_only()
-        proxy_master.stop()
-        mod_manager.restore_all()
+        restore_system(proxy_master, mod_manager)
 
     # Graceful Windows shutdown / log-off: Qt fires commitDataRequest before
     # the session ends, giving us a chance to clean up the hosts file
@@ -639,8 +649,8 @@ def run_application() -> None:
     # Normal Python exit (sys.exit, end of main): last-resort fallback so
     # the hosts file is cleaned up even if the tray Exit path was bypassed
     atexit.register(proxy_master.stop)
-    atexit.register(mod_manager.clear_managed_file_read_only)
-    atexit.register(mod_manager.restore_all)
+    atexit.register(unlock_modifications, mod_manager)
+    atexit.register(restore_modifications, mod_manager)
 
     # Check for updates in the background
     start_update_check()
@@ -663,7 +673,7 @@ def run_application() -> None:
         start_proxy = False
         log_buffer.log(
             'Proxy',
-            'Proxy startup cancelled because the oversized hosts file was not repaired',
+            'Proxy startup cancelled because old entries in a large hosts file were not removed',
         )
 
     if start_proxy:
@@ -759,6 +769,15 @@ def run_application() -> None:
     log_buffer.log('App', f'Persistent log file: {LOG_FILE}')
 
     def _check_roblox_permission_failures() -> None:
+        if windows_tcp.take_prompt():
+            proxy_error_invoker.offer_tcp_repair()
+        warning = take_warning()
+        if warning is not None:
+            path, restart_failed = warning
+            if show_player_warning(path, restart_failed=restart_failed) and tray.restart_fleasion(
+                as_admin=True
+            ):
+                return
         denied_dirs = mod_manager.take_permission_denied_dirs()
         if denied_dirs:
             show_roblox_permission_failure(visible_parent_widget(), denied_dirs, mod_manager)
@@ -766,6 +785,13 @@ def run_application() -> None:
 
     if sys.platform == 'win32':
         QTimer.singleShot(500, _check_roblox_permission_failures)
+
+    if sys.platform.startswith('linux'):
+        launch_wrappers = LaunchWrapperUpdates(app_config.settings, tray.notify_reopen_launcher)
+        launch_wrapper_timer = QTimer(app)
+        launch_wrapper_timer.timeout.connect(launch_wrappers.apply)
+        launch_wrapper_timer.start(1000)
+
     admin_prompt_shown = False
 
     def _request_admin_once() -> None:
@@ -794,7 +820,7 @@ def run_application() -> None:
         log_buffer.log('UAC', 'Requesting administrator relaunch from GUI startup path')
 
         # Onboarding choices must reach the file the elevated copy reads
-        app_config.file.flush()
+        app_config.file.save()
         if relaunch_as_admin(parent_hwnd=window_handle(gate)):
             gate.close()
             sys.exit(0)
@@ -908,7 +934,7 @@ def run_application() -> None:
             if single_instance_control_server is not None:
                 single_instance_control_server.close()
                 QLocalServer.removeServer(_SINGLE_INSTANCE_CONTROL_SERVER)
-            if shared_memory.isAttached():
+            if (shared_memory := single_instance_state.shared_memory) is not None:
                 shared_memory.detach()
             sys.exit(1)
         if not publish_restart_handoff(restart_handoff_token):
@@ -924,6 +950,10 @@ def run_application() -> None:
             show_run_on_boot_failure(visible_parent_widget(), app_config.settings.proxy_mode)
         if startup_tasks.desktop_failed:
             show_desktop_integration_failure(visible_parent_widget())
+        starts_hosts_mode = start_proxy and app_config.settings.proxy_mode is ProxyMode.HOSTS
+        if sys.platform.startswith('linux') and not starts_hosts_mode:
+            # Hosts mode updates the helper itself when it starts
+            offer_linux_helper_update()
         if startup_tasks.roblox_found:
             return
         top = QApplication.topLevelWidgets()
@@ -1011,6 +1041,9 @@ def run_application() -> None:
     # slow download or a blocked audio device would hold up. Connected last, so
     # everything that uses the proxy or the modifications has stopped by then
     app.aboutToQuit.connect(_restore_system)
+
+    # This launch has acted on them all, so a later relaunch must not
+    consume_launch_requests()
 
     # Run application
     sys.exit(app.exec())

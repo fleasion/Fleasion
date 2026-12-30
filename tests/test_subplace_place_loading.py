@@ -20,6 +20,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+pytestmark = pytest.mark.usefixtures('qapp')
+
 
 class _Tab(SubplaceJoinerTab):
     def __init__(self, failures: list[Exception]) -> None:
@@ -50,8 +52,6 @@ class _Tab(SubplaceJoinerTab):
 
 @pytest.fixture(autouse=True)
 def settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    if QApplication.instance() is None:
-        QApplication([])
     path = tmp_path / 'settings.json'
     monkeypatch.setattr(module, '_SETTINGS_FILE', path.name)
     monkeypatch.setattr(module, 'CONFIG_DIR', tmp_path)

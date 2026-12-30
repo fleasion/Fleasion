@@ -1,5 +1,6 @@
 import dataclasses
 import plistlib
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -141,3 +142,92 @@ def test_macos_create_refuses_to_overwrite_unmanaged_app(
 
     assert not desktop_integration.sync_desktop_integration(True)
     assert app_path.exists()
+
+
+#
+# macOS launcher app left behind by an interrupted sync
+#
+
+
+def _macos_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    app_path = tmp_path / 'Applications' / 'Fleasion.app'
+    monkeypatch.setattr(desktop_integration.sys, 'platform', 'darwin')
+    monkeypatch.setattr(desktop_integration, 'MACOS_APPLICATION_PATH', app_path)
+    monkeypatch.setattr(desktop_integration, 'get_icon_path', lambda: None)
+
+    def launch_command() -> tuple[list[str], str | None, dict[str, str]]:
+        return ['/usr/bin/fleasion'], None, {}
+
+    monkeypatch.setattr(desktop_integration, '_launch_command', launch_command)
+    return app_path
+
+
+def test_macos_registration_timeout_does_not_block_later_syncs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app_path = _macos_app(tmp_path, monkeypatch)
+    is_file = Path.is_file
+
+    def lsregister_exists(path: Path) -> bool:
+        return path.name == 'lsregister' or is_file(path)
+
+    def time_out(args: list[str], *, timeout: float, **_kwargs: object) -> None:
+        raise subprocess.TimeoutExpired(args, timeout)
+
+    monkeypatch.setattr(Path, 'is_file', lsregister_exists)
+    monkeypatch.setattr(desktop_integration.subprocess, 'run', time_out)
+
+    # The app itself was written, only macOS was slow to index it
+    assert desktop_integration.sync_desktop_integration(True)
+    assert desktop_integration.sync_desktop_integration(True)
+    assert desktop_integration.sync_desktop_integration(False)
+    assert not app_path.exists()
+
+
+def test_macos_sync_that_failed_halfway_can_be_repeated(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app_path = _macos_app(tmp_path, monkeypatch)
+    write_text = Path.write_text
+
+    def disk_full(path: Path, data: str, encoding: str | None = None) -> int:
+        if path.name == 'Fleasion':
+            raise OSError('disk full')
+        return write_text(path, data, encoding=encoding)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, 'write_text', disk_full)
+        assert not desktop_integration.sync_desktop_integration(True)
+
+    assert desktop_integration.sync_desktop_integration(True)
+    assert (app_path / 'Contents' / 'Info.plist').is_file()
+
+
+def test_macos_launcher_without_its_marker_is_recognised(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app_path = _macos_app(tmp_path, monkeypatch)
+    assert desktop_integration.sync_desktop_integration(True)
+    marker = app_path / 'Contents' / '.fleasion-managed-launcher'
+    marker.unlink()
+
+    assert desktop_integration.sync_desktop_integration(True)
+    assert marker.exists()
+
+    marker.unlink()
+    assert desktop_integration.sync_desktop_integration(False)
+    assert not app_path.exists()
+
+
+def test_macos_real_fleasion_app_is_never_replaced_or_removed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app_path = _macos_app(tmp_path, monkeypatch)
+    info = app_path / 'Contents' / 'Info.plist'
+    info.parent.mkdir(parents=True)
+    info.write_bytes(plistlib.dumps({'CFBundleIdentifier': 'com.fleasion.app'}))
+    before = info.read_bytes()
+
+    assert not desktop_integration.sync_desktop_integration(True)
+    assert desktop_integration.sync_desktop_integration(False)
+    assert info.read_bytes() == before

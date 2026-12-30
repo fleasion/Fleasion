@@ -72,6 +72,7 @@ class ConfigFolderWatcher(QObject):
 
         self._known_names = self._scan_names()
         self._pending_names: set[str] = set()
+        self._vanished_configs: set[str] = set()
         self._ignored_names: set[str] = set()
         self._warning_names: dict[str, str] = {}
         self._last_import_failure: str | None = None
@@ -193,18 +194,29 @@ class ConfigFolderWatcher(QObject):
         self._pending_names.intersection_update(current_names)
 
         new_names = sorted((current_names - self._known_names) - self._ignored_names)
-        self._forget_removed(current_names)
+        self._note_files(current_names)
         for name in new_names:
             self._check_new_file(name, files[name])
 
-        if self._pending_names:
+        if self._pending_names or self._vanished_configs:
             self._retry_timer.start(1000)
 
-    def _forget_removed(self, current_names: set[str]) -> None:
-        """Note the folder's files, dropping enabled or shown configs whose file vanished."""
+    def _note_files(self, current_names: set[str]) -> None:
+        """Note the folder's files, and the configs whose file just vanished.
+
+        Some editors save by deleting the file and writing it again, so a config
+        counts as deleted only if it's still gone after the stability window.
+        """
         removed = self._known_names - current_names
         self._known_names = current_names
-        if any(name.casefold().endswith('.json') for name in removed):
+        self._vanished_configs.update(name for name in removed if name.casefold().endswith('.json'))
+        self._vanished_configs -= current_names
+
+    def _forget_vanished(self, current_names: set[str]) -> None:
+        """Drop enabled or shown configs whose file is still gone."""
+        gone = self._vanished_configs - current_names
+        self._vanished_configs.clear()
+        if gone:
             self.profiles.reconcile()
             self.configs_changed.emit()
 
@@ -242,7 +254,8 @@ class ConfigFolderWatcher(QObject):
         new_names = sorted((current_names - self._known_names) - self._ignored_names)
         pending = sorted(self._pending_names)
         self._pending_names.clear()
-        self._forget_removed(current_names)
+        self._forget_vanished(current_names)
+        self._note_files(current_names)
 
         for name in new_names:
             self._check_new_file(name, files[name])
@@ -262,7 +275,7 @@ class ConfigFolderWatcher(QObject):
                 self._warning_names[name] = 'unreadable'
             # Binary files are intentionally ignored after the delayed check.
 
-        if self._pending_names:
+        if self._pending_names or self._vanished_configs:
             self._retry_timer.start(1000)
         self._show_next_warning()
 

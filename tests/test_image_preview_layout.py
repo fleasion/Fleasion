@@ -21,14 +21,12 @@ if TYPE_CHECKING:
 
 
 @pytest.fixture
-def app() -> Iterator[QApplication]:
-    existing = QApplication.instance()
-    application = existing if isinstance(existing, QApplication) else QApplication([])
+def app(qapp: QApplication) -> Iterator[QApplication]:
     try:
-        yield application
+        yield qapp
     finally:
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-        application.processEvents()
+        qapp.processEvents()
 
 
 @pytest.mark.parametrize('image_size', [(1600, 200), (200, 1600)])
@@ -108,6 +106,8 @@ def test_copyable_preview_copies_the_full_size_image(
 
         def exec(self, _position: object) -> object:
             return self._action
+
+        def deleteLater(self) -> None: ...  # noqa: N802 - mirrors QMenu
 
     def copy(pixmap: QPixmap) -> None:
         copied.append((pixmap.width(), pixmap.height()))

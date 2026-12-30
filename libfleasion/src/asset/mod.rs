@@ -275,15 +275,27 @@ pub fn classify<'a>(source: impl Into<Source<'a>>) -> AssetKind {
     return if is_place { kind.as_place() } else { kind };
 }
 
-/// The kind of some bytes as they are, without removing any wrapper, so
+/// The kind of some data as it is, without removing any wrapper, so
 /// compressed data is [`AssetKind::Gzip`] or [`AssetKind::Zstd`]. Only the
-/// start of the data matters, except to tell a place from a model
-pub fn sniff(data: &[u8]) -> AssetKind {
-    let kind = sniff_prefix(data);
-    if kind.is_document() && crate::rbx::is_place(&mut &data[..]) {
-        return kind.as_place();
+/// start of the data matters, except to tell a place from a model. A file
+/// that can't be read is [`AssetKind::Unknown`]
+pub fn sniff<'a>(source: impl Into<Source<'a>>) -> AssetKind {
+    let source = source.into();
+    // One byte more tells whether the start is the whole of it
+    let Ok(start) = source.read_prefix(PAYLOAD_PREFIX_SIZE + 1) else {
+        return AssetKind::Unknown;
+    };
+    let kind = sniff_prefix(&start);
+    if !kind.is_document() {
+        return kind;
     }
-    return kind;
+
+    let is_place = match source {
+        Source::Bytes(mut data) => crate::rbx::is_place(&mut data),
+        Source::Path(path) => std::fs::File::open(path)
+            .is_ok_and(|file| crate::rbx::is_place(&mut std::io::BufReader::new(file))),
+    };
+    return if is_place { kind.as_place() } else { kind };
 }
 
 /// Recognize an existing payload without scanning documents for services

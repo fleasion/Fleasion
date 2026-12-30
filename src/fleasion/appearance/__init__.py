@@ -24,6 +24,7 @@ from .catalog import (
     theme_label as theme_label,
 )
 from .choices import (
+    DEFAULT_STYLE as DEFAULT_STYLE,
     STYLES as STYLES,
     AppearanceStyle as AppearanceStyle,
     appearance_style as appearance_style,

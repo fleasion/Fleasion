@@ -7,11 +7,13 @@ import locale
 import os
 import stat
 import tempfile
+import time
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Literal
 
+from fleasion.utils import log_buffer
 from fleasion.utils.formats.json_types import is_json_value
 
 if TYPE_CHECKING:
@@ -153,6 +155,23 @@ def write_json(path: Path, data: JsonValue) -> None:
             temporary.unlink(missing_ok=True)
 
 
+def set_unreadable_file_aside(path: Path, log_category: str) -> bool:
+    """Rename a file that couldn't be read, and return whether its path is free to save to.
+
+    Only for a file with damaged contents. One that is locked or denied for now is
+    still good, so it stays where it is.
+    """
+    kept = path.with_name(f'{path.name}.unreadable-{time.time_ns()}')
+    try:
+        if path.exists():
+            path.replace(kept)
+            log_buffer.log(log_category, f'Kept unreadable {path.name} as {kept.name}')
+    except OSError as exc:
+        log_buffer.log(log_category, f'Did not save over unreadable {path.name}: {exc}')
+        return False
+    return True
+
+
 #
 # Inspecting files to import
 #
@@ -166,6 +185,13 @@ class ConfigFileInspection:
 
     status: ConfigFileStatus
     data: JsonObject | None = None
+
+
+def is_config(data: JsonValue) -> bool:
+    """Whether decoded JSON has the shape of a config, or of the legacy bare rule list."""
+    if isinstance(data, dict):
+        return isinstance(data.get('replacement_rules', []), list)
+    return isinstance(data, list)
 
 
 def config_data(data: JsonValue) -> JsonObject:
@@ -191,8 +217,7 @@ def inspect_config_file(path: Path) -> ConfigFileInspection:
     except UnicodeDecodeError, json.JSONDecodeError:
         return ConfigFileInspection('binary' if _is_probably_binary(raw) else 'invalid')
 
-    # Configs are objects or the legacy root list; scalar JSON is not a config
-    if not isinstance(loaded, dict | list):
+    if not is_config(loaded):
         return ConfigFileInspection('invalid')
     return ConfigFileInspection('valid', config_data(loaded))
 

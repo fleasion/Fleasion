@@ -227,13 +227,7 @@ class RobloxCaGuard:
         # Healthy at any point ends the watch; a stable broken bundle ends it early
         deadline = time.monotonic() + roblox_ca.CACERT_LAUNCH_POLL_SECONDS
         stable_unhealthy_samples = 0
-        while time.monotonic() < deadline:
-            if last_state.get('healthy'):
-                log_buffer.log(
-                    'Certificate',
-                    f'Roblox launch detected: stable patched cert confirmed for {folder}',
-                )
-                return
+        while not last_state.get('healthy') and time.monotonic() < deadline:
             time.sleep(roblox_ca.CACERT_LAUNCH_POLL_INTERVAL_SECONDS)
             next_state = roblox_ca.log_cacert_state(
                 ca_file, ca_pem, f'Roblox launch polling cacert.pem state for {folder}'
@@ -251,6 +245,13 @@ class RobloxCaGuard:
                 if stable_unhealthy_samples >= _UNHEALTHY_SAMPLES:
                     break
             last_state, last_sha = next_state, next_sha
+
+        if last_state.get('healthy'):
+            log_buffer.log(
+                'Certificate',
+                f'Roblox launch detected: stable patched cert confirmed for {folder}',
+            )
+            return
 
         self._last_refresh_by_exe[exe_path] = (time.monotonic(), last_sha)
         self._repair_and_restart(exe_path, ca_pem, ca_file, 'Roblox missing or unstable CA cert')

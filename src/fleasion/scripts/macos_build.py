@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import platform
@@ -106,16 +107,23 @@ class MacOSBuilder:
         """Return the artifact filename version."""
         return build_artifact_version(self.app_version)
 
+    @staticmethod
+    def _uv_version(*command: str) -> str | None:
+        """Return the version a uv executable reports, or None if it doesn't run."""
+        result = subprocess_run(
+            [*command, '--version'], capture_output=True, check=False, log_command=False
+        )
+        match = re.fullmatch(r'uv ([^ ]+)(?: .*)?', result.stdout.strip())
+        return match.group(1) if match is not None and result.returncode == 0 else None
+
     @cached_property
     def x86_uv_version(self) -> str:
-        """Return the version of uv running the build."""
-        result = subprocess_run(['uv', '--version'], capture_output=True, log_command=False)
-        output = result.stdout.strip()
-        match = re.fullmatch(r'uv ([^ ]+)(?: .*)?', output)
-        if match is None:
-            msg = f'Could not determine the installed uv version from {output!r}.'
+        """Return the version of uv running the build, which the Intel copy has to match."""
+        version = self._uv_version('uv')
+        if version is None:
+            msg = 'Could not determine the installed uv version.'
             raise RuntimeError(msg)
-        return match.group(1)
+        return version
 
     @property
     def x86_environment(self) -> dict[str, str]:
@@ -433,7 +441,7 @@ class MacOSBuilder:
                 'softwareupdate --install-rosetta --agree-to-license'
             )
             raise RuntimeError(msg)
-        if self.x86_uv_path.is_file() and os.access(self.x86_uv_path, os.X_OK):
+        if self._uv_version('arch', '-x86_64', str(self.x86_uv_path)) == self.x86_uv_version:
             return
 
         url = (
@@ -445,6 +453,18 @@ class MacOSBuilder:
             archive_path = Path(temp_dir) / 'uv-x86_64-apple-darwin.tar.gz'
             with urllib.request.urlopen(url) as response, archive_path.open('wb') as archive_file:  # ruff: ignore[suspicious-url-open-usage]
                 shutil.copyfileobj(response, archive_file)
+
+            # uv publishes the checksum beside each release archive
+            with urllib.request.urlopen(f'{url}.sha256') as response:  # ruff: ignore[suspicious-url-open-usage]
+                expected = response.read().decode('ascii').split(maxsplit=1)[0]
+            with archive_path.open('rb') as archive_file:
+                actual = hashlib.file_digest(archive_file, 'sha256').hexdigest()
+            if actual != expected.lower():
+                msg = f'uv archive checksum mismatch: expected {expected}, got {actual}.'
+                raise RuntimeError(msg)
+
+            # macOS refuses to run a signed executable that was overwritten in place
+            shutil.rmtree(self.x86_uv_directory, ignore_errors=True)
             Path('.tools').mkdir(parents=True, exist_ok=True)
             with tarfile.open(archive_path, 'r:gz') as archive:
                 archive.extractall('.tools', filter='data')

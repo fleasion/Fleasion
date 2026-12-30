@@ -86,27 +86,26 @@ class BatchRules:
                 del self.replacements[original_id]
                 self.local[original_id] = local
 
-    def resolve_subassets(self, lookup: Mapping[int, tuple[int, int]]) -> None:
-        """Rewrite rules for a TexturePack sub-asset ID to its ``pack:index`` key.
+    def resolve_subassets(self, lookup: Mapping[int, tuple[tuple[int, int], ...]]) -> None:
+        """Rewrite rules for a TexturePack sub-asset ID to its ``pack:index`` keys.
 
         A rule may target a map's own asset ID, such as a pack's Normal map,
-        which never appears in a batch. The cache scraper records which pack
-        and slot each sub-asset belongs to.
+        which never appears in a batch. The cache scraper records which packs
+        and slots each sub-asset belongs to.
         """
         for sub_id in self.all_keys():
             if not isinstance(sub_id, int) or sub_id not in lookup:
                 continue
-            parent_id, index = lookup[sub_id]
-            slot_key = f'{parent_id}:{index}'
+            slot_keys = [f'{parent_id}:{index}' for parent_id, index in lookup[sub_id]]
             if sub_id in self.replacements:
-                self.replacements[slot_key] = self.replacements.pop(sub_id)
+                self.replacements.update(dict.fromkeys(slot_keys, self.replacements.pop(sub_id)))
             if sub_id in self.cdn:
-                self.cdn[slot_key] = self.cdn.pop(sub_id)
+                self.cdn.update(dict.fromkeys(slot_keys, self.cdn.pop(sub_id)))
             if sub_id in self.local:
-                self.local[slot_key] = self.local.pop(sub_id)
+                self.local.update(dict.fromkeys(slot_keys, self.local.pop(sub_id)))
             if sub_id in self.removals:
                 self.removals.discard(sub_id)
-                self.removals.add(slot_key)
+                self.removals.update(slot_keys)
 
     def blank_removed_slots(self, blank_path: Callable[[], str | None]) -> None:
         """Serve removed TexturePack slots a blank map instead of dropping them.

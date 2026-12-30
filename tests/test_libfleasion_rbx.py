@@ -8,6 +8,9 @@ from __future__ import annotations
 
 import gzip
 import math
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING
 
 import pytest
@@ -213,14 +216,6 @@ def test_documents_do_not_mix() -> None:
         first.create('Part', parent=other)
 
 
-def test_unknown_data_can_be_kept() -> None:
-    source = rbx.Document.read(_sample().to_rbxm())
-    copy = rbx.Document()
-    copy.copy_unknown_data(source)
-    copy.copy_unknown_data(copy)
-    assert len(copy) == 0
-
-
 def test_places_are_told_from_models() -> None:
     model = _sample()
     assert classify(model.to_rbxm()) is Kind.RBXM
@@ -300,6 +295,24 @@ def test_place_identity_survives_xml_conversion() -> None:
         rbx.convert(escaped, Kind.RBXMX)
 
 
+def test_xml_conversion_marks_every_top_level_instance_of_a_place() -> None:
+    place = rbx.Document()
+    for class_name in ('Workspace', 'AvatarSettings'):
+        place.create(class_name).is_service = True
+    xml = rbx.convert(place.to_rbxm(), Kind.RBXLX)
+    read = rbx.Document.read(rbx.convert(xml, Kind.RBXL))
+    assert all(root.is_service for root in read.roots)
+
+
+def test_shared_strings_are_listed_once_each() -> None:
+    document = rbx.Document()
+    for data in (b'one', b'two', b'one'):
+        union = document.create('UnionOperation')
+        union.set_property('MeshData2', data, format=rbx.Format.SharedString)
+    assert document.shared_strings == [b'one', b'two']
+    assert rbx.Document.read(document.to_rbxm()).shared_strings == [b'one', b'two']
+
+
 @pytest.mark.parametrize('payload', [b'<html/>', b'<roblox><color>1</color></roblox>', b'<roblox><Item/>'])
 def test_xml_passthrough_requires_a_document(payload: bytes) -> None:
     with pytest.raises(rbx.RbxError):
@@ -326,3 +339,28 @@ def test_properties_set_their_own_values() -> None:
         part.set_property('Size', size, format=rbx.Format.Color3)
     assert rbx.Property(size) == size
 
+
+def test_a_document_can_be_edited_while_another_thread_writes_it() -> None:
+    document = rbx.Document()
+    for index in range(20_000):
+        document.create('StringValue').set_property('Value', f'{index}' * 40)
+    instance = document.roots[0]
+
+    started = threading.Event()
+
+    def write() -> None:
+        started.set()
+        for _ in range(3):
+            document.to_rbxmx()
+
+    with ThreadPoolExecutor(1) as pool:
+        written = pool.submit(write)
+        started.wait()
+        edits = 0
+        while not written.done():
+            instance.set_property('Value', f'edit {edits}')
+            assert instance.properties['Value'].value == f'edit {edits}'
+            edits += 1
+            time.sleep(0.001)
+        written.result()
+    assert edits

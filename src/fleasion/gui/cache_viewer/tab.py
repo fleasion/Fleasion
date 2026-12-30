@@ -78,7 +78,7 @@ from .columns import (
 )
 from .config import set_tray_cache_scraper_enabled
 from .context_menu import CreatorField, MenuHandlers, asset_menu
-from .dialogs import BlacklistDialog, LoadAssetsDialog
+from .dialogs import BlacklistDialog, LoadAssetsDialog, id_order
 from .export_prompts import Exporter
 from .export_queue import export_queue
 from .popups import open_beside
@@ -148,6 +148,7 @@ class CacheViewerTab(QWidget):
 
         # The first listing fills the table a little at a time
         self._listed_revision: int | None = None
+        self._unseen_revision: int | None = None
         self.initial_population_ready = False
         self._table_population = GuiWork(self)
         self._table_population.finished.connect(self._finish_initial_population)
@@ -155,6 +156,7 @@ class CacheViewerTab(QWidget):
 
         self._drafts = Drafts()
         self._searches = Jobs(self)
+        self._unseen_listings = Jobs(self, limit=1)
         self._deletions = Jobs(self)
         self._type_prober = TypeProber(cache_manager, self)
 
@@ -179,7 +181,7 @@ class CacheViewerTab(QWidget):
             set(self._settings.scraper_blacklist) if self._settings is not None else set[str]()
         )
         if blacklist:
-            ids = sorted(blacklist, key=lambda asset_id: int(asset_id) if asset_id.isdigit() else 0)
+            ids = sorted(blacklist, key=id_order)
             log_buffer.log(
                 'Scraper',
                 f'Loaded blacklist: {format_count(ids, "ID")} active — {", ".join(ids)}',
@@ -230,7 +232,7 @@ class CacheViewerTab(QWidget):
         self._exporter.detach()
         for dialog in self.findChildren(LoadAssetsDialog):
             dialog.close()
-        for jobs in (self._searches, self._deletions):
+        for jobs in (self._searches, self._unseen_listings, self._deletions):
             jobs.wait()
         self._type_prober.reset()
         self._names.stop()
@@ -371,6 +373,7 @@ class CacheViewerTab(QWidget):
         self.popup.filters_changed.connect(self._on_filters_changed)
 
         open_beside(self.popup, self.filter_btn)
+        self.popup.deleteLater()
 
     def _on_search_text_changed(self, _text: str) -> None:
         self._refresh_debounce.start()
@@ -428,6 +431,7 @@ class CacheViewerTab(QWidget):
         self._col_popup.cols_changed.connect(self._on_search_cols_changed)
 
         open_beside(self._col_popup, self.search_col_btn)
+        self._col_popup.deleteLater()
 
     def _on_search_cols_changed(self, cols: set[str]) -> None:
         self._active_search_cols = cols
@@ -516,9 +520,18 @@ class CacheViewerTab(QWidget):
             if self.cache_manager.revision == self._listed_revision:
                 return
             if not self.isVisible():
-                self._listed_assets()
+                self._resolve_unseen_assets()
                 return
         self._refresh_assets()
+
+    def _resolve_unseen_assets(self) -> None:
+        """Have the assets stored while the tab is hidden named, once per change to the cache."""
+        revision = self.cache_manager.revision
+        if revision != self._unseen_revision:
+            self._unseen_revision = revision
+            self._unseen_listings.run(
+                self._listed_assets, lambda _assets: None, lambda _error: None
+            )
 
     def _update_stats(self) -> None:
         """Show how much the cache holds."""
@@ -1056,6 +1069,7 @@ class CacheViewerTab(QWidget):
         dialog = BlacklistDialog(self._blacklisted_ids, self)
         dialog.applied.connect(self._apply_blacklist)
         dialog.exec()
+        dialog.deleteLater()
 
     def _apply_blacklist(self, ids: list[str]) -> None:
         """Leave these asset IDs out of the table."""

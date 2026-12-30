@@ -10,6 +10,19 @@ use super::{CompressionError, Format};
 /// The two bytes that open every gzip member
 pub const MAGIC: [u8; 2] = [0x1f, 0x8b];
 
+/// Whether data starts with a whole gzip header. Its fixed fields hold few
+/// values, which tells it from the same first bytes turning up by chance
+pub(super) fn is_header(data: &[u8]) -> bool {
+    let Some(&[_, _, method, flags, _, _, _, _, level, system]) = data.first_chunk::<10>() else {
+        return false;
+    };
+    return data.starts_with(&MAGIC)
+        && method == 8
+        && flags & 0xe0 == 0
+        && matches!(level, 0 | 2 | 4)
+        && matches!(system, 0..=13 | 255);
+}
+
 /// Decompress every member in `data`, refusing more than `max_size` bytes of
 /// output
 pub fn decompress(data: &[u8], max_size: usize) -> Result<Vec<u8>, CompressionError> {

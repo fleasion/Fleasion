@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -13,6 +12,7 @@ from fleasion.utils.linux import yama_ptrace
 
 if TYPE_CHECKING:
     import pytest
+    from PySide6.QtWidgets import QApplication
 
 
 def _stat_file(proc: Path, pid: int, start: int) -> Path:
@@ -79,14 +79,13 @@ def test_notifier_requires_active_listener(tmp_path: Path, monkeypatch: pytest.M
 
 
 def test_yama_warning_dialog_is_nonblocking_and_does_not_mutate_sysctl(
+    qapp: QApplication,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
-    from PySide6.QtWidgets import QApplication, QMessageBox
+    from PySide6.QtWidgets import QMessageBox
 
     from fleasion.app.dialogs import yama
 
-    app = QApplication.instance() or QApplication([])
     dialogs = yama.YamaWarningInvoker()
     dialogs._show_warning(1, 'startup')  # pyright: ignore[reportPrivateUsage]
     alert = dialogs._dialog  # pyright: ignore[reportPrivateUsage]
@@ -97,45 +96,43 @@ def test_yama_warning_dialog_is_nonblocking_and_does_not_mutate_sysctl(
     dialogs._show_warning(1, 'access_denied')  # pyright: ignore[reportPrivateUsage]
     assert dialogs._dialog is alert  # pyright: ignore[reportPrivateUsage]
     alert.accept()
-    app.processEvents()
+    qapp.processEvents()
     assert dialogs._dialog is None  # pyright: ignore[reportPrivateUsage]
     dialogs._show_warning(2, 'access_denied')  # pyright: ignore[reportPrivateUsage]
     next_dialog = dialogs._dialog  # pyright: ignore[reportPrivateUsage]
     assert isinstance(next_dialog, QMessageBox)
     assert 'scopes 2 and 3' in next_dialog.informativeText()
     next_dialog.accept()
-    app.processEvents()
+    qapp.processEvents()
 
 
-def test_worker_thread_signal_displays_warning_on_gui_thread() -> None:
+def test_worker_thread_signal_displays_warning_on_gui_thread(qapp: QApplication) -> None:
     import threading
 
-    from PySide6.QtWidgets import QApplication, QMessageBox
+    from PySide6.QtWidgets import QMessageBox
 
     from fleasion.app.dialogs.yama import YamaWarningInvoker
 
-    app = QApplication.instance() or QApplication([])
     invoker = YamaWarningInvoker()
 
     worker = threading.Thread(target=lambda: invoker.show_warning.emit(1, 'access_denied'))
     worker.start()
     worker.join(timeout=2)
     assert not worker.is_alive()
-    app.processEvents()
+    qapp.processEvents()
     popup = invoker._dialog  # pyright: ignore[reportPrivateUsage]
     assert isinstance(popup, QMessageBox)
     assert 'denied access' in popup.text()
     popup.accept()
-    app.processEvents()
+    qapp.processEvents()
 
 
 def test_rosemary_scanner_warns_only_on_permission_denial(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Keep the useful diagnostic hook without the abandoned scan instrumentation."""
-    from libfleasion import keyscan  # ruff: ignore[import-outside-top-level]
-
     from fleasion.proxy.transport import splice_keys  # ruff: ignore[import-outside-top-level]
+    from libfleasion import keyscan  # ruff: ignore[import-outside-top-level]
 
     warnings: list[int] = []
     denied = True

@@ -46,6 +46,7 @@ def test_external_stud_launch_is_restarted_when_unproxied(
     calls: list[tuple[str, Path | None]] = []
 
     def relaunch(path: Path | None) -> bool:
+        assert monitor._suppress_next_player_exit_cache_delete  # pyright: ignore[reportPrivateUsage]
         calls.append(('relaunch', path))
         return True
 
@@ -74,7 +75,7 @@ def test_external_stud_launch_is_restarted_when_unproxied(
     assert calls == [('relaunch', player_exe)]
     monitor._handle_player_launch_detected()  # pyright: ignore[reportPrivateUsage]
     assert calls == [('relaunch', player_exe)]  # Never enter a restart loop
-    assert monitor._suppress_next_player_exit_cache_delete  # pyright: ignore[reportPrivateUsage]
+    assert not monitor._suppress_next_player_exit_cache_delete  # pyright: ignore[reportPrivateUsage]
 
     calls.clear()
     def confirmed_proxy(_url: str) -> str:
@@ -195,7 +196,7 @@ def test_auto_switch_to_externally_launched_rosemary_relaunches_with_proxy(
     if stud_managed:
         assert not result
         assert events == ['old-owner-released', 'stop', 'start', 'relaunch']
-        assert monitor._suppress_next_player_exit_cache_delete  # pyright: ignore[reportPrivateUsage]
+        assert not monitor._suppress_next_player_exit_cache_delete  # pyright: ignore[reportPrivateUsage]
     else:
         assert result
         assert events == ['old-owner-released', 'stop', 'start', 'running', 'verify-and-relaunch']

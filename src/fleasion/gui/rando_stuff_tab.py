@@ -12,7 +12,7 @@ import time
 import uuid
 from ctypes import wintypes
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, Protocol, TypedDict, cast, override
+from typing import TYPE_CHECKING, Final, Literal, Protocol, TypedDict, cast, override
 from urllib.parse import parse_qs, quote, urlencode, urlparse
 
 from libfleasion.animation import Rig
@@ -39,8 +39,10 @@ from PySide6.QtWidgets import (
 )
 lazy import requests as _requests
 
+from fleasion.config.json_files import set_unreadable_file_aside, write_json
 from fleasion.gui.page_margins import PageMargins
 from fleasion.localization import tr, tr_count
+from fleasion.proxy.addons.joined_games import join_request_body
 from fleasion.proxy.gamejoin import (
     GAMEJOIN_ORIGIN,
     JOIN_GAME,
@@ -50,7 +52,12 @@ from fleasion.proxy.gamejoin import (
     PUBLIC_JOIN_PATHS,
 )
 from fleasion.utils import desktop as _platform_windows
-from fleasion.utils.formats.json_types import require_object_dict
+from fleasion.utils.formats.json_types import (
+    JsonValue,
+    as_json_array,
+    is_object_dict,
+    require_object_dict,
+)
 from fleasion.utils.linux.client_keys import ROSEMARY_CLIENT_KEYS
 from fleasion.utils.logging import log_buffer
 from fleasion.utils.paths import ACCOUNTS_FILE, ACCOUNTS_KEY_FILE
@@ -70,11 +77,13 @@ from fleasion.widgets.tab_footer import TabFooter
 from fleasion.widgets.text import style_text
 lazy from fleasion.gui.delete_cache import ClearCacheButton
 lazy from fleasion.utils.linux import desktop as platform_linux
+lazy from fleasion.utils.roblox import accounts as roblox_accounts
 lazy from libfleasion import animation
 
 from .collapsible_section import CollapsibleSection
 from .proxy_gate import ProxyGate
 from .theme import ThemeManager
+from .unreadable_files import UnreadableFileNotice
 lazy from . import macos_rosemary_launch
 
 if TYPE_CHECKING:
@@ -121,6 +130,12 @@ IS_WINDOWS = sys.platform == 'win32'
 IS_MACOS = sys.platform == 'darwin'
 IS_LINUX = sys.platform.startswith('linux')
 
+_WAITING_JOIN_STATUSES: Final = (0, 1)
+"""Join answers that make Roblox ask again shortly, such as while a server starts."""
+
+_EXPECTED_JOIN_SECONDS: Final = 300.0
+"""How long after a launch a join still counts as the one that launch was for."""
+
 launch_as_standard_user = cast(
     'Callable[[str | Path], bool]',
     _platform_windows.launch_as_standard_user,
@@ -148,20 +163,40 @@ def _decrypt_cookie(enc_b64: str) -> str | None:
     return decrypt_token(enc_b64, ACCOUNTS_KEY_FILE)
 
 
-def _load_accounts() -> list[Account]:
-    """Load accounts list from disk."""
+def _read_accounts() -> list[Account]:
+    """Read the accounts list from disk.
+
+    Raises
+    ------
+    OSError
+        The file can't be read right now, but may be fine.
+    ValueError
+        The file's contents are damaged.
+    """
     try:
-        if ACCOUNTS_FILE.exists():
-            return cast('list[Account]', json.loads(ACCOUNTS_FILE.read_text(encoding='utf-8')))
-    except OSError, UnicodeError, json.JSONDecodeError:
-        pass
-    return []
+        content = ACCOUNTS_FILE.read_text(encoding='utf-8')
+    except FileNotFoundError:
+        return []
+    entries = as_json_array(json.loads(content))
+    if entries is None or not all(is_object_dict(entry) for entry in entries):
+        msg = 'not a list of accounts'
+        raise ValueError(msg)
+    return cast('list[Account]', entries)
+
+
+def _load_accounts() -> list[Account] | None:
+    """Load accounts list from disk, or None when the file can't be read."""
+    try:
+        return _read_accounts()
+    except (OSError, ValueError) as exc:
+        log_buffer.log('accounts', f'Could not read saved accounts: {type(exc).__name__}')
+        return None
 
 
 def _save_accounts(accounts: list[Account]) -> None:
     """Persist accounts list to disk."""
     ACCOUNTS_FILE.parent.mkdir(parents=True, exist_ok=True)
-    ACCOUNTS_FILE.write_text(json.dumps(accounts, indent=2), encoding='utf-8')
+    write_json(ACCOUNTS_FILE, cast('JsonValue', accounts))
 
 
 def _authenticated_user_response(cookie: str) -> _requests.Response:
@@ -169,7 +204,7 @@ def _authenticated_user_response(cookie: str) -> _requests.Response:
     session.trust_env = False
     session.proxies = {}
     try:
-        session.cookies.set('.ROBLOSECURITY', cookie)
+        session.cookies.set('.ROBLOSECURITY', cookie, domain='.roblox.com', secure=True)
     except TypeError, ValueError:
         session.headers['Cookie'] = f'.ROBLOSECURITY={cookie};'
     return session.get('https://users.roblox.com/v1/users/authenticated', timeout=10)
@@ -844,6 +879,7 @@ class RandoStuffTab(QWidget):
         self._last_access_code: str | None = None
         self._last_session_id: str | None = None
         self._doing_rejoin = False
+        self._rejoin_expires_at = 0.0
         self._awaiting_rejoin_response = False
         self._active_rejoin_attempt_id: object | None = None  # gameJoinAttemptId being redirected
         loaded_subplace_blacklist: Sequence[str] = []
@@ -864,11 +900,15 @@ class RandoStuffTab(QWidget):
         self._account_switched = False
         self._last_switched_account: Account | None = None
 
-        self._accounts: list[Account] = _load_accounts()
+        saved_accounts = _load_accounts()
+        self._accounts: list[Account] = saved_accounts or []
+        self._accounts_file_unreadable = saved_accounts is None
         self._game_jobs: dict[str, str] = {}  # placeId -> jobId, session-only memory
         self._account_manager_job_id: str = ''
+        self._account_manager_job_place_id: str | None = None
         self._account_manager_capture_place_id: str | None = None
         self._account_manager_teleport_place_id: str | None = None
+        self._account_launch_expires_at = 0.0
         self._auto_filled_for_place: str | None = None
         self._username_spoofer_current_user_id: str | None = None
         self._username_spoofer_current_username = ''
@@ -880,6 +920,8 @@ class RandoStuffTab(QWidget):
 
     def build_ui(self) -> Generator[None]:
         yield from self._build_ui()
+        if self._accounts_file_unreadable:
+            self._accounts_notice.explain(ACCOUNTS_FILE)
         self._push_username_spoofer_runtime_state()
         if self._config is not None:
             enabled = bool(self._config.settings.multi_instance_launching) and IS_WINDOWS
@@ -932,10 +974,6 @@ class RandoStuffTab(QWidget):
                 ids.append(normalized)
         return ids
 
-    def _is_subplace_blacklisted(self, place_id: object) -> bool:
-        normalized = self._normalize_numeric_id(place_id)
-        return normalized is not None and normalized in self._subplace_blacklisted_ids
-
     def _apply_account_manager_subplace_teleport(self, body: dict[str, object]) -> bool:
         body_place_id = self._normalize_numeric_id(body.get('placeId'))
         with self._lock:
@@ -946,6 +984,16 @@ class RandoStuffTab(QWidget):
             body['isTeleport'] = True
             return True
         return False
+
+    @staticmethod
+    def _join_is_waiting(flow: ProxyFlow) -> bool:
+        """Whether Roblox answered a join by asking the client to try again shortly."""
+        if flow.response is None:
+            return False
+        try:
+            return _json_object(flow.response.content).get('status') in _WAITING_JOIN_STATUSES
+        except TypeError, ValueError:
+            return False
 
     def _clear_account_manager_subplace_teleport_if_complete(
         self, flow: ProxyFlow, req_path: str
@@ -959,19 +1007,12 @@ class RandoStuffTab(QWidget):
         }:
             return
         try:
-            body = cast('dict[str, object]', json.loads(flow.request.content))
+            body = _json_object(flow.request.content)
         except UnicodeDecodeError, json.JSONDecodeError, TypeError:
             return
         if self._normalize_numeric_id(body.get('placeId')) != teleport_place_id:
             return
-        resp_json: dict[str, object] = {}
-        try:
-            if flow.response is not None:
-                resp_json = cast('dict[str, object]', json.loads(flow.response.content))
-        except UnicodeDecodeError, json.JSONDecodeError, TypeError:
-            resp_json = {}
-        status = resp_json.get('status')
-        if status in {0, 1}:
+        if self._join_is_waiting(flow):
             return
         with self._lock:
             if self._account_manager_teleport_place_id == teleport_place_id:
@@ -1125,6 +1166,14 @@ class RandoStuffTab(QWidget):
         if spoofer is not None and hasattr(spoofer, 'select_account_cookie'):
             spoofer.select_account_cookie(cookie)
 
+    def _forget_profile_picture_account(self, account: Account) -> bool:
+        """Stop mapping me to an account, and return whether it was the selected one."""
+        spoofer = getattr(getattr(self, '_proxy_master', None), 'profile_picture_spoofer', None)
+        cookie = _decrypt_cookie(account.get('cookie', ''))
+        if spoofer is None or not cookie or not hasattr(spoofer, 'forget_selection'):
+            return False
+        return spoofer.forget_selection(cookie)
+
     def _on_username_spoofer_changed(self) -> None:
         state = self._username_spoofer_state_from_widgets()
         self._set_username_spoofer_state(state)
@@ -1242,6 +1291,8 @@ class RandoStuffTab(QWidget):
             tr('ui.gui.rando_stuff_tab.account_manager'),
             expanded=True,
         )
+        self._accounts_notice = UnreadableFileNotice()
+        self._account_manager_section.add_widget(self._accounts_notice)
         account_body = QWidget()
         account_layout = QHBoxLayout(account_body)
         account_layout.setContentsMargins(0, 0, 0, 0)
@@ -1575,6 +1626,7 @@ class RandoStuffTab(QWidget):
             self._last_place_id = place_id
             self._last_access_code = access_code
             self._doing_rejoin = True
+            self._rejoin_expires_at = time.monotonic() + _EXPECTED_JOIN_SECONDS
         log_buffer.log('randostuff', f'Rejoin triggered - placeId={place_id}')
         if IS_MACOS:
             if not macos_rosemary_launch.launch_from_feature(
@@ -1585,6 +1637,8 @@ class RandoStuffTab(QWidget):
             return
         if not launch_as_standard_user(f'roblox://placeId={place_id}'):
             log_buffer.log('randostuff', 'Failed to launch Roblox without elevation')
+            with self._lock:
+                self._doing_rejoin = False
 
     def _update_labels(self, place_id: object, access_code: object) -> None:
         def _do() -> None:
@@ -1722,15 +1776,19 @@ class RandoStuffTab(QWidget):
         if persist and self._config is not None:
             self._config.settings.multi_instance_launching = checked
         if checked:
-            self._multi_stop.clear()
-            self._multi_thread = threading.Thread(target=self._multi_instance_loop, daemon=True)
+            # Each loop has its own event, so one that is still busy also stops
+            self._multi_stop.set()
+            self._multi_stop = threading.Event()
+            self._multi_thread = threading.Thread(
+                target=self._multi_instance_loop, args=(self._multi_stop,), daemon=True
+            )
             self._multi_thread.start()
             log_buffer.log('multiinstance', 'Enabled — watching for ROBLOX_singletonEvent')
         else:
             self._multi_stop.set()
             log_buffer.log('multiinstance', 'Disabled')
 
-    def _update_multi_instance_pids(self, stripped_pids: set[int]) -> None:
+    def _update_multi_instance_pids(self, stripped_pids: set[int], stop: threading.Event) -> None:
         current_pids = self._get_roblox_pids()
 
         # Only strip singletons if there is more than 1 instance running.
@@ -1742,7 +1800,7 @@ class RandoStuffTab(QWidget):
                 )
                 threading.Thread(
                     target=self._close_singleton_for_pid,
-                    args=(pid,),
+                    args=(pid, stop),
                     daemon=True,
                 ).start()
                 stripped_pids.add(pid)
@@ -1750,11 +1808,11 @@ class RandoStuffTab(QWidget):
         # Clean up to prevent building up old PIDs
         stripped_pids.intersection_update(current_pids)
 
-    def _multi_instance_loop(self) -> None:
+    def _multi_instance_loop(self, stop: threading.Event) -> None:
         stripped_pids: set[int] = set()
-        while not self._multi_stop.wait(0.2):
+        while not stop.wait(0.2):
             _run_contained_action(
-                lambda: self._update_multi_instance_pids(stripped_pids),
+                lambda: self._update_multi_instance_pids(stripped_pids, stop),
                 lambda exc: log_buffer.log('multiinstance', f'Error: {exc}'),
             )
 
@@ -1801,9 +1859,9 @@ class RandoStuffTab(QWidget):
             kernel32.CloseHandle(snap)
         return pids
 
-    def _close_singleton_for_pid(self, pid: int) -> None:
+    def _close_singleton_for_pid(self, pid: int, stop: threading.Event) -> None:
         """Retry closing ROBLOX_singletonEvent in `pid` until found or process exits/stop set."""
-        while not self._multi_stop.is_set():
+        while not stop.is_set():
             closed = False
 
             def _scan() -> None:
@@ -1817,7 +1875,7 @@ class RandoStuffTab(QWidget):
                 return
             if closed:
                 return
-            self._multi_stop.wait(0.1)
+            stop.wait(0.1)
 
     def _scan_and_close_singleton(self, pid: int) -> bool:
         """Scan `pid` for a ROBLOX_singletonEvent handle and close it. Returns True if closed."""
@@ -1982,8 +2040,10 @@ class RandoStuffTab(QWidget):
         username = (username or '').strip()
         if not username:
             self._selected_label.setText(tr('ui.gui.rando_stuff_tab.selected_none'))
-            return
-        self._selected_label.setText(tr('ui.gui.rando_stuff_tab.selected_value', value0=username))
+        else:
+            self._selected_label.setText(
+                tr('ui.gui.rando_stuff_tab.selected_value', value0=username)
+            )
         self.selected_account_changed.emit(username)
 
     def _resolve_current_user(self) -> None:
@@ -2018,30 +2078,73 @@ class RandoStuffTab(QWidget):
             self._on_main(_update)
 
     def _check_cookies_on_boot(self) -> None:
-        """Background thread: validate every stored cookie and flag expired ones in the list."""
-        for idx, acc in enumerate(self._accounts):
+        """Background thread: check every stored cookie and flag the failures in the list."""
+        for acc in tuple(self._accounts):
             cookie = _decrypt_cookie(acc.get('cookie', ''))
-            expired = not cookie
-            if cookie:
-                try:
-                    resp = _authenticated_user_response(cookie)
-                    expired = resp.status_code != 200
-                except _requests.RequestException:
-                    pass  # Network error — don't mark as expired
-            if expired:
+            try:
+                status = _authenticated_user_response(cookie).status_code if cookie else 401
+            except _requests.RequestException:
+                continue
+            if status == 200:
+                continue
 
-                def _mark(i: int = idx) -> None:
-                    item = self._account_list.item(i)
-                    if item:
-                        item.setText(tr('ui.gui.rando_stuff_tab.expired_right_click_to_update'))
+            # A busy Roblox says nothing about the login itself
+            text = (
+                tr('ui.gui.rando_stuff_tab.expired_right_click_to_update')
+                if status == 401
+                else tr(
+                    'app.auth_source.check_failed',
+                    browser=acc.get('username') or tr('rando.account.unknown_parenthesized'),
+                    error_type=_requests.HTTPError.__name__,
+                    error=status,
+                )
+            )
 
-                self._on_main(_mark)
+            # The list may have changed since the check started
+            def _mark(checked: Account = acc, text: str = text) -> None:
+                for row, account in enumerate(self._accounts):
+                    if account is checked and (item := self._account_list.item(row)):
+                        item.setText(text)
+
+            self._on_main(_mark)
 
     def _populate_account_list(self) -> None:
         self._account_list.clear()
         for acc in self._accounts:
             item = QListWidgetItem(acc.get('username') or tr('rando.account.unknown_parenthesized'))
             self._account_list.addItem(item)
+
+    def _recover_accounts_file(self) -> bool:
+        """Read the file again, and return whether it can be saved over now."""
+        try:
+            saved = _read_accounts()
+        except OSError as exc:
+            log_buffer.log('accounts', f'Did not save over unread accounts: {type(exc).__name__}')
+            return False
+        except ValueError:
+            return set_unreadable_file_aside(ACCOUNTS_FILE, 'accounts')
+
+        # Added at the end, since callers still hold rows of the shorter list
+        listed = {account.get('username') for account in self._accounts}
+        self._accounts += [entry for entry in saved if entry.get('username') not in listed]
+        return True
+
+    def _store_accounts(self) -> None:
+        if self._accounts_file_unreadable and not self._recover_accounts_file():
+            return
+        self._accounts_file_unreadable = False
+        _save_accounts(self._accounts)
+        roblox_accounts.pool.forget_stores()
+
+    def _replace_account(self, idx: int, username: str, cookie: str) -> None:
+        """Give an entry a new login, which launches use at once if it's the selected one."""
+        previous = self._accounts[idx]
+        account: Account = {'username': username, 'cookie': _encrypt_cookie(cookie)}
+        self._accounts[idx] = account
+        if self._last_switched_account is previous:
+            self._last_switched_account = account
+            self._push_profile_picture_current_account(cookie)
+            self._set_selected_account(username)
 
     def _on_add_account(self) -> None:
         dlg = AddAccountDialog(self)
@@ -2052,10 +2155,10 @@ class RandoStuffTab(QWidget):
         if not username or not cookie:
             return
         self._accounts.append({'username': username, 'cookie': _encrypt_cookie(cookie)})
-        _save_accounts(self._accounts)
+        added_row = len(self._accounts) - 1
+        self._store_accounts()
         self._populate_account_list()
-        # Select the newly added entry
-        self._account_list.setCurrentRow(len(self._accounts) - 1)
+        self._account_list.setCurrentRow(added_row)
 
     def _on_import_browser_account(self) -> None:
         self._import_browser_btn.setEnabled(False)
@@ -2105,14 +2208,13 @@ class RandoStuffTab(QWidget):
             ),
             None,
         )
-        account: Account = {'username': username, 'cookie': _encrypt_cookie(cookie)}
         if existing_index is None:
-            self._accounts.append(account)
+            self._accounts.append({'username': username, 'cookie': _encrypt_cookie(cookie)})
             selected_index = len(self._accounts) - 1
         else:
-            self._accounts[existing_index] = account
+            self._replace_account(existing_index, username, cookie)
             selected_index = existing_index
-        _save_accounts(self._accounts)
+        self._store_accounts()
         self._populate_account_list()
         self._account_list.setCurrentRow(selected_index)
         log_buffer.log('accounts', f'Imported Roblox browser login for {username} from {source}')
@@ -2145,8 +2247,8 @@ class RandoStuffTab(QWidget):
         cookie = dlg.result_cookie
         if not username or not cookie:
             return
-        self._accounts[idx] = {'username': username, 'cookie': _encrypt_cookie(cookie)}
-        _save_accounts(self._accounts)
+        self._replace_account(idx, username, cookie)
+        self._store_accounts()
         self._populate_account_list()
         self._account_list.setCurrentRow(idx)
 
@@ -2161,9 +2263,20 @@ class RandoStuffTab(QWidget):
         )
         if reply != QMessageBox.StandardButton.Yes:
             return
-        self._accounts.pop(idx)
-        _save_accounts(self._accounts)
+        removed = self._accounts.pop(idx)
+        self._store_accounts()
         self._populate_account_list()
+
+        # Profile pictures can follow an account selected before this tab was opened
+        followed = self._forget_profile_picture_account(removed)
+        selected = self._last_switched_account is removed
+        if selected:
+            self._last_switched_account = None
+            self._set_selected_account('')
+
+        # Joins go back to the login Roblox itself has, so show that one instead
+        if selected or followed:
+            threading.Thread(target=self._resolve_current_user, daemon=True).start()
 
     def _on_launch_account(self) -> None:
         log_buffer.log('accounts', 'Launch button clicked')
@@ -2458,13 +2571,11 @@ class RandoStuffTab(QWidget):
         subplace_id: str = '',
     ) -> None:
         ticket_only_launch = IS_MACOS or _is_rosemary_client()
+        needs_ticket = ticket_only_launch
         if IS_WINDOWS:
-
-            def _switch_launch_cookie() -> None:
-                self._write_cookie_to_dat(cookie)
-
-            _run_contained_action(
-                _switch_launch_cookie,
+            # Without a ticket, Roblox starts with whichever login its own file has
+            needs_ticket = not _run_contained_action(
+                lambda: self._write_cookie_to_dat(cookie),
                 lambda exc: log_buffer.log('accounts', f'Failed to write cookie file: {exc}'),
             )
         else:
@@ -2507,6 +2618,11 @@ class RandoStuffTab(QWidget):
             and normalized_launch_place_id != root_place_id
         )
         with self._lock:
+            # What an earlier launch still waits for isn't for this one
+            self._account_manager_job_id = ''
+            self._account_manager_job_place_id = None
+            self._account_manager_capture_place_id = None
+            self._account_launch_expires_at = time.monotonic() + _EXPECTED_JOIN_SECONDS
             self._account_manager_teleport_place_id = (
                 normalized_launch_place_id if is_distinct_subplace_launch else None
             )
@@ -2539,7 +2655,7 @@ class RandoStuffTab(QWidget):
                 if not launch_ok:
                     log_buffer.log('accounts', 'Failed to launch Roblox URI without elevation')
             else:
-                if ticket_only_launch:
+                if needs_ticket:
                     self._show_selected_account_launch_failed(
                         username,
                         tr('rando.account.launch_failed.private_server_ticket'),
@@ -2589,7 +2705,7 @@ class RandoStuffTab(QWidget):
                 if not launch_ok:
                     log_buffer.log('accounts', 'Failed to launch Roblox URI without elevation')
             else:
-                if ticket_only_launch:
+                if needs_ticket:
                     self._show_selected_account_launch_failed(
                         username,
                         tr('rando.account.launch_failed.place_ticket'),
@@ -2601,12 +2717,10 @@ class RandoStuffTab(QWidget):
                 if not job_id:
                     with self._lock:
                         self._account_manager_capture_place_id = launch_place_id
-                    # Proxy intercept will handle jobId capture; set pending job ID to empty
-                    with self._lock:
-                        self._account_manager_job_id = ''
                 else:
                     with self._lock:
                         self._account_manager_job_id = job_id
+                        self._account_manager_job_place_id = normalized_launch_place_id
                 deeplink = f'roblox://experiences/start?placeId={launch_place_id}'
                 log_buffer.log('accounts', f'Launching Roblox executable fallback: {exe}')
                 exe_started = launch_as_standard_user(exe)
@@ -2620,6 +2734,9 @@ class RandoStuffTab(QWidget):
                 deeplink_started = launch_as_standard_user(deeplink)
                 if not deeplink_started:
                     log_buffer.log('accounts', 'Failed to launch Roblox deeplink without elevation')
+                    with self._lock:
+                        self._account_manager_job_id = ''
+                        self._account_manager_job_place_id = None
                 launch_ok = exe_started and deeplink_started
         else:
             ticket = self._get_launch_auth_ticket(cookie, 'app')
@@ -2636,7 +2753,7 @@ class RandoStuffTab(QWidget):
                             username,
                             tr('rando.account.launch_failed.macos_app_uri'),
                         )
-            elif ticket_only_launch:
+            elif needs_ticket:
                 self._show_selected_account_launch_failed(
                     username,
                     tr('rando.account.launch_failed.app_ticket'),
@@ -2680,7 +2797,7 @@ class RandoStuffTab(QWidget):
                 'accounts',
                 f'Failed to update RobloxCookies.dat at {ROBLOX_COOKIES_PATH}',
             )
-            msg = 'Could not update RobloxCookies.dat.'
+            msg = tr('ui.gui.rando_stuff_tab.could_not_update_roblox_login')
             raise RuntimeError(msg)
         self._account_switched = True
 
@@ -2698,10 +2815,6 @@ class RandoStuffTab(QWidget):
             lambda exc: log_buffer.log('multiinstance', f'close_singleton_event error: {exc}'),
         )
         self._account_switched = False
-
-    def get_roblox_exe(self) -> str | None:
-        """Return the path to the platform Roblox Player executable, or None if not found."""
-        return _find_roblox_exe()
 
     # R6 <-> R15 Animation Converter
 
@@ -2759,6 +2872,9 @@ class RandoStuffTab(QWidget):
     # Proxy interceptor hooks
 
     def _handle_private_game_request(self, flow: ProxyFlow) -> None:
+        # A game can teleport the player into a private server of any of its places
+        if self._precheck_blacklisted_join(flow):
+            return
         body = _json_object(flow.request.content)
         if self._apply_account_manager_subplace_teleport(body):
             flow.request.raw_content = json.dumps(body, separators=(',', ':')).encode('utf-8')
@@ -2827,15 +2943,15 @@ class RandoStuffTab(QWidget):
     def _redirect_pending_job(
         self,
         flow: ProxyFlow,
-        account_body: dict[str, object] | None,
+        body: dict[str, object],
         pending_job: str,
     ) -> None:
-        body = account_body if account_body is not None else _json_object(flow.request.content)
         body['gameId'] = pending_job
         flow.request.url = f'{GAMEJOIN_ORIGIN}{JOIN_GAME_INSTANCE}'
         flow.request.raw_content = json.dumps(body, separators=(',', ':')).encode('utf-8')
         with self._lock:
             self._account_manager_job_id = ''
+            self._account_manager_job_place_id = None
         log_buffer.log(
             'accounts',
             f'Redirected join-game -> join-game-instance with jobId={pending_job}',
@@ -2846,10 +2962,12 @@ class RandoStuffTab(QWidget):
             return
 
         account_body, account_body_modified = self._account_request_body(flow)
-        if req_path == JOIN_GAME:
+        if req_path == JOIN_GAME and account_body is not None:
             with self._lock:
                 pending_job = self._account_manager_job_id
-            if pending_job:
+                pending_place_id = self._account_manager_job_place_id
+            place_id = self._normalize_numeric_id(account_body.get('placeId'))
+            if pending_job and place_id == pending_place_id:
                 _run_proxy_action(
                     'accounts',
                     'Failed to intercept join-game for jobId',
@@ -2862,22 +2980,20 @@ class RandoStuffTab(QWidget):
                 'utf-8'
             )
 
-        try:
-            req_body = (
-                account_body if account_body is not None else _json_object(flow.request.content)
-            )
-        except UnicodeDecodeError, json.JSONDecodeError, TypeError:
-            attempt_id = None
-        else:
-            attempt_id = req_body.get('gameJoinAttemptId')
+        body = account_body or {}
+        attempt_id = body.get('gameJoinAttemptId')
+        joined_place_id = self._normalize_numeric_id(body.get('placeId'))
 
         with self._lock:
-            doing = self._doing_rejoin
             active_id = self._active_rejoin_attempt_id
             place_id = self._last_place_id
             access_code = self._last_access_code
             session_id = self._last_session_id
 
+            # A join of another place isn't the one the rejoin button started
+            doing = self._doing_rejoin and (
+                place_id is None or joined_place_id == self._normalize_numeric_id(place_id)
+            )
             if doing:
                 self._doing_rejoin = False
                 self._active_rejoin_attempt_id = attempt_id
@@ -2927,10 +3043,23 @@ class RandoStuffTab(QWidget):
         with self._lock:
             self._awaiting_rejoin_response = True
 
+    def _forget_expired_launches(self) -> None:
+        """Stop waiting for the join of a launch that never got that far."""
+        now = time.monotonic()
+        with self._lock:
+            if now >= self._rejoin_expires_at:
+                self._doing_rejoin = False
+            if now >= self._account_launch_expires_at:
+                self._account_manager_job_id = ''
+                self._account_manager_job_place_id = None
+                self._account_manager_capture_place_id = None
+                self._account_manager_teleport_place_id = None
+
     def request(self, flow: ProxyFlow) -> None:
         url = flow.request.pretty_url
         if 'gamejoin.roblox.com' not in url:
             return
+        self._forget_expired_launches()
 
         req_path = urlparse(url).path
         if req_path == JOIN_PRIVATE_GAME:
@@ -3004,14 +3133,20 @@ class RandoStuffTab(QWidget):
 
         with self._lock:
             capture_place_id = self._account_manager_capture_place_id
-        if capture_place_id and req_path in {JOIN_GAME, JOIN_GAME_INSTANCE}:
+        joined_place_id = (
+            self._normalize_numeric_id(join_request_body(flow).get('placeId'))
+            if capture_place_id and req_path in {JOIN_GAME, JOIN_GAME_INSTANCE}
+            else None
+        )
+        if capture_place_id and joined_place_id == self._normalize_numeric_id(capture_place_id):
             _run_proxy_action(
                 'accounts',
                 'Failed to capture jobId from response',
                 lambda: self._capture_account_manager_job(flow, capture_place_id),
             )
-            with self._lock:
-                self._account_manager_capture_place_id = None
+            if not self._join_is_waiting(flow):
+                with self._lock:
+                    self._account_manager_capture_place_id = None
 
         with self._lock:
             waiting = self._awaiting_rejoin_response

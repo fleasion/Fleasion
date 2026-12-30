@@ -297,7 +297,7 @@ impl ClientHello {
     }
 
     /// The DNS host name from SNI, in lowercase without a trailing dot, or
-    /// `None` without an ASCII one
+    /// `None` without an ASCII one or when it is empty
     #[getter]
     fn get_server_name(&self) -> Option<&str> {
         self.server_name.as_deref()

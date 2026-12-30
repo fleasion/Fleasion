@@ -8,6 +8,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 import pytest
 
 from libfleasion.tls import (
+    MAX_PLAINTEXT,
     TLS13_SUITES,
     EncryptedRecordFramer,
     Tls13RecordCipher,
@@ -275,6 +276,14 @@ def test_maximum_tls_plaintext_record_is_supported_without_padding() -> None:
     assert receiver.decrypt(wire).content == data
     with pytest.raises(ValueError, match='length'):
         sender.encrypt(data, padding=1)
+
+
+@pytest.mark.parametrize('padding', [MAX_PLAINTEXT, 2**64 - 1])
+def test_traffic_keys_reject_padding_past_the_record_limit(padding: int) -> None:
+    keys = TrafficKeys(bytes(32), 0x1301)
+    with pytest.raises(TlsRecordError, match='record size limit'):
+        keys.encrypt(b'x', padding=padding)
+    assert keys.sequence == 0
 
 
 def test_received_key_update_is_independent_of_outbound_secret() -> None:

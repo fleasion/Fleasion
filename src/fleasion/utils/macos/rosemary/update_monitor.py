@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 import re
-import shlex
 import signal
 import subprocess
 import time
@@ -91,7 +90,7 @@ class PlayerLogProbe:
 def _rosemary_installer_processes(runtime: Path, app: Path) -> dict[int, str]:
     """Locate only installers launched by the selected private Rosemary binary."""
     result = subprocess.run(
-        ['/bin/ps', '-axo', 'pid=,command='],
+        ['/bin/ps', '-axwwo', 'pid=,command='],
         capture_output=True,
         text=True,
         check=False,
@@ -104,18 +103,18 @@ def _rosemary_installer_processes(runtime: Path, app: Path) -> dict[int, str]:
         app / 'Contents/MacOS/RobloxPlayerInstaller.app/Contents/MacOS/RobloxPlayerInstaller'
     )
     guest_expected = '/Volumes/Host' + expected
+
+    # The listing doesn't quote arguments, and the runtime's own path has a space
+    prefix = f'{runtime} run '
     matches: dict[int, str] = {}
     for line in result.stdout.splitlines():
         pid_part, _, command = line.strip().partition(' ')
-        try:
-            pid = int(pid_part)
-            parts = shlex.split(command.strip())
-        except ValueError:
+        command = command.strip()
+        if not pid_part.isdecimal() or not command.startswith(prefix):
             continue
-        if len(parts) < 3 or parts[0] != str(runtime) or parts[1] != 'run':
-            continue
-        if expected in parts or guest_expected in parts:
-            matches[pid] = command.strip()
+        arguments = f' {command.removeprefix(prefix)} '
+        if f' {expected} ' in arguments or f' {guest_expected} ' in arguments:
+            matches[int(pid_part)] = command
     return matches
 
 
@@ -128,7 +127,7 @@ def _process_still_matches(pid: int, command: str) -> bool:
     """Refuse to signal a recycled PID or a different user's process."""
     try:
         current = subprocess.run(
-            ['/bin/ps', '-p', str(pid), '-o', 'command='],
+            ['/bin/ps', '-ww', '-p', str(pid), '-o', 'command='],
             capture_output=True,
             text=True,
             check=False,

@@ -1,7 +1,8 @@
 """Registry and discovery for supported Linux Roblox clients.
 
-Sober, Nightcap and Cordial support Flatpak metadata and app-scoped proxy
-settings. Mocktail and native community clients use isolated XDG roots.
+Sober, Mocktail, Nightcap and Cordial support Flatpak metadata and app-scoped
+proxy settings. All but Sober can also be installed natively, with their folders
+in the user's XDG ones.
 
 Quadra, Nutmeg and Stud each start their own copy of macOS Roblox through
 Rosemary, so each one is a client with its own bundle and prefix. A bundle none
@@ -28,6 +29,7 @@ from .clients.rosemary import (
     RosemaryLauncher,
     RosemaryPrefix,
     executable_file,
+    launcher_folders,
     player_bundle,
     prefix_from_environment,
     process_prefix,
@@ -40,7 +42,7 @@ from .clients.stud import (
     stud_data_root_for_bundle,
 )
 from .flatpak_cli import flatpak_app_installed
-from .proc_table import ProcEntry, proc_entries
+from .proc_table import ProcEntry, proc_entries, process_executable, runs_executable
 
 if TYPE_CHECKING:
     from collections.abc import (
@@ -138,28 +140,26 @@ class LinuxClientDescriptor:
         """Resolve the host-visible native or Flatpak paths for this descriptor."""
         environment = os.environ if environ is None else environ
         resolved_home = _home_path(home, environment)
-        if self.runtime is LinuxClientRuntime.NATIVE:
-            flatpak_root = resolved_home / '.local' / 'share' / self.xdg_namespace
-            config_root = resolved_home / '.config' / self.xdg_namespace
-            data_root = flatpak_root if self.key == 'cordial' else flatpak_root / 'android' / 'data'
-            cache_root = resolved_home / '.cache' / self.xdg_namespace
-        else:
-            flatpak_root = resolved_home / '.var' / 'app' / self.app_id
-            config_root = flatpak_root / 'config' / self.xdg_namespace
-            data_root = flatpak_root / 'data' / self.xdg_namespace
-            if self.key is LinuxClientKey.NIGHTCAP:
-                data_root = data_root / 'android' / 'data'
-            cache_root = flatpak_root / 'cache' / self.xdg_namespace
+        native, sandbox = launcher_folders(resolved_home, environment, self.app_id)
+        folders = native if self.runtime is LinuxClientRuntime.NATIVE else sandbox
+        config_root = folders.config / self.xdg_namespace
+        own_data = folders.data / self.xdg_namespace
+        data_root = (
+            own_data / 'android' / 'data'
+            if self.key in {LinuxClientKey.MOCKTAIL, LinuxClientKey.NIGHTCAP}
+            else own_data
+        )
+        cache_root = folders.cache / self.xdg_namespace
         return LinuxClientPaths(
             client=self,
             home=resolved_home,
-            flatpak_root=flatpak_root,
+            flatpak_root=folders.data.parent if folders.flatpak else own_data,
             config_root=config_root,
             data_root=data_root,
             cache_root=cache_root,
             config_file=config_root / self.config_filename,
             resource_roots=(
-                (data_root.parent.parent / 'asset_overlay',)
+                (own_data / 'asset_overlay',)
                 if self.key is LinuxClientKey.NIGHTCAP
                 else (config_root / 'overlay',)
                 if self.key is LinuxClientKey.CORDIAL
@@ -254,9 +254,13 @@ class LinuxClientInstallation:
                 # Stud owns updates, its prefix and its running Rosemary child
                 return [*self.stud_command, uri] if uri else [*self.stud_command, '--roblox']
             # gtk-launch may activate the desktop handler through D-Bus, where
-            # Fleasion's per-launch proxy variables are not inherited.
+            # Fleasion's per-launch proxy variables are not inherited. Quadra
+            # and Nutmeg also get them from their launch wrapper, so Nutmeg can
+            # still use it when there is nothing to start directly. Quadra
+            # always does, as it applies its own settings and mods
+            startable = self.executable is not None and self.app_bundle is not None
             if self.quadra_launcher or (
-                self.desktop_launcher and not require_inherited_environment
+                self.desktop_launcher and not (require_inherited_environment and startable)
             ):
                 launcher = shutil.which('gtk-launch')
                 if launcher is not None and self.desktop_launcher:
@@ -322,13 +326,13 @@ MOCKTAIL_CLIENT = LinuxClientDescriptor(
     desktop_ids=('space.bigrat.mocktail.desktop',),
     xdg_namespace='mocktail',
     process_names=('mocktail',),
-    engine_process_names=('mocktail',),
-    cgroup_marker='',
+    engine_process_names=('Main',),
+    cgroup_marker='app-flatpak-space.bigrat.mocktail',
     config_filename='config.yaml',
     # Payloads are managed/versioned by Mocktail and must not be edited as
     # though they were Sober's writable asset overlay.
     resource_relative_paths=(),
-    storage_db_relative_path=Path('appData/rbx-storage.db'),
+    storage_db_relative_path=Path('files/appData/rbx-storage.db'),
     cache_storage_relative_path=Path('android/rbx-storage'),
     proxy_environment_names=(
         'ALL_PROXY',
@@ -340,7 +344,6 @@ MOCKTAIL_CLIENT = LinuxClientDescriptor(
         'NO_PROXY',
         'no_proxy',
     ),
-    runtime=LinuxClientRuntime.NATIVE,
 )
 
 
@@ -355,7 +358,7 @@ NIGHTCAP_CLIENT = LinuxClientDescriptor(
     cgroup_marker='app-flatpak-io.github.CoderDayton.nightcap',
     config_filename='config.yaml',
     resource_relative_paths=(),
-    storage_db_relative_path=Path('appData/rbx-storage.db'),
+    storage_db_relative_path=Path('files/appData/rbx-storage.db'),
     cache_storage_relative_path=Path('android/rbx-storage'),
     proxy_environment_names=MOCKTAIL_CLIENT.proxy_environment_names,
 )
@@ -533,10 +536,7 @@ def _rosemary_launch_target(argv: list[str]) -> str | None:
     if len(argv) < 2 or Path(argv[0]).name != 'rosemary':
         return None
     args = argv[2:] if argv[1] == 'run' else argv[1:]
-    options = {'--native', '--emulated', '--slow', '--new-instance', '--objc-debug'}
-    while args and args[0] in options:
-        args = args[1:]
-    return args[0] if args else None
+    return next((arg for arg in args if not arg.startswith('-')), None)
 
 
 def rosemary_player_bundle_from_argv(argv: list[str]) -> Path | None:
@@ -609,10 +609,9 @@ def read_mocktail_session(  # ruff: ignore[too-many-return-statements]
             return None
         if process.stat().st_uid != os.getuid():
             return None
-        linked_exe = (process / 'exe').readlink()
-        if linked_exe.name != 'mocktail':
+        if process_executable(process).name != 'mocktail':
             return None
-        if executable is not None and not linked_exe.samefile(executable):
+        if executable is not None and not runs_executable(process, executable):
             return None
         if flatpak_id is not None:
             cgroup = (process / 'cgroup').read_text(encoding='utf-8', errors='replace')
@@ -673,10 +672,9 @@ def running_community_launchers(
             continue
         proc = entry.path
         try:  # ruff: ignore[too-many-statements-in-try-clause]
-            exe = proc / 'exe'
-            if exe.readlink().name != binary_name:
+            if process_executable(proc).name != binary_name:
                 continue
-            if executable is not None and not exe.samefile(executable):
+            if executable is not None and not runs_executable(proc, executable):
                 continue
             cmdline = (proc / 'cmdline').read_bytes().split(b'\0')
             if not cmdline or Path(os.fsdecode(cmdline[0])).name != binary_name:
@@ -708,10 +706,9 @@ def running_cordial_players(
             continue
         process = entry.path
         try:  # ruff: ignore[too-many-statements-in-try-clause]
-            exe = (process / 'exe').readlink()
-            if exe.name != 'cordial-run':
+            if process_executable(process).name != 'cordial-run':
                 continue
-            if executable is not None and not (process / 'exe').samefile(executable):
+            if executable is not None and not runs_executable(process, executable):
                 continue
             argv = (process / 'cmdline').read_bytes().split(b'\0')
             if not argv or Path(os.fsdecode(argv[0])).name != 'cordial-run':
@@ -734,10 +731,56 @@ def running_cordial_players(
     return tuple(sorted(sessions, key=lambda session: session.pid))
 
 
+def is_cordial_build(
+    bundle: Path, *, home: Path | None = None, environ: Mapping[str, str] | None = None
+) -> bool:
+    """Whether Cordial installed a macOS Player, which it runs through its own Rosemary."""
+    return any(
+        bundle.is_relative_to(
+            _resolved(
+                replace(CORDIAL_CLIENT, runtime=runtime).paths(home=home, environ=environ).data_root
+            )
+        )
+        for runtime in (LinuxClientRuntime.FLATPAK, LinuxClientRuntime.NATIVE)
+    )
+
+
+def cordial_macos_players(
+    installation: LinuxClientInstallation, *, proc_root: Path = Path('/proc')
+) -> tuple[RosemarySession, ...]:
+    """Return the macOS Players that Cordial runs through its own Rosemary."""
+    if installation.key is not LinuxClientKey.CORDIAL:
+        return ()
+    builds = _resolved(installation.paths.data_root)
+    return tuple(
+        session
+        for session in running_rosemary_players(proc_root=proc_root)
+        if session.bundle.is_relative_to(builds)
+    )
+
+
+def cordial_macos_player_pid() -> int | None:
+    """Return the newest macOS Player that Cordial runs, or None."""
+    sessions = [
+        session for session in running_rosemary_players() if is_cordial_build(session.bundle)
+    ]
+    newest = max(sessions, key=lambda session: session.start_ticks, default=None)
+    return newest.pid if newest is not None else None
+
+
 def running_installed_cordial_players(
     installation: LinuxClientInstallation, *, proc_root: Path = Path('/proc')
+) -> tuple[MocktailSession | RosemarySession, ...]:
+    """Enumerate Players belonging to this exact native or Flatpak installation."""
+    return (
+        *_cordial_android_players(installation, proc_root=proc_root),
+        *cordial_macos_players(installation, proc_root=proc_root),
+    )
+
+
+def _cordial_android_players(
+    installation: LinuxClientInstallation, *, proc_root: Path
 ) -> tuple[MocktailSession, ...]:
-    """Enumerate engines belonging to this exact native or Flatpak installation."""
     if installation.key is not LinuxClientKey.CORDIAL:
         return ()
     if installation.client.runtime is LinuxClientRuntime.FLATPAK:
@@ -773,7 +816,7 @@ def _running_sober_sessions(*, proc_root: Path, launcher: bool | None) -> tuple[
             if f'{SOBER_CLIENT.cgroup_marker}-' not in cgroup:
                 continue
             # Flatpak /app paths exist inside Sober's mount namespace, not ours
-            if comm == 'sober' and (process / 'exe').readlink().name != 'sober':
+            if comm == 'sober' and process_executable(process).name != 'sober':
                 continue
             stat_text = (process / 'stat').read_text(encoding='utf-8')
             fields = stat_text.rsplit(')', 1)[1].split()
@@ -905,9 +948,7 @@ def linux_client_cookie_store(installation: LinuxClientInstallation) -> Path | N
     match installation.key:
         case LinuxClientKey.SOBER:
             return paths.data_root / 'cookies'
-        case LinuxClientKey.MOCKTAIL:
-            return paths.flatpak_root / 'auth' / 'roblox.cookie'
-        case LinuxClientKey.NIGHTCAP:
+        case LinuxClientKey.MOCKTAIL | LinuxClientKey.NIGHTCAP:
             return paths.data_root.parent.parent / 'auth' / 'roblox.cookie'
         case _:
             return None
@@ -971,7 +1012,11 @@ def _rosemary_installations(
     since an update can replace the current build while an older one is open.
     """
     sessions = sorted(
-        running_rosemary_players(proc_root=proc_root),
+        (
+            session
+            for session in running_rosemary_players(proc_root=proc_root)
+            if not is_cordial_build(session.bundle, home=home, environ=environ)
+        ),
         key=lambda session: session.start_ticks,
         reverse=True,
     )
@@ -989,13 +1034,15 @@ def _rosemary_installations(
         desktop_launcher: bool = False,
         stud_command: tuple[str, ...] = (),
         flatpak_config: Path | None = None,
+        config_file: Path | None = None,
     ) -> LinuxClientInstallation:
         session = next((session for session in sessions if session.bundle == bundle), None)
         running = session.launcher if session is not None and session.launcher.is_file() else None
         return LinuxClientInstallation(
             client,
             replace(
-                client.paths(home=home, environ=environ),
+                paths := client.paths(home=home, environ=environ),
+                config_file=config_file or paths.config_file,
                 resource_roots=(bundle / 'Contents' / 'Resources',) if bundle else (),
             ),
             configured_binary or running or executable,
@@ -1046,7 +1093,11 @@ def _rosemary_installations(
         source, bundle = min(stud_bundles, key=lambda pair: pair[1] not in candidates)
         installed.append(
             install(
-                STUD_CLIENT, bundle, executable_file(which('rosemary')), stud_command=source.command
+                STUD_CLIENT,
+                bundle,
+                executable_file(which('rosemary')),
+                stud_command=source.command,
+                config_file=source.config_root / 'config.json',
             )
         )
 
@@ -1113,12 +1164,12 @@ def detect_installed_clients(
     if mocktail_binary:
         binary = Path(mocktail_binary)
         if binary.is_file() and os.access(binary, os.X_OK):
-            native_nightcap = native_nightcap_desktop(resolved_home, environment)
-            native_client = (
-                replace(NIGHTCAP_CLIENT, runtime=LinuxClientRuntime.NATIVE)
-                if native_nightcap
+            owner = (
+                NIGHTCAP_CLIENT
+                if native_nightcap_desktop(resolved_home, environment)
                 else MOCKTAIL_CLIENT
             )
+            native_client = replace(owner, runtime=LinuxClientRuntime.NATIVE)
             if not any(item.key == native_client.key for item in detected):
                 detected.append(
                     LinuxClientInstallation(
@@ -1358,6 +1409,23 @@ def select_linux_client(
         remaining,
         key=lambda item: (not _has_saved_login(item), order.get(item.key, len(order))),
     )
+
+
+def resource_root_owner(path: str | Path, home: Path) -> LinuxClientPaths | None:
+    """Return the client folders a texture folder belongs to, Flatpak or native.
+
+    This only compares paths, so it also knows clients that aren't installed.
+    """
+    for client in LINUX_CLIENTS:
+        if client.runtime is LinuxClientRuntime.ROSEMARY:
+            continue
+        for runtime in (LinuxClientRuntime.FLATPAK, LinuxClientRuntime.NATIVE):
+            if client.key is LinuxClientKey.SOBER and runtime is LinuxClientRuntime.NATIVE:
+                continue
+            paths = replace(client, runtime=runtime).paths(home=home)
+            if paths.owns_resource_path(path):
+                return paths
+    return None
 
 
 def identify_resource_owner(

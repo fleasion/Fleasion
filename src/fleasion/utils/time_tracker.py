@@ -3,10 +3,17 @@
 from __future__ import annotations
 
 import time
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
+
+from PySide6.QtCore import QTimer
 
 if TYPE_CHECKING:
+    from PySide6.QtCore import QObject
+
     from fleasion.config.settings import AppState
+
+SAVE_INTERVAL_MS: Final = 5 * 60 * 1000
+"""How often the total is recorded, which is the most a crash can lose."""
 
 
 class TimeTracker:
@@ -33,6 +40,13 @@ class TimeTracker:
     def save(self, state: AppState) -> None:
         """Record the current total in the app state."""
         state.time_wasted_seconds = self.get_total_seconds()
+
+    def save_regularly(self, state: AppState, parent: QObject) -> QTimer:
+        """Record the total every few minutes for as long as ``parent`` lives."""
+        timer = QTimer(parent)
+        timer.timeout.connect(lambda: self.save(state))
+        timer.start(SAVE_INTERVAL_MS)
+        return timer
 
     @staticmethod
     def format_duration(seconds: int) -> str:

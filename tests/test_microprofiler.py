@@ -1,3 +1,5 @@
+import ctypes
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
@@ -7,6 +9,7 @@ import pytest
 
 from fleasion.utils.windows import microprofiler
 from fleasion.utils.windows.microprofiler import start_microprofiler
+from tests.windows_desktop import load_windows_desktop
 
 
 def _kernel32() -> object:
@@ -73,6 +76,28 @@ def test_memory_api_signature_uses_pointer_sized_process_handle(
     assert result is psapi
     assert psapi.GetProcessMemoryInfo.argtypes[0] is microprofiler.wintypes.HANDLE
     assert psapi.GetProcessMemoryInfo.argtypes[-1] is microprofiler.wintypes.DWORD
+
+
+@pytest.mark.skipif(sys.platform == 'win32', reason='Stands in for kernel32 with libc')
+def test_player_age_can_be_read_while_profiling(monkeypatch: pytest.MonkeyPatch) -> None:
+    libc = ctypes.CDLL(None)
+
+    class Kernel32:
+        """Real ctypes functions, so arguments are checked as they are on Windows."""
+
+        def __getattr__(self, name: str) -> object:
+            # It ignores its arguments and returns something other than zero
+            function = libc['getpid']
+            setattr(self, name, function)
+            return function
+
+    # Every caller shares one kernel32 object, declarations included
+    windll = SimpleNamespace(kernel32=Kernel32())
+    monkeypatch.setattr(ctypes, 'windll', windll, raising=False)
+    desktop = load_windows_desktop(monkeypatch)
+    _kernel32()
+
+    assert desktop.player_age_seconds(1234) > 0
 
 
 def test_microprofiler_disabled_is_inert(monkeypatch: pytest.MonkeyPatch) -> None:

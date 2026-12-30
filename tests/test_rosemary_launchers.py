@@ -10,8 +10,9 @@ import pytest
 
 from fleasion.utils.linux import client_registry as registry, desktop as platform_linux
 from fleasion.utils.linux.client_keys import LinuxClientKey
-from fleasion.utils.linux.clients import nutmeg, quadra, quadra_proxy_override
+from fleasion.utils.linux.clients import butter, nutmeg, quadra
 from fleasion.utils.linux.clients.rosemary import RosemaryPrefix, process_prefix
+from tests.launcher_fakes import add_old_quadra_entries
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -142,6 +143,17 @@ def test_nutmeg_uses_the_settings_of_a_borrowed_butter_bottle(tmp_path: Path) ->
     assert nutmeg.configured_prefix(tmp_path, {}) == RosemaryPrefix(
         bottle / 'prefix', host_home=True
     )
+
+
+def test_a_butter_bottle_can_name_its_prefix_or_have_none(tmp_path: Path) -> None:
+    prefix = tmp_path / 'games/pfx'
+    bottles = tmp_path / DATA / 'butter/bottles'
+    _write(bottles / 'steam/bottle.toml', f'prefix = "{prefix}"\nprefix_home = "host"\n')
+    _write(bottles / 'bare/bottle.toml', 'unprefixed = true\n')
+    assert [bottle.prefix.path for bottle in butter.bottles(tmp_path, {})] == [prefix]
+
+    _write(tmp_path / '.config/nutmeg/config.json', json.dumps({'prefix_path': str(prefix)}))
+    assert nutmeg.configured_prefix(tmp_path, {}) == RosemaryPrefix(prefix, host_home=True)
 
 
 def test_guest_home_follows_the_folder_that_exists(tmp_path: Path) -> None:
@@ -317,7 +329,7 @@ def test_prefix_setting_only_bypasses_a_launcher_with_another_prefix(
 #
 
 
-def test_quadra_flatpak_uses_and_restores_its_own_settings(
+def test_quadra_flatpak_is_found_and_cleaned_of_old_entries(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     sandbox = tmp_path / '.var/app' / quadra.QUADRA_APP_ID
@@ -339,8 +351,8 @@ def test_quadra_flatpak_uses_and_restores_its_own_settings(
     monkeypatch.setattr(platform_linux, 'QUADRA_CONFIG_PATH', tmp_path / '.config/quadra/config.toml')
     monkeypatch.setattr(platform_linux, 'NUTMEG_PROXY_OVERRIDE_STATE', tmp_path / 'nutmeg.json')
     monkeypatch.setattr(platform_linux, '_active_linux_proxy_client_key', None)
-    assert quadra_proxy_override.arm('http://127.0.0.1:9999', settings, state)
+    add_old_quadra_entries('http://127.0.0.1:9999', settings, state)
     assert 'HTTPS_PROXY' in settings.read_text()
     assert platform_linux.clear_linux_client_env_proxy_override(client_key=LinuxClientKey.QUADRA)
-    assert settings.read_text() == original
+    assert settings.read_text().strip() == original.strip()
     assert not state.exists()

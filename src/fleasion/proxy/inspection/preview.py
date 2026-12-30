@@ -14,6 +14,11 @@ PREVIEW_CAPTURE_CAP = 512 * 1024
 # Headers recomputed after an edit, since the typed body is plain and unframed
 _FRAMING_HEADERS = frozenset({'content-length', 'transfer-encoding', 'content-encoding'})
 
+# What a Qt text box turns some characters into, applied after line endings
+_TEXT_BOX_CHARACTERS = str.maketrans(
+    {'\r': '\n', '\u2028': '\n', '\u2029': '\n', '\ufdd0': '\n', '\ufdd1': '\n', '\xa0': ' '}
+)
+
 
 def capture_preview(header: bytes, body: bytes) -> bytes:
     """Join a header block and body, cut at ``PREVIEW_CAPTURE_CAP``."""
@@ -98,18 +103,51 @@ async def format_message(raw: bytes) -> str:
 #
 
 
-def rebuild_edited_message(text: str) -> bytes:
+def _as_shown(preview: str) -> str:
+    """Return the text a Qt text box gives back for an unedited preview."""
+    return preview.replace('\r\n', '\n').translate(_TEXT_BOX_CHARACTERS)
+
+
+def _original_framing(original: bytes) -> tuple[list[bytes], bytes]:
+    """Split a message into its framing header lines and its body as framed."""
+    head, _, body = original.partition(b'\r\n\r\n')
+    lines = [
+        line
+        for line in head.split(b'\r\n')[1:]
+        if line.partition(b':')[0].strip().lower().decode('ascii', 'replace') in _FRAMING_HEADERS
+    ]
+    return lines, body
+
+
+def rebuild_edited_message(text: str, original: bytes, preview: str | None) -> bytes:
     """Turn a hand-edited preview back into a self-consistent HTTP message.
 
     Qt text boxes only produce ``\\n`` line endings, so header lines are
     rejoined with CRLF. The edited body is plain text, so any framing and
     encoding headers the user left in are dropped and a fresh Content-Length
     is added, the same way every other rewritten body is sent.
+
+    Parameters
+    ----------
+    text : str
+        The preview as the user left it.
+    original : bytes
+        The message *preview* was made from.
+    preview : str | None
+        The preview the user was shown. Parts that still match it are taken
+        from *original*, or everything is rebuilt from *text* without it.
     """
-    header_block, separator, body_text = text.partition('\n\n')
-    if not separator:
-        header_block, body_text = text, ''
-    body = body_text.encode('utf-8', errors='replace')
+    shown = _as_shown(preview) if preview is not None else None
+    if text == shown:
+        return original
+    header_block, _, body_text = text.partition('\n\n')
+
+    # An untouched body keeps its bytes, and with them its framing and encoding
+    if shown is not None and body_text == shown.partition('\n\n')[2]:
+        framing, body = _original_framing(original)
+    else:
+        body = body_text.encode('utf-8', errors='replace')
+        framing = [b'content-length: ' + str(len(body)).encode()]
 
     raw_lines = header_block.split('\n')
     first_line = raw_lines[0].strip('\r').encode('utf-8', errors='replace') if raw_lines else b''
@@ -123,5 +161,5 @@ def rebuild_edited_message(text: str) -> bytes:
             continue
         lines.append(f'{name.strip()}: {value.strip()}'.encode('utf-8', errors='replace'))
 
-    lines.append(b'content-length: ' + str(len(body)).encode())
+    lines.extend(framing)
     return b'\r\n'.join(lines) + b'\r\n\r\n' + body

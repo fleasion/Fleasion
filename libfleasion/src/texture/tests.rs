@@ -7,7 +7,7 @@ use super::mips::{MipmapMode, full_level_count, numpy_sum, rgba8_chain};
 use super::resample::{Filter, resize_f32, resize_gray8};
 use super::{
     Ktx2Info, MipChain, RgbaImage, TextureError, TextureMap, TexturePack, composite_orm,
-    decode_image, decode_ktx, image_to_ktx2, ktx2,
+    decode_image, decode_ktx, decode_texture_slot, image_to_ktx2, ktx2,
 };
 use crate::source::Source;
 
@@ -210,4 +210,115 @@ fn orm_composites_replace_and_clear_channels() -> Result<(), TextureError> {
     assert!(composite_orm(None, &color, None).is_err());
     assert!(composite_orm(None, &[], None).is_err());
     return Ok(());
+}
+
+/// A KTX2 file of one level, with the format and supercompression given
+fn ktx2_file(
+    vk_format: u32,
+    (width, height): (u32, u32),
+    supercompression: u32,
+    level: &[u8],
+    uncompressed: usize,
+) -> Vec<u8> {
+    let mut file = KTX2_MAGIC.to_vec();
+    for field in [vk_format, 1, width, height, 0, 0, 1, 1, supercompression] {
+        file.extend_from_slice(&field.to_le_bytes());
+    }
+    file.resize(80, 0);
+    for field in [104, level.len(), uncompressed] {
+        file.extend_from_slice(&(field as u64).to_le_bytes());
+    }
+    file.extend_from_slice(level);
+    return file;
+}
+
+/// A Zstandard frame of zeros, in blocks that repeat one byte
+fn zstd_zeros(size: usize) -> Vec<u8> {
+    const BLOCK_SIZE: usize = 128 << 10;
+    // The magic, no optional fields, then a window of one block
+    let mut frame = vec![0x28, 0xb5, 0x2f, 0xfd, 0, 7 << 3];
+    for start in (0..size).step_by(BLOCK_SIZE) {
+        let length = BLOCK_SIZE.min(size - start);
+        let is_last = start + length == size;
+        let header = (length << 3 | 1 << 1 | usize::from(is_last)) as u32;
+        frame.extend_from_slice(&header.to_le_bytes()[..3]);
+        frame.push(0);
+    }
+    return frame;
+}
+
+#[test]
+fn large_textures_of_other_formats_reach_their_decoder() {
+    // Past what a BC level may decompress to. Decoding a real one this large
+    // is slow, so a level too long for its texture shows who refuses it
+    let size = (64 << 20) + 1;
+    let etc2_rgba = 151;
+    let file = ktx2_file(etc2_rgba, (4, 4), 2, &zstd_zeros(size), size);
+    assert!(matches!(
+        decode_texture_slot(&file),
+        Err(TextureError::Unsupported(_))
+    ));
+}
+
+#[test]
+fn bc1_is_transparent_only_in_the_formats_with_alpha() -> Result<(), TextureError> {
+    // The first color is not above the second, so index 3 is the fourth
+    // color: black, and transparent where the format has alpha
+    let block = [0, 0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff];
+    for (vk_format, alpha) in [(131, 255), (132, 255), (133, 0), (134, 0)] {
+        let file = ktx2_file(vk_format, (4, 4), 0, &block, block.len());
+        let image = decode_texture_slot(&file)?.expect("a texture");
+        assert_eq!(image.pixels()[..4], [0, 0, 0, alpha], "format {vk_format}");
+    }
+
+    // BC3 in sRGB decodes as BC3 does
+    let block: Vec<u8> = (0..16).collect();
+    let decoded =
+        |vk_format| decode_texture_slot(&ktx2_file(vk_format, (4, 4), 0, &block, block.len()));
+    assert_eq!(decoded(138)?, decoded(137)?);
+
+    // Every way to decode a texture reads these
+    let bc1 = ktx2_file(131, (4, 4), 0, &[0; 8], 8);
+    assert_eq!(Some(decode_ktx(&bc1)?), decode_texture_slot(&bc1)?);
+    return Ok(());
+}
+
+#[test]
+fn small_ktx2_files_do_not_ask_for_huge_images() {
+    // Each declares more pixels than any texture of Roblox's has
+    let etc2_rgb = 147;
+    let bc1_rgb = 131;
+    let basis = 0;
+    for vk_format in [etc2_rgb, bc1_rgb, basis] {
+        for size in [(13_376, 13_376), (8_196, 8_192), (1 << 26, 1)] {
+            let file = ktx2_file(vk_format, size, 2, &zstd_zeros(1024), 1024);
+            let Err(TextureError::Invalid(detail)) = decode_ktx(&file) else {
+                panic!("format {vk_format} at {size:?} is refused by its size");
+            };
+            assert!(detail.contains("pixels"), "{detail}");
+        }
+    }
+
+    // The images of an array, a cube and a volume all count
+    for field in [28, 32, 36] {
+        let mut file = ktx2_file(basis, (8_192, 8_192), 0, &[0; 16], 16);
+        file[field..field + 4].copy_from_slice(&6_u32.to_le_bytes());
+        assert!(matches!(decode_ktx(&file), Err(TextureError::Invalid(_))));
+    }
+
+    // So does what a level says it unpacks to
+    let file = ktx2_file(basis, (4, 4), 2, &zstd_zeros(1024), 1 << 40);
+    assert!(matches!(decode_ktx(&file), Err(TextureError::Invalid(_))));
+}
+
+#[test]
+fn ktx1_files_hold_the_pixels_they_declare() {
+    let mut file = KTX1_MAGIC.to_vec();
+    file.resize(64, 0);
+    file[28..32].copy_from_slice(&0x8d64_u32.to_le_bytes());
+    file[36..40].copy_from_slice(&13_376_u32.to_le_bytes());
+    file[40..44].copy_from_slice(&13_376_u32.to_le_bytes());
+    file.extend_from_slice(&8_u32.to_le_bytes());
+    file.extend_from_slice(&[0; 8]);
+    assert!(matches!(decode_ktx(&file), Err(TextureError::Invalid(_))));
 }

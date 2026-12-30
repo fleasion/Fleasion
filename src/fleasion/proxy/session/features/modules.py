@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from functools import partial
+from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 from fleasion.proxy.flow import FlowResponse, ProxyFlow, call_interceptor, response_after_hooks
 from fleasion.proxy.http.encoding import decompress_body
@@ -14,6 +15,13 @@ from .base import SessionFeature
 
 if TYPE_CHECKING:
     from fleasion.proxy.session.exchange import Exchange
+
+
+@runtime_checkable
+class _BlockingInterceptor(Protocol):
+    """An interceptor whose response hook may wait on the network, so it needs a thread."""
+
+    def response_blocks(self, flow: ProxyFlow) -> bool: ...
 
 
 class ModuleInterceptors(SessionFeature):
@@ -76,7 +84,11 @@ class ModuleInterceptors(SessionFeature):
         plain = decompress_body(response.payload, response.headers)
         flow.response = FlowResponse(response.first_line, plain)
         for interceptor in list(self.proxy.module_interceptors):
-            call_interceptor(interceptor, flow, response=True)
+            hook = partial(call_interceptor, interceptor, flow, response=True)
+            if isinstance(interceptor, _BlockingInterceptor) and interceptor.response_blocks(flow):
+                await self.context.run_waiting(hook)
+            else:
+                hook()
 
         rewritten = response_after_hooks(flow)
         if rewritten is not None and rewritten.content != plain:

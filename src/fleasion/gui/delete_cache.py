@@ -22,7 +22,7 @@ class DeleteCacheWindow(QDialog):
     _live_windows: ClassVar[set[DeleteCacheWindow]] = set()
 
     log_signal = Signal(str)
-    done_signal = Signal()
+    done_signal = Signal(bool)
 
     def __init__(self) -> None:
         super().__init__()
@@ -76,13 +76,17 @@ class DeleteCacheWindow(QDialog):
         """Append a log message."""
         self.status_text.append(message)
 
-    def _on_done(self) -> None:
-        """Called when deletion is complete."""
+    def _on_done(self, cleared: bool) -> None:
+        """Report the outcome, leaving a failure open so it can be read."""
         self._worker_done = True
-        self.status_text.append('\nDone.')
+        ending = tr('ui.gui.delete_cache.done') if cleared else tr('ui.gui.delete_cache.failed')
+        self.status_text.append(f'\n{ending}')
         if self._dialog_finished:
             self._release_if_finished()
             return
+        if not cleared:
+            return
+
         # Keep the completion message visible briefly, then dismiss the
         # transient progress window.  This window is normally modeless, so
         # merely appending "Done." otherwise leaves it open indefinitely.
@@ -102,13 +106,19 @@ class DeleteCacheWindow(QDialog):
         """Start the cache deletion in a background thread."""
 
         def perform() -> None:
+            cleared = False
             try:
-                for msg in delete_cache():
+                deletion = delete_cache()
+                for msg in deletion.messages:
                     log_buffer.log('Cache', msg)
                     self.log_signal.emit(msg)
                     time.sleep(0.25)
+                cleared = deletion.complete
+            except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception]
+                log_buffer.log('Cache', f'Cache deletion failed: {type(exc).__name__}: {exc}')
+                self.log_signal.emit(str(exc))
             finally:
-                self.done_signal.emit()
+                self.done_signal.emit(cleared)
 
         thread = threading.Thread(target=perform, daemon=True)
         thread.start()

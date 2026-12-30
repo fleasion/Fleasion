@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import threading
+from functools import partial
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 
@@ -305,16 +306,25 @@ def test_subplace_button_preserves_requested_place_uri(
     monkeypatch.setattr(subplace_joiner_tab, '_get_roblosecurity', lambda **_kw: None)
     launched: list[str] = []
     armed: list[tuple[str, str]] = []
+    done = threading.Event()
 
     def arm_join(place_id: str, job_id: str) -> None:
         armed.append((place_id, job_id))
 
+    def launch(uri: str) -> bool:
+        launched.append(uri)
+        done.set()
+        return True
+
     owner = SimpleNamespace(
         _arm_join=arm_join,
         _rando_tab=None,
-        _launch_roblox_uri=lambda uri: launched.append(uri) or True,
+        _join_lock=threading.Lock(),
+        _launch_roblox_uri=launch,
     )
+    owner._launch_join = partial(subplace_joiner_tab.SubplaceJoinerTab._launch_join, owner)
     subplace_joiner_tab.SubplaceJoinerTab._join_place(owner, '1818')
+    assert done.wait(2)
     assert launched == ['roblox://experiences/start?placeId=1818']
     assert armed == [('1818', '')]
 

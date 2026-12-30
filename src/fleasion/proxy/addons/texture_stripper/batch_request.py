@@ -11,19 +11,24 @@ from typing import TYPE_CHECKING
 
 from fleasion.config.replacement_filters import ALWAYS, FilteredRoute
 from fleasion.config.types import ReplacementMode
-from fleasion.proxy.assets.texpack_slots import AssetKey, decode_slot, normalize_asset_id
+from fleasion.proxy.assets.texpack_slots import (
+    AssetKey,
+    decode_slot,
+    normalize_asset_id,
+    request_slot_map,
+)
 from fleasion.utils import log_buffer
 from fleasion.utils.animation.rig import VIRTUAL_ANIMATION_RIGS
 
 from . import entries, textures
-from .routes import ANY_RIG
+from .routes import ANY_RIG, AnimCandidate, RouteAction, SentBatch
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Iterable, Iterator, Mapping
 
     from fleasion.utils.formats.json_types import JsonArray, JsonObject, JsonValue
 
-    from .routes import FilteredRoutes, RemovedRequest, RequiredRig
+    from .routes import AnimRoute, FilteredRoutes, RemovedRequest
     from .rules import BatchRules
     from .stripper import TextureStripper
     from .textures import NormalOverrides, OrmOverrides
@@ -129,6 +134,7 @@ class BatchRequest:
     _original_ids: dict[int, JsonValue] = field(default_factory=dict[int, 'JsonValue'])
     _orm: OrmOverrides = field(default_factory=dict[AssetKey, textures.ChannelPaths])
     _normal: NormalOverrides = field(default_factory=dict[AssetKey, 'str | int | None'])
+    _animation_rules: dict[AssetKey, AnimRoute] = field(default_factory=dict[AssetKey, 'AnimRoute'])
 
     def rewrite(self) -> tuple[JsonArray, JsonArray] | None:
         """Apply the rules, returning the new request and its scraper copy.
@@ -153,6 +159,13 @@ class BatchRequest:
         )
         for index, entry in enumerate(self._entries):
             self._route(index, entry)
+        slots = {
+            index: entry.map_index
+            for index, entry in enumerate(self._entries)
+            if entry.map_index is not None
+        }
+        if slots or self._original_ids:
+            self.stripper.routes.record_sent(self.batch_id, SentBatch(slots, self._original_ids))
         if not self.modified:
             return None
 
@@ -167,6 +180,25 @@ class BatchRequest:
         ]
         return self.items, scraper_items
 
+    def route_slot(self, asset_id: AssetKey, slot: int, type_id: AssetKey | None) -> str:
+        """Queue the route of one TexturePack slot, returning the key it is queued under.
+
+        This is for a slot that is no longer, or not fully, named by a batch
+        entry. Nothing is queued when no rule covers it.
+        """
+        item: JsonObject = {
+            'assetId': asset_id,
+            'assetType': 'TexturePack',
+            'requestId': 'slot',
+        }
+        if type_id is not None:
+            item['assetTypeId'] = type_id
+        self._orm, self._normal = textures.channel_overrides(
+            self.rules.replacements, self.rules.cdn, self.rules.local
+        )
+        self._route(0, _Entry(item, asset_id, slot, entries.type_keys(item), is_animation=False))
+        return f'{self.batch_id}_slot'
+
     #
     # Removals
     #
@@ -176,7 +208,7 @@ class BatchRequest:
 
         Any replacement for an entry beats its removal.
         """
-        slots = self.stripper.request_slot_map(self.items, self.rules.slot_target_ids())
+        slots = request_slot_map(self.items, self.rules.slot_target_ids())
         kept: JsonArray = []
         removed_ids: list[AssetKey] = []
         removed_requests: list[RemovedRequest] = []
@@ -192,9 +224,12 @@ class BatchRequest:
                 entries.is_animation(item),
             )
             keys = [key for group in entry.key_groups() for key in group]
-            if entry.is_animation:
-                keys += list(VIRTUAL_ANIMATION_RIGS)
             has_replacement = self.rules.has_replacement(keys)
+
+            # A rule for one rig can only be judged once the original was downloaded,
+            # which removing this very asset makes pointless
+            if not has_replacement and entry.asset_id not in self.rules.removals:
+                has_replacement = self._has_rig_rule(entry)
             any_replacement |= has_replacement
 
             # Removal falls back to the entry's own fidelity for its slot
@@ -236,6 +271,15 @@ class BatchRequest:
         winning_local = next((key for key in winning if key in rules.local), None)
         winning_cdn = next((key for key in winning if key in rules.cdn), None)
 
+        # Only a rule for the asset itself is more specific than one for its rig
+        if (
+            winning is not groups[1]
+            and asset_id not in rules.filtered
+            and self._has_rig_rule(entry)
+        ):
+            self._route_rigs(request_key, entry)
+            return
+
         # Filtered rules decide from the original's bytes, so the ID must stay
         if (
             rules.filtered
@@ -270,7 +314,12 @@ class BatchRequest:
         if (
             entry.map_index == 2
             and self._orm
-            and self._route_orm(request_key, asset_id, is_solidmodel=is_solidmodel)
+            and self._route_orm(
+                request_key,
+                asset_id,
+                own_rules_only=winning is groups[1],
+                is_solidmodel=is_solidmodel,
+            )
         ):
             return
         self._route_file(
@@ -321,12 +370,86 @@ class BatchRequest:
         self.modified = True
         return False
 
-    def _route_orm(self, request_key: str, asset_id: AssetKey, *, is_solidmodel: bool) -> bool:
+    def _has_rig_rule(self, entry: _Entry) -> bool:
+        """Whether a usable rule for animations of one rig may cover an entry."""
+        return bool(
+            entry.is_animation
+            and entry.asset_id
+            and entry.item.get('requestId')
+            and self._animation_candidates(VIRTUAL_ANIMATION_RIGS)
+        )
+
+    def _route_rigs(self, request_key: str, entry: _Entry) -> None:
+        """Queue the rules for animations of one rig.
+
+        Which one applies is only known from the original, so all of them are
+        queued to pick from. Rules for every animation take what is left.
+        """
+        candidates = self._animation_candidates((*VIRTUAL_ANIMATION_RIGS, *entry.type_keys))
+        routes = self.stripper.routes
+        routes.queue(request_key, (RouteAction.LOCAL, candidates[0].path or ''))
+        routes.queue_anim(request_key, candidates)
+        self.modified = True
+
+    def _animation_candidates(self, keys: Iterable[AssetKey]) -> AnimRoute:
+        """What the rules for some rigs or types do, in the order to try them.
+
+        Each key is resolved once per batch, as that may take a download.
+        """
+        candidates: list[AnimCandidate] = []
+        for key in dict.fromkeys(keys):
+            if key not in self._animation_rules:
+                self._animation_rules[key] = tuple(self._resolve_animation_rules(key))
+            candidates += self._animation_rules[key]
+        return tuple(candidates)
+
+    def _resolve_animation_rules(self, key: AssetKey) -> Iterator[AnimCandidate]:
+        """Yield a key's filtered rules, then the one for what they do not match."""
+        rules = self.rules
+        rig = VIRTUAL_ANIMATION_RIGS.get(key) if isinstance(key, str) else None
+        rigs = ANY_RIG if rig is None else frozenset({rig})
+
+        for route in rules.filtered.get(key, ()):
+            path: str | None = route.value
+            if route.mode is ReplacementMode.CDN:
+                path = self.stripper.router.download(route.value, 'animation')
+            if path is not None:
+                yield AnimCandidate(path, rigs, route.filters)
+
+        # A replacement beats a removal even while its file is unavailable
+        if rules.has_replacement([key]):
+            path = self._animation_file(key)
+            if path is not None:
+                yield AnimCandidate(path, rigs)
+        elif key in rules.removals:
+            yield AnimCandidate(None, rigs)
+
+    def _animation_file(self, key: AssetKey) -> str | None:
+        """The local file a rule replaces animations with, downloading its target if needed."""
+        rules = self.rules
+        if key in rules.local:
+            return rules.local[key]
+        if key in rules.cdn:
+            return self.stripper.router.download(rules.cdn[key], 'animation')
+        return self.stripper.precheck.local_copy(int(rules.replacements[key]))
+
+    def _route_orm(
+        self,
+        request_key: str,
+        asset_id: AssetKey,
+        *,
+        own_rules_only: bool,
+        is_solidmodel: bool,
+    ) -> bool:
         """Serve a composite of the pack's ORM channel rules, if one can be built.
 
-        A failed composite falls through to plain routing as a best effort.
+        A rule for the whole asset leaves only the pack's own channel rules. A
+        failed composite falls through to plain routing as a best effort.
         """
-        channels, normal_source = textures.channels_for_pack(asset_id, self._orm, self._normal)
+        orm = self._orm
+        if own_rules_only:
+            orm = {asset_id: orm[asset_id]} if asset_id in orm else {}
+        channels, normal_source = textures.channels_for_pack(asset_id, orm, self._normal)
         if not channels:
             return False
         composite = self.stripper.orm.build(asset_id, channels, normal_source=normal_source)
@@ -363,9 +486,8 @@ class BatchRequest:
         rules = self.rules
         local_key = winning_local if winning_local not in rules.blank_slots else None
         if local_key is None and matched is None and cdn_key is None:
-            candidates = [*winning, *(VIRTUAL_ANIMATION_RIGS if entry.is_animation else ())]
             local_key = next(
-                (k for k in candidates if k in rules.local and k in rules.blank_slots), None
+                (k for k in winning if k in rules.local and k in rules.blank_slots), None
             )
 
         is_texpack = entries.is_texturepack(entry.item)
@@ -381,8 +503,7 @@ class BatchRequest:
                 map_index=entry.map_index,
             )
             if entry.is_animation:
-                rig = self._required_rig(local_key, local_path)
-                self.stripper.routes.queue_anim(request_key, (str(local_path), rig))
+                self.stripper.routes.queue_anim(request_key, (AnimCandidate(local_path),))
         elif cdn_key is not None:
             self.stripper.router.route_cdn(
                 request_key,
@@ -392,17 +513,3 @@ class BatchRequest:
                 is_texpack=is_texpack or ':' in str(cdn_key),
                 map_index=entry.map_index,
             )
-
-    def _required_rig(self, local_key: AssetKey, local_path: str) -> RequiredRig:
-        """The original rigs an animation replacement applies to.
-
-        One rule may list several virtual rig keys, such as R6Animation and
-        R15Animation, for the same file. A plain animation rule applies to any.
-        """
-        if str(local_key) not in VIRTUAL_ANIMATION_RIGS:
-            return ANY_RIG
-        return frozenset(
-            rig
-            for key, rig in VIRTUAL_ANIMATION_RIGS.items()
-            if self.rules.local.get(key) == local_path
-        )

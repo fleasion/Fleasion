@@ -6,8 +6,8 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from fleasion.utils.linux.launch import sober_replay as replay
 from fleasion.utils.linux.client_registry import SOBER_CLIENT
+from fleasion.utils.linux.launch import sober_replay as replay
 
 if TYPE_CHECKING:
     import pytest
@@ -68,7 +68,9 @@ def test_sober_capture_rejects_ambiguous_generations_and_unknown_invocation(tmp_
 
 
 def test_sober_replay_targets_exact_instance_and_preserves_launch_context(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    logged: list[str],
 ) -> None:
     root = tmp_path / 'proc'
     root.mkdir()
@@ -78,7 +80,6 @@ def test_sober_replay_targets_exact_instance_and_preserves_launch_context(
     alive = True
     commands: list[list[str]] = []
     launches: list[tuple[list[str], Path | None]] = []
-    logs: list[str] = []
 
     def run(command: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
         nonlocal alive
@@ -105,15 +106,11 @@ def test_sober_replay_targets_exact_instance_and_preserves_launch_context(
     monkeypatch.setattr(replay.platform_linux, '_standard_user_run', run)
     monkeypatch.setattr(replay.platform_linux, '_standard_user_popen', start)
     monkeypatch.setattr(replay, 'sober_flatpak_session_identity', scope)
-    def record_message(_category: str, message: str) -> None:
-        logs.append(message)
-
-    monkeypatch.setattr(replay.log_buffer, 'log', record_message)
     assert replay.replay_sober_launch(snapshot, proc_root=root)
     assert commands[0] == ['/usr/bin/flatpak', 'ps', '--columns=instance,application']
     assert any(command[1] == 'kill' for command in commands)
     assert launches == [(['/usr/bin/flatpak', 'run', SOBER_CLIENT.app_id, _URI], tmp_path)]
-    assert all(_URI not in message for message in logs)
+    assert all(_URI not in line for line in logged)
 
 
 def test_sober_replay_does_not_kill_after_original_argv_changes(

@@ -10,15 +10,18 @@ use pyo3::prelude::*;
 use super::{Piece, Search};
 use crate::keyscan::hints::HintStore;
 use crate::keyscan::openssl::LP64_LAYOUT;
-use crate::keyscan::{Lookup, Memory, ModuleBounds, Region, SecretMap};
+use crate::keyscan::{Lookup, Memory, ModuleBounds, PAGE_SIZE, Region, SecretMap};
 
 const CHUNK_SIZE: u64 = 1024 * 1024;
 
 /// Chunks in each piece the lookup's threads share, so the page probes
 /// that skip a hole stay within one thread
 const PIECE_CHUNKS: u64 = 8;
+
+/// How much of a mostly empty heap is asked about at once, to find what it
+/// holds in RAM
+const RESIDENT_WINDOW: u64 = 64 * 1024 * 1024;
 const NEARBY_SIZE: u64 = 512 * 1024;
-const PAGE_SIZE: u64 = 4096;
 const MAX_HINTED_PROCESSES: usize = 8;
 const MAX_HINTS: usize = 12;
 
@@ -36,6 +39,16 @@ const SMALL_MAPPING_MAX: u64 = 8 * 1024 * 1024;
 const MAX_REPORTED_ARENAS: usize = 5;
 const REPORTED_ARENA_MIN_KIB: u64 = 1024;
 
+/// Whole heaps of a Sober process, for a targeted retry
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SoberHeaps {
+    /// Those to read from end to end
+    pub whole: Vec<Region>,
+    /// Those too large and empty for that, to read only where they are in
+    /// RAM
+    pub sparse: Vec<Region>,
+}
+
 /// What the Sober scanner reads about a process besides its memory
 pub trait SoberProcess {
     /// When the process started, which tells a reused PID apart
@@ -44,8 +57,9 @@ pub trait SoberProcess {
     fn module_bounds(&self) -> Option<ModuleBounds>;
     /// Heaps to scan first, each about as long as its resident memory
     fn regions(&self) -> Vec<Region>;
-    /// Whole heaps for a targeted retry
-    fn fallback_regions(&self) -> Vec<Region>;
+    /// Whole heaps for a targeted retry, all from one look at the process,
+    /// as a heap that grows between two could be missing from both lists
+    fn heaps(&self) -> SoberHeaps;
     /// Resident KiB of each named arena that scans skip
     fn skipped_anon_rss(&self) -> Vec<(String, u64)>;
 }
@@ -107,6 +121,24 @@ impl SoberScan {
     }
 }
 
+/// The parts of `region` held in RAM, in address order, or none where the
+/// reader cannot tell. Asked in windows, as a region may span terabytes
+fn resident_runs(search: &Search<'_>, region: Region) -> Vec<Region> {
+    let mut runs: Vec<Region> = Vec::new();
+    for piece in Piece::split(region, region, RESIDENT_WINDOW) {
+        if search.is_done() {
+            break;
+        }
+        for run in search.memory.resident(piece.window).unwrap_or_default() {
+            match runs.last_mut() {
+                Some(last) if last.end() == run.start => last.size += run.size,
+                _ => runs.push(run),
+            }
+        }
+    }
+    return runs;
+}
+
 /// One process generation: its PID and start time
 type Generation = (u32, u64);
 
@@ -115,7 +147,8 @@ type Generation = (u32, u64);
 /// A targeted lookup first searches windows around connections validated
 /// earlier in the same process generation, one at a time, which needs no
 /// `/proc` reads. Then the lookup's threads share each heap's resident-sized
-/// prefix, and finally the rest of every heap.
+/// prefix, the rest of every heap, and finally what the heaps too large and
+/// empty to read whole hold in RAM.
 #[derive(Debug)]
 pub struct SoberScanner {
     chunk_size: u64,
@@ -201,8 +234,9 @@ impl SoberScanner {
 
         // Resume each heap where its fast prefix ended, overlapping enough
         // to catch a client random across the boundary
+        let heaps = process.heaps();
         let mut tails: Vec<Piece> = Vec::new();
-        for region in process.fallback_regions() {
+        for region in heaps.whole {
             let fast = regions.iter().find(|fast| fast.start == region.start);
             let scanned = fast.map_or(0, |fast| fast.size.min(region.size));
             if scanned >= region.size {
@@ -217,6 +251,19 @@ impl SoberScanner {
             tails.extend(Piece::split(tail, region, piece_size));
         }
         if search.shared(&tails, &visit) {
+            return SoberScan::found(search.into_found());
+        }
+
+        // A huge mapping can hold a connection on one of its few resident
+        // pages, far past its fast prefix
+        let mut sparse: Vec<Piece> = Vec::new();
+        for region in heaps.sparse {
+            for run in resident_runs(&search, region) {
+                scanned_bytes += run.size;
+                sparse.extend(Piece::split(run, region, piece_size));
+            }
+        }
+        if search.shared(&sparse, &visit) {
             return SoberScan::found(search.into_found());
         }
 

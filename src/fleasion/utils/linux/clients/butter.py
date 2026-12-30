@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import tomllib
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Final, cast
 
 from .rosemary import LauncherFolders, RosemaryPrefix, executable_file, launcher_folders
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
-    from pathlib import Path
 
 BUTTER_APP_ID: Final = 'io.github.microlift.butter'
 
@@ -51,13 +51,20 @@ def runner_executable(name: str, home: Path, environ: Mapping[str, str]) -> Path
     return None
 
 
+def _prefix(folder: Path, manifest: dict[str, object]) -> Path:
+    """Return the prefix a bottle names, or the one beside its manifest."""
+    named = manifest.get('prefix')
+    return Path(named) if isinstance(named, str) and named else folder / 'prefix'
+
+
 def bottles(home: Path, environ: Mapping[str, str]) -> tuple[ButterBottle, ...]:
-    """Return every bottle, whose prefix is always the folder beside its manifest."""
+    """Return every bottle that runs its programs in a prefix."""
     return tuple(
         ButterBottle(
             name if isinstance(name := manifest.get('name'), str) and name else folder.name,
-            RosemaryPrefix(folder / 'prefix', manifest.get('prefix_home') == 'host'),
+            RosemaryPrefix(_prefix(folder, manifest), manifest.get('prefix_home') == 'host'),
         )
         for folders in _folders(home, environ)
         for folder, manifest in _manifests(folders.data / 'butter/bottles', 'bottle.toml')
+        if manifest.get('unprefixed') is not True
     )

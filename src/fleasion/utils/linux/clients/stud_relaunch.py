@@ -10,7 +10,12 @@ from contextlib import ExitStack
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from fleasion.utils.linux.client_registry import RosemarySession, read_rosemary_session
+from fleasion.utils.linux.client_registry import (
+    RosemarySession,
+    read_rosemary_session,
+    running_rosemary_studios,
+)
+from fleasion.utils.linux.proc_table import parent_pid, proc_entries, process_executable
 from fleasion.utils.logging import log_buffer
 
 from .stud import STUD_APP_ID
@@ -22,14 +27,6 @@ _STUD_NAMES = frozenset({'stud', 'stud-ui'})
 _MAX_ANCESTORS = 8
 
 
-def _parent_pid(proc: Path) -> int | None:
-    try:
-        fields = (proc / 'stat').read_text(encoding='utf-8').rsplit(')', 1)[1].split()
-        return int(fields[1]) if len(fields) > 1 else None
-    except OSError, IndexError, ValueError:
-        return None
-
-
 def stud_launcher_pid(  # ruff: ignore[too-many-return-statements]
     session: RosemarySession, *, proc_root: Path = Path('/proc')
 ) -> int | None:
@@ -39,7 +36,7 @@ def stud_launcher_pid(  # ruff: ignore[too-many-return-statements]
     pid = session.pid
     visited = {pid}
     for _ in range(_MAX_ANCESTORS):
-        parent = _parent_pid(proc_root / str(pid))
+        parent = parent_pid(proc_root / str(pid))
         if parent is None or parent <= 1 or parent in visited:
             return None
         visited.add(parent)
@@ -47,9 +44,8 @@ def stud_launcher_pid(  # ruff: ignore[too-many-return-statements]
         try:
             if proc.stat().st_uid != os.getuid():
                 return None
-            exe = (proc / 'exe').resolve(strict=True)
             command = (proc / 'cmdline').read_bytes().split(b'\0')
-            name = exe.name
+            name = process_executable(proc).name
         except OSError:
             return None
         if name in _STUD_NAMES:
@@ -58,6 +54,25 @@ def stud_launcher_pid(  # ruff: ignore[too-many-return-statements]
             return None
         pid = parent
     return None
+
+
+def _shares_prefix(launcher: int, *, proc_root: Path) -> bool:
+    """Whether Studio may be using the services that Stud's Player runs on.
+
+    Stud runs Studio in the same prefix, from a process of its own. That one
+    opens first, so it counts even before Studio itself is there.
+    """
+    if running_rosemary_studios(proc_root=proc_root):
+        return True
+    for entry in proc_entries(proc_root):
+        if entry.pid == launcher or not entry.owned_by_current_user():
+            continue
+        try:
+            if process_executable(entry.path).name in _STUD_NAMES:
+                return True
+        except OSError:
+            continue
+    return False
 
 
 def stop_stud_session(
@@ -129,7 +144,19 @@ def _stop_verified_stud_session(
                 return False
     if cancel.is_set():
         return False
-    # Stud normally asks Rosemary's process server to stop on session exit
+
+    # Stopping the prefix's services closes every program in it, Studio included
+    if _shares_prefix(parent, proc_root=proc_root):
+        log_buffer.log('Launcher', 'Left the services of Stud running, as Studio may use them')
+        return True
+
+    return _stop_services(session, prefix, launcher_command)
+
+
+def _stop_services(
+    session: RosemarySession, prefix: Path, launcher_command: tuple[str, ...]
+) -> bool:
+    """Ask Rosemary's process server to stop, as Stud normally does when it closes."""
     flatpak_executable = launcher_command[0] if launcher_command else None
     is_flatpak = (
         len(launcher_command) >= 3

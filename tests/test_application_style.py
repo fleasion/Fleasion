@@ -19,14 +19,12 @@ if TYPE_CHECKING:
 
 
 @pytest.fixture
-def app() -> Iterator[QApplication]:
-    existing = QApplication.instance()
-    application = existing if isinstance(existing, QApplication) else QApplication([])
-    original_sheet = application.styleSheet()
+def app(qapp: QApplication) -> Iterator[QApplication]:
+    original_sheet = qapp.styleSheet()
     try:
-        yield application
+        yield qapp
     finally:
-        application.setStyleSheet(original_sheet)
+        qapp.setStyleSheet(original_sheet)
         ThemeManager.apply_appearance('Fusion', 'Dark', 'Ice')
 
 

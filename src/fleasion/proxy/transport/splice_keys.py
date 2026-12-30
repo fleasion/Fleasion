@@ -32,6 +32,7 @@ from fleasion.utils.linux.client_keys import ROSEMARY_CLIENT_KEYS, LinuxClientKe
 from fleasion.utils.linux.yama_ptrace import report_memory_access_denied
 from fleasion.utils.logging import log_buffer
 from fleasion.utils.macos.rosemary import gate as macos_rosemary_gate
+lazy from fleasion.utils.linux import client_registry as linux_clients
 lazy from fleasion.utils.macos.rosemary import memory as macos_rosemary_memory
 
 if TYPE_CHECKING:
@@ -259,18 +260,26 @@ class KeyProvider:
             # is running. The active Fleasion selection owns this proxy.
             key = self.linux_client_key
             if key is not None and (client := _COMMUNITY_CLIENTS.get(key)) is not None:
-                player = find_android_community_process(client)
-                return (
-                    scan_android(
+                found: SecretMap = {}
+                if player := find_android_community_process(client):
+                    found = scan_android(
                         player.pid,
                         client_random=client_randoms,
                         stop=stop,
                         threads=threads,
                         resident_only=resident_only,
                     )
-                    if player
-                    else {}
-                )
+                if key is LinuxClientKey.CORDIAL and (
+                    pid := linux_clients.cordial_macos_player_pid()
+                ):
+                    found |= _scan_rosemary_reporting_denial(
+                        pid,
+                        stop=stop,
+                        client_random=client_randoms,
+                        threads=threads,
+                        resident_only=resident_only,
+                    )
+                return found
             if key is LinuxClientKey.SOBER:
                 pid = find_sober_pid()
                 found = (

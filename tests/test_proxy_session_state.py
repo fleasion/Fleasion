@@ -8,14 +8,14 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 from typing import TYPE_CHECKING, cast
 
-from PySide6.QtWidgets import QApplication
-
-from tests.proxy_fakes import attach_runtime
 from fleasion.gui.proxy_tab import ProxyTrafficTab
 from fleasion.proxy.master import ProxyMaster
 from fleasion.proxy.transport.intercept_scope import InterceptScope
+from tests.proxy_fakes import attach_runtime
 
 if TYPE_CHECKING:
+    from PySide6.QtWidgets import QApplication
+
     from fleasion.proxy.server import FleasionProxy
 
 
@@ -24,18 +24,7 @@ class _Backend:
         self.intercept = InterceptScope()
 
 
-_app: QApplication | None = None
-
-
-def _qapp() -> QApplication:
-    global _app
-    instance = QApplication.instance()
-    _app = cast('QApplication', instance) if instance is not None else QApplication([])
-    return _app
-
-
-def test_dashboard_recreation_reflects_current_backend_intercept_all() -> None:
-    app = _qapp()
+def test_dashboard_recreation_reflects_current_backend_intercept_all(qapp: QApplication) -> None:
     master = ProxyMaster.__new__(ProxyMaster)
     attach_runtime(master)
     setattr(master, '_env_proxy_intercept_all', False)
@@ -55,7 +44,7 @@ def test_dashboard_recreation_reflects_current_backend_intercept_all() -> None:
     finally:
         first.close()
         first.deleteLater()
-        app.processEvents()
+        qapp.processEvents()
 
     # The same app keeps ProxyMaster running while its dashboard is recreated
     second = ProxyTrafficTab(None, proxy_master=master)
@@ -71,7 +60,7 @@ def test_dashboard_recreation_reflects_current_backend_intercept_all() -> None:
     finally:
         second.close()
         second.deleteLater()
-        app.processEvents()
+        qapp.processEvents()
 
     third = ProxyTrafficTab(None, proxy_master=master)
     try:
@@ -80,4 +69,4 @@ def test_dashboard_recreation_reflects_current_backend_intercept_all() -> None:
     finally:
         third.close()
         third.deleteLater()
-        app.processEvents()
+        qapp.processEvents()

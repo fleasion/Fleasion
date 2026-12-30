@@ -21,8 +21,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, cast
 from urllib.parse import urlsplit
 
+from fleasion.utils.cache_deletion import CacheDeletion
 from fleasion.utils.formats.json_types import as_json_object
 from fleasion.utils.logging import log_buffer
+from fleasion.utils.macos.applescript import applescript_string
 from fleasion.utils.paths import (
     APP_CACHE_DIR,
     FFLAG_CATALOG_CACHE_FILENAME,
@@ -31,6 +33,7 @@ from fleasion.utils.paths import (
     USER_HOME,
 )
 
+lazy from .rosemary.diagnostics import redact_launch_links
 lazy from .rosemary.memory import (
     active_session as active_managed_rosemary_session,
     shutdown_active_session as shutdown_managed_rosemary_session,
@@ -1184,20 +1187,25 @@ def wait_for_roblox_exit(timeout: float = 10.0) -> bool:
     return False
 
 
-def _delete_path(path: Path, messages: list[str], label: str) -> None:
+def _delete_path(path: Path, messages: list[str], label: str) -> bool:
+    """Delete a file or folder, and return whether it is gone."""
     if not path.exists():
         messages.append(f'{label} not found')
-        return
+        return True
     try:
         if path.is_dir():
             shutil.rmtree(path)
         else:
             path.unlink()
-        messages.append(f'{label} deleted successfully')
     except PermissionError:
         messages.append(f'Failed to delete {label.lower()}: permission denied')
+        return False
     except OSError as exc:
         messages.append(f'Failed to delete {label.lower()}: {exc}')
+        return False
+
+    messages.append(f'{label} deleted successfully')
+    return True
 
 
 def _delete_app_cache_contents() -> None:
@@ -1211,12 +1219,9 @@ def _delete_app_cache_contents() -> None:
             child.unlink()
 
 
-def delete_cache() -> list[str]:
-    """Delete Roblox cache files and Fleasion's converted-object cache."""
-    messages: list[str] = []
-
+def _close_players_before_cache_clear(messages: list[str]) -> bool:
+    """Close managed and native Players, and return whether the cache is free to delete."""
     # Managed Roblox runs inside Rosemary and won't appear as RobloxPlayer
-    # Clear Cache intentionally terminates both managed and native players
     if (session := active_managed_rosemary_session()) is not None:
         messages.append('Fleasion-managed Roblox is running, terminating...')
         shutdown_managed_rosemary_session(terminate=True)
@@ -1227,43 +1232,60 @@ def delete_cache() -> list[str]:
             messages.extend(
                 ['Fleasion-managed Roblox termination timed out', 'Cache deletion aborted']
             )
-            return messages
+            return False
         messages.append('Fleasion-managed Roblox terminated successfully')
 
     if is_roblox_running():
         messages.append('Roblox is running, terminating...')
         terminate_roblox()
-        if wait_for_roblox_exit():
-            messages.append('Roblox terminated successfully')
-        else:
+        if not wait_for_roblox_exit():
             messages.extend(['Roblox termination timed out', 'Cache deletion aborted'])
-            return messages
+            return False
+        messages.append('Roblox terminated successfully')
+    else:
+        messages.append('Roblox was closed')
+    return True
+
+
+def delete_cache(*, terminate_running: bool = True) -> CacheDeletion:
+    """Delete Roblox and Fleasion caches, optionally refusing to close an open Player."""
+    messages: list[str] = []
+    if terminate_running:
+        if not _close_players_before_cache_clear(messages):
+            return CacheDeletion(messages, complete=False)
+    elif active_managed_rosemary_session() is not None or is_roblox_running():
+        return CacheDeletion(
+            ['Roblox started or is still running; automatic cache deletion skipped'],
+            complete=False,
+        )
     else:
         messages.append('Roblox was closed')
 
-    _delete_path(STORAGE_DB, messages, 'Storage database')
+    complete = _delete_path(STORAGE_DB, messages, 'Storage database')
     for suffix in ('-wal', '-shm'):
         sidecar = Path(str(STORAGE_DB) + suffix)
         if sidecar.exists():
-            _delete_path(sidecar, messages, f'Storage database {suffix}')
+            complete &= _delete_path(sidecar, messages, f'Storage database {suffix}')
 
     if STORAGE_DB_GDK.parent.exists():
-        _delete_path(STORAGE_DB_GDK, messages, 'Storage database (GDK)')
+        complete &= _delete_path(STORAGE_DB_GDK, messages, 'Storage database (GDK)')
 
     storage_folder = STORAGE_DB.parent / 'rbx-storage'
-    _delete_path(storage_folder, messages, 'Storage folder')
+    complete &= _delete_path(storage_folder, messages, 'Storage folder')
 
     if APP_CACHE_DIR.exists():
         try:
             _delete_app_cache_contents()
         except PermissionError:
             messages.append('Failed to delete obj cache: permission denied')
+            complete = False
         except OSError as exc:
             messages.append(f'Failed to delete obj cache: {exc}')
+            complete = False
         else:
             messages.append('Fleasion obj cache deleted successfully')
 
-    return messages
+    return CacheDeletion(messages, complete)
 
 
 def find_appleblox_mod_backup_resource_dirs() -> list[Path]:
@@ -1535,7 +1557,9 @@ def _open_env_proxy_relaunch(
         launch_result = _run_text_command(open_args, timeout=10)
         if launch_result.returncode == 0:
             break
-        launch_error = (launch_result.stderr or launch_result.stdout or '').strip()
+        launch_error = redact_launch_links(
+            (launch_result.stderr or launch_result.stdout or '').strip()
+        )
         if '-600' not in launch_error or attempt == 2:
             log_buffer.log(
                 'Launcher',
@@ -1604,7 +1628,10 @@ def relaunch_roblox_with_proxy_env(
         ):
             success = _open_env_proxy_relaunch(app_path, proxy_url, launch_target, cancel_event)
     except (OSError, subprocess.SubprocessError) as exc:
-        log_buffer.log('Launcher', f'Roblox Env Proxy relaunch failed: {exc}')
+        # A timeout quotes the whole command, launch link included
+        log_buffer.log(
+            'Launcher', f'Roblox Env Proxy relaunch failed: {redact_launch_links(str(exc))}'
+        )
     finally:
         _finish_env_proxy_relaunch(success)
 
@@ -1614,7 +1641,7 @@ def relaunch_roblox_with_proxy_env(
 
 
 def _launch_as_standard_user_impl(target_str: str) -> bool:
-    if target_str.startswith(('roblox:', 'roblox-player:')):
+    if target_str.lower().startswith(('roblox:', 'roblox-player:')):
         _detached_popen(['open', target_str])
         return True
 
@@ -1637,11 +1664,13 @@ def launch_as_standard_user(target: str | Path) -> bool:
     """Launch a Roblox URI, app bundle, or executable without elevation."""
     target_str = str(target)
     # Authenticated Roblox URIs contain short-lived tickets; never log the URI
-    label = 'Roblox URI' if target_str.startswith(('roblox:', 'roblox-player:')) else target_str
+    # Schemes may be written in any case
+    is_launch_link = target_str.lower().startswith(('roblox:', 'roblox-player:'))
+    label = 'Roblox URI' if is_launch_link else target_str
     try:
         launched = _launch_as_standard_user_impl(target_str)
     except (OSError, ValueError) as exc:
-        detail = type(exc).__name__ if label == 'Roblox URI' else str(exc)
+        detail = type(exc).__name__ if is_launch_link else str(exc)
         log_buffer.log('Launch', f'Failed to launch {label}: {detail}')
         return False
     if launched:
@@ -1658,8 +1687,10 @@ def open_folder(path: Path) -> None:
 def show_message_box(title: str, message: str, icon: int = 0x40) -> None:
     """Show a simple macOS alert."""
     del icon
-    script = 'display alert ' + json.dumps(title) + ' message ' + json.dumps(message)
+    script = f'display alert {applescript_string(title)} message {applescript_string(message)}'
     try:
-        _run_binary_command(['osascript', '-e', script], timeout=10)
+        shown = _run_binary_command(['osascript', '-e', script], timeout=10).returncode == 0
     except OSError, subprocess.SubprocessError:
+        shown = False
+    if not shown:
         log_buffer.log('UI', f'{title}: {message}')

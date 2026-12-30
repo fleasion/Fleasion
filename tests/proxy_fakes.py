@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import itertools
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
@@ -11,16 +13,20 @@ from fleasion.config.types import ProxyMode
 from fleasion.proxy.options import RuntimeOptions
 from fleasion.proxy.replacement_index import ReplacementSnapshot
 from fleasion.proxy.runtime.linux_client import LinuxClientSession
+from fleasion.proxy.transport.upstream import UpstreamConnectResult
 from fleasion.utils.linux.client_keys import LinuxClientKey
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import AsyncGenerator, Awaitable, Callable
 
     from fleasion.config.replacements import FilteredReplacements
     from fleasion.config.types import ReplacementMaps
-    from fleasion.proxy.addons.texture_stripper import TextureStripper
+    from fleasion.proxy.addons.texture_stripper import CdnMatch, TextureStripper
     from fleasion.proxy.master import ProxyMaster
+    from fleasion.proxy.server import FleasionProxy
     from fleasion.utils.linux.client_registry import LinuxClientInstallation
+
+    type StreamHandler = Callable[[asyncio.StreamReader, asyncio.StreamWriter], Awaitable[None]]
 
 
 def linux_session(
@@ -41,6 +47,29 @@ def linux_session(
     session.hosts_keylog_active = hosts_keylog_active
     session.native_keylog_armed = native_keylog_armed
     return session
+
+
+class RecordingWriter:
+    """Stands in for the writer to an upstream server, keeping what it is sent."""
+
+    def __init__(self) -> None:
+        self.data = bytearray()
+
+    def write(self, data: bytes) -> None:
+        self.data.extend(data)
+
+    async def drain(self) -> None:
+        pass
+
+    def close(self) -> None:
+        pass
+
+    async def wait_closed(self) -> None:
+        pass
+
+    @staticmethod
+    def is_closing() -> bool:
+        return False
 
 
 class DisabledFeature:
@@ -158,6 +187,11 @@ def use_replacements(stripper: TextureStripper, maps: ReplacementMaps) -> None:
         stripper.replacements = StaticReplacements(maps, current.filtered, current.enabled_configs)
 
 
+def cdn_route(stripper: TextureStripper, host: str, path: str) -> CdnMatch | None:
+    """The route a CDN request gets, rebuilding an expired one as the CDN feature does."""
+    return stripper.check_cdn_request(host, path) or stripper.resolve_expired_route(host, path)
+
+
 class FakeReplacements(ConfigReplacements):
     """A replacement source built from the callables a fake stripper used to hold."""
 
@@ -171,3 +205,62 @@ class FakeReplacements(ConfigReplacements):
         if get_filtered_replacements is not None:
             fake.get_filtered_replacements = get_filtered_replacements
         super().__init__(fake)
+
+
+#
+# Real sessions
+#
+
+
+@asynccontextmanager
+async def loopback_session(
+    proxy: FleasionProxy, host: str, upstream: StreamHandler
+) -> AsyncGenerator[tuple[asyncio.StreamReader, asyncio.StreamWriter]]:
+    """The client's end of a real session, in which ``upstream`` answers as Roblox.
+
+    The proxy is stopped afterwards.
+    """
+
+    async def serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        up_reader, up_writer = await asyncio.open_connection('127.0.0.1', upstream_port)
+        try:
+            await proxy.serve_decrypted_http_session(
+                reader, writer, host, UpstreamConnectResult(up_reader, up_writer, 'test', 'local')
+            )
+        finally:
+            up_writer.close()
+            writer.close()
+
+    upstream_server = await asyncio.start_server(upstream, '127.0.0.1', 0)
+    upstream_port = upstream_server.sockets[0].getsockname()[1]
+    async with upstream_server, await asyncio.start_server(serve, '127.0.0.1', 0) as server:
+        reader, writer = await asyncio.open_connection(*server.sockets[0].getsockname()[:2])
+        try:
+            yield reader, writer
+        finally:
+            writer.close()
+            await proxy.stop()
+
+            # The servers wait for connections a failed test left open
+            server.close_clients()
+            upstream_server.close_clients()
+
+
+async def loopback_exchange(
+    proxy: FleasionProxy, host: str, request: bytes, response: bytes
+) -> bytes:
+    """Send a request through a real session that Roblox answers with these bytes.
+
+    The request has to ask for the connection to be closed. The proxy is
+    stopped afterwards.
+    """
+
+    async def upstream(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        await reader.readuntil(b'\r\n\r\n')
+        writer.write(response)
+        await writer.drain()
+        writer.close()
+
+    async with loopback_session(proxy, host, upstream) as (reader, writer):
+        writer.write(request)
+        return await asyncio.wait_for(reader.read(), timeout=5)

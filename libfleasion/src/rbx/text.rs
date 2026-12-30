@@ -46,9 +46,8 @@ impl Variant {
     pub fn to_text(&self) -> String {
         match self {
             Self::String(text) => text.clone(),
-            Self::BinaryString(bytes) | Self::SharedString(bytes) | Self::Bytecode(bytes) => {
-                bytes_text(bytes)
-            }
+            Self::BinaryString(bytes) | Self::Bytecode(bytes) => bytes_text(bytes),
+            Self::SharedString(bytes) => bytes_text(bytes),
             Self::Bool(value) => value.to_string(),
             Self::Int32(value) => value.to_string(),
             Self::Int64(value) => value.to_string(),
@@ -110,10 +109,10 @@ impl Variant {
     ///
     /// The text is read as [`Variant::to_text`] writes it, and leniently:
     ///
-    /// - Numbers are found anywhere in it, in order, and the ones it lacks
-    ///   count as zero. Whole numbers are rounded and kept in their format's
-    ///   range, and integers may also be written in hexadecimal, octal or
-    ///   binary.
+    /// - Numbers are found anywhere in it, in order, `inf` and `nan`
+    ///   included, and the ones it lacks count as zero. Whole numbers are
+    ///   rounded and kept in their format's range, and integers may also be
+    ///   written in hexadecimal, octal or binary.
     /// - Faces and Axes are their names, or their bits as one number.
     /// - A Bool is true for `1`, `true`, `yes` or `on`, in any case.
     /// - A Ref, OptionalCFrame or Content is empty for `none`, `null`, `-1`
@@ -130,7 +129,7 @@ impl Variant {
         match self {
             Self::String(_) => Self::String(text.to_owned()),
             Self::BinaryString(_) => Self::BinaryString(text.as_bytes().to_vec()),
-            Self::SharedString(_) => Self::SharedString(text.as_bytes().to_vec()),
+            Self::SharedString(_) => Self::SharedString(text.as_bytes().into()),
             Self::Bytecode(_) => Self::Bytecode(text.as_bytes().to_vec()),
             Self::Bool(_) => Self::Bool(TRUE_WORDS.contains(&text.trim().to_lowercase().as_str())),
             Self::Int32(_) => Self::Int32(clamped(integer(text))),
@@ -250,9 +249,8 @@ impl Variant {
             return self.clone();
         }
         let bytes = match self {
-            Self::BinaryString(bytes) | Self::SharedString(bytes) | Self::Bytecode(bytes) => {
-                Some(bytes)
-            }
+            Self::BinaryString(bytes) | Self::Bytecode(bytes) => Some(bytes.as_slice()),
+            Self::SharedString(bytes) => Some(&**bytes),
             _ => None,
         };
         match (format, bytes) {
@@ -260,12 +258,10 @@ impl Variant {
                 Self::String(String::from_utf8_lossy(bytes).into_owned())
             }
             (Format::BinaryString | Format::SharedString | Format::Bytecode, _) => {
-                let bytes = bytes
-                    .cloned()
-                    .unwrap_or_else(|| self.to_text().into_bytes());
+                let bytes = bytes.map_or_else(|| self.to_text().into_bytes(), <[u8]>::to_vec);
                 match format {
                     Format::BinaryString => Self::BinaryString(bytes),
-                    Format::SharedString => Self::SharedString(bytes),
+                    Format::SharedString => Self::SharedString(bytes.into()),
                     _ => Self::Bytecode(bytes),
                 }
             }
@@ -396,7 +392,7 @@ fn content_text(content: &Content) -> String {
 
 // Reading numbers
 
-/// Every number in some text, in order, such as `-1.5`, `.5` or `2e3`
+/// Every number in some text, in order, such as `-1.5`, `.5`, `2e3` or `inf`
 fn found(text: &str) -> Vec<f64> {
     let bytes = text.as_bytes();
     let mut numbers = Vec::new();
@@ -436,7 +432,7 @@ fn number_at(bytes: &[u8], start: usize) -> Option<(f64, usize)> {
         }
     }
     if end == index {
-        return None;
+        return number_word_at(bytes, start);
     }
 
     // An exponent counts only with digits after it
@@ -452,6 +448,30 @@ fn number_at(bytes: &[u8], start: usize) -> Option<(f64, usize)> {
     }
     let text = std::str::from_utf8(&bytes[start..end]).ok()?;
     return text.parse().ok().map(|value| (value, end));
+}
+
+/// The infinity or NaN written as a word at an index, and where it ends. It
+/// must be the whole word, so that `info` holds no number
+fn number_word_at(bytes: &[u8], start: usize) -> Option<(f64, usize)> {
+    let signed = matches!(bytes.get(start), Some(b'-' | b'+'));
+    let word_start = start + usize::from(signed);
+    let in_word = |byte: &u8| byte.is_ascii_alphanumeric() || *byte == b'_' || !byte.is_ascii();
+    if start > 0 && in_word(&bytes[start - 1]) {
+        return None;
+    }
+
+    let length = bytes[word_start..]
+        .iter()
+        .take_while(|byte| in_word(byte))
+        .count();
+    let end = word_start + length;
+    let value = match bytes[word_start..end].to_ascii_lowercase().as_slice() {
+        b"inf" | b"infinity" => f64::INFINITY,
+        b"nan" => f64::NAN,
+        _ => return None,
+    };
+    let is_negative = signed && bytes[start] == b'-';
+    return Some((if is_negative { -value } else { value }, end));
 }
 
 /// The first `N` numbers in some text, with zeros for the missing ones

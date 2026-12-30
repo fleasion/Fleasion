@@ -65,7 +65,13 @@ def test_utils_exports_preserve_pre_cleanup_order() -> None:
 
 
 def test_internal_slots_preserve_pre_cleanup_order() -> None:
-    assert PendingIntercept.__slots__ == ('action', 'data', 'entry_id', 'event', 'stage')
+    assert PendingIntercept.__slots__ == (
+        '_decision',
+        'data',
+        'entry_id',
+        'preview',
+        'stage',
+    )
 
 
 def test_start_update_check_preserves_varargs_wrapper_contract(

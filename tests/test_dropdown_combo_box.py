@@ -2,27 +2,16 @@ import os
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
-from typing import cast
-
+import pytest
 from PySide6.QtCore import QPoint, QRect
 from PySide6.QtGui import QImage, QPainter, QPalette
 from PySide6.QtWidgets import QApplication, QStyle, QStyleFactory, QStyleOptionComboBox
 
-from fleasion.widgets.no_wheel import DropdownComboBox
 from fleasion.gui.theme import ThemeManager
-
-_app: QApplication | None = None
-
-
-def _qapp() -> QApplication:
-    global _app
-    app = QApplication.instance()
-    _app = cast('QApplication', app) if app is not None else QApplication([])
-    return _app
+from fleasion.widgets.no_wheel import DropdownComboBox
 
 
 def _render_combo(palette: QPalette, *, enabled: bool) -> tuple[DropdownComboBox, QImage, QRect]:
-    app = _qapp()
     combo = DropdownComboBox()
     combo.setStyle(QStyleFactory.create('Fusion'))
     combo.setPalette(palette)
@@ -30,7 +19,7 @@ def _render_combo(palette: QPalette, *, enabled: bool) -> tuple[DropdownComboBox
     combo.resize(180, 28)
     combo.setEnabled(enabled)
     combo.show()
-    app.processEvents()
+    QApplication.processEvents()
 
     image = QImage(combo.size(), QImage.Format.Format_ARGB32)
     image.fill(0)
@@ -49,6 +38,7 @@ def _render_combo(palette: QPalette, *, enabled: bool) -> tuple[DropdownComboBox
     return combo, image, arrow_rect
 
 
+@pytest.mark.usefixtures('qapp')
 def test_dropdown_arrow_background_matches_combo_surface() -> None:
     for palette in (ThemeManager.theme_palette('Light'), ThemeManager.theme_palette('Dark')):
         for enabled in (True, False):
@@ -61,4 +51,4 @@ def test_dropdown_arrow_background_matches_combo_surface() -> None:
 
             combo.close()
             combo.deleteLater()
-            _qapp().processEvents()
+            QApplication.processEvents()

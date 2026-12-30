@@ -21,8 +21,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from fleasion.cache import cache_manager as cache_module
 from fleasion.appearance import ACCENTS
+from fleasion.cache import cache_manager as cache_module
 from fleasion.gui.cache_viewer.tab import CacheViewerTab
 from fleasion.gui.theme import ThemeManager
 
@@ -31,20 +31,18 @@ if TYPE_CHECKING:
 
 
 @pytest.fixture
-def app() -> Iterator[QApplication]:
-    instance = QApplication.instance()
-    application = instance if isinstance(instance, QApplication) else QApplication([])
+def app(qapp: QApplication) -> Iterator[QApplication]:
     old_theme = ThemeManager._current_theme  # pyright: ignore[reportPrivateUsage]
     old_effective = ThemeManager._effective_theme  # pyright: ignore[reportPrivateUsage]
-    old_sheet = application.styleSheet()
+    old_sheet = qapp.styleSheet()
     try:
-        yield application
+        yield qapp
     finally:
         ThemeManager.apply_theme('Light')
         ThemeManager.apply_theme(old_theme)
         ThemeManager._effective_theme = old_effective  # pyright: ignore[reportPrivateUsage]
-        application.setStyleSheet(old_sheet)
-        application.processEvents()
+        qapp.setStyleSheet(old_sheet)
+        qapp.processEvents()
 
 
 def _row_colors(table: QTableWidget) -> list[QColor]:

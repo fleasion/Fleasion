@@ -8,6 +8,7 @@ import struct
 from pathlib import Path
 
 import pytest
+from PySide6.QtWidgets import QApplication
 
 from fleasion.modifications.fflag_windows_catalog import (
     WindowsStaticFlagCatalog,
@@ -190,15 +191,11 @@ def test_historical_current_windows_table_matches_real_binary(version: str) -> N
 
 
 def test_gui_local_scan_separates_unknowns_from_actionable_hints(
+    qapp: QApplication,
     fake_exe: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
-    from PySide6.QtWidgets import QApplication
-
     from fleasion.gui.modifications_tab import FFlagBrowserDialog
-
-    app = QApplication.instance() or QApplication([])
 
     def no_refresh(self: FFlagBrowserDialog, force: bool = False) -> None:
         del self, force
@@ -225,13 +222,13 @@ def test_gui_local_scan_separates_unknowns_from_actionable_hints(
             i for i, label in enumerate(labels) if label.startswith('[type unknown]')
         )
         browser._table.selectRow(untyped)  # pyright: ignore[reportPrivateUsage]
-        app.processEvents()
+        qapp.processEvents()
         assert not browser._add_button.isEnabled()  # pyright: ignore[reportPrivateUsage]
         browser._add_selected()  # pyright: ignore[reportPrivateUsage]
         assert browser.selected_flags == {}
         typed = labels.index('DFIntStaticExample00')
         browser._table.selectRow(typed)  # pyright: ignore[reportPrivateUsage]
-        app.processEvents()
+        qapp.processEvents()
         assert browser._add_button.isEnabled()  # pyright: ignore[reportPrivateUsage]
         browser._add_selected()  # pyright: ignore[reportPrivateUsage]
         assert browser.selected_flags == {'DFIntStaticExample00': '0'}
@@ -240,16 +237,12 @@ def test_gui_local_scan_separates_unknowns_from_actionable_hints(
 
 
 def test_gui_optional_inventory_request_failure_leaves_raw_slots(
+    qapp: QApplication,
     fake_exe: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
-    from PySide6.QtWidgets import QApplication
-
     from fleasion.gui import modifications_tab
     from fleasion.gui.modifications_tab import FFlagBrowserDialog
-
-    app = QApplication.instance() or QApplication([])
 
     def no_refresh(self: FFlagBrowserDialog, force: bool = False) -> None:
         del self, force
@@ -268,7 +261,7 @@ def test_gui_optional_inventory_request_failure_leaves_raw_slots(
 
         monkeypatch.setattr(modifications_tab, 'http_get', no_network)
         browser._fetch_local_scan(browser._local_generation, fake_exe)  # pyright: ignore[reportPrivateUsage]
-        app.processEvents()
+        qapp.processEvents()
         assert browser._local_catalog is not None  # pyright: ignore[reportPrivateUsage]
         assert browser._local_catalog.hinted == 0  # pyright: ignore[reportPrivateUsage]
         assert len(browser._flags) == 36  # pyright: ignore[reportPrivateUsage]
@@ -344,16 +337,15 @@ def test_export_cannot_overwrite_an_input_file(fake_exe: Path, tmp_path: Path) -
 
 
 def test_browser_ignores_stale_scans_and_invalidates_earlier_file_selection(
+    qapp: QApplication,
     fake_exe: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
-    from PySide6.QtWidgets import QApplication, QFileDialog
+    from PySide6.QtWidgets import QFileDialog
 
     from fleasion.gui.modifications_tab import FFlagBrowserDialog
 
-    app = QApplication.instance() or QApplication([])
     refresh_calls: list[bool] = []
 
     def record_refresh(_self: FFlagBrowserDialog, force: bool = False) -> None:
@@ -386,6 +378,6 @@ def test_browser_ignores_stale_scans_and_invalidates_earlier_file_selection(
         assert refresh_calls[-1] is True
         browser._apply_local_scan((current_generation, catalog))  # pyright: ignore[reportPrivateUsage]
         assert browser._local_catalog is None  # pyright: ignore[reportPrivateUsage]
-        app.processEvents()
+        qapp.processEvents()
     finally:
         browser.close()

@@ -5,7 +5,7 @@ use std::fmt::Write;
 
 use glam::{DVec2, DVec3};
 
-use super::{CsgMesh, CsgVertex, DEFAULT_NAME, Invalid, Mesh, Result, validate};
+use super::{CsgMesh, CsgVertex, DEFAULT_NAME, Invalid, Mesh, Result, faced_side, validate};
 use crate::mesh::{MeshVertex, TriangleMesh};
 use crate::source::TextSource;
 use crate::transform::Transform;
@@ -111,7 +111,7 @@ impl CsgMesh {
                 position: vertex.position,
                 normal: vertex.normal,
                 color: vertex.color,
-                extra: [1, 0, 0, 0],
+                extra: [faced_side(vertex.normal), 0, 0, 0],
                 uv: [vertex.uv[0], 1. - vertex.uv[1]],
                 ..Default::default()
             })

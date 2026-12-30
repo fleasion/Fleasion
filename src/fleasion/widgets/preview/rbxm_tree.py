@@ -723,7 +723,9 @@ class RbxmPreviewWidget(QWidget):
 
     def _choose_class_name(self, current: str = 'Folder') -> str | None:
         dialog = ClassNameDialog(current=current, parent=self)
-        if dialog.exec() != QDialog.DialogCode.Accepted:
+        accepted = dialog.exec() == QDialog.DialogCode.Accepted
+        dialog.deleteLater()
+        if not accepted:
             return None
         return dialog.selected_class_name()
 

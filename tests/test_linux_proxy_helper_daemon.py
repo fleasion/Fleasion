@@ -1,6 +1,8 @@
 import asyncio
 import errno
+import hashlib
 import json
+import os
 import subprocess
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
@@ -56,11 +58,6 @@ def _install_privileged_helper(
 ) -> JsonObject:
     callback = cast('Callable[..., JsonObject]', daemon.__dict__['_install_privileged_helper'])
     return callback(source_helper, ca_cert=ca_cert)
-
-
-def _file_sha256(path: Path) -> str:
-    callback = cast('Callable[[Path], str]', daemon.__dict__['_file_sha256'])
-    return callback(path)
 
 
 def _validate_fleasion_ca_certificate(path: Path) -> None:
@@ -221,6 +218,31 @@ def test_boot_guard_command_removes_only_fleasion_hosts_lines(
     assert not unit.exists()
 
 
+@pytest.mark.parametrize('broken_command', ['mktemp', 'sed', 'grep'])
+def test_boot_guard_command_never_empties_the_hosts_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, broken_command: str
+) -> None:
+    hosts = tmp_path / 'hosts'
+    unit = tmp_path / 'fleasion-hosts-restore.service'
+    unit.touch()
+    fake_bin = tmp_path / 'bin'
+    fake_bin.mkdir()
+    for name, status in (('systemctl', 0), (broken_command, 2)):
+        command = fake_bin / name
+        command.write_text(f'#!/bin/sh\nexit {status}\n', encoding='utf-8')
+        command.chmod(0o755)
+    hosts.write_text('127.0.0.1 localhost\n', encoding='utf-8')
+    monkeypatch.setattr(daemon, 'HOSTS_FILE', hosts)
+    monkeypatch.setattr(daemon, 'BOOT_GUARD_PATH', unit)
+    monkeypatch.setenv('PATH', f'{fake_bin}:{daemon.os.environ.get("PATH", "")}')
+
+    cleaned = subprocess.run(['/bin/sh', '-c', _boot_guard_command()], check=False, timeout=10)
+
+    assert hosts.read_text(encoding='utf-8') == '127.0.0.1 localhost\n'
+    # A cleanup that failed is tried again on the next boot
+    assert unit.exists() == (cleaned.returncode != 0)
+
+
 def test_clean_hosts_content_removes_fleasion_marker_and_target_loopbacks() -> None:
     content = (
         '127.0.0.1 localhost\n'
@@ -328,7 +350,7 @@ def test_install_privileged_helper_writes_current_metadata(
     assert details['helper_metadata'] == metadata
     assert metadata == {
         'metadata_version': daemon.HELPER_METADATA_VERSION,
-        'source_sha256': _file_sha256(source),
+        'source_sha256': hashlib.sha256(source.read_bytes()).hexdigest(),
         'source_helper_needs_dispatch_flag': False,
     }
 
@@ -450,6 +472,21 @@ def test_validate_fleasion_ca_certificate_rejects_non_ca(tmp_path: Path) -> None
     else:
         msg = 'expected non-CA rejection'
         raise AssertionError(msg)
+
+
+def test_only_a_fleasion_ca_is_copied_into_the_trust_store(tmp_path: Path) -> None:
+    ca = tmp_path / 'ca.crt'
+    target = tmp_path / 'store' / 'fleasion.crt'
+    copy_ca = cast('Callable[[Path, Path], None]', vars(daemon)['_copy_ca'])
+
+    ca.write_bytes(_make_ca_pem(common_name='Other CA', organization='Other'))
+    with pytest.raises(RuntimeError, match='not Fleasion Proxy CA'):
+        copy_ca(ca, target)
+    assert not target.exists()
+
+    ca.write_bytes(_make_ca_pem())
+    copy_ca(ca, target)
+    assert target.read_bytes() == ca.read_bytes()
 
 
 def test_install_system_ca_refreshes_trust_when_target_is_current(
@@ -697,41 +734,53 @@ def test_repair_sober_cert_ownership_repairs_only_user_home_paths(
     )
     cert.parent.mkdir(parents=True)
     cert.write_text('cert', encoding='utf-8')
-    chowned: list[tuple[Path, int, int, bool]] = []
+    chowned: list[tuple[Path, int, int]] = []
+    real_stat = daemon.os.stat
+    real_fstat = daemon.os.fstat
 
     class Pw:
         pw_dir = str(home)
         pw_gid = 1000
 
-    def fake_lstat(self: Path) -> object:
-        class Stat:
-            st_uid = 0
-            st_gid = 0
+    def as_root_owned(info: os.stat_result) -> os.stat_result:
+        fields = list(info)
+        fields[4] = fields[5] = 0
+        return os.stat_result(fields)
 
-        return Stat()
+    def fake_stat(path: str, *, dir_fd: int, follow_symlinks: bool) -> os.stat_result:
+        return as_root_owned(real_stat(path, dir_fd=dir_fd, follow_symlinks=follow_symlinks))
+
+    def fake_fstat(fd: int) -> os.stat_result:
+        return as_root_owned(real_fstat(fd))
 
     def getpwuid(_uid: int) -> Pw:
         return Pw()
 
-    def chown(path: Path, uid: int, gid: int, *, follow_symlinks: bool = False) -> None:
-        chowned.append((path, uid, gid, follow_symlinks))
+    def fchown(fd: int, uid: int, gid: int) -> None:
+        chowned.append((Path(f'/dev/fd/{fd}').resolve(), uid, gid))
 
     monkeypatch.setattr(daemon.pwd, 'getpwuid', getpwuid)
-    monkeypatch.setattr(daemon.os, 'chown', chown)
-    monkeypatch.setattr(daemon.Path, 'lstat', fake_lstat)
+    monkeypatch.setattr(daemon.os, 'fchown', fchown)
+    with monkeypatch.context() as patched:
+        # Path.resolve() relies on the real calls, so patch them only in the helper
+        patched.setattr(
+            daemon,
+            'os',
+            SimpleNamespace(**{**vars(os), 'stat': fake_stat, 'fstat': fake_fstat}),
+        )
+        _repair_sober_cert_ownership(1000, 1000)
 
-    _repair_sober_cert_ownership(1000, 1000)
-
-    assert (cert.parent.parent, 1000, 1000, False) in chowned
-    assert (cert.parent, 1000, 1000, False) in chowned
-    assert (cert, 1000, 1000, False) in chowned
+    assert chowned == [
+        (cert.parent.parent, 1000, 1000),
+        (cert.parent, 1000, 1000),
+        (cert, 1000, 1000),
+    ]
 
 
 def test_privileged_relay_shutdown_closes_persistent_client_without_timeout(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A live keep-alive connection must not pin helper teardown for eight seconds."""
-    import os
 
     # No root privileges or actual /etc/hosts edits in this test.
     def fake_validate(_args: object) -> tuple[int, int]:
@@ -840,3 +889,20 @@ def test_privileged_relay_shutdown_closes_persistent_client_without_timeout(
             await backend_server.wait_closed()
 
     asyncio.run(run())
+
+
+def test_live_delta_keeps_alias_on_same_managed_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / 'hosts'
+    monkeypatch.setattr(daemon, 'HOSTS_FILE', path)
+    path.write_text(
+        '127.0.0.1 gamejoin.roblox.com clientsettings.roblox.com # Fleasion proxy entry\n',
+        encoding='utf-8',
+    )
+    _apply_hosts_delta(
+        {'gamejoin.roblox.com', 'clientsettings.roblox.com'}, {'gamejoin.roblox.com'}
+    )
+    assert path.read_text(encoding='utf-8') == (
+        '127.0.0.1 gamejoin.roblox.com # Fleasion proxy entry\n'
+    )

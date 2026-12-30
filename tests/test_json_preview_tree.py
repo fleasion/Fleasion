@@ -10,7 +10,7 @@ pytest.importorskip('PySide6')
 
 from PySide6.QtCore import QCoreApplication, QModelIndex, QPoint, Qt
 from PySide6.QtTest import QAbstractItemModelTester, QTest
-from PySide6.QtWidgets import QApplication, QPushButton
+from PySide6.QtWidgets import QPushButton
 
 from fleasion.widgets.preview.json_tree import JsonTreeWidget
 
@@ -18,6 +18,8 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
 
     from fleasion.utils.formats.json_types import JsonValue
+
+pytestmark = pytest.mark.usefixtures('qapp')
 
 
 class _Preview(JsonTreeWidget):
@@ -40,7 +42,6 @@ class _Preview(JsonTreeWidget):
 
 @pytest.fixture
 def preview() -> Iterator[_Preview]:
-    _application = QApplication.instance() or QApplication([])
     widget = _Preview()
     QAbstractItemModelTester(
         widget.model, QAbstractItemModelTester.FailureReportingMode.Fatal, widget

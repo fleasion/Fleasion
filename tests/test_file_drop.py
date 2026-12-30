@@ -34,10 +34,7 @@ def test_local_file_path_from_mime_data_ignores_non_local_urls() -> None:
     assert local_file_path_from_mime_data(mime_data) is None
 
 
-def test_file_drop_line_edit_keeps_cooperative_mro_initialization() -> None:
-    app = QApplication.instance()
-    qapp = cast('QApplication', app) if app is not None else QApplication([])
-
+def test_file_drop_line_edit_keeps_cooperative_mro_initialization(qapp: QApplication) -> None:
     class TrackedLineEdit(QLineEdit):
         tracked_init: bool
 
@@ -69,10 +66,7 @@ def test_relative_target_path_for_resource_file_requires_known_roblox_root(tmp_p
     assert _relative_target_path_for_resource_file(outside, [resources]) is None
 
 
-def test_file_drop_line_edit_accepts_text_and_parent_constructor_forms() -> None:
-    app = QApplication.instance()
-    if app is None:
-        app = QApplication([])
+def test_file_drop_line_edit_accepts_text_and_parent_constructor_forms(qapp: QApplication) -> None:
     parent = QLineEdit()
     child = FileDropLineEdit(parent)
     populated = FileDropLineEdit('/tmp/asset.png', parent)
@@ -84,4 +78,4 @@ def test_file_drop_line_edit_accepts_text_and_parent_constructor_forms() -> None
         assert child.acceptDrops() and populated.acceptDrops()
     finally:
         parent.deleteLater()
-        app.processEvents()
+        qapp.processEvents()

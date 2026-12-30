@@ -170,6 +170,29 @@ def test_launch_guard_reapplies_changed_managed_resource(
     bridge.stop()
 
 
+def test_files_changed_by_a_running_reapply_do_not_ask_for_another(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    managed_file = tmp_path / 'cursor.png'
+    managed_file.write_bytes(b'fleasion')
+    bridge = _make_bridge(_ManagerStub(tmp_path, managed_file), _qapp())
+    _timer(bridge, '_settings_timer').stop()
+    _timer(bridge, '_topology_timer').stop()
+    bridge.__dict__['_launch_guard_deadline'] = float('inf')
+    bridge.__dict__['_managed_signatures'] = _path_signatures(bridge, [managed_file])
+    bridge.__dict__['_managed_reapply_passes'] = 0
+    monkeypatch.setattr(
+        'fleasion.modifications.macos_bootstrapper_bridge.is_roblox_running', _not_running
+    )
+
+    managed_file.write_bytes(b'being written')
+    with cast('threading.Lock', bridge.__dict__['_managed_reapply_lock']):
+        _reconcile_managed_files(bridge)
+
+    assert cast('int', bridge.__dict__['_managed_reapply_passes']) == 0
+    bridge.stop()
+
+
 def test_resource_guard_reseeds_custom_flags_after_reapply(tmp_path: Path) -> None:
     app = _qapp()
     resources = tmp_path / 'Roblox.app' / 'Contents' / 'Resources'
@@ -221,4 +244,68 @@ def test_watches_appleblox_override_data_dir(
     assert str(appleblox_root) in watched
     assert str(appleblox_root / 'cache') in watched
     assert str(appleblox_root / 'cache' / 'mods') in watched
+    bridge.stop()
+
+
+def test_internal_reapply_updates_settings_signatures_without_looping(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = _qapp()
+    resources = tmp_path / 'Roblox.app' / 'Contents' / 'Resources'
+    macos = resources.parent / 'MacOS'
+    managed_file = resources / 'content' / 'textures' / 'cursor.png'
+    managed_file.parent.mkdir(parents=True)
+    managed_file.write_bytes(b'fleasion')
+    settings = macos / 'ClientSettings' / 'ClientAppSettings.json'
+    settings.parent.mkdir(parents=True)
+    settings.write_text('{"DFFlagDisableDPIScale": true}', encoding='utf-8')
+    manager = _ManagerStub(resources, managed_file)
+
+    def rewrite_settings() -> None:
+        # Simulate atomic replacement changing both size and mtime
+        tmp = settings.with_name('.ClientAppSettings.json.tmp')
+        tmp.write_text('{"DFFlagDisableDPIScale": true, "Seeded": "True"}', encoding='utf-8')
+        tmp.replace(settings)
+
+    bridge = _make_bridge(manager, app, custom_fflag_seed=rewrite_settings)
+    _timer(bridge, '_settings_timer').stop()
+    _timer(bridge, '_topology_timer').stop()
+    monkeypatch.setattr(
+        'fleasion.modifications.macos_bootstrapper_bridge.is_roblox_running',
+        _not_running,
+    )
+
+    thread = _trigger_reapply(bridge)
+    thread.join(timeout=2)
+
+    _reconcile_launch_settings(bridge)
+
+    assert manager.reassert_calls == 0
+    assert not _timer(bridge, '_launch_guard_timer').isActive()
+    bridge.stop()
+
+
+def test_reconcile_launch_settings_skips_while_internal_reapply_is_active(
+    tmp_path: Path,
+) -> None:
+    app = _qapp()
+    resources = tmp_path / 'Roblox.app' / 'Contents' / 'Resources'
+    macos = resources.parent / 'MacOS'
+    managed_file = resources / 'content' / 'textures' / 'cursor.png'
+    managed_file.parent.mkdir(parents=True)
+    managed_file.write_bytes(b'fleasion')
+    settings = macos / 'ClientSettings' / 'ClientAppSettings.json'
+    settings.parent.mkdir(parents=True)
+    settings.write_text('{"DFFlagDisableDPIScale": true}', encoding='utf-8')
+    manager = _ManagerStub(resources, managed_file)
+    bridge = _make_bridge(manager, app)
+    _timer(bridge, '_settings_timer').stop()
+    _timer(bridge, '_topology_timer').stop()
+    bridge.__dict__['_internal_reapply_active'] = True
+
+    settings.write_text('{"DFFlagDisableDPIScale": true, "Extra": "True"}', encoding='utf-8')
+    _reconcile_launch_settings(bridge)
+
+    assert manager.reassert_calls == 0
+    assert not _timer(bridge, '_launch_guard_timer').isActive()
     bridge.stop()

@@ -19,12 +19,10 @@ from libfleasion.tls import TrafficKeys
 
 from fleasion.proxy.addons.cache_scraper import CacheScraper
 from fleasion.proxy.addons.texture_stripper import TextureStripper
-from fleasion.proxy.server import (
-    _FlowResponse,  # pyright: ignore[reportPrivateUsage]
-    _read_headers_raw,  # pyright: ignore[reportPrivateUsage]
-    _read_http_body_bytes,  # pyright: ignore[reportPrivateUsage]
-    _serve_local_file,  # pyright: ignore[reportPrivateUsage]
-)
+from fleasion.proxy.flow import FlowResponse
+from fleasion.proxy.http.local_file import serve_local_file
+from fleasion.proxy.http.reader import read_body_bytes, read_head
+from fleasion.proxy.replacement_index import ReplacementSnapshot
 from fleasion.proxy.session.h2_bridge import (
     _valid_h2_request_target,  # pyright: ignore[reportPrivateUsage]
 )
@@ -33,18 +31,21 @@ from fleasion.utils import log_buffer
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from fleasion.config.manager import ConfigManager
-
     from fleasion.cache.cache_manager import CacheManager
-    from fleasion.config.types import ReplacementMaps
 
 log = logging.getLogger(__name__)
 
 
-class _BatchConfig:
-    @staticmethod
-    def get_all_replacements() -> ReplacementMaps:
-        return {99999: 88888}, set(), {}, {}
+class _Replacements:
+    """One rule, for an asset that the benchmark batch doesn't contain."""
+
+    generation = 0
+
+    def __init__(self) -> None:
+        self._snapshot = ReplacementSnapshot(({99999: 88888}, set(), {}, {}), {})
+
+    def current(self) -> ReplacementSnapshot:
+        return self._snapshot
 
 
 def _measure(label: str, operation: Callable[[], object], iterations: int) -> None:
@@ -74,8 +75,8 @@ async def _measure_http(iterations: int) -> None:
             reader = asyncio.StreamReader()
             reader.feed_data(headers + payload)
             reader.feed_eof()
-            parsed = await _read_headers_raw(reader)
-            body = await _read_http_body_bytes(reader, len(payload), context='benchmark')
+            parsed = await read_head(reader)
+            body = await read_body_bytes(reader, len(payload), context='benchmark')
             if parsed is None or body != payload:
                 msg = 'HTTP parsing changed the benchmark message'
                 raise RuntimeError(msg)
@@ -110,7 +111,7 @@ def main() -> None:
                 {'id': index, 'values': [True, None, {'name': 'asset'}]} for index in range(2000)
             ]
         }
-        json_response = _FlowResponse(b'HTTP/1.1 200 OK', json.dumps(expected_json).encode())
+        json_response = FlowResponse(b'HTTP/1.1 200 OK', json.dumps(expected_json).encode())
 
         def parse_json() -> None:
             if json_response.json() != expected_json:
@@ -119,9 +120,7 @@ def main() -> None:
 
         _measure('Parse 2,000-item proxy JSON', parse_json, min(args.iterations, 100))
     if args.include_batch:
-        config = _BatchConfig()
-        stripper = TextureStripper(cast('ConfigManager', config))
-        replacements = config.get_all_replacements()
+        stripper = TextureStripper(_Replacements())
         body = json.dumps(
             [
                 {'assetId': index, 'assetType': 'MeshPart', 'requestId': str(index)}
@@ -131,7 +130,7 @@ def main() -> None:
         ).encode('utf-8')
 
         def process_batch() -> None:
-            result = stripper.process_batch_request(body, {}, replacements, 'benchmark')
+            result = stripper.process_batch_request(body, {}, 'benchmark')
             if result != (body, body):
                 msg = 'Unmodified batch did not retain its original bytes'
                 raise ValueError(msg)
@@ -177,7 +176,7 @@ def main() -> None:
                 output.truncate(16 * 1024 * 1024)
             _measure(
                 '128-byte range of 16 MiB local asset',
-                lambda: _serve_local_file(str(local_path), b'bytes=0-127'),
+                lambda: serve_local_file(str(local_path), b'bytes=0-127'),
                 min(args.iterations, 100),
             )
 

@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Final
 lazy from libfleasion.asset import AssetKind, classify
 
 from fleasion.utils import APP_CACHE_DIR, log_buffer
+from fleasion.utils.atomic_files import replacing
 from fleasion.utils.derived import derived_path
 from fleasion.utils.paths import CONVERTED_MESHES_DIR
 lazy from libfleasion import csg, mesh, rbx, texture
@@ -28,6 +29,12 @@ if TYPE_CHECKING:
 
 ORM_COMPOSITES_DIR: Final = APP_CACHE_DIR / 'orm_composites'
 """Where composited ORM textures are kept."""
+
+_FILE_MESH_VERSION: Final = 'mesh-v2-rounded-colors'
+"""Names what libfleasion makes of an OBJ file. Changing it converts every OBJ again."""
+
+_ORM_BASELINE_VERSION: Final = 'baseline-v2-full-size-level'
+"""Names how libfleasion decodes a captured ORM slot. Changing it composites every texture again."""
 
 
 #
@@ -67,17 +74,18 @@ def obj_intermediary(source: Path) -> Path:
     # The cache entry is only written once a conversion succeeds
     kind = classify(source)
     log_buffer.log('Intermediary', f'Converting {kind} → OBJ: {source.name}')
-    match kind:
-        case AssetKind.MESH:
-            mesh.to_obj(source, out=out)
-        case AssetKind.RBXM | AssetKind.RBXMX | AssetKind.RBXL | AssetKind.RBXLX:
-            document = rbx.Document.read(source)
-            csg.mesh_intermediary(
-                document, roots_only=kind in {AssetKind.RBXM, AssetKind.RBXL}, out=out
-            )
-        case _:
-            msg = f'{source.name} is {kind}, not a mesh or SolidModel'
-            raise ValueError(msg)
+    with replacing(out) as partial:
+        match kind:
+            case AssetKind.MESH:
+                mesh.to_obj(source, out=partial)
+            case AssetKind.RBXM | AssetKind.RBXMX | AssetKind.RBXL | AssetKind.RBXLX:
+                document = rbx.Document.read(source)
+                csg.mesh_intermediary(
+                    document, roots_only=kind in {AssetKind.RBXM, AssetKind.RBXL}, out=partial
+                )
+            case _:
+                msg = f'{source.name} is {kind}, not a mesh or SolidModel'
+                raise ValueError(msg)
     return out
 
 
@@ -91,10 +99,11 @@ def mesh_from_obj(source: Path) -> Path:
     OSError
         If the OBJ can't be read or the FileMesh can't be written.
     """
-    out = derived_path(CONVERTED_MESHES_DIR, source, suffix='.mesh')
+    out = derived_path(CONVERTED_MESHES_DIR, source, tag=_FILE_MESH_VERSION, suffix='.mesh')
     if not out.exists():
         log_buffer.log('Intermediary', f'Converting OBJ → FileMesh v2: {source.name}')
-        mesh.obj_to_mesh(source, out=out)
+        with replacing(out) as partial:
+            mesh.obj_to_mesh(source, out=partial)
     return out
 
 
@@ -144,7 +153,8 @@ def texture_ktx2(source: Path, mipmap_mode: MipmapMode) -> Path:
     version = texture.RGBA8_MIPS_VERSION.decode()
     out = derived_path(APP_CACHE_DIR, source, tag=f'{version}\0{mipmap_mode}', suffix='.ktx2')
     if not out.exists():
-        texture.image_to_ktx2(source, mipmap_mode=mipmap_mode, out=out)
+        with replacing(out) as partial:
+            texture.image_to_ktx2(source, mipmap_mode=mipmap_mode, out=partial)
         log_buffer.log(
             'Proxy',
             f'Converted {source.name} → KTX2 ({source.stat().st_size:,} → '
@@ -192,10 +202,11 @@ def orm_composite(
         baseline,
         normal,
         *(path for _, path in ordered if path is not None),
-        tag=f'{texture.ORM_MIPS_VERSION.decode()}\0{replaced}',
+        tag=f'{texture.ORM_MIPS_VERSION.decode()}\0{_ORM_BASELINE_VERSION}\0{replaced}',
         suffix='.ktx2',
         stem='orm',
     )
     if not out.exists():
-        texture.composite_orm(dict(maps), baseline=baseline, normal=normal, out=out)
+        with replacing(out) as partial:
+            texture.composite_orm(dict(maps), baseline=baseline, normal=normal, out=partial)
     return out

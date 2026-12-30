@@ -57,7 +57,9 @@ class ImagePreviewLabel(QLabel):
             return
         menu = QMenu(self)
         copy_action = menu.addAction(tr('ui.cache.cache_viewer.copy_image'))
-        if menu.exec(ev.globalPos()) == copy_action:
+        chosen = menu.exec(ev.globalPos())
+        menu.deleteLater()
+        if chosen == copy_action:
             copy_pixmap_to_clipboard(pixmap)
 
     @override
@@ -71,22 +73,34 @@ class ImagePreviewLabel(QLabel):
         if event.type() == QEvent.Type.StyleChange:
             self._update_pixmap()
 
+    @override
+    def event(self, e: QEvent) -> bool:
+        # The window moved to a screen with another scale
+        if e.type() == QEvent.Type.DevicePixelRatioChange:
+            self._update_pixmap()
+        return super().event(e)
+
     def _update_pixmap(self) -> None:
         pixmap = self._source_pixmap
         available = self.contentsRect().size()
         if pixmap is None or pixmap.isNull() or available.isEmpty():
             return
+
+        # Scaled to the screen's own pixels, which outnumber the layout's on a scaled screen
+        ratio = self.devicePixelRatioF()
         if self._fit_height:
             scaled = pixmap.scaled(
-                available,
+                available * ratio,
                 Qt.AspectRatioMode.KeepAspectRatio,
                 Qt.TransformationMode.SmoothTransformation,
             )
         else:
+            width = min(available.width(), pixmap.width())
             scaled = pixmap.scaledToWidth(
-                min(available.width(), pixmap.width()), Qt.TransformationMode.SmoothTransformation
+                round(width * ratio), Qt.TransformationMode.SmoothTransformation
             )
-            height = scaled.height() + self.height() - available.height()
+            height = round(scaled.height() / ratio) + self.height() - available.height()
             if self.height() != height:
                 self.setFixedHeight(height)
+        scaled.setDevicePixelRatio(ratio)
         super().setPixmap(scaled)

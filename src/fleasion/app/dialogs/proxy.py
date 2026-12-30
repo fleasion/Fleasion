@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
 )
 
-from fleasion.app.dialogs.common import visible_parent_widget
+from fleasion.app.dialogs.common import visible_parent_widget, window_handle
 from fleasion.app.dialogs.hosts import (
     show_hosts_capacity_dialog,
     show_hosts_write_exhausted_dialog,
@@ -26,6 +26,7 @@ from fleasion.app.dialogs.permissions import (
     show_roblox_permission_failure,
     show_windows_upstream_firewall_dialog,
 )
+from fleasion.app.elevation import repair_windows_tcp
 from fleasion.app.error_details import (
     ErrorDetails,
     get_int_detail as _get_int_detail,
@@ -35,10 +36,12 @@ from fleasion.app.error_details import (
 from fleasion.config.types import UpstreamMode
 from fleasion.localization import tr
 from fleasion.metadata import APP_METADATA
+from fleasion.proxy.startup.upstream_setup import manual_http_proxy, manual_socks5_proxy
 from fleasion.proxy.types import ProxyStartError
 from fleasion.utils import (
     log_buffer,
     open_folder,
+    run_in_thread,
 )
 lazy from fleasion.utils.macos import proxy_helper as macos_proxy_helper
 
@@ -363,6 +366,45 @@ class ProxyErrorInvoker(QObject):
     show_proxy_error = Signal(str, dict)
     disable_proxy_features = Signal(str)
     retry_proxy = Signal()
+    helper_lost = Signal()
+    tcp_finished = Signal(bool)
+
+    def __init__(self, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self._tcp_offered = False
+        self.tcp_finished.connect(self._tcp_result)
+
+    def offer_tcp_repair(self) -> None:
+        if self._tcp_offered or sys.platform != 'win32':
+            return
+        self._tcp_offered = True
+        parent = visible_parent_widget()
+        box = QMessageBox(parent)
+        box.setWindowTitle(tr('app.fleasion_connection_blocked'))
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setText(tr('app.tcp.issue'))
+        box.setInformativeText(tr('app.tcp.change'))
+        fix = box.addButton(tr('app.tcp.fix'), QMessageBox.ButtonRole.AcceptRole)
+        cancel = box.addButton(tr('app.cancel'), QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(cancel)
+        box.setEscapeButton(cancel)
+        box.exec()
+        if box.clickedButton() != fix:
+            return
+        hwnd = window_handle(parent)
+
+        @run_in_thread
+        def repair() -> None:
+            self.tcp_finished.emit(repair_windows_tcp(hwnd))
+
+        repair()
+
+    @Slot(bool)
+    def _tcp_result(self, success: bool) -> None:
+        if success:
+            QMessageBox.information(visible_parent_widget(), tr('app.fleasion'), tr('app.tcp.done'))
+        else:
+            QMessageBox.warning(visible_parent_widget(), tr('app.fleasion'), tr('app.tcp.failed'))
 
     @Slot(str, dict)
     def handle_proxy_error(self, code: str, details: dict[str, object]) -> None:
@@ -433,21 +475,25 @@ class ProxyErrorInvoker(QObject):
         elif code == ProxyStartError.UPSTREAM_CONNECT_FAILED:
             show_windows_upstream_firewall_dialog(details)
         elif code == ProxyStartError.TLS_SELF_TEST_FAILED:
-            show_tls_self_test_failed_dialog(details)
+            if (
+                sys.platform == 'win32'
+                and details.get('bbr2_stall') is True
+                and not self._tcp_offered
+            ):
+                self.offer_tcp_repair()
+            else:
+                show_tls_self_test_failed_dialog(details)
 
 
-def manual_upstream_credentials_missing(settings: Settings) -> bool:
-    """Whether the selected manual upstream proxy has neither a username nor a password."""
+def manual_upstream_unusable(settings: Settings) -> bool:
+    """Whether the selected manual upstream proxy has a missing or invalid address."""
     match settings.upstream_transport_mode:
         case UpstreamMode.HTTP_CONNECT:
-            username = settings.upstream_http_connect_username
-            password = settings.upstream_http_connect_password
+            return manual_http_proxy(settings) is None
         case UpstreamMode.SOCKS5:
-            username = settings.upstream_socks5_username
-            password = settings.upstream_socks5_password
+            return manual_socks5_proxy(settings) is None
         case _:
             return False
-    return not (username.strip() or password)
 
 
 def disable_proxy_features_after_start_failure(

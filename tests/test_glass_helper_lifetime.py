@@ -22,11 +22,9 @@ if TYPE_CHECKING:
 
 
 @pytest.fixture
-def app() -> Iterator[QApplication]:
-    existing = QApplication.instance()
-    application = existing if isinstance(existing, QApplication) else QApplication([])
+def app(qapp: QApplication) -> Iterator[QApplication]:
     try:
-        yield application
+        yield qapp
     finally:
         ThemeManager.apply_appearance('Fusion', 'Dark', 'Ice')
 

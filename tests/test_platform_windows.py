@@ -15,7 +15,8 @@ from typing import TYPE_CHECKING, Never, Protocol, TypedDict, cast
 
 import pytest
 
-from fleasion.utils.windows import env_proxy_players
+from fleasion.utils.cache_deletion import CacheDeletion
+from fleasion.utils.windows import env_proxy_players, player_elevation
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -238,8 +239,8 @@ class _PlatformWindowsAdapter:
         function = cast('Callable[[], bool]', self.raw.__dict__['close_roblox_for_env_lifecycle'])
         return function()
 
-    def delete_cache(self, *, terminate_running: bool = True) -> list[str]:
-        function = cast('Callable[..., list[str]]', self.raw.__dict__['delete_cache'])
+    def delete_cache(self, *, terminate_running: bool = True) -> CacheDeletion:
+        function = cast('Callable[..., CacheDeletion]', self.raw.__dict__['delete_cache'])
         return function(terminate_running=terminate_running)
 
     def is_roblox_gdk_exe_path(self, exe_path: Path | str | None) -> bool:
@@ -380,7 +381,13 @@ def _load_platform_windows(
 
     monkeypatch.setattr(ctypes, 'WINFUNCTYPE', ctypes.CFUNCTYPE, raising=False)
     monkeypatch.setitem(sys.modules, 'fleasion', types.ModuleType('fleasion'))
-    monkeypatch.setitem(sys.modules, 'fleasion.utils', types.ModuleType('fleasion.utils'))
+
+    # The process IDs here aren't real, so nobody can say whether they are elevated
+    monkeypatch.setattr(player_elevation, 'player_elevated', dict[int, bool]().get)
+
+    utils = types.ModuleType('fleasion.utils')
+    monkeypatch.setattr(utils, 'player_elevation', player_elevation, raising=False)
+    monkeypatch.setitem(sys.modules, 'fleasion.utils', utils)
     monkeypatch.setitem(sys.modules, 'fleasion.utils.paths', paths)
     monkeypatch.setitem(sys.modules, 'fleasion.utils.logging', logging)
     monkeypatch.setitem(sys.modules, 'fleasion.utils.roblox.install_dirs', roblox_dirs)
@@ -653,11 +660,50 @@ def test_delete_cache_resets_live_replacement_routes(
     # An already-resolved lazy import must receive the same test replacement
     monkeypatch.setattr(module.raw, 'reset_live_routes', reset_live_routes, raising=False)
 
-    messages = module.delete_cache(terminate_running=False)
+    messages = module.delete_cache(terminate_running=False).messages
 
     assert reset_reasons == ['cache clear']
     assert 'Fleasion replacement routes cleared successfully' in messages
     assert not db_path.exists()
+
+
+@pytest.mark.parametrize('locked', ['database', 'companion', 'folder', 'app-cache'])
+def test_cache_cleanup_reports_what_it_could_not_delete(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, locked: str
+) -> None:
+    module = _load_platform_windows(monkeypatch)
+    db_path = tmp_path / 'rbx-storage.db'
+    wal_path = Path(f'{db_path}-wal')
+    folder = tmp_path / 'rbx-storage'
+    app_cache = tmp_path / 'FleasionCache'
+    cached_asset = app_cache / 'asset.obj'
+    folder.mkdir()
+    app_cache.mkdir()
+    for path in (db_path, wal_path, cached_asset):
+        path.write_bytes(b'cache')
+
+    refused = {'database': db_path, 'companion': wal_path, 'app-cache': cached_asset}.get(locked)
+    unlink = Path.unlink
+
+    def unlink_unless_locked(path: Path, missing_ok: bool = False) -> None:
+        if path == refused:
+            raise PermissionError
+        unlink(path, missing_ok=missing_ok)
+
+    def refuse(*_args: object, **_kwargs: object) -> None:
+        raise PermissionError
+
+    monkeypatch.setattr(module.raw, 'STORAGE_DB', db_path)
+    monkeypatch.setattr(module.raw, 'STORAGE_DB_GDK', db_path)
+    monkeypatch.setattr(module.raw, 'APP_CACHE_DIR', app_cache)
+    monkeypatch.setattr(module.raw, 'is_roblox_running', _returns(False))
+    monkeypatch.setattr(module.raw, '_reset_live_replacement_routes', dict)
+    monkeypatch.setattr(module.raw, '_unlock_db_file_with_pywin32', refuse)
+    monkeypatch.setattr(Path, 'unlink', unlink_unless_locked)
+    if locked == 'folder':
+        monkeypatch.setattr(module.raw, 'shutil', SimpleNamespace(rmtree=refuse))
+
+    assert not module.delete_cache().complete
 
 
 def test_automatic_cache_cleanup_never_terminates_reopened_player(
@@ -689,14 +735,14 @@ def test_automatic_cache_cleanup_never_terminates_reopened_player(
     monkeypatch.setattr(module.raw, 'wait_for_roblox_exit', _returns(True))
     monkeypatch.setattr(module.raw, '_reset_live_replacement_routes', reset)
 
-    assert module.delete_cache(terminate_running=False) == [
-        'Roblox started or is still running; automatic cache deletion skipped',
-    ]
+    assert module.delete_cache(terminate_running=False) == CacheDeletion(
+        ['Roblox started or is still running; automatic cache deletion skipped'], complete=False
+    )
     assert terminations == resets == []
     assert db_path.exists() and cached_asset.exists()
 
     # Explicit manual cleanup retains its terminating behavior
-    messages = module.delete_cache()
+    messages = module.delete_cache().messages
     assert terminations == resets == [True]
     assert 'Roblox was running; terminated successfully' in messages
     assert not db_path.exists() and not cached_asset.exists()
@@ -721,7 +767,7 @@ def test_automatic_cleanup_stops_if_player_reopens(
     running = False
     resets: list[bool] = []
     sleeps: list[float] = []
-    original_delete_db = cast('Callable[..., None]', module.raw.__dict__['_delete_db_file'])
+    original_delete_db = cast('Callable[..., bool]', module.raw.__dict__['_delete_db_file'])
 
     def is_running() -> bool:
         return running
@@ -739,13 +785,14 @@ def test_automatic_cleanup_stops_if_player_reopens(
             running = True
         return {'pending': 1}
 
-    def delete_db(path: Path, messages: list[str], label: str, *, automatic: bool) -> None:
+    def delete_db(path: Path, messages: list[str], label: str, *, automatic: bool) -> bool:
         nonlocal running
-        original_delete_db(path, messages, label, automatic=automatic)
+        deleted = original_delete_db(path, messages, label, automatic=automatic)
         if (reopen_at == 'desktop-db' and path == db_path) or (
             reopen_at == 'gdk-db' and path == gdk_db
         ):
             running = True
+        return deleted
 
     def terminate() -> bool:
         raise AssertionError('Automatic cleanup must not terminate Roblox')
@@ -759,10 +806,11 @@ def test_automatic_cleanup_stops_if_player_reopens(
     monkeypatch.setattr(module.raw, 'terminate_roblox', terminate)
     monkeypatch.setattr(module.raw, 'time', SimpleNamespace(sleep=sleep, monotonic=time.monotonic))
 
-    messages = module.delete_cache(terminate_running=False)
+    deletion = module.delete_cache(terminate_running=False)
+    assert deletion.complete == (reopen_at == 'never')
     assert sleeps == [0.5]
     assert resets == ([] if reopen_at == 'settle' else [True])
-    assert any('cleanup skipped' in message for message in messages) == (reopen_at != 'never')
+    assert any('cleanup skipped' in message for message in deletion.messages) == (reopen_at != 'never')
     assert db_path.exists() == (reopen_at in {'settle', 'routes'})
     assert wal_path.exists() == (reopen_at in {'settle', 'routes', 'desktop-db'})
     assert gdk_db.exists() == (reopen_at in {'settle', 'routes', 'desktop-db'})
@@ -780,7 +828,7 @@ def test_windows_manual_and_automatic_cleanup_are_serialized(
     release = threading.Event()
     second_started = threading.Event()
     calls: list[str] = []
-    results: list[list[str]] = []
+    results: list[CacheDeletion] = []
     lock = cast('threading.Lock', module.raw.__dict__['_cache_cleanup_lock'])
 
     def reset() -> dict[str, int]:

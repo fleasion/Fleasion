@@ -13,6 +13,7 @@ from PySide6.QtWidgets import QHeaderView, QTableWidget, QTableWidgetItem
 from fleasion.cache.asset_types import record_type_label
 from fleasion.cache.preview.content import format_size
 from fleasion.cache.records import asset_key, format_table_timestamp
+from fleasion.localization import tr
 from fleasion.utils.roblox.asset_types import AssetType
 from fleasion.widgets.table_items import NumericSortItem
 
@@ -170,7 +171,7 @@ class AssetTable(QTableWidget):
         rows = sorted(index.row() for index in self.selectionModel().selectedRows())
         items = (self.item(row, Column.HASH_NAME) for row in rows)
         return [
-            (item.text() or 'Unknown', item.record)
+            (item.text() or tr('app.common.unknown'), item.record)
             for item in items
             if isinstance(item, RecordItem)
         ]

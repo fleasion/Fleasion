@@ -33,6 +33,18 @@ class EntryRouter:
     # CDN replacements
     #
 
+    @staticmethod
+    def _download_path(cdn_url: str) -> Path:
+        """Where a replacement URL's file is kept."""
+        ext = Path(urlparse(cdn_url).path).suffix.lower()
+        url_hash = hashlib.md5(cdn_url.encode(), usedforsecurity=False).hexdigest()
+        return APP_CACHE_DIR / f'{url_hash}{ext}'
+
+    def download(self, cdn_url: str, label: str) -> str | None:
+        """Return a local copy of a replacement URL, or None if it can't be downloaded."""
+        path = self._download_path(cdn_url)
+        return str(path) if download_remote_file(cdn_url, path, label) else None
+
     def route_cdn(
         self,
         request_key: str,
@@ -44,9 +56,8 @@ class EntryRouter:
         map_index: int | None = None,
     ) -> None:
         """Queue a CDN URL replacement, downloading it when it needs converting."""
-        ext = Path(urlparse(cdn_url).path).suffix.lower()
-        url_hash = hashlib.md5(cdn_url.encode(), usedforsecurity=False).hexdigest()
-        local_cache = APP_CACHE_DIR / f'{url_hash}{ext}'
+        local_cache = self._download_path(cdn_url)
+        ext = local_cache.suffix
         if is_texpack:
             log_buffer.log(
                 'TexPackTrace',

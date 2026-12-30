@@ -24,18 +24,7 @@ if TYPE_CHECKING:
 
     from fleasion.proxy.master import ProxyMaster
 
-
-_app: QApplication | None = None
-
-
-@pytest.fixture
-def app() -> QApplication:
-    # Keep Qt alive for the full module. QWidgets may still be queued for
-    # deferred destruction after a test releases its local QApplication ref.
-    global _app
-    running = QApplication.instance()
-    _app = cast('QApplication', running) if running is not None else QApplication([])
-    return _app
+pytestmark = pytest.mark.usefixtures('qapp')
 
 
 def _dispose_editor(editor: CustomFFlagEditor) -> None:
@@ -67,9 +56,8 @@ def _editor(flags: dict[str, str]) -> CustomFFlagEditor:
 
 @pytest.fixture
 def scan_environment(
-    app: QApplication, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> tuple[list[frozenset[str] | None], list[bool], list[ClientBinary]]:
-    del app
     names: list[frozenset[str] | None] = [frozenset({'FFlagAlreadyKnown'})]
     cached = [False]
     calls: list[ClientBinary] = []

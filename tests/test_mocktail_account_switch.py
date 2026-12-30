@@ -207,10 +207,11 @@ def test_mocktail_cache_clear_refuses_symlinked_storage_parents(
 
     monkeypatch.setattr(platform_linux, 'is_roblox_running', not_running)
     monkeypatch.setattr(platform_linux, 'APP_CACHE_DIR', tmp_path / 'unused-fleasion-cache')
-    messages = platform_linux.delete_cache()
+    deletion = platform_linux.delete_cache()
+    assert not deletion.complete
     assert external_database.read_text() == 'unrelated data'
     assert (external_cache / 'rbx-storage').is_dir()
-    assert any('outside a safe Mocktail storage path' in message for message in messages)
+    assert any('outside a safe Mocktail storage path' in message for message in deletion.messages)
 
 
 def test_mocktail_selected_client_set_roblosecurity_integration(

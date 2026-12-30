@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import argparse
-from typing import TYPE_CHECKING
+import sys
+from typing import TYPE_CHECKING, Final
 
 from fleasion.config.types import ProxyDebugMode, ProxyMode
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+
+
+_ROBLOX_URI_SCHEMES: Final = ('roblox:', 'roblox-player:')
 
 
 class ApplicationArguments(argparse.Namespace):
@@ -33,7 +37,6 @@ class ApplicationArguments(argparse.Namespace):
     fleasion_gdk_debugger: bool
     microprofile: bool
     install_linux_privileged_helper: bool
-    linux_helper_promptless: bool
 
 
 def parse_application_args(arguments: Sequence[str] | None = None) -> ApplicationArguments:
@@ -89,12 +92,20 @@ def parse_application_args(arguments: Sequence[str] | None = None) -> Applicatio
         action='store_true',
         help='Install the root-owned Linux proxy helper and Polkit policy, then exit',
     )
-    parser.add_argument(
-        '--linux-helper-promptless',
-        action='store_true',
-        help=('Allow active sudo/wheel users to run the Linux proxy helper without future prompts'),
-    )
 
     parsed = ApplicationArguments()
     parser.parse_known_args(arguments, namespace=parsed)
     return parsed
+
+
+def consume_launch_requests() -> None:
+    """Forget the arguments that only this launch was asked to act on.
+
+    Restarting and elevating pass the process's arguments on, which would hide
+    the dashboard again or reopen an old game link.
+    """
+    sys.argv[1:] = [
+        argument
+        for argument in sys.argv[1:]
+        if argument != '--no-dashboard' and not argument.strip().startswith(_ROBLOX_URI_SCHEMES)
+    ]

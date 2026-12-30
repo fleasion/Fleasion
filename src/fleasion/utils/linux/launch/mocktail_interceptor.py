@@ -33,6 +33,15 @@ _MAX_ENVIRONMENT = 512 * 1024
 _REPLAY_MARKER = 'FLEASION_MOCKTAIL_ENV_REPLAY'
 
 
+def join_link_was_cleared(command_line: bytes) -> bool:
+    """Whether Mocktail or Nightcap wiped the join link they were started with.
+
+    Both overwrite it with zeros once they've read it, as it can sign in to the
+    account. Starting them again with what is left would lose the join.
+    """
+    return b'\0\0' in command_line
+
+
 @dataclass(frozen=True, slots=True)
 class MocktailLaunchSnapshot:
     """Original native Mocktail launch arguments and process environment."""
@@ -42,6 +51,7 @@ class MocktailLaunchSnapshot:
     argv: tuple[str, ...]
     cwd: Path
     env: dict[str, str]
+    join_link_cleared: bool = False
 
 
 def capture_mocktail_launch(  # ruff: ignore[too-many-return-statements]
@@ -84,7 +94,12 @@ def capture_mocktail_launch(  # ruff: ignore[too-many-return-statements]
     except OSError, ValueError, UnicodeError:
         return None
     return MocktailLaunchSnapshot(
-        session=session, executable=executable, argv=argv, cwd=cwd, env=variables
+        session=session,
+        executable=executable,
+        argv=argv,
+        cwd=cwd,
+        env=variables,
+        join_link_cleared=join_link_was_cleared(argv_bytes),
     )
 
 
@@ -258,6 +273,13 @@ class MocktailLaunchInterceptor:
                 snapshot.env.get(name) == url
                 for name in ('HTTPS_PROXY', 'https_proxy', 'ALL_PROXY', 'all_proxy')
             ):
+                continue
+            if snapshot.join_link_cleared:
+                log_buffer.log(
+                    'Launcher',
+                    'Roblox was opened with a join link that can only be used once, so it was '
+                    'left running without Fleasion. Start the game from Fleasion to use mods in it',
+                )
                 continue
             if self._on_replay is not None:
                 self._on_replay()

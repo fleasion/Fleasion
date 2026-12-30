@@ -23,17 +23,12 @@ from PySide6.QtWidgets import (
 )
 
 from fleasion.gui.collapsible_section import CollapsibleSection
-from fleasion.widgets.spring_animation import SpringAnimation
 from fleasion.gui.modifications_tab import CustomFFlagEditor
+from fleasion.widgets.spring_animation import SpringAnimation
 from tests.config_fakes import config_with
 
 if TYPE_CHECKING:
     from fleasion.proxy.master import ProxyMaster
-
-
-def _app() -> QApplication:
-    instance = QApplication.instance()
-    return instance if isinstance(instance, QApplication) else QApplication([])
 
 
 def _editor(flags: dict[str, str]) -> CustomFFlagEditor:
@@ -53,9 +48,8 @@ def _editor(flags: dict[str, str]) -> CustomFFlagEditor:
 
 @pytest.mark.parametrize('virtual', [False, True])
 def test_fixed_fastflag_columns_preserve_name_value_ratio_when_resized(
-    virtual: bool, monkeypatch: pytest.MonkeyPatch
+    qapp: QApplication, virtual: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    app = _app()
     if virtual:
         monkeypatch.setattr(CustomFFlagEditor, '_VIRTUAL_THRESHOLD', 1)
     editor = _editor({'DFFlagDebugDrawBroadPhaseAABBs': 'True', 'FFlagExample': 'False'})
@@ -63,7 +57,7 @@ def test_fixed_fastflag_columns_preserve_name_value_ratio_when_resized(
     try:
         editor.resize(1250, 500)
         editor.show()
-        app.processEvents()
+        qapp.processEvents()
         assert editor._virtual_active == virtual  # pyright: ignore[reportPrivateUsage]
         assert table.isVisible()
         header = table.horizontalHeader()
@@ -74,7 +68,7 @@ def test_fixed_fastflag_columns_preserve_name_value_ratio_when_resized(
 
         for width in (1250, 800, 1450):
             editor.resize(width, 500)
-            app.processEvents()
+            qapp.processEvents()
             QTest.qWait(1)
             flexible_width = table.columnWidth(0) + table.columnWidth(1)
             assert flexible_width >= 100
@@ -95,8 +89,7 @@ def _finish_animation(section: CollapsibleSection) -> None:
     animation.finish()
 
 
-def test_first_expansion_fits_fastflag_action_bar_without_editing() -> None:
-    app = _app()
+def test_first_expansion_fits_fastflag_action_bar_without_editing(qapp: QApplication) -> None:
     outer = QWidget()
     outer.resize(1250, 360)
     root_layout = QVBoxLayout(outer)
@@ -114,10 +107,10 @@ def test_first_expansion_fits_fastflag_action_bar_without_editing() -> None:
     root_layout.addWidget(scroll)
     try:
         outer.show()
-        app.processEvents()
+        qapp.processEvents()
         section.toggle()
         _finish_animation(section)
-        app.processEvents()
+        qapp.processEvents()
         action = next(button for button in editor.findChildren(QPushButton) if button.text() == 'Add New…')
         assert action.height() > 0
         section_content = section._content  # pyright: ignore[reportPrivateUsage]
@@ -127,11 +120,11 @@ def test_first_expansion_fits_fastflag_action_bar_without_editing() -> None:
 
         section.toggle()
         _finish_animation(section)
-        app.processEvents()
+        qapp.processEvents()
         assert section_content.height() == 0
         section.toggle()
         _finish_animation(section)
-        app.processEvents()
+        qapp.processEvents()
         assert action.mapTo(section_content, QPoint(0, action.height())).y() <= section_content.height()
     finally:
         outer.close()

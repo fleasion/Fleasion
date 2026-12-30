@@ -86,17 +86,25 @@ class TrafficInspector:
         with self._log_lock:
             self._log.clear()
 
-    @staticmethod
-    def request_preview(entry: ProxyRequestLogEntry) -> str:
+    def request_preview(self, entry: ProxyRequestLogEntry) -> str:
         """Readable request text for a row."""
-        raw = entry.get('request_raw')
-        return asyncio.run(format_message(bytes(raw))) if raw else ''
+        return self._preview(entry, Direction.REQUEST, entry.get('request_raw'))
 
-    @staticmethod
-    def response_preview(entry: ProxyRequestLogEntry) -> str:
+    def response_preview(self, entry: ProxyRequestLogEntry) -> str:
         """Readable response text for a row."""
-        raw = entry.get('response_raw')
-        return asyncio.run(format_message(bytes(raw))) if raw else ''
+        return self._preview(entry, Direction.RESPONSE, entry.get('response_raw'))
+
+    def _preview(
+        self, entry: ProxyRequestLogEntry, stage: Direction, raw: bytes | bytearray | None
+    ) -> str:
+        text = asyncio.run(format_message(bytes(raw))) if raw else ''
+
+        # Remembered so that submitting it unchanged is not taken for an edit
+        with self._pending_lock:
+            pending = self._pending.get((entry['id'], stage))
+        if pending is not None:
+            pending.preview = text
+        return text
 
     #
     # Held traffic
@@ -118,6 +126,17 @@ class TrafficInspector:
         entry['pending_stage'] = stage
         entry['was_intercepted'] = True
         return pending
+
+    async def hold_until_decided(
+        self, entry: ProxyRequestLogEntry, stage: Direction, data: bytes
+    ) -> tuple[InterceptAction, bytes]:
+        """Hold *data* until the GUI decides, returning the action and the bytes to act on."""
+        pending = self.hold(entry, stage, data)
+        try:
+            action = await pending.decision()
+        finally:
+            self.release(entry, stage)
+        return action, bytes(pending.data)
 
     def release(self, entry: ProxyRequestLogEntry, stage: Direction) -> None:
         """Forget a held stage once the proxy has acted on the decision."""
@@ -147,17 +166,20 @@ class TrafficInspector:
         """Resolve a held stage with *action*, sending *edited_text* instead when given.
 
         The edited text is the preview layout the GUI shows, rebuilt into a
-        framed message here. None keeps whatever is held, as for a bulk
-        forward that left this entry alone.
+        framed message here. Whatever the user left as it was shown is sent
+        from the held bytes, since a preview cannot stand in for binary,
+        compressed or very large bodies. None keeps everything that is held,
+        as for a bulk forward that left this entry alone.
         """
         with self._pending_lock:
             pending = self._pending.get((entry_id, stage))
         if pending is None:
             return False
         if edited_text is not None:
-            pending.data = bytearray(rebuild_edited_message(edited_text))
-        pending.action = action
-        pending.event.set()
+            pending.data = bytearray(
+                rebuild_edited_message(edited_text, bytes(pending.data), pending.preview)
+            )
+        pending.decide(action)
         return True
 
     def drop_all(self) -> None:
@@ -166,5 +188,4 @@ class TrafficInspector:
             held = list(self._pending.values())
             self._pending.clear()
         for pending in held:
-            pending.action = InterceptAction.DROP
-            pending.event.set()
+            pending.decide(InterceptAction.DROP)

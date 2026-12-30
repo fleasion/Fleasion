@@ -269,10 +269,6 @@ def _get_default_thumb_bytes() -> bytes | None:
     return data
 
 
-# Pre-fetch the default thumbnail in the background as soon as the module loads
-threading.Thread(target=_get_default_thumb_bytes, daemon=True).start()
-
-
 class _ThumbWorker(QThread):
     """Fetch the thumbnail bytes of several games without creating GUI resources off-thread."""
 
@@ -330,7 +326,7 @@ class _ScrapeWorker(QThread):
 
 CARD_WIDTH = 210
 CARD_HEIGHT = 272
-THUMB_WIDTH = 196
+THUMB_WIDTH = 128
 THUMB_HEIGHT = 128
 
 
@@ -369,7 +365,7 @@ class GameCard(Card):
         self.thumb_label.setMinimumWidth(THUMB_WIDTH)
         self.thumb_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.thumb_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.thumb_label.setScaledContents(True)
+        self.thumb_label.setScaledContents(False)
         self.thumb_label.setStyleSheet(
             'background: palette(alternate-base); border-radius: 4px; color: palette(placeholder-text); font-size: 8pt;'
         )
@@ -464,6 +460,7 @@ class GameCard(Card):
         menu = QMenu(self)
         delete_action = menu.addAction(tr('ui.gui.prejsons_dialog.delete'))
         action = menu.exec(self.mapToGlobal(pos))
+        menu.deleteLater()
         if action == delete_action and self._on_delete:
             self._on_delete(self)
 
@@ -542,6 +539,10 @@ class PreJsonsDialog(QDialog):
         app = QApplication.instance()
         if app is not None:
             app.aboutToQuit.connect(self._shutdown_workers)
+
+        # Fetched ahead of the cards, which show it right away once it's here
+        if not _default_thumb_bytes_cache:
+            threading.Thread(target=_get_default_thumb_bytes, daemon=True).start()
         self._start_load()
 
     def _setup_ui(self) -> None:
@@ -782,7 +783,9 @@ class PreJsonsDialog(QDialog):
         cols = self._get_cols()
         if cols == self._last_cols:
             return
-        visible = [c for c in self._cards if c.isVisible()]
+
+        # Asks what the search hid, as no card is visible while the window is closed
+        visible = [card for card in self._cards if not card.isHidden()]
         self._place_cards(visible)
 
     # Refresh

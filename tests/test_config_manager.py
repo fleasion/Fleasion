@@ -87,6 +87,8 @@ class ConfigManagerEncodingTests(unittest.TestCase):
             root_list.write_text(json.dumps([{'name': 'Rule'}]), encoding='utf-8')
             scalar = configs_dir / 'scalar.txt'
             scalar.write_text('1', encoding='utf-8')
+            wrong_rules = configs_dir / 'wrong-rules.txt'
+            wrong_rules.write_text('{"replacement_rules": {"name": "Rule"}}', encoding='utf-8')
             binary = configs_dir / 'binary.bin'
             binary.write_bytes(b'\x89PNG\r\n\x1a\n\x00binary')
             compressed = configs_dir / 'compressed.bin'
@@ -94,6 +96,7 @@ class ConfigManagerEncodingTests(unittest.TestCase):
 
             self.assertEqual(inspect_config_file(root_list).status, 'valid')
             self.assertEqual(inspect_config_file(scalar).status, 'invalid')
+            self.assertEqual(inspect_config_file(wrong_rules).status, 'invalid')
             self.assertEqual(inspect_config_file(binary).status, 'binary')
             self.assertEqual(inspect_config_file(compressed).status, 'binary')
 

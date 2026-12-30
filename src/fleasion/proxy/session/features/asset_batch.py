@@ -25,6 +25,7 @@ from .base import SessionFeature
 
 if TYPE_CHECKING:
     from fleasion.proxy.assets.v3_batch import V3BatchRequest
+    from fleasion.proxy.http.message import Headers
     from fleasion.proxy.session.exchange import Exchange
 
     from .base import SessionContext
@@ -127,9 +128,7 @@ class AssetBatches(SessionFeature):
         self._v3 = _is_v3(exchange)
         request = self._decode(exchange)
 
-        # A per-pair ID keeps parallel connections reusing the same request IDs apart.
-        # The batch is processed synchronously, so its pending routes exist before
-        # any CDN request gets a chance to check for them
+        # A per-pair ID keeps parallel connections reusing the same request IDs apart
         self._batch_id = uuid.uuid4().hex
         self._pending.add(self._batch_id)
         payload = exchange.body.payload
@@ -139,7 +138,7 @@ class AssetBatches(SessionFeature):
             return Verdict.FORWARD
 
         stripper = proxy.texture_stripper
-        self._sent_body, self._scraper_body = stripper.process_batch_request(
+        self._sent_body, self._scraper_body = await self._process_request(
             request, exchange.headers, self._batch_id
         )
         proxy.asset_trace.batch(request, self._sent_body, replacements)
@@ -156,6 +155,29 @@ class AssetBatches(SessionFeature):
 
         exchange.outgoing = self._outgoing(exchange, request)
         return Verdict.FORWARD
+
+    async def _process_request(
+        self, request: bytes, headers: Headers, batch_id: str
+    ) -> tuple[bytes, bytes]:
+        """Apply the rules on another thread, as replacements may have to be downloaded."""
+        stripper = self.proxy.texture_stripper
+
+        def process() -> tuple[bytes, bytes]:
+            try:
+                return stripper.process_batch_request(request, headers, batch_id)
+            finally:
+                stripper.routes.end_preparation(batch_id)
+
+                # The session may have ended meanwhile, and will not clear these routes again
+                if batch_id not in self._pending:
+                    stripper.discard_batch(batch_id)
+
+        # CDN requests arriving before the routes are queued have to know about the batch
+        stripper.routes.begin_preparation(batch_id)
+        try:
+            return await self.context.run_waiting(process)
+        finally:
+            self.proxy.batch_routes.notify()
 
     def _decode(self, exchange: Exchange) -> bytes | None:
         """Return the batch as the replacer reads it, or None when it cannot be read.
@@ -227,8 +249,12 @@ class AssetBatches(SessionFeature):
         # Pending IDs are cleared for failed and partial batches too
         try:
             rewritten = (
-                self.proxy.texture_stripper.process_batch_response(
-                    self._sent_body, plain, exchange.headers, self._batch_id
+                await self.context.run_waiting(
+                    self.proxy.texture_stripper.process_batch_response,
+                    self._sent_body,
+                    plain,
+                    exchange.headers,
+                    self._batch_id,
                 )
                 if readable and not response.body.has_trailers and response.is_success
                 else None

@@ -15,7 +15,6 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 from PySide6.QtWidgets import QApplication, QLabel, QSizePolicy
 
-from tests.config_fakes import config_with
 from fleasion.gui import modifications_tab
 from fleasion.gui.modifications_tab import (
     CustomFFlagEditor,
@@ -24,20 +23,14 @@ from fleasion.gui.modifications_tab import (
 )
 from fleasion.utils.linux import desktop as platform_linux
 from fleasion.utils.macos import desktop as platform_macos
+from tests.config_fakes import config_with
 
 if TYPE_CHECKING:
     from fleasion.proxy.master import ProxyMaster
 
 
-@pytest.fixture
-def qt_app() -> QApplication:
-    """Keep Qt instances on the main test thread."""
-    original = QApplication.instance()
-    return original if isinstance(original, QApplication) else QApplication([])
-
-
+@pytest.mark.usefixtures('qapp')
 def test_public_cache_is_reused_on_three_consecutive_browser_opens_without_network(
-    qt_app: QApplication,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
@@ -65,8 +58,8 @@ def test_public_cache_is_reused_on_three_consecutive_browser_opens_without_netwo
     assert json.loads(path.read_text(encoding='utf-8'))['version'] == 3
 
 
+@pytest.mark.usefixtures('qapp')
 def test_public_cache_lifetime_is_24_hours_and_stale_only_refreshes_once(
-    qt_app: QApplication,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
@@ -90,8 +83,8 @@ def test_public_cache_lifetime_is_24_hours_and_stale_only_refreshes_once(
     assert FFlagBrowserDialog._read_cache() == {'FIntTest': '9'}  # pyright: ignore[reportPrivateUsage]
 
 
+@pytest.mark.usefixtures('qapp')
 def test_prefetch_runs_only_when_enabled_and_respects_failure_backoff(
-    qt_app: QApplication,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     config = config_with(
@@ -180,7 +173,7 @@ def test_cache_cleanup_preserves_catalog_on_linux_and_macos(
 
 
 def test_warning_label_uses_its_own_height_without_blank_lines(
-    qt_app: QApplication,
+    qapp: QApplication,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     def no_load(_section: FFlagSection) -> None:
@@ -191,7 +184,7 @@ def test_warning_label_uses_its_own_height_without_blank_lines(
     try:
         widget.resize(900, 900)
         widget.show()
-        qt_app.processEvents()
+        qapp.processEvents()
         layout = widget.layout()
         assert layout is not None
         item = layout.itemAt(0)
@@ -213,12 +206,12 @@ def test_warning_label_uses_its_own_height_without_blank_lines(
         assert preset.y() - label.y() - label.height() <= 6
         # Narrow layouts reflow just the yellow preset notice, never the red warning
         widget.resize(725, 900)
-        qt_app.processEvents()
-        qt_app.processEvents()
+        qapp.processEvents()
+        qapp.processEvents()
         assert label.height() == label.heightForWidth(label.width())
         widget.resize(900, 900)
-        qt_app.processEvents()
-        qt_app.processEvents()
+        qapp.processEvents()
+        qapp.processEvents()
         assert label.height() == label.heightForWidth(label.width())
         red_warning = widget._custom_fflag_editor.findChildren(QLabel)  # pyright: ignore[reportPrivateUsage]
         assert any(
@@ -230,7 +223,7 @@ def test_warning_label_uses_its_own_height_without_blank_lines(
 
 
 def test_unprefixed_warning_updates_only_after_real_cached_types_exist(
-    qt_app: QApplication, monkeypatch: pytest.MonkeyPatch
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     catalog: list[frozenset[str] | None] = [None]
 
@@ -265,6 +258,6 @@ def test_unprefixed_warning_updates_only_after_real_cached_types_exist(
         editor._reload_known_flag_names()  # pyright: ignore[reportPrivateUsage]
         assert delegate._matches(index) == ('DFIntNetwork', 'FLogNetwork')  # pyright: ignore[reportPrivateUsage]
         assert config.settings.custom_fflags == {'Network': '8'}
-        qt_app.processEvents()
+        qapp.processEvents()
     finally:
         editor.close()

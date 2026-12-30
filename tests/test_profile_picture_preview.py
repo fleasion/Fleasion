@@ -4,10 +4,10 @@
 from __future__ import annotations
 
 import os
-from pathlib import Path
 import subprocess
 import sys
 import threading
+from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 
@@ -16,9 +16,12 @@ import requests
 
 from fleasion.gui.modifications_tab import ModificationsTab
 from fleasion.gui.rando_stuff_tab import RandoStuffTab
+from tests.waiting import process_events_until
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+
+    from PySide6.QtWidgets import QApplication
 
     from fleasion.modifications.manager import ModificationManager
     from fleasion.proxy.master import ProxyMaster
@@ -142,10 +145,9 @@ def test_account_manager_forwards_selected_cookie_to_spoofer() -> None:
     assert selected == ['cookie-B']
 
 
-def test_profile_link_lookup_updates_real_qt_username_cell() -> None:
-    from PySide6.QtWidgets import QApplication, QTableWidget, QTableWidgetItem
+def test_profile_link_lookup_updates_real_qt_username_cell(qapp: QApplication) -> None:
+    from PySide6.QtWidgets import QTableWidget, QTableWidgetItem
 
-    app = QApplication.instance() or QApplication([])
     table = QTableWidget(1, 4)
     table.setItem(
         0,
@@ -171,17 +173,17 @@ def test_profile_link_lookup_updates_real_qt_username_cell() -> None:
     assert item is not None and item.text() == 'Alice'
     assert fake._pfp_username_cache == {'123': 'Alice'}
     table.deleteLater()
-    app.processEvents()
+    qapp.processEvents()
 
 
 def test_qt_preview_invalidated_on_selected_account_change(
+    qapp: QApplication,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from PySide6.QtWidgets import QApplication, QTableWidget
+    from PySide6.QtWidgets import QTableWidget
 
     from fleasion.proxy.addons import profile_picture_spoofer as module
 
-    app = QApplication.instance() or QApplication([])
     entered = threading.Event()
     release = threading.Event()
 
@@ -205,7 +207,7 @@ def test_qt_preview_invalidated_on_selected_account_change(
         previous = tab._pfp_self_id_lookup_generation  # pyright: ignore[reportPrivateUsage]
         spoofer.select_account_cookie('cookie-B')
         assert entered.wait(2)
-        app.processEvents()
+        qapp.processEvents()
         assert tab._pfp_self_id is None  # pyright: ignore[reportPrivateUsage]
         assert tab._pfp_self_id_lookup_generation > previous  # pyright: ignore[reportPrivateUsage]
         assert spoofer.current_user_id() is None
@@ -213,16 +215,17 @@ def test_qt_preview_invalidated_on_selected_account_change(
         release.set()
         tab.close()
         tab.deleteLater()
-        app.processEvents()
+        qapp.processEvents()
 
 
-def test_deferred_profile_picture_tab_handles_identity_change_before_table_exists() -> None:
+def test_deferred_profile_picture_tab_handles_identity_change_before_table_exists(
+    qapp: QApplication,
+) -> None:
     """An Account Manager callback during deferred build cannot access an absent table."""
-    from PySide6.QtWidgets import QApplication, QTableWidget
+    from PySide6.QtWidgets import QTableWidget
 
     from fleasion.proxy.addons.profile_picture_spoofer import ProfilePictureSpoofer
 
-    app = QApplication.instance() or QApplication([])
     spoofer = ProfilePictureSpoofer()
     proxy_master = cast('ProxyMaster', SimpleNamespace(profile_picture_spoofer=spoofer))
     manager = cast('ModificationManager', object())
@@ -234,7 +237,7 @@ def test_deferred_profile_picture_tab_handles_identity_change_before_table_exist
         tab.invalidate_profile_picture_preview()
         previous = tab._pfp_self_id_lookup_generation  # pyright: ignore[reportPrivateUsage]
         spoofer.set_current_user('42')
-        app.processEvents()
+        qapp.processEvents()
         assert tab._pfp_self_id_lookup_generation > previous  # pyright: ignore[reportPrivateUsage]
         assert tab._pfp_self_id is None  # pyright: ignore[reportPrivateUsage]
         assert not hasattr(tab, '_pfp_table')
@@ -242,26 +245,23 @@ def test_deferred_profile_picture_tab_handles_identity_change_before_table_exist
         tab._pfp_table = QTableWidget(0, 4, tab)  # pyright: ignore[reportPrivateUsage]
         tab._pfp_self_id = '42'  # pyright: ignore[reportPrivateUsage]
         spoofer.set_current_user('43')
-        app.processEvents()
+        qapp.processEvents()
         assert tab._pfp_self_id is None  # pyright: ignore[reportPrivateUsage]
     finally:
         tab.close()
         tab.deleteLater()
-        app.processEvents()
+        qapp.processEvents()
 
 
 def test_failed_preview_retries_and_recovers_in_existing_qt_tab(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """A temporary download failure must not leave a permanent blank preview."""
-    import time
 
     from PySide6.QtCore import Qt
     from PySide6.QtGui import QImage
-    from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import QApplication, QTableWidget, QTableWidgetItem
+    from PySide6.QtWidgets import QTableWidget, QTableWidgetItem
 
-    app = QApplication.instance() or QApplication([])
     manager = cast('ModificationManager', object())
     tab = ModificationsTab(manager, defer_setup=True)
     tab._pfp_loading = False  # pyright: ignore[reportPrivateUsage]
@@ -294,32 +294,21 @@ def test_failed_preview_retries_and_recovers_in_existing_qt_tab(
     key = 'url:https://example.com/profile.png'
     try:
         tab._refresh_pfp_row_icons(0)  # pyright: ignore[reportPrivateUsage]
-        first_deadline = time.monotonic() + 2
-        while time.monotonic() < first_deadline:
-            app.processEvents()
-            if key in tab._pfp_failed_until:  # pyright: ignore[reportPrivateUsage]
-                break
-            QTest.qWait(5)
+        failed = tab._pfp_failed_until  # pyright: ignore[reportPrivateUsage]
+        process_events_until(lambda: key in failed)
         assert len(calls) == 1
-        assert key in tab._pfp_failed_until  # pyright: ignore[reportPrivateUsage]
         assert replacement.icon().isNull()
         assert tab._pfp_retry_timer.isActive()  # pyright: ignore[reportPrivateUsage]
 
         # Do not call refresh manually: the tab must retry and paint by itself
-        recovery_deadline = time.monotonic() + 3
-        while time.monotonic() < recovery_deadline:
-            app.processEvents()
-            if len(calls) >= 2 and not replacement.icon().isNull():
-                break
-            QTest.qWait(5)
+        process_events_until(lambda: not replacement.icon().isNull())
         assert len(calls) == 2
-        assert not replacement.icon().isNull()
         assert key in tab._pfp_pixmaps  # pyright: ignore[reportPrivateUsage]
         assert key not in tab._pfp_failed_until  # pyright: ignore[reportPrivateUsage]
     finally:
         tab.close()
         tab.deleteLater()
-        app.processEvents()
+        qapp.processEvents()
 
 
 _DELETE_WHILE_ANNOUNCING = """

@@ -2,19 +2,16 @@
 
 from __future__ import annotations
 
-import os
-
 import pytest
 from PySide6.QtWidgets import QApplication
 
 from fleasion.widgets.preview.scrubber import Scrubber
 
+pytestmark = pytest.mark.usefixtures('qapp')
+
 
 @pytest.fixture
 def scrubber() -> Scrubber:
-    os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
-    if QApplication.instance() is None:
-        QApplication([])
     widget = Scrubber()
     widget.fit_time_to('12.34s / 12.34s')
     widget.show()

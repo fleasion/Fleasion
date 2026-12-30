@@ -12,7 +12,7 @@ import pytest
 from fleasion.proxy.flow import ProxyFlow
 from fleasion.proxy.roblox_hosts import GAMEJOIN_HOST
 from fleasion.proxy.server import FleasionProxy
-from fleasion.proxy.transport.upstream import UpstreamConnectResult
+from tests.proxy_fakes import loopback_session
 
 if TYPE_CHECKING:
     from fleasion.proxy.addons.cache_scraper import CacheScraper
@@ -74,37 +74,12 @@ async def _round_trip_gamejoin(
 
         proxy.module_interceptors = [NoOpInterceptor()]
 
-    upstream_server = await asyncio.start_server(upstream, '127.0.0.1', 0)
-    port = upstream_server.sockets[0].getsockname()[1]
-
-    async def relay(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        up_reader, up_writer = await asyncio.open_connection('127.0.0.1', port)
-        try:
-            await proxy.serve_decrypted_http_session(
-                reader, writer, GAMEJOIN_HOST,
-                UpstreamConnectResult(up_reader, up_writer, 'authenticated_test', 'loopback'),
-            )
-        finally:
-            up_writer.close()
-            writer.close()
-
-    relay_server = await asyncio.start_server(relay, '127.0.0.1', 0)
-    relay_port = relay_server.sockets[0].getsockname()[1]
-    try:
-        client_reader, client_writer = await asyncio.open_connection('127.0.0.1', relay_port)
-        client_writer.write(request)
-        await client_writer.drain()
-        delivered = await asyncio.wait_for(client_reader.read(), timeout=3)
-        client_writer.close()
-        await client_writer.wait_closed()
-        assert observed
-        return observed[0], delivered
-    finally:
-        relay_server.close()
-        upstream_server.close()
-        await relay_server.wait_closed()
-        await upstream_server.wait_closed()
-        await proxy.stop()
+    async with loopback_session(proxy, GAMEJOIN_HOST, upstream) as (reader, writer):
+        writer.write(request)
+        await writer.drain()
+        delivered = await asyncio.wait_for(reader.read(), timeout=3)
+    assert observed
+    return observed[0], delivered
 
 
 def test_gamejoin_untouched_wire_preserved_without_interceptors() -> None:

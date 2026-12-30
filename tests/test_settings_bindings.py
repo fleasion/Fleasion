@@ -21,23 +21,16 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from types import TracebackType
 
-
-@pytest.fixture
-def app() -> QApplication:
-    instance = QApplication.instance()
-    if not isinstance(instance, QApplication):
-        instance = QApplication([])
-    return instance
+pytestmark = pytest.mark.usefixtures('qapp')
 
 
-def _destroy(app: QApplication, widget: QCheckBox) -> None:
+def _destroy(qapp: QApplication, widget: QCheckBox) -> None:
     widget.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-    app.processEvents()
+    qapp.processEvents()
 
 
-def test_check_box_records_and_shows_its_setting(app: QApplication) -> None:
-    del app
+def test_check_box_records_and_shows_its_setting() -> None:
     settings = Settings(always_on_top=False)
     first = QCheckBox()
     second = QCheckBox()
@@ -53,8 +46,7 @@ def test_check_box_records_and_shows_its_setting(app: QApplication) -> None:
     assert not second.isChecked()
 
 
-def test_redrawing_a_control_does_not_record_it_again(app: QApplication) -> None:
-    del app
+def test_redrawing_a_control_does_not_record_it_again() -> None:
     settings = Settings(close_to_tray=True)
     changes: list[bool] = []
     _subscription = settings.follow(
@@ -67,8 +59,7 @@ def test_redrawing_a_control_does_not_record_it_again(app: QApplication) -> None
     assert changes == [False]
 
 
-def test_a_control_only_follows_its_own_setting(app: QApplication) -> None:
-    del app
+def test_a_control_only_follows_its_own_setting() -> None:
     settings = Settings()
     redraws: list[str] = []
     control = QCheckBox()
@@ -82,8 +73,7 @@ def test_a_control_only_follows_its_own_setting(app: QApplication) -> None:
     assert redraws == ['show_names']
 
 
-def test_member_control_adds_and_removes_one_item(app: QApplication) -> None:
-    del app
+def test_member_control_adds_and_removes_one_item() -> None:
     settings = Settings(export_naming=['name'])
     control = QCheckBox()
     bind_member(control, settings, 'export_naming', 'hash')
@@ -99,8 +89,7 @@ def test_member_control_adds_and_removes_one_item(app: QApplication) -> None:
     assert control.isChecked()
 
 
-def test_spin_box_shows_the_validated_value(app: QApplication) -> None:
-    del app
+def test_spin_box_shows_the_validated_value() -> None:
     settings = Settings(vpn_compat_max_cdn_connections=8)
     control = QSpinBox()
     control.setRange(1, 256)
@@ -111,10 +100,7 @@ def test_spin_box_shows_the_validated_value(app: QApplication) -> None:
     assert settings.vpn_compat_max_cdn_connections == 12
 
 
-def test_line_edit_records_when_editing_finishes_and_shows_its_setting(
-    app: QApplication,
-) -> None:
-    del app
+def test_line_edit_records_when_editing_finishes_and_shows_its_setting() -> None:
     settings = Settings(upstream_socks5_host='old.host')
     control = QLineEdit()
     bind_text(control, settings, 'upstream_socks5_host')
@@ -131,8 +117,7 @@ def test_line_edit_records_when_editing_finishes_and_shows_its_setting(
     assert control.text() == 'other.host'
 
 
-def test_finishing_an_edit_keeps_the_line_edit_undo_history(app: QApplication) -> None:
-    del app
+def test_finishing_an_edit_keeps_the_line_edit_undo_history() -> None:
     settings = Settings(upstream_socks5_host='old.host')
     control = QLineEdit()
     bind_text(control, settings, 'upstream_socks5_host')
@@ -147,14 +132,12 @@ def test_finishing_an_edit_keeps_the_line_edit_undo_history(app: QApplication) -
     assert control.cursorPosition() == 2
 
 
-def test_line_edit_refuses_a_setting_that_is_not_text(app: QApplication) -> None:
-    del app
+def test_line_edit_refuses_a_setting_that_is_not_text() -> None:
     with pytest.raises(TypeError, match='upstream_socks5_port'):
         bind_text(QLineEdit(), Settings(), 'upstream_socks5_port')
 
 
-def test_combo_selects_the_stored_choice(app: QApplication) -> None:
-    del app
+def test_combo_selects_the_stored_choice() -> None:
     settings = Settings(proxy_mode=ProxyMode.HOSTS)
     control = QComboBox()
     control.addItem('Hosts', ProxyMode.HOSTS)
@@ -169,7 +152,7 @@ def test_combo_selects_the_stored_choice(app: QApplication) -> None:
     assert picked == []
 
 
-def test_changes_from_worker_threads_reach_the_gui_thread(app: QApplication) -> None:
+def test_changes_from_worker_threads_reach_the_gui_thread(qapp: QApplication) -> None:
     settings = Settings(always_on_top=False)
     control = QCheckBox()
     redraw_threads: list[str] = []
@@ -181,17 +164,17 @@ def test_changes_from_worker_threads_reach_the_gui_thread(app: QApplication) -> 
     worker.join()
     assert not control.isChecked()
 
-    app.processEvents()
+    qapp.processEvents()
     assert control.isChecked()
     assert redraw_threads == [threading.main_thread().name]
 
 
-def test_destroyed_controls_stop_following(app: QApplication) -> None:
+def test_destroyed_controls_stop_following(qapp: QApplication) -> None:
     settings = Settings(always_on_top=False)
     redraws: list[bool] = []
     control = QCheckBox()
     settings.follow(control, 'always_on_top', slot=lambda: redraws.append(settings.always_on_top))
-    _destroy(app, control)
+    _destroy(qapp, control)
 
     settings.always_on_top = True
     assert redraws == []
@@ -205,7 +188,7 @@ class _PathRow(QWidget):
 
 
 def test_destroying_a_widget_named_in_its_slot_is_quiet(
-    app: QApplication, monkeypatch: pytest.MonkeyPatch
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     errors: list[BaseException] = []
 
@@ -221,20 +204,18 @@ def test_destroying_a_widget_named_in_its_slot_is_quiet(
     settings.follow(edit, 'rosemary_app_path', slot=partial(row.show_path, edit))
     row.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-    app.processEvents()
+    qapp.processEvents()
 
     settings.rosemary_app_path = '/opt/rosemary'
     assert errors == []
 
 
-def test_unknown_setting_is_refused(app: QApplication) -> None:
-    del app
+def test_unknown_setting_is_refused() -> None:
     with pytest.raises(KeyError, match='no_such_setting'):
         Settings().follow(QCheckBox(), 'no_such_setting', slot=lambda: None)
 
 
-def test_redrawing_from_the_model_emits_nothing_from_the_control(app: QApplication) -> None:
-    del app
+def test_redrawing_from_the_model_emits_nothing_from_the_control() -> None:
     settings = Settings(close_to_tray=True)
     control = QCheckBox()
     bind_check(control, settings, 'close_to_tray')
@@ -247,7 +228,7 @@ def test_redrawing_from_the_model_emits_nothing_from_the_control(app: QApplicati
 
 
 def test_change_queued_before_the_widget_goes_is_dropped(
-    app: QApplication, monkeypatch: pytest.MonkeyPatch
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     errors: list[BaseException] = []
 
@@ -263,8 +244,8 @@ def test_change_queued_before_the_widget_goes_is_dropped(
     worker = threading.Thread(target=lambda: setattr(settings, 'always_on_top', True))
     worker.start()
     worker.join()
-    _destroy(app, control)
-    app.processEvents()
+    _destroy(qapp, control)
+    qapp.processEvents()
 
     assert errors == []
     assert settings.always_on_top is True
@@ -278,15 +259,13 @@ def test_change_queued_before_the_widget_goes_is_dropped(
     ],
 )
 def test_control_refuses_a_setting_of_another_type(
-    app: QApplication, bind: Callable[[QCheckBox | QSpinBox, Settings, str], None], field: str
+    bind: Callable[[QCheckBox | QSpinBox, Settings, str], None], field: str
 ) -> None:
-    del app
     control = QSpinBox() if bind is bind_value else QCheckBox()
     with pytest.raises(TypeError, match=field):
         bind(control, Settings(), field)
 
 
-def test_member_control_refuses_a_setting_that_is_not_a_list(app: QApplication) -> None:
-    del app
+def test_member_control_refuses_a_setting_that_is_not_a_list() -> None:
     with pytest.raises(TypeError, match='language'):
         bind_member(QCheckBox(), Settings(), 'language', 'en')

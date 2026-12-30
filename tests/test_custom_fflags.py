@@ -8,43 +8,49 @@ from compression.zstd import compress as zstd_compress
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 
-from tests.proxy_fakes import FakeReplacements, attach_runtime
+import pytest
+
 from fleasion.config.settings import Settings
 from fleasion.config.settings_file import SettingsFile
-from fleasion.proxy.http.encoding import compress_dcz, dcz_dictionary_sha256, decompress_body, decompress_dcz
-from fleasion.proxy.http.message import HttpHead
-from fleasion.proxy.http.responses import modified_response
-from fleasion.proxy.roblox_hosts import BASE_INTERCEPT_HOSTS, CUSTOM_FFLAGS_INTERCEPT_HOSTS
 from fleasion.proxy import master as proxy_master
-from fleasion.proxy.system import host_os
-from fleasion.proxy.diagnostics.asset_trace import AssetTrace
-from fleasion.proxy.client_settings.cache import (
-    ClientSettingsCaches,
-    ClientSettingsLocalCache,
-    client_settings_cache_key,
-)
 from fleasion.proxy.addons import custom_fflags as custom_fflags_module
 from fleasion.proxy.addons.custom_fflags import (
     DYNAMIC_VARIABLE_RELOAD_INTERVAL_FLAG,
     CustomFFlagModifier,
     normalize_custom_fflags,
 )
+from fleasion.proxy.client_settings.cache import (
+    ClientSettingsCaches,
+    ClientSettingsLocalCache,
+    client_settings_cache_key,
+)
+from fleasion.proxy.diagnostics.asset_trace import AssetTrace
+from fleasion.proxy.http.encoding import (
+    compress_dcz,
+    dcz_dictionary_sha256,
+    decompress_body,
+    decompress_dcz,
+)
+from fleasion.proxy.http.message import HttpHead
+from fleasion.proxy.http.responses import modified_response
 from fleasion.proxy.inspection.traffic import TrafficInspector
+from fleasion.proxy.roblox_hosts import BASE_INTERCEPT_HOSTS, CUSTOM_FFLAGS_INTERCEPT_HOSTS
 from fleasion.proxy.server import FleasionProxy
-from fleasion.proxy.transport.intercept_scope import InterceptScope
-from fleasion.proxy.transport.upstream_pool import UpstreamPool, UpstreamSettings
 from fleasion.proxy.session.features.client_settings import (
     without_conditional_headers,
     without_internal_headers,
 )
+from fleasion.proxy.system import host_os
+from fleasion.proxy.transport.intercept_scope import InterceptScope
 from fleasion.proxy.transport.upstream import UpstreamConnectResult
+from fleasion.proxy.transport.upstream_pool import UpstreamPool, UpstreamSettings
 from fleasion.proxy.types import Direction, InterceptAction
+from tests.proxy_fakes import FakeReplacements, attach_runtime
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-    import pytest
 
 
 EMBEDDED_CA_FLAG = 'DFFlagHttpUseEmbeddedCaCerts'
@@ -1427,9 +1433,8 @@ def test_master_primes_custom_flag_cache_only_while_player_is_closed(
     assert calls == ['primed']
 
 
-def test_master_launch_preparation_seeds_startup_flags_before_relaunch(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+@pytest.mark.usefixtures('logged')
+def test_master_launch_preparation_seeds_startup_flags_before_relaunch() -> None:
     calls: list[str] = []
     proxy = _TestProxyMaster.__new__(_TestProxyMaster)
     attach_runtime(proxy)
@@ -1439,11 +1444,6 @@ def test_master_launch_preparation_seeds_startup_flags_before_relaunch(
         prime_startup_flag_cache=lambda: calls.append('seeded') or True,
     )
     _set_test_attr(proxy, 'custom_fflag_modifier', modifier)
-
-    def _discard_log(_category: str, _message: str) -> None:
-        pass
-
-    monkeypatch.setattr(proxy_master, 'log_buffer', SimpleNamespace(log=_discard_log))
 
     proxy.prepare_custom_fflags_for_player_launch()
 
@@ -1484,14 +1484,8 @@ def test_master_rearms_delivery_after_outgoing_player_stops() -> None:
 
 
 def test_successful_client_settings_injection_does_not_log_per_refresh(
-    monkeypatch: pytest.MonkeyPatch,
+    logged: list[str],
 ) -> None:
-    calls: list[tuple[str, str]] = []
-
-    def _capture_log(category: str, message: str) -> None:
-        calls.append((category, message))
-
-    monkeypatch.setattr(custom_fflags_module.log_buffer, 'log', _capture_log)
     config = Settings(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'True'})
     modifier = CustomFFlagModifier(config)
     original = b'{"applicationSettings":{"Existing":"True"}}'
@@ -1499,20 +1493,16 @@ def test_successful_client_settings_injection_does_not_log_per_refresh(
     modified = modifier.modify_response('/v2/settings/application/PCDesktopClient', original)
 
     assert modified != original
-    assert calls == []
+    assert logged == []
 
 
 def test_repeated_client_settings_failures_are_rate_limited_and_report_stall(
     monkeypatch: pytest.MonkeyPatch,
+    logged: list[str],
 ) -> None:
-    calls: list[tuple[str, str]] = []
     now = [100.0]
 
-    def _capture_log(category: str, message: str) -> None:
-        calls.append((category, message))
-
     monkeypatch.setattr(custom_fflags_module.time, 'monotonic', lambda: now[0])
-    monkeypatch.setattr(custom_fflags_module.log_buffer, 'log', _capture_log)
     config = Settings(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'True'})
     modifier = CustomFFlagModifier(config)
 
@@ -1523,22 +1513,18 @@ def test_repeated_client_settings_failures_are_rate_limited_and_report_stall(
     now[0] = 131.0
     modifier.modify_response('/v2/settings/application/PCDesktopClient', bad)
 
-    assert len(calls) == 2
-    assert 'Could not decode ClientSettings response' in calls[0][1]
-    assert 'no successfully delivered ClientSettings response for 31s' in calls[1][1]
+    assert len(logged) == 2
+    assert 'Could not decode ClientSettings response' in logged[0]
+    assert 'no successfully delivered ClientSettings response for 31s' in logged[1]
 
 
 def test_successful_client_settings_response_resets_failure_stall_timer(
     monkeypatch: pytest.MonkeyPatch,
+    logged: list[str],
 ) -> None:
-    calls: list[tuple[str, str]] = []
     now = [200.0]
 
-    def _capture_log(category: str, message: str) -> None:
-        calls.append((category, message))
-
     monkeypatch.setattr(custom_fflags_module.time, 'monotonic', lambda: now[0])
-    monkeypatch.setattr(custom_fflags_module.log_buffer, 'log', _capture_log)
     config = Settings(custom_fflags_enabled=True, custom_fflags={'FFlagExample': 'True'})
     modifier = CustomFFlagModifier(config)
 
@@ -1548,8 +1534,8 @@ def test_successful_client_settings_response_resets_failure_stall_timer(
     now[0] = 225.0
     modifier.log_response_failure('decode', 'second failure')
 
-    assert len(calls) == 2
-    assert calls[1][1] == 'second failure'
+    assert len(logged) == 2
+    assert logged[1] == '[CustomFFlags] second failure'
 
 
 def test_runtime_flags_skip_members_of_disabled_fastflag_folders() -> None:

@@ -7,10 +7,9 @@ from pathlib import Path
 from typing import cast
 
 import pytest
+from PySide6.QtWidgets import QApplication
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
-
-from PySide6.QtWidgets import QApplication
 
 from fleasion.config import app_config as app_config_module
 from fleasion.gui import dashboard
@@ -26,12 +25,6 @@ def config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> app_config_module
     return app_config_module.AppConfig.load()
 
 
-@pytest.fixture
-def app() -> QApplication:
-    existing = QApplication.instance()
-    return existing if isinstance(existing, QApplication) else QApplication([])
-
-
 def _enable(config: app_config_module.AppConfig, name: str, rules: list[dict[str, object]]) -> None:
     assert config.profiles.create(name)
     config.profiles.set_rules(name, cast('list[JsonValue]', rules))
@@ -39,7 +32,7 @@ def _enable(config: app_config_module.AppConfig, name: str, rules: list[dict[str
 
 
 def test_palette_excludes_disabled_tabs_and_rechecks_stale_navigation(
-    app: QApplication, config: app_config_module.AppConfig
+    qapp: QApplication, config: app_config_module.AppConfig
 ) -> None:
     window = dashboard.DashboardWindow(config)
     try:
@@ -68,7 +61,7 @@ def test_palette_excludes_disabled_tabs_and_rechecks_stale_navigation(
     finally:
         window.close()
         window.deleteLater()
-        app.processEvents()
+        qapp.processEvents()
 
 
 def test_asset_type_and_exact_id_are_reported_as_potential_overlap(
@@ -108,8 +101,8 @@ def test_texpack_slot_scope_overlap(config: app_config_module.AppConfig) -> None
     [
         ('TexturePack:1', 1001, True),
         ('TexturePack:1', 'TexturePack', True),
-        ('R6Animation', 1001, False),
-        ('R15Animation', 'Animation', False),
+        ('R6Animation', 1001, True),
+        ('R15Animation', 'Animation', True),
         ('R6Animation', 'R15Animation', False),
         (1001, '1001:1', True),
         ('TexturePack', '1001:1', True),

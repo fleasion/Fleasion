@@ -2,12 +2,12 @@
 //! process memory
 
 use std::cell::RefCell;
+use std::io::{Error, ErrorKind};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use super::discovery;
 use super::openssl::{
     ConnectionLayout, LP64_LAYOUT, STRUCT_SIZE, TLS12_VERSION, TLS13_VERSION, WINDOWS_LAYOUT,
     validate_lp64_candidate, validate_tls12, validate_tls13,
@@ -15,9 +15,10 @@ use super::openssl::{
 use super::procfs::{self, MapsEntry};
 use super::{
     AndroidProcess, AndroidScanner, Client, KeyLog, Lookup, Memory, ModuleBounds, Region,
-    RosemaryScanner, SecretMap, Secrets, SkippedArena, SoberProcess, SoberScanner, StopToken,
-    Target, WindowsScanner,
+    RosemaryScanner, SecretMap, Secrets, SkippedArena, SoberHeaps, SoberProcess, SoberScanner,
+    StopToken, Target, WindowsScanner,
 };
+use super::{discovery, platform};
 use crate::tls::{HashAlgorithm, expand_label};
 
 const KIB: u64 = 1024;
@@ -352,6 +353,37 @@ fn tls12_master_secret_is_found_through_either_session_pointer() {
             let found = validate_tls12(&raw, layout, &memory).expect("valid session");
             assert_eq!(found.client_random, random(10));
             assert_eq!(found.secrets, Secrets::Tls12 { master });
+        }
+    }
+}
+
+#[test]
+fn debug_output_never_shows_secrets() {
+    let raw = tls13_connection(&LP64_LAYOUT, random(1), 0);
+    let found = validate_tls13(&raw, &LP64_LAYOUT).expect("valid connection");
+    let mut secrets = SecretMap::default();
+    secrets.insert(found.clone());
+    let mut log = KeyLog::default();
+    log.insert(random(1), "CLIENT_TRAFFIC_SECRET_0", random(200).to_vec());
+
+    // The client random is public, and both print bytes in decimal
+    let shown = [
+        format!("{found:?}"),
+        format!("{secrets:?}"),
+        format!("{log:?}"),
+    ];
+    let mut hidden: Vec<Vec<u8>> = found
+        .secrets
+        .labelled()
+        .iter()
+        .map(|(_, secret)| secret.to_vec())
+        .collect();
+    hidden.push(random(200).to_vec());
+    for text in &shown {
+        assert!(text.contains("CLIENT_TRAFFIC_SECRET_0"), "{text}");
+        for secret in &hidden {
+            let listed = format!("{:?}", &secret[..8]);
+            assert!(!text.contains(listed.trim_matches(['[', ']'])), "{text}");
         }
     }
 }
@@ -1008,6 +1040,68 @@ fn rosemary_nearby_windows_ignore_stale_regions_and_other_processes() {
     assert_eq!(scanner.nearby_windows(pid, &[region]).len(), 1);
 }
 
+// Unreadable pages
+
+/// Reads from `inner` that stop at `hole`, as they do where a page was
+/// unmapped or guarded after the regions were listed
+fn read_up_to_hole(inner: &FakeMemory, hole: Region, address: u64, buffer: &mut [u8]) -> usize {
+    if hole.contains(address) {
+        return 0;
+    }
+    let mut length = buffer.len();
+    if address < hole.start {
+        length = length.min((hole.start - address) as usize);
+    }
+    return inner.read(address, &mut buffer[..length]);
+}
+
+#[test]
+fn an_unreadable_page_does_not_hide_the_rest_of_its_chunk() {
+    let region = Region::new(0x100_0000, 4 * MIB);
+    let holes = [
+        Region::new(region.start, 4096),
+        Region::new(region.start + 64 * KIB, 4096),
+        Region::new(region.start + 64 * KIB, 256 * KIB),
+    ];
+    let mut missed = Vec::new();
+    for hole in holes {
+        for resident_only in [false, true] {
+            let lookup = lookup(targeted(1)).with_resident_only(resident_only);
+
+            let inner = FakeMemory::with_regions(&[region]);
+            install_lp64(&inner, region.start + MIB + 64, 1);
+            let memory = FnMemory {
+                read: |address: u64, buffer: &mut [u8]| {
+                    read_up_to_hole(&inner, hole, address, buffer)
+                },
+            };
+            let rosemary = RosemaryScanner::default().scan(&memory, 1, &[region], None, &lookup);
+            let android = AndroidScanner::default().scan(&memory, &[region], None, &lookup);
+
+            let inner = FakeMemory::with_regions(&[region]);
+            install_windows(&inner, region.start + MIB + 64, 1);
+            let memory = FnMemory {
+                read: |address: u64, buffer: &mut [u8]| {
+                    read_up_to_hole(&inner, hole, address, buffer)
+                },
+            };
+            let windows =
+                WindowsScanner::default().scan(&memory, 1, &[region], WINDOWS_MODULE, &lookup);
+
+            for (name, found) in [
+                ("Rosemary", rosemary),
+                ("Android", android),
+                ("Windows", windows),
+            ] {
+                if !has(&found, 1) {
+                    missed.push((name, hole, resident_only));
+                }
+            }
+        }
+    }
+    assert!(missed.is_empty(), "{missed:?}");
+}
+
 // Community Android
 
 #[test]
@@ -1074,7 +1168,7 @@ fn android_finds_several_client_randoms_in_one_scan() {
 struct FakeSober {
     ticks: Option<u64>,
     regions: Vec<Region>,
-    fallback: Vec<Region>,
+    heaps: SoberHeaps,
     skipped: Vec<(String, u64)>,
     calls: RefCell<Vec<&'static str>>,
 }
@@ -1094,15 +1188,23 @@ impl SoberProcess for FakeSober {
         self.regions.clone()
     }
 
-    fn fallback_regions(&self) -> Vec<Region> {
-        self.calls.borrow_mut().push("fallback");
-        self.fallback.clone()
+    fn heaps(&self) -> SoberHeaps {
+        self.calls.borrow_mut().push("heaps");
+        self.heaps.clone()
     }
 
     fn skipped_anon_rss(&self) -> Vec<(String, u64)> {
         self.calls.borrow_mut().push("skipped");
         self.skipped.clone()
     }
+}
+
+/// Heaps a retry reads from end to end
+fn whole(whole: Vec<Region>) -> SoberHeaps {
+    return SoberHeaps {
+        whole,
+        ..SoberHeaps::default()
+    };
 }
 
 fn scan_sober(
@@ -1122,7 +1224,7 @@ fn sober_targeted_scan_falls_back_to_allocations_past_the_resident_prefix() {
     install_lp64(&memory, start + 3 * MIB, 1);
     let process = FakeSober {
         regions: vec![Region::new(start, prefix)],
-        fallback: vec![Region::new(start, 4 * MIB)],
+        heaps: whole(vec![Region::new(start, 4 * MIB)]),
         ..FakeSober::default()
     };
     assert!(has(
@@ -1145,7 +1247,7 @@ fn sober_finds_a_client_random_across_the_prefix_boundary() {
     install_lp64(&memory, start + prefix - 0x188 - 15, 33);
     let process = FakeSober {
         regions: vec![Region::new(start, prefix)],
-        fallback: vec![Region::new(start, 4 * MIB)],
+        heaps: whole(vec![Region::new(start, 4 * MIB)]),
         ..FakeSober::default()
     };
     assert!(has(
@@ -1310,7 +1412,7 @@ fn sober_miss_reports_coverage_and_skipped_arenas_once_per_generation() {
     let mut process = FakeSober {
         ticks: Some(7),
         regions: vec![Region::new(start, prefix)],
-        fallback: vec![Region::new(start, size), Region::new(other, size)],
+        heaps: whole(vec![Region::new(start, size), Region::new(other, size)]),
         skipped: vec![
             ("[anon:big]".to_owned(), 2048 * 1024),
             ("[anon:tiny]".to_owned(), 4),
@@ -1351,6 +1453,225 @@ fn sober_miss_reports_coverage_and_skipped_arenas_once_per_generation() {
             .skipped
             .is_none()
     );
+}
+
+/// A private mapping of this process, unmapped when dropped
+#[cfg(target_os = "linux")]
+struct Mapping {
+    start: *mut u8,
+    size: usize,
+}
+
+#[cfg(target_os = "linux")]
+impl Mapping {
+    /// A mapping without huge pages, so writing to it makes only the pages
+    /// written resident
+    fn new(size: usize) -> Self {
+        // SAFETY: a fresh private anonymous mapping, unmapped on drop
+        let start = unsafe {
+            let start = libc::mmap(
+                std::ptr::null_mut(),
+                size,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE,
+                -1,
+                0,
+            );
+            assert_ne!(start, libc::MAP_FAILED);
+            libc::madvise(start, size, libc::MADV_NOHUGEPAGE);
+            start.cast::<u8>()
+        };
+        return Self { start, size };
+    }
+
+    fn write(&self, offset: usize, bytes: &[u8]) {
+        assert!(offset + bytes.len() <= self.size);
+        // SAFETY: the bytes land inside the mapping, which nothing borrows
+        unsafe {
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), self.start.add(offset), bytes.len());
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for Mapping {
+    fn drop(&mut self) {
+        // SAFETY: the mapping made in `new`, unmapped once
+        unsafe { libc::munmap(self.start.cast(), self.size) };
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn sober_finds_a_connection_in_a_large_mostly_empty_mapping() {
+    use super::ProcMemory;
+
+    // The seed is this test's own, as every other test shares this process,
+    // and the only whole copy of the connection is the one in the mapping
+    let seed = 177;
+    let mapping = Mapping::new(256 * MIB as usize);
+    let mut raw = tls13_connection(&LP64_LAYOUT, random(seed), 0);
+    mapping.write(160 * MIB as usize + 512, &raw);
+    raw.fill(0);
+    std::hint::black_box(&raw);
+
+    let pid = std::process::id();
+    let memory = ProcMemory::open(pid, true).expect("own memory");
+    let process = procfs::ProcDir::for_pid(pid);
+    let scan = SoberScanner::default().scan(&memory, &process, pid, &lookup(targeted(seed)));
+    assert!(has(&scan.secrets, seed));
+}
+
+#[test]
+fn sober_reads_only_the_resident_parts_of_a_mostly_empty_heap() {
+    let region = Region::new(0x1000_0000, 160 * MIB);
+    let memory = FakeMemory::with_regions(&[region]);
+    let window = region.start + 64 * MIB;
+
+    // Its client random crosses from one window of the page map to the next
+    let connection = window - LP64_LAYOUT.client_random as u64 - 16;
+    install_lp64(&memory, connection, 1);
+    let resident = Region::new(window - 4096, 2 * 4096);
+    memory.page_out(Region::new(region.start, resident.start - region.start));
+    memory.page_out(Region::new(resident.end(), region.end() - resident.end()));
+    let process = FakeSober {
+        heaps: SoberHeaps {
+            sparse: vec![region],
+            ..SoberHeaps::default()
+        },
+        ..FakeSober::default()
+    };
+    let scan = scan_sober(&SoberScanner::default(), &memory, &process, 1);
+    assert!(has(&scan.secrets, 1));
+    assert_eq!(memory.take_reads()[0], (resident.start, 2 * 4096));
+}
+
+/// A Sober process with one heap over 8 MiB, which passes 1 MiB in RAM
+/// between two looks at it
+struct GrowingSober {
+    heap: Region,
+    looks: AtomicUsize,
+}
+
+impl GrowingSober {
+    fn smaps(&self) -> Vec<(MapsEntry, u64)> {
+        let looks = self.looks.fetch_add(1, Ordering::Relaxed) as u64;
+        let resident = 900 + looks * 200;
+        return procfs::parse_smaps(&format!(
+            "{:x}-{:x} rw-p 00000000 00:00 0\nRss: {resident} kB\n",
+            self.heap.start,
+            self.heap.end(),
+        ));
+    }
+}
+
+impl SoberProcess for GrowingSober {
+    fn start_ticks(&self) -> Option<u64> {
+        None
+    }
+
+    fn module_bounds(&self) -> Option<ModuleBounds> {
+        None
+    }
+
+    fn regions(&self) -> Vec<Region> {
+        vec![Region::new(self.heap.start, 2 * MIB)]
+    }
+
+    fn heaps(&self) -> SoberHeaps {
+        procfs::sober_heaps(&self.smaps())
+    }
+
+    fn skipped_anon_rss(&self) -> Vec<(String, u64)> {
+        Vec::new()
+    }
+}
+
+#[test]
+fn sober_searches_all_of_a_heap_that_grows_during_the_scan() {
+    let heap = Region::new(0x1000_0000, 32 * MIB);
+    let memory = FakeMemory::with_regions(&[heap]);
+    install_lp64(&memory, heap.start + 20 * MIB, 1);
+    let process = GrowingSober {
+        heap,
+        looks: AtomicUsize::new(0),
+    };
+    let scan = SoberScanner::default().scan(&memory, &process, 1, &lookup(targeted(1)));
+    assert!(has(&scan.secrets, 1));
+}
+
+/// A process's memory, counting how often it is read
+#[cfg(target_os = "linux")]
+struct CountedMemory {
+    inner: super::ProcMemory,
+    reads: AtomicUsize,
+}
+
+#[cfg(target_os = "linux")]
+impl Memory for CountedMemory {
+    fn read(&self, address: u64, buffer: &mut [u8]) -> usize {
+        self.reads.fetch_add(1, Ordering::Relaxed);
+        return self.inner.read(address, buffer);
+    }
+
+    fn has_quit(&self) -> bool {
+        return self.inner.has_quit();
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn scans_end_when_the_process_quits() {
+    let mut child = std::process::Command::new("sleep")
+        .arg("60")
+        .spawn()
+        .expect("a child process");
+    let pid = child.id();
+    let open = super::ProcMemory::open(pid, true).expect("the child's memory");
+    let vm_readv = super::ProcMemory::vm_readv_only(pid);
+    child.kill().expect("a running child");
+    child.wait().expect("a stopped child");
+
+    // Each of the 16 chunks has 1,024 pages that could be tried on their own
+    let regions = [Region::new(0x1000_0000, 64 * MIB)];
+    for inner in [open, vm_readv] {
+        let memory = CountedMemory {
+            inner,
+            reads: AtomicUsize::new(0),
+        };
+        let lookup = lookup(targeted(1)).with_threads(threads(4));
+        let found = AndroidScanner::default().scan(&memory, &regions, None, &lookup);
+        assert!(found.is_empty());
+        let reads = memory.reads.load(Ordering::Relaxed);
+        assert!((1..=4).contains(&reads), "{reads} reads");
+    }
+}
+
+// Windows and macOS process state
+
+#[test]
+fn windows_pages_trimmed_from_the_working_set_are_still_in_ram() {
+    let location = |location: usize| location << 22;
+    assert!(platform::page_in_ram(1));
+    assert!(platform::page_in_ram(location(1)));
+    // Never touched, in the page file, and a location not in use
+    for attributes in [0, location(2), location(3)] {
+        assert!(!platform::page_in_ram(attributes));
+    }
+    // A valid page's bits there hold its NUMA node and whether it is locked
+    assert!(platform::page_in_ram(1 | location(2)));
+}
+
+#[test]
+fn a_macos_process_that_quit_is_not_a_permission_problem() {
+    let refused = || Error::from(ErrorKind::PermissionDenied);
+    let denied = platform::mach_error(7, false, refused());
+    assert_eq!(denied.kind(), ErrorKind::PermissionDenied);
+    assert!(platform::empty_if_quit::<Vec<Region>>(Err(denied)).is_err());
+
+    let quit = platform::mach_error(7, true, refused());
+    assert_eq!(quit.kind(), ErrorKind::NotFound);
+    assert!(platform::empty_if_quit::<Vec<Region>>(Err(quit)).is_ok_and(|found| found.is_empty()));
 }
 
 // /proc parsing
@@ -1417,11 +1738,21 @@ fn sober_fallback_is_budgeted_and_includes_small_sparse_mappings() {
         0xC_0000_0000 + 7 * gib,
         0xD_0000_0000 + 4 * MIB,
     ));
+    let heaps = procfs::sober_heaps(&smaps);
     assert_eq!(
-        procfs::sober_fallback_regions(&smaps),
+        heaps.whole,
         [
             Region::new(0x9_0000_0000, 3 * gib),
             Region::new(0xD_0000_0000, 4 * MIB)
+        ]
+    );
+
+    // What it leaves out is still searched, where it is resident
+    assert_eq!(
+        heaps.sparse,
+        [
+            Region::new(0x10_0000, 2 * gib),
+            Region::new(0xC_0000_0000, 7 * gib)
         ]
     );
 }
@@ -1670,6 +2001,91 @@ fn rosemary_discovery_skips_studio_zombies_and_unrelated_processes() {
     std::fs::create_dir_all(root.path().join("self")).expect("non-numeric entry");
     assert_eq!(discovery::find_rosemary(root.path()), Some(300));
     assert_eq!(discovery::find_rosemary(&root.path().join("missing")), None);
+}
+
+#[test]
+fn rosemary_discovery_reads_the_launch_target_and_not_the_whole_command_line() {
+    let root = TempDir::new();
+    let bundle = "/home/studio/Rosemary Studio/Roblox.app";
+    // Processes that only mention the client, or run something else in it
+    let others: [&[&str]; 5] = [
+        &["/usr/bin/tail", "-f", "/var/log/rosemary/RobloxPlayer.log"],
+        &[
+            "/usr/bin/bash",
+            "-c",
+            "rosemary run /Applications/Roblox.app",
+        ],
+        &[
+            "/usr/bin/rosemary",
+            "run",
+            "/usr/bin/open",
+            "/Applications/Roblox.app",
+        ],
+        &["/usr/bin/rosemary", "--version"],
+        &["/usr/bin/rosemary", "run", "/Applications/RobloxStudio.app"],
+    ];
+    for (pid, args) in (100..).zip(others) {
+        FakeProcess::new(&root, pid).cmdline(args).rss(9000);
+    }
+    assert_eq!(discovery::find_rosemary(root.path()), None);
+
+    let executable = format!("{bundle}/Contents/MacOS/RobloxPlayer");
+    let players: [&[&str]; 6] = [
+        &["rosemary", "run", "--emulated=x86-64-strict", bundle],
+        &["rosemary", "run", "-n", bundle],
+        &["/opt/studio/rosemary", "run", bundle],
+        &["rosemary", bundle, "roblox-player:1+launchmode:play"],
+        &["rosemary", "run", "--native", "--new-instance", &executable],
+        &["rosemary", "/Volumes/Host/games/RobloxPlayer.app/"],
+    ];
+    for (pid, args) in (200..).zip(players) {
+        FakeProcess::new(&root, pid)
+            .cmdline(args)
+            .rss(u64::from(pid));
+        assert_eq!(discovery::find_rosemary(root.path()), Some(pid), "{args:?}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn clients_are_still_found_after_an_update_replaces_their_executable() {
+    let root = TempDir::new();
+    let uid = owner_uid(&root);
+    FakeProcess::new(&root, 100)
+        .cmdline(&["/usr/bin/mocktail"])
+        .exe("/usr/bin/mocktail (deleted)")
+        .libroblox(true)
+        .rss(800);
+    FakeProcess::new(&root, 200)
+        .cmdline(&["/usr/bin/cordial-run"])
+        .exe("/usr/bin/cordial-run (deleted)")
+        .libroblox(true)
+        .rss(900);
+    FakeProcess::new(&root, 300)
+        .file("comm", "Main\n")
+        .exe("/opt/sober/sober (deleted)")
+        .rss(700);
+    for (client, pid) in [(Client::Mocktail, 100), (Client::Cordial, 200)] {
+        assert_eq!(
+            discovery::find_android(root.path(), uid, &[client], || false),
+            Some(AndroidProcess { pid, client })
+        );
+    }
+    assert_eq!(discovery::find_sober(root.path()), Some(300));
+
+    // Their own data mappings carry the same mark
+    let maps = procfs::parse_maps(
+        "10000-20000 rw-p 00000000 08:01 7 /opt/Roblox.app/Contents/MacOS/RobloxPlayer (deleted)\n\
+         20000-30000 rw-p 00000000 08:01 9 /data/app/lib/libroblox.so (deleted)\n",
+    );
+    assert_eq!(
+        procfs::rosemary_regions(&maps),
+        [Region::new(0x1_0000, 0x1_0000)]
+    );
+    assert_eq!(
+        procfs::android_regions(&maps),
+        [Region::new(0x2_0000, 0x1_0000)]
+    );
 }
 
 #[cfg(unix)]
@@ -1951,8 +2367,40 @@ fn keylog_files_skip_symlinks_large_files_and_stop_at_non_ascii() {
 
     let large = dir.path().join("large.log");
     let file = std::fs::File::create(&large).expect("large file");
-    file.set_len(8 * 1024 * 1024 + 1).expect("length");
+    file.set_len(MIB + 1).expect("length");
     assert!(KeyLog::read(&large).is_empty());
+}
+
+#[test]
+fn large_keylogs_give_their_newest_secrets() {
+    let limit = MIB as usize;
+    let dir = TempDir::new();
+    let path = dir.path().join("keys.log");
+    let line = |seed: u8| {
+        format!(
+            "CLIENT_TRAFFIC_SECRET_0 {} {}\n",
+            format!("{seed:02x}").repeat(32),
+            "11".repeat(32)
+        )
+    };
+
+    // Old secrets, then as many newer bytes as are read, exactly
+    let newest = line(3);
+    let first_kept = line(2);
+    let filler = "#".repeat(limit - first_kept.len() - newest.len() - 1);
+    let tail = format!("{first_kept}{filler}\n{newest}");
+    assert_eq!(tail.len(), limit);
+    std::fs::write(&path, format!("{}{tail}", line(1))).expect("key log");
+    let log = KeyLog::read(&path);
+    assert!(log.get(&[1; 32]).is_none());
+    assert!(log.get(&[2; 32]).is_some());
+    assert!(log.get(&[3; 32]).is_some());
+
+    // A line cut by where reading starts is left out, not misread
+    std::fs::write(&path, format!("{}{first_kept}{filler}#\n{newest}", line(1))).expect("key log");
+    let log = KeyLog::read(&path);
+    assert!(log.get(&[2; 32]).is_none());
+    assert!(log.get(&[3; 32]).is_some());
 }
 
 // Every scanner

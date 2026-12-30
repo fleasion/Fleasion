@@ -136,10 +136,6 @@ class TexturePackPage(QScrollArea):
         """Stop loading the pack on show, keeping what has loaded."""
         self._jobs.advance()
 
-    def wait(self) -> None:
-        """Stop loading, and wait for the downloads under way, as on shutdown."""
-        self._jobs.wait()
-
     def clear(self) -> None:
         """Forget the pack on show."""
         self.cancel()

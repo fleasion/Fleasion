@@ -11,14 +11,14 @@ import pytest
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
-from PySide6.QtWidgets import QApplication
+from libfleasion.animation import Rig
 
-from tests.config_fakes import current_maps
 from fleasion.config import app_config as app_config_module
 from fleasion.gui import conflicts
-from fleasion.proxy.addons.texture_stripper import TextureStripper
+from fleasion.proxy.addons.texture_stripper import TextureStripper, batch_request
 from fleasion.proxy.replacement_index import ReplacementIndex
 from fleasion.utils.formats.json_types import JsonValue
+from tests.config_fakes import current_maps
 
 if TYPE_CHECKING:
     from fleasion.config.types import ReplacementMaps
@@ -29,12 +29,6 @@ def config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> app_config_module
     monkeypatch.setattr(app_config_module, 'CONFIG_FILE', tmp_path / 'settings.json')
     monkeypatch.setattr(app_config_module, 'CONFIGS_FOLDER', tmp_path / 'configs')
     return app_config_module.AppConfig.load()
-
-
-@pytest.fixture
-def app() -> QApplication:
-    instance = QApplication.instance()
-    return instance if isinstance(instance, QApplication) else QApplication([])
 
 
 def _enable(config: app_config_module.AppConfig, name: str, key: str, *, mode: str = 'id') -> None:
@@ -64,15 +58,27 @@ def _process(
 
 
 @pytest.mark.parametrize('mode', ['id', 'cdn', 'local'])
-def test_virtual_animation_config_has_no_effective_proxy_route(
-    config: app_config_module.AppConfig, mode: str
+def test_virtual_animation_config_routes_each_rig(
+    config: app_config_module.AppConfig, mode: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    def download(url: str, _dest: Path, _label: str) -> bool:
+        return url == 'https://example.invalid/animation'
+
+    def local_copy(asset_id: int) -> str:
+        return f'{asset_id}.dat'
+
+    monkeypatch.setattr(
+        'fleasion.proxy.addons.texture_stripper.router.download_remote_file', download
+    )
     _enable(config, 'r6', 'R6Animation', mode=mode)
     _enable(config, 'r15', 'R15Animation', mode=mode)
+
+    # Two rigs never share an animation, so these rules don't conflict
     assert conflicts.find_conflicts(config.profiles) == []
     replacements = current_maps(config).maps
     assert 'R6Animation' in replacements[{'id': 0, 'cdn': 2, 'local': 3}[mode]]
     stripper = TextureStripper(ReplacementIndex(config.profiles))
+    monkeypatch.setattr(stripper.precheck, 'local_copy', local_copy)
     result = _process(
         stripper,
         {'assetId': 1001, 'assetType': 'Animation', 'assetTypeId': 24, 'requestId': 'a'},
@@ -80,11 +86,38 @@ def test_virtual_animation_config_has_no_effective_proxy_route(
         batch=f'anim-{mode}',
     )
     assert result['assetId'] == 1001
-    assert not stripper.has_pending()
-    assert not stripper.routes.anim_pending
+
+    # Both rules name one file, which then serves both rigs and no others
+    candidates = stripper.routes.anim_pending[f'anim-{mode}_a']
+    assert len({candidate.path for candidate in candidates}) == 1
+    assert [candidate.rigs for candidate in candidates] == [{Rig.R6}, {Rig.R15}]
 
 
-def test_virtual_animation_rig_scopes_are_disjoint_even_if_routing_is_added() -> None:
+@pytest.mark.parametrize('key', ['R6Animation', 'R15Animation', 'NonPlayerAnimation'])
+def test_two_configs_that_claim_the_same_rig_conflict(
+    config: app_config_module.AppConfig, key: str
+) -> None:
+    _enable(config, 'a', key)
+    _enable(config, 'b', key)
+
+    (conflict,) = conflicts.find_conflicts(config.profiles)
+
+    assert (conflict.asset, conflict.potential) == (key, False)
+    assert conflict.winner.config == 'b'
+
+
+def test_a_rig_rule_can_overlap_a_rule_for_every_animation(
+    config: app_config_module.AppConfig,
+) -> None:
+    _enable(config, 'rig', 'R6Animation')
+    _enable(config, 'every', 'Animation')
+
+    (conflict,) = conflicts.find_conflicts(config.profiles)
+
+    assert conflict.potential
+
+
+def test_virtual_animation_rig_scopes_are_disjoint() -> None:
     r6 = conflicts._request_scope('R6Animation')  # pyright: ignore[reportPrivateUsage]
     r15 = conflicts._request_scope('R15Animation')  # pyright: ignore[reportPrivateUsage]
     nonplayer = conflicts._request_scope('NonPlayerAnimation')  # pyright: ignore[reportPrivateUsage]
@@ -113,7 +146,7 @@ def test_exact_inert_texturepack_keys_are_not_reported_as_conflicts(
         assert data
         return {0: 0}
 
-    monkeypatch.setattr(stripper, 'request_slot_map', generated_slot_map)
+    monkeypatch.setattr(batch_request, 'request_slot_map', generated_slot_map)
     result = _process(
         stripper,
         {'assetId': 1001, 'assetType': 'TexturePack', 'assetTypeId': 63, 'requestId': 'a'},
@@ -139,7 +172,7 @@ def test_canonical_texturepack_key_still_matches_and_reports_exact_conflict(
         assert data
         return {0: 0}
 
-    monkeypatch.setattr(stripper, 'request_slot_map', generated_slot_map)
+    monkeypatch.setattr(batch_request, 'request_slot_map', generated_slot_map)
     result = _process(
         stripper,
         {'assetId': 1001, 'assetType': 'TexturePack', 'assetTypeId': 63, 'requestId': 'a'},

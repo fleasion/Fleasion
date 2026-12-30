@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-import threading
+import asyncio
+import contextlib
+from concurrent.futures import Future, InvalidStateError
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -20,17 +22,25 @@ class PendingIntercept:
         Whether the request or the response is held.
     data : bytearray
         The wire bytes to send, replaced when the user edits them.
-    event : threading.Event
-        Set once the GUI has decided.
-    action : InterceptAction | None
-        The decision, once made.
+    preview : str | None
+        The text the GUI was given to show and edit, once it asked for one.
     """
 
-    __slots__ = ('action', 'data', 'entry_id', 'event', 'stage')
+    __slots__ = ('_decision', 'data', 'entry_id', 'preview', 'stage')
 
     def __init__(self, entry_id: int, stage: Direction, data: bytes) -> None:
         self.entry_id = entry_id
         self.stage = stage
         self.data = bytearray(data)
-        self.event = threading.Event()
-        self.action: InterceptAction | None = None
+        self.preview: str | None = None
+        self._decision: Future[InterceptAction] = Future()
+
+    def decide(self, action: InterceptAction) -> None:
+        """Let the traffic continue as *action* says, from any thread."""
+        # Refused once decided, or once the connection ended
+        with contextlib.suppress(InvalidStateError):
+            self._decision.set_result(action)
+
+    async def decision(self) -> InterceptAction:
+        """Wait for the GUI without taking up a thread, as any number may be held."""
+        return await asyncio.wrap_future(self._decision)
