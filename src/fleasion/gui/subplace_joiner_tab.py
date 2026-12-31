@@ -971,6 +971,9 @@ class SubplaceJoinerTab(QWidget):
         self.search_btn = QPushButton(tr('ui.gui.subplace_joiner_tab.search'))
         self.search_btn.clicked.connect(self.on_search_clicked)
         row0.addWidget(self.search_btn, 0)
+        library_btn = QPushButton(tr('library.title'))
+        library_btn.clicked.connect(self._show_library)
+        row0.addWidget(library_btn, 0)
         top_layout.addLayout(row0)
         yield
 
@@ -986,9 +989,6 @@ class SubplaceJoinerTab(QWidget):
         self.favorite_btn = QPushButton(tr('ui.gui.subplace_joiner_tab.favorite'))
         self.favorite_btn.clicked.connect(self.on_favorite_clicked)
         row1.addWidget(self.favorite_btn, 0)
-        library_btn = QPushButton(tr('library.title'))
-        library_btn.clicked.connect(self._show_library)
-        row1.addWidget(library_btn, 0)
         sort_combo = QComboBox()
         for label, value in (
             (tr('subplace.sort.place_id_asc'), 'place_id_asc'),
