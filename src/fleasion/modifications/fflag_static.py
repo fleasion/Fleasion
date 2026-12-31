@@ -37,7 +37,7 @@ from fleasion.modifications.fflag_x86_initializers import extract_x86_compiled_i
 from fleasion.utils.formats.json_types import as_object_dict, as_object_list
 from fleasion.utils.linux.client_keys import LinuxClientKey, LinuxClientRuntime
 from fleasion.utils.paths import FFLAG_SCANS_DIR, LOCAL_APPDATA
-lazy from fleasion.utils.linux import desktop as platform_linux
+lazy from fleasion.utils.linux import client_registry as linux_clients, desktop as platform_linux
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -1137,8 +1137,13 @@ def _detect_linux_binary() -> ClientBinary | None:
     installation = platform_linux.get_selected_linux_client_installation()
     if installation is None:
         return None
-    if installation.client.runtime is LinuxClientRuntime.ROSEMARY:
-        bundle = installation.app_bundle
+    nightcap_mac = installation.key is LinuxClientKey.NIGHTCAP_MAC
+    if installation.client.runtime is LinuxClientRuntime.ROSEMARY or nightcap_mac:
+        bundle = (
+            linux_clients.nightcap_mac_bundle(installation.paths.data_root)
+            if nightcap_mac
+            else installation.app_bundle
+        )
         if bundle is None:
             return None
         binary = bundle / 'Contents' / 'MacOS' / 'RobloxPlayer'

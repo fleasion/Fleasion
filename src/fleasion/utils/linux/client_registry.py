@@ -1,6 +1,6 @@
 """Registry and discovery for supported Linux Roblox clients.
 
-Sober, Mocktail, Nightcap and Cordial support Flatpak metadata and app-scoped
+Sober, Mocktail, Nightcap, Nightcap Mac and Cordial support Flatpak metadata and app-scoped
 proxy settings. All but Sober can also be installed natively, with their folders
 in the user's XDG ones.
 
@@ -12,6 +12,7 @@ Rosemary client.
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -21,6 +22,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal, Protocol, TypedDict, Unpack
 
+from fleasion.utils.formats.json_types import as_json_object
 from libfleasion import keyscan
 
 from .client_keys import ROSEMARY_CLIENT_KEYS, LinuxClientKey, LinuxClientRuntime
@@ -28,6 +30,7 @@ from .clients import nutmeg, quadra
 from .clients.rosemary import (
     RosemaryLauncher,
     RosemaryPrefix,
+    desktop_entry_command,
     executable_file,
     launcher_folders,
     player_bundle,
@@ -279,6 +282,9 @@ class LinuxClientInstallation:
             if self.executable is None:
                 return None
             command = [str(self.executable), 'run', self.app_id]
+        if not uri and self.key is LinuxClientKey.NIGHTCAP_MAC:
+            # Without a link it opens its own launcher rather than Roblox
+            command.append('--play')
         if uri:
             if self.client.runtime is LinuxClientRuntime.ROSEMARY:
                 command.extend(('-protocolString', uri))
@@ -363,6 +369,29 @@ NIGHTCAP_CLIENT = LinuxClientDescriptor(
     proxy_environment_names=MOCKTAIL_CLIENT.proxy_environment_names,
 )
 
+NIGHTCAP_MAC_APPIMAGE_DESKTOP_ID = 'io.github.CoderDayton.nightcap-mac.appimage.desktop'
+NIGHTCAP_MAC_CLIENT = LinuxClientDescriptor(
+    key=LinuxClientKey.NIGHTCAP_MAC,
+    display_name='Nightcap Mac',
+    app_id='io.github.CoderDayton.nightcap-mac',
+    desktop_ids=('io.github.CoderDayton.nightcap-mac.desktop', NIGHTCAP_MAC_APPIMAGE_DESKTOP_ID),
+    xdg_namespace='nightcap',
+    process_names=('nightcap',),
+    engine_process_names=('nightcap',),
+    cgroup_marker='app-flatpak-io.github.CoderDayton.nightcap-mac',
+    config_filename='config.yaml',
+    # Laid out like the Resources folder of Roblox and read in place of it
+    resource_relative_paths=(Path('mods/files'),),
+    cache_storage_relative_path=Path('player/rbx-storage'),
+    # These win over its own settings, which can't hold a fixed proxy and the system's at once
+    proxy_environment_names=(
+        'NIGHTCAP_HTTP_PROXY_SCHEME',
+        'NIGHTCAP_HTTP_PROXY_HOST',
+        'NIGHTCAP_HTTP_PROXY_PORT',
+        'NIGHTCAP_USE_SYSTEM_PROXY',
+    ),
+)
+
 CORDIAL_CLIENT = LinuxClientDescriptor(
     key=LinuxClientKey.CORDIAL,
     display_name='Cordial',
@@ -428,6 +457,7 @@ LINUX_CLIENTS = (
     ROSEMARY_CLIENT,
     MOCKTAIL_CLIENT,
     NIGHTCAP_CLIENT,
+    NIGHTCAP_MAC_CLIENT,
     CORDIAL_CLIENT,
 )
 LINUX_CLIENTS_BY_KEY: Mapping[str, LinuxClientDescriptor] = MappingProxyType(
@@ -690,6 +720,73 @@ def running_community_launchers(
         except OSError, IndexError, ValueError:
             continue
     return tuple(sorted(sessions, key=lambda session: session.pid))
+
+
+def _maps_macos_player(process: Path) -> bool:
+    """Whether a process loaded the Player, which its launcher, tools and Studio never do."""
+    with (process / 'maps').open(encoding='utf-8', errors='replace') as maps:
+        return any(
+            line.rstrip('\n').removesuffix(' (deleted)').endswith('/Contents/MacOS/RobloxPlayer')
+            for line in maps
+        )
+
+
+def _is_nightcap_mac_copy(process: Path, installation: LinuxClientInstallation | None) -> bool:
+    """Whether a process belongs to this copy of Nightcap Mac, Flatpak or native."""
+    if installation is None:
+        return True
+    cgroup = (process / 'cgroup').read_text(encoding='utf-8', errors='replace')
+    in_flatpak = f'{NIGHTCAP_MAC_CLIENT.cgroup_marker}-' in cgroup
+    return in_flatpak == (installation.client.runtime is LinuxClientRuntime.FLATPAK)
+
+
+def running_nightcap_mac_players(
+    installation: LinuxClientInstallation | None = None, *, proc_root: Path = Path('/proc')
+) -> tuple[MocktailSession, ...]:
+    """Find the Players that Nightcap Mac runs, each inside its own `nightcap` process.
+
+    Parameters
+    ----------
+    installation
+        The copy whose Players to find, Flatpak or native, or None for both.
+    """
+    sessions: list[MocktailSession] = []
+    for entry in proc_entries(proc_root):
+        # Roblox renames its main thread, so only argv tells the program
+        program = (entry.cmdline_head() or b'').split(b'\0', 1)[0]
+        if program.rsplit(b'/', 1)[-1] != b'nightcap' or not entry.owned_by_current_user():
+            continue
+        try:
+            if not _maps_macos_player(entry.path) or not _is_nightcap_mac_copy(
+                entry.path, installation
+            ):
+                continue
+            fields = (entry.path / 'stat').read_text(encoding='utf-8').rsplit(')', 1)[1].split()
+            sessions.append(MocktailSession(entry.pid, int(fields[19])))
+        except OSError, IndexError, ValueError:
+            continue
+    return tuple(sorted(sessions, key=lambda session: session.pid))
+
+
+def nightcap_mac_player_pid() -> int | None:
+    """Return the newest Player that Nightcap Mac runs, or None."""
+    newest = max(
+        running_nightcap_mac_players(), key=lambda session: session.start_ticks, default=None
+    )
+    return newest.pid if newest is not None else None
+
+
+def nightcap_mac_bundle(data_root: Path) -> Path | None:
+    """Return the Roblox build Nightcap Mac starts, which isn't always the newest one it has."""
+    try:
+        record = as_json_object(json.loads((data_root / 'current.json').read_text('utf-8'))) or {}
+    except OSError, ValueError:
+        return None
+    payload = record.get('payload_path')
+    if not isinstance(payload, str):
+        return None
+    bundle = player_bundle(data_root / payload / 'RobloxPlayer.app')
+    return bundle if bundle is not None and _is_within(bundle, data_root / 'payloads') else None
 
 
 def running_cordial_players(
@@ -1127,6 +1224,16 @@ def native_nightcap_desktop(home: Path, environ: Mapping[str, str]) -> bool:
     return keyscan.native_nightcap_desktop(home, data_dirs or None)
 
 
+def _native_nightcap_mac(
+    home: Path, environ: Mapping[str, str], which: Callable[[str], str | None]
+) -> Path | None:
+    """Return Nightcap Mac's program, or the AppImage it added to the app menu."""
+    if (program := executable_file(which('nightcap'))) is not None:
+        return program
+    command = desktop_entry_command(home, environ, NIGHTCAP_MAC_APPIMAGE_DESKTOP_ID)
+    return executable_file(command[0]) if command else None
+
+
 def detect_installed_clients(
     *,
     home: str | Path | None = None,
@@ -1178,6 +1285,17 @@ def detect_installed_clients(
                         executable=binary,
                     )
                 )
+    if not any(item.key is LinuxClientKey.NIGHTCAP_MAC for item in detected):
+        program = _native_nightcap_mac(resolved_home, environment, find_executable)
+        if program is not None:
+            native_mac = replace(NIGHTCAP_MAC_CLIENT, runtime=LinuxClientRuntime.NATIVE)
+            detected.append(
+                LinuxClientInstallation(
+                    client=native_mac,
+                    paths=native_mac.paths(home=home, environ=environment),
+                    executable=program,
+                )
+            )
     # The Cordial shell, not cordial-run, is the public CLI/deep-link entry
     cordial_shell = find_executable('cordial-shell')
     if cordial_shell and not any(item.key is LinuxClientKey.CORDIAL for item in detected):
@@ -1273,6 +1391,8 @@ def _running_client_sessions(
         # The native Sober window runs before its Android Main process starts
         # It still represents the most recently opened Roblox client
         return _running_sober_sessions(proc_root=proc_root, launcher=None)
+    if installation.key is LinuxClientKey.NIGHTCAP_MAC:
+        return running_nightcap_mac_players(installation, proc_root=proc_root)
 
     # Native clients are told apart by their program and sandboxed ones by their Flatpak
     native = installation.client.runtime is LinuxClientRuntime.NATIVE

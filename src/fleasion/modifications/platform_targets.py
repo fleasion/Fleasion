@@ -217,7 +217,7 @@ def _original_sources(resource_dir: Path | None) -> tuple[list[Path], list[Path]
         data = platform_linux.SOBER_DATA_DIR
         packages = sorted(data.glob('packages/*/com.roblox.client/base.apk'))
         return [data / 'assets', platform_linux.SOBER_LEGACY_EXE_DIR], packages
-    if key not in _ANDROID_CLIENT_KEYS:
+    if key not in _ANDROID_CLIENT_KEYS and key != LinuxClientKey.NIGHTCAP_MAC:
         return None
 
     if resource_dir is not None:
@@ -227,6 +227,9 @@ def _original_sources(resource_dir: Path | None) -> tuple[list[Path], list[Path]
         client = installation.paths if installation is not None else None
     if client is None:
         return None
+    if key == LinuxClientKey.NIGHTCAP_MAC:
+        bundle = linux_clients.nightcap_mac_bundle(client.data_root)
+        return ([bundle / 'Contents/Resources'], []) if bundle is not None else None
     if key == LinuxClientKey.NIGHTCAP:
         payloads = client.data_root.parent.parent / 'payloads'
         return [], _newest_first(payloads.glob('*/sober_apk/base.apk'))
