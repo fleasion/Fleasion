@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import sys
 from types import ModuleType
 
@@ -21,6 +22,26 @@ def test_main_starts_application(monkeypatch: pytest.MonkeyPatch) -> None:
     entrypoint.main()
 
     assert calls == ['application']
+
+
+def test_main_drops_the_bundle_paths_before_the_application_starts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    library_paths: list[str | None] = []
+    app_module = ModuleType('fleasion.app.core')
+    app_module.__dict__['run_application'] = lambda: library_paths.append(
+        os.environ.get('LD_LIBRARY_PATH')
+    )
+
+    monkeypatch.setattr(entrypoint.sys, 'argv', ['fleasion'])
+    monkeypatch.setattr(entrypoint.sys, 'platform', 'linux')
+    monkeypatch.setattr(entrypoint.sys, '_MEIPASS', '/bundle', raising=False)
+    monkeypatch.setenv('LD_LIBRARY_PATH', '/bundle')
+    monkeypatch.setitem(sys.modules, 'fleasion.app.core', app_module)
+
+    entrypoint.main()
+
+    assert library_paths == [None]
 
 
 def test_main_routes_linux_proxy_helper_without_importing_application(

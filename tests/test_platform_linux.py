@@ -1,6 +1,7 @@
+import os
 from dataclasses import replace
 from pathlib import Path
-from typing import Never, cast
+from typing import Never
 
 import pytest
 
@@ -259,33 +260,6 @@ def test_arch_gui_dependency_check_accepts_installed_qt6_base(
     assert platform_linux.missing_linux_gui_packages(os_release_path=os_release) == []
 
 
-def test_arch_gui_dependency_check_uses_host_libraries_when_frozen(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    os_release = tmp_path / 'os-release'
-    os_release.write_text('ID=arch\n', encoding='utf-8')
-    bundle_root = tmp_path / '_MEI12345'
-    host_libs = tmp_path / 'host-libs'
-    calls: list[tuple[list[str], dict[str, object]]] = []
-
-    monkeypatch.setattr(platform_linux.shutil, 'which', _pacman_path)
-    monkeypatch.setattr(platform_linux.sys, '_MEIPASS', str(bundle_root), raising=False)
-    monkeypatch.setenv('LD_LIBRARY_PATH', f'{bundle_root}:{host_libs}')
-    monkeypatch.setenv('LD_LIBRARY_PATH_ORIG', str(host_libs))
-
-    def run(command: list[str], **kwargs: object) -> _TextProcessResult:
-        calls.append((command, kwargs))
-        return platform_linux.subprocess.CompletedProcess(command, 0, 'qt6-base 6.11.1-1\n', '')
-
-    monkeypatch.setattr(platform_linux.subprocess, 'run', run)
-
-    assert platform_linux.missing_linux_gui_packages(os_release_path=os_release) == []
-    assert calls[0][0] == ['/usr/bin/pacman', '-Q', 'qt6-base']
-    env = cast('dict[str, str]', calls[0][1]['env'])
-    assert env['LD_LIBRARY_PATH'] == str(host_libs)
-    assert 'LD_LIBRARY_PATH_ORIG' not in env
-
-
 def test_non_arch_gui_dependency_check_does_not_query_pacman(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -306,7 +280,7 @@ def _detached_kwargs_with_env(env: dict[str, str] | None = None) -> dict[str, ob
     kwargs: dict[str, object] = dict(
         platform_linux._DETACHED_POPEN_KWARGS  # pyright: ignore[reportPrivateUsage]
     )
-    kwargs['env'] = env or platform_linux._host_subprocess_env()  # pyright: ignore[reportPrivateUsage]
+    kwargs['env'] = env or os.environ.copy()
     return kwargs
 
 
@@ -646,46 +620,6 @@ def test_launch_as_standard_user_runs_sober_flatpak_for_roblox_uri(
             _detached_kwargs_with_env(),
         )
     ]
-
-
-def test_launch_as_standard_user_strips_pyinstaller_env_for_sober_uri(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    calls: list[tuple[list[str], dict[str, object]]] = []
-    bundle_root = tmp_path / '_MEI12345'
-    host_libs = tmp_path / 'host-libs'
-    installation = _flatpak_installation(SOBER_CLIENT, tmp_path, executable='flatpak')
-
-    monkeypatch.setattr(
-        platform_linux,
-        'get_selected_linux_client_installation',
-        _selected_installation(installation),
-    )
-    monkeypatch.setattr(platform_linux.os, 'geteuid', _standard_euid)
-    monkeypatch.setattr(platform_linux, 'is_roblox_running', _not_running)
-    monkeypatch.setattr(platform_linux, 'wait_for_roblox_window', _wait_for_window)
-    monkeypatch.setattr(platform_linux.sys, '_MEIPASS', str(bundle_root), raising=False)
-    monkeypatch.setenv('LD_LIBRARY_PATH', f'{bundle_root}:{host_libs}')
-    monkeypatch.delenv('LD_LIBRARY_PATH_ORIG', raising=False)
-    monkeypatch.setattr(
-        platform_linux.shutil,
-        'which',
-        _flatpak_command_path,
-    )
-
-    def fake_popen(args: list[str], **kwargs: object) -> object:
-        calls.append((args, kwargs))
-        return object()
-
-    monkeypatch.setattr(platform_linux.subprocess, 'Popen', fake_popen)
-
-    uri = 'roblox-player:1+launchmode:app'
-    assert platform_linux.launch_as_standard_user(uri)
-
-    assert calls[0][0] == ['flatpak', 'run', platform_linux.SOBER_APP_ID, uri]
-    env = cast('dict[str, str]', calls[0][1]['env'])
-    assert env['LD_LIBRARY_PATH'] == str(host_libs)
-    assert 'LD_LIBRARY_PATH_ORIG' not in env
 
 
 def test_launch_as_standard_user_does_not_restart_running_sober_for_uri(

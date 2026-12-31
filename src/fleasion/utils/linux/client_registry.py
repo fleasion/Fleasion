@@ -16,7 +16,6 @@ import json
 import os
 import shutil
 import subprocess
-import sys
 from dataclasses import dataclass, replace
 from pathlib import Path
 from types import MappingProxyType
@@ -473,41 +472,6 @@ def get_linux_client(key: str) -> LinuxClientDescriptor:
         choices = ', '.join(LINUX_CLIENTS_BY_KEY)
         msg = f'unknown Linux client {key!r}; expected one of: {choices}'
         raise ValueError(msg) from exc
-
-
-def _flatpak_probe_env(
-    environ: Mapping[str, str],
-    *,
-    home: Path,
-) -> dict[str, str]:
-    """Return a host-tool environment without PyInstaller's private libraries."""
-    env = dict(environ)
-    env['HOME'] = str(home)
-    original_library_path = env.pop('LD_LIBRARY_PATH_ORIG', None)
-    if original_library_path is not None:
-        if original_library_path:
-            env['LD_LIBRARY_PATH'] = original_library_path
-        else:
-            env.pop('LD_LIBRARY_PATH', None)
-        return env
-
-    bundle_root = getattr(sys, '_MEIPASS', None)
-    library_path = env.get('LD_LIBRARY_PATH')
-    if bundle_root and library_path:
-        try:
-            bundle_path = Path(bundle_root).resolve()
-            entries = [
-                entry
-                for entry in library_path.split(os.pathsep)
-                if entry and Path(entry).resolve() != bundle_path
-            ]
-        except OSError:
-            entries = []
-        if entries:
-            env['LD_LIBRARY_PATH'] = os.pathsep.join(entries)
-        else:
-            env.pop('LD_LIBRARY_PATH', None)
-    return env
 
 
 def _flatpak_info_succeeds(
@@ -1257,7 +1221,7 @@ def detect_installed_clients(
         # Flatpak keeps ~/.var/app/<id> data after an uninstall unless the user
         # explicitly removes application data.  Treat only `flatpak info` as
         # authoritative installation evidence so stale data is never modified.
-        probe_env = _flatpak_probe_env(environment, home=paths.home)
+        probe_env = {**environment, 'HOME': str(paths.home)}
         if not _flatpak_info_succeeds(flatpak, client.app_id, run, env=probe_env):
             continue
         detected.append(
@@ -1327,7 +1291,7 @@ def detect_installed_clients(
             flatpak,
             STUD_APP_ID,
             run,
-            env=_flatpak_probe_env(environment, home=resolved_home),
+            env={**environment, 'HOME': str(resolved_home)},
         ),
     )
     rosemary = _rosemary_installations(

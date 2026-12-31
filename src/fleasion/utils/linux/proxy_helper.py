@@ -73,32 +73,6 @@ _PEM_CERT_BLOCK_RE = re.compile(
 )
 
 
-def _host_subprocess_env() -> dict[str, str]:
-    """Run host tools without PyInstaller's private shared-library path."""
-    env = os.environ.copy()
-    original_library_path = env.pop('LD_LIBRARY_PATH_ORIG', None)
-    if original_library_path is not None:
-        if original_library_path:
-            env['LD_LIBRARY_PATH'] = original_library_path
-        else:
-            env.pop('LD_LIBRARY_PATH', None)
-        return env
-
-    bundle_root = getattr(sys, '_MEIPASS', None)
-    library_path = env.get('LD_LIBRARY_PATH')
-    if bundle_root and library_path:
-        entries = [
-            entry
-            for entry in library_path.split(os.pathsep)
-            if entry and Path(entry).resolve() != Path(bundle_root).resolve()
-        ]
-        if entries:
-            env['LD_LIBRARY_PATH'] = os.pathsep.join(entries)
-        else:
-            env.pop('LD_LIBRARY_PATH', None)
-    return env
-
-
 @overload
 def _run_host_command(
     cmd: list[str],
@@ -135,7 +109,6 @@ def _run_host_command(
     result = subprocess.run(
         cmd,
         shell=False,
-        env=_host_subprocess_env(),
         capture_output=capture_output,
         text=text,
         encoding=encoding if text else None,
@@ -152,7 +125,6 @@ def _popen_host_command(
     return subprocess.Popen(
         cmd,
         shell=False,
-        env=_host_subprocess_env(),
         stdout=stdout,
         stderr=stderr,
     )

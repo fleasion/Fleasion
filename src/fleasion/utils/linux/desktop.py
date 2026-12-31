@@ -310,11 +310,6 @@ def missing_linux_gui_packages(
                 capture_output=True,
                 text=True,
                 timeout=5,
-                # PyInstaller adds its Ubuntu-built shared libraries to
-                # LD_LIBRARY_PATH.  pacman must instead load the Arch host
-                # libraries, or an ABI/load failure looks like a missing
-                # package to this check.
-                env=_host_subprocess_env(),
             )
         except OSError, subprocess.SubprocessError:
             # A failed package query should not block an otherwise working
@@ -920,7 +915,6 @@ def terminate_roblox(  # ruff: ignore[too-many-return-statements]
         try:
             result = _run_subprocess(
                 [flatpak, 'kill', installation.app_id],
-                env=_host_subprocess_env(),
                 capture_output=True,
                 text=True,
                 timeout=10,
@@ -1350,33 +1344,6 @@ _DETACHED_POPEN_KWARGS: DetachedPopenKwargs = {
 }
 
 
-def _host_subprocess_env() -> dict[str, str]:
-    """Run host desktop tools without PyInstaller's private library path."""
-    env = os.environ.copy()
-    original_library_path = env.pop('LD_LIBRARY_PATH_ORIG', None)
-    if original_library_path is not None:
-        if original_library_path:
-            env['LD_LIBRARY_PATH'] = original_library_path
-        else:
-            env.pop('LD_LIBRARY_PATH', None)
-        return env
-
-    bundle_root = getattr(sys, '_MEIPASS', None)
-    library_path = env.get('LD_LIBRARY_PATH')
-    if bundle_root and library_path:
-        bundle_path = Path(bundle_root).resolve()
-        entries = [
-            entry
-            for entry in library_path.split(os.pathsep)
-            if entry and Path(entry).resolve() != bundle_path
-        ]
-        if entries:
-            env['LD_LIBRARY_PATH'] = os.pathsep.join(entries)
-        else:
-            env.pop('LD_LIBRARY_PATH', None)
-    return env
-
-
 def _desktop_user_context() -> tuple[Path, int, int, str] | None:
     user_home = Path(os.environ.get('FLEASION_USER_HOME') or USER_HOME)
     if pwd is None:
@@ -1392,7 +1359,7 @@ def _desktop_user_context() -> tuple[Path, int, int, str] | None:
 def _standard_user_popen(
     args: list[str], *, extra_env: dict[str, str] | None = None, cwd: Path | None = None
 ) -> subprocess.Popen[bytes]:
-    env = _host_subprocess_env()
+    env = os.environ.copy()
     if extra_env:
         env.update(extra_env)
     kwargs: StandardUserPopenKwargs = {**_DETACHED_POPEN_KWARGS, 'env': env}
@@ -1444,7 +1411,7 @@ def _standard_user_run(
     timeout: float,
 ) -> subprocess.CompletedProcess[str] | subprocess.CompletedProcess[bytes]:
     """Run a host command as the desktop user, including under elevation."""
-    env = _host_subprocess_env()
+    env = os.environ.copy()
     user: int | None = None
     group: int | None = None
     if os.geteuid() == 0 and (user_context := _desktop_user_context()) is not None:
@@ -2385,7 +2352,7 @@ def _set_default_roblox_uri_handler(desktop_id: str) -> bool:
         return False
 
     ok = True
-    env = _host_subprocess_env()
+    env = os.environ.copy()
     env['HOME'] = str(USER_HOME)
     for scheme in _ROBLOX_URI_SCHEMES:
         try:
@@ -2421,7 +2388,7 @@ def _restore_linux_roblox_uri_handler() -> bool:
         log_buffer.log('DesktopIntegration', 'xdg-mime not found; Roblox URI handler unchanged')
         return False
 
-    env = _host_subprocess_env()
+    env = os.environ.copy()
     env['HOME'] = str(USER_HOME)
     fleasion_handler_detected = False
     for scheme in _ROBLOX_URI_SCHEMES:
