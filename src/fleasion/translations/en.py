@@ -1332,6 +1332,9 @@ ENGLISH: dict[str, str] = {
         'Replace the avatar picture Roblox shows for a player. Use a Player ID (or '
         '"me" for your own account) and an image link or a file on your computer.'
     ),
+    'ui.gui.modifications_tab.pfp_link_checking': 'Checking link…',
+    'ui.gui.modifications_tab.pfp_link_ready': 'Link is ready',
+    'ui.gui.modifications_tab.pfp_link_failed': 'This link cannot be used: {reason}',
     'ui.gui.modifications_tab.pfp_import_friends': 'Import Friends…',
     'ui.gui.modifications_tab.pfp_friends_loading': 'Loading friends…',
     'ui.gui.modifications_tab.pfp_friends_search': 'Search',

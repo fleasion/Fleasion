@@ -26,13 +26,15 @@ import json
 import threading
 import time
 from collections import OrderedDict
+from io import BytesIO
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, TypedDict, cast
 from urllib.parse import unquote, urlparse
 
 lazy import requests
+lazy from PIL import Image
 
-from fleasion.utils import log_buffer
+from fleasion.utils import log_buffer, paths as app_paths
 from fleasion.utils.formats.json_types import JsonValue, as_json_object
 
 if TYPE_CHECKING:
@@ -171,6 +173,91 @@ def register_local_image(path: Path) -> str:
     return f'https://{PFP_ROUTE_HOST}{route}'
 
 
+def still_picture(path: Path) -> Path:
+    """Return *path*, or a PNG of its first frame if it is a GIF.
+
+    Roblox does not play GIFs, so it is only ever handed a still picture.
+    """
+    if path.suffix.lower() != '.gif':
+        return path
+    resolved = path.resolve()
+    still = _still_path(f'{resolved}|{resolved.stat().st_mtime_ns}')
+    if not still.is_file():
+        _save_first_frame(resolved, still)
+    return still
+
+
+_checked_links: set[str] = set()
+_checked_links_lock = threading.Lock()
+
+
+def _still_path(key: str) -> Path:
+    name = hashlib.sha256(key.encode()).hexdigest()[:32]
+    return app_paths.APP_CACHE_DIR / 'pfp_stills' / f'{name}.png'
+
+
+def _save_first_frame(source: Path | BytesIO, still: Path) -> None:
+    still.parent.mkdir(parents=True, exist_ok=True)
+    partial = still.with_suffix(f'.{threading.get_ident()}.tmp')
+    with Image.open(source) as image:
+        image.convert('RGBA').save(partial, 'PNG')
+    partial.replace(still)
+
+
+def _fetch_capped(url: str) -> bytes:
+    """Download *url*, giving up once it passes the picture size limit."""
+    data = bytearray()
+    with requests.Session() as session:
+        session.trust_env = False
+        with session.get(url, timeout=15, stream=True) as response:
+            response.raise_for_status()
+            for chunk in response.iter_content(64 * 1024):
+                data += chunk
+                if len(data) > PFP_MAX_IMAGE_BYTES:
+                    msg = 'Picture is larger than 10 MiB'
+                    raise ValueError(msg)
+    return bytes(data)
+
+
+def _store_link_picture(url: str, data: bytes) -> None:
+    """Keep a still PNG for formats Roblox cannot be trusted to show."""
+    still = _still_path(url)
+    with Image.open(BytesIO(data)) as image:
+        plain = image.format in {'PNG', 'JPEG'} and not getattr(image, 'is_animated', False)
+    if plain:
+        # Roblox can fetch these itself
+        still.unlink(missing_ok=True)
+        return
+    fresh = still.with_suffix('.new.png')
+    _save_first_frame(BytesIO(data), fresh)
+    if still.is_file() and still.read_bytes() == fresh.read_bytes():
+        # An unchanged picture keeps its address, so the client's copy stays good
+        fresh.unlink()
+    else:
+        fresh.replace(still)
+
+
+def prepare_link(url: str) -> str:
+    """Download a linked picture and ready it for Roblox.
+
+    The file's contents decide its type, as links need not end in an extension.
+
+    Returns
+    -------
+    str
+        Why the link cannot be used, or an empty string if it can.
+    """
+    try:
+        _store_link_picture(url, _fetch_capped(url))
+    except (OSError, ValueError, Image.DecompressionBombError, requests.RequestException) as exc:
+        reason = type(exc).__name__
+        if isinstance(exc, requests.HTTPError) and exc.response is not None:
+            reason = f'HTTP {exc.response.status_code}'
+        log_buffer.log('profile-picture-spoofer', f'Could not use a picture link: {reason}')
+        return reason
+    return ''
+
+
 def lookup_local_image(host: str, path: str) -> str | None:
     """Resolve a proxy-owned profile picture URL back to its file on disk."""
     if not is_pfp_route(host, path):
@@ -218,6 +305,19 @@ def _selected_account_user_id(cookie: str) -> str | None:
         return text if text.isascii() and text.isdecimal() and int(text) > 0 else None
 
 
+def _prefetch_links(entries: Iterable[PfpEntry]) -> None:
+    """Check each web link once per run, ready for when Roblox asks."""
+    for entry in entries:
+        url = entry['image_url']
+        if not entry['enabled'] or not is_remote_image_url(url):
+            continue
+        with _checked_links_lock:
+            if url in _checked_links:
+                continue
+            _checked_links.add(url)
+        threading.Thread(target=prepare_link, args=(url,), daemon=True).start()
+
+
 class ProfilePictureSpoofer:
     """Rewrites avatar thumbnail responses for the configured player ids."""
 
@@ -261,6 +361,7 @@ class ProfilePictureSpoofer:
                     self._config_loaded = True
                 self._config_loading = False
                 self._config_condition.notify_all()
+        _prefetch_links(entries or [])
 
     def is_enabled(self) -> bool:
         self._load_config_entries()
@@ -275,6 +376,7 @@ class ProfilePictureSpoofer:
             self._entries = normalized
             # Readers blocked on an older disk load can now use the GUI snapshot
             self._config_condition.notify_all()
+        _prefetch_links(normalized)
 
     def add_identity_listener(self, callback: Callable[[], None]) -> None:
         """Notify GUI previews when Account Manager's selected identity changes."""
@@ -369,7 +471,8 @@ class ProfilePictureSpoofer:
         entry is skipped.
         """
         if is_remote_image_url(raw_image_url):
-            return raw_image_url
+            still = _still_path(raw_image_url)
+            return register_local_image(still) if still.is_file() else raw_image_url
         cleaned = clean_local_path(raw_image_url)
         path = Path(cleaned)
         if not path.is_file():
@@ -380,8 +483,8 @@ class ProfilePictureSpoofer:
             )
             return None
         try:
-            return register_local_image(path)
-        except (OSError, ValueError) as exc:
+            return register_local_image(still_picture(path))
+        except (OSError, ValueError, Image.DecompressionBombError) as exc:
             log_buffer.log(
                 'profile-picture-spoofer', f'Ignoring local picture: {type(exc).__name__}'
             )

@@ -33,6 +33,7 @@ from PySide6.QtCore import (
     Slot,
 )
 from PySide6.QtGui import (
+    QBrush,
     QCloseEvent,
     QColor,
     QFont,
@@ -168,7 +169,11 @@ lazy from fleasion.gui.windows_hotkeys import (
 lazy from fleasion.modifications.dds_to_png import tex_to_png_bytes
 lazy from fleasion.proxy.addons.custom_fflags import normalize_custom_fflags
 lazy from fleasion.proxy.addons.original_thumbnail import fetch_original_avatar_url
-lazy from fleasion.proxy.addons.profile_picture_spoofer import clean_local_path, is_remote_image_url
+lazy from fleasion.proxy.addons.profile_picture_spoofer import (
+    clean_local_path,
+    is_remote_image_url,
+    prepare_link,
+)
 lazy from fleasion.utils.audio.clip import AudioClip
 lazy from fleasion.utils.roblox.users import find_user, looks_like_username
 lazy from fleasion.widgets.preview.audio_player import AudioPlayerWidget
@@ -5229,6 +5234,9 @@ class _ProfilePictureResults(QObject):
     image_loaded = Signal(str, bytes)
     """A cache key and its image, empty if the download failed."""
 
+    link_checked = Signal(str, str)
+    """A picture link and why it cannot be used, empty if it can."""
+
     self_id_resolved = Signal(int, str)
     """The lookup generation and the selected account's user ID."""
 
@@ -5265,6 +5273,9 @@ class ModificationsTab(QWidget):
         results.user_id_resolved.connect(self._on_pfp_user_id_resolved)
         self._pfp_user_id_inflight: set[str] = set()
         results.image_loaded.connect(self._on_pfp_image_loaded)
+        results.link_checked.connect(self._on_pfp_link_checked)
+        # None while a link is still being checked
+        self._pfp_link_results: dict[str, str | None] = {}
         results.self_id_resolved.connect(self._on_pfp_self_id_resolved)
         results.identity_changed.connect(self.invalidate_profile_picture_preview)
         self._pfp_pixmaps: dict[str, QPixmap] = {}
@@ -5963,12 +5974,48 @@ class ModificationsTab(QWidget):
         )
 
         image_item = table.item(row, self._PFP_COL_IMAGE_URL)
+        if image_item is not None:
+            self._show_pfp_link_state(image_item)
         source = self._pfp_image_source(image_item.text()) if image_item is not None else None
         self._apply_pfp_icon(
             image_item,
             source[0] if source else None,
             (source[1], source[2]) if source else None,
         )
+
+    def _show_pfp_link_state(self, item: QTableWidgetItem) -> None:
+        """Check a new web link now, and say on its cell whether it will work."""
+        url = item.text().strip()
+        tip, color = '', QBrush()
+        if is_remote_image_url(url):
+            if url not in self._pfp_link_results:
+                self._pfp_link_results[url] = None
+                self._pfp_executor.submit(self._check_pfp_link_worker, url)
+            reason = self._pfp_link_results[url]
+            if reason is None:
+                tip = tr('ui.gui.modifications_tab.pfp_link_checking')
+            elif reason:
+                tip = tr('ui.gui.modifications_tab.pfp_link_failed', reason=reason)
+                color = QBrush(QColor('#e05252'))
+            else:
+                tip = tr('ui.gui.modifications_tab.pfp_link_ready')
+        previous = self._pfp_loading
+        self._pfp_loading = True
+        try:
+            item.setToolTip(tip)
+            item.setForeground(color)
+        finally:
+            self._pfp_loading = previous
+
+    def _check_pfp_link_worker(self, url: str) -> None:
+        self._pfp_results.link_checked.emit(url, prepare_link(url))
+
+    def _on_pfp_link_checked(self, url: str, reason: str) -> None:
+        self._pfp_link_results[url] = reason
+        for row in range(self._pfp_table.rowCount()):
+            item = self._pfp_table.item(row, self._PFP_COL_IMAGE_URL)
+            if item is not None and item.text().strip() == url:
+                self._show_pfp_link_state(item)
 
     def _apply_pfp_icon(
         self,
