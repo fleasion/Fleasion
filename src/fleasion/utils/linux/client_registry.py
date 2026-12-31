@@ -383,7 +383,13 @@ NIGHTCAP_MAC_CLIENT = LinuxClientDescriptor(
     # Laid out like the Resources folder of Roblox and read in place of it
     resource_relative_paths=(Path('mods/files'),),
     cache_storage_relative_path=Path('player/rbx-storage'),
-    proxy_environment_names=MOCKTAIL_CLIENT.proxy_environment_names,
+    # These win over its own settings, which can't hold a fixed proxy and the system's at once
+    proxy_environment_names=(
+        'NIGHTCAP_HTTP_PROXY_SCHEME',
+        'NIGHTCAP_HTTP_PROXY_HOST',
+        'NIGHTCAP_HTTP_PROXY_PORT',
+        'NIGHTCAP_USE_SYSTEM_PROXY',
+    ),
 )
 
 CORDIAL_CLIENT = LinuxClientDescriptor(
@@ -725,8 +731,25 @@ def _maps_macos_player(process: Path) -> bool:
         )
 
 
-def running_nightcap_mac_players(*, proc_root: Path = Path('/proc')) -> tuple[MocktailSession, ...]:
-    """Find the Players that Nightcap Mac runs, each inside its own `nightcap` process."""
+def _is_nightcap_mac_copy(process: Path, installation: LinuxClientInstallation | None) -> bool:
+    """Whether a process belongs to this copy of Nightcap Mac, Flatpak or native."""
+    if installation is None:
+        return True
+    cgroup = (process / 'cgroup').read_text(encoding='utf-8', errors='replace')
+    in_flatpak = f'{NIGHTCAP_MAC_CLIENT.cgroup_marker}-' in cgroup
+    return in_flatpak == (installation.client.runtime is LinuxClientRuntime.FLATPAK)
+
+
+def running_nightcap_mac_players(
+    installation: LinuxClientInstallation | None = None, *, proc_root: Path = Path('/proc')
+) -> tuple[MocktailSession, ...]:
+    """Find the Players that Nightcap Mac runs, each inside its own `nightcap` process.
+
+    Parameters
+    ----------
+    installation
+        The copy whose Players to find, Flatpak or native, or None for both.
+    """
     sessions: list[MocktailSession] = []
     for entry in proc_entries(proc_root):
         # Roblox renames its main thread, so only argv tells the program
@@ -734,7 +757,9 @@ def running_nightcap_mac_players(*, proc_root: Path = Path('/proc')) -> tuple[Mo
         if program.rsplit(b'/', 1)[-1] != b'nightcap' or not entry.owned_by_current_user():
             continue
         try:
-            if not _maps_macos_player(entry.path):
+            if not _maps_macos_player(entry.path) or not _is_nightcap_mac_copy(
+                entry.path, installation
+            ):
                 continue
             fields = (entry.path / 'stat').read_text(encoding='utf-8').rsplit(')', 1)[1].split()
             sessions.append(MocktailSession(entry.pid, int(fields[19])))
@@ -1367,7 +1392,7 @@ def _running_client_sessions(
         # It still represents the most recently opened Roblox client
         return _running_sober_sessions(proc_root=proc_root, launcher=None)
     if installation.key is LinuxClientKey.NIGHTCAP_MAC:
-        return running_nightcap_mac_players(proc_root=proc_root)
+        return running_nightcap_mac_players(installation, proc_root=proc_root)
 
     # Native clients are told apart by their program and sandboxed ones by their Flatpak
     native = installation.client.runtime is LinuxClientRuntime.NATIVE

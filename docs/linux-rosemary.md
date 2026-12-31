@@ -101,12 +101,6 @@ Mocktail and Nightcap have no launch wrapper. A native one is replayed, unless i
 was opened with a join link: both overwrite the link in memory once they have
 read it, so it can't be repeated, and the game is left running without the proxy.
 
-Nightcap Mac has no launch wrapper either, and is never replayed. It takes the
-proxy from its own settings: set **Settings > Network > Fixed proxy** to
-`127.0.0.1:58443`. Fleasion doesn't change Nightcap Mac's settings or read its
-sign-in. Texture replacements go to `mods/files` in its data folder, which it
-reads in place of Roblox's own files.
-
 Versions up to 2.5.1 added proxy variables to the settings of both launchers. Any
 that are still there are removed when Fleasion starts.
 
@@ -130,6 +124,28 @@ Linux hosts-file interception and system trust installation have separate
 privilege requirements. Network interception over Rosemary must be verified
 with a live launch before treating Env Proxy/TLS behavior as confirmed.
 
+
+## Nightcap Mac
+
+Nightcap Mac takes the proxy from `NIGHTCAP_HTTP_PROXY_*` variables, which win
+over its own settings. Its Flatpak gets them through a Flatpak override while
+Fleasion runs, and a native one gets them when Fleasion starts the game. A game
+is never replayed, so choose Nightcap Mac under **Settings > Client** rather than
+**Auto**, and open Fleasion before the game. The Flatpak's Studio also connects
+through the proxy while Fleasion runs, but Fleasion only passes its traffic on.
+
+A native game opened from the browser or Nightcap Mac's own launcher doesn't get
+the variables. To use Fleasion with those as well, set **Settings > Network >
+Fixed proxy** in Nightcap Mac to `127.0.0.1:58443`:
+
+- Only do this in Env Proxy mode, and clear it when you don't use Fleasion.
+  Roblox can't connect through it while Fleasion is closed.
+- Linux often lets only the program that started a game read its memory, which
+  Fleasion needs. Versions after 0.3.3 allow it for the fixed proxy as well.
+
+Fleasion doesn't change Nightcap Mac's settings or read its sign-in. Texture
+replacements go to `mods/files` in its data folder, which it reads in place of
+Roblox's own files.
 
 ## Native macOS Player cookies
 

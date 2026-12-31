@@ -37,6 +37,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 _PLAYER = '/data/nightcap/payloads/v1/RobloxPlayer.app/Contents/MacOS/RobloxPlayer'
+_FLATPAK_SCOPE = '0::/user.slice/app-flatpak-io.github.CoderDayton.nightcap-mac-12.scope'
 _STUDIO = '/data/nightcap/studio/v1/RobloxStudio.app/Contents/MacOS/RobloxStudio'
 
 
@@ -132,23 +133,94 @@ def test_sign_in_is_left_alone(tmp_path: Path) -> None:
 
 def test_only_the_player_counts_as_running(tmp_path: Path) -> None:
     proc = tmp_path / 'proc'
-    scope = '0::/user.slice/app-flatpak-io.github.CoderDayton.nightcap-mac-12.scope'
     _process(proc, 101, '/usr/bin/nightcap', '--play', mapped=_PLAYER)
-    _process(proc, 102, '/app/bin/nightcap', mapped=f'{_PLAYER} (deleted)', cgroup=scope, ticks=900)
+    _process(
+        proc,
+        102,
+        '/app/bin/nightcap',
+        mapped=f'{_PLAYER} (deleted)',
+        cgroup=_FLATPAK_SCOPE,
+        ticks=900,
+    )
     _process(proc, 103, '/usr/bin/nightcap', '--studio', mapped=_STUDIO)
     _process(proc, 104, '/usr/bin/nightcap', '--studio-mcp', mapped='/usr/lib/libc.so.6')
     _process(proc, 105, '/usr/bin/other', _PLAYER, mapped=_PLAYER)
 
     assert [session.pid for session in running_nightcap_mac_players(proc_root=proc)] == [101, 102]
-    installation = _installed(tmp_path)
-    assert find_running_client_starts([installation], proc_root=proc) == {'nightcap-mac': 900}
+
+
+@pytest.mark.parametrize(
+    ('runtime', 'pid', 'ticks'),
+    [(LinuxClientRuntime.NATIVE, 101, 500), (LinuxClientRuntime.FLATPAK, 102, 900)],
+)
+def test_two_installed_copies_are_told_apart(
+    tmp_path: Path, runtime: LinuxClientRuntime, pid: int, ticks: int
+) -> None:
+    proc = tmp_path / 'proc'
+    _process(proc, 101, '/usr/bin/nightcap', mapped=_PLAYER)
+    _process(proc, 102, '/app/bin/nightcap', mapped=_PLAYER, cgroup=_FLATPAK_SCOPE, ticks=900)
+
+    installation = _installed(tmp_path, runtime)
+    players = running_nightcap_mac_players(installation, proc_root=proc)
+    assert [session.pid for session in players] == [pid]
+    assert find_running_client_starts([installation], proc_root=proc) == {'nightcap-mac': ticks}
+
+
+def test_proxy_is_given_in_its_own_variables(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    expected = {
+        'NIGHTCAP_HTTP_PROXY_SCHEME': 'http',
+        'NIGHTCAP_HTTP_PROXY_HOST': '127.0.0.1',
+        'NIGHTCAP_HTTP_PROXY_PORT': '58443',
+        'NIGHTCAP_USE_SYSTEM_PROXY': '0',
+    }
+    monkeypatch.setattr(platform_linux, '_active_native_proxy_url', 'http://127.0.0.1:58443')
+    assert platform_linux.native_proxy_environment(_installed(tmp_path)) == expected
+    monkeypatch.setattr(platform_linux, '_active_native_proxy_url', None)
+    assert platform_linux.native_proxy_environment(_installed(tmp_path)) == {}
+
+
+def test_flatpak_override_is_added_and_removed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    installation = _installed(tmp_path, LinuxClientRuntime.FLATPAK)
+    commands: list[list[str]] = []
+
+    def run(command: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        commands.append(command)
+        return subprocess.CompletedProcess(command, 0, '', '')
+
+    def find(_key: str) -> LinuxClientInstallation:
+        return installation
+
+    def flatpak(_name: str) -> str:
+        return '/usr/bin/flatpak'
+
+    monkeypatch.setattr(platform_linux, 'LINUX_PROXY_OVERRIDE_STATE', tmp_path / 'state.json')
+    monkeypatch.setattr(platform_linux, '_active_linux_proxy_client_key', None)
+    monkeypatch.setattr(platform_linux, '_active_native_proxy_url', None)
+    monkeypatch.setattr(platform_linux, '_installation_for_client_key', find)
+    monkeypatch.setattr(platform_linux, '_standard_user_run', run)
+    monkeypatch.setattr(platform_linux.shutil, 'which', flatpak)
+
+    key = LinuxClientKey.NIGHTCAP_MAC
+    assert platform_linux.set_linux_client_env_proxy_override(
+        'http://127.0.0.1:58443', client_key=key
+    )
+    assert platform_linux.clear_linux_client_env_proxy_override(client_key=key)
+
+    added, removed = commands
+    assert '--env=NIGHTCAP_HTTP_PROXY_PORT=58443' in added
+    assert added[-1] == removed[-1] == installation.app_id
+    names = {word.split('=')[1] for word in added if word.startswith('--env=')}
+    assert names == {word.split('=')[1] for word in removed if word.startswith('--unset-env=')}
 
 
 def test_android_nightcap_does_not_match(tmp_path: Path) -> None:
     """The Android app ID is the start of this one, so only the program tells them apart."""
     proc = tmp_path / 'proc'
-    scope = '0::/user.slice/app-flatpak-io.github.CoderDayton.nightcap-mac-12.scope'
-    _process(proc, 101, '/app/bin/nightcap', mapped=_PLAYER, cgroup=scope)
+    _process(proc, 101, '/app/bin/nightcap', mapped=_PLAYER, cgroup=_FLATPAK_SCOPE)
     _process(proc, 102, '/usr/bin/mocktail', mapped='/game/libroblox.so')
 
     assert [session.pid for session in running_nightcap_mac_players(proc_root=proc)] == [101]
@@ -159,8 +231,8 @@ def test_closing_roblox_keeps_the_rest_of_the_flatpak(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     proc = tmp_path / 'proc'
-    _process(proc, 101, '/app/bin/nightcap', mapped=_PLAYER)
-    _process(proc, 102, '/app/bin/nightcap', '--studio', mapped=_STUDIO)
+    _process(proc, 101, '/app/bin/nightcap', mapped=_PLAYER, cgroup=_FLATPAK_SCOPE)
+    _process(proc, 102, '/app/bin/nightcap', '--studio', mapped=_STUDIO, cgroup=_FLATPAK_SCOPE)
     signalled: list[int] = []
 
     def refuse(*_args: object, **_kwargs: object) -> None:

@@ -25,6 +25,7 @@ import time
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Literal, TypedDict, Unpack, overload
+from urllib.parse import urlsplit
 
 from fleasion.localization import tr
 from fleasion.metadata import APP_METADATA
@@ -668,7 +669,7 @@ def linux_client_main_process(
         if installation.key == CORDIAL_CLIENT.key:
             sessions = running_installed_cordial_players(installation, proc_root=PROC_ROOT)
         elif installation.key == NIGHTCAP_MAC_CLIENT.key:
-            sessions = running_nightcap_mac_players(proc_root=PROC_ROOT)
+            sessions = running_nightcap_mac_players(installation, proc_root=PROC_ROOT)
         else:
             sessions = running_mocktail_players(
                 proc_root=PROC_ROOT,
@@ -697,7 +698,10 @@ def _client_pids(installation: LinuxClientInstallation) -> list[int]:
             session.pid for session in rosemary_player_sessions(installation, proc_root=PROC_ROOT)
         ]
     if installation.key == NIGHTCAP_MAC_CLIENT.key:
-        return [session.pid for session in running_nightcap_mac_players(proc_root=PROC_ROOT)]
+        return [
+            session.pid
+            for session in running_nightcap_mac_players(installation, proc_root=PROC_ROOT)
+        ]
     if installation.key == CORDIAL_CLIENT.key:
         flatpak_id = (
             installation.app_id
@@ -1896,6 +1900,11 @@ def _proxy_environment_for_installation(
     installation: LinuxClientInstallation,
     proxy_url: str,
 ) -> dict[str, str]:
+    if installation.key is LinuxClientKey.NIGHTCAP_MAC:
+        address = urlsplit(proxy_url)
+        values = (address.scheme, address.hostname or '', str(address.port or ''), '0')
+        return dict(zip(installation.client.proxy_environment_names, values, strict=True))
+
     bypass = 'localhost,127.0.0.1,::1'
     return {
         name: bypass if name.casefold() == 'no_proxy' else proxy_url
