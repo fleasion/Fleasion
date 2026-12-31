@@ -147,7 +147,9 @@ INSTALLED_HELPER_SCRIPT_PATH = Path('/usr/local/libexec/fleasion-linux-proxy-hel
 INSTALLED_HELPER_METADATA_PATH = Path(
     '/usr/local/libexec/fleasion-linux-proxy-helper.metadata.json'
 )
-HELPER_METADATA_VERSION = 1
+HELPER_METADATA_VERSION = 2
+"""Raise it, here and in `utils/linux/proxy_helper.py`, when every installed helper must be replaced."""
+
 POLKIT_ACTION_NAMESPACE = 'com.fleasion.proxy-helper'
 POLKIT_RUN_ACTION_ID = f'{POLKIT_ACTION_NAMESPACE}.run'
 POLKIT_INSTALL_CA_ACTION_ID = f'{POLKIT_ACTION_NAMESPACE}.install-system-ca'

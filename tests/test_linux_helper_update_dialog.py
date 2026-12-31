@@ -1,4 +1,4 @@
-"""Asking whether an installed Linux proxy helper of another version may be replaced."""
+"""Asking whether an installed Linux proxy helper that isn't safe to keep may be replaced."""
 
 from __future__ import annotations
 

@@ -68,6 +68,11 @@ class _System:
         )
         return install(str(self.source))
 
+    def raise_helper_version(self) -> None:
+        for module in (daemon, proxy_helper):
+            version = module.HELPER_METADATA_VERSION + 1
+            self.monkeypatch.setattr(module, 'HELPER_METADATA_VERSION', version)
+
     def belongs_to_root(self, *paths: Path) -> None:
         def is_left_by_root(path: Path) -> bool:
             return path in paths
@@ -145,20 +150,54 @@ def test_no_update_is_offered_without_an_installed_helper(system: _System) -> No
     assert not proxy_helper.installed_helper_needs_update()
 
 
-def test_an_update_is_offered_once_the_app_brings_another_helper(system: _System) -> None:
+def test_an_update_is_offered_once_the_helper_version_is_raised(system: _System) -> None:
     system.install()
     assert not proxy_helper.installed_helper_needs_update()
 
-    system.source.write_text('print("newer")\n', encoding='utf-8')
+    system.raise_helper_version()
     assert proxy_helper.installed_helper_needs_update()
 
-    system.install()
+    assert proxy_helper.ensure_privileged_helper_installed()
     assert not proxy_helper.installed_helper_needs_update()
 
 
-def test_an_update_is_offered_for_a_helper_without_metadata(system: _System) -> None:
+def test_only_hosts_mode_replaces_a_helper_that_merely_differs(system: _System) -> None:
     system.install()
-    system.metadata.unlink()
+    system.source.write_text('print("newer")\n', encoding='utf-8')
+    assert not proxy_helper.installed_helper_needs_update()
+
+    assert proxy_helper.ensure_privileged_helper_installed()
+
+    assert len(system.commands) == 1
+    assert system.script.read_bytes() == system.source.read_bytes()
+
+
+def test_a_helper_of_a_newer_app_is_kept(
+    system: _System, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(daemon, 'HELPER_METADATA_VERSION', daemon.HELPER_METADATA_VERSION + 1)
+    system.install()
+
+    assert not proxy_helper.installed_helper_needs_update()
+
+
+@pytest.mark.parametrize(
+    'metadata',
+    [
+        None,
+        'not json',
+        '{"metadata_version":1,"source_helper_needs_dispatch_flag":false,"source_sha256":"0"}',
+    ],
+    ids=['missing', 'damaged', 'old'],
+)
+def test_an_update_is_offered_for_a_helper_of_an_old_or_unknown_version(
+    system: _System, metadata: str | None
+) -> None:
+    system.install()
+    if metadata is None:
+        system.metadata.unlink()
+    else:
+        system.metadata.write_text(metadata, encoding='utf-8')
 
     assert proxy_helper.installed_helper_needs_update()
 
@@ -168,11 +207,10 @@ def test_a_damaged_helper_is_installed_again(system: _System, damaged: str) -> N
     system.install()
     cast('Path', getattr(system, damaged)).write_bytes(b'')
 
-    assert proxy_helper.installed_helper_needs_update()
+    assert proxy_helper.ensure_privileged_helper_installed()
     assert proxy_helper.ensure_privileged_helper_installed()
 
     assert len(system.commands) == 1
-    assert not proxy_helper.installed_helper_needs_update()
 
 
 @pytest.mark.parametrize('obstacle', ['read-only', 'no pkexec'])
@@ -180,7 +218,7 @@ def test_no_update_is_offered_where_it_cannot_be_installed(
     system: _System, monkeypatch: pytest.MonkeyPatch, obstacle: str
 ) -> None:
     system.install()
-    system.source.write_text('print("newer")\n', encoding='utf-8')
+    system.raise_helper_version()
     if obstacle == 'read-only':
         monkeypatch.setattr(
             proxy_helper, '_persistent_helper_install_path_is_read_only', lambda: True
