@@ -169,7 +169,14 @@ _HOST_AUDIO_LIB_PREFIXES = (
     'libpipewire-',
 )
 
-_HOST_FONTCONFIG_LIB_PREFIXES = ('libfontconfig.so',)
+# Fontconfig, FreeType and the libraries that only those two load
+_HOST_FONT_LIB_PREFIXES = (
+    'libfontconfig.so',
+    'libexpat.so',
+    'libfreetype.so',
+    'libpng16.so',
+    'libbz2.so',
+)
 
 # The Linux virtual-keyboard input plugin is the only consumer of this QML/
 # Qt Quick chain. Fleasion uses Qt Widgets, so its inclusion is unnecessary
@@ -500,9 +507,12 @@ if sys.platform.startswith('linux'):
     # libfontconfig frozen from the build distro can be older than the target's
     # /etc/fonts syntax, producing a wall of parser warnings at startup. Keep
     # Qt's other bundled libraries, but resolve Fontconfig from the host.
+    # Its own dependencies have to come along, since a host Fontconfig built
+    # against a newer Expat or FreeType fails to load with an older one. Zlib
+    # and Brotli stay because Qt needs them too.
     a.binaries = _drop_entries(
         a.binaries,
-        lambda entry: _entry_name_startswith(entry, _HOST_FONTCONFIG_LIB_PREFIXES),
+        lambda entry: _entry_name_startswith(entry, _HOST_FONT_LIB_PREFIXES),
     )
 pyz = PYZ(a.pure)
 
