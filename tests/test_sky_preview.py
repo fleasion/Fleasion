@@ -353,8 +353,11 @@ def test_button_opens_one_window_over_the_installed_faces(
         b for b in tab.findChildren(QPushButton) if b.text() == tr('sky_preview.title')
     )
     button.click()
-    button.click()
     (dialog,) = tab.findChildren(SkyPreviewDialog)
+    dialog.showMinimized()
+    button.click()
+    assert tab.findChildren(SkyPreviewDialog) == [dialog]
+    assert not dialog.isMinimized()
     process_events_until(lambda: not dialog._loading)
     shown = {face: image.pixels[:3] for face, image in faces.shown if image is not None}
     assert shown == {face: bytes(color) for face, color in _COLORS.items()}

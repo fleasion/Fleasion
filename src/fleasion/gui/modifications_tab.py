@@ -6402,6 +6402,8 @@ class ModificationsTab(QWidget):
             )
             preview.finished.connect(self._on_sky_preview_closed)
             self._sky_preview = preview
+        # Showing a minimized window alone leaves it minimized
+        preview.setWindowState(preview.windowState() & ~Qt.WindowState.WindowMinimized)
         preview.show()
         preview.raise_()
         preview.activateWindow()
