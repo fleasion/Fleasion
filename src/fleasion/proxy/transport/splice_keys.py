@@ -294,8 +294,13 @@ class KeyProvider:
                     else {}
                 )
                 return {**found, **native_keys}
-            if key in ROSEMARY_CLIENT_KEYS:
-                pid = find_rosemary_pid()
+            if key in ROSEMARY_CLIENT_KEYS or key is LinuxClientKey.NIGHTCAP_MAC:
+                # Nightcap Mac runs the same Player, only not through Rosemary
+                pid = (
+                    find_rosemary_pid()
+                    if key in ROSEMARY_CLIENT_KEYS
+                    else linux_clients.nightcap_mac_player_pid()
+                )
                 return (
                     _scan_rosemary_reporting_denial(
                         pid,

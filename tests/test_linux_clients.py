@@ -12,6 +12,7 @@ from fleasion.utils.linux.client_registry import (
     SOBER_CLIENT,
     MOCKTAIL_CLIENT,
     NIGHTCAP_CLIENT,
+    NIGHTCAP_MAC_CLIENT,
     CORDIAL_CLIENT,
     NUTMEG_CLIENT,
     QUADRA_CLIENT,
@@ -53,11 +54,12 @@ def _no_which(_name: str) -> None:
 def test_registry_contains_supported_linux_clients() -> None:
     assert LINUX_CLIENTS == (
         SOBER_CLIENT, QUADRA_CLIENT, NUTMEG_CLIENT, STUD_CLIENT, ROSEMARY_CLIENT,
-        MOCKTAIL_CLIENT, NIGHTCAP_CLIENT, CORDIAL_CLIENT,
+        MOCKTAIL_CLIENT, NIGHTCAP_CLIENT, NIGHTCAP_MAC_CLIENT, CORDIAL_CLIENT,
     )
     assert dict(LINUX_CLIENTS_BY_KEY) == {
         'sober': SOBER_CLIENT, 'mocktail': MOCKTAIL_CLIENT,
-        'nightcap': NIGHTCAP_CLIENT, 'cordial': CORDIAL_CLIENT,
+        'nightcap': NIGHTCAP_CLIENT, 'nightcap-mac': NIGHTCAP_MAC_CLIENT,
+        'cordial': CORDIAL_CLIENT,
         'rosemary': ROSEMARY_CLIENT, 'quadra': QUADRA_CLIENT,
         'nutmeg': NUTMEG_CLIENT, 'stud': STUD_CLIENT,
     }
@@ -129,15 +131,8 @@ def test_detect_installed_clients_uses_flatpak_info(tmp_path: Path) -> None:
     ]
 
 
-def test_detect_installed_clients_strips_pyinstaller_library_path(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    bundle_root = tmp_path / '_MEI12345'
-    host_libs = tmp_path / 'host-libs'
+def test_detect_installed_clients_queries_flatpak_with_the_given_home(tmp_path: Path) -> None:
     calls: list[tuple[list[str], Mapping[str, str]]] = []
-    monkeypatch.setattr(
-        'fleasion.utils.linux.client_registry.sys._MEIPASS', str(bundle_root), raising=False
-    )
 
     def run(
         command: Sequence[str],
@@ -156,14 +151,13 @@ def test_detect_installed_clients_strips_pyinstaller_library_path(
 
     installed = detect_installed_clients(
         home=tmp_path,
-        environ={'LD_LIBRARY_PATH': f'{bundle_root}:{host_libs}'},
+        environ={'HOME': '/somewhere/else', 'LANG': 'C'},
         which=_flatpak_which,
         run=cast('CommandRunner', run),
     )
 
     assert [item.key for item in installed] == ['sober']
-    assert calls[0][1]['HOME'] == str(tmp_path)
-    assert calls[0][1]['LD_LIBRARY_PATH'] == str(host_libs)
+    assert calls[0][1] == {'HOME': str(tmp_path), 'LANG': 'C'}
 
 
 def test_detect_installed_clients_ignores_stale_flatpak_data_without_install(

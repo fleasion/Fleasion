@@ -1,12 +1,13 @@
 # Linux Roblox client support
 
 Fleasion treats every Roblox client as its own choice: **Sober**, **Quadra**,
-**Nutmeg**, **Stud**, **Mocktail**, **Nightcap** and **Cordial**. Quadra, Nutmeg
-and Stud each start their own copy of macOS Roblox through Rosemary, so they
-share the code described here but have separate bundles, prefixes and accounts.
-**Rosemary** stands for a Roblox.app that none of them manages, which is found
-while it runs or through the paths in Settings. Settings marks the clients that
-are running or not installed, and names the one Auto currently stands for.
+**Nutmeg**, **Stud**, **Mocktail**, **Nightcap**, **Nightcap Mac** and
+**Cordial**. Quadra, Nutmeg and Stud each start their own copy of macOS Roblox
+through Rosemary, so they share the code described here but have separate
+bundles, prefixes and accounts. **Rosemary** stands for a Roblox.app that none
+of them manages, which is found while it runs or through the paths in Settings.
+Settings marks the clients that are running or not installed, and names the one
+Auto currently stands for.
 
 Explicitly selecting an unavailable client does not fall back to another. The
 one exception is Rosemary, which used to cover all launchers: a saved Rosemary
@@ -21,6 +22,10 @@ choice still accepts any of them.
   program on `PATH`. Native ones keep their folders in the user's XDG ones.
   Cordial can also run macOS Roblox through its own Rosemary, and a Player from
   Cordial's folder counts as Cordial.
+- **Nightcap Mac:** found as a Flatpak, as `nightcap` on `PATH`, or through the
+  app menu entry its AppImage adds. It loads macOS Roblox into its own process,
+  so a Player is a `nightcap` process that has `Contents/MacOS/RobloxPlayer`
+  mapped. Its launcher and Studio never do.
 - **Quadra, Nutmeg, Stud:** found through their Player builds and desktop
   entries, natively and in their Flatpaks. A desktop entry whose program was
   deleted, such as a moved AppImage, does not count.
@@ -119,6 +124,28 @@ Linux hosts-file interception and system trust installation have separate
 privilege requirements. Network interception over Rosemary must be verified
 with a live launch before treating Env Proxy/TLS behavior as confirmed.
 
+
+## Nightcap Mac
+
+Nightcap Mac takes the proxy from `NIGHTCAP_HTTP_PROXY_*` variables, which win
+over its own settings. Its Flatpak gets them through a Flatpak override while
+Fleasion runs, and a native one gets them when Fleasion starts the game. A game
+is never replayed, so choose Nightcap Mac under **Settings > Client** rather than
+**Auto**, and open Fleasion before the game. The Flatpak's Studio also connects
+through the proxy while Fleasion runs, but Fleasion only passes its traffic on.
+
+A native game opened from the browser or Nightcap Mac's own launcher doesn't get
+the variables. To use Fleasion with those as well, set **Settings > Network >
+Fixed proxy** in Nightcap Mac to `127.0.0.1:58443`:
+
+- Only do this in Env Proxy mode, and clear it when you don't use Fleasion.
+  Roblox can't connect through it while Fleasion is closed.
+- Linux often lets only the program that started a game read its memory, which
+  Fleasion needs. Versions after 0.3.3 allow it for the fixed proxy as well.
+
+Fleasion doesn't change Nightcap Mac's settings or read its sign-in. Texture
+replacements go to `mods/files` in its data folder, which it reads in place of
+Roblox's own files.
 
 ## Native macOS Player cookies
 

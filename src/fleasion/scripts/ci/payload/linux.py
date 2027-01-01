@@ -29,8 +29,9 @@ REQUIRED_MODULES = (
 )
 HELPER_MODULES = ('cryptography.x509',)
 
-# The audio backends and Fontconfig must come from the host, not the GitHub runner
+# The audio backends and the font libraries must come from the host, not the GitHub runner
 _HOST_AUDIO_LIBRARY = re.compile(r'lib(portaudio|asound|jack|pulse|pulsecommon-|pipewire-)')
+_HOST_FONT_LIBRARY = re.compile(r'lib(fontconfig|expat|freetype|png16|bz2)\.so')
 _UNUSED_QT_LIBRARY = re.compile(r'libQt6(Qml|Quick|VirtualKeyboard)|libqtvirtualkeyboardplugin')
 
 
@@ -64,9 +65,9 @@ def verify(dist: Path) -> list[str]:
     if 'fleasion/dist_info.json' not in archive.files:
         errors.append('Linux package is missing its Git commit information.')
     errors.extend(
-        f"Linux package must use the target system's Fontconfig, but bundles {name}."
+        f"Linux package must use the target system's font libraries, but bundles {name}."
         for name in sorted(basenames)
-        if name.startswith('libfontconfig.so')
+        if _HOST_FONT_LIBRARY.match(name)
     )
     errors.extend(
         f'Linux package must not bundle unused Qt virtual-keyboard/QML library {name}.'

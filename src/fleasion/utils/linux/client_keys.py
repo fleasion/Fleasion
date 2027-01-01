@@ -22,6 +22,9 @@ class LinuxClientKey(StrEnum):
     NIGHTCAP = 'nightcap'
     """Nightcap, a fork of Mocktail, installed as a Flatpak or natively."""
 
+    NIGHTCAP_MAC = 'nightcap-mac'
+    """Nightcap Mac, which runs macOS Roblox itself, without Rosemary."""
+
     CORDIAL = 'cordial'
     """Cordial, installed as a Flatpak or natively."""
 

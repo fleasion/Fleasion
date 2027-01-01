@@ -6,12 +6,16 @@ from __future__ import annotations
 
 import sys
 
+from fleasion.host_environment import restore_host_environment
 lazy from fleasion.linux_proxy_helper_daemon import main as run_linux_proxy_helper
 lazy from fleasion.startup_errors import report_blocked_startup
 
 
 def main() -> None:
     """Start Fleasion or its bundled Linux proxy helper."""
+    # Before anything can start another program
+    restore_host_environment()
+
     if sys.platform == 'darwin' and '--macos-menu-agent' in sys.argv[1:]:
         from fleasion.app.macos_menu_bridge import run_macos_menu_agent
 
