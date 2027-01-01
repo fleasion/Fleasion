@@ -1334,6 +1334,8 @@ GERMAN: dict[str, str] = {
     'ui.gui.json_viewer.text': '↑',
     'ui.gui.json_viewer.text_2': '↓',
     'ui.gui.json_viewer.you_can_turn_this_off_in_settings': 'Sie können dies unter Einstellungen > Erfasste Spiele deaktivieren.',
+    'ui.gui.logs.anonymize_my_logs': 'Meine Protokolle anonymisieren',
+    'ui.gui.logs.anonymize_my_logs_tooltip': 'Ersetzt deinen Namen in den hier angezeigten und kopierten Dateipfaden durch „User“',
     'ui.gui.logs.copy_all': 'Alles kopieren',
     'ui.gui.logs.logs': 'Protokolle',
     'ui.gui.logs.open_helper_logs': 'Protokolle des Hilfsprogramms öffnen',

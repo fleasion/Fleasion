@@ -1334,6 +1334,8 @@ JAPANESE: dict[str, str] = {
     'ui.gui.json_viewer.text': '↑',
     'ui.gui.json_viewer.text_2': '↓',
     'ui.gui.json_viewer.you_can_turn_this_off_in_settings': '設定 > スクレイプ済みゲーム でオフにできます。',
+    'ui.gui.logs.anonymize_my_logs': 'ログを匿名化',
+    'ui.gui.logs.anonymize_my_logs_tooltip': 'ここに表示・コピーされるファイルパス内のあなたの名前を「User」に置き換えます',
     'ui.gui.logs.copy_all': 'すべてコピー',
     'ui.gui.logs.logs': 'ログ',
     'ui.gui.logs.open_helper_logs': 'ヘルパーログを開く',

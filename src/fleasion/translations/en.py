@@ -1334,6 +1334,8 @@ ENGLISH: dict[str, str] = {
     'ui.gui.json_viewer.text': '↑',
     'ui.gui.json_viewer.text_2': '↓',
     'ui.gui.json_viewer.you_can_turn_this_off_in_settings': 'You can turn this off in Settings > Scraped Games.',
+    'ui.gui.logs.anonymize_my_logs': 'Anonymize my logs',
+    'ui.gui.logs.anonymize_my_logs_tooltip': 'Replace your name with “User” in the file paths shown and copied here',
     'ui.gui.logs.copy_all': 'Copy All',
     'ui.gui.logs.logs': 'Logs',
     'ui.gui.logs.open_helper_logs': 'Open Helper Logs',

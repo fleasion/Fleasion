@@ -1334,6 +1334,8 @@ TURKISH: dict[str, str] = {
     'ui.gui.json_viewer.text': '↑',
     'ui.gui.json_viewer.text_2': '↓',
     'ui.gui.json_viewer.you_can_turn_this_off_in_settings': 'Bunu Ayarlar > Mevcut Oyunlar bölümünden kapatabilirsiniz.',
+    'ui.gui.logs.anonymize_my_logs': 'Günlüklerimi anonimleştir',
+    'ui.gui.logs.anonymize_my_logs_tooltip': 'Burada gösterilen ve kopyalanan dosya yollarında adınızı “User” ile değiştirir',
     'ui.gui.logs.copy_all': 'Tümünü Kopyala',
     'ui.gui.logs.logs': 'Günlükler',
     'ui.gui.logs.open_helper_logs': 'Yardımcı Günlüklerini Aç',

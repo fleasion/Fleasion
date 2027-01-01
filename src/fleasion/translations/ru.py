@@ -1334,6 +1334,8 @@ RUSSIAN: dict[str, str] = {
     'ui.gui.json_viewer.text': '↑',
     'ui.gui.json_viewer.text_2': '↓',
     'ui.gui.json_viewer.you_can_turn_this_off_in_settings': 'Это можно отключить в Настройки > Собранные игры.',
+    'ui.gui.logs.anonymize_my_logs': 'Анонимизировать мои журналы',
+    'ui.gui.logs.anonymize_my_logs_tooltip': 'Заменяет ваше имя на «User» в путях к файлам, которые здесь показаны и копируются',
     'ui.gui.logs.copy_all': 'Копировать всё',
     'ui.gui.logs.logs': 'Журналы',
     'ui.gui.logs.open_helper_logs': 'Открыть журналы вспомогательного компонента',

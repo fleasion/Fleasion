@@ -317,6 +317,7 @@ class Settings(Section):
     show_replacer_notifications: bool = True
     show_names: bool = True
     show_creator_id: bool = False
+    anonymize_logs: bool = False
     export_naming: Names = ['name', 'id']
     scraper_blacklist: Names = []
     subplace_blacklist: Names = []

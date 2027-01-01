@@ -1334,6 +1334,8 @@ CHINESE: dict[str, str] = {
     'ui.gui.json_viewer.text': '↑',
     'ui.gui.json_viewer.text_2': '↓',
     'ui.gui.json_viewer.you_can_turn_this_off_in_settings': '您可以在 设置 > 已抓取游戏 中关闭此功能。',
+    'ui.gui.logs.anonymize_my_logs': '匿名化我的日志',
+    'ui.gui.logs.anonymize_my_logs_tooltip': '将此处显示和复制的文件路径中您的名字替换为“User”',
     'ui.gui.logs.copy_all': '全部复制',
     'ui.gui.logs.logs': '日志',
     'ui.gui.logs.open_helper_logs': '打开辅助程序日志',

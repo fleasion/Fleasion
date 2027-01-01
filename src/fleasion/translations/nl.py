@@ -1334,6 +1334,8 @@ DUTCH: dict[str, str] = {
     'ui.gui.json_viewer.text': '↑',
     'ui.gui.json_viewer.text_2': '↓',
     'ui.gui.json_viewer.you_can_turn_this_off_in_settings': 'Je kunt dit uitschakelen via Instellingen > Verzamelde spellen.',
+    'ui.gui.logs.anonymize_my_logs': 'Mijn logboeken anonimiseren',
+    'ui.gui.logs.anonymize_my_logs_tooltip': 'Vervangt je naam door ‘User’ in de bestandspaden die hier worden getoond en gekopieerd',
     'ui.gui.logs.copy_all': 'Alles kopiëren',
     'ui.gui.logs.logs': 'Logboeken',
     'ui.gui.logs.open_helper_logs': 'Logboeken van hulpprogramma openen',

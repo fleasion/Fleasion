@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sys
-from typing import override
+from typing import TYPE_CHECKING, override
 
 from PySide6.QtCore import QPoint, QSize, Qt, QTimer
 from PySide6.QtGui import (
@@ -19,6 +19,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QApplication,
+    QCheckBox,
     QDialog,
     QHBoxLayout,
     QLabel,
@@ -28,12 +29,17 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from fleasion.gui.bindings import bind_check
 from fleasion.localization import tr
 from fleasion.utils import LOGS_DIR, log_buffer, open_folder, time_tracker
+from fleasion.utils.anonymize import anonymize_paths
 from fleasion.utils.macos.proxy_helper import HELPER_LOG_DIR
 from fleasion.widgets.spacing import GAP, PANEL_MARGINS
 from fleasion.widgets.text import style_text
 from fleasion.widgets.window_size import largest_opening_size
+
+if TYPE_CHECKING:
+    from fleasion.config.settings import Settings
 
 _DEFAULT_SIZE = QSize(1000, 650)
 """Wide enough that most log lines do not wrap."""
@@ -42,8 +48,9 @@ _DEFAULT_SIZE = QSize(1000, 650)
 class LogsWindow(QDialog):
     """Logs viewer window."""
 
-    def __init__(self) -> None:
+    def __init__(self, settings: Settings) -> None:
         super().__init__()
+        self._settings = settings
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setWindowTitle(tr('ui.gui.logs.logs'))
         self.resize(_DEFAULT_SIZE.boundedTo(largest_opening_size(self)))
@@ -76,6 +83,12 @@ class LogsWindow(QDialog):
         copy_btn.setMinimumWidth(max(80, copy_btn.sizeHint().width()))
         copy_btn.clicked.connect(self._copy_all)
         bottom.addWidget(copy_btn)
+
+        self._anonymize_chk = QCheckBox(tr('ui.gui.logs.anonymize_my_logs'))
+        self._anonymize_chk.setToolTip(tr('ui.gui.logs.anonymize_my_logs_tooltip'))
+        bind_check(self._anonymize_chk, self._settings, 'anonymize_logs')
+        self._anonymize_chk.toggled.connect(self._reload_logs)
+        bottom.addWidget(self._anonymize_chk)
 
         open_folder_btn = QPushButton(tr('ui.gui.logs.open_log_folder'))
         open_folder_btn.setMinimumWidth(max(110, open_folder_btn.sizeHint().width()))
@@ -190,6 +203,8 @@ class LogsWindow(QDialog):
             was_at_bottom = scrollbar.value() >= scrollbar.maximum() - 4
 
             new_text = '\n'.join(new_logs)
+            if self._settings.anonymize_logs:
+                new_text = anonymize_paths(new_text)
             prefix = '\n' if self._last_count > 0 else ''
 
             cursor = QTextCursor(self.text_edit.document())
@@ -202,6 +217,18 @@ class LogsWindow(QDialog):
                 scrollbar.setValue(scrollbar.maximum())
 
             self._highlight_matches()
+
+    def _reload_logs(self) -> None:
+        """Show every line again, with or without the user's name, and stay at the same place."""
+        scrollbar = self.text_edit.verticalScrollBar()
+        position = scrollbar.value()
+        was_at_bottom = position >= scrollbar.maximum() - 4
+
+        self.text_edit.clear()
+        self._last_count = 0
+        self._update_logs()
+        if not was_at_bottom:
+            scrollbar.setValue(position)
 
     def _copy_all(self) -> None:
         QApplication.clipboard().setText(self.text_edit.toPlainText())

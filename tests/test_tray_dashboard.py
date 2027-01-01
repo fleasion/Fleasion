@@ -361,6 +361,7 @@ def test_show_logs_raises_and_activates_new_window(
 
     system_tray = SystemTray.__new__(SystemTray)
     system_tray.open_windows = []
+    system_tray.app_config = config_with()
     system_tray.__dict__['_apply_always_on_top_to_window'] = _noop_window
     monkeypatch.setattr(tray_module, 'LogsWindow', _RecordingLogsWindow)
 

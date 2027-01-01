@@ -1334,6 +1334,8 @@ FRENCH: dict[str, str] = {
     'ui.gui.json_viewer.text': '↑',
     'ui.gui.json_viewer.text_2': '↓',
     'ui.gui.json_viewer.you_can_turn_this_off_in_settings': 'Vous pouvez désactiver cette option dans Paramètres > Jeux analysés.',
+    'ui.gui.logs.anonymize_my_logs': 'Anonymiser mes journaux',
+    'ui.gui.logs.anonymize_my_logs_tooltip': 'Remplace votre nom par « User » dans les chemins de fichiers affichés et copiés ici',
     'ui.gui.logs.copy_all': 'Tout copier',
     'ui.gui.logs.logs': 'Journaux',
     'ui.gui.logs.open_helper_logs': 'Ouvrir les journaux de l’assistant',
