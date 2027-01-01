@@ -10,7 +10,9 @@ from typing import TYPE_CHECKING, NotRequired, TypedDict, cast, override
 from urllib.error import URLError
 
 from PySide6.QtCore import (
+    QDateTime,
     QEvent,
+    QLocale,
     QModelIndex,
     QObject,
     QPersistentModelIndex,
@@ -79,6 +81,7 @@ from fleasion.utils import format_count, log_buffer, open_folder
 from fleasion.utils.formats.json_types import as_object_list, require_json_value
 from fleasion.utils.net.http import http_head_status
 from fleasion.utils.roblox.asset_types import AssetType
+from fleasion.widgets.flow_layout import FlowLayout
 from fleasion.widgets.menu_items import draw_menu_item
 from fleasion.widgets.scrolling_menu import ScrollingMenu
 from fleasion.widgets.spacing import GAP, page_content_margins
@@ -100,6 +103,7 @@ if TYPE_CHECKING:
     from typing import TypeGuard
 
     from fleasion.config.app_config import AppConfig
+    from fleasion.config.settings import DeletedConfig
     from fleasion.config.types import (
         GroupRule as _GroupRule,
         ProfileRule as _ProfileRule,
@@ -683,8 +687,14 @@ class _ScrollableConfigMenu(ScrollingMenu):
         if self.styleSheet() != stylesheet:
             self.setStyleSheet(stylesheet)
 
-    def set_entries(self, entries: list[_ConfigMenuEntry], *, minimum_width: int = 0) -> None:
-        """Replace the displayed config rows."""
+    def set_entries(
+        self,
+        entries: list[_ConfigMenuEntry],
+        *,
+        minimum_width: int = 0,
+        empty_text: str | None = None,
+    ) -> None:
+        """Replace the displayed config rows, or say there are none."""
         self.item_widgets.clear()
 
         container = QWidget()
@@ -710,7 +720,7 @@ class _ScrollableConfigMenu(ScrollingMenu):
             self.item_widgets[name] = row
 
         if not entries:
-            row = QLabel(tr('ui.gui.replacer_config.no_configs'))
+            row = QLabel(empty_text or tr('ui.gui.replacer_config.no_configs'))
             style_text(row, tone='muted')
             row.setContentsMargins(8, 5, 8, 5)
             row.setFixedHeight(_CONFIG_MENU_ROW_HEIGHT_PX)
@@ -780,6 +790,8 @@ class ReplacerTab(QWidget):
         self._dialog_asset_types_popups: dict[QDialog, type_filter_popup.CategoryFilterPopup] = {}
         self._prejsons_dialog: QDialog | None = None
         self._group_depth_by_path: dict[tuple[int, ...], int] = {}
+        # What each row of the Restore menu brings back
+        self._deleted_configs: dict[str, DeletedConfig] = {}
         self._refreshing_tree = False
         self._tree_config_name = self.profiles.shown
 
@@ -840,6 +852,11 @@ class ReplacerTab(QWidget):
         self.enabled_menu_btn.setMenu(enabled)
         old_enabled.close()
         old_enabled.deleteLater()
+
+        old_restore = self.restore_menu
+        self.restore_menu = self._new_restore_menu()
+        old_restore.close()
+        old_restore.deleteLater()
 
         self._rebuild_editing_menu()
         self._rebuild_enabled_menu()
@@ -906,8 +923,13 @@ class ReplacerTab(QWidget):
         config_group.setObjectName('ReplacerConfigurationSection')
         config_layout = QVBoxLayout()
 
-        # Row 1: Configuration controls
-        row1 = QHBoxLayout()
+        # The action buttons wrap below the config pickers when both don't fit in one row
+        controls = FlowLayout()
+        pickers, actions = QWidget(), QWidget()
+        row1, action_row = QHBoxLayout(pickers), QHBoxLayout(actions)
+        for row, widget in ((row1, pickers), (action_row, actions)):
+            row.setContentsMargins(0, 0, 0, 0)
+            controls.add(widget)
         editing_label = QLabel(tr('ui.gui.replacer_config.editing'))
         _ensure_text_width(editing_label, 50)
         row1.addWidget(editing_label)
@@ -960,12 +982,17 @@ class ReplacerTab(QWidget):
                 self._config_action(action_name)
 
             btn.clicked.connect(run_config_action)
-            row1.addWidget(btn)
+            action_row.addWidget(btn)
+
+        self.restore_menu_btn = QPushButton(tr('ui.gui.replacer_config.restore'))
+        self.restore_menu_btn.setToolTip(tr('ui.gui.replacer_config.restore_tooltip'))
+        self.restore_menu = self._new_restore_menu()
+        _ensure_text_width(self.restore_menu_btn)
+        action_row.addWidget(self.restore_menu_btn)
 
         # Removed: No Textures checkbox
 
-        row1.addStretch()
-        config_layout.addLayout(row1)
+        config_layout.addLayout(controls)
 
         config_group.setLayout(config_layout)
         parent_layout.addWidget(config_group)
@@ -1837,11 +1864,72 @@ class ReplacerTab(QWidget):
                     QMessageBox.StandardButton.Yes,
                 )
                 if reply == QMessageBox.StandardButton.Yes:
-                    self.profiles.delete(current)
+                    if not self._delete_config(current):
+                        return
                     self.undo_manager.clear()
                     self.undo_manager.save_state(self._replacement_rules, copy_state=False)
                     self._refresh_combo()
                     self._refresh_tree()
+
+    def _delete_config(self, name: str) -> bool:
+        """Move a config to the trash, offering to erase it if that fails, and return if it's gone."""
+        if self.profiles.delete(name) or not self.profiles.path(name).exists():
+            return True
+        reply = QMessageBox.question(
+            self,
+            tr('ui.gui.replacer_config.delete'),
+            tr('ui.gui.replacer_config.delete_value_permanently', value0=name),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        return reply == QMessageBox.StandardButton.Yes and self.profiles.delete(
+            name, permanently=True
+        )
+
+    def _new_restore_menu(self) -> _ScrollableConfigMenu:
+        menu = _ScrollableConfigMenu(self.restore_menu_btn)
+        menu.aboutToShow.connect(self._rebuild_restore_menu)
+        menu.item_selected.connect(self._restore_config)
+        self.restore_menu_btn.setMenu(menu)
+        return menu
+
+    def _rebuild_restore_menu(self) -> None:
+        """List the deleted configs that are still in the trash, newest first."""
+        self._deleted_configs.clear()
+        for deleted in self.profiles.deleted():
+            when = QDateTime.fromSecsSinceEpoch(deleted.deleted_at)
+            date = QLocale().toString(when, QLocale.FormatType.ShortFormat)
+            # Of two deleted in the same minute, the older shows once the newer is restored
+            self._deleted_configs.setdefault(f'{deleted.name} ({date})', deleted)
+        self.restore_menu.set_entries(
+            [{'name': label} for label in self._deleted_configs],
+            minimum_width=self.restore_menu_btn.width(),
+            empty_text=tr('ui.gui.replacer_config.no_deleted_configs'),
+        )
+        self.restore_menu.constrain_to_widget(self.restore_menu_btn)
+
+    def _restore_config(self, label: str) -> None:
+        """Bring the config picked in the Restore menu back and show it."""
+        deleted = self._deleted_configs.get(label)
+        if deleted is None:
+            return
+        # Close the menu first, so it doesn't cover a warning
+        self.restore_menu.hide()
+        try:
+            name = self.profiles.restore(deleted)
+        except OSError as exc:
+            log_buffer.log('Config', f'Could not restore config {deleted.name}: {exc}')
+            QMessageBox.warning(
+                self,
+                tr('ui.gui.replacer_config.error'),
+                tr('ui.gui.replacer_config.could_not_restore_value', value0=deleted.name),
+            )
+            return
+        self.profiles.show(name)
+        self.undo_manager.clear()
+        self.undo_manager.save_state(self._replacement_rules, copy_state=False)
+        self._refresh_combo()
+        self._refresh_tree()
 
     def _save_with_undo(self, rules: _RuleList) -> bool:
         """Save rules with undo tracking and show them, and return whether they were saved."""

@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import threading
+import time
 from copy import deepcopy
 from operator import itemgetter
+from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
-from fleasion.utils import log_buffer
+from fleasion.utils import log_buffer, trash
 
 from .json_files import (
     clear_read_only,
@@ -24,10 +26,10 @@ from .replacements import (
     resolve_local_path,
     rule_list,
 )
+from .settings import DeletedConfig
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
-    from pathlib import Path
 
     from fleasion.utils.formats.json_types import JsonObject
 
@@ -42,6 +44,9 @@ DEFAULT_CONFIG: Final = 'Default'
 
 INVALID_NAME_CHARACTERS: Final = frozenset('\\/:*?"<>|')
 """Characters Windows forbids in file names."""
+
+MAX_DELETED_CONFIGS: Final = 50
+"""How many deleted configs to remember, newest first to stay."""
 
 
 class ConfigUnreadableError(OSError):
@@ -241,19 +246,81 @@ class ConfigProfiles:
         self._save(new_name, deepcopy(self._read(name)))
         return True
 
-    def delete(self, name: str) -> bool:
-        """Delete a config, unless it's the last one."""
+    def delete(self, name: str, *, permanently: bool = False) -> bool:
+        """Move a config to the trash, or erase it, unless it's the last one.
+
+        Returns
+        -------
+        bool
+            Whether the config is gone. One that can't be moved to the trash is
+            kept, so the user can choose whether to erase it.
+        """
         names = self.names()
         if name not in names or len(names) <= 1:
             return False
+        path = self.path(name)
         try:
-            self.path(name).unlink()
-        except OSError:
+            if permanently:
+                path.unlink()
+            elif (trashed := trash.move_to_trash(path)) is not None:
+                self._remember_deleted(name, trashed)
+        except OSError as exc:
+            log_buffer.log('Config', f'Could not delete config {name}: {exc}')
             return False
         self._data.pop(name, None)
         self._forget_names()
         self.reconcile()
         return True
+
+    def _remember_deleted(self, name: str, trashed: Path) -> None:
+        signature = self.file_signature(trashed)
+        if signature is None:
+            return
+        modified_ns, size = signature
+        deleted = DeletedConfig(
+            name=name,
+            trash_path=str(trashed),
+            deleted_at=int(time.time()),
+            modified_ns=modified_ns,
+            size=size,
+            enabled=self.is_enabled(name),
+        )
+        self._settings.deleted_configs = [deleted, *self._settings.deleted_configs][
+            :MAX_DELETED_CONFIGS
+        ]
+
+    def deleted(self) -> list[DeletedConfig]:
+        """The configs Fleasion deleted that are still in the trash, newest first."""
+        # Once the trash is emptied, another file may take the same path
+        return [
+            config
+            for config in self._settings.deleted_configs
+            if self.is_valid_name(config.name)
+            and self.file_signature(Path(config.trash_path)) == (config.modified_ns, config.size)
+        ]
+
+    def restore(self, deleted: DeletedConfig) -> str:
+        """Bring a config back from the trash, enabled if it was, and return its name.
+
+        It gets a number after its name if another config has taken that name.
+
+        Raises
+        ------
+        OSError
+            If the file can't be moved back.
+        """
+        name, number = deleted.name, 2
+        while not self._is_free(name):
+            name = f'{deleted.name} ({number})'
+            number += 1
+        trash.restore(Path(deleted.trash_path), self.path(name))
+        self._settings.deleted_configs = [
+            config for config in self._settings.deleted_configs if config != deleted
+        ]
+        self._forget_names()
+        if deleted.enabled:
+            self.set_enabled(name, enabled=True)
+        return name
 
     def rename(self, old_name: str, new_name: str) -> bool:
         names = self.names()
