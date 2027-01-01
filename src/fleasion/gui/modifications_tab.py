@@ -176,6 +176,7 @@ lazy from fleasion.utils.audio.clip import AudioClip
 lazy from fleasion.widgets.preview.audio_player import AudioPlayerWidget
 lazy from fleasion.widgets.preview.font_viewer import FontViewerWidget
 lazy from fleasion.widgets.preview.scene import ScenePreview
+lazy from fleasion.widgets.scene.sky import SkyFace
 lazy from libfleasion import mesh, texture
 
 from .collapsible_section import CollapsibleSection
@@ -189,6 +190,7 @@ from .fflag_virtual_model import (
 from .file_drop import FileDropLineEdit, local_file_path_example
 from .theme import ThemeManager
 from .unreadable_files import UnreadableFileNotice
+lazy from .sky_preview import SkyPreviewDialog
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Generator, Mapping, Sequence
@@ -1240,6 +1242,20 @@ class ModRowWidget(QWidget):
 # ModPreviewDialog
 
 
+def _read_installed_file(manager: ModificationManager, target_path: str) -> bytes | None:
+    """Read a file as Roblox now has it, modified or not."""
+    roblox_dirs = manager.roblox_dirs
+    if not roblox_dirs:
+        return None
+    try:
+        destination = roblox_dirs[0] / target_path_for_roblox_dir(target_path, roblox_dirs[0])
+    except ValueError:
+        return None
+    if destination.is_file():
+        return destination.read_bytes()
+    return read_current_platform_original_asset(target_path, roblox_dirs[0])
+
+
 class ModPreviewDialog(QDialog):
     """Preview dialog showing Modification vs Original side-by-side tabs."""
 
@@ -1463,6 +1479,8 @@ class ModPreviewDialog(QDialog):
 
     def _load_data(self, mode: str) -> bytes | None:
         """Load file bytes for preview. mode='mod' or 'original'."""
+        if mode != 'original':
+            return _read_installed_file(self._manager, self._target_path)
         if not self._manager.roblox_dirs:
             return None
         roblox_dir = self._manager.roblox_dirs[0]
@@ -1472,13 +1490,6 @@ class ModPreviewDialog(QDialog):
             return None
 
         destination = roblox_dir / target_path
-        if mode != 'original':
-            return (
-                destination.read_bytes()
-                if destination.is_file()
-                else read_current_platform_original_asset(self._target_path, roblox_dir)
-            )
-
         stash = resource_stash_dir(MOD_ORIGINALS_DIR, roblox_dir) / target_path
         if stash.is_file():
             result = stash.read_bytes()
@@ -5348,6 +5359,7 @@ class ModificationsTab(QWidget):
         self._hotkey_controller = hotkey_controller
         self._row_widgets: dict[str, ModRowWidget] = {}  # target_path -> widget
         self._custom_rows: list[ModRowWidget] = []
+        self._sky_preview: SkyPreviewDialog | None = None
         self._pfp_username_cache: dict[str, str] = {}
         self._pfp_username_inflight: set[str] = set()
         self._pfp_results = results = _ProfilePictureResults()
@@ -5465,7 +5477,17 @@ class ModificationsTab(QWidget):
         apply_all_btn = QPushButton(tr('ui.gui.modifications_tab.apply_to_all_sky_faces'))
         _ensure_text_width(apply_all_btn, 180)
         apply_all_btn.clicked.connect(self._on_apply_all_sky)
-        sky_section.add_widget(apply_all_btn)
+        preview_sky_btn = QPushButton(tr('sky_preview.title'))
+        _ensure_text_width(preview_sky_btn, 180)
+        preview_sky_btn.clicked.connect(self._on_preview_sky)
+        sky_buttons = QWidget()
+        sky_buttons_layout = QHBoxLayout(sky_buttons)
+        sky_buttons_layout.setContentsMargins(0, 0, 0, 0)
+        sky_buttons_layout.setSpacing(GAP)
+        sky_buttons_layout.addWidget(apply_all_btn)
+        sky_buttons_layout.addWidget(preview_sky_btn)
+        sky_buttons_layout.addStretch()
+        sky_section.add_widget(sky_buttons)
 
         for name, path in SKYBOX_FACES:
             row = ModRowWidget(
@@ -6364,6 +6386,30 @@ class ModificationsTab(QWidget):
         for _, target in SKYBOX_FACES:
             if target in self._row_widgets:
                 self._row_widgets[target].apply_source_external('local_file', path)
+
+    def _on_preview_sky(self) -> None:
+        """Show the skybox in a window that can stay open while its faces are changed."""
+        preview = self._sky_preview
+        if preview is None:
+            targets = {SkyFace(path.removesuffix('.tex')[-2:]): path for _, path in SKYBOX_FACES}
+            names = {
+                face: _builtin_label(name)
+                for face, (name, _) in zip(targets, SKYBOX_FACES, strict=True)
+            }
+            manager = self._manager
+            preview = SkyPreviewDialog(
+                manager, names, lambda face: _read_installed_file(manager, targets[face]), self
+            )
+            preview.finished.connect(self._on_sky_preview_closed)
+            self._sky_preview = preview
+        preview.show()
+        preview.raise_()
+        preview.activateWindow()
+
+    def _on_sky_preview_closed(self) -> None:
+        if self._sky_preview is not None:
+            self._sky_preview.deleteLater()
+            self._sky_preview = None
 
     # Section: Custom Modifications
 

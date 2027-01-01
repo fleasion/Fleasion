@@ -12,6 +12,8 @@ import io
 
 lazy from PIL import Image
 
+lazy from libfleasion import texture
+
 
 def tex_to_png_bytes(data: bytes) -> bytes | None:
     """Convert a Roblox .tex / .dds file to PNG bytes for preview.
@@ -41,3 +43,22 @@ def tex_to_png_bytes(data: bytes) -> bytes | None:
         return buf.getvalue()
     except OSError, ValueError:
         return None
+
+
+def decode_texture(data: bytes) -> texture.RgbaImage:
+    """Decode any image a Roblox texture file may hold: DDS, KTX or an ordinary image.
+
+    Raises
+    ------
+    OSError, RuntimeError, ValueError
+        If the data is no such image, or is damaged.
+    """
+    try:
+        return texture.decode_image(data)
+    except texture.TextureError:
+        # libfleasion reads no DDS, and Roblox may put a header before one
+        start = data.find(b'DDS ')
+        if start < 0:
+            raise
+    with Image.open(io.BytesIO(data[start:])) as image:
+        return texture.RgbaImage(image.width, image.height, image.convert('RGBA').tobytes())
