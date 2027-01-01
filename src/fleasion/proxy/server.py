@@ -372,7 +372,6 @@ class FleasionProxy:
         return not (
             self.cache_scraper.enabled
             or self.auto_replace_rules
-            or self.intercept.all_hosts
             or self.asset_trace.enabled
         )
 
