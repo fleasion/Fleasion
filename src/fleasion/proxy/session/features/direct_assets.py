@@ -42,11 +42,13 @@ class DirectAssets(SessionFeature):
     _route_generation = 0
     _id_rewritten = False
     _filters_prewarm = False
+    _scrapes_prewarm = False
 
     async def prepare(self, exchange: Exchange) -> Verdict:
         self._route = None
         self._id_rewritten = False
         self._filters_prewarm = False
+        self._scrapes_prewarm = False
         if self.host != ASSET_DELIVERY_HOST:
             return Verdict.FORWARD
 
@@ -75,12 +77,11 @@ class DirectAssets(SessionFeature):
                 self._route_generation = stripper.route_generation()
             self._rewrite_asset_id(exchange)
 
-        self._filters_prewarm = (
-            unbatched
-            and method == HTTPMethod.POST
-            and is_asset_prewarm_path(path)
-            and (any(exchange.replacements) or stripper.has_filtered_replacements())
+        is_prewarm = unbatched and method == HTTPMethod.POST and is_asset_prewarm_path(path)
+        self._filters_prewarm = is_prewarm and (
+            any(exchange.replacements) or stripper.has_filtered_replacements()
         )
+        self._scrapes_prewarm = is_prewarm and self.proxy.cache_scraper.enabled
 
         # Batches are traced here too, before they are rewritten
         self.proxy.traffic_watch.note_asset_traffic()
@@ -104,7 +105,12 @@ class DirectAssets(SessionFeature):
 
     def needs_full_body(self, exchange: Exchange) -> bool:
         del exchange
-        return self._id_rewritten or self._route is not None or self._filters_prewarm
+        return (
+            self._id_rewritten
+            or self._route is not None
+            or self._filters_prewarm
+            or self._scrapes_prewarm
+        )
 
     async def rewrite_response(self, exchange: Exchange) -> None:
         if self.host != ASSET_DELIVERY_HOST or is_batch_request(exchange):
@@ -112,12 +118,18 @@ class DirectAssets(SessionFeature):
         response = exchange.require_response()
         complete = not response.body.has_trailers
 
-        if self._filters_prewarm and response.is_success and complete:
-            filtered = self.proxy.texture_stripper.filter_prewarm(
-                decompress_body(response.payload, response.headers), exchange.replacements
-            )
-            if filtered is not None:
-                response.replace_payload(filtered)
+        if (self._filters_prewarm or self._scrapes_prewarm) and response.is_success and complete:
+            prewarm_body = decompress_body(response.payload, response.headers)
+            if self._filters_prewarm:
+                filtered = self.proxy.texture_stripper.filter_prewarm(
+                    prewarm_body, exchange.replacements
+                )
+                if filtered is not None:
+                    response.replace_payload(filtered)
+                    prewarm_body = filtered
+            if self._scrapes_prewarm:
+                self.proxy.cache_scraper.process_prewarm_response(prewarm_body)
+            return
 
         self._feed_cache_scraper(exchange, response)
 

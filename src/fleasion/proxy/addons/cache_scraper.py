@@ -34,6 +34,7 @@ from urllib.parse import urlparse
 lazy from libfleasion.asset import AssetKind, classify
 
 from fleasion.proxy.assets.delivery import batch_response_locations
+from fleasion.proxy.assets.prewarm import prewarm_asset_items
 from fleasion.proxy.assets.texpack_slots import (
     SLOT_NAMES,
     decode_selected_slot_quality,
@@ -355,8 +356,20 @@ class CacheScraper:
 
         if not is_object_list(req_json) or not is_object_list(res_json):
             return
-        req_items = req_json
-        res_items = res_json
+        self._process_asset_items(req_json, res_json)
+
+    def process_prewarm_response(self, body: bytes) -> None:
+        """Stage 1 (prewarm): register asset IDs and CDN locations from /v3/assets/prewarm."""
+        if not self.enabled or not body:
+            return
+        res_items = prewarm_asset_items(body)
+        if not res_items:
+            return
+        self._process_asset_items(res_items, res_items)
+
+    def _process_asset_items(
+        self, req_items: list[ObjectDict], res_items: list[ObjectDict]
+    ) -> None:
 
         tracked = 0
         # Late joiners: newly tracked assets whose CDN URL already has a

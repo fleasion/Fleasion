@@ -7,9 +7,14 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from fleasion.proxy.addons.cache_scraper import CacheScraper
 from fleasion.proxy.addons.texture_stripper import TextureStripper
 from fleasion.proxy.assets.delivery import is_asset_prewarm_path
-from fleasion.proxy.assets.prewarm import PrewarmAsset, filter_prewarm_stream
+from fleasion.proxy.assets.prewarm import (
+    PrewarmAsset,
+    filter_prewarm_stream,
+    prewarm_asset_items,
+)
 from tests.proxy_fakes import replacements_from
 
 if TYPE_CHECKING:
@@ -149,3 +154,35 @@ def test_prewarm_without_rule_targets_is_forwarded_unchanged(logged: list[str]) 
     assert _filter(_Config(removals={999999999}), body) is None
     # Reported anyway, so a prewarm always shows up in the log
     assert len(logged) == 1
+
+
+def test_prewarm_asset_items_extracts_valid_asset_events() -> None:
+    body = _stream(
+        _asset(1001, 3, 'Audio'),
+        _event('asset', {'assetId': 0}),
+        _event('other', {'assetId': 9999}),
+        b'event: asset\ndata: {not json\n\n',
+    ).replace(b'\n', b'\r\n')
+    items = prewarm_asset_items(body)
+    assert [item['assetId'] for item in items] == [1001]
+
+
+def test_cache_scraper_registers_prewarm_assets() -> None:
+    from types import SimpleNamespace
+    from typing import cast
+
+    from fleasion.cache.cache_manager import CacheManager
+
+    scraper = CacheScraper(cast('CacheManager', SimpleNamespace()))
+    scraper.set_enabled(True)
+    body = _stream(_asset(1001, 3, 'Audio'), _asset(1002, 4, 'Mesh'))
+    scraper.process_prewarm_response(body)
+
+    assert 1001 in scraper.cache_logs
+    assert scraper.cache_logs[1001]['assetTypeId'] == 3
+    assert 1002 in scraper.cache_logs
+    assert scraper.cache_logs[1002]['assetTypeId'] == 4
+    url_1001 = scraper.cache_logs[1001]['location'].split('?')[0]
+    url_1002 = scraper.cache_logs[1002]['location'].split('?')[0]
+    assert url_1001 in scraper._url_to_asset
+    assert url_1002 in scraper._url_to_asset

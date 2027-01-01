@@ -111,6 +111,20 @@ def _bundle_place_id(data: bytes) -> int | None:
     return _positive_int(place.get('placeId')) if place is not None else None
 
 
+def prewarm_asset_items(body: bytes) -> list[JsonObject]:
+    """Return the JSON object from each ``asset`` event in a prewarm stream."""
+    items: list[JsonObject] = []
+    pieces = _EVENT_BOUNDARY.split(body)
+    for index in range(0, len(pieces), 2):
+        event, data = _event_fields(pieces[index])
+        if event != _PrewarmEvent.ASSET:
+            continue
+        item = _json_object(data)
+        if item is not None and _positive_int(item.get('assetId')) is not None:
+            items.append(item)
+    return items
+
+
 def filter_prewarm_stream(
     body: bytes, has_rule: Callable[[PrewarmAsset], bool]
 ) -> PrewarmFilterResult | None:
