@@ -36,7 +36,7 @@ body:
         - Windows - Roblox desktop
         - Windows - Microsoft Store Roblox
         - macOS
-        - Linux - Sober
+        - Linux
         - Other
 
   - type: textarea
