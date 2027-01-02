@@ -43,6 +43,7 @@ lazy from requests.cookies import RequestsCookieJar
 
 from fleasion.config.json_files import set_unreadable_file_aside, write_json
 from fleasion.gui.page_margins import PageMargins
+from fleasion.gui.subplace_library import LibraryActions, LibraryDialog
 from fleasion.localization import tr, tr_count
 from fleasion.proxy.addons.joined_games import (
     JoinedGames,
@@ -59,6 +60,7 @@ from fleasion.proxy.gamejoin import (
 from fleasion.utils.desktop import is_roblox_running, launch_as_standard_user
 from fleasion.utils.logging import log_buffer
 from fleasion.utils.paths import CONFIG_DIR
+from fleasion.utils.playtime import PLAYTIME
 from fleasion.utils.roblox.auth import (
     get_roblosecurity as _get_roblosecurity,
     wait_for_roblosecurity as _wait_for_roblosecurity,
@@ -172,6 +174,8 @@ _ARMED_JOIN_SECONDS = 300.0
 _SEARCH_RETRY_SECONDS = 0.5
 _MAX_SEARCH_RETRY_SECONDS = 8.0
 _MAX_RECENT_PLACES = 50
+# The library has no size limit, so opening it must not send every request at once
+_NAME_LOOKUPS = threading.Semaphore(8)
 
 _MAX_TIMESTAMP_TRIES = 8
 """How often to ask Roblox for a place's dates while it is too busy to answer."""
@@ -839,6 +843,8 @@ class SubplaceJoinerTab(QWidget):
         self._invoker = _Invoker(self)
         self._cards: list[SubplaceGameCard] = []
         self._card_by_place_id: dict[int, SubplaceGameCard] = {}
+        # Every place of the listed game, main place first
+        self._listed_places: list[str] = []
         self.thumb_cache: dict[str, bytes] = {}
         self._search_cancel_event = threading.Event()
         self._armed_join: _ArmedJoin | None = None
@@ -965,6 +971,9 @@ class SubplaceJoinerTab(QWidget):
         self.search_btn = QPushButton(tr('ui.gui.subplace_joiner_tab.search'))
         self.search_btn.clicked.connect(self.on_search_clicked)
         row0.addWidget(self.search_btn, 0)
+        library_btn = QPushButton(tr('library.title'))
+        library_btn.clicked.connect(self._show_library)
+        row0.addWidget(library_btn, 0)
         top_layout.addLayout(row0)
         yield
 
@@ -1226,7 +1235,8 @@ class SubplaceJoinerTab(QWidget):
         def _worker() -> None:
             def _resolve() -> str | None:
                 cookie = _get_roblosecurity(include_keychain_browsers=True) or ''
-                return self._resolve_place_name(place_id, cookie)
+                with _NAME_LOOKUPS:
+                    return self._resolve_place_name(place_id, cookie)
 
             name = _run_contained(
                 _resolve,
@@ -1453,11 +1463,42 @@ class SubplaceJoinerTab(QWidget):
         self.PlaceID_search.setText(place_id)
         self.on_search_clicked()
 
+    def _show_library(self) -> None:
+        actions = LibraryActions(
+            listed=lambda: [*self.recent_ids, *self.favorites],
+            favorites=self.favorites,
+            name_of=self._library_name,
+            on_open=self._on_recent_clicked,
+            on_add=self._library_add,
+            on_remove=self._library_remove,
+        )
+        LibraryDialog(self, actions).exec()
+
+    def _library_name(self, place_id: str, callback: _PlaceNameCallback) -> None:
+        if name := self._custom_names.get(place_id):
+            callback(name)
+        else:
+            self._fetch_place_name(place_id, callback)
+
+    def _library_add(self, text: str) -> str:
+        place_id = self._extract_place_id(text)
+        if not place_id.isdigit():
+            return ''
+        PLAYTIME.add(place_id)
+        self.add_recent_place_id(place_id)
+        return place_id
+
+    def _library_remove(self, places: list[str]) -> None:
+        self.recent_ids = [p for p in self.recent_ids if p not in places]
+        self._save_settings()
+        self._rebuild_recent_buttons()
+
     def add_recent_place_id(self, place_id: str) -> None:
         place_id = (place_id or '').strip()
         if not place_id.isdigit():
             return
         self.recent_ids = _with_recent_place(self.recent_ids, place_id)
+        PLAYTIME.show([place_id])
         self._save_settings()
         self._rebuild_recent_buttons()
 
@@ -1477,6 +1518,7 @@ class SubplaceJoinerTab(QWidget):
             self.favorites.remove(place_id)
         else:
             self.favorites.insert(0, place_id)
+            PLAYTIME.show([place_id])
         self._save_settings()
         self._rebuild_favorite_buttons()
         self._update_favorite_btn()
@@ -1513,6 +1555,7 @@ class SubplaceJoinerTab(QWidget):
         self._search_cancel_event.set()
         self.clear_results()
         self._card_by_place_id.clear()
+        self._listed_places = []
         self._search_cancel_event = threading.Event()
 
         threading.Thread(
@@ -1889,6 +1932,12 @@ class SubplaceJoinerTab(QWidget):
                 self._card_by_place_id[int(pid)] = card
             added_any = True
 
+        places = [str(item[3]) for item in items if len(item) > 3 and item[3] is not None]
+        roots = {str(item[4]) for item in items if len(item) > 4}
+        self._listed_places = sorted(places, key=lambda place: place not in roots)
+        PLAYTIME.link(self._listed_places)
+        # The place searched for may only now be known to belong to a removed game
+        PLAYTIME.show(self.recent_ids)
         if added_any:
             self.apply_search_and_sort()
 
@@ -2322,6 +2371,9 @@ class SubplaceJoinerTab(QWidget):
             joined_games.unlisted = ''
 
     def _on_game_joined(self, joined: JoinedPlace) -> bool:
+        # Its places could not be grouped when they were listed if none had been played
+        if joined.place_id in self._listed_places:
+            PLAYTIME.link(self._listed_places)
         # Joined from its card, so its game is already in the recents
         if self._armed_join_for({'placeId': joined.place_id}) is not None:
             return True
