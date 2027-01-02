@@ -34,6 +34,7 @@ from fleasion.widgets.state_motion import HOVER, PRESS, blend, level
 
 from .style import RADIUS, glass_colors
 from .transparency import enable_transparency
+from .windows_frame import apply_windows_snap_styles
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -621,3 +622,5 @@ def apply_chrome(window: QWidget, *, enabled: bool) -> None:
             window.show()
             if active:
                 window.activateWindow()
+    if enabled:
+        apply_windows_snap_styles(window)
