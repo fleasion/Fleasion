@@ -16,6 +16,7 @@ import pytest
 
 from fleasion.config.replacement_filters import FilteredRoute, ReplacementFilter
 from fleasion.config.types import ProxyDebugMode, ReplacementMode
+from fleasion.proxy.addons.cache_scraper import CacheScraper
 from fleasion.proxy.addons.texture_stripper import (
     REMOVED_ASSET_ERROR,
     AnimCandidate,
@@ -36,8 +37,8 @@ from tests.proxy_fakes import RecordingWriter, attach_runtime, cdn_route, replac
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from fleasion.cache.cache_manager import CacheManager
     from fleasion.config.types import ReplacementMaps
-    from fleasion.proxy.addons.cache_scraper import CacheScraper
 
 _ASSET_HOST = 'assetdelivery.roblox.com'
 _CDN_HOST = 'fts.rbxcdn.com'
@@ -199,11 +200,17 @@ def test_direct_response_without_location_is_untouched() -> None:
 class _Harness:
     """A live proxy whose assetdelivery upstream answers with one canned response."""
 
-    def __init__(self, tmp_path: Path, stripper: TextureStripper, upstream: bytes) -> None:
+    def __init__(
+        self,
+        tmp_path: Path,
+        stripper: TextureStripper,
+        upstream: bytes,
+        scraper: CacheScraper | None = None,
+    ) -> None:
         self.ca, key = generate_ca(tmp_path)
         self.proxy = FleasionProxy(
             texture_stripper=stripper,
-            cache_scraper=cast('CacheScraper', SimpleNamespace(enabled=False)),
+            cache_scraper=scraper or cast('CacheScraper', SimpleNamespace(enabled=False)),
             host_certs={_ASSET_HOST: generate_host_cert(_ASSET_HOST, self.ca, key, tmp_path)},
             default_cert=generate_multi_host_cert('harness', {_ASSET_HOST}, self.ca, key, tmp_path),
             upstream_endpoints={},
@@ -455,6 +462,34 @@ def test_proxy_forwards_the_prewarm_untouched_without_rules(tmp_path: Path) -> N
         head, body = _http_body(response)
         assert 'content-encoding: gzip' in head
         assert body == upstream.partition(b'\r\n\r\n')[2]
+
+    asyncio.run(run())
+
+
+@pytest.mark.usefixtures('logged')
+def test_proxy_scrapes_the_prewarm_without_rules(tmp_path: Path) -> None:
+    stream, upstream = _upstream_prewarm(1000010, 1000012)
+    scraper = CacheScraper(cast('CacheManager', SimpleNamespace()))
+    scraper.set_enabled(True)
+    harness = _Harness(tmp_path, _stripper(_Config()), upstream, scraper)
+
+    async def run() -> None:
+        await harness.start()
+        try:
+            response = await harness.request('POST', '/v3/assets/prewarm', b'{}')
+        finally:
+            await harness.proxy.stop()
+
+        # The client still gets the whole stream
+        head, body = _http_body(response)
+        assert 'content-encoding: gzip' in head
+        assert 'transfer-encoding' not in head
+        assert gzip.decompress(body) == stream
+
+        assert scraper.cache_logs == {
+            asset_id: {'location': f'https://{_CDN_HOST}/{asset_id}', 'assetTypeId': 4}
+            for asset_id in (1000010, 1000012)
+        }
 
     asyncio.run(run())
 
