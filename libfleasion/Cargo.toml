@@ -35,6 +35,9 @@ getrandom = "0.4.3"
 memchr = "2.8.3"
 aho-corasick = "1.1.5"
 
+# Async TCP relay server for the Rust proxy core
+tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "net", "io-util", "sync", "time", "macros"] }
+
 # Asset compression, all pure Rust: LZ4 blocks in RBXM chunks and Firefox
 # session files, Zstandard frames, and gzip-wrapped assets
 lz4_flex = { version = "0.14.2", default-features = false, features = ["std", "safe-encode", "safe-decode", "checked-decode"] }
