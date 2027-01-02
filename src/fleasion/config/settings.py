@@ -184,6 +184,20 @@ class ProfilePicture(Record):
     image_url: str = ''
 
 
+class DeletedConfig(Record):
+    """A config Fleasion moved to the trash, and how to tell it's still the same file."""
+
+    name: str = ''
+    trash_path: str = ''
+    deleted_at: int = 0
+    """When it was deleted, in seconds since the epoch."""
+
+    modified_ns: int = 0
+    size: int = 0
+    enabled: bool = False
+    """Whether the config was enabled, and will be again once restored."""
+
+
 #
 # Preferences
 #
@@ -330,6 +344,7 @@ class Settings(Section):
 
     enabled_configs: Names = []
     last_config: str = 'Default'
+    deleted_configs: Annotated[Sequence[OnErrorOmit[DeletedConfig]], AsList] = []
 
     @staticmethod
     def proxy_supported() -> bool:

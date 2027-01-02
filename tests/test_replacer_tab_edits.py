@@ -24,11 +24,13 @@ from PySide6.QtWidgets import (
 from fleasion.gui import replacer_tab as replacer_module
 from fleasion.gui.replacer_tab import ReplacerTab
 from fleasion.localization import set_language, tr
+from fleasion.utils import trash
 from fleasion.widgets.type_filter_popup import CategoryFilterPopup
 from tests.config_fakes import config_with
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+    from pathlib import Path
 
     from fleasion.config.app_config import AppConfig
     from fleasion.utils.formats.json_types import JsonObject, JsonValue
@@ -356,3 +358,101 @@ def test_a_row_can_be_dropped_beside_another(
     assert _shape(config.profiles.rules(config.profiles.shown)) == expected
 
 
+#
+# Deleting configs
+#
+
+
+def _answer(monkeypatch: pytest.MonkeyPatch, *replies: QMessageBox.StandardButton) -> list[str]:
+    """Answer the questions asked, in order, and return their texts."""
+    asked: list[str] = []
+    remaining = iter(replies)
+
+    def question(_parent: object, _title: str, text: str, *_args: object) -> object:
+        asked.append(text)
+        return next(remaining)
+
+    monkeypatch.setattr(QMessageBox, 'question', question)
+    return asked
+
+
+def test_deleting_a_config_moves_it_to_the_trash_after_one_question(
+    config: AppConfig, tab: ReplacerTab, monkeypatch: pytest.MonkeyPatch, trashed: list[Path]
+) -> None:
+    config.profiles.create('Other')
+    config.profiles.show('Other')
+    asked = _answer(monkeypatch, QMessageBox.StandardButton.Yes)
+
+    tab._config_action('delete')  # pyright: ignore[reportPrivateUsage]
+
+    assert len(asked) == 1
+    assert [path.name for path in trashed] == ['Other.json']
+    assert 'Other' not in config.profiles.names()
+
+
+@pytest.mark.parametrize('erase', [True, False])
+def test_a_config_that_cannot_be_trashed_is_erased_only_if_the_user_agrees(
+    config: AppConfig, tab: ReplacerTab, monkeypatch: pytest.MonkeyPatch, erase: bool
+) -> None:
+    config.profiles.create('Other')
+    config.profiles.show('Other')
+
+    def refuse(_path: object) -> None:
+        raise OSError
+
+    monkeypatch.setattr(trash, 'move_to_trash', refuse)
+    yes, no = QMessageBox.StandardButton.Yes, QMessageBox.StandardButton.No
+    asked = _answer(monkeypatch, yes, yes if erase else no)
+
+    tab._config_action('delete')  # pyright: ignore[reportPrivateUsage]
+
+    assert asked[1:] == [
+        tr('ui.gui.replacer_config.delete_value_permanently', value0='Other')
+    ]
+    assert ('Other' in config.profiles.names()) is not erase
+    assert (config.profiles.shown == 'Other') is not erase
+
+
+#
+# Restoring configs
+#
+
+
+def _restore_rows(tab: ReplacerTab) -> list[str]:
+    tab._rebuild_restore_menu()  # pyright: ignore[reportPrivateUsage]
+    return list(tab.restore_menu.item_widgets)
+
+
+def test_picking_a_deleted_config_restores_and_shows_it(
+    config: AppConfig, tab: ReplacerTab, warnings: list[str]
+) -> None:
+    config.profiles.create('Other')
+    config.profiles.set_rules('Other', [_profile('kept', 7)])
+    config.profiles.delete('Other')
+    [row] = _restore_rows(tab)
+    assert row.startswith('Other (')
+
+    tab.restore_menu.item_selected.emit(row)
+
+    assert config.profiles.shown == 'Other'
+    assert _shape(config.profiles.rules('Other')) == ['kept']
+    assert tab.tree.topLevelItemCount() == 1
+    assert _restore_rows(tab) == []
+    assert warnings == []
+
+
+def test_a_config_that_cannot_be_restored_says_so(
+    config: AppConfig, tab: ReplacerTab, trashed: list[Path], warnings: list[str]
+) -> None:
+    shown = config.profiles.shown
+    config.profiles.create('Other')
+    config.profiles.delete('Other')
+    [row] = _restore_rows(tab)
+    # The trash is emptied while the menu is open
+    trashed[0].unlink()
+
+    tab.restore_menu.item_selected.emit(row)
+
+    assert warnings == [tr('ui.gui.replacer_config.could_not_restore_value', value0='Other')]
+    assert config.profiles.shown == shown
+    assert 'Other' not in config.profiles.names()

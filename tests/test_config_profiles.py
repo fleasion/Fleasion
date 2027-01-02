@@ -16,6 +16,7 @@ from fleasion.config.settings import Settings
 from fleasion.config.settings_file import SettingsFile
 from fleasion.proxy.addons.texture_stripper.stripper import TextureStripper
 from fleasion.proxy.replacement_index import ReplacementIndex
+from fleasion.utils import trash
 from tests.config_fakes import config_with
 
 if TYPE_CHECKING:
@@ -100,6 +101,140 @@ def test_deleting_and_renaming_keep_settings_in_step(tmp_path: Path) -> None:
     assert profiles.delete('renamed')
     assert profiles.enabled == ['a']
     assert profiles.shown == 'a'
+
+
+def test_a_deleted_config_goes_to_the_trash(tmp_path: Path, trashed: list[Path]) -> None:
+    profiles = _profiles(tmp_path, 'a', 'b')
+
+    assert profiles.delete('b')
+
+    assert [path.name for path in trashed] == ['b.json']
+    assert profiles.names() == ['a']
+
+
+def test_the_last_config_is_not_moved_to_the_trash(tmp_path: Path, trashed: list[Path]) -> None:
+    profiles = _profiles(tmp_path, 'a')
+
+    assert not profiles.delete('a')
+    assert not profiles.delete('a', permanently=True)
+
+    assert trashed == []
+    assert profiles.names() == ['a']
+
+
+def test_a_config_that_cannot_be_trashed_is_kept_until_erased(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    profiles = _profiles(tmp_path, 'a', 'b', enabled_configs=['a', 'b'], last_config='b')
+
+    def refuse(_path: object) -> None:
+        raise OSError
+
+    monkeypatch.setattr(trash, 'move_to_trash', refuse)
+
+    assert not profiles.delete('b')
+    assert profiles.names() == ['a', 'b']
+    assert profiles.enabled == ['a', 'b']
+    assert profiles.shown == 'b'
+
+    assert profiles.delete('b', permanently=True)
+    assert profiles.names() == ['a']
+    assert profiles.enabled == ['a']
+    assert profiles.deleted() == []
+
+
+@pytest.mark.parametrize('enabled', [['a'], ['a', 'b']])
+def test_a_restored_config_comes_back_as_it_was(tmp_path: Path, enabled: list[str]) -> None:
+    profiles = _profiles(tmp_path, 'a', 'b', enabled_configs=enabled)
+    profiles.set_rules('b', [{'name': 'mine', 'replace_ids': [1]}])
+    profiles.delete('b')
+    assert profiles.enabled == ['a']
+
+    # As a later run of Fleasion finds it in the settings file
+    saved = profiles._settings.model_dump(mode='json')  # pyright: ignore[reportPrivateUsage]
+    profiles = ConfigProfiles(profiles.folder, Settings.model_validate(saved))
+    [deleted] = profiles.deleted()
+
+    assert profiles.restore(deleted) == 'b'
+    assert profiles.rules('b') == [{'name': 'mine', 'replace_ids': [1]}]
+    assert profiles.enabled == enabled
+    assert profiles.deleted() == []
+
+
+def test_a_restored_config_never_replaces_one_with_its_name(tmp_path: Path) -> None:
+    profiles = _profiles(tmp_path, 'a', 'b')
+    for _ in range(2):
+        profiles.delete('b')
+        profiles.create('b')
+
+    assert [profiles.restore(deleted) for deleted in profiles.deleted()] == ['b (2)', 'b (3)']
+    assert profiles.names() == ['a', 'b', 'b (2)', 'b (3)']
+
+
+def test_only_configs_still_in_the_trash_can_be_restored(
+    tmp_path: Path, trashed: list[Path]
+) -> None:
+    profiles = _profiles(tmp_path, 'a', 'b', 'c', 'd')
+    for name in ('b', 'c', 'd'):
+        profiles.delete(name)
+
+    # One was emptied from the trash, and another file took the place of the other
+    trashed[0].unlink()
+    trashed[1].write_text('{"replacement_rules": [], "other": true}', encoding='utf-8')
+
+    assert [deleted.name for deleted in profiles.deleted()] == ['d']
+
+
+def test_a_config_that_cannot_be_restored_stays_listed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    profiles = _profiles(tmp_path, 'a', 'b')
+    profiles.delete('b')
+    [deleted] = profiles.deleted()
+
+    def refuse(_trashed: object, _destination: object) -> None:
+        raise PermissionError
+
+    monkeypatch.setattr(trash, 'restore', refuse)
+    with pytest.raises(PermissionError):
+        profiles.restore(deleted)
+
+    assert profiles.deleted() == [deleted]
+    assert profiles.names() == ['a']
+
+
+@pytest.mark.parametrize(
+    ('trashed_as', 'info'),
+    [
+        ('$Recycle.Bin/S-1-5/$RABC.json', '$Recycle.Bin/S-1-5/$IABC.json'),
+        ('Trash/files/b.json', 'Trash/info/b.json.trashinfo'),
+    ],
+)
+def test_restoring_a_file_leaves_no_broken_entry_in_the_trash(
+    tmp_path: Path, trashed_as: str, info: str
+) -> None:
+    for name in (trashed_as, info):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(name, encoding='utf-8')
+    destination = tmp_path / 'b.json'
+
+    trash.restore(tmp_path / trashed_as, destination)
+
+    assert destination.read_text(encoding='utf-8') == trashed_as
+    assert not (tmp_path / trashed_as).exists()
+    assert not (tmp_path / info).exists()
+
+
+def test_restoring_a_file_never_overwrites_another(tmp_path: Path) -> None:
+    trashed, destination = tmp_path / 'trashed.json', tmp_path / 'b.json'
+    trashed.write_text('old', encoding='utf-8')
+    destination.write_text('new', encoding='utf-8')
+
+    with pytest.raises(FileExistsError):
+        trash.restore(trashed, destination)
+
+    assert trashed.exists()
+    assert destination.read_text(encoding='utf-8') == 'new'
 
 
 @pytest.mark.usefixtures('qapp')

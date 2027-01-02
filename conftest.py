@@ -289,6 +289,23 @@ def _no_real_accounts(  # pyright: ignore[reportUnusedFunction]
 
 
 @pytest.fixture(autouse=True)  # ruff: ignore[pytest-fixture-autouse]
+def trashed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> list[Path]:
+    """Where files the test moved to the trash are, in a throwaway folder."""
+    from fleasion.utils import trash  # ruff: ignore[import-outside-top-level]
+
+    files: list[Path] = []
+
+    def move_to_trash(path: Path) -> Path:
+        files.append(path.rename(tmp_path_factory.mktemp('trash') / path.name))
+        return files[-1]
+
+    monkeypatch.setattr(trash, 'move_to_trash', move_to_trash)
+    return files
+
+
+@pytest.fixture(autouse=True)  # ruff: ignore[pytest-fixture-autouse]
 def _forget_launch_wrappers() -> Iterator[None]:  # pyright: ignore[reportUnusedFunction]
     """Undo what arming Env Proxy for Quadra or Nutmeg leaves behind until Fleasion closes."""
     yield
