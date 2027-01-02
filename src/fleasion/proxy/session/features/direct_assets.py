@@ -34,7 +34,8 @@ class DirectAssets(SessionFeature):
 
     Unbatched requests skip batch removal and URL routing, so both happen
     here. The prewarm stream hands out CDN links the client uses without any
-    lookup, so links for assets with rules are held back from it.
+    lookup, so links for assets with rules are held back from it and the cache
+    scraper reads the rest.
     """
 
     # What the current exchange needs once its response arrives
@@ -119,16 +120,7 @@ class DirectAssets(SessionFeature):
         complete = not response.body.has_trailers
 
         if (self._filters_prewarm or self._scrapes_prewarm) and response.is_success and complete:
-            prewarm_body = decompress_body(response.payload, response.headers)
-            if self._filters_prewarm:
-                filtered = self.proxy.texture_stripper.filter_prewarm(
-                    prewarm_body, exchange.replacements
-                )
-                if filtered is not None:
-                    response.replace_payload(filtered)
-                    prewarm_body = filtered
-            if self._scrapes_prewarm:
-                self.proxy.cache_scraper.process_prewarm_response(prewarm_body)
+            self._handle_prewarm(exchange, response)
             return
 
         self._feed_cache_scraper(exchange, response)
@@ -136,6 +128,17 @@ class DirectAssets(SessionFeature):
         # Point the endpoint's CDN location at the replacement
         if self._route is not None and 200 <= response.status < 400 and complete:
             self._reroute(exchange, response, self._route)
+
+    def _handle_prewarm(self, exchange: Exchange, response: UpstreamResponse) -> None:
+        """Hold back assets with rules, then let the scraper read what the client gets."""
+        body = decompress_body(response.payload, response.headers)
+        if self._filters_prewarm:
+            filtered = self.proxy.texture_stripper.filter_prewarm(body, exchange.replacements)
+            if filtered is not None:
+                response.replace_payload(filtered)
+                body = filtered
+        if self._scrapes_prewarm:
+            self.proxy.cache_scraper.process_prewarm_response(body)
 
     def _feed_cache_scraper(self, exchange: Exchange, response: UpstreamResponse) -> None:
         """Hand unbatched responses to the scraper as a fallback; batches carry nearly all."""

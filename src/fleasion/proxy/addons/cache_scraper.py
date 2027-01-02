@@ -34,7 +34,7 @@ from urllib.parse import urlparse
 lazy from libfleasion.asset import AssetKind, classify
 
 from fleasion.proxy.assets.delivery import batch_response_locations
-from fleasion.proxy.assets.prewarm import prewarm_asset_items
+from fleasion.proxy.assets.prewarm import prewarm_asset_items, prewarm_request_items
 from fleasion.proxy.assets.texpack_slots import (
     SLOT_NAMES,
     decode_selected_slot_quality,
@@ -169,6 +169,8 @@ class _CreatorPlaceScanState:
 
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from fleasion.cache.cache_manager import (
         CacheManager,
     )
@@ -360,17 +362,15 @@ class CacheScraper:
 
     def process_prewarm_response(self, body: bytes) -> None:
         """Stage 1 (prewarm): register asset IDs and CDN locations from /v3/assets/prewarm."""
-        if not self.enabled or not body:
+        if not self.enabled:
             return
         res_items = prewarm_asset_items(body)
-        if not res_items:
-            return
-        self._process_asset_items(res_items, res_items)
+        self._process_asset_items(prewarm_request_items(res_items), res_items)
 
     def _process_asset_items(
-        self, req_items: list[ObjectDict], res_items: list[ObjectDict]
+        self, req_items: Sequence[object], res_items: Sequence[object]
     ) -> None:
-
+        """Track the assets of a lookup, whose requests and responses pair up by index."""
         tracked = 0
         # Late joiners: newly tracked assets whose CDN URL already has a
         # cached sibling from a previous batch.  The Roblox client won't

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import base64
 import json
-from typing import TYPE_CHECKING
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, cast
 
 import pytest
 
@@ -15,12 +17,15 @@ from fleasion.proxy.assets.prewarm import (
     filter_prewarm_stream,
     prewarm_asset_items,
 )
+from fleasion.utils.roblox.asset_types import AssetType
 from tests.proxy_fakes import replacements_from
 
 if TYPE_CHECKING:
+    from fleasion.cache.cache_manager import CacheManager
     from fleasion.config.types import ReplacementMaps
 
 _PLACE = 292439477
+_PACK = 88088208586015
 
 
 def _event(name: str, data: dict[str, object]) -> bytes:
@@ -167,14 +172,14 @@ def test_prewarm_asset_items_extracts_valid_asset_events() -> None:
     assert [item['assetId'] for item in items] == [1001]
 
 
-def test_cache_scraper_registers_prewarm_assets() -> None:
-    from types import SimpleNamespace
-    from typing import cast
-
-    from fleasion.cache.cache_manager import CacheManager
-
+def _enabled_scraper() -> CacheScraper:
     scraper = CacheScraper(cast('CacheManager', SimpleNamespace()))
     scraper.set_enabled(True)
+    return scraper
+
+
+def test_cache_scraper_registers_prewarm_assets() -> None:
+    scraper = _enabled_scraper()
     body = _stream(_asset(1001, 3, 'Audio'), _asset(1002, 4, 'Mesh'))
     scraper.process_prewarm_response(body)
 
@@ -184,5 +189,54 @@ def test_cache_scraper_registers_prewarm_assets() -> None:
     assert scraper.cache_logs[1002]['assetTypeId'] == 4
     url_1001 = scraper.cache_logs[1001]['location'].split('?')[0]
     url_1002 = scraper.cache_logs[1002]['location'].split('?')[0]
-    assert url_1001 in scraper._url_to_asset
-    assert url_1002 in scraper._url_to_asset
+    assert url_1001 in scraper._url_to_asset  # pyright: ignore[reportPrivateUsage]
+    assert url_1002 in scraper._url_to_asset  # pyright: ignore[reportPrivateUsage]
+
+
+def _texturepack_asset(index: int, slot: int, quality: int) -> bytes:
+    fidelity = base64.b64encode(bytes((slot << 5, quality << 6))).decode()
+    representation = {'format': 'ktx2', 'majorVersion': '8', 'fidelity': fidelity}
+    encoded = base64.b64encode(json.dumps([representation]).encode()).decode()
+    return _event(
+        'asset',
+        {
+            'assetId': _PACK,
+            'assetTypeId': AssetType.TexturePack,
+            'location': f'https://fts.rbxcdn.com/v2/sc1/{index:032x}?__token__=signed',
+            'requestKey': {
+                'id': str(_PACK),
+                'requestedAssetType': 'TexturePack',
+                'encodedContentRepresentationPriorityList': encoded,
+            },
+            'contentRepresentationSpecifier': representation,
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    'requested',
+    [
+        pytest.param([(0, 0), (0, 1), (1, 0), (1, 1), (2, 0), (2, 1)], id='several-qualities'),
+        pytest.param([(2, 0), (0, 0), (1, 0)], id='another-order'),
+        pytest.param([(2, 1), (0, 0), (2, 0), (1, 1), (0, 1), (1, 0)], id='interleaved'),
+        pytest.param([(1, 0)], id='single-slot'),
+    ],
+)
+def test_cache_scraper_reads_texturepack_slots_from_the_request_key(
+    requested: list[tuple[int, int]],
+) -> None:
+    scraper = _enabled_scraper()
+    scraper.process_prewarm_response(
+        _stream(
+            *(
+                _texturepack_asset(index, slot, quality)
+                for index, (slot, quality) in enumerate(requested)
+            )
+        )
+    )
+
+    slots = {
+        int(url.rsplit('/', 1)[-1], 16): metas
+        for url, metas in scraper._url_to_texpack_slot.items()  # pyright: ignore[reportPrivateUsage]
+    }
+    assert slots == {index: {(_PACK, *wanted)} for index, wanted in enumerate(requested)}
