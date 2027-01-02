@@ -1334,6 +1334,8 @@ FILIPINO: dict[str, str] = {
     'ui.gui.json_viewer.text': '↑',
     'ui.gui.json_viewer.text_2': '↓',
     'ui.gui.json_viewer.you_can_turn_this_off_in_settings': 'Maaari mo itong i-off sa Mga Setting > Mga Na-scrape na Laro.',
+    'ui.gui.logs.anonymize_my_logs': 'Gawing anonymous ang mga log ko',
+    'ui.gui.logs.anonymize_my_logs_tooltip': 'Pinapalitan ng “User” ang pangalan mo sa mga file path na ipinapakita at kinokopya rito',
     'ui.gui.logs.copy_all': 'Kopyahin Lahat',
     'ui.gui.logs.logs': 'Mga Log',
     'ui.gui.logs.open_helper_logs': 'Buksan ang Mga Log ng Helper',

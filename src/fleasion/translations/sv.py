@@ -1334,6 +1334,8 @@ SWEDISH: dict[str, str] = {
     'ui.gui.json_viewer.text': '↑',
     'ui.gui.json_viewer.text_2': '↓',
     'ui.gui.json_viewer.you_can_turn_this_off_in_settings': 'Du kan stänga av detta i Inställningar > Scraped Games.',
+    'ui.gui.logs.anonymize_my_logs': 'Anonymisera mina loggar',
+    'ui.gui.logs.anonymize_my_logs_tooltip': 'Ersätter ditt namn med ”User” i filsökvägarna som visas och kopieras här',
     'ui.gui.logs.copy_all': 'Kopiera alla',
     'ui.gui.logs.logs': 'Loggar',
     'ui.gui.logs.open_helper_logs': 'Öppna hjälploggar',

@@ -1336,6 +1336,8 @@ ARABIC: dict[str, str] = {
     'ui.gui.json_viewer.text': '↑',
     'ui.gui.json_viewer.text_2': '↓',
     'ui.gui.json_viewer.you_can_turn_this_off_in_settings': 'يمكنك تعطيل هذا من الإعدادات > الألعاب المفهرسة.',
+    'ui.gui.logs.anonymize_my_logs': 'إخفاء هويتي في السجلات',
+    'ui.gui.logs.anonymize_my_logs_tooltip': 'يستبدل اسمك بكلمة «User» في مسارات الملفات المعروضة والمنسوخة هنا',
     'ui.gui.logs.copy_all': 'نسخ الكل',
     'ui.gui.logs.logs': 'السجلات',
     'ui.gui.logs.open_helper_logs': 'فتح سجلات الأداة المساعدة',

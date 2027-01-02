@@ -884,7 +884,7 @@ class SystemTray:
         """Show Logs window — only one instance allowed."""
         if self._raise_open_window(LogsWindow):
             return
-        window = LogsWindow()
+        window = LogsWindow(self.app_config.settings)
 
         def remove_logs(_obj: object | None = None) -> None:
             self._remove_window(window)

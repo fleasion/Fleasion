@@ -1334,6 +1334,8 @@ SPANISH: dict[str, str] = {
     'ui.gui.json_viewer.text': '↑',
     'ui.gui.json_viewer.text_2': '↓',
     'ui.gui.json_viewer.you_can_turn_this_off_in_settings': 'Puedes desactivar esto en Configuración > Juegos recopilados.',
+    'ui.gui.logs.anonymize_my_logs': 'Anonimizar mis registros',
+    'ui.gui.logs.anonymize_my_logs_tooltip': 'Sustituye tu nombre por «User» en las rutas de archivo que se muestran y copian aquí',
     'ui.gui.logs.copy_all': 'Copiar todo',
     'ui.gui.logs.logs': 'Registros',
     'ui.gui.logs.open_helper_logs': 'Abrir registros del asistente',

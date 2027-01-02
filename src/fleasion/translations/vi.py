@@ -1334,6 +1334,8 @@ VIETNAMESE: dict[str, str] = {
     'ui.gui.json_viewer.text': '↑',
     'ui.gui.json_viewer.text_2': '↓',
     'ui.gui.json_viewer.you_can_turn_this_off_in_settings': 'Bạn có thể tắt tính năng này tại Cài đặt > Trò chơi đã thu thập.',
+    'ui.gui.logs.anonymize_my_logs': 'Ẩn danh nhật ký của tôi',
+    'ui.gui.logs.anonymize_my_logs_tooltip': 'Thay tên của bạn bằng “User” trong các đường dẫn tệp được hiển thị và sao chép tại đây',
     'ui.gui.logs.copy_all': 'Sao chép tất cả',
     'ui.gui.logs.logs': 'Nhật ký',
     'ui.gui.logs.open_helper_logs': 'Mở nhật ký trình hỗ trợ',

@@ -1334,6 +1334,8 @@ KAZAKH: dict[str, str] = {
     'ui.gui.json_viewer.text': '↑',
     'ui.gui.json_viewer.text_2': '↓',
     'ui.gui.json_viewer.you_can_turn_this_off_in_settings': 'Мұны Баптаулар > Жиналған ойындар бөлімінде өшіруге болады.',
+    'ui.gui.logs.anonymize_my_logs': 'Журналдарымды анонимдеу',
+    'ui.gui.logs.anonymize_my_logs_tooltip': 'Мұнда көрсетілетін және көшірілетін файл жолдарындағы атыңызды «User» сөзімен ауыстырады',
     'ui.gui.logs.copy_all': 'Барлығын көшіру',
     'ui.gui.logs.logs': 'Журналдар',
     'ui.gui.logs.open_helper_logs': 'Көмекші журналдарын ашу',

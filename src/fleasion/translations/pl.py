@@ -1334,6 +1334,8 @@ POLISH: dict[str, str] = {
     'ui.gui.json_viewer.text': '↑',
     'ui.gui.json_viewer.text_2': '↓',
     'ui.gui.json_viewer.you_can_turn_this_off_in_settings': 'Możesz to wyłączyć w Ustawienia > Zebrane gry.',
+    'ui.gui.logs.anonymize_my_logs': 'Anonimizuj moje dzienniki',
+    'ui.gui.logs.anonymize_my_logs_tooltip': 'Zastępuje Twoją nazwę słowem „User” w ścieżkach plików wyświetlanych i kopiowanych tutaj',
     'ui.gui.logs.copy_all': 'Skopiuj wszystko',
     'ui.gui.logs.logs': 'Dzienniki',
     'ui.gui.logs.open_helper_logs': 'Otwórz dzienniki pomocnika',
