@@ -332,7 +332,7 @@ class HttpSession:
         proxy = self._proxy
         if self._host not in _ASSET_HOSTS or status >= 400:
             return False
-        if proxy.cache_scraper.enabled or proxy.auto_replace_rules or proxy.intercept.all_hosts:
+        if proxy.cache_scraper.enabled or proxy.auto_replace_rules:
             return False
         if (
             isinstance(self._writer, _IncrementalCapable)

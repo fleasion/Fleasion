@@ -370,10 +370,7 @@ class FleasionProxy:
     def may_stream_untouched_cdn(self) -> bool:
         """Whether no feature needs to inspect CDN response bodies."""
         return not (
-            self.cache_scraper.enabled
-            or self.auto_replace_rules
-            or self.intercept.all_hosts
-            or self.asset_trace.enabled
+            self.cache_scraper.enabled or self.auto_replace_rules or self.asset_trace.enabled
         )
 
     def report_unreadable(self, host: str) -> None:

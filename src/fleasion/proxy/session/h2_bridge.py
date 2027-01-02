@@ -600,7 +600,11 @@ class H2FeatureBridge:
         Replacement routes are one-shot and must remain available for the
         normal feature engine. Wait for pending asset batches before deciding.
         """
-        if self.host not in {'fts.rbxcdn.com', 'contentdelivery.roblox.com'}:
+        if self.host not in {
+            'assetdelivery.roblox.com',
+            'fts.rbxcdn.com',
+            'contentdelivery.roblox.com',
+        }:
             return False
         headers = dict(request.headers)
         if (
@@ -612,10 +616,33 @@ class H2FeatureBridge:
         if not self.proxy.may_stream_untouched_cdn():
             return False
         stripper = self.proxy.texture_stripper
+        path = headers.get(b':path', b'').decode('ascii', errors='replace')
+        if self.host == 'assetdelivery.roblox.com':
+            direct_action = getattr(stripper, 'direct_asset_action', None)
+            if callable(direct_action) and direct_action(path, stripper.replacements) is not None:
+                return False
+            rewrite_id = getattr(stripper, 'rewrite_direct_asset_id', None)
+            if callable(rewrite_id) and rewrite_id(path, stripper.replacements) != path:
+                return False
+            if headers[b':method'] == b'HEAD':
+                return True
+            if stripper.has_pending():
+                loop = asyncio.get_running_loop()
+                deadline = loop.time() + 0.6
+                while stripper.has_pending():
+                    remaining = deadline - loop.time()
+                    if remaining <= 0:
+                        break
+                    try:
+                        await asyncio.wait_for(
+                            self.proxy.batch_routes.event.wait(), timeout=remaining
+                        )
+                    except TimeoutError:
+                        break
+            return not stripper.has_pending()
         route_check = getattr(stripper, 'has_cdn_route', None)
         if not callable(route_check):
             return False
-        path = headers.get(b':path', b'').decode('ascii', errors='replace')
         if route_check(self.host, path):
             return False
         if headers[b':method'] == b'HEAD':
