@@ -91,6 +91,7 @@ if TYPE_CHECKING:
     from libfleasion.rbx import Document
     from PySide6.QtGui import QCloseEvent, QResizeEvent, QShowEvent
 
+    from fleasion.cache.records import AssetKey
     from fleasion.config.settings import Layout, Settings
     from fleasion.gui.replacer_tab import ReplacerTab
 
@@ -155,6 +156,7 @@ class CacheViewerTab(QWidget):
         self.destroyed.connect(self._names.request_stop)
 
         self._drafts = Drafts()
+        self._previewed: tuple[AssetKey, str] | None = None
         self._searches = Jobs(self)
         self._unseen_listings = Jobs(self, limit=1)
         self._deletions = Jobs(self)
@@ -599,7 +601,26 @@ class CacheViewerTab(QWidget):
         if not self.table.update_rows(assets):
             for _ in self.table.fill(assets):
                 pass
+        self._refresh_open_preview()
         self._finish_initial_population()
+
+    def _refresh_open_preview(self) -> None:
+        """Reload the open preview when the cache upgrades its asset in place."""
+        if self._previewed is None or self.preview_panel.isHidden():
+            return
+        current = self.table.current_record()
+        if current is None:
+            return
+        key = asset_key(current)
+        prev_key, prev_hash = self._previewed
+        if key != prev_key or current.get('hash', '') == prev_hash:
+            return
+
+        # Keep unsaved edits in the structure viewer
+        if self.preview.modified_document() is not None:
+            return
+        self._set_preview_title(current['id'], current)
+        self._preview_selected_asset(current, current['type'], current['id'])
 
     def _schedule_type_probes(self, *_args: object) -> None:
         """Check the types of the assets near the view, once it settles."""
@@ -793,6 +814,7 @@ class CacheViewerTab(QWidget):
         asset_type: int,
         asset_id: str,
     ) -> None:
+        self._previewed = ((asset_id, asset_type), asset.get('hash', ''))
         data = self.cache_manager.get_asset(asset_id, asset_type)
         if not data:
             self.preview.show_text(tr('cache.preview.failed_to_load_asset', asset_id=asset_id))
@@ -1051,6 +1073,7 @@ class CacheViewerTab(QWidget):
     def _clear_preview(self) -> None:
         """Stop any preview, hide the panel and clear the selection."""
         self._drafts.keep(self.preview.modified_document())
+        self._previewed = None
         self.preview.clear()
         self.preview_panel.hide()
         self.table.picked = None

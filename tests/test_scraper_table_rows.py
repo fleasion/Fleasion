@@ -38,6 +38,8 @@ from fleasion.gui.cache_viewer.tab import CacheViewerTab
 from fleasion.gui.cache_viewer.table import AssetTable
 from fleasion.utils.roblox.asset_types import AssetType
 from fleasion.utils.roblox.web import AssetMetadata
+from fleasion.widgets.table_items import NumericSortItem
+from libfleasion import texture
 from tests.waiting import process_events_until
 
 pytestmark = pytest.mark.usefixtures('qapp')
@@ -743,3 +745,57 @@ def test_search_looks_only_in_the_chosen_columns() -> None:
         assert matches_search(asset, text, info, {column})
         assert not matches_search(asset, text, info, ALL_SEARCH_COL_KEYS - {column})
     assert not matches_search(asset, 'none', info, ALL_SEARCH_COL_KEYS)
+
+
+def test_upgrading_the_selected_image_refreshes_the_open_preview(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cache_module, 'SCRAPER_CACHE_DIR', tmp_path / 'ScraperCache')
+    monkeypatch.setattr(cache_module, 'EXPORTS_DIR', tmp_path / 'Exports')
+    monkeypatch.setattr(NameResolver, '_run', _skip_resolver)
+    scraper = Scraper(0)
+    try:
+        process_events_until(lambda: scraper.tab.initial_population_ready)
+        scraper.tab.show()
+        QApplication.processEvents()
+
+        low_png = texture.RgbaImage(16, 16, bytes((255, 0, 0, 255)) * (16 * 16)).to_png()
+        high_png = texture.RgbaImage(64, 64, bytes((0, 255, 0, 255)) * (64 * 64)).to_png()
+
+        assert scraper.cache.store_asset('777', AssetType.Image, low_png)
+        scraper.check()
+        scraper.table.selectRow(0)
+        scraper.table.setCurrentCell(0, Column.HASH_NAME)
+        QApplication.processEvents()
+
+        def source_width() -> int:
+            pixmap = scraper.tab.preview.image_label.__dict__.get('_source_pixmap')
+            return pixmap.width() if pixmap is not None and not pixmap.isNull() else 0
+
+        process_events_until(
+            lambda: (
+                scraper.tab.preview.asset is not None
+                and scraper.tab.preview.asset.data == low_png
+                and source_width() == 16
+            )
+        )
+
+        # When a higher-resolution mip-pack replaces the cached asset, both the row and preview update
+        assert scraper.cache.store_asset('777', AssetType.Image, high_png)
+        scraper.check()
+
+        process_events_until(
+            lambda: (
+                scraper.tab.preview.asset is not None
+                and scraper.tab.preview.asset.data == high_png
+                and source_width() == 64
+            )
+        )
+        size_item = scraper.table.item(0, Column.SIZE)
+        assert isinstance(size_item, NumericSortItem)
+        assert size_item.numeric_val == len(high_png)
+    finally:
+        scraper.tab.shutdown()
+        scraper.tab.close()
+        scraper.tab.deleteLater()
+        QApplication.processEvents()

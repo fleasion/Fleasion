@@ -7,12 +7,15 @@ everything runs in the same process.
 
 import base64
 import contextlib
+import gzip
 import hashlib
 import http.client
 import logging
 import re
 import socket
 import ssl
+import struct
+import zlib
 from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import suppress
@@ -33,10 +36,12 @@ from urllib.parse import urlparse
 
 lazy from libfleasion.asset import AssetKind, classify
 
+from fleasion.cache.asset_content import AssetContent
 from fleasion.proxy.assets.delivery import batch_response_locations
 from fleasion.proxy.assets.texpack_slots import (
     SLOT_NAMES,
     decode_selected_slot_quality,
+    decode_slot,
     request_slot_map,
 )
 from fleasion.utils import format_count, log_buffer
@@ -71,6 +76,12 @@ CDN_HOSTS = frozenset({'fts.rbxcdn.com', 'contentdelivery.roblox.com'})
 DELIVERY_ENDPOINT = '/v1/assets/batch'
 CREATOR_GAME_PAGE_LIMITS = (50, 25, 10)
 CREATOR_GAME_MAX_SCAN = 300
+_IMAGE_ASSET_TYPES = frozenset({1, 13})
+_PNG_MAGIC = b'\x89PNG\r\n\x1a\n'
+_KTX1_MAGIC = b'\xabKTX 11\xbb\r\n\x1a\n'
+_KTX2_MAGIC = b'\xabKTX 20\xbb\r\n\x1a\n'
+_ZSTD_MAGIC = b'\x28\xb5\x2f\xfd'
+_IMAGE_HEADER_READ_BYTES = 256
 
 
 class CacheLogEntry(TypedDict):
@@ -80,6 +91,7 @@ class CacheLogEntry(TypedDict):
 
 
 type AssetId = int | str
+type _ResolutionRank = tuple[int, int, int, int]
 
 
 def _first_cached_sibling(
@@ -137,6 +149,8 @@ class _FetchUpdateRequest:
     metadata: dict[str, object]
     original_content: bytes | None
     inner_content: bytes | None
+    upgrade: bool = False
+    expected_rank: _ResolutionRank | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,6 +160,8 @@ class _StoreAssetRequest:
     data: bytes
     url: str
     metadata: dict[str, object]
+    upgrade: bool = False
+    expected_rank: _ResolutionRank | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,6 +172,7 @@ class _CopyRequest:
     dest_id: AssetId
     asset_type: int
     url: str
+    upgrade: bool = False
 
 
 @dataclass(slots=True)
@@ -219,6 +236,11 @@ class CacheScraper:
         # Assets marked cached whose files are not saved yet, by ID, with the copies
         # that wait for them. A mark is taken back when the save fails
         self._saving: dict[str, list[_CopyRequest]] = {}
+        # Highest known image resolution per (asset_id, asset_type) so progressively
+        # streamed mip-packs can upgrade a cached low-res texture without downgrading
+        self._image_ranks: dict[tuple[str, int], _ResolutionRank] = {}
+        # Assets whose /v1/asset/ conversion already failed, to avoid repeating 403 loops
+        self._api_failed: set[str] = set()
         # TexturePack sub-asset lookup: sub_asset_id -> every (parent_pack_id, map_index)
         # map_index 0=Color/Albedo, 1=Normal, 2=ORM (Roughness+Metalness combined)
         # Populated when a TexturePack XML is successfully fetched and cached.
@@ -292,6 +314,8 @@ class CacheScraper:
             self.cache_logs.clear()
             self._url_to_asset.clear()
             self._saving.clear()
+            self._image_ranks.clear()
+            self._api_failed.clear()
             self._texpack_subasset_lookup.clear()
             self._url_to_texpack_slot.clear()
             self._texpack_vslot_channel.clear()
@@ -310,6 +334,70 @@ class CacheScraper:
         self.cache_logs[asset_id]['cached'] = True
         self._saving.setdefault(str(asset_id), [])
 
+    def _record_image_rank(
+        self,
+        generation: int | None,
+        asset_id: str,
+        asset_type: int,
+        rank: _ResolutionRank,
+    ) -> None:
+        """Keep the highest known image resolution rank for an asset."""
+        with self._lock:
+            if generation is not None and generation != self._work_generation:
+                return
+            known = self._image_ranks.get((asset_id, asset_type))
+            if known is None or rank > known:
+                self._image_ranks[asset_id, asset_type] = rank
+
+    def _sibling_upgrade_copy_locked(
+        self,
+        cached_sibling: AssetId,
+        asset_id: AssetId,
+        asset_type: int,
+        location: str,
+    ) -> _CopyRequest | None:
+        """Return an upgrade copy request if a cached sibling outranks this image."""
+        if asset_type not in _IMAGE_ASSET_TYPES:
+            return None
+        sibling_info = self.cache_logs.get(cached_sibling)
+        sibling_type = asset_type if sibling_info is None else sibling_info['assetTypeId']
+        sibling_rank = self._image_ranks.get((str(cached_sibling), sibling_type))
+        dest_rank = self._image_ranks.get((str(asset_id), asset_type))
+        if sibling_rank is not None and (dest_rank is None or sibling_rank > dest_rank):
+            return _CopyRequest(cached_sibling, asset_id, asset_type, location, upgrade=True)
+        return None
+
+    def _admit_image_upgrades(
+        self,
+        generation: int,
+        incoming_rank: _ResolutionRank,
+        pending: list[tuple[AssetId, int, bool, _ResolutionRank | None]],
+        cached_images: list[tuple[AssetId, int]],
+    ) -> bool:
+        """Record incoming image resolutions and admit higher-res mip-packs for upgrade."""
+        with self._lock:
+            if generation != self._work_generation:
+                return False
+            for aid, asset_type, _upgrade, _rank in pending:
+                if asset_type in _IMAGE_ASSET_TYPES:
+                    rank_key = (str(aid), asset_type)
+                    known_rank = self._image_ranks.get(rank_key)
+                    if known_rank is None or incoming_rank > known_rank:
+                        self._image_ranks[rank_key] = incoming_rank
+            for aid, asset_type in cached_images:
+                rank_key = (str(aid), asset_type)
+                known_rank = self._image_ranks.get(rank_key)
+                if known_rank is None or incoming_rank > known_rank:
+                    self._image_ranks[rank_key] = incoming_rank
+                    pending.append((aid, asset_type, True, incoming_rank))
+        return True
+
+    def _clear_image_tracking(self, asset_id: str) -> None:
+        """Forget cached resolution and API failure state for an asset, with the lock held."""
+        for asset_type in _IMAGE_ASSET_TYPES:
+            self._image_ranks.pop((asset_id, asset_type), None)
+        self._api_failed.discard(asset_id)
+
     def _unmark_cached(self, asset_id: str) -> None:
         """Have the next download of an asset captured, with the lock held."""
         # Batches name assets by numbers or by text
@@ -317,11 +405,30 @@ class CacheScraper:
         for key in keys:
             if (info := self.cache_logs.get(key)) is not None:
                 info.pop('cached', None)
+        self._clear_image_tracking(asset_id)
 
-    def _finish_saving(self, asset_id: str, *, stored: bool, generation: int | None) -> None:
+    def _finish_saving(
+        self,
+        asset_id: str,
+        *,
+        stored: bool,
+        generation: int | None,
+        upgrade: bool = False,
+        asset_type: int | None = None,
+        expected_rank: _ResolutionRank | None = None,
+    ) -> None:
         """Start the copies that waited for an asset, or give them all up if it was not saved."""
         with self._lock:
             if generation is not None and generation != self._work_generation:
+                return
+            if upgrade:
+                if (
+                    not stored
+                    and asset_type is not None
+                    and expected_rank is not None
+                    and self._image_ranks.get((asset_id, asset_type)) == expected_rank
+                ):
+                    self._image_ranks.pop((asset_id, asset_type), None)
                 return
             waiting = self._saving.pop(asset_id, [])
             if not stored:
@@ -417,6 +524,10 @@ class CacheScraper:
                     if asset_type == 63:
                         request_slot = texpack_request_slots.get(idx)
                         selected_quality = decode_selected_slot_quality(res_item)
+                        if request_slot is None:
+                            request_slot = decode_slot(item)
+                        if request_slot is None and selected_quality is not None:
+                            request_slot = selected_quality[0]
                         if request_slot is not None:
                             slot_quality = (
                                 request_slot,
@@ -461,11 +572,18 @@ class CacheScraper:
                         if revision != cache_revision:
                             cached_sibling = _first_cached_sibling(url_list, self.cache_logs)
                             indexed_siblings[base_url] = (cached_sibling, cache_revision)
-                    # An asset cached from another URL needs no copy
+                    # An asset cached from another URL needs no copy, unless a sibling
+                    # on this URL holds a higher-resolution version of the same image
                     if cached_sibling is not None and 'cached' not in self.cache_logs[asset_id]:
                         cache_revision += 1
                         self._mark_cached(asset_id)
                         to_copy.append(_CopyRequest(cached_sibling, asset_id, asset_type, location))
+                    elif cached_sibling is not None:
+                        upgrade_copy = self._sibling_upgrade_copy_locked(
+                            cached_sibling, asset_id, asset_type, location
+                        )
+                        if upgrade_copy is not None:
+                            to_copy.append(upgrade_copy)
 
                     url_list.append(asset_id)
                     if indexed is not None:
@@ -514,15 +632,22 @@ class CacheScraper:
             asset_ids = self._url_to_asset.get(base_url)
             if not asset_ids and not tp_slot_metas_early:
                 return
-            # Collect all asset IDs that still need caching for this CDN URL
-            pending: list[tuple[AssetId, int]] = []  # (asset_id, asset_type)
+            # Collect all asset IDs that still need caching for this CDN URL, plus
+            # already-cached images/decals that may be upgraded by a higher mip-pack
+            pending: list[tuple[AssetId, int, bool, _ResolutionRank | None]] = []
+            cached_images: list[tuple[AssetId, int]] = []
             if asset_ids:
                 for aid in asset_ids:
                     info = self.cache_logs.get(aid)
-                    if info and 'cached' not in info:
+                    if info is None:
+                        continue
+                    asset_type = info.get('assetTypeId', 0)
+                    if 'cached' not in info:
                         self._mark_cached(aid)
-                        pending.append((aid, info.get('assetTypeId', 0)))
-        if not pending and not tp_slot_metas_early:
+                        pending.append((aid, asset_type, False, None))
+                    elif asset_type in _IMAGE_ASSET_TYPES:
+                        cached_images.append((aid, asset_type))
+        if not pending and not cached_images and not tp_slot_metas_early:
             return
 
         if not self._generation_is_current(generation):
@@ -547,6 +672,18 @@ class CacheScraper:
             inner = body
         inner_kind = classify(inner)
 
+        # Record image resolutions for first captures and admit higher-resolution
+        # streamed mip-packs to upgrade already-cached images and decals
+        if inner_kind.is_image and (pending or cached_images):
+            incoming_rank = self._image_resolution_rank(inner)
+            if incoming_rank is not None and not self._admit_image_upgrades(
+                generation, incoming_rank, pending, cached_images
+            ):
+                return
+
+        if not pending and not tp_slot_metas_early:
+            return
+
         # For TexturePack slots: archive the exact raw response under every
         # logical parent/slot association for this CDN URL.  The persistent
         # archive keeps all Roblox mip packs; a separate canonical slot file is
@@ -563,8 +700,10 @@ class CacheScraper:
                 )
 
         # Store / convert for every original asset ID that shares this CDN URL
-        for asset_id, asset_type in pending:
-            needs_conversion = (asset_type in {1, 13} and inner_kind.is_texture) or asset_type == 63
+        for asset_id, asset_type, is_upgrade, expected_rank in pending:
+            needs_conversion = (
+                asset_type in _IMAGE_ASSET_TYPES and inner_kind.is_texture
+            ) or asset_type == 63
 
             if needs_conversion:
                 self._submit_background(
@@ -573,9 +712,11 @@ class CacheScraper:
                         asset_id=str(asset_id),
                         asset_type=asset_type,
                         url=full_url,
-                        metadata=metadata,
+                        metadata=dict(metadata),
                         original_content=body,
                         inner_content=inner,
+                        upgrade=is_upgrade,
+                        expected_rank=expected_rank,
                     ),
                     generation=generation,
                 )
@@ -587,7 +728,9 @@ class CacheScraper:
                         asset_type=asset_type,
                         data=inner,
                         url=full_url,
-                        metadata=metadata,
+                        metadata=dict(metadata),
+                        upgrade=is_upgrade,
+                        expected_rank=expected_rank,
                     ),
                     generation=generation,
                 )
@@ -1157,7 +1300,7 @@ class CacheScraper:
             return None
 
         request.metadata['content_length'] = len(png_bytes)
-        success = self._store_asset_if_current(
+        stored, wrote = self._store_asset_with_status(
             generation,
             asset_id=request.asset_id,
             asset_type=request.asset_type,
@@ -1165,9 +1308,9 @@ class CacheScraper:
             url=request.url,
             metadata=request.metadata,
         )
-        if success:
+        if wrote:
             log_buffer.log('Cache', f'KTX→PNG (local): {request.asset_id}')
-        return success
+        return stored
 
     @staticmethod
     def _api_conversion_description(asset_type: int, content: bytes) -> str | None:
@@ -1228,7 +1371,7 @@ class CacheScraper:
         if request.original_content is None:
             return False
         request.metadata['content_length'] = len(request.original_content)
-        success = self._store_asset_if_current(
+        stored, wrote = self._store_asset_with_status(
             generation,
             asset_id=request.asset_id,
             asset_type=request.asset_type,
@@ -1236,10 +1379,10 @@ class CacheScraper:
             url=request.url,
             metadata=request.metadata,
         )
-        if success:
+        if wrote:
             type_name = self.cache_manager.get_asset_type_name(request.asset_type)
             log_buffer.log('Cache', f'Cached {type_name} (raw fallback): {request.asset_id}')
-        return success
+        return stored
 
     def _fetch_and_update_cache_unchecked(
         self,
@@ -1252,9 +1395,15 @@ class CacheScraper:
         if stored is not None:
             return stored
 
-        api_content = self._fetch_from_api(request.asset_id)
+        with self._lock:
+            skip_api = request.upgrade and request.asset_id in self._api_failed
+        api_content = None if skip_api else self._fetch_from_api(request.asset_id)
         if api_content:
             stored = self._store_api_conversion(request, api_content, generation)
+        elif not skip_api:
+            with self._lock:
+                if generation is None or generation == self._work_generation:
+                    self._api_failed.add(request.asset_id)
         return self._store_raw_fallback(request, generation) if stored is None else stored
 
     def _fetch_and_update_cache(
@@ -1266,7 +1415,11 @@ class CacheScraper:
 
         def restore_original(_exc: Exception) -> None:
             nonlocal restored
-            if request.original_content is None or not self._generation_is_current(generation):
+            if (
+                request.upgrade
+                or request.original_content is None
+                or not self._generation_is_current(generation)
+            ):
                 return
             with contextlib.suppress(Exception):
                 restored = self._store_asset_if_current(
@@ -1285,7 +1438,14 @@ class CacheScraper:
             fallback=False,
             on_error=restore_original,
         )
-        self._finish_saving(request.asset_id, stored=stored or restored, generation=generation)
+        self._finish_saving(
+            request.asset_id,
+            stored=stored or restored,
+            generation=generation,
+            upgrade=request.upgrade,
+            asset_type=request.asset_type,
+            expected_rank=request.expected_rank,
+        )
 
     @property
     def texpack_subasset_lookup(self) -> dict[int, tuple[tuple[int, int], ...]]:
@@ -1340,13 +1500,124 @@ class CacheScraper:
             )
 
     @staticmethod
-    def _ktx2_resolution_rank(header: bytes) -> tuple[int, int, int, int]:
+    def _ktx2_resolution_rank(header: bytes) -> _ResolutionRank:
         """Return KTX2 resolution precedence from only its 80-byte header."""
         try:
             info = texture.Ktx2Info.read(header)
         except texture.TextureError:
             return (-1, -1, -1, -1)
         return info.width * info.height, max(info.width, info.height), info.width, info.height
+
+    @staticmethod
+    def _resolution_rank(width: int, height: int) -> _ResolutionRank | None:
+        if width <= 0 or height <= 0:
+            return None
+        return width * height, max(width, height), width, height
+
+    @staticmethod
+    def _image_resolution_rank(data: bytes) -> _ResolutionRank | None:
+        """Return ``(area, long_side, width, height)`` from a PNG, KTX1 or KTX2 header."""
+        if len(data) >= 24 and data[:8] == _PNG_MAGIC and data[12:16] == b'IHDR':
+            width, height = struct.unpack_from('>II', data, 16)
+            return CacheScraper._resolution_rank(width, height)
+
+        stripped = (
+            data if data.startswith((_KTX1_MAGIC, _KTX2_MAGIC)) else texture.strip_ktx_prefix(data)
+        )
+        if stripped is not None:
+            if stripped.startswith(_KTX2_MAGIC):
+                rank = CacheScraper._ktx2_resolution_rank(stripped[:80])
+                return rank if rank[0] > 0 else None
+            if len(stripped) >= 44:
+                fmt = '<II' if stripped[12:16] == b'\x01\x02\x03\x04' else '>II'
+                width, height = struct.unpack_from(fmt, stripped, 36)
+                return CacheScraper._resolution_rank(width, height)
+            return None
+
+        if data.startswith(_ZSTD_MAGIC):
+            rank = CacheScraper._ktx2_resolution_rank(data)
+            return rank if rank[0] > 0 else None
+        return None
+
+    def _read_cached_asset_head(self, asset_id: str, asset_type: int) -> bytes | None:
+        """Read enough of a cached asset on disk to parse its image header."""
+        asset_path = self.cache_manager.get_asset_path(asset_id, asset_type)
+        if not asset_path.is_file():
+            return None
+        try:
+            with asset_path.open('rb') as handle:
+                prefix = handle.read(_IMAGE_HEADER_READ_BYTES)
+            if prefix.startswith(b'\x1f\x8b'):
+                with gzip.open(asset_path, 'rb') as handle:
+                    prefix = handle.read(_IMAGE_HEADER_READ_BYTES)
+        except OSError, EOFError, zlib.error:
+            return None
+        if prefix.startswith(_ZSTD_MAGIC):
+            return self.cache_manager.get_asset(asset_id, asset_type)
+        return prefix
+
+    def _existing_image_resolution_rank(
+        self, asset_id: str, asset_type: int
+    ) -> _ResolutionRank | None:
+        """Return the resolution rank of an image already cached on disk, if readable."""
+        head = self._read_cached_asset_head(asset_id, asset_type)
+        return self._image_resolution_rank(head) if head else None
+
+    def _prefer_canonical_texpack_slot0(self, asset_id: str, candidate: bytes) -> bytes:
+        """Use the canonical slot 0 KTX2 when it already outranks an earlier TexturePack payload."""
+        if not asset_id.isdigit():
+            return candidate
+        slot_path = self.cache_manager.get_texturepack_slot_path(asset_id, 0)
+        if not slot_path.is_file():
+            return candidate
+        try:
+            with slot_path.open('rb') as canonical:
+                slot_rank = self._ktx2_resolution_rank(canonical.read(80))
+            if slot_rank[0] <= 0:
+                return candidate
+            candidate_rank = self._image_resolution_rank(candidate)
+            if candidate_rank is None or slot_rank > candidate_rank:
+                return slot_path.read_bytes()
+        except OSError:
+            return candidate
+        return candidate
+
+    def _sync_texpack_slot0_locked(
+        self, parent_id: int, new_rank: _ResolutionRank, ktx2_bytes: bytes
+    ) -> tuple[_ResolutionRank | None, bool]:
+        """Upgrade a TexturePack's cached fallback or raw sidecar when canonical slot 0 grows."""
+        asset_id = str(parent_id)
+        entry = self.cache_manager.get_asset_info(asset_id, 63)
+        if entry is None:
+            return None, False
+
+        # Private packs store a raw KTX2 fallback in .bin (listed as Image); never overwrite XML
+        if self.cache_manager.get_content(asset_id, 63) is AssetContent.IMAGE:
+            existing_rank = self._existing_image_resolution_rank(asset_id, 63)
+            if existing_rank is None or existing_rank < new_rank:
+                metadata = dict(entry.get('metadata') or {})
+                metadata['content_length'] = len(ktx2_bytes)
+                stored = self.cache_manager.store_asset(
+                    asset_id,
+                    63,
+                    ktx2_bytes,
+                    url=entry.get('url', ''),
+                    metadata=metadata,
+                )
+                return existing_rank, stored
+            return None, False
+
+        # Public packs keep XML in .bin and the KTX2 in .raw
+        raw_path = self.cache_manager.get_raw_asset_path(asset_id, 63)
+        if raw_path.is_file():
+            try:
+                with raw_path.open('rb') as raw_file:
+                    existing_raw_rank = self._ktx2_resolution_rank(raw_file.read(80))
+            except OSError:
+                existing_raw_rank = (-1, -1, -1, -1)
+            if existing_raw_rank < new_rank:
+                self.cache_manager.store_raw_asset(asset_id, 63, ktx2_bytes)
+        return None, False
 
     def _store_texpack_slot_ktx2_unchecked(
         self,
@@ -1392,6 +1663,7 @@ class CacheScraper:
         # and let the smaller response win the final write by racing later.
         archived_pack = False
         canonical_action: tuple[_CanonicalWrite, int, int] | None = None
+        fallback_upgrade: tuple[_ResolutionRank | None, bool] = (None, False)
         new_rank = (new_w * new_h, max(new_w, new_h), new_w, new_h)
         with self._store_lock:
             if not self._generation_is_current(generation):
@@ -1433,6 +1705,9 @@ class CacheScraper:
                     )
                 slot_path.write_bytes(ktx2_bytes)
 
+            if slot == 0 and canonical_action is not None:
+                fallback_upgrade = self._sync_texpack_slot0_locked(parent_id, new_rank, ktx2_bytes)
+
         if archived_pack:
             pack_label = f'pack{pack_index}' if pack_index is not None else 'packunknown'
             log_buffer.log(
@@ -1462,6 +1737,20 @@ class CacheScraper:
                 f'Canonical {slot_name} {new_w}x{new_h} for pack {parent_id} '
                 f'({len(ktx2_bytes)} bytes) -> {slot_path.name}',
             )
+
+        prev_fallback_rank, upgraded_fallback = fallback_upgrade
+        if upgraded_fallback:
+            if prev_fallback_rank is not None:
+                log_buffer.log(
+                    'Cache',
+                    f'Upgraded TexturePack {parent_id}: '
+                    f'{prev_fallback_rank[2]}x{prev_fallback_rank[3]} -> {new_w}x{new_h}',
+                )
+            else:
+                log_buffer.log(
+                    'Cache',
+                    f'Upgraded TexturePack {parent_id} to {new_w}x{new_h}',
+                )
 
     def _store_texpack_slot_ktx2_async(
         self,
@@ -1522,7 +1811,7 @@ class CacheScraper:
         generation: int | None = None,
     ) -> None:
         def store() -> bool:
-            success = self._store_asset_if_current(
+            stored, wrote = self._store_asset_with_status(
                 generation,
                 asset_id=request.asset_id,
                 asset_type=request.asset_type,
@@ -1530,13 +1819,13 @@ class CacheScraper:
                 url=request.url,
                 metadata=request.metadata,
             )
-            if success:
+            if wrote:
                 type_name = self.cache_manager.get_asset_type_name(request.asset_type)
                 log_buffer.log(
                     'Cache',
                     f'Cached {type_name}: {request.asset_id} ({len(request.data)} bytes)',
                 )
-            return success
+            return stored
 
         stored = _best_effort(
             store,
@@ -1544,7 +1833,14 @@ class CacheScraper:
             failure_prefix=f'Cache store error for {request.asset_id}',
             fallback=False,
         )
-        self._finish_saving(request.asset_id, stored=stored, generation=generation)
+        self._finish_saving(
+            request.asset_id,
+            stored=stored,
+            generation=generation,
+            upgrade=request.upgrade,
+            asset_type=request.asset_type,
+            expected_rank=request.expected_rank,
+        )
 
     def _copy_cached_asset_unchecked(
         self, copy: _CopyRequest, source_type: int, generation: int | None
@@ -1571,7 +1867,7 @@ class CacheScraper:
         data = None if source_type == 63 else self.cache_manager.get_asset(source_id, source_type)
         if not data:
             return False
-        success = self._store_asset_if_current(
+        stored, wrote = self._store_asset_with_status(
             generation,
             asset_id=dest_id,
             asset_type=copy.asset_type,
@@ -1579,10 +1875,10 @@ class CacheScraper:
             url=copy.url,
             metadata={'replicated_from': source_id},
         )
-        if success:
+        if wrote:
             type_name = self.cache_manager.get_asset_type_name(copy.asset_type)
             log_buffer.log('Cache', f'Replicated {type_name}: {dest_id} (from {source_id})')
-        return success
+        return stored
 
     def _copy_cached_asset(self, copy: _CopyRequest, generation: int | None = None) -> None:
         """Copy an already-cached asset to a new asset ID (cross-batch replication)."""
@@ -1604,7 +1900,60 @@ class CacheScraper:
             failure_prefix=f'Replication error {copy.source_id}->{copy.dest_id}',
             fallback=False,
         )
-        self._finish_saving(str(copy.dest_id), stored=stored, generation=generation)
+        self._finish_saving(
+            str(copy.dest_id),
+            stored=stored,
+            generation=generation,
+            upgrade=copy.upgrade,
+        )
+
+    def _store_asset_with_status(
+        self,
+        generation: int | None,
+        *,
+        asset_id: str,
+        asset_type: int,
+        data: bytes,
+        url: str = '',
+        metadata: dict[str, object] | None = None,
+    ) -> tuple[bool, bool]:
+        """Store an asset while guarding streamed images against downgrades.
+
+        Returns ``(stored, wrote)`` where ``stored`` is True when the asset is
+        safely persisted (including when a higher-resolution copy already won)
+        and ``wrote`` is True only when this call actually wrote ``data``.
+        """
+        new_rank = self._image_resolution_rank(data) if asset_type in _IMAGE_ASSET_TYPES else None
+        upgraded_from: _ResolutionRank | None = None
+        with self._store_lock:
+            if not self._generation_is_current(generation):
+                return False, False
+            # Keep TexturePack raw fallbacks atomic with canonical slot 0 upgrades
+            if asset_type == 63 and classify(data).is_texture:
+                data = self._prefer_canonical_texpack_slot0(asset_id, data)
+                if metadata is not None:
+                    metadata['content_length'] = len(data)
+            if new_rank is not None:
+                existing_rank = self._existing_image_resolution_rank(asset_id, asset_type)
+                if existing_rank is not None and new_rank <= existing_rank:
+                    self._record_image_rank(generation, asset_id, asset_type, existing_rank)
+                    return True, False
+                upgraded_from = existing_rank
+
+            stored = self.cache_manager.store_asset(
+                asset_id, asset_type, data, url=url, metadata=metadata
+            )
+            if stored and new_rank is not None:
+                self._record_image_rank(generation, asset_id, asset_type, new_rank)
+
+        if stored and upgraded_from is not None and new_rank is not None:
+            type_name = self.cache_manager.get_asset_type_name(asset_type)
+            log_buffer.log(
+                'Cache',
+                f'Upgraded {type_name} {asset_id}: '
+                f'{upgraded_from[2]}x{upgraded_from[3]} -> {new_rank[2]}x{new_rank[3]}',
+            )
+        return stored, stored
 
     def _store_asset_if_current(
         self,
@@ -1617,12 +1966,15 @@ class CacheScraper:
         metadata: dict[str, object] | None = None,
     ) -> bool:
         """Store an asset, unless the cache was reset since this work was queued."""
-        with self._store_lock:
-            if not self._generation_is_current(generation):
-                return False
-            return self.cache_manager.store_asset(
-                asset_id, asset_type, data, url=url, metadata=metadata
-            )
+        stored, _wrote = self._store_asset_with_status(
+            generation,
+            asset_id=asset_id,
+            asset_type=asset_type,
+            data=data,
+            url=url,
+            metadata=metadata,
+        )
+        return stored
 
     def _store_raw_asset_if_current(
         self, generation: int | None, asset_id: str, asset_type: int, data: bytes
@@ -1631,6 +1983,8 @@ class CacheScraper:
         with self._store_lock:
             if not self._generation_is_current(generation):
                 return False
+            if asset_type == 63:
+                data = self._prefer_canonical_texpack_slot0(asset_id, data)
             self.cache_manager.store_raw_asset(asset_id, asset_type, data)
             return True
 
@@ -1704,6 +2058,7 @@ class CacheScraper:
         with self._lock:
             self.cache_logs.clear()
             self._url_to_asset.clear()
+            self._image_ranks.clear()
         log_buffer.log('Cache', 'Cleared asset tracking log')
 
     # Helpers

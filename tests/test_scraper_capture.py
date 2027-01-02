@@ -438,3 +438,184 @@ def test_a_map_shared_by_two_packs_belongs_to_both(scraper: CacheScraper) -> Non
     populate(10, _pack(5))
 
     assert scraper.texpack_subasset_lookup[5] == ((10, 0), (20, 0))
+
+
+#
+# Streamed texture resolution upgrades
+#
+
+
+def _solid_ktx2(width: int, height: int, rgba: tuple[int, int, int, int]) -> bytes:
+    """An uncompressed RGBA8 KTX2 image of one colour, decodable locally by libfleasion."""
+    image = texture.RgbaImage(width, height, bytes(rgba) * (width * height))
+    return image.to_ktx2()
+
+
+def _texpack_batch(scraper: CacheScraper, pack_id: int, slot: int, url: str) -> None:
+    """Announce one TexturePack slot entry for ``pack_id`` at ``url``."""
+    scraper.process_batch_response(
+        json.dumps([{'assetId': pack_id, 'requestedBuildType': slot}]).encode(),
+        json.dumps([{'location': url, 'assetTypeId': 63}]).encode(),
+    )
+
+
+def test_a_streamed_image_upgrades_when_higher_resolution_mip_packs_arrive(
+    scraper: CacheScraper,
+) -> None:
+    low_url = f'https://{_CDN}/low-pack0'
+    mid_url = f'https://{_CDN}/mid-pack1'
+    high_url = f'https://{_CDN}/high-pack3'
+
+    _batch(scraper, (101, 1), url=low_url)
+    _download(scraper, _solid_ktx2(32, 32, (255, 0, 0, 255)), url=low_url)
+    _settle(scraper)
+
+    stored_low = scraper.cache_manager.get_asset('101', 1)
+    assert stored_low is not None
+    decoded_low = texture.decode_image(stored_low)
+    assert (decoded_low.width, decoded_low.height) == (32, 32)
+
+    # Persist resolved metadata to confirm upgrades keep it in index.json
+    entry = cast('dict[str, object]', scraper.cache_manager.index['assets']['1_101'])
+    entry['resolved_name'] = 'SwordTrail'
+    entry['resolved_creator_name'] = 'Creator'
+
+    _batch(scraper, (101, 1), url=mid_url)
+    _download(scraper, _solid_ktx2(64, 64, (0, 255, 0, 255)), url=mid_url)
+    _settle(scraper)
+
+    stored_mid = scraper.cache_manager.get_asset('101', 1)
+    assert stored_mid is not None
+    decoded_mid = texture.decode_image(stored_mid)
+    assert (decoded_mid.width, decoded_mid.height) == (64, 64)
+
+    _batch(scraper, (101, 1), url=high_url)
+    _download(scraper, _solid_ktx2(128, 128, (0, 0, 255, 255)), url=high_url)
+    _settle(scraper)
+
+    stored_high = scraper.cache_manager.get_asset('101', 1)
+    assert stored_high is not None
+    decoded_high = texture.decode_image(stored_high)
+    assert (decoded_high.width, decoded_high.height) == (128, 128)
+    upgraded_entry = cast('dict[str, object]', scraper.cache_manager.index['assets']['1_101'])
+    assert upgraded_entry.get('resolved_name') == 'SwordTrail'
+    assert upgraded_entry.get('resolved_creator_name') == 'Creator'
+
+
+def test_a_lower_resolution_mip_pack_never_downgrades_a_cached_image(
+    scraper: CacheScraper,
+) -> None:
+    high_url = f'https://{_CDN}/already-high'
+    low_url = f'https://{_CDN}/late-low'
+
+    _batch(scraper, (202, 1), url=high_url)
+    _download(scraper, _solid_ktx2(128, 128, (10, 20, 30, 255)), url=high_url)
+    _settle(scraper)
+
+    # Lower-resolution download in the same session must be ignored
+    _batch(scraper, (202, 1), url=low_url)
+    _download(scraper, _solid_ktx2(32, 32, (200, 100, 50, 255)), url=low_url)
+    _settle(scraper)
+    first = scraper.cache_manager.get_asset('202', 1)
+    assert first is not None
+    assert (texture.decode_image(first).width, texture.decode_image(first).height) == (128, 128)
+
+    # Lower-resolution download after tracking clears (or on restart) must also keep 128x128
+    scraper.clear_tracking()
+    _batch(scraper, (202, 1), url=low_url)
+    _download(scraper, _solid_ktx2(32, 32, (200, 100, 50, 255)), url=low_url)
+    _settle(scraper)
+    second = scraper.cache_manager.get_asset('202', 1)
+    assert second is not None
+    assert (texture.decode_image(second).width, texture.decode_image(second).height) == (128, 128)
+
+
+def test_a_cached_sibling_upgrades_a_lower_resolution_image(scraper: CacheScraper) -> None:
+    low_url = f'https://{_CDN}/sib-low'
+    high_url = f'https://{_CDN}/sib-high'
+
+    _batch(scraper, (301, 1), (302, 1), url=low_url)
+    _download(scraper, _solid_ktx2(32, 32, (255, 0, 0, 255)), url=low_url)
+    _settle(scraper)
+
+    # Asset 301 upgrades on the higher-resolution URL first
+    _batch(scraper, (301, 1), url=high_url)
+    _download(scraper, _solid_ktx2(128, 128, (0, 255, 0, 255)), url=high_url)
+    _settle(scraper)
+
+    # Asset 302 later maps to the same high-res URL; Roblox won't re-fetch it
+    _batch(scraper, (302, 1), url=high_url)
+    _settle(scraper)
+
+    upgraded = scraper.cache_manager.get_asset('302', 1)
+    assert upgraded is not None
+    decoded = texture.decode_image(upgraded)
+    assert (decoded.width, decoded.height) == (128, 128)
+
+
+def test_a_private_texture_pack_fallback_upgrades_with_canonical_slot_zero(
+    scraper: CacheScraper, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def no_api(_asset_id: str) -> None:
+        return None
+
+    monkeypatch.setattr(scraper, '_fetch_from_api', no_api)
+    low_url = f'https://{_CDN}/tp-slot0-low'
+    high_url = f'https://{_CDN}/tp-slot0-high'
+    normal_url = f'https://{_CDN}/tp-slot1-high'
+
+    _texpack_batch(scraper, 401, 0, low_url)
+    _download(scraper, _solid_ktx2(32, 32, (255, 0, 0, 255)), url=low_url)
+    _settle(scraper)
+
+    initial = scraper.cache_manager.get_asset('401', 63)
+    assert initial is not None
+    assert texture.Ktx2Info.read(initial).width == 32
+
+    # Slot 1 (Normal) at higher resolution must not replace the Color fallback in .bin
+    _texpack_batch(scraper, 401, 1, normal_url)
+    _download(scraper, _solid_ktx2(256, 256, (128, 128, 255, 255)), url=normal_url)
+    _settle(scraper)
+    still_low = scraper.cache_manager.get_asset('401', 63)
+    assert still_low is not None
+    assert texture.Ktx2Info.read(still_low).width == 32
+
+    # Slot 0 (Color) upgrade promotes TexturePack/401.bin to 128x128
+    _texpack_batch(scraper, 401, 0, high_url)
+    _download(scraper, _solid_ktx2(128, 128, (0, 255, 0, 255)), url=high_url)
+    _settle(scraper)
+
+    upgraded = scraper.cache_manager.get_asset('401', 63)
+    assert upgraded is not None
+    assert texture.Ktx2Info.read(upgraded).width == 128
+
+
+def test_a_public_texture_pack_manifest_stays_xml_while_raw_sidecar_upgrades(
+    scraper: CacheScraper, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    manifest = _pack(999)
+
+    def fetch_manifest(_asset_id: str) -> bytes:
+        return manifest
+
+    monkeypatch.setattr(scraper, '_fetch_from_api', fetch_manifest)
+    low_url = f'https://{_CDN}/tp-pub-low'
+    high_url = f'https://{_CDN}/tp-pub-high'
+
+    _texpack_batch(scraper, 402, 0, low_url)
+    _download(scraper, _solid_ktx2(32, 32, (255, 0, 0, 255)), url=low_url)
+    _settle(scraper)
+
+    assert scraper.cache_manager.get_asset('402', 63) == manifest
+    raw_low = scraper.cache_manager.get_raw_asset('402', 63)
+    assert raw_low is not None
+    assert texture.Ktx2Info.read(raw_low).width == 32
+
+    _texpack_batch(scraper, 402, 0, high_url)
+    _download(scraper, _solid_ktx2(128, 128, (0, 255, 0, 255)), url=high_url)
+    _settle(scraper)
+
+    assert scraper.cache_manager.get_asset('402', 63) == manifest
+    raw_high = scraper.cache_manager.get_raw_asset('402', 63)
+    assert raw_high is not None
+    assert texture.Ktx2Info.read(raw_high).width == 128
