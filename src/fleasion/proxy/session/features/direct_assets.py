@@ -34,7 +34,8 @@ class DirectAssets(SessionFeature):
 
     Unbatched requests skip batch removal and URL routing, so both happen
     here. The prewarm stream hands out CDN links the client uses without any
-    lookup, so links for assets with rules are held back from it.
+    lookup, so links for assets with rules are held back from it and the cache
+    scraper reads the rest.
     """
 
     # What the current exchange needs once its response arrives
@@ -42,11 +43,13 @@ class DirectAssets(SessionFeature):
     _route_generation = 0
     _id_rewritten = False
     _filters_prewarm = False
+    _scrapes_prewarm = False
 
     async def prepare(self, exchange: Exchange) -> Verdict:
         self._route = None
         self._id_rewritten = False
         self._filters_prewarm = False
+        self._scrapes_prewarm = False
         if self.host != ASSET_DELIVERY_HOST:
             return Verdict.FORWARD
 
@@ -75,12 +78,11 @@ class DirectAssets(SessionFeature):
                 self._route_generation = stripper.route_generation()
             self._rewrite_asset_id(exchange)
 
-        self._filters_prewarm = (
-            unbatched
-            and method == HTTPMethod.POST
-            and is_asset_prewarm_path(path)
-            and (any(exchange.replacements) or stripper.has_filtered_replacements())
+        is_prewarm = unbatched and method == HTTPMethod.POST and is_asset_prewarm_path(path)
+        self._filters_prewarm = is_prewarm and (
+            any(exchange.replacements) or stripper.has_filtered_replacements()
         )
+        self._scrapes_prewarm = is_prewarm and self.proxy.cache_scraper.enabled
 
         # Batches are traced here too, before they are rewritten
         self.proxy.traffic_watch.note_asset_traffic()
@@ -104,7 +106,12 @@ class DirectAssets(SessionFeature):
 
     def needs_full_body(self, exchange: Exchange) -> bool:
         del exchange
-        return self._id_rewritten or self._route is not None or self._filters_prewarm
+        return (
+            self._id_rewritten
+            or self._route is not None
+            or self._filters_prewarm
+            or self._scrapes_prewarm
+        )
 
     async def rewrite_response(self, exchange: Exchange) -> None:
         if self.host != ASSET_DELIVERY_HOST or is_batch_request(exchange):
@@ -112,18 +119,26 @@ class DirectAssets(SessionFeature):
         response = exchange.require_response()
         complete = not response.body.has_trailers
 
-        if self._filters_prewarm and response.is_success and complete:
-            filtered = self.proxy.texture_stripper.filter_prewarm(
-                decompress_body(response.payload, response.headers), exchange.replacements
-            )
-            if filtered is not None:
-                response.replace_payload(filtered)
+        if (self._filters_prewarm or self._scrapes_prewarm) and response.is_success and complete:
+            self._handle_prewarm(exchange, response)
+            return
 
         self._feed_cache_scraper(exchange, response)
 
         # Point the endpoint's CDN location at the replacement
         if self._route is not None and 200 <= response.status < 400 and complete:
             self._reroute(exchange, response, self._route)
+
+    def _handle_prewarm(self, exchange: Exchange, response: UpstreamResponse) -> None:
+        """Hold back assets with rules, then let the scraper read what the client gets."""
+        body = decompress_body(response.payload, response.headers)
+        if self._filters_prewarm:
+            filtered = self.proxy.texture_stripper.filter_prewarm(body, exchange.replacements)
+            if filtered is not None:
+                response.replace_payload(filtered)
+                body = filtered
+        if self._scrapes_prewarm:
+            self.proxy.cache_scraper.process_prewarm_response(body)
 
     def _feed_cache_scraper(self, exchange: Exchange, response: UpstreamResponse) -> None:
         """Hand unbatched responses to the scraper as a fallback; batches carry nearly all."""

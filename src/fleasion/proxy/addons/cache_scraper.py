@@ -34,6 +34,7 @@ from urllib.parse import urlparse
 lazy from libfleasion.asset import AssetKind, classify
 
 from fleasion.proxy.assets.delivery import batch_response_locations
+from fleasion.proxy.assets.prewarm import prewarm_asset_items, prewarm_request_items
 from fleasion.proxy.assets.texpack_slots import (
     SLOT_NAMES,
     decode_selected_slot_quality,
@@ -47,6 +48,7 @@ from fleasion.utils.formats.json_types import (
     require_object_list,
 )
 from fleasion.utils.net.http import shared_ssl_context
+from fleasion.utils.roblox.asset_types import AssetType
 from fleasion.utils.roblox.creator_types import CreatorType
 from fleasion.utils.roblox.hosts import is_roblox_host
 lazy from fleasion.utils.roblox import auth as roblox_auth
@@ -168,6 +170,8 @@ class _CreatorPlaceScanState:
 
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from fleasion.cache.cache_manager import (
         CacheManager,
     )
@@ -355,9 +359,19 @@ class CacheScraper:
 
         if not is_object_list(req_json) or not is_object_list(res_json):
             return
-        req_items = req_json
-        res_items = res_json
+        self._process_asset_items(req_json, res_json)
 
+    def process_prewarm_response(self, body: bytes) -> None:
+        """Stage 1 (prewarm): register asset IDs and CDN locations from /v3/assets/prewarm."""
+        if not self.enabled:
+            return
+        res_items = prewarm_asset_items(body)
+        self._process_asset_items(prewarm_request_items(res_items), res_items)
+
+    def _process_asset_items(
+        self, req_items: Sequence[object], res_items: Sequence[object]
+    ) -> None:
+        """Track the assets of a lookup, whose requests and responses pair up by index."""
         tracked = 0
         # Late joiners: newly tracked assets whose CDN URL already has a
         # cached sibling from a previous batch.  The Roblox client won't
@@ -414,7 +428,7 @@ class CacheScraper:
                     # duplicate-URL skip below. Otherwise the first classification
                     # of a reused CDN URL sticks forever and KTX2 slot exports can
                     # be written under the wrong slot name.
-                    if asset_type == 63:
+                    if asset_type == AssetType.TexturePack:
                         request_slot = texpack_request_slots.get(idx)
                         selected_quality = decode_selected_slot_quality(res_item)
                         if request_slot is not None:
@@ -564,7 +578,9 @@ class CacheScraper:
 
         # Store / convert for every original asset ID that shares this CDN URL
         for asset_id, asset_type in pending:
-            needs_conversion = (asset_type in {1, 13} and inner_kind.is_texture) or asset_type == 63
+            needs_conversion = (
+                asset_type in {AssetType.Image, AssetType.Decal} and inner_kind.is_texture
+            ) or asset_type == AssetType.TexturePack
 
             if needs_conversion:
                 self._submit_background(
@@ -702,7 +718,7 @@ class CacheScraper:
     def _decode_http_body(data: bytes, content_encoding: str) -> bytes:
         # A gzip body only counts as compressed when the response says so
         wrapped = classify(data, unwrap=False)
-        if not (content_encoding == 'gzip' or wrapped == AssetKind.ZSTD):
+        if not (content_encoding == 'gzip' or wrapped is AssetKind.ZSTD):
             return data
         try:
             return compression.unwrap(data, max_size=32 * 1024 * 1024)
@@ -1013,7 +1029,7 @@ class CacheScraper:
         cached = self._creator_place_cache.get(creator)
         if cached is not None:
             return cached
-        if creator_type not in {1, 2}:
+        if creator_type is None or creator_type not in CreatorType:
             return []
 
         state = _CreatorPlaceScanState(attempted=set(), place_ids=[], seen=set())
@@ -1149,7 +1165,10 @@ class CacheScraper:
         generation: int | None,
     ) -> bool | None:
         """Save a texture as a PNG and tell whether that worked, or None if it has none to save."""
-        if request.asset_type not in {1, 13} or not request.inner_content:
+        if (
+            request.asset_type not in {AssetType.Image, AssetType.Decal}
+            or not request.inner_content
+        ):
             return None
         try:
             png_bytes = texture.ktx_to_png(request.inner_content)
@@ -1172,9 +1191,9 @@ class CacheScraper:
     @staticmethod
     def _api_conversion_description(asset_type: int, content: bytes) -> str | None:
         kind = classify(content)
-        if asset_type in {1, 13} and kind == AssetKind.PNG:
+        if asset_type in {AssetType.Image, AssetType.Decal} and kind is AssetKind.PNG:
             return 'PNG'
-        if asset_type == 63 and kind == AssetKind.TEXTURE_PACK:
+        if asset_type == AssetType.TexturePack and kind is AssetKind.TEXTURE_PACK:
             return 'XML'
         return None
 
@@ -1204,7 +1223,7 @@ class CacheScraper:
                 'Cache',
                 f'Converted {type_name} to {description}: {request.asset_id}',
             )
-            if request.asset_type == 63:
+            if request.asset_type == AssetType.TexturePack:
                 if request.inner_content and self._generation_is_current(generation):
                     self._store_raw_asset_if_current(
                         generation,
@@ -1554,7 +1573,7 @@ class CacheScraper:
         source_id, dest_id = str(copy.source_id), str(copy.dest_id)
 
         # Packs sharing a map each have a manifest of their own, which only the API tells
-        if copy.asset_type == 63:
+        if copy.asset_type == AssetType.TexturePack:
             return self._fetch_and_update_cache_unchecked(
                 _FetchUpdateRequest(
                     asset_id=dest_id,
@@ -1568,7 +1587,11 @@ class CacheScraper:
             )
 
         # A pack's cached file is its manifest, not what the URL serves
-        data = None if source_type == 63 else self.cache_manager.get_asset(source_id, source_type)
+        data = (
+            None
+            if source_type == AssetType.TexturePack
+            else self.cache_manager.get_asset(source_id, source_type)
+        )
         if not data:
             return False
         success = self._store_asset_if_current(

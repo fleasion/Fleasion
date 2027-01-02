@@ -58,7 +58,13 @@ Removed batch entries are answered with asset delivery's not-found error in the 
 
 ### Prewarm filter
 
-When any enabled rule exists, Fleasion buffers the prewarm response (about half a second), drops the `asset` events of every asset a rule covers, and forwards the rest unchanged (`src/fleasion/proxy/assets/prewarm.py`). An asset counts as covered by its ID, an `id:slot` rule, its asset type (by ID or name, including `TexturePack:slot` and the virtual animation types) or a filtered rule. The client then looks those assets up in batches, where every rule applies. Everything else keeps Roblox's preloading. Each prewarm is logged with how many events were held back. Without rules the stream is relayed untouched.
+When any enabled rule exists, Fleasion buffers the prewarm response (about half a second), drops the `asset` events of every asset a rule covers, and forwards the rest unchanged (`src/fleasion/proxy/assets/prewarm.py`). An asset counts as covered by its ID, an `id:slot` rule, its asset type (by ID or name, including `TexturePack:slot` and the virtual animation types) or a filtered rule. The client then looks those assets up in batches, where every rule applies. Everything else keeps Roblox's preloading. Each prewarm is logged with how many events were held back. Without rules the stream reaches the client unchanged.
+
+### Prewarm scraping
+
+Files the client downloads straight from the prewarm never appear in a batch, so the cache scraper reads the stream as well. While the scraper is on, Fleasion buffers the prewarm response even without rules, and registers the ID, type and CDN link of every `asset` event it forwards. Events held back by the filter are skipped, because the client looks those assets up in batches. TexturePack slots come from the fidelity in `requestKey.encodedContentRepresentationPriorityList`, which holds the same base64 JSON as the batch field `contentRepresentationPriorityList`.
+
+With no rules and the scraper off, the stream is relayed without buffering.
 
 ## Known limits and open questions
 
