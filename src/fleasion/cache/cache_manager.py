@@ -108,6 +108,16 @@ _SAVE_DELAY_SECONDS: Final = 0.5
 _SAVE_RETRY_SECONDS: Final = 10.0
 """How long to wait before a failed index write is tried again."""
 
+_PRESERVED_METADATA_FIELDS: Final = (
+    'resolved_name',
+    'resolved_creator_id',
+    'resolved_creator_name',
+    'resolved_creator_type',
+    'resolved_created_at',
+    'resolved_updated_at',
+)
+"""Resolved asset metadata kept when a cached asset's bytes are replaced in place."""
+
 _LEGACY_CONTENTS: Final[Mapping[str, AssetContent]] = {
     'Image': AssetContent.IMAGE,
     'Mesh': AssetContent.MESH,
@@ -501,8 +511,23 @@ class CacheManager:
             asset_entry['content'] = override.value
             asset_entry['type_name'] = override.type_name or type_name
 
+        asset_key = f'{asset_type}_{asset_id}'
         with self._lock:
-            self.index['assets'][f'{asset_type}_{asset_id}'] = asset_entry
+            previous = self.index['assets'].get(asset_key)
+            if previous is not None:
+                # Keep resolved names and creator info when an asset is upgraded in place
+                previous_fields = cast('dict[str, object]', previous)
+                entry_fields = cast('dict[str, object]', asset_entry)
+                for field in _PRESERVED_METADATA_FIELDS:
+                    if field in previous_fields:
+                        entry_fields[field] = previous_fields[field]
+                if (
+                    asset_type == AssetType.TexturePack
+                    and override is None
+                    and 'raw_size' in previous
+                ):
+                    asset_entry['raw_size'] = previous['raw_size']
+            self.index['assets'][asset_key] = asset_entry
             self._schedule_index_commit()
 
         # They may have been looked up while only part of the file was there
